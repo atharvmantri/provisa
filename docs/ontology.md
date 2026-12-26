@@ -177,7 +177,7 @@ A type can also resolve against one of your table-based entities. Organization a
 
 #### Mentions
 
-A row whose text was scanned is related to every entity record the text names. The row does not have to be an entity record itself: an inquiry whose message names a pet reaches that pet. The relationship goes through the domain's entity links table and appears on the Relationships page, marked generated. In Cypher it is `MENTIONS` from the row to the record, and `MENTIONED_IN` from the record back to every row that names it. The `score` of the match is a property of it.
+A row whose text was scanned is related to every entity record the text names. The row does not have to be an entity record itself: an inquiry whose message names a pet reaches that pet. The relationship goes through the domain's entity links table and appears on the Relationships page, marked generated. In Cypher it is `MENTIONS` from the row to the record, and `MENTIONED_IN` from the record back to every row that names it. When a domain has adopted the entity's golden records, the row reaches the adopted record the same way, so the domain sees its mentions without the Entities domain. The `score` of the match is a property of it.
 
 When the rows are themselves records of an entity, such as documents, each mention also links the two records. That link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
 
