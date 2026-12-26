@@ -128,8 +128,10 @@ export function OverflowRow({
         if (shown > 0) setFit({ total, shown: shown - 1, trying: false });
         return;
       }
-      // Held, the row stays as it is and tries once released (growing stays set).
-      if (holding && growing.current && shown < total) {
+      // Held, the row stays as it is and tries once released: wider, or with a button more or
+      // fewer, it is set to grow then.
+      if (holding && shown < total && (growing.current || relaying)) {
+        growing.current = true;
         if (relaying) setFit({ total, shown, trying: false });
         return;
       }

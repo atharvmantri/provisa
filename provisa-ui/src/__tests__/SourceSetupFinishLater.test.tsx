@@ -17,6 +17,7 @@
 // in the same pass, and the button the click was on was gone: the setup stayed open and its source
 // was never read. An open menu, and the click that closes it, keep what the menu holds.
 
+import { useState } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Button } from "@mantine/core";
@@ -164,5 +165,53 @@ describe("Finish later in the setup's (...) menu", () => {
     fireEvent.click(more());
     expect(isOpen()).toBe(false);
     await waitFor(() => expect(inRow()).not.toBeNull());
+  });
+
+  it("lays the row out again once released, after an action chosen in it removes itself", async () => {
+    // Room for one action and the (...): Register tables stands in the row, the other two in the
+    // menu.
+    room.width = 200;
+    function Head() {
+      const [actions, setActions] = useState(["register", "skip", "finish"]);
+      return (
+        <SplitPane
+          testId="split"
+          storageKey="provisa.test.sourceSetupFinishLater"
+          labels={{
+            panel: "Source",
+            resize: "Resize",
+            expand: "Enlarge",
+            restore: "Restore",
+            close: "Close",
+            backToList: "Back",
+          }}
+          title="e2e_kafka_registry"
+          onClose={() => undefined}
+          list={<div>list</div>}
+        >
+          <PanelActions>
+            {actions.map((id) => (
+              <Button
+                key={id}
+                onClick={() => setActions((held) => held.filter((x) => x !== id))}
+                data-testid={`act-${id}`}
+              >
+                {id}
+              </Button>
+            ))}
+          </PanelActions>
+        </SplitPane>
+      );
+    }
+    render(<Head />);
+    fireEvent.click(more());
+    expect(isOpen()).toBe(true);
+    fireEvent.click(within(screen.getByTestId("panel-actions-menu")).getByTestId("act-finish"));
+    expect(isOpen()).toBe(false);
+    // Two actions fit the row's 200px with no (...): both stand in it once the menu lets go.
+    await waitFor(() => expect(screen.queryByTestId("panel-actions-more")).toBeNull());
+    const row = screen.getByTestId("panel-actions");
+    expect(within(row).getByTestId("act-register")).toBeInTheDocument();
+    expect(within(row).getByTestId("act-skip")).toBeInTheDocument();
   });
 });
