@@ -1053,3 +1053,40 @@ async def test_a_rules_kept_history_is_read_now_under_a_requests_time(stand, mon
     assert await stood.rows(entry, _PEOPLE, _default()) == [(7, "Ada")]
     with pytest.raises(PermissionError, match="earlier definition"):
         await stood.rows(entry, _ALLOWED, _default())
+
+
+@each_entry
+async def test_a_statement_the_hook_denies_reads_no_parameters_values(stand, monkeypatch, entry):
+    """REQ-203, REQ-1986: the approval hook is asked for the statement before the values of its
+    parameters are read: one it denies reads nothing, those values included."""
+    from provisa.audit.context import audit_identity_scope
+    from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
+
+    stood = stand("over versioned", on=CUSTOMER, here="same", pets=True)
+    asked: list[tuple[str, ...]] = []
+
+    class Hook:
+        async def evaluate(self, request: Any) -> ApprovalResponse:
+            asked.append(tuple(sorted(map(str, request.tables))))
+            return ApprovalResponse(False, "not today")
+
+    for name, value in (
+        ("approval_hook", Hook()),
+        ("approval_hook_config", ApprovalHookConfig(scope="")),
+        ("table_approval_hooks", {PETS: True}),
+        ("source_approval_hooks", {}),
+    ):
+        monkeypatch.setattr(stood.state, name, value, raising=False)
+    reads: list[Any] = []
+
+    async def read(plan: Any, _state: Any) -> Any:
+        reads.append(plan)
+        return SimpleNamespace(rows=_run(stood, plan).fetchall())
+
+    monkeypatch.setattr(_pipeline, "_execute_plan_bound", read)
+    with (
+        audit_identity_scope("ada", "http"),
+        pytest.raises(_pipeline.ApprovalDenied, match="not today"),
+    ):
+        await _plan(stood.state, entry, _BY_KEY, "ruled", None)
+    assert asked and not reads, (asked, reads)
