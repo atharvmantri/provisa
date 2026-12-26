@@ -4340,7 +4340,7 @@ def _other_sources(sources: list[str], named: set[str]) -> str:  # REQ-039
     statement names are of (``named``), and that a row rule reads another, never which -- what a
     rule reads is the administrator's, not the caller's to be told."""
     said = [source for source in sources if source in named]
-    told = [f"source(s) {', '.join(said)}"] if said else []
+    told = ["source(s) " + ", ".join(said)] if said else []
     if len(said) < len(sources):
         told.append("another source through a row rule")
     return " and ".join(told)
