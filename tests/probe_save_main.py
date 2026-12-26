@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import asyncio
+import collections
+import sys
 import os
 import threading
 import time
@@ -30,11 +32,32 @@ _records: list[dict] = []
 _saves: list[dict] = []
 
 
+_frames: collections.Counter = collections.Counter()
+_me = [0]
+
+
+def _where(frame) -> str:
+    out = []
+    while frame is not None and len(out) < 4:
+        code = frame.f_code
+        out.append(f"{code.co_filename.rsplit('/', 2)[-1]}:{code.co_qualname}:{frame.f_lineno}")
+        frame = frame.f_back
+    return " < ".join(out)
+
+
 def _gil_sampler() -> None:
+    _me[0] = threading.get_ident()
+    n = 0
     while True:
         at = time.perf_counter()
         time.sleep(0.002)
         _lag["gil"].append(time.perf_counter() - at - 0.002)
+        n += 1
+        if n % 5 == 0:
+            names = {t.ident: t.name for t in threading.enumerate()}
+            for ident, frame in sys._current_frames().items():
+                if ident != _me[0]:
+                    _frames[(names.get(ident, str(ident)), _where(frame))] += 1
 
 
 threading.Thread(target=_gil_sampler, daemon=True, name="probe-gil").start()
@@ -128,11 +151,17 @@ async def _probe(request: Request) -> JSONResponse:
         "threads": _threads(),
         "main_tid": threading.main_thread().native_id,
         "pid": os.getpid(),
+        "frames": [[k[0], k[1], v] for k, v in _frames.most_common(25)],
+        "names": {str(t.native_id): t.name for t in threading.enumerate()},
     }
+    if request.query_params.get("switch"):
+        sys.setswitchinterval(float(request.query_params["switch"]))
+    out["switch"] = sys.getswitchinterval()
     if request.query_params.get("reset"):
         _lag["loop"].clear()
         _lag["gil"].clear()
         _records.clear()
+        _frames.clear()
     return JSONResponse(out)
 
 

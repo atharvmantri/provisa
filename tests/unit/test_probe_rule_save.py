@@ -32,7 +32,7 @@ _ROWS = (
     "INSERT INTO public.marks VALUES (1,'west',1.5,'ann'),(2,'east',-2,'ben'),(3,'north',0,'ann'),(4,'x',9,'cat')"
 )
 _REPORT: list[str] = []
-ROUNDS = int(os.environ.get("PROBE_ROUNDS", "6"))
+ROUNDS = int(os.environ.get("PROBE_ROUNDS", "4"))
 
 
 def _config():
@@ -98,11 +98,11 @@ _BODIES = {
 }
 
 
-def _cpu(before, after, main_tid):
+def _cpu(before, after, main_tid, names):
     out = collections.Counter()
     for k, v in after.items():
         name, tid = k.rsplit(":", 1)
-        label = "MAIN" if int(tid) == main_tid else name
+        label = "MAIN" if int(tid) == main_tid else names.get(tid, name)
         out[label] += v - before.get(k, 0.0)
     return {k: round(v, 2) for k, v in out.most_common(8) if v > 0.05}
 
@@ -152,7 +152,8 @@ def _round(boot, label, reads, saves, capsys):
                     "records": p1["records"],
                     "loop": p1["loop"],
                     "gil": p1["gil"],
-                    "cpu": _cpu(p0["threads"], p1["threads"], p1["main_tid"]),
+                    "cpu": _cpu(p0["threads"], p1["threads"], p1["main_tid"], p1["names"]),
+                    "frames": p1["frames"],
                 }
             )
             time.sleep(0.7)
@@ -181,5 +182,10 @@ def test_where_a_save_goes(postgres, capsys, monkeypatch):  # noqa: F811
             summary["cypher"] = _round(boot, f"{path} cypher", "cypher", ROUNDS, capsys)
             if path == "core":
                 summary["sql"] = _round(boot, f"{path} sql", "sql", ROUNDS, capsys)
+                with _connect(boot) as sock:
+                    _send(sock, "GET", "/test/probe-save?switch=0.0005", b"", {})
+                summary["cypher-switch"] = _round(
+                    boot, f"{path} cypher switch 0.5ms", "cypher", ROUNDS, capsys
+                )
             summaries.append(f"SUMMARY {path}: {summary}")
     pytest.fail("\n".join([*_REPORT, *summaries]), pytrace=False)
