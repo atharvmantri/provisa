@@ -507,7 +507,7 @@ def compacted(lane, sent, booted, monkeypatch_module):
         source_key(_ORG, "orders"): lane.a.token.encode(),
         source_key(_ORG, "billing"): lane.b.token.encode(),
     }
-    written = compact_objects(lane.s3, _BUCKET, _Engine(), keys, 1000)
+    written = compact_objects(lane.s3, _BUCKET, _Engine(), keys, 1000, 50)
     schema = iceberg_schema(_ORG, "orders")
     try:
         yield SimpleNamespace(written=written, schema=schema)

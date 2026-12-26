@@ -62,8 +62,14 @@ _NESTED = ("events_json", "links_json")
 
 _TS = pa.timestamp("us")
 
+#: The column every table of a traces source carries: the writer object its row was read from.
+#: A run deletes a chunk's rows by it before writing them, so a run that failed part way and is
+#: taken again writes each row once.
+OBJECT = "_object"
+
 EVENTS_SCHEMA = pa.schema(
     [
+        (OBJECT, pa.string()),
         ("trace_id", pa.string()),
         ("span_id", pa.string()),
         ("event_index", pa.int32()),
@@ -74,6 +80,7 @@ EVENTS_SCHEMA = pa.schema(
 )
 LINKS_SCHEMA = pa.schema(
     [
+        (OBJECT, pa.string()),
         ("trace_id", pa.string()),
         ("span_id", pa.string()),
         ("link_index", pa.int32()),
@@ -90,9 +97,10 @@ _STATEMENT_TYPES: dict[str, pa.DataType] = {
 }
 
 
-def _dataclass_schema(cls: type) -> pa.Schema:
+def _dataclass_schema(cls: type, *leading: str) -> pa.Schema:
     return pa.schema(
-        [
+        [(name, pa.string()) for name in (OBJECT, *leading)]
+        + [
             (f.name, _STATEMENT_TYPES[f.name] if f.name in _STATEMENT_TYPES else pa.string())
             for f in fields(cls)
         ]
@@ -100,8 +108,9 @@ def _dataclass_schema(cls: type) -> pa.Schema:
 
 
 STATEMENTS_SCHEMA = _dataclass_schema(Statement)
-OBJECTS_SCHEMA = _dataclass_schema(StatementObject)
-JOINS_SCHEMA = _dataclass_schema(StatementJoin)
+#: The objects and joins of a statement carry its trace beside its span id: the table's key.
+OBJECTS_SCHEMA = _dataclass_schema(StatementObject, "trace_id")
+JOINS_SCHEMA = _dataclass_schema(StatementJoin, "trace_id")
 
 
 def source_of(row: dict[str, Any]) -> str:
@@ -145,6 +154,7 @@ def _events(rows: list[dict[str, Any]]) -> pa.Table:
         for i, event in enumerate(json.loads(raw)):
             out.append(
                 {
+                    OBJECT: row[OBJECT],
                     "trace_id": row["trace_id"],
                     "span_id": row["span_id"],
                     "event_index": i,
@@ -165,6 +175,7 @@ def _links(rows: list[dict[str, Any]]) -> pa.Table:
         for i, link in enumerate(json.loads(raw)):
             out.append(
                 {
+                    OBJECT: row[OBJECT],
                     "trace_id": row["trace_id"],
                     "span_id": row["span_id"],
                     "link_index": i,
@@ -178,8 +189,9 @@ def _links(rows: list[dict[str, Any]]) -> pa.Table:
 
 
 def source_tables(written: pa.Table, key: bytes) -> dict[str, pa.Table]:
-    """One source's writer rows as its tables, by name. ``key`` keys the hash of a statement
-    that cannot be parsed (``provisa.traces.statements``)."""
+    """One source's writer rows as its tables, by name. ``written`` carries :data:`OBJECT`, the
+    object each row was read from; ``key`` keys the hash of a statement that cannot be parsed
+    (``provisa.traces.statements``)."""
     from provisa.scheduler.jobs import _instants_from_epoch_ints
 
     spans = _instants_from_epoch_ints("traces", written)
@@ -191,9 +203,11 @@ def source_tables(written: pa.Table, key: bytes) -> dict[str, pa.Table]:
         found = extract(row, key)
         if found is None:
             continue
-        statements.append(asdict(found.statement))
-        objects.extend(asdict(o) for o in found.objects)
-        joins.extend(asdict(j) for j in found.joins)
+        kept = {OBJECT: row[OBJECT]}
+        statements.append({**kept, **asdict(found.statement)})
+        keyed = {**kept, "trace_id": row["trace_id"]}
+        objects.extend({**keyed, **asdict(o)} for o in found.objects)
+        joins.extend({**keyed, **asdict(j)} for j in found.joins)
     present = [c for c in _NESTED if c in spans.column_names]
     return {
         SPANS: spans.drop_columns(present),
@@ -220,8 +234,10 @@ def _engine_value(value: Any) -> Any:
 
 
 def write_table(engine, schema: str, name: str, table: pa.Table, day: datetime) -> None:
-    """Create the source's table when it is new and INSERT ``table``'s rows, partitioned by
-    ``day`` (the date of the objects they were read from), through the engine terminal."""
+    """Create the source's table when it is new, delete the rows it holds of the objects
+    ``table`` was read from (a run taken again after it failed part way), and INSERT ``table``'s
+    rows, partitioned by ``day`` (the date of the objects), through the engine terminal."""
+    from provisa.compiler.sql_literals import sql_literal
     from provisa.scheduler.jobs import (
         _PA_TO_PHYSICAL,
         _PHYSICAL_CAST,
@@ -250,6 +266,13 @@ def write_table(engine, schema: str, name: str, table: pa.Table, day: datetime) 
             f"CREATE TABLE IF NOT EXISTS {target} ({', '.join(col_defs)}) "
             "WITH (partitioning = ARRAY['_date'], format = 'PARQUET')"
         ),
+        "scheduled job",
+    )
+    objects = sorted(set(table.column(OBJECT).to_pylist()))
+    listed = ", ".join(sql_literal(o, engine.dialect) for o in objects)
+    run_as_system_sync(
+        engine,
+        engine.authored(f'DELETE FROM {target} WHERE "{OBJECT}" IN ({listed})'),
         "scheduled job",
     )
     shown = engine.execute_engine_sync(
@@ -287,15 +310,50 @@ def _object_keys(s3, bucket: str) -> dict[datetime, list[str]]:
     return by_date
 
 
+def _read(s3, bucket: str, keys: list[str]) -> pa.Table:
+    """The objects' rows, each carrying the key of its object (:data:`OBJECT`)."""
+    import pyarrow.parquet as pq
+
+    parts = []
+    for key in keys:
+        part = pq.read_table(io.BytesIO(s3.get_object(Bucket=bucket, Key=key)["Body"].read()))
+        parts.append(part.append_column(OBJECT, pa.array([key] * part.num_rows, pa.string())))
+    return pa.concat_tables(parts, promote_options="default")
+
+
+def _write_chunk(
+    engine, combined: pa.Table, day: datetime, keys: Mapping[str, bytes], written: dict[str, int]
+) -> None:
+    unregistered = 0
+    for source, rows in split_by_source(combined).items():
+        if source not in keys:
+            unregistered += rows.num_rows
+            continue
+        org_id, source_id = source.split("/", 1)
+        schema = iceberg_schema(org_id, source_id)
+        for name, table in source_tables(rows, keys[source]).items():
+            write_table(engine, schema, name, table, day)
+        written[source] = written.get(source, 0) + rows.num_rows
+    if unregistered:
+        logger.info(
+            "compact traces sources: %d spans of sources no longer registered not written",
+            unregistered,
+        )
+
+
 def compact_objects(
-    s3, bucket: str, engine, keys: Mapping[str, bytes], max_files: int
+    s3, bucket: str, engine, keys: Mapping[str, bytes], max_files: int, file_chunk: int
 ) -> dict[str, int]:
     """Write the traces sources' objects into their tables and delete the objects; the rows
     written, by source key. ``keys`` holds each registered traces source's key
     (``provisa.traces.source_key``) and the key that hashes its unparsable statements. At most
-    ``max_files`` objects are taken, oldest date first; the rest wait for the next run."""
-    import pyarrow.parquet as pq
+    ``max_files`` objects are taken, oldest date first, ``file_chunk`` at a time; the rest wait
+    for the next run.
 
+    A chunk that cannot be written (an object no traces pipeline wrote, a table the engine
+    refuses) is said in an ERROR naming its objects, and its objects are kept for a later run;
+    the other chunks carry on. Its rows already written are deleted and written again then
+    (:func:`write_table`), so none is written twice."""
     by_date = _object_keys(s3, bucket)
     written: dict[str, int] = {}
     budget = max_files
@@ -304,33 +362,25 @@ def compact_objects(
             break
         taken = by_date[day][:budget]
         budget -= len(taken)
-        parts = [
-            pq.read_table(io.BytesIO(s3.get_object(Bucket=bucket, Key=k)["Body"].read()))
-            for k in taken
-        ]
-        combined = pa.concat_tables(parts, promote_options="default")
-        unregistered = 0
-        for source, rows in split_by_source(combined).items():
-            if source not in keys:
-                unregistered += rows.num_rows
-                continue
-            org_id, source_id = source.split("/", 1)
-            schema = iceberg_schema(org_id, source_id)
-            for name, table in source_tables(rows, keys[source]).items():
-                write_table(engine, schema, name, table, day)
-            written[source] = written.get(source, 0) + rows.num_rows
-        if unregistered:
-            logger.info(
-                "compact traces sources: %d spans of sources no longer registered not written",
-                unregistered,
-            )
-        deleted = s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in taken]})
-        # S3 leaves Errors out of a reply in which every object was deleted.
-        if "Errors" in deleted:
-            for err in deleted["Errors"]:
-                logger.warning(
-                    "compact traces sources: delete failed key=%s code=%s",
-                    err["Key"],
-                    err["Code"],
+        for start in range(0, len(taken), file_chunk):
+            chunk = taken[start : start + file_chunk]
+            try:
+                _write_chunk(engine, _read(s3, bucket, chunk), day, keys, written)
+            except Exception:
+                logger.exception(
+                    "compact traces sources: objects %s not written; kept for a later run",
+                    ", ".join(chunk),
                 )
+                continue
+            deleted = s3.delete_objects(
+                Bucket=bucket, Delete={"Objects": [{"Key": k} for k in chunk]}
+            )
+            # S3 leaves Errors out of a reply in which every object was deleted.
+            if "Errors" in deleted:
+                for err in deleted["Errors"]:
+                    logger.warning(
+                        "compact traces sources: delete failed key=%s code=%s",
+                        err["Key"],
+                        err["Code"],
+                    )
     return written

@@ -157,9 +157,22 @@ def db_system(span: dict[str, Any]) -> str | None:
     return _first(_attrs(span["span_attributes"]), "db.system", "db.system.name")
 
 
+#: Every node that holds a value written in the statement: each becomes a placeholder.
+_LITERALS: tuple[type[exp.Expr], ...] = (
+    exp.Literal,
+    exp.Boolean,
+    exp.HexString,
+    exp.BitString,
+    exp.ByteString,
+    exp.National,
+    exp.RawString,
+    exp.UnicodeString,
+)
+
+
 def _normalized(tree: exp.Expr, dialect: str | None) -> str:
     def _placeholder(node: exp.Expr) -> exp.Expr:
-        if isinstance(node, (exp.Literal, exp.Boolean)):
+        if isinstance(node, _LITERALS):
             return exp.Placeholder()
         return node
 
@@ -241,16 +254,25 @@ def _duration_ms(span: dict[str, Any]) -> float | None:
     return duration / 1_000_000
 
 
-def _parsed(text: str, dialect: str | None) -> exp.Expr | str:
-    """The statement's tree; else why it could not be parsed: such a statement is kept,
-    unresolved, with that reason (REQ-2452 (4))."""
+def _parsed(text: str, dialect: str | None) -> tuple[exp.Expr, str] | str:
+    """The statement's tree and its text without literals; else why it cannot be proved free of
+    literals: such a statement is kept, unresolved, with that reason (REQ-2452 (3), (4)).
+
+    A statement SQLGlot does not parse in full is a command holding its raw text, literals and
+    all (``ALTER USER bob PASSWORD '...'``); and text that still holds a quote after every
+    literal became a placeholder holds a value no rule here took out."""
     try:
         tree = sqlglot.parse_one(text, read=dialect)
     except SqlglotError as exc:
         return f"the statement could not be parsed: {type(exc).__name__}"
     if tree is None:
         return "the statement could not be parsed"
-    return tree
+    if isinstance(tree, exp.Command) or tree.find(exp.Command) is not None:
+        return "the statement is not one SQLGlot parses in full"
+    normalized = _normalized(tree, dialect)
+    if "'" in normalized or "$$" in normalized:
+        return "the statement holds a value that is not a literal SQLGlot knows"
+    return tree, normalized
 
 
 def extract(span: dict[str, Any], key: bytes) -> Extracted | None:
@@ -276,15 +298,15 @@ def extract(span: dict[str, Any], key: bytes) -> Extracted | None:
         digest = hashlib.sha256(NO_TEXT.encode()).hexdigest()
         reason: str | None = "the span carries no query text"
     else:
-        tree = _parsed(text, dialect)
-        if isinstance(tree, str):
-            reason = tree
+        parsed = _parsed(text, dialect)
+        if isinstance(parsed, str):
+            reason = parsed
             normalized = UNPARSED
             digest = hmac.new(key, text.encode(), hashlib.sha256).hexdigest()
             resolution = "unresolved"
         else:
             reason = None
-            normalized = _normalized(tree, dialect)
+            tree, normalized = parsed
             digest = hashlib.sha256(normalized.encode()).hexdigest()
             objects = _objects(statement_id, tree)
             joins = _joins(statement_id, tree)

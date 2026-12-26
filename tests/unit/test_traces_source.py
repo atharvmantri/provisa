@@ -484,6 +484,37 @@ class TestStatements:
         assert a.statement.statement_hash != b.statement.statement_hash
         assert a.objects == ()
 
+    @pytest.mark.parametrize(
+        "system, text",
+        [
+            ("postgresql", "ALTER USER bob PASSWORD 'hunter2'"),
+            ("postgresql", "CREATE USER x WITH PASSWORD 'hunter2'"),
+            ("mysql", "GRANT SELECT ON t TO u IDENTIFIED BY 'hunter2'"),
+            ("postgresql", "SELECT x'4855', N'hunter2', $$hunter2$$, E'hunter2', B'0101'"),
+            ("postgresql", "SELECT * FROM t WHERE a = U&'hunter2'"),
+            ("postgresql", "SELECT 'hunter2'::text"),
+            ("mysql", "SET password = 'hunter2'"),
+        ],
+    )
+    def test_no_value_of_a_statement_survives_in_its_text(self, system, text):
+        attrs = json.dumps({"db.system": system, "db.statement": text})
+        found = extract(_span(span_attributes=attrs), b"k")
+        assert found is not None
+        assert "hunter2" not in found.statement.statement_text
+        assert "4855" not in found.statement.statement_text
+        assert "'" not in found.statement.statement_text
+
+    def test_a_statement_sqlglot_keeps_as_a_raw_command_is_unparsed(self):
+        attrs = json.dumps(
+            {"db.system": "postgresql", "db.statement": "ALTER USER bob PASSWORD 'x'"}
+        )
+        found = extract(_span(span_attributes=attrs), b"k")
+        assert found is not None
+        assert (found.statement.statement_text, found.statement.resolution) == (
+            UNPARSED,
+            "unresolved",
+        )
+
     def test_a_span_with_no_text_gives_the_table_it_names_and_nothing_more(self):
         attrs = json.dumps({"db.system": "mongodb", "db.collection.name": "carts"})
         found = extract(_span(span_attributes=attrs), b"k")
@@ -521,6 +552,12 @@ def _written(rows):
     return pa.Table.from_pylist(rows)
 
 
+def _read_from(rows, key="trace-sources/traces/s/a.parquet"):
+    """Rows as compaction reads them: each carrying the object it was read from."""
+    table = _written(rows)
+    return table.append_column("_object", pa.array([key] * table.num_rows, pa.string()))
+
+
 class TestSourceTables:
     def test_rows_are_split_by_the_source_the_collector_set(self):
         from provisa.traces.compact import split_by_source
@@ -552,7 +589,7 @@ class TestSourceTables:
             [{"attributes": {}, "span_id": "aa", "trace_id": "bb", "trace_state": ""}]
         )
         tables = source_tables(
-            _written(
+            _read_from(
                 [
                     _span(events_json=events, links_json=links),
                     _span(span_id="c1", span_kind=1, span_attributes=None),
@@ -576,6 +613,13 @@ class TestSourceTables:
         assert tables["db_statements"].num_rows == 1
         assert tables["db_statement_objects"].num_rows == 2
         assert tables["db_statement_joins"].num_rows == 1
+        # The objects and joins of a statement are keyed by its trace and span.
+        for name in ("db_statement_objects", "db_statement_joins"):
+            for row in tables[name].to_pylist():
+                assert (row["trace_id"], row["statement_id"]) == (
+                    "0af7651916cd43dd8448eb211c80319c",
+                    "b7ad6b7169203331",
+                )
 
 
 class _Engine(RendersTrees):
@@ -590,6 +634,7 @@ class _Engine(RendersTrees):
         if sql.startswith("SHOW COLUMNS"):
             return SimpleNamespace(
                 rows=[
+                    ("_object", "varchar"),
                     ("trace_id", "varchar"),
                     ("span_id", "varchar"),
                     ("event_index", "integer"),
@@ -612,6 +657,7 @@ class TestWrittenIntoTheSourcesOwnTables:
         table = pa.Table.from_pylist(
             [
                 {
+                    "_object": "trace-sources/traces/s/a.parquet",
                     "trace_id": "t",
                     "span_id": "s",
                     "event_index": 0,
@@ -628,6 +674,10 @@ class TestWrittenIntoTheSourcesOwnTables:
         assert engine.statements[0] == f'CREATE SCHEMA IF NOT EXISTS otel."{schema}"'
         assert engine.statements[1].startswith(
             f'CREATE TABLE IF NOT EXISTS otel."{schema}"."span_events"'
+        )
+        assert engine.statements[2] == (
+            f'DELETE FROM otel."{schema}"."span_events" '
+            "WHERE \"_object\" IN ('trace-sources/traces/s/a.parquet')"
         )
         insert = engine.statements[-1]
         assert insert.startswith(f'INSERT INTO otel."{schema}"."span_events"')
@@ -696,7 +746,7 @@ class TestCompaction:
                 f"traces/provisa/{day}/c.parquet": b"not read",
             }
         )
-        out = compact.compact_objects(s3, "provisa-otel", object(), {"acme/orders": b"k"}, 100)
+        out = compact.compact_objects(s3, "provisa-otel", object(), {"acme/orders": b"k"}, 100, 10)
         assert out == {"acme/orders": 1}
         assert s3.listed == [f"{OBJECT_PREFIX}traces/"]
         schema = iceberg_schema("acme", "orders")
@@ -713,8 +763,61 @@ class TestCompaction:
         s3 = _S3(
             {f"{OBJECT_PREFIX}traces/s/{day}/{i}.parquet": _parquet([_span()]) for i in range(3)}
         )
-        compact.compact_objects(s3, "b", object(), {"acme/orders": b"k"}, 2)
+        compact.compact_objects(s3, "b", object(), {"acme/orders": b"k"}, 2, 1)
         assert len(s3.objects) == 1
+
+    def test_a_chunk_that_cannot_be_written_keeps_its_objects_and_the_rest_carry_on(
+        self, monkeypatch, caplog
+    ):
+        from provisa.traces import compact
+
+        written: list[str] = []
+        monkeypatch.setattr(
+            compact,
+            "write_table",
+            lambda engine, schema, name, table, day: written.append(name),
+        )
+        day = "year=2026/month=12/day=26/hour=10"
+        untagged = json.dumps({"service.name": "web"})
+        bad = f"{OBJECT_PREFIX}traces/a/{day}/1.parquet"
+        good = f"{OBJECT_PREFIX}traces/b/{day}/2.parquet"
+        s3 = _S3(
+            {
+                bad: _parquet([_span(resource_attributes=untagged)]),
+                good: _parquet([_span()]),
+            }
+        )
+        with caplog.at_level("ERROR"):
+            out = compact.compact_objects(s3, "b", object(), {"acme/orders": b"k"}, 10, 1)
+        assert out == {"acme/orders": 1}
+        assert list(s3.objects) == [bad]
+        assert bad in caplog.text and "kept for a later run" in caplog.text
+        assert "spans" in written
+
+    def test_each_row_carries_the_object_it_was_read_from(self, monkeypatch):
+        from provisa.traces import compact
+
+        seen: dict[str, set[str]] = {}
+        monkeypatch.setattr(
+            compact,
+            "write_table",
+            lambda engine, schema, name, table, day: seen.setdefault(name, set()).update(
+                table.column("_object").to_pylist()
+            ),
+        )
+        day = "year=2026/month=12/day=26/hour=10"
+        key = f"{OBJECT_PREFIX}traces/s/{day}/1.parquet"
+        compact.compact_objects(
+            _S3({key: _parquet([_span()])}), "b", object(), {"acme/orders": b"k"}, 10, 10
+        )
+        assert seen == {
+            "spans": {key},
+            "span_events": set(),
+            "span_links": set(),
+            "db_statements": {key},
+            "db_statement_objects": {key},
+            "db_statement_joins": {key},
+        }
 
 
 class TestDescriptor:
