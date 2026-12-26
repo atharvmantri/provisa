@@ -1,0 +1,131 @@
+"""PROBE (not committed): kept_reads_main with measurements of where a save's time goes."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import time
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+import tests.kept_reads_main as base
+from provisa.api import rebuild_trace
+
+app = base.app
+
+_lag = {"loop": [], "gil": []}
+_records: list[dict] = []
+_saves: list[dict] = []
+
+
+def _gil_sampler() -> None:
+    while True:
+        at = time.perf_counter()
+        time.sleep(0.002)
+        _lag["gil"].append(time.perf_counter() - at - 0.002)
+
+
+threading.Thread(target=_gil_sampler, daemon=True, name="probe-gil").start()
+
+_finished = rebuild_trace.finished
+
+
+def _kept_finished(record, *, slow_s):
+    _records.append(
+        {
+            "cause": record.cause,
+            "outcome": record.outcome,
+            "waited": round(record.waited_s, 3),
+            "took": round(record.took_s, 3),
+            "phases": [(n, round(s, 3)) for n, s in record.phases],
+            "cpu": getattr(record, "_probe_cpu", None),
+            "at": time.time(),
+        }
+    )
+    return _finished(record, slow_s=slow_s)
+
+
+rebuild_trace.finished = _kept_finished
+
+_phase = rebuild_trace.BuildRecord.phase
+
+
+def _cpu_phase(self, name):
+    now = time.thread_time()
+    cpu = getattr(self, "_probe_cpu", None)
+    if cpu is None:
+        cpu = self._probe_cpu = []
+    if cpu:
+        cpu[-1][1] = round(now - cpu[-1][1], 3)
+    cpu.append([name, now])
+    return _phase(self, name)
+
+
+rebuild_trace.BuildRecord.phase = _cpu_phase
+
+
+async def _loop_sampler() -> None:
+    while True:
+        at = time.perf_counter()
+        await asyncio.sleep(0.005)
+        _lag["loop"].append(time.perf_counter() - at - 0.005)
+
+
+def _stats(xs):
+    if not xs:
+        return {}
+    s = sorted(xs)
+    return {
+        "n": len(s),
+        "p50_ms": round(s[len(s) // 2] * 1000, 2),
+        "p99_ms": round(s[int(len(s) * 0.99)] * 1000, 2),
+        "max_ms": round(s[-1] * 1000, 2),
+        "sum_s": round(sum(s), 2),
+    }
+
+
+def _threads() -> dict:
+    out = {}
+    if not os.path.isdir("/proc/self/task"):
+        return out
+    tick = os.sysconf("SC_CLK_TCK")
+    for tid in os.listdir("/proc/self/task"):
+        try:
+            with open(f"/proc/self/task/{tid}/stat") as f:
+                stat = f.read()
+            with open(f"/proc/self/task/{tid}/comm") as f:
+                comm = f.read().strip()
+        except OSError:
+            continue
+        fields = stat[stat.rindex(")") + 2 :].split()
+        out[f"{comm}:{tid}"] = (int(fields[11]) + int(fields[12])) / tick
+    return out
+
+
+_started = [False]
+
+
+async def _probe(request: Request) -> JSONResponse:
+    if not _started[0]:
+        _started[0] = True
+        base.asyncio.get_running_loop().create_task(_loop_sampler())
+    out = {
+        "loop": _stats(_lag["loop"]),
+        "gil": _stats(_lag["gil"]),
+        "records": list(_records),
+        "threads": _threads(),
+        "main_tid": threading.main_thread().native_id,
+        "pid": os.getpid(),
+    }
+    if request.query_params.get("reset"):
+        _lag["loop"].clear()
+        _lag["gil"].clear()
+        _records.clear()
+    return JSONResponse(out)
+
+
+from starlette.routing import Route  # noqa: E402
+
+base._OWN.routes.append(Route("/test/probe-save", _probe))
