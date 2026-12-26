@@ -577,19 +577,22 @@ async def _put_back_indexes(
     state: Any, session: TempSession, made: dict[str, tuple[str, str, tuple[str, ...]]]
 ) -> None:
     """Drop each session index of ``made``, those the statement left, the session did not hold
-    before it, and make again each it dropped."""
+    before it, and make again each it dropped. A statement that left the session's indexes as
+    it found them asks nothing of the store."""
     from provisa.pgwire import temp_exec
 
+    g = graph(session)
+    held, left = set(g.indexes.values()), set(made.values())
+    if held == left:
+        return
     writer = temp_exec.in_place(state)
     if writer is None:
         return
-    g = graph(session)
-    held = set(g.indexes.values())
-    for kind, of, props in set(made.values()) - held:
+    for kind, of, props in left - held:
         table = index_table(g, kind, of)
         if table in session.tables:
             await temp_exec.drop_lookup_index(session, table, props, writer)
-    for kind, of, _props in held - set(made.values()):
+    for kind, of, _props in held - left:
         await build_indexes(session, index_table(g, kind, of), writer)
 
 
