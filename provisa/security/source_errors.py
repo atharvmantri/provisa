@@ -626,14 +626,18 @@ _CLICKHOUSE_CAST = re.compile(
 #: the quotes and can hold anything: a source's function can RAISE a row's value as its message,
 #: so a message is told as one only where it is the whole sentence.
 _POSTGRES_QUOTING = tuple(
-    (re.compile(rf"{sentence}(?:\n.*)?", re.DOTALL), told_as)
+    (re.compile(rf"{sentence}(?:{_ADDED.pattern})?\s*", re.DOTALL), told_as)
     for sentence, told_as in (
         (
             r'(?:invalid input syntax for type|invalid input value for enum) (?:"[^"\n]*"|[^:"\n])+?'
             r': ".*"',
             _CONVERTED,
         ),
-        (r'value ".*" is out of range for type [a-z][a-z ]*', "value out of range"),
+        (
+            r'value ".*" is out of range for type (?:smallint|integer|bigint|oid|real'
+            r"|double precision)",
+            "value out of range",
+        ),
         (r'date/time field value out of range: ".*"', "value out of range"),
     )
 )
@@ -673,6 +677,10 @@ _POSTGRES_SAID = tuple(
         ),
     )
 )
+#: DuckDB's own sentence of a key two transactions both wrote, whole, as its commit says it.
+_DUCKDB_DUPLICATE = re.compile(
+    r'PRIMARY KEY or UNIQUE constraint violation: duplicate key ".*"', re.DOTALL
+)
 #: DuckDB's own sentences of a conflict between transactions, whole, as its commit says them
 #: after ``Failed to commit``, and what each is told as: the key it names is not told.
 _DUCKDB_CONFLICT = (
@@ -685,7 +693,11 @@ _DUCKDB_CONFLICT = (
     (re.compile(r"Conflict on update!?"), "Conflict on update"),
 )
 #: PostgreSQL's sentence of a grant a login lacks, whole, told without the name it ends with.
-_POSTGRES_DENIED = re.compile(r"permission denied for [a-z ]+ [^\n]+")
+_POSTGRES_DENIED = re.compile(
+    r"permission denied for (?:table|view|materialized view|foreign table|sequence|schema"
+    r"|database|function|procedure|routine|aggregate|type|domain|language|large object"
+    r"|tablespace|foreign-data wrapper|foreign server|column \S+ of relation) \S+"
+)
 #: DuckDB's errors of a value, by class.
 _DUCKDB_SAYS = {
     "ConversionException": _CONVERTED,
@@ -1070,22 +1082,57 @@ def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError |
 def _raises_a_value(statement: BoundStatement, raises_with: str) -> bool:
     """Whether ``statement`` calls its engine's raise ``raises_with`` on a message that is neither
     a constant nor starts with Provisa's mark: a value it reads can then be the message, mark and
-    all. A form of Provisa's writes the mark first; a macro or a function of Provisa's that raises
-    is called by its own name, its body writing the mark first; a constant holds no row's value.
-    A call written anywhere, a string's included, counts: the mark is then not honoured, and
-    nothing is read of the value."""
-    if raises_with == _RAISED_WITH["clickhouse"]:
-        return False  # throwIf's message is a constant (REQ-2236): never a value a row holds
+    all (ClickHouse's throwIf takes a column's, or a subquery's). A form of Provisa's writes the
+    mark first; a macro or a function of Provisa's that raises is called by its own name, its body
+    writing the mark first; a constant holds no row's value. A call written anywhere, a string's
+    included, counts: the mark is then not honoured, and nothing is read of the value."""
     call = re.compile(rf'(?<![\w$])"?{raises_with}"?\s*\(\s*', re.IGNORECASE)
     text = statement.text
-    return any(
-        not text.startswith(f"'{MARK}", c.end()) and _CONSTANT.match(text, c.end()) is None
-        for c in call.finditer(text)
-    )
+    for called in call.finditer(text):
+        at = _argument(text, called.end(), _MESSAGE_ARGUMENT[raises_with])
+        if at is None:
+            continue  # no message: the engine raises its own words
+        if not text.startswith(f"'{MARK}", at) and _CONSTANT.match(text, at) is None:
+            return True
+    return False
 
 
+#: Which argument of each engine's raise is its message, counted from 0.
+_MESSAGE_ARGUMENT = {
+    _RAISED_WITH["duckdb"]: 0,
+    _RAISED_WITH["trino"]: 0,
+    _RAISED_WITH["clickhouse"]: 1,
+}
 #: A string constant that is the whole of a call's argument.
-_CONSTANT = re.compile(r"'(?:[^']|'')*'\s*\)")
+_CONSTANT = re.compile(r"'(?:[^']|'')*'\s*[,)]")
+#: What ``_argument`` steps over whole: a string, or a quoted name.
+_QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+
+
+def _argument(text: str, start: int, index: int) -> int | None:
+    """Where argument ``index`` of the call whose arguments start at ``start`` in ``text`` starts;
+    None where the call ends before it."""
+    depth, at = 0, start
+    while index:
+        if at >= len(text):
+            return None
+        quoted = _QUOTED.match(text, at)
+        if quoted is not None:
+            at = quoted.end()
+            continue
+        char = text[at]
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif char == "," and depth == 0:
+            index -= 1
+        at += 1
+    while at < len(text) and text[at].isspace():
+        at += 1
+    return at
 
 
 def _raised_by_its_engine(exc: Exception, text: str) -> bool:
@@ -1153,6 +1200,9 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
         words = _of_the_connection(exc, said) or _of_a_file(exc, said)
         return _made(exc, kind + (words or _what_failed(exc, said, names)), None)
     doing = attached["doing"]
+    committed = _committed(exc, attached["why"].strip(), names)
+    if committed is not None:
+        return _made(exc, f"{kind}{doing}: {committed}", None)
     quoting = next(
         (said for whole, said in _POSTGRES_QUOTING if whole.fullmatch(attached["why"])), None
     )
@@ -1178,8 +1228,18 @@ def _attached_said(exc: Exception, why: str, names: _Names) -> str:
             return _said(_served(_Failed(kind)._replace(**named), names))
     if _POSTGRES_DENIED.fullmatch(why):
         return "permission denied"
-    conflict = next((said for whole, said in _DUCKDB_CONFLICT if whole.fullmatch(why)), None)
-    return conflict or _condition(exc, driver_sqlstate(exc))
+    return _condition(exc, driver_sqlstate(exc))
+
+
+def _committed(exc: Exception, why: str, names: _Names) -> str | None:
+    """What is said of what DuckDB's own commit (its TransactionException) said after ``Failed to
+    commit``, ``why`` whole: one of its sentences (:data:`_DUCKDB_CONFLICT`, a duplicate key), the
+    key it names not told; None for any other."""
+    if type(exc).__name__ != "TransactionException":
+        return None
+    if _DUCKDB_DUPLICATE.fullmatch(why):
+        return _said(_served(_Failed("unique"), names))
+    return next((said for whole, said in _DUCKDB_CONFLICT if whole.fullmatch(why)), None)
 
 
 def _cast_failed(exc: Exception, text: str) -> bool:
