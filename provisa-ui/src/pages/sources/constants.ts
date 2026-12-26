@@ -156,6 +156,8 @@ export const BRAND_SETUP: Record<string, BrandSetupField[]> = {
       placeholder: "https://datahub.example.com/gms",
     },
   ],
+  // REQ-2495: the host the Looker instance runs at; its API is under /api/4.0.
+  looker: [{ ...BRAND_BASE_URL_FIELD, placeholder: "https://example.cloud.looker.com" }],
   shopify: [
     {
       name: "store",
