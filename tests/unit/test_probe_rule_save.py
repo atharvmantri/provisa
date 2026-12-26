@@ -155,7 +155,6 @@ def _round(boot, label, reads, saves, capsys):
                     "gil": p1["gil"],
                     "cpu": _cpu(p0["threads"], p1["threads"], p1["main_tid"], p1["names"]),
                     "settle": p1["settle"],
-                    "frames": p1["frames"],
                     "kept": _state(boot)["served"] - k0,
                     "reads": count["reads"] - r0,
                 }

@@ -53,7 +53,7 @@ def _gil_sampler() -> None:
         time.sleep(0.002)
         _lag["gil"].append(time.perf_counter() - at - 0.002)
         n += 1
-        if n % 5 == 0:
+        if False:
             names = {t.ident: t.name for t in threading.enumerate()}
             for ident, frame in sys._current_frames().items():
                 name = names.get(ident, str(ident))
