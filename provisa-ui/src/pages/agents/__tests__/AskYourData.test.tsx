@@ -447,11 +447,11 @@ describe("the question box", () => {
   it("opens the guidance from its link only", async () => {
     open();
     const link = await screen.findByRole("button", { name: "How to write a good question" });
-    expect(screen.queryByText(/not synonyms/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Synonyms often work/)).not.toBeInTheDocument();
     await userEvent.click(link);
     expect(
       await screen.findByText(
-        "Use the names of your entities, not synonyms (Orders, not purchases)",
+        "Synonyms often work, but the names in your model are the most accurate (Orders rather than purchases)",
       ),
     ).toBeInTheDocument();
   });

@@ -1583,10 +1583,16 @@ export interface EngineRegistryEntry {
   /** The part of `dev_live_source_types` whose built sources the engine refuses by name for want
    *  of the identity directory shared with its server (a Postgres engine). */
   identity_gated_source_types?: string[];
+  /** REQ-2492: every type this engine reaches, by its reach label, as the server computes it. */
+  source_type_reach?: Record<string, SourceTypeReach>;
   /** What this install could not load for the engine (its driver library), or null: an
    *  unavailable engine reaches nothing and cannot be selected. */
   unavailable?: string | null;
 }
+
+/** REQ-2492: a type's reach on an engine: read in place (live; in dev mode alone for a code
+ *  type), written by its own process (push), or a copy Provisa refreshes (pull). */
+export type SourceTypeReach = "live" | "live_dev" | "live_dev_identity" | "push" | "pull";
 
 export interface FederationEngineState {
   /** The engine the service is actually running (resolved at boot), not the persisted selection. */
@@ -1609,7 +1615,7 @@ export interface FederationEngineState {
  *  none of the engine settings, which are the platform's. */
 export interface SourceReach {
   engine: string;
-  engines: Pick<
+  engines: (Pick<
     EngineRegistryEntry,
     | "key"
     | "label"
@@ -1618,7 +1624,8 @@ export interface SourceReach {
     | "identity_gated_source_types"
     | "reachable_source_types"
     | "unavailable"
-  >[];
+  > &
+    Required<Pick<EngineRegistryEntry, "source_type_reach">>)[];
 }
 
 export async function fetchSourceReach(): Promise<SourceReach> {
@@ -2317,6 +2324,78 @@ export async function fetchApprovedJoins(): Promise<ApprovedJoin[]> {
   });
   if (!resp.ok) throw new Error(await refusal(resp, "fetchApprovedJoins"));
   return ((await resp.json()) as { joins: ApprovedJoin[] }).joins;
+}
+
+/** REQ-2429: what the SQL page's Canvas draws of a statement, as the server parses it. */
+/** The join types the Canvas offers. */
+export type SqlJoinType = "inner" | "left" | "right" | "full";
+
+export interface SqlCanvasModel {
+  tables: { alias: string; tableId: number }[];
+  joins: {
+    fromAlias: string;
+    fromColumn: string;
+    toAlias: string;
+    toColumn: string;
+    approved: boolean;
+    /** The alias of the table this line's join brings in, and that join's type: null for a kind
+     * the Canvas does not offer. Every line of a composite key is of the one join. */
+    joined: string;
+    type: SqlJoinType | null;
+  }[];
+  columns: { alias: string; column: string }[];
+  /** The aliases the select list reads with a star: no column of theirs is ticked. */
+  star: string[];
+  metric: { name: string; dimensions: string[] } | null;
+  /** What the Canvas cannot draw, read only: its kind (where, cte, select ...) and its SQL. */
+  also: { kind: string; sql: string }[];
+  editable: boolean;
+  /** The statement does not parse: the parser's message and position. */
+  error: { message: string; line: number | null; col: number | null } | null;
+}
+
+/** REQ-2429: one Canvas edit of the statement. */
+export type SqlCanvasEdit =
+  | { op: "addTable"; tableId: number }
+  | { op: "removeTable"; alias: string }
+  | { op: "toggleColumn"; alias: string; column: string }
+  | {
+      op: "addJoin" | "removeJoin";
+      fromAlias: string;
+      fromColumn: string;
+      toAlias: string;
+      toColumn: string;
+    }
+  | { op: "setJoinType"; alias: string; type: SqlJoinType }
+  // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
+  | { op: "toggleDimension"; dimension: string }
+  | { op: "removeStatement" };
+
+/** REQ-2429: what the Canvas draws of ``sql`` (POST /data/sql/canvas). The UI parses no SQL. */
+export async function fetchSqlCanvas(sql: string, signal?: AbortSignal): Promise<SqlCanvasModel> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas`, {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "fetchSqlCanvas"));
+  return (await resp.json()) as SqlCanvasModel;
+}
+
+/** REQ-2429: ``sql`` with one Canvas edit applied by the server to its FROM/JOIN clauses and
+ * select list, everything else as written (POST /data/sql/canvas/edit). */
+export async function editSqlCanvas(
+  sql: string,
+  edit: SqlCanvasEdit,
+): Promise<{ sql: string; canvas: SqlCanvasModel }> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas/edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql, edit }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "editSqlCanvas"));
+  return (await resp.json()) as { sql: string; canvas: SqlCanvasModel };
 }
 
 /** The statements of a batch, as /data/sql splits it (a `;` in a string, a comment or a
