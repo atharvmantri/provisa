@@ -719,7 +719,7 @@ async def test_a_column_named_anew_is_read_by_the_name_it_had(engine, monkeypatc
 _NOT_KNOWN = [
     "SELECT id, a FROM (SELECT * RENAME (title AS a) FROM s.dept) z",
     "SELECT id, a FROM (SELECT * EXCLUDE (region) FROM s.dept) AS z(id, a)",
-    "SELECT id, v AS a FROM s.dept UNPIVOT (v FOR k IN (title))",
+    "SELECT id, v AS a FROM s.dept UNPIVOT (v FOR k IN (title)) AS u",
     "SELECT id, list_aggregate([title], 'string_agg', '') AS a FROM s.dept",
     "SELECT id, title AS b, b || '' AS a FROM s.dept",
 ]
