@@ -34,6 +34,7 @@ from provisa.gql.translator import cypher_to_sql
 from provisa.pgwire import temp_exec
 from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit import node_numbers_in_duckdb
+from tests.unit.table_ids import table_id
 
 _DUCK = {
     "text": "TEXT",
@@ -60,7 +61,7 @@ def model_node(label: str, columns: dict[str, str], domain: str | None = None) -
         type_name=label,
         domain_label=domain,
         table_label=label,
-        table_id=abs(hash(label)) % 1000,
+        table_id=table_id(label),
         source_id="s",
         id_column="id",
         pk_columns=["id"],
