@@ -1187,7 +1187,7 @@ async def _bound_statement(
     state: Any,
     ctx: Any,
     table_ids: tuple[int, ...],
-    role_id: str,
+    read_keys: Callable[[Any], Awaitable[list]],
     *,
     code_table_ids: tuple[int, ...],
     kept_unbound: bool,
@@ -1196,7 +1196,9 @@ async def _bound_statement(
     lowering that names no parameter column (``kept_unbound``: :func:`_kept_binds` decided it once,
     on the kept tree) has nothing to bind -- ``nf_extractor.bind_parameters`` returns such a
     statement as it is -- so it is returned as it is without deriving the binding's inputs (the
-    context's and code tables' parameters, the frozen and real parameter columns) per call."""
+    context's and code tables' parameters, the frozen and real parameter columns) per call.
+    ``read_keys``: a read cut out of the governed statement, routed as a step of it
+    (:func:`_key_reader`)."""
     from provisa.compiler.nf_extractor import Bound
 
     if kept_unbound:
@@ -1209,9 +1211,30 @@ async def _bound_statement(
         state,
         ctx,
         table_ids,
-        role_id,
+        read_keys,
         context_parameters(ctx) - _code_parameters(state, code_table_ids, tree),
     )
+
+
+def _key_reader(
+    table_ids: tuple[int, ...],
+    gov_ctx: Any,
+    route: Callable[[Any, tuple[int, ...]], Awaitable["_Plan"]],
+) -> Callable[[Any], Awaitable[list]]:  # REQ-1986, REQ-039
+    """The read of a parameter's values (``materialization._join_keys``): ``route`` routes a read
+    cut out of the governed statement as a step of it, given the statement's own tables it reads
+    (of ``table_ids``) -- the parameter's own table is not among them -- and the first value of
+    each row it answers is returned. It is the statement's one record (no audit row of its own)."""
+
+    async def read(key: Any) -> list:
+        from provisa.compiler.stage2 import read_table_ids
+
+        reads = set(read_table_ids(key, gov_ctx))
+        plan = await route(key, tuple(t for t in table_ids if t in reads))
+        plan.audit = None  # the statement's one record is its own
+        return [row[0] for row in (await _execute_plan(plan)).rows]
+
+    return read
 
 
 async def _kept_engine_form(
@@ -4312,6 +4335,17 @@ def _returning_reads(tree: Any, gov_ctx: Any) -> set[int]:  # REQ-1366
     return {table for part in [*parts, *led] for table in read_table_ids(part, gov_ctx)}
 
 
+def _other_sources(sources: list[str], named: set[str]) -> str:  # REQ-039
+    """What a refusal says a write reads of ``sources`` besides its target's: those the tables its
+    statement names are of (``named``), and that a row rule reads another, never which -- what a
+    rule reads is the administrator's, not the caller's to be told."""
+    said = [source for source in sources if source in named]
+    told = [f"source(s) {', '.join(said)}"] if said else []
+    if len(said) < len(sources):
+        told.append("another source through a row rule")
+    return " and ".join(told)
+
+
 async def _keyed_write_plan(
     governed: "_Governed | _CompiledWrite",
     table_id: int,
@@ -4354,11 +4388,12 @@ async def _keyed_write_plan(
     if elsewhere:
         write = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
         name = write.this.name if write is not None else "?"
+        named = {held[t] for t in governed.table_ids}
         if not isinstance(write, (exp.Update, exp.Delete)):
             raise PermissionError(
-                f"[V006] a write to {name!r} reads source(s) {', '.join(elsewhere)} besides its "
-                f"own ({target_source}); only an UPDATE or a DELETE is carried across sources, "
-                "by its keys"
+                f"[V006] a write to {name!r} reads {_other_sources(elsewhere, named)} besides "
+                f"its own ({target_source}); only an UPDATE or a DELETE is carried across "
+                "sources, by its keys"
             )
         if write is not tree:
             # The write's RETURNING list, read over the rows it returns (stage2._read_returned):
@@ -4369,9 +4404,9 @@ async def _keyed_write_plan(
             beyond = sorted({held[t] for t in _returning_reads(tree, gov_ctx)} - {target_source})
             if beyond:
                 raise PermissionError(
-                    f"[V006] the RETURNING of a write to {name!r} reads source(s) "
-                    f"{', '.join(beyond)} besides its own ({target_source}); a write carried "
-                    "across sources by its keys returns only its target's columns"
+                    f"[V006] the RETURNING of a write to {name!r} reads "
+                    f"{_other_sources(beyond, named)} besides its own ({target_source}); a write "
+                    "carried across sources by its keys returns only its target's columns"
                 )
         key = list(
             gov_ctx.pk_columns.get(table_id)
@@ -4379,8 +4414,9 @@ async def _keyed_write_plan(
         )
         if not key:
             raise PermissionError(
-                f"[V006] {name!r} has no registered primary key: a write that reads source(s) "
-                f"{', '.join(elsewhere)} besides its own ({target_source}) is carried by its keys"
+                f"[V006] {name!r} has no registered primary key: a write that reads "
+                f"{_other_sources(elsewhere, named)} besides its own ({target_source}) is carried "
+                "by its keys"
             )
     two = split(tree, key)
     if elsewhere:
@@ -5080,7 +5116,23 @@ async def route_governed(
         ctx,
         # REQ-2099: a feed's source is read inside an expanded view body too.
         (*_table_ids, *_views_read),
-        role_id,
+        _key_reader(
+            governed.table_ids,
+            governed.gov_ctx,
+            lambda key, ids: route_governed(
+                _step(
+                    governed,
+                    key,
+                    sql=key.sql(dialect="postgres"),
+                    parsed=key.copy(),
+                    comment_params=None,
+                    memo={},
+                    table_ids=ids,
+                ),
+                as_of=as_of,
+                approval_asked=approval_asked,
+            ),
+        ),
         code_table_ids=_table_ids,
         kept_unbound=_physical is _kept and not _kept_binds(governed.memo),
     )
@@ -9519,46 +9571,55 @@ async def _route_compiled(
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 
-    if _is_write:
-        # A write in steps: its key read, and each write by key, routed here as the governed
-        # statements they are, so what the write was governed with holds on the rows it reads.
-        assert _written_table_id is not None
-        from provisa.compiler.directives import NO_CACHE_HINT
-        from provisa.compiler.sql_rewrite import governed_step
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.sql_rewrite import governed_step
 
-        async def _routed(statement: Any, values: list | None) -> _Plan:
-            return await _route_compiled(
-                sql,
-                role_id,
-                state,
-                role=role,
-                ctx=ctx,
-                gov_ctx=gov_ctx,
-                governed_sql=statement.sql(dialect="postgres"),
-                governed_tree=governed_step(statement.copy()),
-                compiled_tree=statement,
-                table_ids=table_ids,
-                views_read=views_read,
-                audit=None,  # the statement's one record is the write's
-                cache_hint=NO_CACHE_HINT,
-                exec_params=values,
-                api_args=None,
-                deliver=None,
-                buffered=False,
-                memo={},
-                cache_params=list(values or []),
-                cache_missed=(),
-                row_level=_RowLevelBounds.of(
-                    functools.partial(_kept_pk_bounds, {}, statement, state, values)
-                ),
-                travel=travel,
-                as_of=as_of,
-                steward_hint=steward_hint,
-                approval_asked=approval_asked,
-            )
+    async def _routed_step(
+        statement: Any,
+        values: list | None,
+        *,
+        step_table_ids: tuple[int, ...] = table_ids,
+        step_travel: Any = travel,
+        step_as_of: str | None = as_of,
+    ) -> _Plan:
+        # A statement cut out of the governed one, routed here as the governed statement it is,
+        # so what the statement was governed with holds on the rows it reads.
+        return await _route_compiled(
+            sql,
+            role_id,
+            state,
+            role=role,
+            ctx=ctx,
+            gov_ctx=gov_ctx,
+            governed_sql=statement.sql(dialect="postgres"),
+            governed_tree=governed_step(statement.copy()),
+            compiled_tree=statement,
+            table_ids=step_table_ids,
+            views_read=views_read,
+            audit=None,  # the statement's one record is its own
+            cache_hint=NO_CACHE_HINT,
+            exec_params=values,
+            api_args=None,
+            deliver=None,
+            buffered=False,
+            memo={},
+            cache_params=list(values or []),
+            cache_missed=(),
+            row_level=_RowLevelBounds.of(
+                functools.partial(_kept_pk_bounds, {}, statement, state, values)
+            ),
+            travel=step_travel,
+            as_of=step_as_of,
+            steward_hint=steward_hint,
+            approval_asked=approval_asked,
+        )
+
+    if _is_write:
+        # A write in steps: its key read, and each write by key.
+        assert _written_table_id is not None
 
         async def _read_keys(read_tree: Any) -> _Plan:
-            return await _routed(read_tree, exec_params)
+            return await _routed_step(read_tree, exec_params)
 
         _written = _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx, ctx)
         if is_code_table(state, _written_table_id):
@@ -9582,7 +9643,7 @@ async def _route_compiled(
             audit=audit,
             state=state,
             read=_read_keys,
-            route_write=_routed,
+            route_write=_routed_step,
             ctx=ctx,
             approval_asked=approval_asked,
         )
@@ -9651,7 +9712,15 @@ async def _route_compiled(
         ctx,
         # REQ-2099: a feed's source is read inside an expanded view body too.
         (*_table_ids, *views_read),
-        role_id,
+        _key_reader(
+            table_ids,
+            gov_ctx,
+            # Cut out after the statement's times were read (read_views_at, read_logs,
+            # read_snapshots, read_history above): it reads at none again.
+            lambda key, ids: _routed_step(
+                key, None, step_table_ids=ids, step_travel=as_travel(None), step_as_of=None
+            ),
+        ),
         code_table_ids=_table_ids,
         kept_unbound=_exec_tree is _kept and not _kept_binds(memo),
     )

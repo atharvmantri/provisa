@@ -10,8 +10,9 @@
 
 """A statement Provisa writes from one it has judged is not refused for Provisa's own names in it
 (REQ-266): the read of a parameter's values and of a kept mutation over a view with rules of its
-own, a code table's key read. Each is governed as the role -- its rows here, on DuckDB and
-ClickHouse -- and a client's statement of the same words is refused still."""
+own, a code table's key read. The parameter's values are read as a step of the governed statement,
+the others governed as the role -- their rows here, on DuckDB and ClickHouse -- and a client's
+statement of the same words is refused still."""
 
 # Requirements: REQ-266, REQ-913, REQ-1986, REQ-1942
 
@@ -76,12 +77,21 @@ def routed(monkeypatch):
 async def _keys(column: str) -> list:
     """What ``IN (SELECT <column> FROM s.cheap)`` gives an operation's parameter."""
     governed = await _pipeline.govern_statement(f"SELECT c.{column} FROM s.cheap c", "analyst")
-    values = governed.tree.sql(dialect="postgres")
-    assert SOURCE_NAME in values
-    read = f'SELECT p.id FROM {_PET} WHERE p."_nf_petId" IN ({values})'
-    bound = bind_parameters(sqlglot.parse_one(read, read="postgres"), [], _TYPES)
+    assert SOURCE_NAME in governed.tree.sql(dialect="postgres")
+    # The governed statement's own tree, with what governance marked on it, as the binder reads it.
+    values = governed.tree.copy()
+    values.set("limit", None)
+    read = sqlglot.parse_one(f'SELECT p.id FROM {_PET} WHERE p."_nf_petId" IN (SELECT 1)')
+    read.find(sqlglot.exp.In).set("query", sqlglot.exp.Subquery(this=values))
+    bound = bind_parameters(read, [], _TYPES)
     (join,) = bound.joins
-    return await materialization._join_keys(join, governed.ctx, "analyst")
+
+    async def step(key, table_ids):
+        # The step as routed: the governed statement's, of the tables the read is of.
+        return _pipeline._step(governed, key, parsed=key.copy(), memo={}, table_ids=table_ids)
+
+    read = _pipeline._key_reader(governed.table_ids, governed.gov_ctx, step)
+    return await materialization._join_keys(join, governed.ctx, read)
 
 
 @pytest.mark.asyncio

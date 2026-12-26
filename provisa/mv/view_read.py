@@ -996,6 +996,7 @@ async def _refuse_earlier(
     definition's version, where the view's valid time is not part of its key."""
     from sqlglot import exp  # noqa: PLC0415
 
+    from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
     from provisa.mv.bitemporal import SOURCE_TO, AsOf  # noqa: PLC0415
     from provisa.mv.coordination import log_since  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
@@ -1005,7 +1006,8 @@ async def _refuse_earlier(
         refuse_earlier_definition,
     )
 
-    said = as_travel(travel).at(_said_name(reference, view))
+    # REQ-1893: a rule governance applies reads the history as it is now.
+    said = None if reads_now(reference) else as_travel(travel).at(_said_name(reference, view))
     _, spec = _bitemporal_reads(state)[view]
     tells_next = spec.valid_column is not None and spec.valid_column not in spec.key
     if said is None and not tells_next:

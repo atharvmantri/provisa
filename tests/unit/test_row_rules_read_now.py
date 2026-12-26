@@ -19,6 +19,7 @@ and allows 7 since."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,6 +33,7 @@ from provisa.mv.models import MVStatus
 from provisa.pgwire import _pipeline
 from provisa.transpiler.router import Route
 from tests.unit.test_history_view_rights import (  # noqa: F401
+    CUSTOMER,
     FIRST,
     HIST,
     NOW,
@@ -48,7 +50,7 @@ _KEPT_GET = CompiledQueryCache.get
 #: The router itself, which the model of these tests stands in for.
 _ROUTER = _pipeline._optimize_and_route
 
-RIGHTS, GRANTS, LEDGER, HOMONYM, OFFICES = 9, 10, 11, 12, 13
+RIGHTS, GRANTS, LEDGER, HOMONYM, OFFICES, PETS, BOOK = 9, 10, 11, 12, 13, 14, 15
 TERMS, REFS, APPROVED = 20, 21, 22
 _THEN = "2026-01-15T00:00:00"
 _LAKES = ("iceberg", "delta_lake")
@@ -225,12 +227,17 @@ def _registered(table_id: int, name: str, kind: str) -> dict:
 
 
 @pytest.fixture
-def stand(model, monkeypatch):  # noqa: F811
+def stand(model, monkeypatch) -> Iterator[Callable[..., Any]]:  # noqa: F811
     """Builds the model with ``sales.rights`` kept as ``kind`` and the role "ruled" under
     ``rule`` on the table ``on``; answers what runs a statement as that role. Not ``served``: the
     role is served no column of the tables the rule reads. ``here``: a table of versions is of
     another source than the people's, which holds that under its name (:func:`_elsewhere`), and
-    the statement is routed by the router itself. ``namesake``: the table under the view goes by
+    the statement is routed by the router itself; "same": no move, the router itself still routes.
+    ``withdrawn``: the right to 8 was withdrawn, its earlier version kept; else 8 was never
+    allowed (a table of versions only). ``pets``: ``sales.pets``, an API table of the people's
+    source, whose path parameter ``_nf_petId`` is read for each call. ``book``: ``sales.book``, a
+    table of the people's source no rule is on, which the role inserts into and merges into.
+    ``namesake``: the table under the view goes by
     the view's own schema and name in its source, and the role is not served it. ``check``: the
     predicate a row the role writes is to pass; ``reaches``: the one its grant to update and delete
     holds the rows to. ``glossary``: the ontology is registered too (:func:`_glossary`), its view
@@ -259,13 +266,47 @@ def stand(model, monkeypatch):  # noqa: F811
         glossary: str | None = None,
         homonym: bool = False,
         joined: bool = False,
+        withdrawn: bool = True,
+        pets: bool = False,
+        book: bool = False,
     ) -> Any:
         over = kind.startswith("over ")
         kept = kind.removeprefix("over ")
         name, table_id = ("grants", GRANTS) if over else ("rights", RIGHTS)
         _store(engine.con, name, kept)
         added = [_registered(table_id, name, kept)]
+        if not withdrawn:
+            assert kept == "versioned", "only a table of versions is kept without a withdrawal"
+            engine.con.execute(f"DELETE FROM pg.public.{name} WHERE id = 8 AND allowed = 'yes'")
         definition = "SELECT id, allowed FROM sales.grants"
+        if here == "same":
+            monkeypatch.setattr(_pipeline, "_optimize_and_route", _ROUTER)
+            monkeypatch.setattr(state, "source_pools", _Pools(), raising=False)
+            here = None
+        if pets:
+            table = _table(
+                PETS, "pets", ["id", "name", "_nf_petId"], source_id="pg", schema_name="public"
+            )
+            table["columns"][2].update(data_type="integer", native_filter_type="path_param")
+            added.append(table)
+            engine.con.execute(
+                "CREATE TABLE pg.public.pets AS SELECT * FROM (VALUES (70, 'x'), (80, 'y')) "
+                "AS v(id, name)"
+            )
+        if book:
+            engine.con.execute("CREATE TABLE pg.public.book (id INT, name VARCHAR, region VARCHAR)")
+            table = _table(
+                BOOK, "book", ["id", "name", "region"], source_id="pg", schema_name="public"
+            )
+            table["columns"][0]["is_primary_key"] = True
+            table.update(
+                write_ops=["insert", "update", "merge"],
+                write_grants=[
+                    _grant("insert", ["id", "name", "region"]),
+                    _grant("update", ["name", "region"]),
+                ],
+            )
+            added.append(table)
         if here is not None:
             _elsewhere(engine.con, name, here)
             added[0]["source_id"] = "pg2"
@@ -461,7 +502,9 @@ def stand(model, monkeypatch):  # noqa: F811
         done = engine.con.execute("SELECT id FROM pg.public.people WHERE name = 'X' ORDER BY id")
         return [row[0] for row in done.fetchall()]
 
-    return build
+    yield build
+    # The model's DuckDB, and the threads it holds, end with the test.
+    engine.con.close()
 
 
 async def _plan(
@@ -887,3 +930,70 @@ async def test_another_tables_rule_reads_the_ontology_beside_one_read_at_an_inst
     sql = f"{_REFS} UNION ALL SELECT p.name FROM sales.people AS p"
     read = await stood.rows("compiled", sql, _default("as_of"))
     assert read == [("Ada",), ("alpha",), ("zeta",)]
+
+
+@pytest.mark.parametrize("withdrawn", [True, False])
+async def test_a_parameters_values_are_read_as_the_statement_governed_them(
+    stand, monkeypatch, withdrawn
+):
+    """REQ-1986, REQ-1893: on the raw-SQL entry, the ids ``sales.customer`` gives the parameter
+    are read as the statement governed them. The view's own rule reads ``sales.rights``, a view
+    over the table of versions ``sales.grants``, which governance put in its place: governed again,
+    that table's own name was refused."""
+    stood = stand("over versioned", on=CUSTOMER, here="same", withdrawn=withdrawn, pets=True)
+
+    async def execute(plan: Any, *_state: Any) -> Any:
+        return SimpleNamespace(rows=_run(stood, plan).fetchall())
+
+    from provisa.api.data import materialization
+
+    bind, bound = materialization.bind_statement, []
+
+    async def binding(*given: Any) -> Any:
+        bound.append(await bind(*given))
+        return bound[-1]
+
+    monkeypatch.setattr(_pipeline, "_execute_plan", execute)
+    monkeypatch.setattr(materialization, "bind_statement", binding)
+    await _plan(stood.state, "raw", _BY_KEY, "ruled", None)
+    # The statement's own binding: each call the source is asked for, the one id the rule
+    # allows now.
+    (binding,) = [b for b in bound if b.nf_args or b.reads]
+    calls = [binding.nf_args] if binding.nf_args else [a for _t, a in binding.reads.values()]
+    assert calls == [{"petId": 7}], binding
+
+
+_BY_KEY = (
+    'SELECT k.id FROM sales.pets AS k WHERE k."_nf_petId" IN (SELECT c.id FROM sales.customer AS c)'
+)
+
+
+def _run(stood: Any, plan: Any) -> Any:
+    """The rows of ``plan``, on DuckDB: a statement routed to its source is run as its text."""
+    if plan.route is Route.DIRECT:
+        stood.con.execute("USE pg.public")
+        text = sqlglot.transpile(plan.exec_sql or plan.sql, read="postgres", write="duckdb")[0]
+        return stood.con.execute(text, list(plan.exec_params or []))
+    return stood.ran(plan.physical_tree)
+
+
+@two_sources
+@pytest.mark.parametrize("served", [True, False])
+@pytest.mark.parametrize(
+    "write",
+    [
+        "INSERT INTO sales.book (id, name, region) SELECT id, name, region FROM sales.people",
+        "MERGE INTO sales.book AS t USING (SELECT p.id, p.name FROM sales.people AS p) AS s "
+        "ON t.id = s.id WHEN MATCHED THEN UPDATE SET name = s.name",
+    ],
+)
+async def test_a_refused_write_names_no_source_its_statement_does_not(stand, kind, served, write):
+    """REQ-039: a compiled write that may not be carried across sources is refused, and what the
+    refusal names of the sources read is what the statement names: the rule on the people reads
+    ``sales.rights`` in pg2, through a view of its own source or directly."""
+    stood = stand(kind, here="open", served=served, book=True)
+    with pytest.raises(PermissionError, match=r"\[V006\]") as refused:
+        await _plan(stood.state, "compiled", write, "ruled", None)
+    said = str(refused.value)
+    assert "another source through a row rule" in said
+    assert "pg2" not in said and "__derived__" not in said
