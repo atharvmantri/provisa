@@ -482,10 +482,6 @@ _REFUSED = {
         'SELECT * FROM entities.nothing PIVOT (MAX(value) FOR k IN ("a")) AS g',
         "are not known here",
     ),
-    "a statement of its own": (
-        "PIVOT entities.book ON key_space USING MAX(value)",
-        "PIVOT: write it on an item of FROM",
-    ),
     "INCLUDE NULLS": (
         _P + 'UNPIVOT INCLUDE NULLS (v FOR k IN ("email", "phone")) AS u',
         "leaves NULL out",
@@ -509,6 +505,17 @@ async def test_what_cannot_be_written_out_is_refused_naming_it(model, form):
     with pytest.raises((ValueError, PermissionError)) as refused:
         await _routed(sql)
     assert "PIVOT" in str(refused.value) and said in str(refused.value), refused.value
+
+
+@pytest.mark.asyncio
+async def test_a_pivot_statement_of_its_own_is_refused_as_no_served_statement(model):
+    """``PIVOT t ON c USING ...`` is no item of FROM (REQ-2474 rule 1): it is a statement that is
+    neither a query nor a write, refused with the one message of REQ-264."""
+    from provisa.compiler.served_statements import NOT_SERVED, StatementNotServed
+
+    with pytest.raises(StatementNotServed) as refused:
+        await _routed("PIVOT entities.book ON key_space USING MAX(value)")
+    assert str(refused.value) == NOT_SERVED
 
 
 def test_governance_refuses_one_it_is_handed(model):
