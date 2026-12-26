@@ -166,6 +166,7 @@ _REGISTRY_READ = {
     ("pgwire/_pipeline.py", "_engine_physical"): _SAYS,
     ("pgwire/_pipeline.py", "_read_document_paths"): _SAYS,
     ("pgwire/_pipeline.py", "propagate_literal_predicates"): _SAYS,
+    ("powerbi/discovery.py", "models"): _ADMIN,
     ("qdrant/introspect.py", "_source"): _ADMIN,
     ("scheduler/table_triggers.py", "source_changed"): _SAYS,
 }

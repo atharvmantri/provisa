@@ -39,6 +39,7 @@ from typing import Any
 import httpx
 
 from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security.redaction import note_token_answer
 
 #: The Power BI REST API's scope, and the Fabric REST API's.
 POWER_BI_SCOPE = "https://analysis.windows.net/powerbi/api/.default"
@@ -112,6 +113,7 @@ async def token(client: httpx.AsyncClient, settings: Settings, scope: str) -> st
     body = _checked(resp, "the service principal's sign-in").json()
     if "access_token" not in body:
         raise PowerBIRefused("the service principal's sign-in answered no access_token")
+    note_token_answer(body, f"{settings.token_url} {settings.client_id} {scope}")  # REQ-2087
     return body["access_token"]
 
 
