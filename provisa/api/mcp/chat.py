@@ -3849,6 +3849,17 @@ def _cached_system(system: str) -> list[Any]:
     return [{"type": "text", "text": system, "cache_control": _EPHEMERAL}]
 
 
+def _as_sent(block: Any) -> dict[str, Any]:
+    """``block`` of the model's reply as the model sent it: what goes back to it in a later request,
+    which Anthropic refuses for any field it does not know ("Extra inputs are not permitted").
+
+    The SDK's own serializer drops the same two kinds of field: one it marks ``__api_exclude__``
+    (a text block's ``parsed_output``), and one the reply never held. A streamed block of a type
+    its reply union has no class for -- a hosted web search's ``code_execution_tool_result`` -- is
+    read as a text block, with an empty ``text`` and ``citations`` of its own."""
+    return block.model_dump(exclude_unset=True, exclude=getattr(block, "__api_exclude__", None))
+
+
 def _with_cache_breakpoint(convo: list[Any]) -> list[Any]:
     """REQ-2012: ``convo`` with a prompt-cache breakpoint on its last block, so a tool round trip
     (and the next turn) reads everything before it from the cache. A copy: ``convo`` itself, which
@@ -3861,10 +3872,7 @@ def _with_cache_breakpoint(convo: list[Any]) -> list[Any]:
     if isinstance(content, str):
         blocks: list[Any] = [{"type": "text", "text": content}]
     else:
-        blocks = [
-            b if isinstance(b, dict) else b.model_dump(exclude=getattr(b, "__api_exclude__", None))
-            for b in content
-        ]
+        blocks = [b if isinstance(b, dict) else _as_sent(b) for b in content]
     if not blocks:
         return convo
     blocks = [*blocks[:-1], {**blocks[-1], "cache_control": _EPHEMERAL}]
@@ -4159,19 +4167,8 @@ async def _run_chat_anthropic(
                 }
             yield {
                 "type": "awaiting_client_tools",
-                # REQ-1838/1839 regression: resp now comes from stream.get_final_message()
-                # (ParsedMessage), whose text blocks are ParsedTextBlock — carrying an extra
-                # parsed_output field (always None here; only meaningful with the structured-
-                # output param we never pass) that the SDK itself marks `__api_exclude__` but
-                # plain model_dump() doesn't know to drop. Sent back verbatim in the resume POST's
-                # assistant_content, Anthropic's API rejected it outright: 400 invalid_request_error
-                # "messages.N.content.M.text.parsed_output: Extra inputs are not permitted" —
-                # verified live, reproducible on every turn that paused for a client tool (e.g.
-                # present_choice) after this switch to streaming. .create()'s plain TextBlock never
-                # had this field, so the old non-streaming path never hit it.
-                "assistant_content": [
-                    b.model_dump(exclude=getattr(b, "__api_exclude__", None)) for b in resp.content
-                ],
+                # Sent back verbatim in the resume POST, so with no field of the SDK's own.
+                "assistant_content": [_as_sent(b) for b in resp.content],
                 "server_tool_results": tool_results,
                 "pending": pending,
                 # REQ-1850: every server-only round already completed earlier in THIS turn, in
@@ -4187,14 +4184,11 @@ async def _run_chat_anthropic(
         convo.append({"role": "assistant", "content": resp.content})
         convo.append({"role": "user", "content": tool_results})
         # REQ-1850: prior_messages travels over SSE as JSON (unlike `convo`, which stays in-process
-        # and can hold raw SDK block objects) — must be plain dicts, same exclusion as
-        # assistant_content below (see its comment for why __api_exclude__ matters).
+        # and can hold raw SDK block objects) — must be plain dicts, as assistant_content is.
         prior_messages.append(
             {
                 "role": "assistant",
-                "content": [
-                    b.model_dump(exclude=getattr(b, "__api_exclude__", None)) for b in resp.content
-                ],
+                "content": [_as_sent(b) for b in resp.content],
             }
         )
         prior_messages.append({"role": "user", "content": tool_results})

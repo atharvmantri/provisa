@@ -53,7 +53,8 @@ _SEARCHED = [
 
 
 def _call(name: str, call_id: str, given: dict) -> dict:
-    return {"type": "tool_use", "id": call_id, "name": name, "input": given}
+    called = {"type": "direct"}
+    return {"type": "tool_use", "id": call_id, "name": name, "input": given, "caller": called}
 
 
 def _wire(blocks: list[dict]) -> bytes:
