@@ -5,6 +5,7 @@
     "connectColumn": "Iniciar relación desde {{columnName}}",
     "allColumns": "Todas las columnas ({{selected}} de {{total}})",
     "unjoined": "{{tables}} no está unida a las demás tablas",
-    "joinsUnavailable": "No se pudieron leer las uniones que este rol puede escribir: {{reason}}"
+    "joinsUnavailable": "No se pudieron leer las uniones que este rol puede escribir: {{reason}}",
+    "aliasTitle": "Alias en el SQL: {{alias}}"
   }
 }
