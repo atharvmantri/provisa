@@ -750,6 +750,7 @@ def duckdb_engine_connectors() -> list[Connector]:
         DuckDBParquetConnector,
         DuckDBPostgresConnector,
         DuckDBSalesforceConnector,
+        PG_FORK_TYPES,
         DuckDBServicenowConnector,
         DuckDBJiraConnector,
         DuckDBSharepointConnector,
@@ -762,6 +763,8 @@ def duckdb_engine_connectors() -> list[Connector]:
 
     return [
         DuckDBPostgresConnector(),
+        # REQ-2488: the PostgreSQL-wire forks the scanner reads as it reads PostgreSQL.
+        *(DuckDBPostgresConnector(t) for t in sorted(PG_FORK_TYPES)),
         # REQ-2100: a built code host, attached as the Postgres server it speaks as.
         *(DuckDBCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
         DuckDBSqliteConnector(),
@@ -951,6 +954,7 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
         PgJiraConnector,
         PgSharepointConnector,
         PgSplunkConnector,
+        PG_FORK_TYPES,
         PostgresFdwConnector,
         SqliteFdwConnector,
         TdsFdwConnector,
@@ -963,6 +967,8 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
         name,
         [
             PostgresFdwConnector(),  # postgresql
+            # REQ-2488: the PostgreSQL-wire forks postgres_fdw reads as it reads PostgreSQL.
+            *(PostgresFdwConnector(t) for t in sorted(PG_FORK_TYPES)),
             # REQ-2100: a built code host, through postgres_fdw (probe: a directory shared for its
             # identity).
             *(PgCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
@@ -1858,6 +1864,63 @@ def identity_gated_source_types(engine_key: str) -> list[str]:
     return sorted(gated)
 
 
+#: REQ-2492: a type's reach as the picker, the source page and the docs label it.
+REACH_LIVE = "live"  # read in place, always current (a replica on it is a load choice)
+REACH_LIVE_DEV = "live_dev"  # a code type read in place in dev mode alone (REQ-2267)
+REACH_LIVE_DEV_IDENTITY = "live_dev_identity"  # as above, a built source refused for the identity
+REACH_PUSH = "push"  # written by its own process on its cadence
+REACH_PULL = "pull"  # a copy Provisa refreshes as its freshness signals say
+
+
+def pushed_source_types() -> frozenset[str]:
+    """REQ-2492: the types written by their own process, never by a Provisa pull: the push
+    listener and receiver types (``PUSH_SOURCE_TYPES``), the types that write their own rows
+    (``NO_REPLICA_TYPES``) and the types whose loader appends from its own offset
+    (``LANDED_PUSH_SOURCE_TYPES``)."""
+    from provisa.core.change_signal import LANDED_PUSH_SOURCE_TYPES, PUSH_SOURCE_TYPES
+    from provisa.federation.replica_routing import NO_REPLICA_TYPES
+
+    return PUSH_SOURCE_TYPES | NO_REPLICA_TYPES | LANDED_PUSH_SOURCE_TYPES
+
+
+def push_cadence(source_type: str) -> str | None:
+    """REQ-2492: the setting that is a pushed type's cadence, shown where other types show their
+    freshness: ``"cache_ttl"`` for a type whose loader is its landing build, run on its Cache TTL
+    (``LANDED_PUSH_SOURCE_TYPES``); None for every other type (a listener's or receiver's rows
+    arrive as they are sent, a profiler's or checker's on the schedule its own form holds)."""
+    from provisa.core.change_signal import LANDED_PUSH_SOURCE_TYPES
+
+    return "cache_ttl" if source_type in LANDED_PUSH_SOURCE_TYPES else None
+
+
+def source_type_reach(engine_key: str) -> dict[str, str]:
+    """REQ-2492: every source type the engine reaches, by its reach label. PUSH for a type its own
+    process writes (:func:`pushed_source_types`), on every engine, an engine's in-place read of it
+    included (Trino's Kafka connector); LIVE for one the engine reads in place
+    (:func:`live_source_types`) and for a live-only type (REQ-2000), read live and never copied;
+    LIVE in dev mode for a code type :func:`dev_live_source_types` names; PULL for the rest, a copy
+    Provisa refreshes."""
+    from provisa.core.source_registry import is_live_only
+
+    pushed = pushed_source_types()
+    live = set(live_source_types(engine_key))
+    dev = set(dev_live_source_types(engine_key))
+    gated = set(identity_gated_source_types(engine_key))
+    out: dict[str, str] = {}
+    for t in set(reachable_source_types(engine_key)) | live | dev:
+        if t in pushed:
+            out[t] = REACH_PUSH
+        elif t in live or is_live_only(t):
+            out[t] = REACH_LIVE
+        elif t in gated:
+            out[t] = REACH_LIVE_DEV_IDENTITY
+        elif t in dev:
+            out[t] = REACH_LIVE_DEV
+        else:
+            out[t] = REACH_PULL
+    return dict(sorted(out.items()))
+
+
 def reachable_source_types(engine_key: str) -> list[str]:
     """Every source type CONFIGURABLE on the given engine (REQ-947) — a PURE PROJECTION of the engine's
     COMPLETED connector registry (``complete_reach``): live-attach/scan connectors plus the land-reach
@@ -1902,6 +1965,7 @@ def _engine_reach(key: str) -> dict:
             "live_source_types": live_source_types(key),
             "dev_live_source_types": dev_live_source_types(key),
             "identity_gated_source_types": identity_gated_source_types(key),
+            "source_type_reach": source_type_reach(key),
             "unavailable": None,
         }
     except ImportError as exc:
@@ -1910,6 +1974,7 @@ def _engine_reach(key: str) -> dict:
             "live_source_types": [],
             "dev_live_source_types": [],
             "identity_gated_source_types": [],
+            "source_type_reach": {},
             "unavailable": str(exc),
         }
 
