@@ -68,6 +68,28 @@ export interface TextScanStatus {
   can_scan: boolean;
 }
 
+/** A name the statistical model found for a built-in text entity (GET /found-values). */
+export interface FoundName {
+  /** Its built-in text entity (text_person, ...). */
+  entity: string;
+  /** The name as its type's name rules normalize it: with the entity, what identifies it. */
+  norm_value: string;
+  display_value: string;
+  confidence: number;
+  mentions: number;
+  /** A few spellings it was found under. */
+  examples: string[];
+  approved: boolean;
+  rejected: boolean;
+}
+
+export interface FoundNames {
+  can_decide: boolean;
+  /** Names found in texts the reader may not read whole. */
+  hidden_count: number;
+  values: FoundName[];
+}
+
 async function call<T>(op: string, path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -104,5 +126,20 @@ export const scanTextNow = () =>
     call<TextScanStatus>("scanTextNow", "/admin/entity-text/scan", {
       method: "POST",
       body: JSON.stringify({}),
+    }),
+  );
+
+export const fetchFoundNames = () =>
+  call<FoundNames>("fetchFoundNames", "/admin/entity-text/found-values");
+
+/** Approve each name, making it a row of its text entity, or reject it. */
+export const decideFoundNames = (
+  items: { entity: string; norm_value: string }[],
+  approve: boolean,
+) =>
+  changesTables(
+    call<{ decided: number }>("decideFoundNames", "/admin/entity-text/found-values/decide", {
+      method: "POST",
+      body: JSON.stringify({ items, approve }),
     }),
   );
