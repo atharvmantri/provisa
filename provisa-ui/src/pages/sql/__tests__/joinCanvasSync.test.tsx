@@ -13,7 +13,14 @@
 
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, createEvent } from "../../../test-utils/render";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  createEvent,
+  within,
+} from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { JoinCanvas } from "../JoinCanvas";
 import type { SqlCanvasModel } from "../../../api/admin";
@@ -111,13 +118,47 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     render(<Page initial={SCENARIO} />);
     await screen.findByTestId("canvas-table-card-i");
     expect(canvasApi.read).toHaveBeenCalledWith(SCENARIO, expect.anything());
-    expect(screen.getByTestId("canvas-table-card-p")).toHaveTextContent("pets p");
+    const card = within(screen.getByTestId("canvas-table-card-p"));
+    expect(card.getByTestId("canvas-table-card-name")).toHaveTextContent(/^pets$/);
+    expect(card.getByTestId("canvas-table-card-alias")).toHaveTextContent(/^p$/);
     const line = screen.getByTestId("canvas-join-line-p__id__i__pet_id");
     expect(line).toHaveAttribute("data-approved", "true");
     expect(col("i", "status")).toHaveAttribute("aria-checked", "true");
     expect(col("p", "price")).toHaveAttribute("aria-checked", "true");
     expect(col("p", "breed_name")).toHaveAttribute("aria-checked", "false");
     expect(screen.getByTestId("join-canvas-also-where")).toHaveTextContent("WHERE p.price > 1000");
+  });
+
+  it("heads a card with the table's readable name, its alias apart, and never its stored name", async () => {
+    const stored = "entity_links__pet_store_1a2b3c4d";
+    const links = {
+      ...table(3, stored, ["hub_key"]),
+      alias: "pet_store_entity_links",
+      sqlName: "pet_store_entity_links",
+    };
+    const sql = "SELECT j.hub_key FROM pet_store.pet_store_entity_links j";
+    const read = (alias: string) => ({
+      ...drawn([]),
+      tables: [{ alias, tableId: 3 }],
+      joins: [],
+    });
+    const canvas = (
+      <JoinCanvas tables={[links]} metrics={[]} sql={sql} onSqlChange={() => undefined} active />
+    );
+    canvasApi.read.mockResolvedValue(read("j"));
+    const { unmount } = render(canvas);
+    const aliased = await screen.findByTestId("canvas-table-card-j");
+    expect(within(aliased).getByTestId("canvas-table-card-name")).toHaveTextContent(
+      /^pet_store_entity_links$/,
+    );
+    expect(within(aliased).getByTestId("canvas-table-card-alias")).toHaveTextContent(/^j$/);
+    expect(aliased).not.toHaveTextContent(stored);
+    unmount();
+    // Read under no alias, it shows none.
+    canvasApi.read.mockResolvedValue(read("pet_store_entity_links"));
+    render(canvas);
+    const plain = await screen.findByTestId("canvas-table-card-pet_store_entity_links");
+    expect(within(plain).queryByTestId("canvas-table-card-alias")).toBeNull();
   });
 
   it("ticking pets.breed_name is an edit of the statement: the select list gains it, WHERE unchanged", async () => {

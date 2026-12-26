@@ -731,8 +731,12 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
                 <CanvasTableCard
                   key={d.alias}
                   ct={{ tableName: d.alias, x: d.x, y: d.y }}
-                  label={
-                    d.alias === d.tbl.tableName ? d.tbl.tableName : `${d.tbl.tableName} ${d.alias}`
+                  // Named as the schema list names it, never by its stored name.
+                  label={d.tbl.alias || d.tbl.tableName}
+                  alias={
+                    [d.tbl.tableName, d.tbl.alias, d.tbl.sqlName].includes(d.alias)
+                      ? undefined
+                      : d.alias
                   }
                   tbl={d.tbl}
                   onMove={(x, y) => setPositions((p) => new Map(p).set(d.alias, { x, y }))}
