@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -41,12 +42,10 @@ async def statement(request: Request, query: str) -> AsyncGenerator[GraphSession
         yield held
 
 
-async def settled(response: Response) -> Response:
-    """A statement's answer, ``response``. One answered with an error failed: what it wrote in the
-    graph session is undone."""
+async def settled(response: Response, state: Any) -> Response:
+    """A statement's answer, ``response``, given in ``state``, the app state it ran in. One
+    answered with an error failed: what it wrote in the graph session is undone."""
     if response.status_code >= 400:
-        from provisa.api.app import state
-
         await graph_session.undo(state)
     return response
 

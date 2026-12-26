@@ -679,7 +679,7 @@ async def _each_statement(
         try:
             with counting_apart():
                 answered = await cypher_session.settled(
-                    await _answer(one, request, x_provisa_stats)
+                    await _answer(one, request, x_provisa_stats), state
                 )
         except (
             Exception
@@ -734,7 +734,7 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
         async with cypher_session.statement(request, body.query) as held:
             response = await _answer(body, request, x_provisa_stats)
             if body.results != "each":
-                await cypher_session.settled(response)
+                await cypher_session.settled(response, state)
     if observed is not None:
         await observed.keep(request, state, body, response)
     return cypher_session.answered(response, held)

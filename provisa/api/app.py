@@ -6303,13 +6303,19 @@ def create_app() -> FastAPI:
                 status_code=500,
                 content={"detail": str(exc), "code": exc.code, "params": exc.params},
             )
+        if graph_session.MODEL_PART_KEPT in str(exc):
+            # REQ-2176: a graph statement that had written model data says that this is kept.
+            return _JSONResponse(
+                status_code=500,
+                content={
+                    "detail": graph_session.internal_failure("Internal server error", exc),
+                    "type": type(exc).__name__,
+                },
+            )
+        # The body a stream's last frame says for the same failure (stream_end.failure_body).
         return _JSONResponse(
             status_code=500,
-            content={
-                # REQ-2176: a graph statement that had written model data says that this is kept.
-                "detail": graph_session.internal_failure("Internal server error", exc),
-                "type": type(exc).__name__,
-            },
+            content={"detail": "Internal server error", "type": type(exc).__name__},
         )
 
     @app.exception_handler(asyncio.TimeoutError)

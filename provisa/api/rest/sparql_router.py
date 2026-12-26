@@ -616,7 +616,7 @@ async def answer_update(  # REQ-2135, REQ-2176
     user_id, claims = graph_session.principal(state, request.state.identity)
     async with graph_session.session_for(state, user_id, claims, writes=True) as held:
         response = await cypher_session.settled(
-            await _updated(text, request, surface, role_id, state, held)
+            await _updated(text, request, surface, role_id, state, held), state
         )
     return cypher_session.answered(response, held)
 
