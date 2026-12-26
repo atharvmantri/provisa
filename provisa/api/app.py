@@ -56,6 +56,7 @@ from provisa.api.data.redirect_unwrap import router as redirect_unwrap_router
 from provisa.api.data.endpoint_dev import router as dev_router
 from provisa.api.data.text_search_stream import router as text_search_stream_router
 from provisa.api.data.endpoint_explain import router as explain_router
+from provisa.api.data.endpoint_canvas import router as canvas_router
 from provisa.api.data.endpoint_convert import router as convert_router
 from provisa.api.data.endpoint_grpc_proxy import router as grpc_proxy_router
 from provisa.api.data.sdl import router as sdl_router
@@ -6249,6 +6250,14 @@ def create_app() -> FastAPI:
             content={"detail": str(exc), "code": "data.statement_not_served", "params": {}},
         )
 
+    from provisa.compiler.definitions import NotAvailableHere as _NotAvailableHere
+
+    @app.exception_handler(_NotAvailableHere)
+    async def _not_available_here_handler(_req: _Request, exc: _NotAvailableHere):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        # A statement this surface does not carry (one on a session's temporary table, say), told in
+        # its own words: a client error. A refusal with its own handler above keeps its own answer.
+        return _JSONResponse(status_code=400, content={"detail": str(exc)})
+
     from provisa.vector.registry import VectorModelError as _VectorModelError
 
     @app.exception_handler(_VectorModelError)
@@ -6582,6 +6591,7 @@ def create_app() -> FastAPI:
     app.include_router(dev_router)
     app.include_router(text_search_stream_router)  # REQ-2282
     app.include_router(explain_router)  # REQ-2222
+    app.include_router(canvas_router)  # REQ-2429
     app.include_router(convert_router)  # REQ-2377
     app.include_router(grpc_proxy_router)
     app.include_router(sdl_router)
