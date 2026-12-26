@@ -48,6 +48,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586, REQ-348
     junction_edge_fields,
     oriented_rel,
     via_column,
+    where_matched,
 )
 from provisa.gql.translator_types import NODE_COLUMN
 
@@ -503,8 +504,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             path = self._build_path_json(
                 step_nodes, step_edges, getattr(self, "_path_step_either_way", {}).get(path_var)
             )
-            if path_var not in getattr(self, "_optional_paths", set()):
+            matched = getattr(self, "_optional_paths", {}).get(path_var)
+            if matched is None:
                 return path
+            # A hop between two nodes the statement holds (#303) leaves both where it matched none.
+            for where in matched:
+                path = where_matched(where, path)
             # An OPTIONAL MATCH's path that matched nothing is null, never a path of null nodes.
             absent = exp.or_(
                 *(
@@ -768,9 +773,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             matched = getattr(self, "_rel_var_matched", {}).get(expr_text)
             if matched is not None:
                 # Between two nodes the statement holds (#303): an edge where its condition holds.
-                edge_expr = exp.Case(
-                    ifs=[exp.If(this=matched.copy(), true=edge_expr)], default=exp.null()
-                )
+                edge_expr = where_matched(matched, edge_expr)
             elif expr_text in getattr(self, "_optional_rel_vars", set()):
                 # An OPTIONAL MATCH that matched no relationship binds none: null, not an edge
                 # of null ends.

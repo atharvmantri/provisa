@@ -62,6 +62,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
     RelEndpoints,
     _make_junction_joins,
     edge_properties_column,
+    never_matches,
     oriented_rel,
     refused_when_read,
     via_alias_for,
@@ -1404,7 +1405,15 @@ class TranslatorExprContext:
             rel_type = t._rel_var_types.get(var)
             if rel_type is None:
                 return None
-            return exp.Literal.string(rel_type)
+            absent = self.relationship_absent(var)
+            if absent is None:
+                return exp.Literal.string(rel_type)
+            # An OPTIONAL MATCH that matched none binds null, whose type is null.
+            if absent == exp.true():
+                return exp.Null()
+            return exp.Case(
+                ifs=[exp.If(this=absent, true=exp.Null())], default=exp.Literal.string(rel_type)
+            )
         return None
 
     @staticmethod
@@ -1890,12 +1899,16 @@ class TranslatorExprContext:
         absent = self.relationship_absent(name)
         if absent is None or value is None:
             return value
+        if absent == exp.true():
+            return exp.Null()
         return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
 
     def resolve_graph_absent(self, name: str) -> exp.Expression | None:
         t = self._t
         if name in t._rel_var_types:
             matched = t._rel_var_matched.get(name)
+            if matched is not None and never_matches(matched):
+                return exp.true()
             if matched is not None:
                 # Between two held nodes (#303): absent where its condition does not hold.
                 return exp.Case(
