@@ -1208,6 +1208,14 @@
     },
     "nl": {
       "examples_not_written": "O modelo de linguagem não escreveu perguntas de exemplo"
+    },
+    "entity_text": {
+      "bad_decision": "Escolha o que fazer com pelo menos um nome: adicioná-lo, torná-lo um alias, mantê-lo ou rejeitá-lo.",
+      "entity_not_listed": "{{type}} não é resolvido com a entidade {{entity}}.",
+      "entity_closed": "A entidade {{entity}} está fechada: somente suas fontes autoritativas adicionam linhas a ela.",
+      "name_never_matches": "{{name}} nunca pode corresponder à entidade {{entity}}: as regras de nome ou os nomes excluídos impedem isso.",
+      "alias_of_no_row": "{{name}} não é uma linha própria de {{entity}}, portanto nenhum nome pode ser um alias dela.",
+      "alias_of_other_type": "Somente um nome de {{entity}} pode ser alias de uma de suas linhas."
     }
   }
 }

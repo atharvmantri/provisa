@@ -1208,6 +1208,14 @@
     },
     "nl": {
       "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
+    },
+    "entity_text": {
+      "bad_decision": "Wählen Sie, was mit mindestens einem Namen geschehen soll: hinzufügen, zum Alias machen, behalten oder ablehnen.",
+      "entity_not_listed": "{{type}} wird nicht gegen die Entität {{entity}} aufgelöst.",
+      "entity_closed": "Die Entität {{entity}} ist geschlossen: Nur ihre maßgeblichen Quellen fügen ihr Zeilen hinzu.",
+      "name_never_matches": "{{name}} kann nie mit der Entität {{entity}} übereinstimmen: Ihre Namensregeln oder ausgeschlossenen Namen verhindern es.",
+      "alias_of_no_row": "{{name}} ist keine eigene Zeile in {{entity}}, daher kann kein Name ein Alias davon sein.",
+      "alias_of_other_type": "Nur ein Name von {{entity}} kann ein Alias einer ihrer Zeilen sein."
     }
   }
 }

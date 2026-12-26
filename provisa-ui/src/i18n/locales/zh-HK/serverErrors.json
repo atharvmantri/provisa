@@ -1208,6 +1208,14 @@
     },
     "nl": {
       "examples_not_written": "語言模型未能寫出示例問題"
+    },
+    "entity_text": {
+      "bad_decision": "請選擇如何處理至少一個名稱：新增、設為別名、保留或拒絕。",
+      "entity_not_listed": "{{type}} 不會與實體 {{entity}} 進行解析配對。",
+      "entity_closed": "實體 {{entity}} 已關閉：只有其權威資料來源可以向其新增列。",
+      "name_never_matches": "{{name}} 永遠無法配對實體 {{entity}}：其名稱規則或排除的名稱不允許。",
+      "alias_of_no_row": "{{name}} 不是 {{entity}} 中的獨立列，因此任何名稱都不能作為它的別名。",
+      "alias_of_other_type": "只有 {{entity}} 的名稱才能作為其中一列的別名。"
     }
   }
 }

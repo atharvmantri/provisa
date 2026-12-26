@@ -1208,6 +1208,14 @@
     },
     "nl": {
       "examples_not_written": "El modelo de lenguaje no escribió preguntas de ejemplo"
+    },
+    "entity_text": {
+      "bad_decision": "Elija qué hacer con al menos un nombre: añadirlo, convertirlo en alias, conservarlo o rechazarlo.",
+      "entity_not_listed": "{{type}} no se resuelve con la entidad {{entity}}.",
+      "entity_closed": "La entidad {{entity}} está cerrada: solo sus fuentes autorizadas le añaden filas.",
+      "name_never_matches": "{{name}} nunca puede coincidir con la entidad {{entity}}: lo impiden sus reglas de nombres o sus nombres excluidos.",
+      "alias_of_no_row": "{{name}} no es una fila propia de {{entity}}, por lo que ningún nombre puede ser un alias suyo.",
+      "alias_of_other_type": "Solo un nombre de {{entity}} puede ser alias de una de sus filas."
     }
   }
 }

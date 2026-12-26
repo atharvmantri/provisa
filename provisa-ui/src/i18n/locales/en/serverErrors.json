@@ -1208,6 +1208,14 @@
     },
     "nl": {
       "examples_not_written": "The language model did not write example questions"
+    },
+    "entity_text": {
+      "bad_decision": "Choose what to do with at least one name: add it, make it an alias, keep it or reject it.",
+      "entity_not_listed": "{{type}} does not resolve against entity {{entity}}.",
+      "entity_closed": "Entity {{entity}} is closed: only its authoritative sources add rows to it.",
+      "name_never_matches": "{{name}} can never match entity {{entity}}: its name rules or its excluded names rule it out.",
+      "alias_of_no_row": "{{name}} is not a row of its own in {{entity}}, so no name can be an alias of it.",
+      "alias_of_other_type": "Only a name of {{entity}} can be an alias of one of its rows."
     }
   }
 }

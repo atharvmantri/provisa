@@ -13329,5 +13329,11 @@
   "pt/metricsPage.json::sqlJoinCanvas.alsoKind.using": "USING join",
   "pt/metricsPage.json::sqlJoinCanvas.alsoKind.union": "UNION branch",
   "pt/metricsPage.json::sqlJoinCanvas.alsoKind.statement": "Statement",
-  "pt/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements"
+  "pt/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements",
+  "pt/serverErrors.json::serverErrors.entity_text.bad_decision": "Choose what to do with at least one name: add it, make it an alias, keep it or reject it.",
+  "pt/serverErrors.json::serverErrors.entity_text.entity_not_listed": "{{type}} does not resolve against entity {{entity}}.",
+  "pt/serverErrors.json::serverErrors.entity_text.entity_closed": "Entity {{entity}} is closed: only its authoritative sources add rows to it.",
+  "pt/serverErrors.json::serverErrors.entity_text.name_never_matches": "{{name}} can never match entity {{entity}}: its name rules or its excluded names rule it out.",
+  "pt/serverErrors.json::serverErrors.entity_text.alias_of_no_row": "{{name}} is not a row of its own in {{entity}}, so no name can be an alias of it.",
+  "pt/serverErrors.json::serverErrors.entity_text.alias_of_other_type": "Only a name of {{entity}} can be an alias of one of its rows."
 }

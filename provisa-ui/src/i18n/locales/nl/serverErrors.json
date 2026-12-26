@@ -1208,6 +1208,14 @@
     },
     "nl": {
       "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
+    },
+    "entity_text": {
+      "bad_decision": "Kies wat er met ten minste één naam moet gebeuren: toevoegen, tot alias maken, behouden of afwijzen.",
+      "entity_not_listed": "{{type}} wordt niet herleid tot entiteit {{entity}}.",
+      "entity_closed": "Entiteit {{entity}} is gesloten: alleen de gezaghebbende bronnen voegen er rijen aan toe.",
+      "name_never_matches": "{{name}} kan nooit overeenkomen met entiteit {{entity}}: de naamregels of uitgesloten namen verhinderen dat.",
+      "alias_of_no_row": "{{name}} is geen eigen rij van {{entity}}, dus geen enkele naam kan er een alias van zijn.",
+      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn."
     }
   }
 }
