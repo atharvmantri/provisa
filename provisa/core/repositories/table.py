@@ -347,22 +347,21 @@ async def record_first_listed(  # REQ-2320
             # what is kept of the registry, which the others' is not (registry_generation).
             for column in columns:
                 if (source_id, schema_name, table_name, column) in money:
-                    result = await conn.execute_core(
-                        update(table_columns)
-                        .where(
-                            table_columns.c.table_id == table_id,
-                            name == column,
-                            table_columns.c.listed_type.is_(None),
+                    retyped += await update_column_values(
+                        conn,
+                        table_id,
+                        column,
+                        {
+                            "listed_type": columns[column].type,
+                            "listed_by": columns[column].by,
+                            "subtype": "money",
+                        },
+                        unset="listed_type",
+                        where=(
                             table_columns.c.subtype.is_(None),
                             table_columns.c.data_type == SUBTYPES["money"].base,
-                        )
-                        .values(
-                            listed_type=columns[column].type,
-                            listed_by=columns[column].by,
-                            subtype="money",
-                        )
+                        ),
                     )
-                    retyped += int(result.rowcount or 0)
             await update_column_values(
                 conn,
                 table_id,
@@ -2021,16 +2020,19 @@ async def update_column_values(  # REQ-1919, REQ-2308
     values: dict[str, Any],
     *,
     unset: str | None = None,
+    where: "Sequence[ColumnElement[bool]]" = (),
 ) -> int:
     """Set ``values`` on the column(s) ``column_names`` of table ``table_id`` (its id, or a scalar
     subquery that selects it by its address): a description, a key or not-null mark, nested
     fields, a judgment's restamped reasons, the types its source gives them. With ``unset``, only
-    on those of them that hold nothing in that field yet. Returns the row count changed, 0 when
-    none of them is registered."""
+    on those of them that hold nothing in that field yet; with ``where``, only on those that meet
+    each of its conditions as well. Returns the row count changed, 0 when none of them is
+    registered."""
     names = [column_names] if isinstance(column_names, str) else list(column_names)
     written = [table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names)]
     if unset is not None:
         written.append(table_columns.c[unset].is_(None))
+    written.extend(where)
     result = await conn.execute_core(update(table_columns).where(*written).values(**values))
     return int(result.rowcount or 0)
 

@@ -438,6 +438,17 @@ async def _record(customer, role: str) -> dict:
     return await router.record(_request(role), "customer", customer.key)
 
 
+#: A random key's text: a hub key or a row key (REQ-2394).
+_RANDOM_KEY = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _told(record: dict) -> str:
+    """What ``record`` tells, in lower case, with its random keys taken out: a key's hexadecimal
+    digits may spell a withheld value (CI drew the row key ``...-bcdc-17908...``, which holds
+    ``c-1``)."""
+    return _RANDOM_KEY.sub("", json.dumps(record).lower())
+
+
 def _rows(record: dict) -> list[tuple]:
     return [
         (
@@ -503,7 +514,7 @@ async def test_a_role_that_cannot_read_crm_sees_only_the_users_row(customer):
     shown = await _record(customer, "no_crm")
     assert _rows(shown) == [("sales", "users", {"id": "7"})]
     assert shown["display_name"] == "Bob Martinez"
-    told = json.dumps(shown).lower()
+    told = _told(shown)
     for withheld in ("crm", "contacts", "cname", "bobby", "c-1"):
         assert withheld not in told, withheld
 
@@ -511,7 +522,7 @@ async def test_a_role_that_cannot_read_crm_sees_only_the_users_row(customer):
 async def test_a_row_drawn_from_a_column_the_role_is_not_served_is_not_shown(customer):
     shown = await _record(customer, "no_crm_name")
     assert _rows(shown) == [("sales", "users", {"id": "7"})]
-    told = json.dumps(shown).lower()
+    told = _told(shown)
     for withheld in ("contacts", "cname", "bobby", "c-1"):
         assert withheld not in told, withheld
 
