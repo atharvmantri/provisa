@@ -18,6 +18,7 @@ life Looker states for it, as the OpenAPI source's own calls hold theirs
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -59,6 +60,53 @@ def auth_headers(auth: Any) -> Headers:
     return headers
 
 
+@dataclass(frozen=True)
+class Stored:
+    """Where a registered Looker source is called, and the credential its calls carry."""
+
+    base_url: str
+    auth: Any  # core.auth_models.ApiAuth
+
+
+async def stored(conn: Connection, source_id: str) -> Stored:
+    """The address and key pair of the registered Looker source ``source_id``: its brand's address
+    from its setup, and the auth stored for its calls."""
+    from pydantic import TypeAdapter
+    from sqlalchemy import select
+
+    from provisa.api_source.openapi_endpoint import stored_openapi_auth
+    from provisa.core.auth_models import ApiAuth
+    from provisa.core.schema_org import sources
+    from provisa.openapi.brands import BRANDS, brand_of
+
+    row = (
+        await conn.execute_core(
+            select(sources.c.path, sources.c.federation_hints, sources.c.brand_setup).where(
+                sources.c.id == source_id
+            )
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"no source {source_id}")
+    brand = brand_of(row.path, row.federation_hints)
+    if brand is None or brand.id != BRAND:
+        raise ValueError(f"source {source_id} is not a Looker source")
+    auth = await stored_openapi_auth(conn, source_id)
+    if auth is None:
+        raise ValueError(f"source {source_id} has no API key pair stored")
+    return Stored(
+        BRANDS[BRAND].base_url(row.brand_setup), TypeAdapter(ApiAuth).validate_python(auth)
+    )
+
+
+def client() -> httpx.AsyncClient:
+    """A client for a Looker source's calls: its address is the operator's, so a held org's calls
+    are checked and pinned (REQ-2006), as the OpenAPI source's own are."""
+    from provisa.security import sandbox_egress
+
+    return httpx.AsyncClient(timeout=60, event_hooks=sandbox_egress.http_event_hooks())
+
+
 class LookerApi:
     """API 4.0 of one Looker instance. ``base_url`` ends in /api/4.0."""
 
@@ -69,25 +117,6 @@ class LookerApi:
         self.page = page  # how many rows a paged list or System Activity query asks for
         self._headers = headers
         self._client = client
-
-    @classmethod
-    async def of_source(cls, conn: Connection, source: Any, client: httpx.AsyncClient) -> LookerApi:
-        """The API of a registered Looker source: its brand's address from its setup, and the key
-        pair stored for its calls."""
-        from pydantic import TypeAdapter
-
-        from provisa.api_source.openapi_endpoint import stored_openapi_auth
-        from provisa.core.auth_models import ApiAuth
-        from provisa.openapi.brands import BRANDS, brand_of
-
-        brand = brand_of(source.path, source.federation_hints)
-        if brand is None or brand.id != BRAND:
-            raise ValueError(f"source {source.id} is not a Looker source")
-        stored = await stored_openapi_auth(conn, source.id)
-        if stored is None:
-            raise ValueError(f"source {source.id} has no API key pair stored")
-        auth = TypeAdapter(ApiAuth).validate_python(stored)
-        return cls(BRANDS[BRAND].base_url(source.brand_setup), auth_headers(auth), client)
 
     async def _send(self, method: str, path: str, **kwargs: Any) -> Any:
         resp = await self._client.request(

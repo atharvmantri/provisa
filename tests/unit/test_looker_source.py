@@ -28,7 +28,7 @@ import pytest
 
 from provisa.discovery import bi_model
 from provisa.looker import discovery, history, metadata
-from provisa.looker.api import LookerApi, LookerRefused
+from provisa.looker.api import LookerApi, LookerRefused, auth_headers, stored
 from provisa.openapi.brands import BRANDS
 
 FIXTURE = json.loads((Path(__file__).parents[1] / "fixtures" / "looker" / "api.json").read_text())
@@ -130,8 +130,9 @@ def _undeclared(obj: dict, schema: str) -> list[str]:
 class TestTheFixtureIsLookersShape:
     """Every key the fixture's answers carry is declared by the published spec's schema."""
 
-    def test_explore_joins_and_fields(self):
-        explore = FIXTURE["explores"]["ecommerce/orders"]
+    @pytest.mark.parametrize("key", sorted(FIXTURE["explores"]))
+    def test_explore_joins_and_fields(self, key):
+        explore = FIXTURE["explores"][key]
         assert _undeclared(explore, "LookmlModelExplore") == []
         for join in explore["joins"]:
             assert _undeclared(join, "LookmlModelExploreJoins") == [], join["name"]
@@ -143,6 +144,9 @@ class TestTheFixtureIsLookersShape:
     def test_models_connections_looks_dashboards(self):
         for model in FIXTURE["lookml_models"]:
             assert _undeclared(model, "LookmlModel") == []
+            if model["explores"] is None:
+                assert not model["has_content"]
+                continue
             for nav in model["explores"]:
                 assert _undeclared(nav, "LookmlModelNavExplore") == []
         for c in FIXTURE["connections"].values():
@@ -153,72 +157,102 @@ class TestTheFixtureIsLookersShape:
             assert _undeclared(dash, "DashboardBase") == []
 
 
+SHOP = ("ecommerce", "orders")
+
+
 class TestMetadata:
     async def test_views_are_tables_of_their_connection(self, api):
         meta = await metadata.fetch(api)
-        orders = meta.views["orders"]
-        assert orders.backing == metadata.Backing(
+        # sql_table_name may give the relation an alias ("analytics.orders AS orders")
+        assert meta.views[SHOP].backing == metadata.Backing(
             "postgres", "db.example.com", "shop", "analytics", "orders"
         )
-        assert meta.views["regions"].backing.schema == "public"
-        assert set(meta.views) == {
-            "orders",
-            "customers",
-            "order_facts",
-            "regions",
-            "fx_rates",
-            "stores",
-        }
+        assert meta.views[("ecommerce", "regions")].backing.schema == "public"
+        assert sorted(meta.views) == [
+            ("ecommerce", "customers"),
+            ("ecommerce", "fx_rates"),
+            ("ecommerce", "order_facts"),
+            ("ecommerce", "orders"),
+            ("ecommerce", "regions"),
+            ("ecommerce", "returns"),
+            ("ecommerce", "stores"),
+            ("finance", "customers"),
+            ("finance", "orders"),
+        ]
+
+    async def test_a_model_with_no_content_lists_no_explores(self, api):
+        assert (await metadata.fetch(api)).models == ["ecommerce", "finance"]
 
     async def test_a_derived_table_names_no_table(self, api):
-        facts = (await metadata.fetch(api)).views["order_facts"]
+        facts = (await metadata.fetch(api)).views[("ecommerce", "order_facts")]
         assert facts.backing is None
         assert facts.unresolved.startswith("derived table:")
 
     async def test_a_dimension_is_its_column_not_its_field_name(self, api):
-        orders = (await metadata.fetch(api)).views["orders"]
+        orders = (await metadata.fetch(api)).views[SHOP]
         by_field = {c.field: c for c in orders.columns}
         assert by_field["orders.id"].name == "order_id"
         assert by_field["orders.id"].primary_key
         assert by_field["orders.customer_id"].name == "cust_id"
         assert by_field["orders.billing_customer_id"].name == "bill_to"
+        assert by_field["orders.gross"].name == "Order Total"
         assert by_field["orders.amount"].description == "Order total in US dollars"
-        # an expression is no column; a dimension group's timeframes are none of their own
+        # a dimension group's raw timeframe is its column; its other timeframes truncate it
+        assert by_field["orders.created_raw"].name == "created_at"
+        assert "orders.created_date" not in by_field
+        assert orders.dimension_columns["created_date"] is None
+        # an expression is no column
         assert "orders.is_large" not in by_field
-        assert "orders.created_raw" not in by_field
 
     async def test_a_view_joined_twice_is_read_once(self, api):
-        customers = (await metadata.fetch(api)).views["customers"]
+        customers = (await metadata.fetch(api)).views[("ecommerce", "customers")]
         assert [c.name for c in customers.columns] == ["id", "full_name", "region_code", "country"]
 
+    async def test_a_view_is_read_per_model_with_the_fields_of_every_explore(self, api):
+        meta = await metadata.fetch(api)
+        # finance shows customers through order_analysis and, under another name, buyers
+        finance = meta.views[("finance", "customers")]
+        assert [c.name for c in finance.columns] == ["id", "full_name", "segment"]
+        assert [c.name for c in meta.views[("ecommerce", "customers")].columns] == [
+            "id",
+            "full_name",
+            "region_code",
+            "country",
+        ]
+
     async def test_joins_relate_columns_or_say_why_not(self, api):
-        joins = {j.to_view + ":" + (j.sql_on or ""): j for j in (await metadata.fetch(api)).joins}
+        joins = (await metadata.fetch(api)).joins
         related = [
-            (j.from_view, j.from_column, j.to_view, j.to_column, j.cardinality)
-            for j in joins.values()
+            (j.explore, j.from_view, j.from_column, j.to_view, j.to_column, j.cardinality)
+            for j in joins
             if j.unresolved is None
         ]
         assert sorted(related) == [
-            ("orders", "bill_to", "customers", "id", "many-to-one"),
-            ("orders", "cust_id", "customers", "id", "many-to-one"),
-            ("orders", "order_id", "order_facts", "order_id", "one-to-one"),
-            ("orders", "store_id", "stores", "store_key", "many-to-one"),
+            ("ecommerce.orders", "orders", "bill_to", "customers", "id", "many-to-one"),
+            ("ecommerce.orders", "orders", "cust_id", "customers", "id", "many-to-one"),
+            ("ecommerce.orders", "orders", "order_id", "order_facts", "order_id", "one-to-one"),
+            ("ecommerce.orders", "orders", "store_id", "stores", "store_key", "many-to-one"),
+            # an explore named otherwise than its view
+            ("finance.order_analysis", "orders", "cust_id", "customers", "id", "many-to-one"),
         ]
-        why = {j.to_view: j.unresolved for j in joins.values() if j.unresolved}
+        why = {j.to_view: j.unresolved for j in joins if j.unresolved}
         assert why == {
             "regions": "a join on more than one column pair is not read",
             "fx_rates": "sql_on is not an equality of two fields",
+            "returns": "the join states no relationship",
         }
 
     async def test_measures_translate_exactly_or_say_why_not(self, api):
         meta = await metadata.fetch(api)
-        measures = {m.name: m for v in meta.views.values() for m in v.measures}
+        measures = {m.name: m for m in meta.views[SHOP].measures}
+        measures.update({m.name: m for m in meta.views[("ecommerce", "customers")].measures})
         assert measures["orders.count"].expression == "COUNT(*)"
         assert measures["orders.total_revenue"].expression == "SUM(amount_usd)"
         assert (
             measures["orders.total_revenue"].description == "Revenue in US dollars, before refunds"
         )
         assert measures["orders.average_order"].expression == "AVG(amount_usd)"
+        assert measures["orders.gross_total"].expression == 'SUM("Order Total")'
         assert measures["customers.count"].expression == "COUNT(DISTINCT id)"
         untranslated = {n: m.unresolved for n, m in measures.items() if m.expression is None}
         assert untranslated == {
@@ -226,8 +260,11 @@ class TestMetadata:
                 "filtered measure: its Looker filter expressions are not translated"
             ),
             "orders.revenue_per_customer": "measure type 'number' is not translated",
-            "orders.customer_revenue": (
-                "${customers.lifetime_value} is not a column of view orders"
+            "orders.customer_revenue": "${customers.lifetime_value} is a field of another view",
+            # a timeframe truncates its column: counting the column would count timestamps
+            "orders.order_days": "${created_date} is not one column of view orders",
+            "orders.amount_numeric": (
+                "${TABLE}.amount_usd::numeric is not one column of view orders"
             ),
         }
 
@@ -235,6 +272,13 @@ class TestMetadata:
         hidden = {**FIXTURE["explores"]["ecommerce/orders"], "can_see_lookml": False}
         with pytest.raises(metadata.LookmlHidden, match="ecommerce.orders.*see_lookml"):
             metadata.read_explores([hidden], FIXTURE["connections"])
+
+    async def test_an_explore_answered_without_its_joins_is_refused_by_name(self):
+        holed = {**FIXTURE["explores"]["ecommerce/orders"], "joins": None}
+        with pytest.raises(
+            metadata.LookerAnswerIncomplete, match="explore ecommerce.orders with no joins"
+        ):
+            metadata.read_explores([holed], FIXTURE["connections"])
 
     async def test_looks_and_dashboards_are_read_in_pages(self, api, seen):
         found = await metadata.content(api)
@@ -336,9 +380,20 @@ class TestDiscovery:
     )
 
     async def _proposals(self, api) -> bi_model.Proposals:
-        (model,) = discovery.bi_models(await metadata.fetch(api), "looker-prod")
-        assert (model.source_id, model.name) == ("looker-prod", "ecommerce")
-        return bi_model.propose(model, self.SOURCES, self.TABLES)
+        models = discovery.bi_models(await metadata.fetch(api), "looker-prod")
+        assert [(m.source_id, m.name) for m in models] == [
+            ("looker-prod", "ecommerce"),
+            ("looker-prod", "finance"),
+        ]
+        return bi_model.propose(models[0], self.SOURCES, self.TABLES)
+
+    async def test_each_model_proposes_from_its_own_views(self, api):
+        finance = discovery.bi_models(await metadata.fetch(api), "looker-prod")[1]
+        found = bi_model.propose(finance, self.SOURCES, self.TABLES)
+        assert [(r.source_column, r.target_column) for r in found.relationships] == [
+            ("cust_id", "id")
+        ]
+        assert {t.name: t.table_id for t in found.tables} == {"orders": 1, "customers": 2}
 
     async def test_views_propose_their_tables_on_the_source_that_reaches_them(self, api):
         tables = {t.name: t for t in (await self._proposals(api)).tables}
@@ -360,6 +415,7 @@ class TestDiscovery:
             "order_facts is backed by no registered table",
             "sql_on is not an equality of two fields",
             "stores is backed by no registered table",
+            "the join states no relationship",
         ]
 
     async def test_measures_propose_metrics_exactly_or_say_why_not(self, api):
@@ -385,3 +441,69 @@ class TestDiscovery:
         assert terms[("column", "orders.amount")] == "Order total in US dollars"
         assert terms[("column", "customers.name")] == "The customer's legal name"
         assert terms[("measure", "orders.total_revenue")] == "Revenue in US dollars, before refunds"
+
+
+class TestTheCredential:
+    """The stored API key pair is exchanged at /login, and every call carries the token."""
+
+    async def test_the_key_pair_is_exchanged_at_login_for_a_bearer_token(self, monkeypatch, seen):
+        from provisa.core.auth_models import ApiAuthOAuth2ClientCredentials
+
+        logins: list[httpx.Request] = []
+
+        def login(request: httpx.Request) -> httpx.Response:
+            logins.append(request)
+            return httpx.Response(
+                200, json={"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}
+            )
+
+        real = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(login), **kw)
+        )
+        brand = BRANDS["looker"]
+        setup = brand.setup({"base_url": "https://acme.cloud.looker.com"})
+        auth = ApiAuthOAuth2ClientCredentials(
+            **brand.credential_auth(setup, client_id="cid-login-test", client_secret="sec")
+        )
+        async with httpx.AsyncClient(transport=_transport(seen)) as client:
+            api = LookerApi(brand.base_url(setup), auth_headers(auth), client)
+            assert [m["name"] for m in await api.paged("/lookml_models")][0] == "ecommerce"
+        assert str(logins[0].url) == f"{BASE}/login"
+        form = dict(httpx.QueryParams(logins[0].content.decode()))
+        assert (form["client_id"], form["client_secret"]) == ("cid-login-test", "sec")
+
+    async def test_a_registered_source_is_called_at_its_setup_with_its_stored_pair(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from provisa.api_source import openapi_endpoint
+
+        row = SimpleNamespace(
+            path=None,
+            federation_hints={"brand": "looker"},
+            brand_setup={"base_url": "https://acme.cloud.looker.com"},
+        )
+
+        class Conn:
+            async def execute_core(self, _statement):
+                return SimpleNamespace(fetchone=lambda: row)
+
+        async def stored_auth(_conn, source_id):
+            assert source_id == "looker-prod"
+            return {
+                "type": "oauth2_client_credentials",
+                "client_id": "cid",
+                "client_secret": "${secret:looker}",
+                "token_url": f"{BASE}/login",
+            }
+
+        monkeypatch.setattr(openapi_endpoint, "stored_openapi_auth", stored_auth)
+        at = await stored(Conn(), "looker-prod")
+        assert at.base_url == BASE
+        assert at.auth.token_url == f"{BASE}/login"
+
+        row.federation_hints = {"brand": "datahub"}
+        with pytest.raises(ValueError, match="not a Looker source"):
+            await stored(Conn(), "looker-prod")

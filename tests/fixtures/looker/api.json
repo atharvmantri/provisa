@@ -18,6 +18,41 @@
      "group_label": "Shop"
     }
    ]
+  },
+  {
+   "name": "finance",
+   "label": "Finance",
+   "project_name": "shop",
+   "has_content": true,
+   "allowed_db_connection_names": [
+    "warehouse"
+   ],
+   "unlimited_db_connections": false,
+   "explores": [
+    {
+     "name": "order_analysis",
+     "label": "Order analysis",
+     "description": null,
+     "hidden": false,
+     "group_label": "Finance"
+    },
+    {
+     "name": "buyers",
+     "label": "Buyers",
+     "description": null,
+     "hidden": false,
+     "group_label": "Finance"
+    }
+   ]
+  },
+  {
+   "name": "scratch",
+   "label": "Scratch",
+   "project_name": "shop",
+   "has_content": false,
+   "allowed_db_connection_names": [],
+   "unlimited_db_connections": false,
+   "explores": null
   }
  ],
  "explores": {
@@ -27,7 +62,7 @@
    "model_name": "ecommerce",
    "view_name": "orders",
    "connection_name": "warehouse",
-   "sql_table_name": "analytics.orders",
+   "sql_table_name": "analytics.orders AS orders",
    "can_see_lookml": true,
    "description": "Orders placed in the online store",
    "label": "Orders",
@@ -115,6 +150,21 @@
      "sql_table_name": "analytics.stores",
      "relationship": "many_to_one",
      "foreign_key": "store_id",
+     "type": "left_outer",
+     "view_label": null,
+     "fields": null,
+     "outer_only": false,
+     "required_joins": [],
+     "dependent_fields": [],
+     "sql_foreign_key": null
+    },
+    {
+     "name": "returns",
+     "from": null,
+     "sql_on": "${orders.id} = ${returns.order_id}",
+     "sql_table_name": "analytics.returns",
+     "relationship": null,
+     "foreign_key": null,
      "type": "left_outer",
      "view_label": null,
      "fields": null,
@@ -419,6 +469,34 @@
       "label": null,
       "measure": false,
       "hidden": false
+     },
+     {
+      "name": "orders.gross",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": "${TABLE}.\"Order Total\"",
+      "type": "number",
+      "description": null,
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Gross",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     },
+     {
+      "name": "returns.order_id",
+      "view": "returns",
+      "original_view": "returns",
+      "sql": "${TABLE}.order_id",
+      "type": "number",
+      "description": null,
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Order Id",
+      "label": null,
+      "measure": false,
+      "hidden": false
      }
     ],
     "measures": [
@@ -531,8 +609,209 @@
       "measure": true,
       "hidden": false,
       "filters": null
+     },
+     {
+      "name": "orders.gross_total",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": "${TABLE}.\"Order Total\"",
+      "type": "sum",
+      "description": null,
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Gross Total",
+      "label": null,
+      "measure": true,
+      "hidden": false,
+      "filters": null
+     },
+     {
+      "name": "orders.order_days",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": "${created_date}",
+      "type": "count_distinct",
+      "description": null,
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Order Days",
+      "label": null,
+      "measure": true,
+      "hidden": false,
+      "filters": null
+     },
+     {
+      "name": "orders.amount_numeric",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": "${TABLE}.amount_usd::numeric",
+      "type": "sum",
+      "description": null,
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Amount Numeric",
+      "label": null,
+      "measure": true,
+      "hidden": false,
+      "filters": null
      }
     ],
+    "filters": [],
+    "parameters": []
+   }
+  },
+  "finance/order_analysis": {
+   "id": "finance::order_analysis",
+   "name": "order_analysis",
+   "model_name": "finance",
+   "view_name": "orders",
+   "connection_name": "warehouse",
+   "sql_table_name": "analytics.orders",
+   "can_see_lookml": true,
+   "description": null,
+   "label": "Order analysis",
+   "dialect_name": "postgres",
+   "joins": [
+    {
+     "name": "customers",
+     "from": null,
+     "sql_on": "${orders.customer_id} = ${customers.id}",
+     "sql_table_name": "analytics.customers",
+     "relationship": "many_to_one",
+     "foreign_key": null,
+     "type": "left_outer",
+     "view_label": null,
+     "fields": null,
+     "outer_only": false,
+     "required_joins": [],
+     "dependent_fields": [],
+     "sql_foreign_key": null
+    }
+   ],
+   "fields": {
+    "dimensions": [
+     {
+      "name": "orders.id",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": "${TABLE}.order_id",
+      "type": "number",
+      "description": null,
+      "primary_key": true,
+      "dimension_group": null,
+      "label_short": "Id",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     },
+     {
+      "name": "orders.customer_id",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": "${TABLE}.cust_id",
+      "type": "number",
+      "description": null,
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Customer Id",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     },
+     {
+      "name": "customers.id",
+      "view": "customers",
+      "original_view": "customers",
+      "sql": "${TABLE}.id",
+      "type": "number",
+      "description": "The customer's key",
+      "primary_key": true,
+      "dimension_group": null,
+      "label_short": "Id",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     },
+     {
+      "name": "customers.name",
+      "view": "customers",
+      "original_view": "customers",
+      "sql": "${TABLE}.full_name",
+      "type": "string",
+      "description": "The customer's legal name",
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Name",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     }
+    ],
+    "measures": [
+     {
+      "name": "orders.count",
+      "view": "orders",
+      "original_view": "orders",
+      "sql": null,
+      "type": "count",
+      "description": "Number of orders",
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Count",
+      "label": null,
+      "measure": true,
+      "hidden": false,
+      "filters": null
+     }
+    ],
+    "filters": [],
+    "parameters": []
+   }
+  },
+  "finance/buyers": {
+   "id": "finance::buyers",
+   "name": "buyers",
+   "model_name": "finance",
+   "view_name": "customers",
+   "connection_name": "warehouse",
+   "sql_table_name": "analytics.customers",
+   "can_see_lookml": true,
+   "description": null,
+   "label": "Buyers",
+   "dialect_name": "postgres",
+   "joins": [],
+   "fields": {
+    "dimensions": [
+     {
+      "name": "buyers.id",
+      "view": "buyers",
+      "original_view": "customers",
+      "sql": "${TABLE}.id",
+      "type": "number",
+      "description": "The customer's key",
+      "primary_key": true,
+      "dimension_group": null,
+      "label_short": "Id",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     },
+     {
+      "name": "buyers.segment",
+      "view": "buyers",
+      "original_view": "customers",
+      "sql": "${TABLE}.segment",
+      "type": "string",
+      "description": "Marketing segment",
+      "primary_key": false,
+      "dimension_group": null,
+      "label_short": "Segment",
+      "label": null,
+      "measure": false,
+      "hidden": false
+     }
+    ],
+    "measures": [],
     "filters": [],
     "parameters": []
    }
