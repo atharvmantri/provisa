@@ -22,8 +22,8 @@ Wherever the roles are held (``auth.assignments_source``), the sign-in is read a
 for its entitlement lists and attributes and, where the roles are its own claims, for the roles. A
 provider that can say what the identity holds now (``AuthProvider.rereads``: basic, simple, LDAP,
 Firebase) is asked; one that cannot (OAuth/OIDC, Keycloak, SAML: a signed token or assertion, with
-no back channel to ask again) is trusted only until the sign-in's token expires, and then the sink
-or stream ends. The groups a directory holds for its subject (``auth.directory``, REQ-2440) are
+no back channel to ask again) is trusted as it signed in. Whichever it is, once the credential
+signed in with has ended the sink or stream ends. The groups a directory holds for its subject (``auth.directory``, REQ-2440) are
 asked for again meanwhile. A provider or directory that cannot be asked ends it
 (:class:`OwnerNotAsked`): what the owner holds is unknown. A personal access token is read again
 wherever the roles are held, with what its owner's identity provider gives them now
@@ -262,9 +262,9 @@ async def _asked_again(provider: Any, owner: Owner) -> Any:
 
 
 async def _sign_in_now(state: Any, owner: Owner) -> Any:
-    """``owner``'s identity as its sign-in stands now, where its roles are its claims: read again
-    from a provider that can be asked; else the identity it signed in with, until its token's
-    ``exp``, after which :class:`OwnerSignInExpired`. An account its provider no longer signs in
+    """``owner``'s identity as its sign-in stands now, until its credential's own end, after which
+    :class:`OwnerSignInExpired`: read again from a provider that can be asked; else the identity it
+    signed in with, the directory its groups came of asked again. An account its provider no longer signs in
     holds no role (:class:`OwnerRoleLost`)."""
     identity = owner.identity
     if "superuser" in identity.raw_claims:
@@ -276,13 +276,13 @@ async def _sign_in_now(state: Any, owner: Owner) -> Any:
         if configured is None or configured["username"] != identity.user_id:
             raise OwnerRoleLost(owner.roles)
         return identity
+    # The credential's own end, as an open connection reads it (provisa.auth.standing), whether or
+    # not its provider can be asked again; None: it has none (a password).
+    if identity.credential_ends is not None and _now() >= identity.credential_ends:
+        raise OwnerSignInExpired()
     provider = _provider(state)
     if provider.rereads:
         return await _asked_again(provider, owner)
-    # The credential's own end, as an open connection reads it (provisa.auth.standing); None: it
-    # has none.
-    if identity.credential_ends is not None and _now() >= identity.credential_ends:
-        raise OwnerSignInExpired()
     if state.auth_config.get("directory") or identity.before_directory:
         # REQ-2440: the token cannot be asked again; the directory its groups came of can.
         return await _asked_again(provider, owner)

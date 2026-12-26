@@ -33,6 +33,7 @@ from provisa.subscriptions import owner as owner_mod
 from tests.unit.test_directory_lookup import (  # noqa: F401 -- the fixtures
     _ORDERS,
     _PAY,
+    _RULES,
     idp,
     ldap,
     subscribing,
@@ -169,7 +170,7 @@ def test_a_stream_asks_again_on_the_interval_an_open_connection_does():
 # --- a token that cannot be asked ends with itself -----------------------------------------------
 
 
-@_oidc
+@pytest.mark.parametrize("person", ["oidc", "firebase"], indirect=True)
 @pytest.mark.parametrize("directory", [True, False], ids=["with a directory", "without one"])
 async def test_a_running_stream_ends_with_its_token(
     plane,  # noqa: F811
@@ -254,6 +255,23 @@ async def test_a_role_only_the_mapping_gives_holds_while_the_mapping_gives_it(pe
     owner = _owner(identity)
     assert await _holds(state, owner)
     identity.raw_claims["teams"] = []
+    assert not await _holds(state, owner)
+
+
+@_oidc
+async def test_a_role_only_the_mapping_gives_ends_when_the_mapping_no_longer_gives_it(person):  # noqa: F811
+    """Claims mode: the directory's group the role is mapped from is taken away."""
+    config = {
+        **person.config,
+        "assignments_source": "claims",
+        "role_mapping": _RULES,
+        "default_role": "visitor",
+    }
+    state = _state(config, {})
+    person.holds("fraud-analysts")
+    owner = _owner(await person.signs_in())
+    assert await _holds(state, owner)
+    person.holds()
     assert not await _holds(state, owner)
 
 
