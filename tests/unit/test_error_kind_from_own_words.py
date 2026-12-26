@@ -454,7 +454,8 @@ def _raised_through_attach(value: str) -> duckdb.IOException:
         "permission denied",
         "permission denied zz",
         'invalid input syntax for type integer: "x" zz',
-        'value "x" is out of range for type integer zz',
+        'value "x" is out of range for type integer: zz',
+        "write-write conflict zz",
         "terminating connection due to administrator command zz",
     ],
 )

@@ -633,7 +633,7 @@ _POSTGRES_QUOTING = tuple(
             r': ".*"',
             _CONVERTED,
         ),
-        (r'value ".*" is out of range for type [^"\n]+', "value out of range"),
+        (r'value ".*" is out of range for type [a-z][a-z ]*', "value out of range"),
         (r'date/time field value out of range: ".*"', "value out of range"),
     )
 )
@@ -672,6 +672,17 @@ _POSTGRES_SAID = tuple(
             r"|(?:smallint|integer|bigint|date|timestamp|interval) out of range",
         ),
     )
+)
+#: DuckDB's own sentences of a conflict between transactions, whole, as its commit says them
+#: after ``Failed to commit``, and what each is told as: the key it names is not told.
+_DUCKDB_CONFLICT = (
+    (re.compile(r'write-write conflict on key: ".*"', re.DOTALL), "write-write conflict"),
+    (
+        re.compile(r'Catalog write-write conflict on \w+ with ".*"', re.DOTALL),
+        "Catalog write-write conflict",
+    ),
+    (re.compile(r"Conflict on tuple deletion!?"), "Conflict on tuple deletion"),
+    (re.compile(r"Conflict on update!?"), "Conflict on update"),
 )
 #: PostgreSQL's sentence of a grant a login lacks, whole, told without the name it ends with.
 _POSTGRES_DENIED = re.compile(r"permission denied for [a-z ]+ [^\n]+")
@@ -1057,16 +1068,24 @@ def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError |
 
 
 def _raises_a_value(statement: BoundStatement, raises_with: str) -> bool:
-    """Whether ``statement`` calls its engine's raise ``raises_with`` on a message that does not
-    start with Provisa's mark: a value it reads can then be the message, mark and all. A form of
-    Provisa's writes the mark first; a macro or a function of Provisa's that raises is called by
-    its own name, its body writing the mark first. A call written anywhere, a string's included,
-    counts: the mark is then not honoured, and nothing is read of the value."""
+    """Whether ``statement`` calls its engine's raise ``raises_with`` on a message that is neither
+    a constant nor starts with Provisa's mark: a value it reads can then be the message, mark and
+    all. A form of Provisa's writes the mark first; a macro or a function of Provisa's that raises
+    is called by its own name, its body writing the mark first; a constant holds no row's value.
+    A call written anywhere, a string's included, counts: the mark is then not honoured, and
+    nothing is read of the value."""
     if raises_with == _RAISED_WITH["clickhouse"]:
         return False  # throwIf's message is a constant (REQ-2236): never a value a row holds
     call = re.compile(rf'(?<![\w$])"?{raises_with}"?\s*\(\s*', re.IGNORECASE)
     text = statement.text
-    return any(not text.startswith(f"'{MARK}", c.end()) for c in call.finditer(text))
+    return any(
+        not text.startswith(f"'{MARK}", c.end()) and _CONSTANT.match(text, c.end()) is None
+        for c in call.finditer(text)
+    )
+
+
+#: A string constant that is the whole of a call's argument.
+_CONSTANT = re.compile(r"'(?:[^']|'')*'\s*\)")
 
 
 def _raised_by_its_engine(exc: Exception, text: str) -> bool:
@@ -1159,7 +1178,8 @@ def _attached_said(exc: Exception, why: str, names: _Names) -> str:
             return _said(_served(_Failed(kind)._replace(**named), names))
     if _POSTGRES_DENIED.fullmatch(why):
         return "permission denied"
-    return _condition(exc, driver_sqlstate(exc))
+    conflict = next((said for whole, said in _DUCKDB_CONFLICT if whole.fullmatch(why)), None)
+    return conflict or _condition(exc, driver_sqlstate(exc))
 
 
 def _cast_failed(exc: Exception, text: str) -> bool:
