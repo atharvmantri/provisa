@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: a348cb27-652f-436c-8b52-4b7f87132768
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """PROBE (not committed): where a row rule's save spends its time, idle and under six connections of reads."""
 
 from __future__ import annotations
@@ -37,7 +47,7 @@ def _config():
         "tables": (*cy._MODEL["tables"], marks),
         "relationships": list(cy._RELATIONSHIPS),
         "domains": [{"id": "sales", "description": "boot harness"}],
-        "roles": [_role("reader")],
+        "roles": [_role("masked"), _role("reader")],
     }
 
 
