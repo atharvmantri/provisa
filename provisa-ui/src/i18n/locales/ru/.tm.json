@@ -13331,8 +13331,9 @@
   "ru/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements",
   "ru/sourceTypePicker.json::sourceTypePicker.reachPush": "Push (written by its own process)",
   "ru/sourceTypePicker.json::sourceTypePicker.reachPull": "Pull (a copy Provisa refreshes)",
-  "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushHelp": "Written by its own process, which keeps no copy: it has no replica or freshness setting.",
+  "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushHelp": "Its rows are written by its own process, so it has no replica or freshness setting.",
   "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceSeconds": "Push cadence (seconds)",
   "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceHint": "How often its loader writes what is new since its last run.",
-  "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceRequired": "Set the push cadence: its loader runs on it."
+  "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceRequired": "Set the push cadence: its loader runs on it.",
+  "ru/sourceFormFieldsExtended.json::sourceFormFieldsExtended.rssPollIntervalHelp": "How often a live subscription checks the feed for new items. Its rows land on the push cadence."
 }

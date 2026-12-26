@@ -106,6 +106,27 @@ export function reachSuffix(info: ReachInfo): string {
   return info.liveEngines.length ? ` · LIVE w/ ${info.liveEngines.join(", ")}` : " · unreachable";
 }
 
+/** REQ-2492: a form switched to a pushed type keeps none of the replica and freshness settings
+ * another type's form held: a pushed type is offered none, so none is saved with it hidden. */
+export function withoutFreshness<
+  F extends {
+    replicate: number | null;
+    loadProtected: boolean;
+    offPeakWindow: string;
+    sentinelPath: string;
+    freshnessGate: boolean;
+  },
+>(form: F): F {
+  return {
+    ...form,
+    replicate: null,
+    loadProtected: false,
+    offPeakWindow: "",
+    sentinelPath: "",
+    freshnessGate: false,
+  };
+}
+
 export function getDefaultPort(type: string) {
   return SOURCE_TYPES.find((s) => s.value === type)?.defaultPort ?? 5432;
 }

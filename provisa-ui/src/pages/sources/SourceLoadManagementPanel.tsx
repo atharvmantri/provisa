@@ -122,10 +122,12 @@ export function SourceLoadManagementPanel({
           )}
           {/* REQ-2492: the Cache TTL a pushed kind's loader runs on is its push cadence. */}
           {cadenceIsCacheTtl && (
-            <FormField hint={t("sourceFormFieldsExtended.pushCadenceHint")} size="medium">
+            <FormField
+              hint={`${t("sourceFormFieldsExtended.pushCadenceHint")} ${cacheTtlHint(form.cacheTtl, t)}`}
+              size="medium"
+            >
               <NumberInput
-                min={1}
-                allowDecimal={false}
+                min={NEVER_EXPIRES}
                 label={t("sourceFormFieldsExtended.pushCadenceSeconds")}
                 value={form.cacheTtl === "" ? "" : Number(form.cacheTtl)}
                 onChange={(v) => setForm({ ...form, cacheTtl: v === "" ? "" : String(v) })}

@@ -404,7 +404,7 @@ describe("for a kind the server says is PUSH", () => {
       "Push (written by its own process)",
     );
     expect(await screen.findByTestId("source-push-help")).toHaveTextContent(
-      "Written by its own process, which keeps no copy: it has no replica or freshness setting.",
+      "Its rows are written by its own process, so it has no replica or freshness setting.",
     );
     expect(screen.queryByTestId("source-replicate-select")).toBeNull();
     expect(screen.queryByTestId("change-signal-select")).toBeNull();

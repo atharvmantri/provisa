@@ -13,7 +13,8 @@
 // in the UI.
 import { describe, it, expect } from "vitest";
 import type { SourceReach } from "../../../api/admin";
-import { reachInfoFor, reachSuffix } from "../sourceHelpers";
+import { reachInfoFor, reachSuffix, withoutFreshness } from "../sourceHelpers";
+import { emptySourceForm } from "../sourceSeed";
 
 const reach = (engine: string): SourceReach => ({
   engine,
@@ -94,5 +95,33 @@ describe("the reach label of a source type", () => {
     const info = reachInfoFor("oracle", reach("duckdb"));
     expect(info.tag).toBe("unreachable");
     expect(info.selectable).toBe(false);
+  });
+});
+
+// A form switched to a pushed type keeps none of the replica and freshness settings the type it
+// replaces held: they are not shown for a pushed type, so they would be saved unseen.
+describe("a form switched to a pushed type", () => {
+  it("drops the replica and freshness settings and keeps the rest", () => {
+    const pg = {
+      ...emptySourceForm(),
+      type: "postgresql",
+      host: "db",
+      cacheTtl: "60",
+      replicate: 300,
+      loadProtected: true,
+      offPeakWindow: "01:00-05:00",
+      sentinelPath: "https://example.com/_SUCCESS",
+      freshnessGate: true,
+    };
+    const kafka = withoutFreshness({ ...pg, type: "kafka" });
+    expect(kafka).toEqual({
+      ...pg,
+      type: "kafka",
+      replicate: null,
+      loadProtected: false,
+      offPeakWindow: "",
+      sentinelPath: "",
+      freshnessGate: false,
+    });
   });
 });

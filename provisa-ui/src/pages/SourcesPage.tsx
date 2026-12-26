@@ -67,6 +67,7 @@ import {
   pickerTypeLabel,
   reachInfoFor,
   reachSuffix,
+  withoutFreshness,
   carrierOf,
   sourceTypeLabel,
 } from "./sources/sourceHelpers";
@@ -586,8 +587,11 @@ export function SourcesPage() {
       log: undefined, // REQ-2451: another type's log is read by other settings
       ...(offered ? connectorFormValues(offered) : {}),
     };
+    // REQ-2492: a pushed type keeps no replica or freshness setting from the type it replaces.
+    const reached =
+      reachInfoFor(picked, sourceReach).tag === "push" ? withoutFreshness(pickedForm) : pickedForm;
     // REQ-1923: Wikidata fills its endpoint and scheduled replication.
-    setForm(type === WIKIDATA ? wikidataPreset(pickedForm) : pickedForm);
+    setForm(type === WIKIDATA ? wikidataPreset(reached) : reached);
     // REQ-229: hive_s3 DECLARES S3 storage — the Storage Authentication select offers only "aws"
     // for this type (SourceFormFields.tsx), so default straight to it instead of "none".
     // REQ-1923: SAP takes no anonymous caller; its form starts at the first auth it takes.
