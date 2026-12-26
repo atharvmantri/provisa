@@ -177,12 +177,12 @@ def _round(boot, label, reads, saves, capsys):
 def test_where_a_save_goes(postgres, capsys, monkeypatch):  # noqa: F811
     monkeypatch.setattr(g, "WorkerBoot", _Boot)
     summaries = []
-    for path in ("core", "fixed", "python"):
+    for path in ("core", "defer"):
         env = (
             {"KEPT_READS_NO_CYPHER": "1"}
             if path == "python"
-            else {"PROBE_FIX": "1"}
-            if path == "fixed"
+            else {"PROBE_DEFER": "1"}
+            if path == "defer"
             else {}
         )
         with g._launched(postgres, f"provisa_probe_save_{path}", **_config(), env=env) as boot:
