@@ -30,6 +30,7 @@ from provisa.core.schema_org import mv_build_state
 
 _FROM = "rgnseedtpl"
 _TO = "rgnseedsbx"
+_ONWARD = "rgnseedfwd"
 _MV = "view-views.view_order_margins"
 _BUILT_AT = datetime(2026, 12, 20, tzinfo=UTC)
 
@@ -41,13 +42,15 @@ async def states(control_plane):
     from tests.pg_control_plane import SCHEMA_SQL
 
     dbs = {}
-    for org in (_FROM, _TO):
+    for org in (_FROM, _TO, _ONWARD):
         await init_schema(control_plane.org(org), SCHEMA_SQL, org_id=org)
         dbs[org] = control_plane.org(org, holds="state")
     return dbs
 
 
-async def _record(db, status: str, version: str, error: str | None = None) -> None:
+async def _record(
+    db, status: str, version: str | None, error: str | None = None, *, built: bool = True
+) -> None:
     """The record of the build of the view's stored rows, as the region's node wrote it."""
     async with db.acquire() as conn:
         await conn.execute_core(
@@ -55,8 +58,8 @@ async def _record(db, status: str, version: str, error: str | None = None) -> No
                 mv_id=_MV,
                 region="eu",
                 status=status,
-                last_refresh_at=_BUILT_AT,
-                built_at=_BUILT_AT,
+                last_refresh_at=_BUILT_AT if built else None,
+                built_at=_BUILT_AT if built else None,
                 row_count=12,
                 last_error=error,
                 writer="template-node:1",
@@ -67,10 +70,10 @@ async def _record(db, status: str, version: str, error: str | None = None) -> No
         )
 
 
-async def _carried(states) -> list:
-    _replicas, views = await demo_region_seed._records(states[_FROM])
-    await demo_region_seed._write_records(states[_TO], [], views, replace_replicas=False)
-    async with states[_TO].acquire() as conn:
+async def _carried(states, source: str = _FROM, target: str = _TO) -> list:
+    _replicas, views = await demo_region_seed._records(states[source])
+    await demo_region_seed._write_records(states[target], [], views, replace_replicas=False)
+    async with states[target].acquire() as conn:
         return (await conn.execute_core(select(mv_build_state))).fetchall()
 
 
@@ -115,3 +118,29 @@ async def test_a_fresh_build_is_carried_fresh(states):
     assert (row.status, row.last_error, row.writer, row.lease_until) == ("fresh", None, None, None)
     assert row.materialized_definition_version is None
     assert (row.built_at, row.log_since) == (_BUILT_AT, "whole")
+
+
+@pytest.mark.asyncio
+async def test_a_finished_build_carried_on_again_is_still_carried(states):
+    """A seed lands in the template, whose record of another region's view then names no
+    definition (no node of that region settles it); a sandbox copies that record on. It still
+    records the finished build its rows are of."""
+    await _record(states[_FROM], "stale", "the seeding node's definition", "it failed")
+    await _carried(states)
+
+    [row] = await _carried(states, _TO, _ONWARD)
+
+    assert (row.status, row.last_error, row.materialized_definition_version) == (
+        "stale",
+        None,
+        None,
+    )
+    assert (row.built_at, row.row_count, row.log_since) == (_BUILT_AT, 12, "whole")
+
+
+@pytest.mark.asyncio
+async def test_a_record_of_no_build_is_not_carried(states):
+    """A record naming no definition and no completed build says nothing was built."""
+    await _record(states[_FROM], "stale", None, "it failed", built=False)
+
+    assert await _carried(states) == []

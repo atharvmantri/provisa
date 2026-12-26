@@ -341,8 +341,6 @@ def _carried_builds(views: list[dict]) -> list[dict]:
     Rows no finished build wrote are nobody's: no record of them is carried. No claim on a build
     travels (its writer and lease), nor its definition's version, which names the catalogs of the
     org it was built in: this org's first model gives each its own (view_rebuild.settle)."""
-    from provisa.mv.coordination import names_finished_build
-
     return [
         {
             **row,
@@ -352,8 +350,21 @@ def _carried_builds(views: list[dict]) -> list[dict]:
             "materialized_definition_version": None,
         }
         for row in views
-        if row["status"] == "fresh" or names_finished_build(row["materialized_definition_version"])
+        if row["status"] == "fresh" or _finished(row)
     ]
+
+
+def _finished(row: dict) -> bool:
+    """Whether a view build record says a finished build wrote its stored rows: it names one
+    (coordination.names_finished_build), or it names none and records a completed build -- rows
+    carried in with their record (coordination.recorded_builds), as another region's landed in a
+    template stay, no node of that region settling them (view_rebuild._settle_elsewhere)."""
+    from provisa.mv.coordination import names_finished_build
+
+    version = row["materialized_definition_version"]
+    if version is None:
+        return row["last_refresh_at"] is not None
+    return names_finished_build(version)
 
 
 def _tables_own(rows: list[dict]) -> list[dict]:
