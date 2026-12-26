@@ -24,7 +24,7 @@ import {
 import React, { useCallback, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Group, Table, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
@@ -47,12 +47,9 @@ import {
 import { useGovdataSubjects } from "../hooks/useGovdataSubjects";
 import { schemasForSubjects } from "./sources/govdataSubjects";
 import { useAuth } from "../context/AuthContext";
-import { SchemaDiscovery } from "../components/SchemaDiscovery";
 import { TagControl } from "../components/TagControl";
 import { refusalError, requestFailed, serverMessage } from "../i18n/serverMessage";
 import { showLogNotes } from "./sources/logNotes";
-import { TableMappingBuilder } from "../components/TableMappingBuilder";
-import type { TableMapping } from "../components/TableMappingBuilder";
 import type { Source } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { cdcTransportApplicable, sourceChangeSignals } from "../liveCapability";
@@ -61,9 +58,7 @@ import {
   brandSetupDefaults,
   CATEGORIES,
   DB_DESCRIPTION_TYPES,
-  DISCOVERABLE_TYPES,
   FILE_SOURCES,
-  MAPPING_TYPES,
   SOURCE_TYPES,
 } from "./sources/constants";
 import {
@@ -72,6 +67,7 @@ import {
   pickerTypeLabel,
   reachInfoFor,
   reachSuffix,
+  withoutFreshness,
   carrierOf,
   sourceTypeLabel,
 } from "./sources/sourceHelpers";
@@ -154,7 +150,6 @@ import {
   type SourceSeed,
 } from "./sources/sourceSeed";
 import { duplicateRemote, duplicateSeed } from "./sources/sourceDuplicate";
-import { PanelWorking } from "./sources/PanelWorking";
 import { SourceSetupStepper } from "./sources/SourceSetupStepper";
 import { PanelBody, PanelStrip } from "../components/list/PanelBody";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
@@ -399,10 +394,6 @@ export function SourcesPage() {
   const heldForm = heldBy ? { ...form, ...fixedFormValues(heldBy) } : form;
   const [sourceReach, setSourceReach] = useState<SourceReach | null>(null);
   const domainsEnabled = settings?.naming.use_domains !== false;
-  const [discoverSourceId, setDiscoverSourceId] = useState<string | null>(null);
-  const [discoverSourceType, setDiscoverSourceType] = useState<string | null>(null);
-  const [mappingSourceId, setMappingSourceId] = useState<string | null>(null);
-  const [mappingSourceType, setMappingSourceType] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [spAuthType, setSpAuthType] = useState("CLIENT_CREDENTIALS");
   const [spCertPath, setSpCertPath] = useState("");
@@ -529,12 +520,12 @@ export function SourcesPage() {
   }, [activeOrgId]);
 
   // The page loader is for the first load only. A refetch (after a save, a registration, a
-  // delete) keeps the page mounted, so an open Schema Discovery panel keeps what is typed and
-  // discovered in it (REQ-150); the refetched rows replace the old ones in place.
+  // delete) keeps the page mounted, so an open setup keeps what is typed and discovered in it
+  // (REQ-150); the refetched rows replace the old ones in place.
   const loading = sourcesLoading || (settingsLoading && settings === null);
 
   // Type dropdown annotated + gated by the current engine's reach (REQ-947): each option shows
-  // LIVE / REPLICA, and a type the engine cannot reach is disabled with the engine(s) that can.
+  // LIVE / PUSH / PULL (REQ-2492), and a type the engine cannot reach is disabled with the engine(s) that can.
   const typeSelectData = (): PickerGroup[] => [
     ...(connectors.length > 0
       ? [
@@ -561,7 +552,8 @@ export function SourcesPage() {
             label: `${pickerTypeLabel(s)}${reachSuffix(info)}`,
             // REQ-1938: the picker shows the plain name with a reach icon instead of the suffix.
             name: pickerTypeLabel(s),
-            reach: info,
+            // Unlabelled until the engine's reach is read (REQ-2492).
+            reach: info.tag === null ? undefined : { tag: info.tag, liveEngines: info.liveEngines },
             disabled: !info.selectable,
           };
         }),
@@ -595,8 +587,11 @@ export function SourcesPage() {
       log: undefined, // REQ-2451: another type's log is read by other settings
       ...(offered ? connectorFormValues(offered) : {}),
     };
+    // REQ-2492: a pushed type keeps no replica or freshness setting from the type it replaces.
+    const reached =
+      reachInfoFor(picked, sourceReach).tag === "push" ? withoutFreshness(pickedForm) : pickedForm;
     // REQ-1923: Wikidata fills its endpoint and scheduled replication.
-    setForm(type === WIKIDATA ? wikidataPreset(pickedForm) : pickedForm);
+    setForm(type === WIKIDATA ? wikidataPreset(reached) : reached);
     // REQ-229: hive_s3 DECLARES S3 storage — the Storage Authentication select offers only "aws"
     // for this type (SourceFormFields.tsx), so default straight to it instead of "none".
     // REQ-1923: SAP takes no anonymous caller; its form starts at the first auth it takes.
@@ -808,10 +803,6 @@ export function SourcesPage() {
       );
     }
     setSetup(null);
-    setDiscoverSourceId(null);
-    setDiscoverSourceType(null);
-    setMappingSourceId(null);
-    setMappingSourceType(null);
     setEditingSourceId(null);
     setShowForm(true);
   };
@@ -1593,30 +1584,6 @@ export function SourcesPage() {
   const sourceActions = (s: Source) => (
     <PanelActions>
       <Group gap="xs" wrap="nowrap">
-        {DISCOVERABLE_TYPES.has(s.type) && (
-          <Button
-            data-testid={`sources-discover-${s.id}`}
-            onClick={() => {
-              setDiscoverSourceId(s.id);
-              setDiscoverSourceType(s.type);
-              setMappingSourceId(null);
-            }}
-          >
-            {t("sourcesPage.discover")}
-          </Button>
-        )}
-        {MAPPING_TYPES.has(s.type) && (
-          <Button
-            data-testid={`sources-map-table-${s.id}`}
-            onClick={() => {
-              setMappingSourceId(s.id);
-              setMappingSourceType(s.type);
-              setDiscoverSourceId(null);
-            }}
-          >
-            {t("sourcesPage.mapTable")}
-          </Button>
-        )}
         {(s.type === "graphql" ||
           s.type === "openapi" ||
           s.type === "grpc" ||
@@ -1725,47 +1692,6 @@ export function SourcesPage() {
           }}
         />
       </div>
-    ) : discoverSourceId && discoverSourceType ? (
-      <PanelWorking
-        back={t("sourcesPage.backToSource")}
-        onBack={() => {
-          setDiscoverSourceId(null);
-          setDiscoverSourceType(null);
-        }}
-        testId="sources-working-back"
-      >
-        <SchemaDiscovery
-          sourceId={discoverSourceId}
-          sourceType={discoverSourceType}
-          onClose={() => {
-            setDiscoverSourceId(null);
-            setDiscoverSourceType(null);
-          }}
-          onRegistered={load}
-        />
-      </PanelWorking>
-    ) : mappingSourceId && mappingSourceType ? (
-      <PanelWorking
-        back={t("sourcesPage.backToSource")}
-        onBack={() => {
-          setMappingSourceId(null);
-          setMappingSourceType(null);
-        }}
-        testId="sources-working-back"
-      >
-        <TableMappingBuilder
-          sourceType={mappingSourceType}
-          onCancel={() => {
-            setMappingSourceId(null);
-            setMappingSourceType(null);
-          }}
-          onSave={(_mapping: TableMapping) => {
-            setMappingSourceId(null);
-            setMappingSourceType(null);
-            load();
-          }}
-        />
-      </PanelWorking>
     ) : null;
   const panelBody: React.ReactNode =
     working ??
@@ -1972,16 +1898,10 @@ export function SourcesPage() {
     ) : null);
   const panelIsReadOnly = working === null && !showForm && editingSourceId === null;
   const panelTitle =
-    showForm && !editingSourceId
-      ? t("sourcesPage.panelNewSource")
-      : (selectedSource?.id ?? discoverSourceId ?? mappingSourceId ?? "");
+    showForm && !editingSourceId ? t("sourcesPage.panelNewSource") : (selectedSource?.id ?? "");
   // What the panel is working on, dropped: its source's read is what is left.
   const endPanelWork = () => {
     setSetup(null);
-    setDiscoverSourceId(null);
-    setDiscoverSourceType(null);
-    setMappingSourceId(null);
-    setMappingSourceType(null);
     if (showForm || editingSourceId) handleCancelForm();
   };
   const closePanel = () => {
