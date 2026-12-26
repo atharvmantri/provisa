@@ -329,13 +329,31 @@ async def _write_records(
                 await conn.execute_core(
                     delete(mv_build_state).where(mv_build_state.c.mv_id == row["mv_id"])
                 )
-            if views:
-                # A definition's version names the catalogs of the org it was built in: this org's
-                # first model gives each its own (view_rebuild.settle).
-                await conn.execute_core_many(
-                    insert(mv_build_state),
-                    [{**row, "materialized_definition_version": None} for row in views],
-                )
+            carried = _carried_builds(views)
+            if carried:
+                await conn.execute_core_many(insert(mv_build_state), carried)
+
+
+def _carried_builds(views: list[dict]) -> list[dict]:
+    """Of a region's view build records, those whose stored rows a finished build wrote, as
+    another org's record carries them (demo_replicas._log_builds): one held as built stays fresh;
+    one left by a later refresh that wrote nothing is stale, that refresh's error not carried.
+    Rows no finished build wrote are nobody's: no record of them is carried. No claim on a build
+    travels (its writer and lease), nor its definition's version, which names the catalogs of the
+    org it was built in: this org's first model gives each its own (view_rebuild.settle)."""
+    from provisa.mv.coordination import names_finished_build
+
+    return [
+        {
+            **row,
+            **({} if row["status"] == "fresh" else {"status": "stale", "last_error": None}),
+            "writer": None,
+            "lease_until": None,
+            "materialized_definition_version": None,
+        }
+        for row in views
+        if row["status"] == "fresh" or names_finished_build(row["materialized_definition_version"])
+    ]
 
 
 def _tables_own(rows: list[dict]) -> list[dict]:

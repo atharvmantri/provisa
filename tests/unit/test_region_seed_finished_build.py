@@ -75,7 +75,7 @@ async def _carried(states) -> list:
 
 
 @pytest.mark.parametrize("marked", ["unfinished:", "building:"])
-@pytest.mark.parametrize("status", ["stale", "refreshing", "fresh"])
+@pytest.mark.parametrize("status", ["stale", "refreshing"])
 @pytest.mark.asyncio
 async def test_a_record_naming_no_finished_build_is_not_carried(states, marked, status):
     """Rows no finished build wrote are nobody's: no record says what they are of, so the view is
