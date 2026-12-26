@@ -1160,9 +1160,7 @@ class Worker:
                 _readers[(self._services_token, call_id)] = bound_reader()
         extra: dict = {}
         if takes is not None:
-            if self._command.reads is not None:
-                context = self._command.reads(export, context)
-            extra = {"takes": list(takes), "context": encode(context)}
+            extra = {"takes": list(takes), "context": encode(self._read_context(export, context))}
         return {
             "op": "call",
             "id": call_id,
@@ -1175,6 +1173,13 @@ class Worker:
             "window": _QUEUED,
             **extra,
         }
+
+    def _read_context(self, export: str, context: dict | None) -> dict | None:
+        """The read context the host is given for a call of ``export``: the host command's
+        ``reads`` of it where it has one (REQ-2486), else ``context`` as the call gives it."""
+        if self._command.reads is None:
+            return context
+        return self._command.reads(export, context)
 
     def ping(self, timeout: float = 5.0) -> bool:
         """Whether the host answers on a connection, within ``timeout``."""
