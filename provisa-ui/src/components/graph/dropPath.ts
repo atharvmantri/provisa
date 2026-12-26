@@ -11,10 +11,10 @@
 // REQ-2135: the one path finder a drop onto a result uses, in the Cypher and the SPARQL view alike;
 // each view writes the path in its own language. The path keeps to the selected domains: it never
 // passes through, starts at or ends on a label of a domain the Domains picker leaves out, nor one of
-// a system domain (meta, ontology, ops) unless the query or the drop is of that domain. It is one
-// path from one of the result's labels, so the query never holds two branches with no condition
-// relating them. Where that path is one hop, every relationship joining the same two labels is a hop
-// of it (REQ-1586: a junction backs several types between the very same two tables).
+// a system domain (meta, ontology, ops) unless the query or the drop is of that domain. Where the
+// nearest is one hop, every relationship joining the dropped label to a label of the result is
+// taken (REQ-1586, amended 2026-12-26): one start for each label it joins. Further than that it is
+// one path, from one label.
 
 import type { DropNotice } from "./graph-model";
 import type { SchemaNodeLabel } from "./graph-schema-types";
@@ -103,10 +103,16 @@ export function pathThrough(scope: PathScope, ends: readonly string[]): Set<stri
   );
 }
 
-/** The path a drop adds: from ``start``, one label sequence; at one hop, each relationship of it. */
+/** What a drop adds from ``start``, one label of the result: one path, or, at one hop, each
+ * relationship joining it to the dropped label. */
 export interface DropPath<E extends SchemaEdge> {
   start: string;
   paths: SchemaStep<E>[][];
+}
+
+/** What a drop adds from each label it starts at: one, further than one hop. */
+export interface DropPaths<E extends SchemaEdge> {
+  starts: DropPath<E>[];
 }
 
 /** No path within the selected domains, and the hops of the nearest at any distance (null: none). */
@@ -115,7 +121,7 @@ export interface NoDropPath {
 }
 
 /**
- * The path from a label of ``held`` (the result's, in the query's order) to a label of ``targets``
+ * The paths from the labels of ``held`` (the result's, in the query's order) to a label of ``targets``
  * along ``edges``, within ``scope`` and never through a label of ``parameterized``.
  */
 export function dropPath<E extends SchemaEdge>(
@@ -124,7 +130,7 @@ export function dropPath<E extends SchemaEdge>(
   targets: readonly string[],
   parameterized: ReadonlySet<string>,
   scope: PathScope,
-): DropPath<E> | NoDropPath {
+): DropPaths<E> | NoDropPath {
   const through = pathThrough(scope, [...held, ...targets]);
   const { paths, hops } = shortestSchemaPaths(
     edges,
@@ -135,10 +141,15 @@ export function dropPath<E extends SchemaEdge>(
   );
   if (paths.length === 0) return { hops };
   const [first] = paths;
-  const start = first[0].from;
-  if (hops !== 1) return { start, paths: [first] };
+  if (hops !== 1) return { starts: [{ start: first[0].from, paths: [first] }] };
   const end = first[0].to;
-  return { start, paths: paths.filter(([step]) => step.from === start && step.to === end) };
+  const found = paths.filter(([step]) => step.to === end);
+  return {
+    starts: [...new Set(found.map(([step]) => step.from))].map((start) => ({
+      start,
+      paths: found.filter(([step]) => step.from === start),
+    })),
+  };
 }
 
 /** The refusal of a drop no path within the selected domains joins, by name. */
