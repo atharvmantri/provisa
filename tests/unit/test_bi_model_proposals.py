@@ -15,6 +15,8 @@ descriptions propose glossary terms; what cannot be read exactly proposes nothin
 # Requirements: REQ-2495
 from __future__ import annotations
 
+import pytest
+
 from provisa.discovery.bi_model import (
     Backing,
     BIColumn,
@@ -148,3 +150,12 @@ def test_descriptions_propose_glossary_terms() -> None:
         ("column", "CustomerKey"): "The customer who placed the order",
         ("measure", "Total Revenue"): "All revenue",
     }
+
+
+def test_a_relationship_with_no_cardinality_must_be_unresolved() -> None:
+    with pytest.raises(ValueError, match="no cardinality is unresolved"):
+        BIRelationship("Sales", "CustomerKey", "Customers", "CustomerKey", None)
+    held = BIRelationship(
+        "Sales", "CustomerKey", "Customers", "CustomerKey", None, unresolved="the tool stated none"
+    )
+    assert held.unresolved == "the tool stated none"

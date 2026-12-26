@@ -86,10 +86,15 @@ class BIRelationship:
     from_column: str
     to_table: str
     to_column: str
-    cardinality: BICardinality
+    #: None only where unresolved: the tool stated none.
+    cardinality: BICardinality | None
     name: str | None = None
     #: Why the relationship is not a column equality the model can state; None where it is.
     unresolved: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.cardinality is None and self.unresolved is None:
+            raise ValueError(f"{self.name}: a relationship with no cardinality is unresolved")
 
 
 @dataclass(frozen=True)
@@ -296,7 +301,9 @@ def _relationship(
     label = _label(r)
     if r.unresolved is not None:
         return Unresolved(model.name, label, r.unresolved)
-    if r.cardinality == "many-to-many":
+    cardinality = r.cardinality
+    assert cardinality is not None  # BIRelationship.__post_init__: None only where unresolved
+    if cardinality == "many-to-many":
         return Unresolved(
             model.name, label, "a many-to-many relationship is two relationships through a junction"
         )
@@ -324,7 +331,7 @@ def _relationship(
         start_column,
         end.id,
         end_column,
-        r.cardinality,
+        cardinality,
         f"the {model.name} model relates {r.from_table}[{r.from_column}] to "
         f"{r.to_table}[{r.to_column}]",
     )
