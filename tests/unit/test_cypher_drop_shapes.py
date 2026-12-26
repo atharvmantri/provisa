@@ -67,6 +67,22 @@ PADDED_DROP = "\n".join(
     ]
 )
 
+#: A drop of the relationship WORKS_AT onto a person and their employer: each end's in a part of
+#: its own, the one column of far ends a company in the first and a person in the second.
+RELATIONSHIP_DROP = "\n".join(
+    [
+        "MATCH (p:Person)-[r:WORKS_AT]->(c:Company)",
+        "OPTIONAL MATCH (p)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Company)",
+        "RETURN p, r, c, rWORKSAT, mWORKSAT",
+        "LIMIT 25",
+        "UNION ALL",
+        "MATCH (p:Person)-[r:WORKS_AT]->(c:Company)",
+        "OPTIONAL MATCH (c)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Person)",
+        "RETURN p, r, c, rWORKSAT, mWORKSAT",
+        "LIMIT 25",
+    ]
+)
+
 #: Show children of Ann (Person 1).
 CHILDREN = "\n".join(
     [
@@ -111,6 +127,21 @@ def test_a_drop_onto_labelled_endpoints_joins_every_branch(con):
         ("Bo", "Cy", "Acme"),
         ("Cy", "Beta", "Beta"),
         ("Cy", "Beta", "Corp"),
+    ]
+
+
+def test_a_dropped_relationship_is_read_from_each_end(con):
+    rows = _rows(con, RELATIONSHIP_DROP)
+    far = sorted((_name(r["p"]) or "", r["mWORKSAT"].label, _name(r["mWORKSAT"])) for r in rows)
+    assert far == [
+        ("Ann", "Company", "Acme"),
+        ("Ann", "Person", "Ann"),
+        ("Ann", "Person", "Bo"),
+        ("Bo", "Company", "Acme"),
+        ("Bo", "Person", "Ann"),
+        ("Bo", "Person", "Bo"),
+        ("Cy", "Company", "Beta"),
+        ("Cy", "Person", "Cy"),
     ]
 
 

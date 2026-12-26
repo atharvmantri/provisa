@@ -23,6 +23,9 @@
  * A drop that no path within the selected domains joins says so by name and changes nothing, as a
  * SPARQL frame's does: a parameterized table is never what a path adds.
  *
+ * A relationship pill joins the relationships of its type to the nodes the query holds
+ * (buildRelationshipDrop), its parts written the same way.
+ *
  * Kept out of the page component so the pattern it writes can be read back in a test.
  */
 import type { DropNotice, GNode } from "../components/graph/graph-model";
@@ -66,7 +69,7 @@ interface DropPart {
   branch: string;
   /** The word before it; none before the first. */
   join: string | undefined;
-  from: { anchor: string; paths: SchemaStep<SchemaRel>[][] } | null;
+  from: DropStart | null;
 }
 
 /** The refusal of a drop no path within reach joins, by name. */
@@ -155,17 +158,9 @@ export function buildDropExpansion(
     return {
       refused: { key: "graphFrame.sparqlDropParameterized", values: { name: compoundLabel } },
     };
-  const notices: DropNotice[] = [];
-  let { branches, joins } = branchesOf(query);
-  if (branches.length === 1) {
-    const labelled = labelEndpoints(branches[0], schemaRels, parameterized, scope);
-    if (labelled !== null) {
-      if ("refused" in labelled) return labelled;
-      branches = labelled.branches;
-      joins = branches.slice(1).map(() => "UNION ALL");
-      notices.push(...labelled.notices);
-    }
-  }
+  const labelled = labelledBranches(query, schemaRels, parameterized, scope);
+  if ("refused" in labelled) return labelled;
+  const { branches } = labelled;
 
   // Each branch's paths from the labels it holds, each anchored on the first variable of its start.
   const routes = branches.map((branch) => {
@@ -176,7 +171,7 @@ export function buildDropExpansion(
   });
   const held = [...new Set(routes.flatMap((r) => [...r.written.keys()]))];
   if (held.length === 0) return { refused: { key: "graphFrame.cypherDropNoLabel" } };
-  const joined = routes.flatMap(({ vars, found }) =>
+  const starts = routes.map(({ vars, found }) =>
     "starts" in found
       ? found.starts.map(({ start, paths }) => ({
           anchor: (vars.get(start) as string[])[0],
@@ -184,7 +179,7 @@ export function buildDropExpansion(
         }))
       : [],
   );
-  if (joined.length === 0) {
+  if (starts.every((s) => s.length === 0)) {
     const several = routes.flatMap((r) => r.several);
     if (several.length > 0)
       return { refused: { key: "graphFrame.cypherDropManyDomains", values: { name: several[0] } } };
@@ -193,19 +188,121 @@ export function buildDropExpansion(
       .filter((h): h is number => h !== null);
     return noPath(compoundLabel, held, hops.length > 0 ? Math.min(...hops) : null);
   }
+  return writtenParts(query, labelled, starts, (label) => label);
+}
 
+/**
+ * ``query`` with the relationships of ``type``, the relationship pill dropped, of the nodes it
+ * holds (REQ-2135): each variable of a label the type joins is a UNION ALL part of its own, for
+ * each label at the other end, all in the one pair of columns named for the type. Never read apart
+ * from the result, ``(x)-[:T]-(y)``: that would set every relationship of the type beside each row.
+ * A far end is of the selected domains and takes no arguments to read, as a path's is.
+ */
+export function buildRelationshipDrop(
+  query: string,
+  type: string,
+  schemaRels: SchemaRel[],
+  parameterized: ReadonlySet<string>,
+  scope: PathScope,
+): DropExpansion | DropRefused {
+  const rels = schemaRels.filter((r) => r.type === type);
+  const labelled = labelledBranches(query, schemaRels, parameterized, scope);
+  if ("refused" in labelled) return labelled;
+
+  /** The type's hops from ``label``, one for each label it reaches. */
+  const hopsFrom = (label: string): SchemaStep<SchemaRel>[] => {
+    const hops = rels.flatMap((edge) => [
+      ...(edge.source === label ? [{ edge, from: label, to: edge.target }] : []),
+      ...(edge.target === label && edge.source !== label
+        ? [{ edge, from: label, to: edge.source }]
+        : []),
+    ]);
+    return [...new Map(hops.map((h) => [h.to, h])).values()];
+  };
+  const routes = labelled.branches.map((branch) => {
+    const written = variablesByLabel(branch);
+    const { vars, several } = variablesRead(written, scope);
+    const hops = [...vars].flatMap(([label, variables]) =>
+      hopsFrom(label).flatMap((hop) => variables.map((anchor) => ({ anchor, hop }))),
+    );
+    return { written, several, hops };
+  });
+  const held = [...new Set(routes.flatMap((r) => [...r.written.keys()]))];
+  if (held.length === 0) return { refused: { key: "graphFrame.cypherDropNoLabel" } };
+  const hops = routes.flatMap((r) => r.hops);
+  if (hops.length === 0) {
+    const several = routes.flatMap((r) => r.several);
+    return {
+      refused:
+        several.length > 0
+          ? { key: "graphFrame.cypherDropManyDomains", values: { name: several[0] } }
+          : { key: "graphFrame.sparqlDropNoEnd", values: { name: type } },
+    };
+  }
+  if (hops.every(({ hop }) => parameterized.has(hop.to)))
+    return {
+      refused: { key: "graphFrame.sparqlDropEdgeParameterized", values: { name: type } },
+    };
+  const through = pathThrough(
+    scope,
+    rels.flatMap((r) => [r.source, r.target]),
+  );
+  const starts = routes.map((r) =>
+    r.hops
+      .filter(({ hop }) => through.has(hop.to) && !parameterized.has(hop.to))
+      .map(({ anchor, hop }) => ({ anchor, paths: [[hop]] })),
+  );
+  if (starts.every((s) => s.length === 0)) return noPath(type, held, null);
+  return writtenParts(query, labelled, starts, () => type);
+}
+
+/** A query's UNION branches, the words between them, and what labelling its nodes says. */
+interface Labelled {
+  branches: string[];
+  joins: string[];
+  notices: DropNotice[];
+}
+
+/** ``query``'s branches; one whose nodes have no label is first given them from the schema. */
+function labelledBranches(
+  query: string,
+  schemaRels: SchemaRel[],
+  parameterized: ReadonlySet<string>,
+  scope: PathScope,
+): Labelled | DropRefused {
+  const { branches, joins } = branchesOf(query);
+  const labelled =
+    branches.length === 1 ? labelEndpoints(branches[0], schemaRels, parameterized, scope) : null;
+  if (labelled === null) return { branches, joins, notices: [] };
+  if ("refused" in labelled) return labelled;
+  return {
+    branches: labelled.branches,
+    joins: labelled.branches.slice(1).map(() => "UNION ALL"),
+    notices: [...labelled.notices],
+  };
+}
+
+/** The paths a drop adds from one variable. */
+interface DropStart {
+  anchor: string;
+  paths: SchemaStep<SchemaRel>[][];
+}
+
+/** ``query`` with what each of its branches adds, ``starts`` (none: its columns are nulls).
+ * ``columnOf`` names a step's columns, by the label it reaches. */
+function writtenParts(
+  query: string,
+  { branches, joins, notices }: Labelled,
+  starts: DropStart[][],
+  columnOf: (label: string) => string,
+): DropExpansion {
   // A part per start of each branch, joined as the query joins its own branches (Cypher takes no
   // UNION beside UNION ALL). A branch that may write is never repeated: it takes its first start.
   const between = joins[0] ?? "UNION ALL";
   const parts = branches.flatMap((branch, b): DropPart[] => {
-    const { vars, found } = routes[b];
-    if (!("starts" in found)) return [{ branch, join: joins[b - 1], from: null }];
-    const starts = mayWrite(branch) ? found.starts.slice(0, 1) : found.starts;
-    return starts.map(({ start, paths }, s) => ({
-      branch,
-      join: s === 0 ? joins[b - 1] : between,
-      from: { anchor: (vars.get(start) as string[])[0], paths },
-    }));
+    if (starts[b].length === 0) return [{ branch, join: joins[b - 1], from: null }];
+    const added = mayWrite(branch) ? starts[b].slice(0, 1) : starts[b];
+    return added.map((from, s) => ({ branch, join: s === 0 ? joins[b - 1] : between, from }));
   });
 
   // One free (rel, target) variable pair per step of each path, the same names in every part so
@@ -225,7 +322,7 @@ export function buildDropExpansion(
     const key = `${path}.${fromEnd}`;
     const known = slots.get(key);
     if (known) return known;
-    const suffix = nameOf(label);
+    const suffix = nameOf(columnOf(label));
     let counter = counters.get(suffix) ?? 1;
     let relVar = `r${suffix}`;
     let targetVar = `m${suffix}`;
@@ -278,7 +375,7 @@ export function buildDropExpansion(
     const projection = `${w?.anchor ?? ""}${extra}`.replace(/^, /, "");
     return withExpansion(branch, lines, extra, projection);
   });
-  const lastSteps = new Set(joined.flatMap(({ paths }) => paths.map((_, p) => `${p}.-1`)));
+  const lastSteps = new Set(starts.flat().flatMap(({ paths }) => paths.map((_, p) => `${p}.-1`)));
   return {
     query: rewritten.reduce((q, branch, i) => `${q}\n${parts[i].join}\n${branch}`),
     targetVars: order.filter(([key]) => lastSteps.has(key)).map(([, s]) => s.targetVar),
