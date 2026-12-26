@@ -53,6 +53,7 @@ from provisa.core.request_context import (
     set_serving,
 )
 from provisa.core.request_thread import run_on_request_thread
+from provisa.core.url_redaction import shown_address
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
@@ -1849,7 +1850,9 @@ def _install_tool_groups(
         if page is None:
             # One the role does not see is as one that is not there.
             raise McpError(
-                types.ErrorData(code=_RESOURCE_NOT_FOUND, message=f"Unknown resource: {uri}")
+                types.ErrorData(
+                    code=_RESOURCE_NOT_FOUND, message=f"Unknown resource: {shown_address(str(uri))}"
+                )
             )
         return [ReadResourceContents(content=page, mime_type=result_templates.MIME_TYPE)]
 
