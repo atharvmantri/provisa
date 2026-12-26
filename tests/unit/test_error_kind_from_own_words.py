@@ -139,6 +139,11 @@ _RAISED: dict[str, Callable[[str], Exception]] = {
     # The engine's own raise of a value, the whole message (the statement sent: _SENT).
     "duckdb error": _duckdb_raised("SELECT error(?)"),
     "trino fail": lambda v: FederationError("USER_ERROR", "GENERIC_USER_ERROR", v, "q"),
+    "clickhouse throwIf": lambda v: ChdbRefused(
+        f"Code: 395. DB::Exception: {v}: while executing 'FUNCTION throwIf(1_UInt8 :: 2, "
+        "__table1.v :: 1) -> throwIf(1_UInt8, __table1.v) UInt8 : 3'."
+        " (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO)"
+    ),
     "clickhouse 153": lambda v: ChdbRefused(
         f"Code: 153. DB::Exception: Division by zero: while executing 'FUNCTION intDiv('{v}')'."
         " (ILLEGAL_DIVISION)"
@@ -189,6 +194,7 @@ _RAISED: dict[str, Callable[[str], Exception]] = {
 _SENT = {
     "duckdb error": "SELECT error(note) FROM t",
     "trino fail": "SELECT fail(note) FROM t",
+    "clickhouse throwIf": "SELECT throwIf(1, note) FROM t",
 }
 
 
@@ -365,6 +371,7 @@ def test_a_mark_after_other_words_of_its_engines_raise_is_not_honoured(raised, r
     ],
 )
 def test_a_statement_that_raises_a_value_is_not_honoured(sent):
+    """DuckDB's error() of a value: the message is the value, mark and all."""
     statement = BoundStatement(sent.format(mark=MARK), (), None, of_a_role=True)
     plain = _told_as(_RAISED["duckdb error"]("abc"), statement)
     assert _told_as(_RAISED["duckdb error"](_marked(_IN_STATES)), statement) == plain
@@ -454,7 +461,10 @@ def _raised_through_attach(value: str) -> duckdb.IOException:
         "permission denied",
         "permission denied zz",
         'invalid input syntax for type integer: "x" zz',
-        'value "x" is out of range for type integer: zz',
+        'value "x" is out of range for type integer zz',
+        'invalid input syntax for type integer: "x"\nzz',
+        "permission denied for john smith",
+        "permission denied for table t zz",
         "write-write conflict zz",
         "terminating connection due to administrator command zz",
     ],
@@ -560,3 +570,47 @@ def test_clickhouses_kind_is_read_from_its_code(message, told_as):
 def test_clickhouses_words_of_another_code_choose_no_kind():
     raised = ChdbRefused("Code: 36. DB::Exception: division by zero. (BAD_ARGUMENTS)")
     assert str(told(raised)) == str(told(ChdbRefused("Code: 36. DB::Exception: x.")))
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "SELECT throwIf(1, note) FROM t",
+        "SELECT throwIf(1, (SELECT note FROM t LIMIT 1))",
+        "SELECT throwIf(f(x, ')'), note) FROM t",
+        "SELECT throwIf(x = 1, '{mark} 22012: x'), throwIf(1, note) FROM t",
+    ],
+)
+def test_a_statement_that_raises_a_value_by_throwif_is_not_honoured(sent):
+    """ClickHouse's throwIf takes a column's value, or a subquery's, as its message."""
+    statement = BoundStatement(sent.format(mark=MARK), (), None, of_a_role=True)
+    raised = _RAISED["clickhouse throwIf"]
+    assert _told_as(raised(_marked(_IN_STATES)), statement) == _told_as(raised("abc"), statement)
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "SELECT throwIf(x = 1, '{mark} {state}: hello{end}') FROM t",
+        "SELECT throwIf(x = 1, 'a constant'), throwIf(x = 2, '{mark} {state}: hello{end}') FROM t",
+    ],
+)
+def test_a_statement_that_raises_constants_by_throwif_is_honoured(sent):
+    sql = sent.format(mark=MARK, state=_IN_STATES, end=END)
+    err = told(_RAISED["clickhouse throwIf"](_marked(_IN_STATES)), BoundStatement(sql, (), None))
+    assert getattr(err, "sqlstate", None) == _IN_STATES
+
+
+# -- DuckDB's own commit, which repeats a key ----------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["1", "abc", 'x" zz', "x\nDETAIL: ", _marked(_IN_STATES)])
+def test_duckdbs_duplicate_key_at_commit_is_a_unique_violation(key):
+    """As DuckDB 1.x raises it when two transactions insert the same key and both commit."""
+    raised = duckdb.TransactionException(
+        "TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation: "
+        f'duplicate key "{key}"'
+    )
+    assert str(told(raised)) == (
+        "TransactionContext Error: Failed to commit: duplicate key value violates a unique constraint"
+    )
