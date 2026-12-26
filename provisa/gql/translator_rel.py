@@ -1063,7 +1063,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 matched = held
         if matched is not None:
             self._chose_optional(matched)
-        if joined and (alternation or id(candidates[0][0]) in self._alternation_types):
+        if id(candidates[0][0]) in self._alternation_types:
             self._name_alternation_types(rel, candidates[0][0], tgt_alias)
         return from_expr, joins, False
 
@@ -1209,7 +1209,8 @@ class _RelJoinMixin:  # mixin for _Translator
             if len(one) > 1:
                 raise _alternation_refused(rel)
             found.extend(one)
-        if not found:
+        if not found and src_nm_explicit and tgt_nm_explicit:
+            # None of them joins the two ends the pattern names: the hop matches nothing.
             return []
         if len(found) != len(rel.types):
             raise _alternation_refused(rel)

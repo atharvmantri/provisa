@@ -121,17 +121,46 @@ def test_its_type_and_absence_read_as_null(graph):
 
 
 def test_a_path_through_it_is_null(graph):
-    query = f"{_PETS} OPTIONAL MATCH p = (a)-[:MENTIONS]-(b) RETURN b.name, p"
-    assert _rows(graph, query) == [("p1", None), ("p2", None)]
+    query = f"{_PETS} OPTIONAL MATCH p = (a)-[:MENTIONS]-(b) RETURN b.name, p IS NULL, length(p), p"
+    assert _rows(graph, query) == [("p1", True, None, None), ("p2", True, None, None)]
+    query = f"{_PETS} OPTIONAL MATCH p = (a)-[:MENTIONS]-(b) RETURN nodes(p), relationships(p)"
+    assert _rows(graph, query) == [(None, None), (None, None)]
 
 
 def test_a_type_that_joins_them_reads_as_null_where_it_matched_none(graph):
-    query = f"{_ALL} OPTIONAL MATCH p = (a)-[r:MENTIONS]-(i) RETURN i.name, type(r), p"
+    query = (
+        f"{_ALL} OPTIONAL MATCH p = (a)-[r:MENTIONS]-(i) "
+        "RETURN i.name, type(r), p IS NULL, length(p), p"
+    )
     rows = {name: rest for name, *rest in _rows(graph, query)}
-    assert rows["i1"] == [None, None]
-    assert rows[None] == [None, None]
-    assert rows["i2"][0] == "MENTIONS"
-    assert [n["properties"]["name"] for n in rows["i2"][1]["nodes"]] == ["g1", "i2"]
+    assert rows["i1"] == [None, True, None, None]
+    assert rows[None] == [None, True, None, None]
+    assert rows["i2"][:3] == ["MENTIONS", False, 1]
+    assert [n["properties"]["name"] for n in rows["i2"][3]["nodes"]] == ["g1", "i2"]
+
+
+def test_a_path_that_matched_reads_as_itself(graph):
+    query = (
+        "MATCH p = (a:Golden)-[:HAS_PET]->(b:Pets)-[:HAS_INQUIRY]->(i:Inq) "
+        "RETURN i.name, length(p), p IS NULL"
+    )
+    assert _rows(graph, query) == [("i1", 2, False), ("i2", 2, False)]
+
+
+def test_the_two_parts_the_ui_writes_for_a_drop_of_inquiries(graph):
+    pattern = "MATCH (a:Golden)-[r:HAS_PET]->(b:Pets) "
+    end = " RETURN a.name, b.name, type(rInq) AS t, mInq.name AS i LIMIT 25"
+    query = (
+        f"{pattern} OPTIONAL MATCH (b)-[rInq:HAS_INQUIRY]-(mInq:Inq) {end} UNION ALL "
+        f"{pattern} OPTIONAL MATCH (a)-[rInq:MENTIONS]-(mInq:Inq) {end}"
+    )
+    assert _rows(graph, query) == [
+        ("g1", "p1", "HAS_INQUIRY", "i1"),
+        ("g1", "p1", "HAS_INQUIRY", "i2"),
+        ("g1", "p1", "MENTIONS", "i2"),
+        ("g2", "p2", "MENTIONS", "i1"),
+        ("g2", "p2", None, None),
+    ]
 
 
 def test_an_optional_pattern_it_ends_matches_whole_or_not_at_all(graph):
