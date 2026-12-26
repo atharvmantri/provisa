@@ -299,6 +299,8 @@ class EngineTextSource:
         self.added: set[str] = set()
         #: Whether a name was found to give to a table-based entity (REQ-2282, amended 2026-12-26).
         self.gave = False
+        #: The hub key of each name (normalized) each entity given one held as the scan began.
+        self._held_names: dict[str, dict[str, str]] = {}
         #: The text columns names were found in, each recorded as their source (REQ-2281).
         self.found_in: set[tuple[int, str]] = set()
         #: Whether a name held with no text known was found in one.
@@ -401,7 +403,7 @@ class EngineTextSource:
 
     async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
         from provisa.entities import hub_keys
-        from provisa.entities.store import normalize_value, row_name
+        from provisa.entities.store import entity_for_build, normalize_value, row_name
         from provisa.entities.text.builtin import BY_ENTITY
         from provisa.entities.text.found import name_aliases, record_proposals
         from provisa.entities.text.ner import added_mentions, added_names
@@ -426,7 +428,17 @@ class EngineTextSource:
                 elif (p.entity, normalized[(p.entity, p.surface)]) not in recorded.rejected:
                     # REQ-2282 (amended 2026-12-26): a name given to an entity links as its row.
                     linking.append(replace(p, entity=p.given))
-                    normalized[(p.given, p.surface)] = await row_name(conn, p.given, p.surface)
+                    norm = await row_name(conn, p.given, p.surface)
+                    built = await entity_for_build(conn, p.given)
+                    normalized[(p.given, p.surface)] = (
+                        None if norm is None else built.aliases.get(norm, norm)
+                    )
+                    if p.given not in self._held_names:
+                        rows, names = await _hub_rows(self._state, p.given)
+                        self._held_names[p.given] = {
+                            **{name: key for key, name in names},
+                            **{name: key for key, name, _display in rows},
+                        }
             # REQ-2282 (amended 2026-12-26): a name that is an alias links as the one it stands for.
             aliases = {
                 e: await name_aliases(conn, e) for e in sorted({p.entity for p in proposals})
@@ -437,8 +449,15 @@ class EngineTextSource:
             keys: dict[tuple[str, str], str] = {}
             linked = added_names(linking, normalized, recorded.rejected)
             for entity in sorted(linked):
-                held = await hub_keys.of_names(conn, entity, linked[entity])
-                keys.update(((entity, name), key) for name, key in held.items())
+                # A name the rules fold onto one the entity holds joins that row, whose key may be
+                # of an identifier; any other is a row of its own, keyed by its name.
+                known = self._held_names.get(entity, {})
+                own = {name for name in linked[entity] if name not in known}
+                keyed = {
+                    **known,
+                    **(await hub_keys.of_names(conn, entity, own) if own else {}),
+                }
+                keys.update(((entity, name), keyed[name]) for name in linked[entity])
         self.added |= recorded.added
         self.told |= recorded.told
         return added_mentions(linking, normalized, keys, recorded.rejected)

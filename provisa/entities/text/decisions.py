@@ -40,7 +40,7 @@ from provisa.entities.build import FOUND_SOURCE
 from provisa.entities.model import EntityRefused
 from provisa.entities.text import found
 from provisa.entities.text.builtin import BY_ENTITY, TYPES
-from provisa.entities.text.ner import TextScanSettings
+from provisa.entities.text.ner import ADD as ADD_TYPE, IGNORE, TextScanSettings
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -133,37 +133,50 @@ async def settle_as_type(
 
 
 async def follow(conn: "Connection", settings: TextScanSettings) -> set[str]:
-    """Each name the scan itself added to its type's text entity, no steward having decided it, as
-    the type's setting now has it: given to the one open entity it resolves against, or offered for
-    review where there is a choice of them; the entities that change. Without this a name found
-    before the type resolved against an entity would match its own text row for good."""
+    """Each name no steward decided that is still its type's own, waiting or added by the scan, as
+    the type's setting now has it; the entities that change. An ``add`` type's name goes where a new
+    one would, with no review, unless it is ambiguous. A ``review`` type's stays as it is, but one
+    the scan added to the text entity waits where another entity is expected. Without this a name
+    found before the type resolved against an entity would match its own text row for good."""
     changed: set[str] = set()
     for t in TYPES:
         setting = settings.types[t.key]
-        given = settings.given_to(setting)
-        if given is None and not settings.ambiguous(setting):
+        if setting.handling == IGNORE:
             continue
+        given = settings.given_to(setting)
+        elsewhere = settings.ambiguous(setting) or settings.expected(setting) is not None
         rows = (
             await conn.execute_core(
                 select(text_entity_names).where(
                     (text_entity_names.c.entity == t.entity)
-                    & text_entity_names.c.approved.is_(True)
+                    & text_entity_names.c.rejected.is_(False)
                     & text_entity_names.c.text_recorded.is_(True)
-                    & (text_entity_names.c.decided_by == found.MODEL_FINDER)
+                    & (
+                        text_entity_names.c.decided_by.is_(None)
+                        | (text_entity_names.c.decided_by == found.MODEL_FINDER)
+                    )
                 )
             )
         ).fetchall()
         for row in rows:
+            if row.resolved_to or (row.approved and row.decided_by is None):
+                continue  # given already, or decided by a steward no identity names
             name = (t.entity, row.norm_value)
-            changed.add(t.entity)
             if given is not None and await store.row_name(conn, given, row.display_value):
                 await _give(conn, name, row, {"entity": given}, found.MODEL_FINDER)
-                changed.add(given)
-                continue
-            # Its decision time stays, so its entity is built again without it (found.was_decided).
-            await conn.execute_core(
-                update(text_entity_names).where(_at(name)).values(approved=False, decided_by=None)
-            )
+                changed |= {t.entity, given}
+            elif elsewhere and row.approved:
+                # Its decision time stays, so its entity is built again without it
+                # (found.was_decided).
+                await conn.execute_core(
+                    update(text_entity_names)
+                    .where(_at(name))
+                    .values(approved=False, decided_by=None)
+                )
+                changed.add(t.entity)
+            elif not elsewhere and setting.handling == ADD_TYPE and not row.approved:
+                await found.decide_value(conn, *name, approve=True, by=found.MODEL_FINDER)
+                changed.add(t.entity)
     return changed
 
 

@@ -52,6 +52,12 @@ async def party(plane, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
     await _set(ADD, "party")
+    held: dict[str, tuple] = {"party": ((), ())}
+
+    async def hub_rows(_state, name):
+        return held[name]
+
+    monkeypatch.setattr(_entity_text, "_hub_rows", hub_rows)
     return target
 
 
@@ -165,6 +171,63 @@ async def test_names_added_before_the_type_had_an_entity_follow_its_setting(part
         "ada lovelace": (False, None, [{"entity": "party"}]),
         "grace hopper": (True, None, []),
     }
+
+
+async def _follow() -> set[str]:
+    async with appmod.state.model_db.acquire() as conn:
+        return await decisions.follow(conn, await _entity_text.load_settings(conn))
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_name_no_steward_decided_follows_a_type_set_to_add(party):
+    await _set(REVIEW, "party")
+    await _found(party, "Ada Lovelace")
+    assert await _follow() == set()  # it waits, with party suggested
+    await _set(ADD, "party")
+    assert await _follow() == {_PERSON, "party"}
+    assert await _names() == {"ada lovelace": (False, None, [{"entity": "party"}])}
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_name_is_its_types_row_once_no_entity_could_take_it(party):
+    await _set(REVIEW, "party")
+    await _found(party, "Ada Lovelace")
+    await _set(ADD)
+    assert await _follow() == {_PERSON}
+    assert await _names() == {"ada lovelace": (True, None, [])}
+
+
+@pytest.mark.asyncio
+async def test_a_name_added_to_its_type_waits_where_a_review_type_expects_another(party):
+    await _set(ADD)
+    await _found(party, "Ada Lovelace", handling=ADD)
+    await _set(REVIEW)
+    assert await _follow() == set()  # its type is what is expected of it
+    await _set(REVIEW, "party")
+    assert await _follow() == {_PERSON}
+    assert await _names() == {"ada lovelace": (False, None, [])}
+    async with appmod.state.model_db.acquire() as conn:
+        # Its hub is built again without it.
+        assert [(p.entity.name, p.found) for p in await builtin_plans(conn)] == [(_PERSON, ())]
+
+
+@pytest.mark.asyncio
+async def test_a_name_an_entity_can_not_hold_stays_waiting(party):
+    async with appmod.state.model_db.acquire() as conn:
+        await store.add_negative_alias(conn, "party", "Ada Lovelace", reason="a pet", by="s")
+    await _found(party, "Ada Lovelace", handling=ADD, given="party")
+    assert await _follow() == set()
+    assert await _names() == {"ada lovelace": (False, None, [])}
+
+
+@pytest.mark.asyncio
+async def test_a_name_folded_onto_a_row_an_identifier_keys_links_to_that_row(party, monkeypatch):
+    async def hub_rows(_state, _name):
+        return (("k-by-lei", "globex", "Globex"),), (("k-by-lei", "globex"),)
+
+    monkeypatch.setattr(_entity_text, "_hub_rows", hub_rows)
+    [mention] = await _found(party, "Globex, Inc.", handling=ADD, given="party")
+    assert (mention.key.entity, mention.key.key) == ("party", "k-by-lei")
 
 
 @pytest.mark.asyncio

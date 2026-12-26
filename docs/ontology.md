@@ -187,7 +187,7 @@ What happens to a name that matches none depends on the list:
 
 The order decides which entity is offered first in review. A type set to Ignore has nothing to resolve.
 
-When you list an open entity for a type that already has names, the next scan applies this table to the names it added earlier. A name a steward decided stays as decided.
+When you change a type to **Add**, or change its list, the next scan applies this table to the names no steward has decided, both those waiting and those added earlier. A change to **Review** sends back only the names that were added to the text entity and are now expected in another, or could be in several. A name a steward decided stays as decided.
 
 #### Found names
 

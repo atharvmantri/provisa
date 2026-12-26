@@ -81,7 +81,8 @@ async def suggested(request: Request, name: str | None = None) -> dict:
         for key, setting in (await load_settings(c)).types.items():
             for resolved in setting.resolve_against:
                 against.setdefault(resolved, []).append(BY_KEY[key].entity)
-        found = [v for v in await found_values(c) if v["approved"]]
+        # A name kept as its type, or made a row of an entity (REQ-2282, amended 2026-12-26).
+        found = [v for v in await found_values(c) if v["approved"] or v["resolved_to"]]
         reads = await kept_reads(c, request.state.role)
         scanned = await found_texts(c)
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is

@@ -20,6 +20,8 @@ The model's detections are stubbed (no staged model); the build runs on DuckDB."
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import duckdb
 import pytest
 from sqlglot import exp
@@ -153,6 +155,20 @@ def test_equal_names_found_twice_merge_into_one_hub_row(con):
     )
     assert [norm for _k, _d, norm in hub] == ["acme", "globex"]
     assert hub[0][0] == hub_key_of("text_organization", "n||acme")
+
+
+def test_a_name_that_is_an_alias_of_another_is_in_its_row_with_both_spellings(con):
+    entity = replace(BY_ENTITY["text_person"].as_entity(), aliases={"e carter": "emily carter"})
+    names = [("emily carter", "Emily Carter"), ("e carter", "E Carter")]
+    resolution = Resolution(entity, [], [], TARGETS, [], now="2026-12-02 10:00:00", found=names)
+    resolve_in_duckdb(con, resolution)
+    [(key, display)] = con.execute('SELECT hub_key, display_name FROM "hub_text_person"').fetchall()
+    assert (key, display) == (hub_key_of("text_person", "n||emily carter"), "Emily Carter")
+    # Both are names the next scan matches (_entity_text._hub_rows reads the values table).
+    held = con.execute(
+        "SELECT DISTINCT value FROM \"values_text_person\" WHERE role = 'name'"
+    ).fetchall()
+    assert {v for (v,) in held} == {"emily carter", "e carter"}
 
 
 def test_an_ignored_type_keeps_no_mention_and_review_links_none_until_approved(con):
