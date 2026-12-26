@@ -166,8 +166,10 @@ Each type has a handling.
 | Handling | What happens to a name the model finds |
 | --- | --- |
 | **Add** | It becomes a row of the type's text entity, approved, marked as found by the model. Its mention links to that row with the model's confidence. |
-| **Review** | It goes to the review list. Once you approve it, it is a row, and the next scan links its mentions. |
+| **Review** | It waits on the **Found names** tab of the Entities page. Once you approve it, it is a row, and the next scan links its mentions. |
 | **Ignore** | No mention is kept. |
+
+The **Found names** tab also lists the names already added, so a steward can reject one that is wrong. Changing a type to Review affects only names found from then on.
 
 Organization, person, place and product start on Add. Nationality or group, event, work of art, law and language start on Ignore. Dates, amounts and other numbers are never offered. A tag narrowed to some entities uses only the types whose text entity, or resolve-against entity, it names.
 
