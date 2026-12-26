@@ -507,13 +507,16 @@ async def _join_keys(join, ctx, read: Callable[[exp.Expr], Awaitable[list]]) -> 
     reads -- so the role's row rules choose the rows and its masks the values the source is asked
     for. It is never governed again: a view a rule reads stands in it as its definition, which
     names its tables as their source does (``view_read.expand_rule_views``, REQ-1893)."""
-    from provisa.compiler.governed_relation import relations
+    from provisa.compiler.governed_relation import reads_now, relations
 
     # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
     # is never rewritten.
     tree = join.query.copy()
     for relation in relations(tree):
         table = relation.table
+        if reads_now(table):
+            # A rule's own relation, as governance put it: of a table the role need not be served.
+            continue
         metas = [
             m
             for m in ctx.tables.values()

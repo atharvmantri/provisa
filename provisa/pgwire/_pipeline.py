@@ -1224,14 +1224,14 @@ def _key_reader(
     """The read of a parameter's values (``materialization._join_keys``): ``route`` routes a read
     cut out of the governed statement as a step of it, given the statement's own tables it reads
     (of ``table_ids``) -- the parameter's own table is not among them -- and the first value of
-    each row it answers is returned. It is the statement's one record (no audit row of its own)."""
+    each row it answers is returned. It runs before the statement does, so under its own audit
+    record, the request's deadline and the role's time limit (:func:`_execute_plan`)."""
 
     async def read(key: Any) -> list:
         from provisa.compiler.stage2 import read_table_ids
 
         reads = set(read_table_ids(key, gov_ctx))
         plan = await route(key, tuple(t for t in table_ids if t in reads))
-        plan.audit = None  # the statement's one record is its own
         return [row[0] for row in (await _execute_plan(plan)).rows]
 
     return read
@@ -9571,6 +9571,7 @@ async def _route_compiled(
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 
+    from provisa.audit.pipeline import begin_audit
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.compiler.sql_rewrite import governed_step
 
@@ -9581,6 +9582,7 @@ async def _route_compiled(
         step_table_ids: tuple[int, ...] = table_ids,
         step_travel: Any = travel,
         step_as_of: str | None = as_of,
+        step_audit: Any = None,
     ) -> _Plan:
         # A statement cut out of the governed one, routed here as the governed statement it is,
         # so what the statement was governed with holds on the rows it reads.
@@ -9596,7 +9598,9 @@ async def _route_compiled(
             compiled_tree=statement,
             table_ids=step_table_ids,
             views_read=views_read,
-            audit=None,  # the statement's one record is its own
+            # A write's steps are the statement's one record; a parameter's values are read first,
+            # under a record of their own (_key_reader).
+            audit=step_audit,
             cache_hint=NO_CACHE_HINT,
             exec_params=values,
             api_args=None,
@@ -9718,7 +9722,14 @@ async def _route_compiled(
             # Cut out after the statement's times were read (read_views_at, read_logs,
             # read_snapshots, read_history above): it reads at none again.
             lambda key, ids: _routed_step(
-                key, None, step_table_ids=ids, step_travel=as_travel(None), step_as_of=None
+                key,
+                None,
+                step_table_ids=ids,
+                step_travel=as_travel(None),
+                step_as_of=None,
+                step_audit=begin_audit(
+                    key.sql(dialect="postgres"), role_id, key, gov_ctx, state.model_stamp
+                ),
             ),
         ),
         code_table_ids=_table_ids,

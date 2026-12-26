@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlglot
@@ -283,16 +284,6 @@ def stand(model, monkeypatch) -> Iterator[Callable[..., Any]]:  # noqa: F811
             monkeypatch.setattr(_pipeline, "_optimize_and_route", _ROUTER)
             monkeypatch.setattr(state, "source_pools", _Pools(), raising=False)
             here = None
-        if pets:
-            table = _table(
-                PETS, "pets", ["id", "name", "_nf_petId"], source_id="pg", schema_name="public"
-            )
-            table["columns"][2].update(data_type="integer", native_filter_type="path_param")
-            added.append(table)
-            engine.con.execute(
-                "CREATE TABLE pg.public.pets AS SELECT * FROM (VALUES (70, 'x'), (80, 'y')) "
-                "AS v(id, name)"
-            )
         if here is not None:
             _elsewhere(engine.con, name, here)
             added[0]["source_id"] = "pg2"
@@ -319,6 +310,16 @@ def stand(model, monkeypatch) -> Iterator[Callable[..., Any]]:  # noqa: F811
         if not served:
             for column in (c for table in added for c in table["columns"]):
                 column["visible_to"] = ["analyst"]
+        if pets:
+            table = _table(
+                PETS, "pets", ["id", "name", "_nf_petId"], source_id="pg", schema_name="public"
+            )
+            table["columns"][2].update(data_type="integer", native_filter_type="path_param")
+            added.append(table)
+            engine.con.execute(
+                "CREATE TABLE pg.public.pets AS SELECT * FROM (VALUES (70, 'x'), (80, 'y')) "
+                "AS v(id, name)"
+            )
         if book:
             engine.con.execute("CREATE TABLE pg.public.book (id INT, name VARCHAR, region VARCHAR)")
             table = _table(
@@ -933,15 +934,28 @@ async def test_another_tables_rule_reads_the_ontology_beside_one_read_at_an_inst
     assert read == [("Ada",), ("alpha",), ("zeta",)]
 
 
-@pytest.mark.parametrize("withdrawn", [True, False])
+@each_entry
+@pytest.mark.parametrize(
+    ("kind", "served", "withdrawn"),
+    [
+        ("over versioned", True, True),
+        ("over versioned", True, False),
+        ("bitemporal", False, True),
+        ("over bitemporal", False, True),
+    ],
+)
 async def test_a_parameters_values_are_read_as_the_statement_governed_them(
-    stand, monkeypatch, withdrawn
+    stand, monkeypatch, kind, served, withdrawn, entry
 ):
-    """REQ-1986, REQ-1893: on the raw-SQL entry, the ids ``sales.customer`` gives the parameter
-    are read as the statement governed them. The view's own rule reads ``sales.rights``, a view
-    over the table of versions ``sales.grants``, which governance put in its place: governed again,
-    that table's own name was refused."""
-    stood = stand("over versioned", on=CUSTOMER, here="same", withdrawn=withdrawn, pets=True)
+    """REQ-1986, REQ-1893: the ids ``sales.customer`` gives the parameter are read as the statement
+    governed them. The view's own rule reads ``sales.rights``, a view over the table of versions
+    ``sales.grants``, which governance put in its place: governed again, that table's own name was
+    refused. Not ``served``: the rule's table is no table of the role's, which was looked for among
+    them. The values are the view's rows as the statement reads them."""
+    stood = stand(kind, on=CUSTOMER, here="same", served=served, withdrawn=withdrawn, pets=True)
+    read = await stood.rows(entry, "SELECT c.id FROM sales.customer AS c")
+    if served:
+        assert read == [(7,)]
 
     async def execute(plan: Any, *_state: Any) -> Any:
         return SimpleNamespace(rows=_run(stood, plan).fetchall())
@@ -956,12 +970,14 @@ async def test_a_parameters_values_are_read_as_the_statement_governed_them(
 
     monkeypatch.setattr(_pipeline, "_execute_plan", execute)
     monkeypatch.setattr(materialization, "bind_statement", binding)
-    await _plan(stood.state, "raw", _BY_KEY, "ruled", None)
-    # The statement's own binding: each call the source is asked for, the one id the rule
-    # allows now.
-    (binding,) = [b for b in bound if b.nf_args or b.reads]
-    calls = [binding.nf_args] if binding.nf_args else [a for _t, a in binding.reads.values()]
-    assert calls == [{"petId": 7}], binding
+    await _plan(stood.state, entry, _BY_KEY, "ruled", None)
+    # Each call the source is asked for: one an id of the view's.
+    calls = [
+        call
+        for b in bound
+        for call in ([b.nf_args] if b.nf_args else [a for _t, a in b.reads.values()])
+    ]
+    assert calls == [{"petId": id_} for (id_,) in read], bound
 
 
 _BY_KEY = (
@@ -998,3 +1014,42 @@ async def test_a_refused_write_names_no_source_its_statement_does_not(stand, kin
     said = str(refused.value)
     assert "another source through a row rule" in said
     assert "pg2" not in said and "__derived__" not in said
+
+
+@each_entry
+async def test_a_parameters_values_are_read_under_the_roles_time_limit(stand, monkeypatch, entry):
+    """REQ-1174, REQ-1905: the read of a parameter's values runs before the statement, under a
+    record of its own, so the role's time limit holds on it as on any statement it sends."""
+    from provisa.audit.context import audit_identity_scope
+    from provisa.core import request_deadline
+
+    stood = stand("over versioned", on=CUSTOMER, here="same", pets=True)
+    role = stood.state.roles["ruled"]
+    limit = {**(role["rate_limit"] or {}), "max_query_time_ms": 5000}
+    monkeypatch.setitem(role, "rate_limit", limit)
+    left: list[float | None] = []
+
+    async def read(plan: Any, _state: Any) -> Any:
+        deadline = request_deadline.current()
+        left.append(None if deadline is None else deadline.remaining())
+        return SimpleNamespace(rows=_run(stood, plan).fetchall())
+
+    monkeypatch.setattr(_pipeline, "_execute_plan_bound", read)
+    with audit_identity_scope("ada", "http"):
+        await _plan(stood.state, entry, _BY_KEY, "ruled", None)
+    assert left and all(seconds is not None and seconds <= 5 for seconds in left), left
+
+
+@each_entry
+async def test_a_rules_kept_history_is_read_now_under_a_requests_time(stand, monkeypatch, entry):
+    """REQ-1893, REQ-2131: ``sales.rights`` keeps its history of the ledger, which a rule of the
+    role narrows; its log holds versions of an earlier definition before February. Read by the
+    rule on the people, it is read now, whatever time the request says; read by the statement
+    itself at that time, it is refused."""
+    stood = stand("bitemporal")
+    rules = stood.state.rls_contexts["ruled"].rules
+    monkeypatch.setitem(rules, LEDGER, sqlglot.parse_one("id > 0", read="postgres"))
+    monkeypatch.setattr("provisa.mv.coordination.log_since", AsyncMock(return_value=NOW))
+    assert await stood.rows(entry, _PEOPLE, _default()) == [(7, "Ada")]
+    with pytest.raises(PermissionError, match="earlier definition"):
+        await stood.rows(entry, _ALLOWED, _default())
