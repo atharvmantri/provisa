@@ -284,7 +284,7 @@ describe("EntitiesPage", () => {
     expect(screen.getByTestId("entities-add")).toHaveTextContent("Entity");
   });
 
-  it("has the Entities, Alias review and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Alias review, Found names and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=settings"] });
     const tabs = screen.getByTestId("entities-tabs");
@@ -292,7 +292,7 @@ describe("EntitiesPage", () => {
       within(tabs)
         .getAllByRole("tab")
         .map((t) => t.dataset.testid?.replace("entities-tab-", "")),
-    ).toEqual(["entities", "aliases", "settings"]);
+    ).toEqual(["entities", "aliases", "names", "settings"]);
     // REQ-2281 rule 11: the Relationship types and Review tabs, and their thresholds, are retired.
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
