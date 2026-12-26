@@ -694,7 +694,8 @@ class _RelJoinMixin:  # mixin for _Translator
             src_table_ref = src_alias
 
         primary_rm, primary_bwd = candidates[0]
-        _src_alias = src_alias
+        # A node a WITH carries is read where the WITH holds it, as the joins read it.
+        _src_alias = src_alias and src_table_ref
         _tgt_alias = tgt_alias
         # _make_rel_join derives orientation from labels for non-self-ref rels; mirror that
         # here so the captured edge's start/end nodes match the emitted join.
