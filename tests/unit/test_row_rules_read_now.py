@@ -236,7 +236,7 @@ def stand(model, monkeypatch) -> Iterator[Callable[..., Any]]:  # noqa: F811
     ``withdrawn``: the right to 8 was withdrawn, its earlier version kept; else 8 was never
     allowed (a table of versions only). ``pets``: ``sales.pets``, an API table of the people's
     source, whose path parameter ``_nf_petId`` is read for each call. ``book``: ``sales.book``, a
-    table of the people's source no rule is on, which the role inserts into and merges into.
+    table of the people's source no rule is on, which the role writes.
     ``namesake``: the table under the view goes by
     the view's own schema and name in its source, and the role is not served it. ``check``: the
     predicate a row the role writes is to pass; ``reaches``: the one its grant to update and delete
@@ -293,20 +293,6 @@ def stand(model, monkeypatch) -> Iterator[Callable[..., Any]]:  # noqa: F811
                 "CREATE TABLE pg.public.pets AS SELECT * FROM (VALUES (70, 'x'), (80, 'y')) "
                 "AS v(id, name)"
             )
-        if book:
-            engine.con.execute("CREATE TABLE pg.public.book (id INT, name VARCHAR, region VARCHAR)")
-            table = _table(
-                BOOK, "book", ["id", "name", "region"], source_id="pg", schema_name="public"
-            )
-            table["columns"][0]["is_primary_key"] = True
-            table.update(
-                write_ops=["insert", "update", "merge"],
-                write_grants=[
-                    _grant("insert", ["id", "name", "region"]),
-                    _grant("update", ["name", "region"]),
-                ],
-            )
-            added.append(table)
         if here is not None:
             _elsewhere(engine.con, name, here)
             added[0]["source_id"] = "pg2"
@@ -333,6 +319,21 @@ def stand(model, monkeypatch) -> Iterator[Callable[..., Any]]:  # noqa: F811
         if not served:
             for column in (c for table in added for c in table["columns"]):
                 column["visible_to"] = ["analyst"]
+        if book:
+            engine.con.execute("CREATE TABLE pg.public.book (id INT, name VARCHAR, region VARCHAR)")
+            table = _table(
+                BOOK, "book", ["id", "name", "region"], source_id="pg", schema_name="public"
+            )
+            table["columns"][0]["is_primary_key"] = True
+            table.update(
+                write_ops=["insert", "update", "delete", "merge"],
+                write_grants=[
+                    _grant("insert", ["id", "name", "region"]),
+                    _grant("update", ["id", "name", "region"]),
+                    _grant("delete", []),
+                ],
+            )
+            added.append(table)
         if homonym:
             other = _table(
                 HOMONYM,
