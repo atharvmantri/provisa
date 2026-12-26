@@ -1208,6 +1208,9 @@
     },
     "nl": {
       "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
+    },
+    "dashboard": {
+      "unknown_period": "Er is geen periode {{period}}: kies 24h, 7d of 30d."
     }
   }
 }

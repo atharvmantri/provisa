@@ -1208,6 +1208,9 @@
     },
     "nl": {
       "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
+    },
+    "dashboard": {
+      "unknown_period": "Il periodo {{period}} non esiste: scegli 24h, 7d o 30d."
     }
   }
 }

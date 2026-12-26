@@ -8670,6 +8670,7 @@
   "it/serverErrors.json::serverErrors.cypher.unknown_label": "There is no label :{{label}}. Registered labels: {{suggestions}}.",
   "it/serverErrors.json::serverErrors.cypher.unknown_relationship_type": "There is no relationship type {{types}}. Nearest registered types: {{suggestions}}.",
   "it/serverErrors.json::serverErrors.cypher.value_as_node": "MATCH reads {{variable}} as a node or relationship, and the statement binds it to a value that is neither. Give the node its own variable.",
+  "it/serverErrors.json::serverErrors.dashboard.unknown_period": "There is no period {{period}}: choose 24h, 7d or 30d.",
   "it/serverErrors.json::serverErrors.data.address_invalid": "The address cannot be resolved: {{reason}}",
   "it/serverErrors.json::serverErrors.data.address_not_found": "Nothing to resolve: {{reason}}",
   "it/serverErrors.json::serverErrors.data.approval_denied": "Approval denied: {{reason}}",
