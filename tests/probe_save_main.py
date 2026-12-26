@@ -99,6 +99,47 @@ def _cpu_phase(self, name):
 rebuild_trace.BuildRecord.phase = _cpu_phase
 
 
+from provisa.core import model_epochs  # noqa: E402
+
+_moves: collections.Counter = collections.Counter()
+_moved = model_epochs.moved
+
+
+def _counted_moved() -> None:
+    from provisa.api import app as _app
+
+    try:
+        building = _app.rebuild_in_progress()
+    except Exception:  # noqa: BLE001
+        building = None
+    _moves[(building, _where(sys._getframe(1)))] += 1
+    _moved()
+
+
+model_epochs.moved = _counted_moved
+
+if os.environ.get("PROBE_FIX") == "1":
+    from provisa.api import model_reload as _mr
+
+    _take = _mr._take_off_source
+
+    async def _take_if_any(rt):
+        from provisa.api.app import state as _state
+        from provisa.federation.replica_address import off_source
+        from provisa.federation.replica_routing import taken_off_source
+
+        served = rt.served_model
+        if not served.tables:
+            return
+        async with rt.model_db.acquire() as conn:
+            lost = await taken_off_source(_state, conn, served.tables, served.replica_routes)
+        if off_source(served.replica_routes, lost) is served.replica_routes:
+            return
+        rt.take_off_source(lost)
+
+    _mr._take_off_source = _take_if_any
+
+
 async def _loop_sampler() -> None:
     while True:
         at = time.perf_counter()
@@ -151,7 +192,8 @@ async def _probe(request: Request) -> JSONResponse:
         "threads": _threads(),
         "main_tid": threading.main_thread().native_id,
         "pid": os.getpid(),
-        "frames": [[k[0], k[1], v] for k, v in _frames.most_common(25)],
+        "frames": [],
+        "moves": [[k[0], k[1], v] for k, v in _moves.most_common(20)],
         "names": {str(t.native_id): t.name for t in threading.enumerate()},
     }
     if request.query_params.get("switch"):
@@ -162,6 +204,7 @@ async def _probe(request: Request) -> JSONResponse:
         _lag["gil"].clear()
         _records.clear()
         _frames.clear()
+        _moves.clear()
     return JSONResponse(out)
 
 

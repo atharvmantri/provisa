@@ -32,7 +32,7 @@ _ROWS = (
     "INSERT INTO public.marks VALUES (1,'west',1.5,'ann'),(2,'east',-2,'ben'),(3,'north',0,'ann'),(4,'x',9,'cat')"
 )
 _REPORT: list[str] = []
-ROUNDS = int(os.environ.get("PROBE_ROUNDS", "4"))
+ROUNDS = int(os.environ.get("PROBE_ROUNDS", "3"))
 
 
 def _config():
@@ -153,7 +153,7 @@ def _round(boot, label, reads, saves, capsys):
                     "loop": p1["loop"],
                     "gil": p1["gil"],
                     "cpu": _cpu(p0["threads"], p1["threads"], p1["main_tid"], p1["names"]),
-                    "frames": p1["frames"],
+                    "moves": p1["moves"],
                 }
             )
             time.sleep(0.7)
@@ -174,18 +174,19 @@ def _round(boot, label, reads, saves, capsys):
 def test_where_a_save_goes(postgres, capsys, monkeypatch):  # noqa: F811
     monkeypatch.setattr(g, "WorkerBoot", _Boot)
     summaries = []
-    for path in ("core", "python"):
-        env = {"KEPT_READS_NO_CYPHER": "1"} if path == "python" else {}
+    for path in ("core", "fixed", "python"):
+        env = (
+            {"KEPT_READS_NO_CYPHER": "1"}
+            if path == "python"
+            else {"PROBE_FIX": "1"}
+            if path == "fixed"
+            else {}
+        )
         with g._launched(postgres, f"provisa_probe_save_{path}", **_config(), env=env) as boot:
             _save(boot, "id > 0")
             summary = {"idle": _round(boot, f"{path} idle", None, 3, capsys)}
             summary["cypher"] = _round(boot, f"{path} cypher", "cypher", ROUNDS, capsys)
-            if path == "core":
+            if path != "python":
                 summary["sql"] = _round(boot, f"{path} sql", "sql", ROUNDS, capsys)
-                with _connect(boot) as sock:
-                    _send(sock, "GET", "/test/probe-save?switch=0.0005", b"", {})
-                summary["cypher-switch"] = _round(
-                    boot, f"{path} cypher switch 0.5ms", "cypher", ROUNDS, capsys
-                )
             summaries.append(f"SUMMARY {path}: {summary}")
     pytest.fail("\n".join([*_REPORT, *summaries]), pytrace=False)
