@@ -5,6 +5,7 @@
     "connectColumn": "התחלת קשר מ-{{columnName}}",
     "allColumns": "כל העמודות ({{selected}} מתוך {{total}})",
     "unjoined": "{{tables}} אינה מצורפת לשאר הטבלאות",
-    "joinsUnavailable": "לא ניתן היה לקרוא את הצירופים שתפקיד זה רשאי לכתוב: {{reason}}"
+    "joinsUnavailable": "לא ניתן היה לקרוא את הצירופים שתפקיד זה רשאי לכתוב: {{reason}}",
+    "aliasTitle": "כינוי ב-SQL: {{alias}}"
   }
 }
