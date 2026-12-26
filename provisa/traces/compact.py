@@ -210,6 +210,15 @@ def qualified(schema: str, table: str) -> str:
     return f'{OTEL_CATALOG}."{schema}"."{table}"'
 
 
+def _engine_value(value: Any) -> Any:
+    """``value`` as its INSERT placeholder (``CAST(? AS <type>)``) takes it. An instant is its
+    text with a space between date and time: the literal of a datetime is ISO text with a ``T``,
+    which Trino's CAST to TIMESTAMP refuses ("Value cannot be cast to timestamp")."""
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    return value
+
+
 def write_table(engine, schema: str, name: str, table: pa.Table, day: datetime) -> None:
     """Create the source's table when it is new and INSERT ``table``'s rows, partitioned by
     ``day`` (the date of the objects they were read from), through the engine terminal."""
@@ -255,7 +264,7 @@ def write_table(engine, schema: str, name: str, table: pa.Table, day: datetime) 
         "CAST(? AS DATE)"
     ]
     day_text = day.strftime("%Y-%m-%d")
-    rows = [tuple(r[c] for c in columns) + (day_text,) for r in table.to_pylist()]
+    rows = [tuple(_engine_value(r[c]) for c in columns) + (day_text,) for r in table.to_pylist()]
     insert_rows_into(engine, target, rows, col_names, placeholders, _resolve_batch_size("traces"))
 
 

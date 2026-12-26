@@ -615,7 +615,7 @@ class TestWrittenIntoTheSourcesOwnTables:
                     "trace_id": "t",
                     "span_id": "s",
                     "event_index": 0,
-                    "timestamp": datetime(2026, 12, 26),
+                    "timestamp": datetime(2026, 12, 26, 20, 46, 38, 365758),
                     "name": "e",
                     "attributes": "{}",
                 }
@@ -632,6 +632,9 @@ class TestWrittenIntoTheSourcesOwnTables:
         insert = engine.statements[-1]
         assert insert.startswith(f'INSERT INTO otel."{schema}"."span_events"')
         assert "'2026-12-26'" in insert
+        # Trino's CAST to TIMESTAMP refuses ISO text with a T between date and time.
+        assert "'2026-12-26 20:46:38.365758'" in insert
+        assert "2026-12-26T" not in insert
 
 
 class _S3:
