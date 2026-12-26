@@ -492,6 +492,19 @@ async def connect_kept_source(state: Any, source_id: str) -> None:
         log.info("kept source %s connected for a replica that needs landing", source_id)
 
 
+def building_a_model() -> bool:
+    """Whether this process is building the model of any of its runtimes now: holds a runtime's
+    rebuild lock (``app._rebuild_lock``), a save's own build or a reload's. What no request waits
+    for yields to it (``http_graphql._Serving._write_held``): a save is answered when its build
+    ends, and the build needs the interpreter back after each read of the control plane
+    (REQ-1914, REQ-2404)."""
+    from provisa.api.app import _rebuild_locks, _rebuild_locks_guard
+
+    with _rebuild_locks_guard:
+        locks = list(_rebuild_locks.values())
+    return any(lock.locked() for lock in locks)
+
+
 def _held(rt: "OrgRuntime") -> bool:
     """Whether ``rt`` is still the runtime its org and environment are served by."""
     from provisa.api.app import state

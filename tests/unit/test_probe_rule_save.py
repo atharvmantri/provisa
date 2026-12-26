@@ -177,7 +177,7 @@ def _round(boot, label, reads, saves, capsys):
 def test_where_a_save_goes(postgres, capsys, monkeypatch):  # noqa: F811
     monkeypatch.setattr(g, "WorkerBoot", _Boot)
     summaries = []
-    for path in ("core", "defer"):
+    for path in ("core", "python"):
         env = (
             {"KEPT_READS_NO_CYPHER": "1"}
             if path == "python"

@@ -42,6 +42,7 @@ deadline, as a PostgreSQL read waits for its connection."""
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import contextvars
 import functools
@@ -74,6 +75,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 _access = logging.getLogger("uvicorn.access")
+
+#: How many access log lines, and how many spans, are written between two looks at whether this
+#: process is building a model (``_Serving._write_held``).
+_WRITTEN_AT_ONCE = 256
 
 #: What one org may keep: reads, and the memory they take.
 _ENTRIES = 4096
@@ -172,6 +177,9 @@ class _Serving:
         self._refused_under = (0, 0)
         # The lines of the sources whose statements Python's drivers run.
         self.lines = kept_reads.Lines(self.adapter)
+        # The access log lines and the spans of requests answered, not written yet (_write_held).
+        self._unlogged: collections.deque[tuple[str, int, str, int]] = collections.deque()
+        self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
         self._cancelling: threading.Thread | None = None
 
     # -- while the application serves -----------------------------------------------------------
@@ -408,7 +416,7 @@ class _Serving:
                     except Exception:
                         # Lost to its pool, which opens another; the rest go back.
                         log.exception("a connection could not be given back to its pool")
-                self._settle(state)
+                self._settle(state, last=last)
                 self.lines.close_gone()
                 if last:
                     return
@@ -444,11 +452,11 @@ class _Serving:
             if last:
                 return
 
-    def _settle(self, state: Any) -> None:
+    def _settle(self, state: Any, *, last: bool = False) -> None:
         """The access log, the metered bytes, the spans and the metrics of the requests answered,
         and the sources they read, each in use as one Python reads is (REQ-2404); and why the others
-        were left to Python."""
-        from provisa.api.otel_setup import record_served
+        were left to Python. The log lines and the spans are written by :meth:`_write_held`;
+        ``last``: the adapter has stopped, and everything held is written now."""
         from provisa.core import egress, source_indexes
         from provisa.observability import kept_plan_reasons
 
@@ -458,12 +466,31 @@ class _Serving:
             egress.report(org_id, sent)
         for org_id, source_id in self.adapter.take_answered():
             source_indexes.answered_in(state, org_id, source_id)
-        for ip, port, path, status in self.adapter.take_log():
-            _access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", path, "1.1", status)
+        self._unlogged.extend(self.adapter.take_log())
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
-        for traced in self.adapter.take_traces():
-            record_served(*traced)
+        self._untraced.extend(self.adapter.take_traces())
+        self._write_held(everything=last)
+
+    def _write_held(self, *, everything: bool) -> None:
+        """Write the access log line and record the span and metrics of each request answered,
+        a few at a time, and hold the rest while this process builds a model (REQ-2404, REQ-1914).
+        Each costs the interpreter as long as a short read of the control plane does, and kept
+        reads come by the thousand a second: written while a build runs, they took the interpreter
+        from it at every read it made, and a save waited three times as long beside kept reads as
+        beside Python's. They are written once the build ends, each with its request's own
+        times. ``everything``: the adapter has stopped, and nothing is held back."""
+        from provisa.api.model_reload import building_a_model
+        from provisa.api.otel_setup import record_served
+
+        while self._unlogged or self._untraced:
+            if not everything and building_a_model():
+                return
+            for _ in range(min(_WRITTEN_AT_ONCE, len(self._unlogged))):
+                ip, port, path, status = self._unlogged.popleft()
+                _access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", path, "1.1", status)
+            for _ in range(min(_WRITTEN_AT_ONCE, len(self._untraced))):
+                record_served(*self._untraced.popleft())
 
     async def _look(self, state: Any) -> None:
         """End every kept read when the licence notice, or the operator's debug-trace windows as

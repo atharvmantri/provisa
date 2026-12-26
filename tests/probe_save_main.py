@@ -204,7 +204,15 @@ def _timed_settle(self, state) -> None:
     _settle_cpu["ticks"] += 1
 
 
-_hg._Serving._settle = _timed_settle
+class _CountLines(__import__("logging").Filter):
+    def filter(self, record) -> bool:
+        _settle_cpu["lines"] += 1
+        if _builds[0]:
+            _settle_cpu["lines_in_build"] += 1
+        return True
+
+
+__import__("logging").getLogger("uvicorn.access").addFilter(_CountLines())
 
 
 async def _loop_sampler() -> None:
