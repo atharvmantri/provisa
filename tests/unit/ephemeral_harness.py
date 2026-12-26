@@ -54,13 +54,23 @@ def _duck_type(kind: str) -> str:
     return f"{_duck_type(kind[5:-1])}[]" if kind.startswith("list<") else _DUCK[kind]
 
 
+#: Each label's table id, given in the order labels are first seen: one label keeps its id, and two
+#: labels never share one. A hash of the label (randomized per process) put two labels on one id now
+#: and then, and the context then read one label's rows from the other's table.
+_TABLE_IDS: dict[str, int] = {}
+
+
+def _table_id(label: str) -> int:
+    return _TABLE_IDS.setdefault(label, len(_TABLE_IDS) + 1)
+
+
 def model_node(label: str, columns: dict[str, str], domain: str | None = None) -> NodeMapping:
     return NodeMapping(
         label=f"{domain}:{label}" if domain else label,
         type_name=label,
         domain_label=domain,
         table_label=label,
-        table_id=abs(hash(label)) % 1000,
+        table_id=_table_id(label),
         source_id="s",
         id_column="id",
         pk_columns=["id"],
