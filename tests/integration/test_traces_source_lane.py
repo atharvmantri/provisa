@@ -88,6 +88,16 @@ _A_OPTIONS = {
 }
 
 
+def _write_config(directory: pathlib.Path, sources: list[TracesSettings]) -> None:
+    """The collector's configuration file for ``sources`` in ``directory``, readable by the
+    collector: its image runs as a user of its own (10001), and pytest makes its temporary
+    directories readable by their owner only."""
+    path = directory / "collector.yaml"
+    path.write_text(render(sources, "http://otlp2parquet-traces:4318"))
+    directory.chmod(0o755)
+    path.chmod(0o644)
+
+
 def _wait_http(url: str, name: str, expect=lambda r: r.status_code < 500) -> None:
     deadline = time.monotonic() + 90
     while True:
@@ -123,7 +133,7 @@ def lane(tmp_path_factory):
     token_a, token_b = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     a = _settings("orders", token_a, _A_GRPC, _A_HTTP, **_A_OPTIONS)
     b = _settings("billing", token_b, _B_GRPC, _B_HTTP)
-    (config_dir / "collector.yaml").write_text(render([a, b], "http://otlp2parquet-traces:4318"))
+    _write_config(config_dir, [a, b])
     _docker("network", "create", network)
     try:
         _docker(
@@ -375,7 +385,7 @@ _EVERY_OPTION = {
 )
 def test_the_pinned_collector_takes_the_configuration(tmp_path, sources):
     """The collector image the overlay runs validates each configuration render writes."""
-    (tmp_path / "collector.yaml").write_text(render(sources, "http://otlp2parquet-traces:4318"))
+    _write_config(tmp_path, sources)
     image = _compose()["otel-collector-traces"]["image"]
     mount = f"{tmp_path}:/etc/provisa-traces:ro"
     args = [
@@ -556,9 +566,7 @@ class TestAChangedOptionAppliesToLaterSpans:
             ],
         }
         a = _settings("orders", lane.a.token, _A_GRPC, _A_HTTP, **options)
-        (lane.config_dir / "collector.yaml").write_text(
-            render([a, lane.b], "http://otlp2parquet-traces:4318")
-        )
+        _write_config(lane.config_dir, [a, lane.b])
         _docker("kill", "-s", "HUP", lane.collector)
         trace = os.urandom(16)
         later, kept = os.urandom(8), os.urandom(8)
