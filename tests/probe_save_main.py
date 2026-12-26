@@ -56,8 +56,11 @@ def _gil_sampler() -> None:
         if n % 5 == 0:
             names = {t.ident: t.name for t in threading.enumerate()}
             for ident, frame in sys._current_frames().items():
-                if ident != _me[0]:
-                    _frames[(names.get(ident, str(ident)), _where(frame))] += 1
+                name = names.get(ident, str(ident))
+                if ident != _me[0] and (
+                    name.startswith(("provisa-bg", "provisa-request")) or "audit" in name
+                ):
+                    _frames[(name.split("_")[0], _where(frame))] += 1
 
 
 threading.Thread(target=_gil_sampler, daemon=True, name="probe-gil").start()
@@ -140,6 +143,70 @@ if os.environ.get("PROBE_FIX") == "1":
     _mr._take_off_source = _take_if_any
 
 
+from provisa.api import http_graphql as _hg  # noqa: E402
+
+_settle_cpu: collections.Counter = collections.Counter()
+_builds = [0]
+_building = rebuild_trace.building
+
+
+@__import__("contextlib").contextmanager
+def _counted_building(record):
+    _builds[0] += 1
+    try:
+        with _building(record) as r:
+            yield r
+    finally:
+        _builds[0] -= 1
+
+
+rebuild_trace.building = _counted_building
+_DEFER = os.environ.get("PROBE_DEFER") == "1"
+
+
+def _timed_settle(self, state) -> None:
+    from provisa.api.otel_setup import record_served
+    from provisa.core import egress, source_indexes
+    from provisa.observability import kept_plan_reasons
+
+    if _DEFER and _builds[0]:
+        _settle_cpu["deferred_ticks"] += 1
+        return
+    t = time.thread_time
+    a = t()
+    kept_plan_reasons.count(self.adapter.take_passes())
+    b = t()
+    for org_id, sent in self.adapter.take_egress().items():
+        egress.report(org_id, sent)
+    c = t()
+    for org_id, source_id in self.adapter.take_answered():
+        source_indexes.answered_in(state, org_id, source_id)
+    d = t()
+    lines = self.adapter.take_log()
+    for ip, port, path, status in lines:
+        _hg._access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", path, "1.1", status)
+    e = t()
+    for name, why in self.adapter.take_cut():
+        _hg.log.warning("GraphQL root %r failed part way: %s", name, why)
+    traces = self.adapter.take_traces()
+    f = t()
+    for traced in traces:
+        record_served(*traced)
+    g_ = t()
+    _settle_cpu["passes"] += b - a
+    _settle_cpu["egress"] += c - b
+    _settle_cpu["answered"] += d - c
+    _settle_cpu["log"] += e - d
+    _settle_cpu["log_n"] += len(lines)
+    _settle_cpu["take_traces"] += f - e
+    _settle_cpu["traces"] += g_ - f
+    _settle_cpu["traces_n"] += len(traces)
+    _settle_cpu["ticks"] += 1
+
+
+_hg._Serving._settle = _timed_settle
+
+
 async def _loop_sampler() -> None:
     while True:
         at = time.perf_counter()
@@ -192,7 +259,8 @@ async def _probe(request: Request) -> JSONResponse:
         "threads": _threads(),
         "main_tid": threading.main_thread().native_id,
         "pid": os.getpid(),
-        "frames": [],
+        "frames": [[k[0], k[1], v] for k, v in _frames.most_common(40)],
+        "settle": {k: round(v, 3) for k, v in _settle_cpu.items()},
         "moves": [[k[0], k[1], v] for k, v in _moves.most_common(20)],
         "names": {str(t.native_id): t.name for t in threading.enumerate()},
     }
@@ -205,6 +273,7 @@ async def _probe(request: Request) -> JSONResponse:
         _records.clear()
         _frames.clear()
         _moves.clear()
+        _settle_cpu.clear()
     return JSONResponse(out)
 
 

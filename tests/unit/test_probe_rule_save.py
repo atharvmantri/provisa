@@ -141,6 +141,7 @@ def _round(boot, label, reads, saves, capsys):
     try:
         for n in range(saves):
             rule = ("id = 2", "id > 0")[n % 2]
+            k0, r0 = _state(boot)["served"], count["reads"]
             p0 = _probe(boot, reset=True)
             rule_now.update(rule=None)
             took = _save(boot, rule)
@@ -153,7 +154,10 @@ def _round(boot, label, reads, saves, capsys):
                     "loop": p1["loop"],
                     "gil": p1["gil"],
                     "cpu": _cpu(p0["threads"], p1["threads"], p1["main_tid"], p1["names"]),
-                    "moves": p1["moves"],
+                    "settle": p1["settle"],
+                    "frames": p1["frames"],
+                    "kept": _state(boot)["served"] - k0,
+                    "reads": count["reads"] - r0,
                 }
             )
             time.sleep(0.7)
