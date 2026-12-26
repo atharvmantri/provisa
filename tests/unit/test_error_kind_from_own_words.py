@@ -604,9 +604,11 @@ def test_a_statement_that_raises_constants_by_throwif_is_honoured(sent):
 # -- DuckDB's own commit, which repeats a key ----------------------------------------------------
 
 
-@pytest.mark.parametrize("key", ["1", "abc", 'x" zz', "x\nDETAIL: ", _marked(_IN_STATES)])
+@pytest.mark.parametrize("key", ["1", "abc", 'x" zz', "x\nDETAIL: ", "marked"])
 def test_duckdbs_duplicate_key_at_commit_is_a_unique_violation(key):
     """As DuckDB 1.x raises it when two transactions insert the same key and both commit."""
+    if key == "marked":  # the mark differs between processes: no test id holds it
+        key = _marked(_IN_STATES)
     raised = duckdb.TransactionException(
         "TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation: "
         f'duplicate key "{key}"'
