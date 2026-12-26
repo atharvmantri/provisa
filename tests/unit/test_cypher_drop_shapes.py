@@ -41,6 +41,11 @@ LABELLED_DROP = "\n".join(
         "RETURN r, n1, n2, rCompany, mCompany",
         "LIMIT 25",
         "UNION ALL",
+        "MATCH (n1:Person)-[r:WORKS_AT]->(n2:Company)",
+        "OPTIONAL MATCH (n2)-[rCompany:PARENT]->(mCompany:Company)",
+        "RETURN r, n1, n2, rCompany, mCompany",
+        "LIMIT 25",
+        "UNION ALL",
         "MATCH (n1:Company)-[r:PARENT]->(n2:Company)",
         "OPTIONAL MATCH (n1)-[rCompany:PARENT]->(mCompany:Company)",
         "RETURN r, n1, n2, rCompany, mCompany",
@@ -91,17 +96,21 @@ def _name(node: Node | None) -> str | None:
 
 def test_a_drop_onto_labelled_endpoints_joins_every_branch(con):
     """Ann knows Bo, Bo knows Cy; Ann and Bo work at Acme, Cy at Beta; Acme's parent is Beta,
-    Beta's is Corp. Each branch's endpoints, and the company its path reaches from n1: a person's
-    employer, a company's parent (PARENT is walked along its direction)."""
+    Beta's is Corp. Each branch's endpoints, and the companies it is joined to: a person's
+    employer, a company's parent (PARENT is walked along its direction). Where a branch has both, a
+    person and their employer, each is a part of its own."""
     rows = _rows(con, LABELLED_DROP)
     assert sorted((_name(r["n1"]), _name(r["n2"]), _name(r["mCompany"]) or "") for r in rows) == [
         ("Acme", "Beta", "Beta"),
         ("Ann", "Acme", "Acme"),
+        ("Ann", "Acme", "Beta"),
         ("Ann", "Bo", "Acme"),
         ("Beta", "Corp", "Corp"),
         ("Bo", "Acme", "Acme"),
+        ("Bo", "Acme", "Beta"),
         ("Bo", "Cy", "Acme"),
         ("Cy", "Beta", "Beta"),
+        ("Cy", "Beta", "Corp"),
     ]
 
 
