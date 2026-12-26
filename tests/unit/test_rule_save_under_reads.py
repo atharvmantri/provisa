@@ -1,5 +1,15 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 804f945e-9f2f-46a7-9461-1106f8f41828
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-2404, REQ-1914: what the compiled adapter leaves to Python of the reads it answers (their
-access log lines, spans and metrics) waits while this process builds a model.
+access log lines, spans and metrics) waits while this process saves or builds a model.
 
 Measured on a 4-core runner with six connections reading as fast as they could: written as they
 came, the log lines of kept reads held the interpreter about 0.6 of the time, and a row rule's save
@@ -11,6 +21,7 @@ longer (its turn came at once); it lost the interpreter after each read of the c
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
 from collections.abc import Iterator
 from typing import Any
@@ -19,6 +30,7 @@ import pytest
 
 from provisa.api import app as app_module
 from provisa.api import http_graphql, model_reload, otel_setup
+from provisa.core import model_change
 
 
 class _Adapter:
@@ -95,14 +107,21 @@ def _held_lock(key: str) -> Any:
     return lock
 
 
+def test_a_save_in_flight_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not model_reload.model_changing()
+    plane = model_change.ModelPlane("rule-save-under-reads", "prod")
+    monkeypatch.setitem(model_change._saves, plane, {concurrent.futures.Future()})
+    assert model_reload.model_changing()
+
+
 def test_a_build_of_any_runtime_is_seen() -> None:
-    assert not model_reload.building_a_model()
+    assert not model_reload.model_changing()
     lock = _held_lock("rule-save-under-reads/staging")
     try:
-        assert model_reload.building_a_model()
+        assert model_reload.model_changing()
     finally:
         lock.release()
-    assert not model_reload.building_a_model()
+    assert not model_reload.model_changing()
 
 
 def test_log_lines_and_spans_wait_for_the_build(serving, written) -> None:
@@ -128,7 +147,7 @@ def test_a_build_beginning_stops_the_writing(serving, written, monkeypatch) -> N
     lines, _spans = written
     adapter.answered(5 * http_graphql._WRITTEN_AT_ONCE)
     looks = iter([False, True])
-    monkeypatch.setattr(model_reload, "building_a_model", lambda: next(looks, True))
+    monkeypatch.setattr(model_reload, "model_changing", lambda: next(looks, True))
     served._settle(None)
     # One batch, then the build that began is seen and the rest wait.
     assert len(lines.ports) == http_graphql._WRITTEN_AT_ONCE

@@ -77,7 +77,7 @@ log = logging.getLogger(__name__)
 _access = logging.getLogger("uvicorn.access")
 
 #: How many access log lines, and how many spans, are written between two looks at whether this
-#: process is building a model (``_Serving._write_held``).
+#: process is saving or building a model (``_Serving._write_held``).
 _WRITTEN_AT_ONCE = 256
 
 #: What one org may keep: reads, and the memory they take.
@@ -474,17 +474,18 @@ class _Serving:
 
     def _write_held(self, *, everything: bool) -> None:
         """Write the access log line and record the span and metrics of each request answered,
-        a few at a time, and hold the rest while this process builds a model (REQ-2404, REQ-1914).
-        Each costs the interpreter as long as a short read of the control plane does, and kept
-        reads come by the thousand a second: written while a build runs, they took the interpreter
-        from it at every read it made, and a save waited three times as long beside kept reads as
-        beside Python's. They are written once the build ends, each with its request's own
-        times. ``everything``: the adapter has stopped, and nothing is held back."""
-        from provisa.api.model_reload import building_a_model
+        a few at a time, and hold the rest while this process saves a model change or builds a
+        model (REQ-2404, REQ-1914). Each costs the interpreter as long as a short read of the
+        control plane does, and kept reads come by the thousand a second: written while a save
+        ran, they took the interpreter from its build and its commit at every read they made, and
+        the save waited twice as long beside kept reads as beside Python's. They are written once
+        it ends, each with its request's own times. ``everything``: the adapter has stopped, and
+        nothing is held back."""
+        from provisa.api.model_reload import model_changing
         from provisa.api.otel_setup import record_served
 
         while self._unlogged or self._untraced:
-            if not everything and building_a_model():
+            if not everything and model_changing():
                 return
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._unlogged))):
                 ip, port, path, status = self._unlogged.popleft()
