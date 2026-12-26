@@ -272,8 +272,12 @@ async def test_the_rows_are_answered_as_a_table_and_as_the_templates_data(served
 
 
 async def test_the_template_is_given_the_rows_the_caller_may_read(served, monkeypatch):
-    async def _governed(rows: list[dict], _fn: dict, role: str, _state: Any) -> tuple:
+    async def _governed(
+        rows: list[dict], _fn: dict, role: str, _state: Any, *, capped: bool
+    ) -> tuple:
         assert role == "analyst"
+        # The rows are the answer, so the role's row cap bounds them.
+        assert capped
         return [{"initiative": r["initiative"]} for r in rows if r["group"] is None], None
 
     monkeypatch.setattr(action_exec, "govern_action_rows", _governed)
