@@ -74,6 +74,17 @@ def _of(module: str, name: str, **held: Any) -> type[Exception]:
     return type(name, (Exception,), {"__module__": module, **held})
 
 
+def _duckdb_raised(sql: str) -> Callable[[str], Exception]:
+    """DuckDB's own error of ``sql`` run over a value, as DuckDB raises it."""
+
+    def raised(value: str) -> Exception:
+        with pytest.raises(duckdb.Error) as caught:
+            duckdb.connect().execute(sql, [value]).fetchall()
+        return caught.value
+
+    return raised
+
+
 def _snowflake(value: str) -> Exception:
     raised = _of("snowflake.connector.errors", "ProgrammingError")(
         f"100038 (22018): Numeric value '{value}' is not recognized"
@@ -123,6 +134,15 @@ _RAISED: dict[str, Callable[[str], Exception]] = {
     "duckdb conversion": lambda v: duckdb.ConversionException(
         f"Conversion Error: Could not convert string '{v}' to INT32"
     ),
+    # DuckDB's own raise of words it wrote around a value: the value is not at the start.
+    "duckdb regexp_matches": _duckdb_raised("SELECT regexp_matches('a', ? || '(')"),
+    # The engine's own raise of a value, the whole message (the statement sent: _SENT).
+    "duckdb error": _duckdb_raised("SELECT error(?)"),
+    "trino fail": lambda v: FederationError("USER_ERROR", "GENERIC_USER_ERROR", v, "q"),
+    "clickhouse 153": lambda v: ChdbRefused(
+        f"Code: 153. DB::Exception: Division by zero: while executing 'FUNCTION intDiv('{v}')'."
+        " (ILLEGAL_DIVISION)"
+    ),
     "duckdb out of range": lambda v: duckdb.OutOfRangeException(
         f"Out of Range Error: Could not convert string '{v}' to INT8"
     ),
@@ -165,6 +185,13 @@ _RAISED: dict[str, Callable[[str], Exception]] = {
 }
 
 
+#: The statement sent, where the error is its engine's own raise of a value it read.
+_SENT = {
+    "duckdb error": "SELECT error(note) FROM t",
+    "trino fail": "SELECT fail(note) FROM t",
+}
+
+
 def _told_as(raised: Exception, statement: BoundStatement | None = None) -> tuple[Any, ...]:
     err = told(raised, statement)
     codes = tuple(getattr(err, name, None) for name in ("code", "errno", "error_name"))
@@ -173,7 +200,9 @@ def _told_as(raised: Exception, statement: BoundStatement | None = None) -> tupl
 
 @pytest.mark.parametrize("engine", sorted(_RAISED))
 def test_every_value_is_told_alike(engine):
-    said = {_told_as(_RAISED[engine](value)) for value in _VALUES}
+    sent = _SENT.get(engine)
+    statement = None if sent is None else BoundStatement(sent, (), None)
+    said = {_told_as(_RAISED[engine](value), statement) for value in _VALUES}
     assert len(said) == 1, said
     ((_, text, args, _),) = said
     assert _SECRET not in f"{text}{args}" and "hello" not in text
@@ -181,7 +210,7 @@ def test_every_value_is_told_alike(engine):
 
 @pytest.mark.parametrize("engine", sorted(_RAISED))
 def test_every_value_is_told_alike_to_a_role(engine):
-    statement = BoundStatement("SELECT note FROM t", (), None, of_a_role=True)
+    statement = BoundStatement(_SENT.get(engine, "SELECT note FROM t"), (), None, of_a_role=True)
     said = {_told_as(_RAISED[engine](value), statement) for value in _VALUES}
     assert len(said) == 1, said
 
@@ -278,17 +307,67 @@ def test_a_value_holding_the_mark_in_a_later_batch_is_not_read_as_provisas():
     assert str(raised.value) == "Conversion Error: a value could not be converted"
 
 
-@pytest.mark.parametrize(
-    "raised",
-    [
-        lambda m: duckdb.InvalidInputException(f"Invalid Input Error: {m}"),
-        lambda m: FederationError("USER_ERROR", "GENERIC_USER_ERROR", m, "q"),
+#: Each engine's own raise of a message, and the function it is raised with.
+_ITS_RAISE = [
+    (lambda m: duckdb.InvalidInputException(f"Invalid Input Error: {m}"), "error"),
+    (lambda m: OSError(f"Invalid Input Error: {m}"), "error"),
+    (
+        lambda m: duckdb.InvalidInputException(
+            f"Invalid Input Error: Python exception occurred while executing the UDF: ValueError: {m}"
+        ),
+        "error",
+    ),
+    (lambda m: FederationError("USER_ERROR", "GENERIC_USER_ERROR", m, "q"), "fail"),
+    (
         lambda m: ChdbRefused(f"Code: 395. DB::Exception: {m}: while executing 'FUNCTION throwIf'"),
+        "throwIf",
+    ),
+]
+
+
+def _statements(raises_with: str) -> list[BoundStatement | None]:
+    """A statement of Provisa's own, not known; one that writes the mark in its engine's raise; one
+    that calls a macro or a function of Provisa's, whose body writes it."""
+    message = f"'{MARK} {_IN_STATES}: ' || note || '{END}'"
+    written = f"SELECT {raises_with}({message}) FROM t"
+    if raises_with == "throwIf":
+        written = f"SELECT throwIf(1, '{MARK} {_IN_STATES}: hello{END}') FROM t"
+    return [
+        None,
+        BoundStatement(written, (), None),
+        BoundStatement("SELECT pg_read_file(note) FROM t", (), None, of_a_role=True),
+    ]
+
+
+@pytest.mark.parametrize(("raised", "raises_with"), _ITS_RAISE)
+def test_the_mark_its_engines_raise_writes_is_honoured(raised, raises_with):
+    for statement in _statements(raises_with):
+        err = told(raised(_marked(_IN_STATES)), statement)
+        assert getattr(err, "sqlstate", None) == _IN_STATES, statement
+
+
+@pytest.mark.parametrize(("raised", "raises_with"), _ITS_RAISE)
+def test_a_mark_after_other_words_of_its_engines_raise_is_not_honoured(raised, raises_with):
+    """DuckDB's regexp_matches repeats the pattern a row's value wrote after its own words."""
+    for statement in _statements(raises_with):
+        err = told(raised(f"missing ): {_marked(_IN_STATES)}("), statement)
+        assert getattr(err, "sqlstate", None) != _IN_STATES, statement
+        assert "hello" not in str(err)
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "SELECT error(note) FROM t",
+        'SELECT "error" (note) FROM t',
+        "SELECT ERROR(note), error('{mark} 22012: x') FROM t",
+        "SELECT main.error(note) FROM t",
     ],
 )
-def test_the_mark_its_engines_raise_writes_is_honoured(raised):
-    err = told(raised(_marked(_IN_STATES)), BoundStatement("SELECT note FROM t", (), None))
-    assert getattr(err, "sqlstate", None) == _IN_STATES
+def test_a_statement_that_raises_a_value_is_not_honoured(sent):
+    statement = BoundStatement(sent.format(mark=MARK), (), None, of_a_role=True)
+    plain = _told_as(_RAISED["duckdb error"]("abc"), statement)
+    assert _told_as(_RAISED["duckdb error"](_marked(_IN_STATES)), statement) == plain
 
 
 def test_the_mark_a_cast_of_provisas_statement_writes_is_honoured():
@@ -347,3 +426,136 @@ def test_a_sources_own_raise_of_a_value_holding_the_mark_is_not_provisas():
     assert "hello" not in str(err)
     fields = {b"C": "P0001", b"M": message, b"R": "exec_stmt_raise"}
     assert postgres_code(fields, statement) == "P0001"
+
+
+# -- a function of the source RAISEs a value, through a database DuckDB attaches ------------------
+
+
+def _raised_through_attach(value: str) -> duckdb.IOException:
+    """DuckDB's error of a PostgreSQL function's ``RAISE EXCEPTION '%', value``: no SQLSTATE."""
+    return duckdb.IOException(
+        f'IO Error: Failed to execute query "SELECT f(note) FROM t": ERROR:  {value}\n'
+        "CONTEXT:  PL/pgSQL function f(text) line 1 at RAISE\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "division by zero zz",
+        "zz division by zero",
+        "more than one row returned by a subquery used as an expression!",
+        "numeric field overflow, or not",
+        'duplicate key value violates unique constraint "k" zz',
+        f'duplicate key value violates unique constraint "{_SECRET}" zz',
+        'null value in column "c" violates not-null constraint zz',
+        'new row for relation "t" violates check constraint "c" zz',
+        'insert or update on table "t" violates foreign key constraint "c" zz',
+        "permission denied",
+        "permission denied zz",
+        'invalid input syntax for type integer: "x" zz',
+        'value "x" is out of range for type integer zz',
+        "terminating connection due to administrator command zz",
+    ],
+)
+def test_a_sources_raise_through_an_attached_database_is_read_whole(value):
+    said = _told_as(_raised_through_attach(value))
+    assert said == _told_as(_raised_through_attach("abc")), said
+    assert str(told(_raised_through_attach(value))) == (
+        "IO Error: Failed to execute query: the source refused the statement"
+    )
+
+
+@pytest.mark.parametrize(
+    ("sentence", "told_as"),
+    [
+        ("division by zero", "division by zero"),
+        (
+            "more than one row returned by a subquery used as an expression",
+            "more than one row returned by a subquery used as an expression",
+        ),
+        ("integer out of range", "value out of range"),
+        ('duplicate key value violates unique constraint "k"', None),
+        ('null value in column "c" of relation "t" violates not-null constraint', None),
+        ("permission denied for table t", "permission denied"),
+        ('invalid input syntax for type integer: "x"', "a value could not be converted"),
+    ],
+)
+def test_an_attached_databases_whole_sentence_is_told(sentence, told_as):
+    said = str(told(_raised_through_attach(sentence)))
+    assert said == f"IO Error: Failed to execute query: {told_as or sentence}"
+
+
+def test_a_postgresql_functions_raise_through_attach_as_it_raises(embedded_postgres):
+    """A view of PostgreSQL's whose function RAISEs a row's value: DuckDB repeats it whole."""
+    from tests.embedded_pg import own_database
+
+    values = ("abc", "division by zero zz", 'duplicate key value violates unique constraint "k" z')
+    said, texts = set(), []
+    with own_database(embedded_postgres, "raise_through_attach") as name:
+        dsn = embedded_postgres.dsn(name)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("CREATE TABLE t (note text)")
+            conn.execute(
+                "CREATE FUNCTION f(v text) RETURNS int LANGUAGE plpgsql AS "
+                "$$ BEGIN RAISE EXCEPTION '%', v; END $$"
+            )
+            conn.execute("CREATE VIEW v AS SELECT f(note) AS n FROM t")
+        duck = duckdb.connect()
+        try:
+            duck.execute(f"ATTACH '{dsn}' AS p (TYPE POSTGRES, READ_ONLY)")
+            for value in values:
+                with psycopg.connect(dsn, autocommit=True) as conn:
+                    conn.execute("DELETE FROM t")
+                    conn.execute("INSERT INTO t VALUES (%s)", (value,))
+                duck.execute("CALL postgres_clear_cache()")
+                with pytest.raises(duckdb.Error) as raised:
+                    duck.execute("SELECT n FROM p.public.v").fetchall()
+                texts.append(str(raised.value))
+                said.add(_told_as(raised.value))
+        finally:
+            duck.close()
+    assert all(value in text for value, text in zip(values, texts)), texts
+    assert len(said) == 1, (said, texts)
+
+
+# -- ClickHouse, by its code ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("message", "told_as"),
+    [
+        (
+            "Code: 153. DB::Exception: Division by zero: In scope SELECT intDiv(1, 0)."
+            " (ILLEGAL_DIVISION)",
+            "division by zero",
+        ),
+        (
+            "Code: 125. DB::Exception: Scalar subquery returned more than one row."
+            " (INCORRECT_RESULT_OF_SCALAR_SUBQUERY)",
+            "more than one row returned by a subquery used as an expression",
+        ),
+        (
+            "Code: 407. DB::Exception: Decimal math overflow: In scope SELECT toDecimal32(1, 2) *"
+            " toDecimal32(99999999, 0). (DECIMAL_OVERFLOW)",
+            "value out of range",
+        ),
+        (
+            "Code: 321. DB::Exception: Value 300 is out of range of UInt8."
+            " (VALUE_IS_OUT_OF_RANGE_OF_DATA_TYPE)",
+            "value out of range",
+        ),
+        (
+            "Code: 70. DB::Exception: Value in column UInt16 cannot be safely converted into type"
+            " UInt8: In scope SELECT accurateCast(300, 'UInt8'). (CANNOT_CONVERT_TYPE)",
+            "a value could not be converted",
+        ),
+    ],
+)
+def test_clickhouses_kind_is_read_from_its_code(message, told_as):
+    assert str(told(ChdbRefused(message))) == told_as
+
+
+def test_clickhouses_words_of_another_code_choose_no_kind():
+    raised = ChdbRefused("Code: 36. DB::Exception: division by zero. (BAD_ARGUMENTS)")
+    assert str(told(raised)) == str(told(ChdbRefused("Code: 36. DB::Exception: x.")))
