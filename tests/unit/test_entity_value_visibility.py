@@ -324,7 +324,7 @@ async def test_a_steward_decides_several_found_names_at_once_or_none(texts, monk
         async def body() -> dict:
             return {
                 "items": [{"entity": e, "norm_value": n} for e, n in items],
-                "approve": True,
+                "decision": "keep",
             }
 
         return await router.decide_found_values(
@@ -340,7 +340,7 @@ async def test_a_steward_decides_several_found_names_at_once_or_none(texts, monk
     assert refused.value.status_code == 404
     assert (await approved(), refreshed) == ([False, False], [])
 
-    assert await decide(names) == {"decided": 2, "approved": True}
+    assert await decide(names) == {"decided": 2}
     assert (await approved(), refreshed) == ([True, True], [{"text_person", "text_law"}])
 
 

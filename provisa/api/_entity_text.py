@@ -27,6 +27,7 @@ other placement of the same :class:`~provisa.entities.text.matcher.Detector`, an
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -92,7 +93,10 @@ async def load_settings(conn: "Connection") -> TextScanSettings:
         )
     ).fetchone()
     names = [e["name"] for e in await store.list_entities(conn)]
-    return parse_settings(None if row is None else row.value, names)
+    settings = parse_settings(None if row is None else row.value, names)
+    against = {name for s in settings.types.values() for name in s.resolve_against}
+    listed = [await store.entity_for_build(conn, name) for name in sorted(against)]
+    return replace(settings, open=frozenset(e.name for e in listed if not e.mints_from_canonical))
 
 
 async def _hub_rows(
@@ -290,8 +294,11 @@ class EngineTextSource:
     def __init__(self, state: Any) -> None:
         self._state = state
         self._runtime = state.federation_engine
-        #: The text entities that gained an approved name: their hubs are refreshed after the scan.
+        #: The text entities that gained an approved name, and the table-based ones given one: their
+        #: hubs are refreshed after the scan.
         self.added: set[str] = set()
+        #: Whether a name was found to give to a table-based entity (REQ-2282, amended 2026-12-26).
+        self.gave = False
         #: The text columns names were found in, each recorded as their source (REQ-2281).
         self.found_in: set[tuple[int, str]] = set()
         #: Whether a name held with no text known was found in one.
@@ -394,9 +401,9 @@ class EngineTextSource:
 
     async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
         from provisa.entities import hub_keys
-        from provisa.entities.store import normalize_value
+        from provisa.entities.store import normalize_value, row_name
         from provisa.entities.text.builtin import BY_ENTITY
-        from provisa.entities.text.found import record_proposals
+        from provisa.entities.text.found import name_aliases, record_proposals
         from provisa.entities.text.ner import added_mentions, added_names
 
         if not proposals:
@@ -410,15 +417,31 @@ class EngineTextSource:
                 normalized[(p.entity, p.surface)] = await normalize_value(conn, rules, p.surface)
             # Before any is recorded: a recording that fails partway keeps what it wrote.
             self.found_in.add((target.table_id, target.column_name))
+            self.gave = self.gave or any(p.given is not None for p in proposals)
             recorded = await record_proposals(conn, proposals, normalized, target)
+            linking: list[Proposal] = []
+            for p in proposals:
+                if p.given is None:
+                    linking.append(p)
+                elif (p.entity, normalized[(p.entity, p.surface)]) not in recorded.rejected:
+                    # REQ-2282 (amended 2026-12-26): a name given to an entity links as its row.
+                    linking.append(replace(p, entity=p.given))
+                    normalized[(p.given, p.surface)] = await row_name(conn, p.given, p.surface)
+            # REQ-2282 (amended 2026-12-26): a name that is an alias links as the one it stands for.
+            aliases = {
+                e: await name_aliases(conn, e) for e in sorted({p.entity for p in proposals})
+            }
+            for (entity, surface), norm in normalized.items():
+                if norm is not None and entity in aliases:
+                    normalized[(entity, surface)] = aliases[entity].get(norm, norm)
             keys: dict[tuple[str, str], str] = {}
-            linked = added_names(proposals, normalized, recorded.rejected)
+            linked = added_names(linking, normalized, recorded.rejected)
             for entity in sorted(linked):
                 held = await hub_keys.of_names(conn, entity, linked[entity])
                 keys.update(((entity, name), key) for name, key in held.items())
         self.added |= recorded.added
         self.told |= recorded.told
-        return added_mentions(proposals, normalized, keys, recorded.rejected)
+        return added_mentions(linking, normalized, keys, recorded.rejected)
 
     async def write(self, target: ScanTarget, found: list[tuple[TextRow, list[Mention]]]) -> None:
         from provisa.api._entity_tables import entity_store
@@ -472,6 +495,9 @@ class EngineTextSource:
 
 
 async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]:
+    from provisa.api._entity_tables import refresh_entities
+    from provisa.api.app import _rebuild_schemas
+    from provisa.entities.text import decisions
     from provisa.entities.text.analyzer import Analyzer
     from provisa.entities.text.matcher import model_fingerprint
     from provisa.entities.text.scanner import ScanContext
@@ -482,6 +508,14 @@ async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]
         settings = await load_settings(conn)
         if not targets:
             return targets, settings, None
+        async with conn.transaction():
+            followed = await decisions.follow(conn, settings)
+    if followed:
+        # The schema first, so a name's new entity is judged by the texts it came from before it
+        # holds it (REQ-2281); then the hubs, so this scan matches the names where they now are.
+        await _rebuild_schemas()
+        await refresh_entities(followed)
+    async with state.model_db.acquire() as conn:
         patterns = await load_patterns(state, conn)
     detector = detector_for(settings)
     analyzer = Analyzer(patterns, detector, settings)
@@ -510,7 +544,9 @@ async def _after_scan(state: Any, source: "EngineTextSource") -> None:
     if source.found_in:
         async with state.model_db.acquire() as conn:
             scanned = {(t.table_id, t.column_name) for t in await load_targets(conn)}
-        if source.found_in - scanned:
+        # A name given to a table-based entity may be the first it holds of this text (REQ-2282,
+        # amended 2026-12-26), so its hub and values rules are read again before it holds it.
+        if source.gave or source.found_in - scanned:
             from provisa.api.app import _rebuild_schemas
 
             await _rebuild_schemas()

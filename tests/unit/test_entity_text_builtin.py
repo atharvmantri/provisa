@@ -185,7 +185,7 @@ class _CompanyDetector:
 def test_resolve_against_links_a_matching_mention_to_the_table_entitys_row():
     company = pl.EntityValues("company", rows=(("k-acme", "acme corp", "Acme Corp"),))
     settings = parse_settings(
-        {"types": {"organization": {"handling": "add", "resolve_against": "company"}}},
+        {"types": {"organization": {"handling": "add", "resolve_against": ["company"]}}},
         ["company"],
     )
     analyzer = Analyzer(pl.build([company], [], []), _CompanyDetector(), settings)
