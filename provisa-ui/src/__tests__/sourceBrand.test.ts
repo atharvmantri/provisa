@@ -118,6 +118,7 @@ describe("branded source types", () => {
           label: "DuckDB",
           live_source_types: [],
           reachable_source_types: ["graphql_remote"],
+          source_type_reach: { graphql_remote: "pull" },
         },
       ],
     };

@@ -107,7 +107,8 @@ export function PushFeedFormSection({
               data-testid="rss-feed-url-input"
             />
           </FormField>
-          <FormField size="short">
+          {/* REQ-2492: what a subscriber is sent; its rows land on the push cadence. */}
+          <FormField size="short" help={t("sourceFormFieldsExtended.rssPollIntervalHelp")}>
             <NumberInput
               label={t("sourceFormFieldsExtended.pollIntervalSeconds")}
               value={rssPollInterval === "" ? "" : Number(rssPollInterval)}
