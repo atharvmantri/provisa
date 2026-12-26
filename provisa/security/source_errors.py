@@ -404,6 +404,16 @@ _MYSQL_KINDS = {
     1242: "rows",
     1690: "range",
 }
+#: ClickHouse's codes of the same: ILLEGAL_DIVISION, INCORRECT_RESULT_OF_SCALAR_SUBQUERY,
+#: DECIMAL_OVERFLOW, VALUE_IS_OUT_OF_RANGE_OF_DATA_TYPE and CANNOT_CONVERT_TYPE. throwIf (395)
+#: raises a statement's words.
+_CLICKHOUSE_KINDS = {
+    153: "zero",
+    125: "rows",
+    407: "range",
+    321: "range",
+    70: "convert",
+}
 _MYSQL_SIGNAL = 1644
 _MYSQL = frozenset({"pymysql", "MySQLdb", "mysql", "aiomysql", "asyncmy"})
 #: SQL Server's numbers of the same, as pymssql gives them: RAISERROR and THROW raise a statement's
@@ -611,17 +621,60 @@ _CLICKHOUSE_CASTS = frozenset({6, 27, 38, 41, 72, 376, 467, 675, 676, 691})
 _CLICKHOUSE_CAST = re.compile(
     r"(?:Received ClickHouse exception, code: \d+, server response: )?Code: (?P<code>\d+)\."
 )
-#: PostgreSQL's words before the value it quotes, as DuckDB repeats a database it attaches, and what
-#: each is told as. The value starts at the quote: the words before it are PostgreSQL's alone.
-_POSTGRES_QUOTING = (
-    (
-        re.compile(
-            r'(?:invalid input syntax for type|invalid input value for enum) (?:"[^"\n]*"|[^:"\n])+?: "'
+#: PostgreSQL's sentences of a value it quotes, whole, as DuckDB repeats a database it attaches
+#: (the fields PostgreSQL adds under them after), and what each is told as. The value is between
+#: the quotes and can hold anything: a source's function can RAISE a row's value as its message,
+#: so a message is told as one only where it is the whole sentence.
+_POSTGRES_QUOTING = tuple(
+    (re.compile(rf"{sentence}(?:\n.*)?", re.DOTALL), told_as)
+    for sentence, told_as in (
+        (
+            r'(?:invalid input syntax for type|invalid input value for enum) (?:"[^"\n]*"|[^:"\n])+?'
+            r': ".*"',
+            _CONVERTED,
         ),
-        _CONVERTED,
-    ),
-    (re.compile(r'value "|date/time field value out of range: "'), "value out of range"),
+        (r'value ".*" is out of range for type [^"\n]+', "value out of range"),
+        (r'date/time field value out of range: ".*"', "value out of range"),
+    )
 )
+#: PostgreSQL's sentences of what failed that quote no value, whole, as DuckDB repeats a database
+#: it attaches, and the kind each is: as :data:`_POSTGRES_QUOTING`, a source's function's RAISE of
+#: a value is read as one only where it is equal to one.
+_POSTGRES_SAID = tuple(
+    (kind, re.compile(sentence))
+    for kind, sentence in (
+        (
+            "not_null",
+            rf'null value in column "(?P<column>{_NAME})"(?: of relation "(?P<table>{_NAME})")? '
+            r"violates not-null constraint",
+        ),
+        (
+            "check",
+            rf'new row for relation "(?P<table>{_NAME})" violates check constraint '
+            rf'"(?P<constraint>{_NAME})"',
+        ),
+        ("unique", rf'duplicate key value violates unique constraint "(?P<constraint>{_NAME})"'),
+        (
+            "foreign_key",
+            rf'(?:insert or update|update or delete) on table "(?P<table>{_NAME})" violates foreign '
+            rf'key constraint "(?P<constraint>{_NAME})"(?: on table "{_NAME}")?',
+        ),
+        (
+            "exclusion",
+            rf'conflicting key value violates exclusion constraint "(?P<constraint>{_NAME})"',
+        ),
+        ("zero", r"division by zero"),
+        ("rows", r"more than one row returned by a subquery used as an expression"),
+        (
+            "range",
+            r"numeric field overflow|value overflows numeric format"
+            r"|value out of range: (?:over|under)flow"
+            r"|(?:smallint|integer|bigint|date|timestamp|interval) out of range",
+        ),
+    )
+)
+#: PostgreSQL's sentence of a grant a login lacks, whole, told without the name it ends with.
+_POSTGRES_DENIED = re.compile(r"permission denied for [a-z ]+ [^\n]+")
 #: DuckDB's errors of a value, by class.
 _DUCKDB_SAYS = {
     "ConversionException": _CONVERTED,
@@ -667,6 +720,20 @@ _OF_SEVERAL_SENTENCES = frozenset({"2201E"})
 #: The function each engine's own error is raised with, by which a form of Provisa's calls it; a
 #: PostgreSQL that runs forms has ``provisa_raise`` (``metadata_server_forms.RAISE_FUNCTIONS_SQL``).
 _RAISED_WITH = {"duckdb": "error", "trino": "fail", "clickhouse": "throwif"}
+#: The fixed words each engine's own raise opens its message with, by the function it is raised
+#: with: the message it was given follows them. DuckDB's error() (its Arrow reader's OSError the
+#: same), and the ValueError a Python function of Provisa's raises in it (``duckdb_pg_numeric``);
+#: Trino's fail() (none); ClickHouse's throwIf() (its code, as a driver may prefix it).
+_OPENED_BY_ITS_RAISE = {
+    _RAISED_WITH["duckdb"]: re.compile(
+        r"Invalid Input Error: (?:Python exception occurred while executing the UDF: ValueError: )?"
+    ),
+    _RAISED_WITH["trino"]: re.compile(""),
+    _RAISED_WITH["clickhouse"]: re.compile(
+        rf"(?:Received ClickHouse exception, code: {_THROWN}, server response: )?"
+        rf"Code: {_THROWN}\.\s+DB::Exception: "
+    ),
+}
 
 
 class _Told:
@@ -968,8 +1035,9 @@ def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
 
 def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError | None:
     """What a form of Provisa's raised under its mark in ``exc``, read only where Provisa wrote
-    the mark: at the start of the message its engine's own raise writes (DuckDB's error, Trino's
-    fail, ClickHouse's throwIf), before any value the message quotes; or where the statement sent
+    the mark: directly after the fixed words its engine's own raise opens the message with
+    (:data:`_OPENED_BY_ITS_RAISE`), of a statement that raises no value through it
+    (:func:`_raises_a_value`); or where the statement sent
     writes the mark with that SQLSTATE (PostgreSQL's provisa_raise, whose RAISE can be a source's
     function's of a value; a cast's refusal; MySQL's echo of an expression), the mark then where
     the engine quotes a value. A mark in a source's words anywhere else is a value's."""
@@ -977,9 +1045,28 @@ def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError |
     raised = raised_in(text)
     if raised is None:
         return None
-    if _raised_by_its_engine(exc, text) and _QUOTES.search(text, 0, text.find(MARK)) is None:
+    if _raised_by_its_engine(exc, text):
+        raises_with = _raises_with(exc)
+        opened = _OPENED_BY_ITS_RAISE[raises_with].match(text)
+        if opened is None or not text.startswith(MARK, opened.end()):
+            return None
+        if statement is not None and _raises_a_value(statement, raises_with):
+            return None
         return raised
     return raised if _writes_the_mark(statement, raised.sqlstate) else None
+
+
+def _raises_a_value(statement: BoundStatement, raises_with: str) -> bool:
+    """Whether ``statement`` calls its engine's raise ``raises_with`` on a message that does not
+    start with Provisa's mark: a value it reads can then be the message, mark and all. A form of
+    Provisa's writes the mark first; a macro or a function of Provisa's that raises is called by
+    its own name, its body writing the mark first. A call written anywhere, a string's included,
+    counts: the mark is then not honoured, and nothing is read of the value."""
+    if raises_with == _RAISED_WITH["clickhouse"]:
+        return False  # throwIf's message is a constant (REQ-2236): never a value a row holds
+    call = re.compile(rf'(?<![\w$])"?{raises_with}"?\s*\(\s*', re.IGNORECASE)
+    text = statement.text
+    return any(not text.startswith(f"'{MARK}", c.end()) for c in call.finditer(text))
 
 
 def _raised_by_its_engine(exc: Exception, text: str) -> bool:
@@ -1047,15 +1134,32 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
         words = _of_the_connection(exc, said) or _of_a_file(exc, said)
         return _made(exc, kind + (words or _what_failed(exc, said, names)), None)
     doing = attached["doing"]
-    quoting = next((said for head, said in _POSTGRES_QUOTING if head.match(attached["why"])), None)
+    quoting = next(
+        (said for whole, said in _POSTGRES_QUOTING if whole.fullmatch(attached["why"])), None
+    )
     if quoting is not None:
         return _made(exc, f"{kind}{doing}: {quoting}", None)
     why = _ADDED.sub("", attached["why"]).strip()
     if _absent(doing, attached["ran"], why):
         said = why
     else:
-        said = _sentence(why) or _what_failed(exc, attached["why"], names)
+        said = _sentence(why) or _attached_said(exc, why, names)
     return _made(exc, f"{kind}{doing}: {said}", None)
+
+
+def _attached_said(exc: Exception, why: str, names: _Names) -> str:
+    """What is said of what a database DuckDB attaches answered, ``why`` without the fields it adds:
+    one of its known sentences, whole (:data:`_POSTGRES_SAID`), else the error's condition. A
+    source's function can RAISE a row's value, which DuckDB repeats with no SQLSTATE: no start of
+    it is read."""
+    for kind, said in _POSTGRES_SAID:
+        found = said.fullmatch(why)
+        if found is not None:
+            named = {k: v for k, v in found.groupdict().items() if v is not None}
+            return _said(_served(_Failed(kind)._replace(**named), names))
+    if _POSTGRES_DENIED.fullmatch(why):
+        return "permission denied"
+    return _condition(exc, driver_sqlstate(exc))
 
 
 def _cast_failed(exc: Exception, text: str) -> bool:
@@ -1122,7 +1226,10 @@ def _kinds_of_code(exc: Exception, text: str, sqlstate: str | None) -> frozenset
     words are then read for, and none where it is told by its condition. None for an error that
     has none of them, whose words alone say what failed. A code no rule reads is told by its
     condition: the words of its message can be a statement's, or a value's unquoted."""
-    if _is_federation(exc) or _of_clickhouse(exc) or _root(exc) in _RAISES:
+    if _of_clickhouse(exc):
+        code = _clickhouse_code(exc, text)  # None: no code at the start, so none is read
+        return _NO_KIND if code is None else _kinds(_CLICKHOUSE_KINDS.get(code))
+    if _is_federation(exc) or _root(exc) in _RAISES:
         return _NO_KIND
     if _is_duckdb(exc):
         return _NO_KIND if type(exc).__name__ in _DUCKDB_SAYS else None
