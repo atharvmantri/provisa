@@ -115,6 +115,33 @@ async def test_a_row_that_is_no_entitys_mentions_what_its_text_names_and_is_reac
 
 
 @pytest.mark.asyncio
+async def test_a_text_mentions_the_golden_record_a_domain_adopted_too(model, monkeypatch):
+    golden = served.GoldenView("pet", model.pets, "crm", "golden_pet", "golden_pet")
+    other = served.GoldenView("vet", model.pets, "crm", "golden_vet", "golden_vet")
+
+    async def adopted(conn, tables):
+        return [golden, other]
+
+    monkeypatch.setattr(_entity_tables, "_adopted", adopted)
+    async with model.db.acquire() as conn:
+        await _names(conn, model.inquiries, "message", "pet")
+    rels = await _mention_rels(model)
+    there = rels["entity-golden-mention:pet:crm.golden_pet:crm:inquiries.message"]
+    back = rels["entity-golden-mentioned-in:pet:crm.golden_pet:crm:inquiries.message"]
+    assert len(rels) == 4  # with the hub's two; none for the entity the text does not name
+    links = model.ids[(served.LINKS, "crm")]
+    assert [
+        (r["cypher_type"], r["source_table_id"], r["via_table_id"], r["target_table_id"])
+        for r in (there, back)
+    ] == [
+        ("MENTIONS", model.inquiries, links, model.pets),
+        ("MENTIONED_IN", model.pets, links, model.inquiries),
+    ]
+    hubs = rels["entity-mention:pet:crm:inquiries.message"]
+    assert there["graphql_field"] != hubs["graphql_field"]
+
+
+@pytest.mark.asyncio
 async def test_an_entity_named_in_two_columns_of_a_table_is_two_fields(model):
     async with model.db.acquire() as conn:
         for column in ("message", "reply"):
@@ -167,7 +194,7 @@ async def test_a_scan_finding_a_new_pair_has_the_schema_built_again_once(model, 
 _ROLE = "analyst"
 _DOMAINS = ["crm", "entities"]
 _IDS = {(served.HUB, "pet"): 9101, (served.LINKS, "crm"): 9201}
-_INQUIRIES = 7
+_INQUIRIES, _GOLDEN = 7, 9301
 _TARGET = ScanTarget(_INQUIRIES, "pg", "public", "inquiries", "crm", "message")
 _BOTH, _ONE, _NONE = "Cat 2 and Dog 1 please.", "Is Cat 2 free?", "Opening hours?"
 
@@ -210,6 +237,13 @@ def label_map(monkeypatch):
             view_row(v, _IDS[(v.kind, v.key)], [_ROLE])
             for v in (served.hub_table("pet"), served.link_table("crm"))
         ),
+        # The golden records crm adopted, as a view of its own: keyed and named as the hub is.
+        {
+            **view_row(served.hub_table("pet"), _GOLDEN, [_ROLE]),
+            "domain_id": "crm",
+            "table_name": "golden_pet",
+            "alias": None,
+        },
     ]
     rels = served.mention_relationships(
         [
@@ -226,6 +260,7 @@ def label_map(monkeypatch):
         naming_rules=[],
         ids=_IDS,
         tables={t["id"]: t for t in tables},
+        adopted=[served.GoldenView("pet", _GOLDEN, "crm", "golden_pet", "golden_pet")],
     )
     for t in tables:
         t.update(write_ops=[], write_returns_rows=False, write_refused_forms=[])
@@ -289,6 +324,7 @@ def _walk(label_map, cypher: str) -> list[tuple]:
             ["hub_key", "display_name"],
             [("k1", "Dog 1"), ("k2", "Cat 2")],
         ),
+        "golden_pet": (["hub_key", "display_name"], [("k1", "Dog 1"), ("k2", "Cat 2")]),
         served.link_table("crm").table_name: (
             [n for n, _ in served.link_table("crm").columns],
             links,
@@ -322,3 +358,33 @@ def test_an_entity_reaches_every_row_that_names_it(label_map):
         "RETURN i.id AS i, p.displayName AS p"
     )
     assert _walk(label_map, walk) == [("1", "Cat 2"), ("1", "Dog 1"), ("2", "Cat 2")]
+
+
+def test_a_row_reaches_the_adopted_golden_record_and_back(label_map):
+    found = [("1", "Cat 2"), ("1", "Dog 1"), ("2", "Cat 2")]
+    returned = "RETURN i.id AS i, p.displayName AS p"
+    there = f"MATCH (i:Crm:Inquiries)-[:MENTIONS]->(p:Crm:GoldenPet) {returned}"
+    back = f"MATCH (p:Crm:GoldenPet)-[:MENTIONED_IN]->(i:Crm:Inquiries) {returned}"
+    assert _walk(label_map, there) == found
+    assert _walk(label_map, back) == found
+
+
+def test_a_domain_that_adopted_the_record_lists_its_mentions_on_its_own(label_map):
+    """The domain filter on crm alone, the Entities domain unselected."""
+    from provisa.security.selected_domains import wildcards_within
+
+    with wildcards_within(frozenset({"crm"})):
+        listed = {
+            (
+                label_map.nodes[r.source_label].label,
+                r.rel_type,
+                label_map.nodes[r.target_label].label,
+            )
+            for r in label_map.relationships.values()
+            if label_map.wildcard_reaches(r.source_label)
+            and label_map.wildcard_reaches(r.target_label)
+        }
+    assert listed == {
+        ("Crm:Inquiries", "MENTIONS", "Crm:GoldenPet"),
+        ("Crm:GoldenPet", "MENTIONED_IN", "Crm:Inquiries"),
+    }

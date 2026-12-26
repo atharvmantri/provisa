@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entidades",
       "aliases": "Revisão de aliases",
+      "names": "Nomes encontrados",
       "settings": "Configurações"
     },
     "viewErd": "Ver ERD",
@@ -201,6 +202,40 @@
         "column": "{{column}} (alias de dois nomes)",
         "mention": "Texto analisado"
       }
+    },
+    "foundNames": {
+      "title": "Nomes encontrados no texto",
+      "help": "Os nomes que o modelo estatístico encontrou no texto verificado. Um tipo definido como Revisar envia cada novo nome para cá, com a escolha esperada como sugestão. Um tipo definido como Adicionar envia apenas os ambíguos, que podem ser de uma entre várias entidades suas. Torne um nome uma linha de uma ou mais entidades, um alias de uma linha existente, ou mantenha-o como seu próprio tipo. A próxima verificação vincula suas menções, e os documentos seguintes seguem a mesma decisão.",
+      "stewardsOnly": "Os stewards do domínio Entidades decidem os nomes encontrados no texto.",
+      "columnName": "Nome",
+      "columnType": "Tipo",
+      "columnState": "Status",
+      "columnConfidence": "Confiança",
+      "columnMentions": "Menções",
+      "columnExamples": "Encontrado como",
+      "state": {
+        "waiting": "Em espera",
+        "added": "Adicionado",
+        "rejected": "Rejeitado"
+      },
+      "reject": "Rejeitar ({{count}})",
+      "rejected": "Nomes rejeitados: {{count}}.",
+      "empty": "Nenhum nome encontrado no texto.",
+      "hidden": "Nomes encontrados em textos que você não pode ler: {{count}}.",
+      "columnResolved": "Resolvido como",
+      "keep": "Manter como seu tipo ({{count}})",
+      "accept": "Aceitar sugestões ({{count}})",
+      "add": "Adicionar a…",
+      "alias": "Alias de…",
+      "decided": "Nomes decididos: {{count}}.",
+      "addLabel": "Entidades",
+      "addHelp": "Cada nome se torna uma linha de cada entidade escolhida. Entidades fechadas não aceitam novas linhas.",
+      "aliasEntityLabel": "Entidade",
+      "aliasEntityHelp": "Onde está o nome que ele representa: uma das suas entidades ou os nomes mantidos como este tipo.",
+      "aliasNameLabel": "Representa",
+      "aliasNameHelp": "Um nome mantido como este tipo.",
+      "suggested": "Sugestão: {{what}}",
+      "aliasTarget": "{{entity}} (alias de {{name}})"
     },
     "definedTitle": "Definido em",
     "newTitle": "Nova entidade",

@@ -1215,7 +1215,7 @@
       "entity_closed": "エンティティ {{entity}} は閉じています。行を追加できるのは信頼できるソースだけです。",
       "name_never_matches": "{{name}} はエンティティ {{entity}} に一致することがありません。名前ルールまたは除外された名前によるものです。",
       "alias_of_no_row": "{{name}} は {{entity}} の独立した行ではないため、その別名にすることはできません。",
-      "alias_of_other_type": "{{entity}} の行の別名にできるのは、{{entity}} の名前だけです。"
+      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。"
     }
   }
 }

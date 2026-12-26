@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entiteiten",
       "aliases": "Aliasbeoordeling",
+      "names": "Gevonden namen",
       "settings": "Instellingen"
     },
     "viewErd": "ERD bekijken",
@@ -201,6 +202,40 @@
         "column": "{{column}} (alias van twee namen)",
         "mention": "Gescande tekst"
       }
+    },
+    "foundNames": {
+      "title": "Namen gevonden in tekst",
+      "help": "De namen die het statistische model in gescande tekst heeft gevonden. Een type op Beoordelen stuurt elke nieuwe naam hierheen, met de verwachte keuze als voorstel. Een type op Toevoegen stuurt alleen de dubbelzinnige, die bij een van meerdere entiteiten kunnen horen. Maak van een naam een rij van een of meer entiteiten, een alias van een bestaande rij, of behoud hem als zijn eigen type. De volgende scan koppelt de vermeldingen en latere documenten volgen dezelfde beslissing.",
+      "stewardsOnly": "Stewards van het domein Entiteiten beslissen over de namen die in tekst zijn gevonden.",
+      "columnName": "Naam",
+      "columnType": "Type",
+      "columnState": "Status",
+      "columnConfidence": "Betrouwbaarheid",
+      "columnMentions": "Vermeldingen",
+      "columnExamples": "Gevonden als",
+      "state": {
+        "waiting": "Wacht",
+        "added": "Toegevoegd",
+        "rejected": "Afgewezen"
+      },
+      "reject": "Afwijzen ({{count}})",
+      "rejected": "Afgewezen namen: {{count}}.",
+      "empty": "Geen namen gevonden in tekst.",
+      "hidden": "Namen gevonden in tekst die u niet mag lezen: {{count}}.",
+      "columnResolved": "Herleid tot",
+      "keep": "Behouden als eigen type ({{count}})",
+      "accept": "Voorstellen accepteren ({{count}})",
+      "add": "Toevoegen aan…",
+      "alias": "Alias van…",
+      "decided": "Namen waarover is beslist: {{count}}.",
+      "addLabel": "Entiteiten",
+      "addHelp": "Elke naam wordt een rij van elke gekozen entiteit. Gesloten entiteiten nemen geen nieuwe rijen op.",
+      "aliasEntityLabel": "Entiteit",
+      "aliasEntityHelp": "Waar de naam staat waarvoor hij staat: een van uw entiteiten, of de namen die als dit type zijn behouden.",
+      "aliasNameLabel": "Staat voor",
+      "aliasNameHelp": "Een naam die als dit type is behouden.",
+      "suggested": "Voorstel: {{what}}",
+      "aliasTarget": "{{entity}} (alias van {{name}})"
     },
     "definedTitle": "Gedefinieerd in",
     "newTitle": "Nieuwe entiteit",
