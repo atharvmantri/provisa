@@ -239,7 +239,7 @@ async def test_a_role_that_cannot_read_the_junction_table_sees_none_of_its_edges
             for d, t in built.by_domain.items()
         )
         assert _named(built, *hidden, f"({read})") == []
-        assert _named(built, *shown, f"({read})") == _named(built, *shown)
+        assert sorted(_named(built, *shown, f"({read})")) == sorted(_named(built, *shown))
         # And the map draws it no such line.
         reader = SimpleNamespace(column=lambda t, c, role=role: names[t] != unread[role])
         drawn = {r["edge_type"] for r in readable(reader, built.rows)}  # type: ignore[arg-type]
