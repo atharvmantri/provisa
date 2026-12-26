@@ -461,6 +461,7 @@ def mention_relationships(
     naming_rules: list[dict],
     ids: Mapping[tuple[str, str], int],
     tables: Mapping[int, Mapping[str, Any]],
+    adopted: Iterable["GoldenView"] = (),
 ) -> list[dict]:
     """REQ-2281 rule 13 (amended 2026-12-26): the relationships of each table whose text was
     scanned to the hub of each entity its texts name, and of the hub back to it (THE HUB REACHES
@@ -470,7 +471,10 @@ def mention_relationships(
 
     A text names any number of entities and an entity is named in any number of texts, so both
     ways are to-many. A column grounded to the entity it names is related to it already, through
-    link rows of the same source, and yields none here."""
+    link rows of the same source, and yields none here.
+
+    Each view a domain ``adopted`` the entity's golden records as is related as the hub is, by the
+    hub key its rows hold, so a domain reaches what its texts name within its own tables."""
     from provisa.entities.graph import MENTIONS
     from provisa.entities.relationships import GeneratedRelationship
 
@@ -495,14 +499,29 @@ def mention_relationships(
             words = (*words, m["column_name"])
         return junction_field_name("column", "one-to-many", type_value="_".join(words))
 
+    # Each entity's records: what its relationships' ids begin with, the table that holds them,
+    # its name, and the words a field reaching it is named for.
+    records: dict[str, list[tuple[str, str, int, str, str]]] = {
+        e: [("entity-mention", e, ids[(HUB, e)], e, e)] for _, e in columns
+    }
+    for view in adopted:
+        if view.entity in records:
+            key = f"{view.entity}:{view.domain_id}.{view.table_name}"
+            words = golden_words(view, records)
+            records[view.entity].append(
+                ("entity-golden-mention", key, view.table_id, view.name, words)
+            )
+
     rels: list[dict] = []
-    for m in listed:
-        named = f"{m['entity']}:{m['domain_id']}:{m['table_name']}.{m['column_name']}"
+    for m, (kind, key, record_id, record_name, words) in (
+        (m, record) for m in listed for record in records[m["entity"]]
+    ):
+        named = f"{key}:{m['domain_id']}:{m['table_name']}.{m['column_name']}"
         forward = GeneratedRelationship(
-            id=f"entity-mention:{named}",
+            id=f"{kind}:{named}",
             source_table_id=m["table_id"],
             source_column=m["column_name"],
-            target_table_id=ids[(HUB, m["entity"])],
+            target_table_id=record_id,
             target_column="hub_key",
             via_table_id=ids[(LINKS, m["domain_id"])],
             via_source_column="raw_value",
@@ -511,16 +530,16 @@ def mention_relationships(
             via_type_value=m["source_ref"],
             alias=MENTIONS,
             cardinality="one-to-many",
-            graphql_alias=field(m, "mentions", m["entity"]),
+            graphql_alias=field(m, "mentions", words),
         )
         back = forward.reverse(
-            id=f"entity-mentioned-in:{named}",
+            id=f"{kind}ed-in:{named}",
             alias=MENTIONED_IN,
             graphql_alias=field(
                 m, "mentioned_in", domain_to_sql_name(m["domain_id"]).lower(), m["table_name"]
             ),
         )
-        for rel, target in ((forward, m["entity"]), (back, m["table_name"])):
+        for rel, target in ((forward, record_name), (back, m["table_name"])):
             rels.append(
                 rel.as_row(
                     target_table_name=target, via_table_name=LINK_TABLE, naming_rules=naming_rules
