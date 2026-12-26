@@ -12,7 +12,7 @@
 
 - A favorite is a query (its language and text) or a reference to a view, metric or report: a
   view's or report's registered table id, a metric's name (``object_id``); or a diagram: the page
-  it is on (``object_id``) and that page as it was left (``state``).
+  whose ERD it is, or the 2D or 3D graph (``object_id``), and that as it was left (``state``).
 - Every act names the person (``user_id``): :func:`mine` reads only their favorites, and
   :func:`rename` and :func:`remove` reach only their own. Another person's favorite does not exist
   for them (``favorite.not_found``), so its id confirms nothing.
@@ -20,10 +20,12 @@
   query always; a view, report or metric only while it is in service and the person reads it. A
   favorite whose target was withdrawn, retired or deleted stays, and is shown as unavailable.
 - A diagram's state is answered through :func:`diagram_state` only: what the person no longer reads
-  is left out of it, and with none of its tables left the diagram is unavailable.
+  is left out of it, and with none of its tables left the diagram is unavailable. A graph is
+  unavailable once the term or product it is of, every one it is focused on, or every domain it is
+  filtered to is no longer read: with none left, the graph would draw everything instead.
 """
 
-# Requirements: REQ-2425
+# Requirements: REQ-2425, REQ-2459
 
 from __future__ import annotations
 
@@ -46,7 +48,13 @@ REPORT = "report"
 DIAGRAM = "diagram"
 KINDS = (QUERY, VIEW, METRIC, REPORT, DIAGRAM)
 #: The pages whose ERD a diagram favorite keeps: a diagram's ``object_id``.
-ERD_PAGES = ("tables", "relationships", "views", "schema")
+ERD_PAGES = ("tables", "relationships", "views", "schema", "entities")
+#: The graphs a diagram favorite keeps, its ``object_id`` otherwise: the whole ontology's and the
+#: Product map, by name, and one term's or product's, by its node id (``term:5``, ``p:orders``).
+ONTOLOGY_GRAPH = "ontology"
+PRODUCT_MAP = "product-map"
+TERM_GRAPH = "term:"
+PRODUCT_GRAPH = "p:"
 #: The languages a query favorite is kept in: one per authoring surface that keeps one.
 LANGUAGES = ("sql", "graphql", "cypher", "sparql")
 
@@ -77,12 +85,16 @@ class Favorite:
 class FavoriteReader:
     """What the person reads: ``table(id)`` a registered table (a view or report);
     ``metric(row)`` a metric, by its stored row; ``domain(id)`` a domain; ``relationship(conn, id)``
-    a relationship."""
+    a relationship; ``entities()`` the names of the entities (REQ-2459); ``terms(conn)`` and
+    ``products(conn)`` the ids of the terms and of the data products."""
 
     table: Callable[[int], bool]
     metric: Callable[[dict], bool]
     domain: Callable[[str], bool]
     relationship: Callable[["Connection", str], Awaitable[bool]]
+    entities: Callable[[], Awaitable[set[str]]]
+    terms: Callable[["Connection"], Awaitable[set[int]]]
+    products: Callable[["Connection"], Awaitable[set[str]]]
 
 
 def _favorite(row: Any) -> Favorite:
@@ -95,6 +107,13 @@ def _favorite(row: Any) -> Favorite:
         object_id=row.object_id,
         created_at=row.created_at,
         state=row.state,
+    )
+
+
+def _is_graph(object_id: str | None) -> bool:
+    """Whether a diagram's ``object_id`` names a 2D or 3D graph rather than a page's ERD."""
+    return object_id in (ONTOLOGY_GRAPH, PRODUCT_MAP) or (
+        object_id is not None and object_id.startswith((TERM_GRAPH, PRODUCT_GRAPH))
     )
 
 
@@ -135,10 +154,17 @@ async def create(
                 kind=kind,
             )
     elif kind == DIAGRAM:
-        if object_id not in ERD_PAGES or language is not None or text is not None:
+        graph = _is_graph(object_id)
+        if (
+            not (graph or object_id in ERD_PAGES)
+            or graph != ("settings" in (state or {}))
+            or language is not None
+            or text is not None
+        ):
             raise FavoriteRefused(
                 "favorite.target_invalid",
-                f"a diagram favorite names the page it is on ({', '.join(ERD_PAGES)})",
+                f"a diagram favorite names the page it is on ({', '.join(ERD_PAGES)}) or its "
+                "graph, and keeps the state of that",
                 kind=kind,
             )
         state = await diagram_state(
@@ -146,7 +172,7 @@ async def create(
         )
         if state is None:
             raise FavoriteRefused(
-                "favorite.target_not_found", "the diagram holds no table you read", kind=kind
+                "favorite.target_not_found", "the diagram holds nothing you read", kind=kind
             )
     elif kind in KINDS:
         if object_id is None or language is not None or text is not None:
@@ -249,7 +275,12 @@ def _table_id(object_id: str | None) -> int | None:
 def _state(favorite: Favorite) -> dict[str, Any]:
     if favorite.state is None:
         raise ValueError(f"favorite {favorite.id} is a {favorite.kind}: it keeps no state")
-    return favorite.state
+    # REQ-2459: a diagram kept before the ERD had two views is one of its tables, with no entity.
+    return {
+        "entities": [],
+        **favorite.state,
+        "options": {"view": "tables", **favorite.state["options"]},
+    }
 
 
 async def _diagram_reads(
@@ -269,24 +300,76 @@ async def _diagram_reads(
     return {r.id: r.domain_id for r in rows.fetchall() if reader.table(r.id)}
 
 
+async def _graph_state(
+    conn: "Connection", favorite: Favorite, reader: FavoriteReader
+) -> dict[str, Any] | None:
+    """The state of the graph ``favorite`` keeps, as the person may read it now: the terms and
+    products it is focused on and the domains it is filtered to, those read. None when what it is of,
+    or all of either, is read no longer."""
+    state = favorite.state
+    object_id = favorite.object_id
+    if state is None or object_id is None:
+        raise ValueError(f"favorite {favorite.id} is a graph with no state")
+    terms = {f"{TERM_GRAPH}{t}" for t in await reader.terms(conn)}
+    products = {f"{PRODUCT_GRAPH}{p}" for p in await reader.products(conn)}
+    if object_id == ONTOLOGY_GRAPH:
+        opens = bool(terms)
+    elif object_id == PRODUCT_MAP:
+        opens = bool(products)
+    else:
+        opens = object_id in terms | products
+    if not opens:
+        return None
+    rows = await conn.execute_core(
+        select(registered_tables.c.id, registered_tables.c.domain_id).where(
+            registered_tables.c.retired.is_(False)
+        )
+    )
+    holding = {r.domain_id for r in rows.fetchall() if reader.table(r.id)}
+
+    def _domains(kept: list[str]) -> list[str]:
+        return [d for d in kept if d in holding or reader.domain(d)]
+
+    focus = [f for f in state["focus"] if f in terms | products]
+    settings = state["settings"]
+    # None: every domain, those added since the save too.
+    filtered = settings["domains"]
+    domains = None if filtered is None else _domains(filtered)
+    if (state["focus"] and not focus) or (filtered and not domains):
+        return None
+    return {
+        **state,
+        "settings": {**settings, "domains": domains},
+        "focus": focus,
+        "tickedDomains": _domains(state["tickedDomains"]),
+    }
+
+
 async def diagram_state(
     conn: "Connection", favorite: Favorite, reader: FavoriteReader
 ) -> dict[str, Any] | None:
     """The state of the diagram ``favorite`` keeps, as the person may read it now: its tables in
     service and read, the domains those are in, the open panel while its item is read, the ticked
-    domains read or holding a table read. None with none of the tables it drew left."""
+    domains read or holding a table read, the entities read. None with none of the tables it drew left.
+    A graph's is :func:`_graph_state`."""
+    if _is_graph(favorite.object_id):
+        return await _graph_state(conn, favorite, reader)
     state = _state(favorite)
     read = await _diagram_reads(conn, state, reader)
     tables = [t for t in state["tables"] if t["tableId"] in read]
     if not tables:
         return None
     panel = state["panel"]
+    entities = state["entities"]
+    named = bool(entities) or (panel is not None and panel["kind"] == "entity")
+    entities_read = await reader.entities() if named else set()
     if panel is not None:
-        opens = (
-            _table_id(panel["id"]) in read
-            if panel["kind"] == "table"
-            else await reader.relationship(conn, panel["id"])
-        )
+        if panel["kind"] == "table":
+            opens = _table_id(panel["id"]) in read
+        elif panel["kind"] == "entity":
+            opens = panel["id"] in entities_read
+        else:
+            opens = await reader.relationship(conn, panel["id"])
         panel = panel if opens else None
     holding = set(read.values())
     return {
@@ -295,6 +378,7 @@ async def diagram_state(
         "notDrawn": [t for t in state["notDrawn"] if t["tableId"] in read],
         "domains": [d for d in state["domains"] if d["domainId"] in holding],
         "tickedDomains": [d for d in state["tickedDomains"] if d in holding or reader.domain(d)],
+        "entities": [e for e in entities if e["name"] in entities_read],
         "panel": panel,
     }
 
@@ -329,6 +413,9 @@ async def targets(
     for p in held:
         if p.kind == QUERY:
             opens[p.id] = p.label
+        elif p.kind == DIAGRAM and _is_graph(p.object_id):
+            if await _graph_state(conn, p, reader) is not None:
+                opens[p.id] = p.label
         elif p.kind == DIAGRAM:
             read = await _diagram_reads(conn, _state(p), reader)
             if any(t["tableId"] in read for t in _state(p)["tables"]):
