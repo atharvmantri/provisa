@@ -50,6 +50,7 @@ from provisa.traces import OBJECT_PREFIX, SOURCE_ATTRIBUTE, iceberg_schema, sour
 from provisa.traces.collector import REDACTED, render
 from provisa.traces.settings import PushOptions, TracesSettings
 from tests.helpers import RendersTrees
+from tests.integration.isolated_server import IsolatedServer
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
 
@@ -427,7 +428,9 @@ class TestTheTokenAdmitsOnlySpanWritesIntoItsSource:
 
         with pytest.raises(grpc.RpcError) as caught:
             _grpc(lane.a_grpc, lane.b.token, _request("svc", []))
-        assert caught.value.code() == grpc.StatusCode.UNAUTHENTICATED
+        # The pinned collector's bearer token check answers a plain error, which gRPC carries as
+        # UNKNOWN with the check's own words; nothing is accepted.
+        assert "token does not match" in caught.value.details()
 
 
 class TestTheWriterRows:
@@ -443,7 +446,7 @@ class TestTheWriterRows:
     def test_a_redacted_attribute_is_never_stored(self, sent):
         child = next(r for r in sent if r["span_id"] == CHILD.hex())
         assert json.loads(child["span_attributes"])["db.password"] == REDACTED
-        assert all("hunter2" not in json.dumps(r) for r in sent)
+        assert all("hunter2" not in json.dumps(r, default=str) for r in sent)
 
     def test_events_links_and_parents_are_kept(self, sent):
         by_id = {r["span_id"]: r for r in sent}
@@ -481,7 +484,19 @@ def _trino(sql: str) -> list:
 
 
 @pytest.fixture(scope="module")
-def compacted(lane, sent, monkeypatch_module):
+def booted():
+    """A Trino-engine server of the test instance: its boot issues the ``otel`` catalog the
+    sources' tables are written into."""
+    srv = IsolatedServer(_ORG, engine="trino")
+    try:
+        srv.start(timeout=600)
+        yield srv
+    finally:
+        srv.stop_process()
+
+
+@pytest.fixture(scope="module")
+def compacted(lane, sent, booted, monkeypatch_module):
     """The writer's objects compacted into the sources' own tables; their schemas dropped at the
     end."""
     from provisa.api.app import state
