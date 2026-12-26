@@ -2445,6 +2445,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 # (resolve_parameter), as its JSON.
                 as_json, self._map_key_types[uw.variable] = maps
                 (self._json_value_vars if as_json else self._map_unwind_vars).add(uw.variable)
+                if not as_json and _json_valued(array_expr) == "list":
+                    # A map among values of several kinds ([n, 1.5, {a: 'map'}]): each item is its
+                    # JSON, ordered and compared in openCypher's order (json_order_key).
+                    self._json_value_vars.add(uw.variable)
             elif context.is_json_property(uw.expression) or context.is_map_value(uw.expression):
                 # REQ-2176: a property held as JSON (a session label's, written with values of
                 # several kinds or a list of them) unwinds to its items, a value that is no list

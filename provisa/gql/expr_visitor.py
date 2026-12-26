@@ -2012,6 +2012,11 @@ class ExprLowering:
         key = node.index
         if isinstance(key, FunctionCall) and key.name.lower() == "tostring" and len(key.args) == 1:
             key = key.args[0]
+        if self._given_type(node.obj) is dict and self._given_type(key) in (int, float, bool):
+            # openCypher's TypeError (MapElementAccessByNonString): a map is read by a string key.
+            raise CypherTranslateError(
+                "A map is read by a string key, not a number or a boolean; use m['key'] or m.key"
+            )
         if self._given_type(node.obj) is dict and self._given_type(key) is str:
             # A map the client gives read by a key the client gives: read by the engine from the
             # map's JSON (the answer decodes it), the key a value, never written into the SQL.
