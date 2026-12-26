@@ -13,7 +13,14 @@
 
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, createEvent } from "../../../test-utils/render";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  createEvent,
+  within,
+} from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { JoinCanvas } from "../JoinCanvas";
 import type { SqlCanvasModel } from "../../../api/admin";
@@ -44,13 +51,27 @@ const SCENARIO =
 const TICKED =
   "SELECT i.status, p.price, p.breed_name FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id WHERE p.price > 1000";
 
-function drawn(columns: { alias: string; column: string }[], approved = true): SqlCanvasModel {
+function drawn(
+  columns: { alias: string; column: string }[],
+  approved = true,
+  type: SqlCanvasModel["joins"][number]["type"] = "inner",
+): SqlCanvasModel {
   return {
     tables: [
       { alias: "i", tableId: 2 },
       { alias: "p", tableId: 1 },
     ],
-    joins: [{ fromAlias: "p", fromColumn: "id", toAlias: "i", toColumn: "pet_id", approved }],
+    joins: [
+      {
+        fromAlias: "p",
+        fromColumn: "id",
+        toAlias: "i",
+        toColumn: "pet_id",
+        approved,
+        joined: "p",
+        type,
+      },
+    ],
     columns,
     star: [],
     metric: null,
@@ -97,13 +118,47 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     render(<Page initial={SCENARIO} />);
     await screen.findByTestId("canvas-table-card-i");
     expect(canvasApi.read).toHaveBeenCalledWith(SCENARIO, expect.anything());
-    expect(screen.getByTestId("canvas-table-card-p")).toHaveTextContent("pets p");
+    const card = within(screen.getByTestId("canvas-table-card-p"));
+    expect(card.getByTestId("canvas-table-card-name")).toHaveTextContent(/^pets$/);
+    expect(card.getByTestId("canvas-table-card-alias")).toHaveTextContent(/^p$/);
     const line = screen.getByTestId("canvas-join-line-p__id__i__pet_id");
     expect(line).toHaveAttribute("data-approved", "true");
     expect(col("i", "status")).toHaveAttribute("aria-checked", "true");
     expect(col("p", "price")).toHaveAttribute("aria-checked", "true");
     expect(col("p", "breed_name")).toHaveAttribute("aria-checked", "false");
     expect(screen.getByTestId("join-canvas-also-where")).toHaveTextContent("WHERE p.price > 1000");
+  });
+
+  it("heads a card with the table's readable name, its alias apart, and never its stored name", async () => {
+    const stored = "entity_links__pet_store_1a2b3c4d";
+    const links = {
+      ...table(3, stored, ["hub_key"]),
+      alias: "pet_store_entity_links",
+      sqlName: "pet_store_entity_links",
+    };
+    const sql = "SELECT j.hub_key FROM pet_store.pet_store_entity_links j";
+    const read = (alias: string) => ({
+      ...drawn([]),
+      tables: [{ alias, tableId: 3 }],
+      joins: [],
+    });
+    const canvas = (
+      <JoinCanvas tables={[links]} metrics={[]} sql={sql} onSqlChange={() => undefined} active />
+    );
+    canvasApi.read.mockResolvedValue(read("j"));
+    const { unmount } = render(canvas);
+    const aliased = await screen.findByTestId("canvas-table-card-j");
+    expect(within(aliased).getByTestId("canvas-table-card-name")).toHaveTextContent(
+      /^pet_store_entity_links$/,
+    );
+    expect(within(aliased).getByTestId("canvas-table-card-alias")).toHaveTextContent(/^j$/);
+    expect(aliased).not.toHaveTextContent(stored);
+    unmount();
+    // Read under no alias, it shows none.
+    canvasApi.read.mockResolvedValue(read("pet_store_entity_links"));
+    render(canvas);
+    const plain = await screen.findByTestId("canvas-table-card-pet_store_entity_links");
+    expect(within(plain).queryByTestId("canvas-table-card-alias")).toBeNull();
   });
 
   it("ticking pets.breed_name is an edit of the statement: the select list gains it, WHERE unchanged", async () => {
@@ -133,6 +188,44 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     expect(screen.getByTestId("canvas-join-unapproved-p__id__i__pet_id")).toHaveTextContent(
       "Not an approved relationship",
     );
+  });
+
+  it("a join says its type, and choosing another is an edit of the statement", async () => {
+    const user = userEvent.setup();
+    const left = SCENARIO.replace("JOIN", "LEFT JOIN");
+    canvasApi.read.mockImplementation(async (sql: string) =>
+      sql === left ? drawn([], true, "left") : drawn([]),
+    );
+    canvasApi.edit.mockResolvedValue({ sql: left, canvas: drawn([], true, "left") });
+    render(<Page initial={SCENARIO} />);
+    const type = await screen.findByTestId("canvas-join-type-p__id__i__pet_id");
+    expect(type).toHaveTextContent("INNER");
+    await user.click(type);
+    expect(
+      await screen.findByRole("menuitem", { name: /INNER JOIN/, hidden: true }),
+    ).toHaveAttribute("aria-current", "true");
+    await user.click(screen.getByRole("menuitem", { name: /LEFT JOIN/, hidden: true }));
+    expect(canvasApi.edit).toHaveBeenCalledWith(SCENARIO, {
+      op: "setJoinType",
+      alias: "p",
+      type: "left",
+    });
+    await waitFor(() => expect(screen.getByTestId("editor")).toHaveValue(left));
+    expect(screen.getByTestId("canvas-join-type-p__id__i__pet_id")).toHaveTextContent("LEFT");
+  });
+
+  it("a join type cannot be chosen while the SQL has an error", async () => {
+    const broken = `${SCENARIO} AND`;
+    canvasApi.read.mockImplementation(async (sql: string) =>
+      sql === broken
+        ? { ...drawn([]), error: { message: "Required keyword missing", line: 1, col: 120 } }
+        : drawn([]),
+    );
+    render(<Page initial={SCENARIO} />);
+    const type = await screen.findByTestId("canvas-join-type-p__id__i__pet_id");
+    expect(type).toBeEnabled();
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: broken } });
+    await waitFor(() => expect(type).toBeDisabled());
   });
 
   it("a statement that does not parse leaves the Canvas as it was, with the parser's position, until it parses", async () => {
