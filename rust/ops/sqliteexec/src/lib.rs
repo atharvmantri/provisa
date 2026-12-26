@@ -276,8 +276,11 @@ impl Drop for Lent {
     fn drop(&mut self) {
         let connection = self.connection.take();
         let mut state = self.file.held();
-        if let Some(connection) = connection {
-            if self.keep && !state.closed && state.pauses == 0 {
+        if let Some(mut connection) = connection {
+            // What ended its statement (`Reading::begin`) goes with it: kept, it would end the
+            // next one lent, its own request long over, once SQLite looks at it (`STEPS`).
+            let kept = self.keep && !state.closed && state.pauses == 0;
+            if kept && connection.progress_handler(0, None::<fn() -> bool>).is_ok() {
                 state.idle.push(connection);
             } else {
                 drop(connection);
@@ -531,6 +534,26 @@ mod tests {
         assert!(ended(started + Duration::from_secs(600), &left));
         assert_eq!(file.counts(), (0, 0));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_connection_lent_again_is_not_ended_by_what_ended_the_statement_before() {
+        let written = Written::new(TABLE);
+        let file = written.file(1);
+        let left = Arc::new(AtomicBool::new(false));
+        let until = Instant::now() + Duration::from_secs(600);
+        let mut reading = Reading::begin(lent(&file), "SELECT id FROM t", &[], past(until, left.clone())).unwrap();
+        assert!(reading.next(10).unwrap().1);
+        reading.done();
+        assert_eq!(file.counts(), (0, 1));
+        // Its request has ended: nobody waits for that statement now.
+        left.store(true, Ordering::Relaxed);
+        // SQLite looks at whether to go on once each STEPS steps of a statement, counted over all
+        // its runs: a statement the connection keeps, run often enough, is looked at.
+        for _ in 0..STEPS {
+            assert_eq!(file.check("SELECT a FROM t WHERE id = $1", 1).expect("not away"), Ok(1));
+        }
+        assert_eq!(file.counts(), (0, 1));
     }
 
     #[test]
