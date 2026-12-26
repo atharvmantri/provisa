@@ -150,6 +150,17 @@ def _quickbooks() -> tuple[Mapping[str, tuple[str, ...]], Schema]:
     return prose, {e.name: {c.name: c.type.value for c in columns_of(e)} for e in ENTITIES.values()}
 
 
+def _powerbi() -> tuple[Mapping[str, tuple[str, ...]], Schema]:
+    from provisa.powerbi.scan import PROSE, TABLES
+
+    # The served row models' Python types, as the engine holds them.
+    engine_type = {"str": "varchar", "bool": "boolean", "datetime": "timestamp"}
+    return PROSE, {
+        table: {name: engine_type[kind] for name, kind in columns}
+        for table, (columns, _key) in TABLES.items()
+    }
+
+
 def _mail() -> tuple[Mapping[str, tuple[str, ...]], Schema]:
     from provisa.core.canonical_mail import PROSE, TABLES, ir_columns
 
@@ -224,6 +235,7 @@ DECLARED: dict[str, Callable[[], tuple[Mapping[str, tuple[str, ...]], Schema]]] 
     "jira": _jira,
     "microsoft_365": _mail,
     "openmetadata": _openmetadata,
+    "powerbi": _powerbi,
     "quickbooks": _quickbooks,
     "salesforce": _salesforce,
     "servicenow": _servicenow,
