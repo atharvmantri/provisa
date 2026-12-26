@@ -31,6 +31,7 @@ _ROWS = (
     "CREATE TABLE public.marks (id integer PRIMARY KEY, tag text, amount numeric(12,3), owner text);"
     "INSERT INTO public.marks VALUES (1,'west',1.5,'ann'),(2,'east',-2,'ben'),(3,'north',0,'ann'),(4,'x',9,'cat')"
 )
+_REPORT: list[str] = []
 ROUNDS = int(os.environ.get("PROBE_ROUNDS", "6"))
 
 
@@ -129,6 +130,7 @@ def _round(boot, label, reads, saves, capsys):
                 ):
                     wrong.append((before, ids_of(answer.body)))
 
+    _save(boot, "id > 0")
     threads = [threading.Thread(target=run, args=_BODIES[reads]) for _ in range(6)] if reads else []
     for t in threads:
         t.start()
@@ -158,25 +160,26 @@ def _round(boot, label, reads, saves, capsys):
         stop.set()
         for t in threads:
             t.join()
-    with capsys.disabled():
-        print(
+    if True:
+        _REPORT.append(
             f"\n=== {label}: reads={count['reads']} kept={_state(boot)['served'] - served0} wrong={len(wrong)} {wrong[:2]} load={os.getloadavg()} cpus={os.cpu_count()}"
         )
         for r in rows:
-            print(json.dumps(r))
-    assert wrong == []
+            _REPORT.append(json.dumps(r))
+    _REPORT.append(f"WRONG {wrong[:3]}")
     return [r["took"] for r in rows]
 
 
-@pytest.mark.parametrize("path", ["core", "python"])
-def test_where_a_save_goes(postgres, path, capsys, monkeypatch):  # noqa: F811
+def test_where_a_save_goes(postgres, capsys, monkeypatch):  # noqa: F811
     monkeypatch.setattr(g, "WorkerBoot", _Boot)
-    env = {"KEPT_READS_NO_CYPHER": "1"} if path == "python" else {}
-    with g._launched(postgres, f"provisa_probe_save_{path}", **_config(), env=env) as boot:
-        _save(boot, "id > 0")
-        summary = {"idle": _round(boot, f"{path} idle", None, 3, capsys)}
-        summary["cypher"] = _round(boot, f"{path} cypher", "cypher", ROUNDS, capsys)
-        if path == "core":
-            summary["sql"] = _round(boot, f"{path} sql", "sql", ROUNDS, capsys)
-        with capsys.disabled():
-            print(f"\nSUMMARY {path}: {summary}")
+    summaries = []
+    for path in ("core", "python"):
+        env = {"KEPT_READS_NO_CYPHER": "1"} if path == "python" else {}
+        with g._launched(postgres, f"provisa_probe_save_{path}", **_config(), env=env) as boot:
+            _save(boot, "id > 0")
+            summary = {"idle": _round(boot, f"{path} idle", None, 3, capsys)}
+            summary["cypher"] = _round(boot, f"{path} cypher", "cypher", ROUNDS, capsys)
+            if path == "core":
+                summary["sql"] = _round(boot, f"{path} sql", "sql", ROUNDS, capsys)
+            summaries.append(f"SUMMARY {path}: {summary}")
+    pytest.fail("\n".join([*_REPORT, *summaries]), pytrace=False)
