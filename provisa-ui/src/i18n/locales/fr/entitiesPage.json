@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entités",
       "aliases": "Revue des alias",
+      "names": "Noms trouvés",
       "settings": "Paramètres"
     },
     "viewErd": "Afficher l'ERD",
@@ -201,6 +202,28 @@
         "column": "{{column}} (alias de deux noms)",
         "mention": "Texte analysé"
       }
+    },
+    "foundNames": {
+      "title": "Noms trouvés dans le texte",
+      "help": "Les noms que le modèle statistique a trouvés dans le texte analysé. Un type réglé sur Revue envoie ici chaque nouveau nom, où il attend. Un type réglé sur Ajouter ajoute ses noms aussitôt ; ils sont aussi listés, pour que vous puissiez en rejeter un qui est faux. Un nom approuvé est une ligne de son entité de texte, et la prochaine analyse relie ses mentions. Un nom rejeté n'est pas ajouté de nouveau.",
+      "stewardsOnly": "Les stewards du domaine Entités décident des noms trouvés dans le texte.",
+      "columnName": "Nom",
+      "columnType": "Type",
+      "columnState": "Statut",
+      "columnConfidence": "Confiance",
+      "columnMentions": "Mentions",
+      "columnExamples": "Trouvé sous la forme",
+      "state": {
+        "waiting": "En attente",
+        "added": "Ajouté",
+        "rejected": "Rejeté"
+      },
+      "approve": "Approuver ({{count}})",
+      "reject": "Rejeter ({{count}})",
+      "approved": "Noms approuvés : {{count}}.",
+      "rejected": "Noms rejetés : {{count}}.",
+      "empty": "Aucun nom trouvé dans le texte.",
+      "hidden": "Noms trouvés dans des textes que vous ne pouvez pas lire : {{count}}."
     },
     "definedTitle": "Défini dans",
     "newTitle": "Nouvelle entité",

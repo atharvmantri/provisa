@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entidades",
       "aliases": "Revisão de aliases",
+      "names": "Nomes encontrados",
       "settings": "Configurações"
     },
     "viewErd": "Ver ERD",
@@ -201,6 +202,28 @@
         "column": "{{column}} (alias de dois nomes)",
         "mention": "Texto analisado"
       }
+    },
+    "foundNames": {
+      "title": "Nomes encontrados no texto",
+      "help": "Os nomes que o modelo estatístico encontrou no texto verificado. Um tipo definido como Revisar envia cada novo nome para aguardar aqui. Um tipo definido como Adicionar adiciona seus nomes imediatamente, e eles também são listados para que você possa rejeitar um que esteja errado. Um nome aprovado é uma linha da sua entidade de texto, e a próxima verificação vincula suas menções. Um nome rejeitado não é adicionado novamente.",
+      "stewardsOnly": "Os stewards do domínio Entidades decidem os nomes encontrados no texto.",
+      "columnName": "Nome",
+      "columnType": "Tipo",
+      "columnState": "Status",
+      "columnConfidence": "Confiança",
+      "columnMentions": "Menções",
+      "columnExamples": "Encontrado como",
+      "state": {
+        "waiting": "Em espera",
+        "added": "Adicionado",
+        "rejected": "Rejeitado"
+      },
+      "approve": "Aprovar ({{count}})",
+      "reject": "Rejeitar ({{count}})",
+      "approved": "Nomes aprovados: {{count}}.",
+      "rejected": "Nomes rejeitados: {{count}}.",
+      "empty": "Nenhum nome encontrado no texto.",
+      "hidden": "Nomes encontrados em textos que você não pode ler: {{count}}."
     },
     "definedTitle": "Definido em",
     "newTitle": "Nova entidade",
