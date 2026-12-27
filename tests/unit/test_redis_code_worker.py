@@ -337,5 +337,6 @@ def test_a_typed_comparison_is_applied_before_rows_are_sent(read, seeded):
                 {"column": "paid", "op": "eq", "value": False},
             ],
         )
-    assert paid == [{"key": "shift:1", "paid": True}]
-    assert cheap == [{"key": "shift:2", "rate": 9.0}]
+    # Every column comes back; the ones the read did not ask for are null.
+    assert [(r["key"], r["paid"]) for r in paid] == [("shift:1", True)]
+    assert [(r["key"], r["rate"]) for r in cheap] == [("shift:2", 9.0)]

@@ -245,11 +245,15 @@ def tables_of(mapping: dict) -> dict[str, dict]:
 def served_tables(mapping: dict, registered: list[dict]) -> dict[str, list[list[str]]] | None:
     """The registered tables whose columns the code serves as registered, ``registered`` the
     source's ``state.tables`` rows (a table from a key prefix, a declared hash table declaring no
-    columns): what :data:`SERVED_TABLES` records now with each registered column added, None when
+    columns; a string table is served from its declaration, its value one column): what :data:`SERVED_TABLES` records now with each registered column added, None when
     it records every one already. A table declaring its columns is served from its declaration."""
     from provisa.core.parameters import is_parameter
 
-    declared = {t["name"] for t in _declared_entries(mapping) if _declares_columns(t)}
+    declared = {
+        t["name"]
+        for t in _declared_entries(mapping)
+        if _declares_columns(t) or table_spec(mapping, t["name"])[2] != ValueType.HASH
+    }
     recorded = {name: dict(columns) for name, columns in _recorded(mapping).items()}
     wanted = {name: dict(columns) for name, columns in recorded.items()}
     for table in registered:

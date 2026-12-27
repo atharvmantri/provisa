@@ -586,8 +586,10 @@ async def test_the_form_is_told_whether_a_kinds_tables_land(monkeypatch):
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     # DuckDB attaches postgresql and reads it in place; it has no connector for these.
     assert (await kinds.source_kind(None, "postgresql"))["tables_land"] is False
-    for kind in ("elasticsearch", "redis", "microsoft_365"):
+    for kind in ("elasticsearch", "microsoft_365"):
         assert (await kinds.source_kind(None, kind))["tables_land"] is True, kind
+    # REQ-2489: DuckDB reads redis live through its built-in code source.
+    assert (await kinds.source_kind(None, "redis"))["tables_land"] is False
     # A kind that owns no replica is read where it is written.
     assert (await kinds.source_kind(None, "ingest"))["tables_land"] is False
 
@@ -771,7 +773,7 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source_type", ["elasticsearch", "redis", "cassandra", "prometheus"])
+@pytest.mark.parametrize("source_type", ["elasticsearch", "cassandra", "prometheus"])
 @pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
 async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
     control_plane, monkeypatch, source_type, signal
@@ -795,6 +797,24 @@ async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
                 await landing_ttl_refusal(conn, "s", source=_s(signal, 300), table=_t(None, None))
                 is None
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb", "pg"])
+@pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
+async def test_a_redis_table_read_live_needs_no_cache_ttl_at_save(
+    control_plane, monkeypatch, engine, signal
+):
+    """REQ-2489: DuckDB and PostgreSQL read a Redis source live through its built-in code source,
+    so its tables land nowhere and are saved without a landing clock."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine), raising=False)
+    async with _db(control_plane, source_type="redis", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            assert await landing_ttl_refusal(conn, "s", table=_t(signal, None)) is None
 
 
 @pytest.mark.asyncio
