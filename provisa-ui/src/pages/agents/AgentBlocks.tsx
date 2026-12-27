@@ -32,12 +32,11 @@ import type { AgentEstimate, AgentResultValue, ResultsVersion } from "../../hook
 import {
   ButtonWidget,
   FilterWidget,
-  GraphWidget,
   NumberWidget,
   OwnChart,
   OwnTable,
-  RecordWidget,
 } from "../../components/agent-widgets/DataWidgets";
+import { GraphWidget, RecordWidget } from "../../components/agent-widgets/EntityWidgets";
 import type { PageValues } from "../../components/agent-widgets/pageValues";
 import { sourceOf } from "../../components/agent-widgets/pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";

@@ -33,7 +33,7 @@ vi.mock("../../entities/EntityInstanceGraph", () => ({
   ),
 }));
 
-import { GraphWidget, RecordWidget } from "../DataWidgets";
+import { GraphWidget, RecordWidget } from "../EntityWidgets";
 
 const FILTER: AgentBlock = {
   widget: "filter",

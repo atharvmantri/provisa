@@ -16,23 +16,17 @@
 // value; a button sends a question, asks the agent to run a command, or opens a page.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Alert, Button, Loader, NumberInput, Paper, Stack, Text, TextInput } from "@mantine/core";
-import { Select } from "../Select";
+import { Link } from "react-router-dom";
+import { Alert, Button, Loader, Paper, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { AgentValue, WidgetRows, WidgetSource } from "../../api/agents";
 import type { AgentResultValue } from "../../hooks/useMcpChat";
-import { EntityInstanceGraph } from "../entities/EntityInstanceGraph";
-import { rowId } from "../entities/instanceGraph";
-import { entityErdHref } from "../graph3d/nodeHref";
-import { detailHref } from "../list/useDetailParam";
 import { RelativeTime } from "../RelativeTime";
 import { isNumber } from "../../pages/nl/answer";
 import { ResultTable } from "../../pages/nl/ResultTable";
-import { RecordView } from "../../pages/context/RecordView";
-import { useEntityRecord, useHubGraph } from "../../pages/context/useEntityRecord";
 import type { BlockProps } from "../../pages/agents/AgentBlocks";
 import { readable } from "../../pages/agents/agentPage";
+import { TypedValueInput } from "../../pages/agents/TypedValueInput";
 import { boundValues, filtersOf, sourceOf, type PageFilter } from "./pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "./RowsChart";
 import "./agentWidgets.css";
@@ -215,99 +209,6 @@ export function NumberWidget(
   return <OwnRowsCard {...props}>{(r) => <Figure result={r} column={column} />}</OwnRowsCard>;
 }
 
-/** The record an entity widget draws: its entity and the key a page value holds. */
-function keyOf({ block, of }: BlockProps): { entity: string; key: string | null } {
-  const value = of.values[String(block.parameters.key)];
-  return {
-    entity: sourceOf(block)!.name,
-    key: value === null || value === undefined || value === "" ? null : String(value),
-  };
-}
-
-function NoKey({ block }: BlockProps) {
-  const { t } = useTranslation();
-  return (
-    <Text size="sm" c="dimmed" data-testid="agent-entity-no-key">
-      {t("agents.noKey", { value: readable(String(block.parameters.key)) })}
-    </Text>
-  );
-}
-
-/** In the live view beside the agent's form, which reads nothing: what the widget draws. */
-function ReadsEntity({ entity }: { entity: string }) {
-  const { t } = useTranslation();
-  return (
-    <Text size="sm" c="dimmed">
-      {t("agents.readsSource", { kind: t("agents.source_entity"), name: entity })}
-    </Text>
-  );
-}
-
-const hrefOf = (row: { entity: string; key: string }) =>
-  detailHref("entities", row.entity, "records", { record: row.key });
-
-function EntityRecord({ entity, recordKey }: { entity: string; recordKey: string }) {
-  const navigate = useNavigate();
-  const open = useEntityRecord(entity, recordKey);
-  const { graph, problem } = useHubGraph();
-  return (
-    <RecordView
-      open={open}
-      graph={graph}
-      graphProblem={problem}
-      hrefOf={hrefOf}
-      onMap={(name) => navigate(entityErdHref(name))}
-    />
-  );
-}
-
-export function RecordWidget(props: BlockProps) {
-  const { entity, key } = keyOf(props);
-  return (
-    <Paper withBorder radius="md" p="md" data-testid="agent-record">
-      {props.of.readRows === null ? (
-        <ReadsEntity entity={entity} />
-      ) : key === null ? (
-        <NoKey {...props} />
-      ) : (
-        <EntityRecord entity={entity} recordKey={key} />
-      )}
-    </Paper>
-  );
-}
-
-function EntityGraph({ entity, recordKey }: { entity: string; recordKey: string }) {
-  const navigate = useNavigate();
-  const { graph, problem } = useHubGraph();
-  const root = { entity, key: recordKey, name: recordKey };
-  if (problem !== null) return <Alert color="yellow">{problem}</Alert>;
-  if (graph === null) return <Loader size="sm" />;
-  return (
-    <EntityInstanceGraph
-      key={rowId(root)}
-      graph={graph}
-      root={root}
-      hrefOf={hrefOf}
-      onMap={(name) => navigate(entityErdHref(name))}
-    />
-  );
-}
-
-export function GraphWidget(props: BlockProps) {
-  const { entity, key } = keyOf(props);
-  return (
-    <Paper withBorder radius="md" p="md" data-testid="agent-graph">
-      {props.of.readRows === null ? (
-        <ReadsEntity entity={entity} />
-      ) : key === null ? (
-        <NoKey {...props} />
-      ) : (
-        <EntityGraph entity={entity} recordKey={key} />
-      )}
-    </Paper>
-  );
-}
-
 /** A page value, set by the person; the data widgets read again with it. One a kept query binds
  *  always has a value, so it cannot be cleared. */
 export function FilterWidget({ block, of }: BlockProps) {
@@ -331,60 +232,36 @@ function FilterField({
   const bound = boundValues(of.page.layout).has(filter.name);
   const [draft, setDraft] = useState<AgentValue>(value);
   const [missing, setMissing] = useState(false);
-  /** The page value set: once a choice or a date is picked, and a typed value when it is left or
-   *  Enter is pressed, so the widgets read once for it and not for each key. */
+  /** The page value set, so the widgets read once for it and not for each key. */
   const commit = (next: AgentValue) => {
     const given = next === "" ? null : next;
     setMissing(bound && given === null);
     if (bound && given === null) return;
     if (given !== value) of.onValue(filter.name, given);
   };
-  const typed = {
-    label,
-    required: bound,
-    placeholder: bound ? undefined : t("agents.anyValue"),
-    error: missing ? t("agents.valueNeeded") : undefined,
-    onBlur: () => commit(draft),
-    onKeyDown: (e: React.KeyboardEvent) => e.key === "Enter" && commit(draft),
-    "data-testid": `agent-filter-${filter.name}`,
-  };
-  if (filter.type === "choice")
-    return (
-      <Select
-        label={label}
-        data={filter.options}
-        value={value as string | null}
-        onChange={commit}
-        clearable={!bound}
-        required={bound}
-        allowDeselect={!bound}
-        placeholder={bound ? undefined : t("agents.anyValue")}
-        data-testid={typed["data-testid"]}
-      />
-    );
-  if (filter.type === "number")
-    return (
-      <NumberInput
-        {...typed}
-        value={draft === null ? "" : (draft as number)}
-        onChange={(n) => setDraft(typeof n === "number" ? n : null)}
-      />
-    );
-  if (filter.type === "date")
-    return (
-      <TextInput
-        {...typed}
-        type="date"
-        value={draft === null ? "" : String(draft)}
-        onChange={(e) => commit(e.currentTarget.value)}
-      />
-    );
+  // A pick is finished as it is made; a typed value when it is left or Enter is pressed.
+  const picked = filter.type === "choice" || filter.type === "date";
   return (
-    <TextInput
-      {...typed}
-      value={draft === null ? "" : String(draft)}
-      onChange={(e) => setDraft(e.currentTarget.value)}
-    />
+    <Stack gap={4}>
+      <TypedValueInput
+        name={filter.name}
+        label={label}
+        type={filter.type}
+        options={filter.options}
+        value={draft}
+        required={bound}
+        onChange={(next) => {
+          setDraft(next);
+          if (picked) commit(next);
+        }}
+        onDone={() => commit(draft)}
+      />
+      {missing && (
+        <Text size="xs" c="red" data-testid={`agent-filter-${filter.name}-missing`}>
+          {t("agents.valueNeeded")}
+        </Text>
+      )}
+    </Stack>
   );
 }
 

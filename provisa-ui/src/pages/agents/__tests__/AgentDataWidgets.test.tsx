@@ -227,7 +227,7 @@ describe("a profitability agent with data widgets", () => {
     open();
     await screen.findByTestId("agent-widget-1");
     await drawnFor("east");
-    expect(screen.getByTestId("agent-filter-region")).toHaveValue("east");
+    expect(screen.getByTestId("agent-value-region")).toHaveValue("east");
     expect(screen.getByTestId("agent-widget-1-at")).toBeInTheDocument();
     expect(reads.filter((r) => r.at === 1)[0].values).toEqual({ region: "east", product: null });
     expect(chats).toEqual([]);
@@ -238,7 +238,7 @@ describe("a profitability agent with data widgets", () => {
   it("reads again with a page value the person sets", async () => {
     open();
     await drawnFor("east");
-    fireEvent.click(screen.getByTestId("agent-filter-region"));
+    fireEvent.click(screen.getByTestId("agent-value-region"));
     fireEvent.click(await screen.findByRole("option", { name: "west", hidden: true }));
     await drawnFor("west");
     expect(reads.at(-1)!.values).toEqual({ region: "west", product: null });
@@ -249,7 +249,7 @@ describe("a profitability agent with data widgets", () => {
     open();
     await drawnFor("east");
     const before = reads.length;
-    const box = screen.getByTestId("agent-filter-product");
+    const box = screen.getByTestId("agent-value-product");
     fireEvent.change(box, { target: { value: "w" } });
     fireEvent.change(box, { target: { value: "widgets" } });
     expect(reads).toHaveLength(before);
@@ -264,7 +264,7 @@ describe("a profitability agent with data widgets", () => {
   it("does not offer to clear a value a query of the page binds", async () => {
     open();
     await drawnFor("east");
-    const region = screen.getByTestId("agent-filter-region");
+    const region = screen.getByTestId("agent-value-region");
     expect(region).toBeRequired();
     expect(region.parentElement!.querySelector("button")).toBeNull();
   });
@@ -340,12 +340,12 @@ describe("a profitability agent with data widgets", () => {
       { type: "done" },
     );
     await drawnFor("west");
-    expect(screen.getByTestId("agent-filter-region")).toHaveValue("west");
+    expect(screen.getByTestId("agent-value-region")).toHaveValue("west");
     const reset = screen.getByTestId("agent-reset");
     await waitFor(() => expect(reset).toBeEnabled());
     fireEvent.click(reset);
     await drawnFor("east");
-    expect(screen.getByTestId("agent-filter-region")).toHaveValue("east");
+    expect(screen.getByTestId("agent-value-region")).toHaveValue("east");
     // Reset keeps the conversation.
     expect(screen.getByTestId("agent-conversation")).toHaveTextContent(
       "The west sells fewer widgets.",
