@@ -526,12 +526,19 @@ class Worker:
         :class:`WorkerFailed` when one does not come."""
         pairs = [socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(CONNECTIONS)]
         children = [child.fileno() for _, child in pairs]
+        conns = [mine for mine, _ in pairs]
         try:
             self._spawn(f"fd:{','.join(map(str, children))}", tuple(children))
+        except BaseException:
+            # A host that never started is a worker no pool holds: its grant is revoked and its
+            # connections closed here, or nothing ever would.
+            for conn in conns:
+                conn.close()
+            self.stop()
+            raise
         finally:
             for _, child in pairs:
                 child.close()
-        conns = [mine for mine, _ in pairs]
         hello: dict = {}
         for conn in conns:
             hello = self._hello(conn, timeout, conns)
