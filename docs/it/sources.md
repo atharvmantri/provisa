@@ -26,7 +26,7 @@ Nemmeno le origini **Materialize** hanno un connettore federato. Provisa recuper
 
 ## Tutte le origini {: #all-sources }
 
-Provisa registra **86** tipi di origine, quelli che il modulo Sources offre. Le tabelle qui sotto le coprono tutte e 86; l'indice è il conteggio.
+Provisa registra **87** tipi di origine, quelli che il modulo Sources offre. Le tabelle qui sotto le coprono tutte e 87; l'indice è il conteggio.
 
 | # | Gruppo | Tipi di origine |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa registra **86** tipi di origine, quelli che il modulo Sources offre. Le 
 | 52–56 | [Basate su file](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Osservabilità e altro](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [Connettori SaaS enterprise](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–80 | [Origini API](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker, SAP |
-| 81 | [GovData](#govdata) | `govdata` |
-| 82–83 | [Controlli di qualità dei dati](#data-quality-checkers) | `soda`, `great_expectations` |
-| 84 | [Data profiler](#data-profiler) | `data_profiler` |
-| 85 | [Dataset Kaggle](#kaggle-datasets) | Kaggle (messo in stage tramite il modulo Sources; si registra come origine `files` — vedere [Dataset Kaggle](#kaggle-datasets)) |
-| 86 | [Wikipedia](#wikipedia) | Wikipedia (si registra come origine `files` che scansiona le pagine indicate — vedere [Wikipedia](#wikipedia)) |
+| 68–81 | [Origini API](#api-sources) | `openapi`, `odata`, `powerbi`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker, SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [Controlli di qualità dei dati](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [Data profiler](#data-profiler) | `data_profiler` |
+| 86 | [Dataset Kaggle](#kaggle-datasets) | Kaggle (messo in stage tramite il modulo Sources; si registra come origine `files` — vedere [Dataset Kaggle](#kaggle-datasets)) |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia (si registra come origine `files` che scansiona le pagine indicate — vedere [Wikipedia](#wikipedia)) |
 
 Riferimento per ogni tipo di origine supportato da Provisa. "Driver diretto" significa che le query a singola origine vengono eseguite nativamente contro l'origine (sub-100ms). "Nome connettore" è il connettore federato usato quando l'origine partecipa a JOIN multi-source.
 
