@@ -555,13 +555,14 @@ jobs:
       # in the Actions cache): the type=gha one never hit, and writing it took 689 s and 736 s
       # (runs 51885713219, 51940760688). The daemon's own builder, not a buildx container, so the
       # image needs no tarball hand-over to be loaded (123 s in those runs) and its pulls go
-      # through the mirror above.
+      # through the mirror above. Its layers are stored uncompressed: compressing them took 82 s of
+      # a 653 s build (run 52037691481), and the image never leaves the runner.
       - name: Build the provisa image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.dev
-          load: true
+          outputs: type=docker,compression=uncompressed
           provenance: false
           tags: provisa:latest
           build-contexts: |
