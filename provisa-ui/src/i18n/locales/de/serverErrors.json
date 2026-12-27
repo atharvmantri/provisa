@@ -18,7 +18,8 @@
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
       "system_command_not_found": "'{{name}}' ist kein Systembefehl",
-      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'"
+      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
+      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt"
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
@@ -218,6 +219,9 @@
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
+      "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
+      "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
