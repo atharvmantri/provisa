@@ -97,27 +97,21 @@ class Reached:
     federation_hints: dict | None = None
 
     @classmethod
-    def of_row(cls, row: dict) -> Reached:
-        """Of a ``sources`` row (provisa/core/repositories/source.py)."""
+    def of_row(cls, row: dict, *, hinted: bool = False) -> Reached:
+        """Of a ``sources`` row (provisa/core/repositories/source.py); its federation hints too
+        when ``hinted`` (a type whose code is written only when the source asks for it)."""
         return cls(
             row["host"],
             row["port"],
             row["database"],
             row["username"],
             row["password_ref"],
-            row["federation_hints"],
+            row["federation_hints"] if hinted else None,
         )
 
     @classmethod
     def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
-        return cls(
-            source.host,
-            source.port,
-            source.database,
-            source.username,
-            source.password,
-            source.federation_hints,
-        )
+        return cls(source.host, source.port, source.database, source.username, source.password)
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
@@ -129,8 +123,10 @@ REACHED_TYPES = frozenset({"trino", "neo4j"})
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
     whose code is written from its ``path``."""
+    from provisa.codesource.languages import LIVE_BY_CHOICE_TYPES
+
     if source_type in REACHED_TYPES:
-        return Reached.of_row(row)
+        return Reached.of_row(row, hinted=source_type in LIVE_BY_CHOICE_TYPES)
     return None
 
 
