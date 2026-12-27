@@ -390,9 +390,14 @@ async def _as_built_here(
         _carried,
         _key,
         definitions,
+        read_live,
     )
 
     rows = _tables_own(rows)
+    if bound:
+        # A seed's replica of a table the template's model reads live is not adopted (REQ-2006).
+        live = await read_live(rows)
+        rows = [row for row in rows if _key(row) not in live]
     keys = [_key(row) for row in rows]
     if bound:
         defined = await _bound_definitions(template_org, keys, org_id)

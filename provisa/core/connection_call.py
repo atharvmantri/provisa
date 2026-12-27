@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+import weakref
 from typing import Any, Protocol
 
 from sqlalchemy import event
@@ -50,6 +51,8 @@ class _Here(threading.local):
 
 
 _here = _Here()
+
+_watched: "weakref.WeakSet[Engine]" = weakref.WeakSet()
 
 
 def bind(call: Call) -> None:
@@ -99,3 +102,9 @@ def watch(engine: Engine) -> None:
     event.listen(engine, "connect", _uses, insert=True)
     event.listen(engine, "checkout", _uses)
     event.listen(engine, "checkin", _returns)
+    _watched.add(engine)
+
+
+def watched(engine: Engine) -> bool:
+    """Whether ``engine`` tells a call the connections it uses (:func:`watch`)."""
+    return engine in _watched
