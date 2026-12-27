@@ -218,6 +218,9 @@
       "defined_table_range_invalid": "O intervalo de tempo {{range}} não é um número seguido de s, m, h ou d, como 1h.",
       "defined_table_engine_reads_live": "Este mecanismo lê {{source_type}} pelo próprio conector, que não tem tabelas definidas. Escolha a tabela na lista.",
       "defined_table_registered": "A tabela {{table}} desta fonte já está registrada.",
+      "mdm_no_rule": "Escolha a tabela à qual pelo menos um sistema corresponde.",
+      "mdm_rule_stale": "A tabela ou sua entidade mudou desde esta sugestão: {{what}} não está mais lá. Execute a descoberta de novo.",
+      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
