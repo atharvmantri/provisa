@@ -133,6 +133,8 @@ def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
         "views": ["results", "chat"],
         "opening_message": None,
         "suggested_questions": [],
+        # REQ-2468: no application's page embeds its chat.
+        "sites": [],
     }
 
 
