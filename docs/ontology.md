@@ -166,8 +166,10 @@ Each type has a handling.
 | Handling | What happens to a name the model finds |
 | --- | --- |
 | **Add** | It becomes a row of the type's text entity, approved, marked as found by the model. Its mention links to that row with the model's confidence. |
-| **Review** | It goes to the review list. Once you approve it, it is a row, and the next scan links its mentions. |
+| **Review** | It waits on the **Found names** tab of the Entities page. Once you approve it, it is a row, and the next scan links its mentions. |
 | **Ignore** | No mention is kept. |
+
+The **Found names** tab also lists the names already added, so a steward can reject one that is wrong. Changing a type to Review affects only names found from then on.
 
 Organization, person, place and product start on Add. Nationality or group, event, work of art, law and language start on Ignore. Dates, amounts and other numbers are never offered. A tag narrowed to some entities uses only the types whose text entity, or resolve-against entity, it names.
 
@@ -177,7 +179,7 @@ A type can also resolve against one of your table-based entities. Organization a
 
 #### Mentions
 
-A row whose text was scanned is related to every entity record the text names. The row does not have to be an entity record itself: an inquiry whose message names a pet reaches that pet. The relationship goes through the domain's entity links table and appears on the Relationships page, marked generated. In Cypher it is `MENTIONS` from the row to the record, and `MENTIONED_IN` from the record back to every row that names it. The `score` of the match is a property of it.
+A row whose text was scanned is related to every entity record the text names. The row does not have to be an entity record itself: an inquiry whose message names a pet reaches that pet. The relationship goes through the domain's entity links table and appears on the Relationships page, marked generated. In Cypher it is `MENTIONS` from the row to the record, and `MENTIONED_IN` from the record back to every row that names it. When a domain has adopted the entity's golden records, the row reaches the adopted record the same way, so the domain sees its mentions without the Entities domain. The `score` of the match is a property of it.
 
 When the rows are themselves records of an entity, such as documents, each mention also links the two records. That link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
 
