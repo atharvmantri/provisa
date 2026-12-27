@@ -358,7 +358,17 @@ def test_a_value_its_column_cannot_hold_fails_the_read_with_the_same_words(both)
 
 @pytest.mark.parametrize(
     ("column", "value"),
-    [("ok", "yes"), ("day", "2002-09-24Z"), ("at", "noon"), ("x", "many")],
+    [
+        ("ok", "yes"),
+        ("day", "2002-09-24Z"),
+        ("day", "2002-02-30"),
+        ("day", "2002-13-01"),
+        ("at", "noon"),
+        ("at", "2002-05-30T24:00"),
+        ("at", "2002-05-30T10:00+25:01"),
+        ("at", "0001-01-01T00:00+01:00"),
+        ("x", "many"),
+    ],
 )
 def test_each_malformed_value_fails_as_the_flattener_fails(both, column, value):
     worker, python = both([(200, _bindings({column: _lit(value)}), {})])

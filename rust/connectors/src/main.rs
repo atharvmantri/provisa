@@ -18,6 +18,8 @@ mod host;
 #[cfg(unix)]
 mod http;
 #[cfg(unix)]
+mod isoformat;
+#[cfg(unix)]
 mod key;
 #[cfg(unix)]
 mod openapi;

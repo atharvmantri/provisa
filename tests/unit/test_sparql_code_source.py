@@ -139,3 +139,62 @@ def test_an_unknown_column_is_refused_by_name():
 def test_a_read_with_no_context_is_refused():
     with pytest.raises(sc.ReadRefused):
         sc.compiled_read(CONFIG, "t", None)
+
+
+class _Pool:
+    def acquire(self):
+        pool = self
+
+        class _Held:
+            async def __aenter__(self):
+                return pool
+
+            async def __aexit__(self, *exc):
+                return None
+
+        return _Held()
+
+
+def test_the_code_is_written_from_the_control_planes_rows(monkeypatch, tmp_path):
+    """REQ-2491: a schema build writes the code from the source's row and its registered tables
+    as the control plane holds them, each server alike; an inferred table is left out."""
+    import asyncio
+
+    from provisa.api.app import state
+    from provisa.api_source import loader
+    from provisa.codesource import builtin
+
+    async def registered(conn, source_types):
+        mine = {("kg", "t"): _endpoint(), ("kg", "inferred"): _endpoint("inferred", "owl_inferred")}
+        return {**mine, ("other", "t"): _endpoint()}, {}
+
+    monkeypatch.setattr(state, "model_db", _Pool())
+    monkeypatch.setattr(loader, "load_api_sources", registered)
+    reached = builtin.Reached("http://kg/sparql", 0, "", "", "", {"reach": "scan"})
+    secrets = asyncio.run(builtin._sparql_code(tmp_path, "kg", {}, reached))
+    assert secrets == {}
+    written = sc.load_config(tmp_path)
+    assert written == {**CONFIG, "endpoint": "http://kg/sparql"}
+    code = sc.SparqlCode.load(tmp_path)
+    assert [e.name for e in code.manifest().exports] == ["t"]
+
+
+def test_a_bearer_token_is_written_as_its_declared_secret(monkeypatch, tmp_path):
+    import asyncio
+
+    from provisa.api.app import state
+    from provisa.api_source import loader
+    from provisa.codesource import builtin
+
+    async def registered(conn, source_types):
+        return {("kg", "t"): _endpoint()}, {}
+
+    monkeypatch.setattr(state, "model_db", _Pool())
+    monkeypatch.setattr(loader, "load_api_sources", registered)
+    reached = builtin.Reached(
+        "http://kg/sparql", 0, "", "", "${secret:kg_token}", {"reach": "scan"}
+    )
+    secrets = asyncio.run(builtin._sparql_code(tmp_path, "kg", {"auth": "bearer"}, reached))
+    assert list(secrets.values()) == ["${secret:kg_token}"]
+    held = sc.load_config(tmp_path)["auth"]
+    assert held["type"] == "bearer" and "kg_token" not in str(held)

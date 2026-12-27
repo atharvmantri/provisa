@@ -118,7 +118,7 @@ def _sparql(reach: str | None) -> SimpleNamespace:
     return source
 
 
-@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
 def test_a_sparql_source_asking_to_be_read_live_is_attached_through_its_code(build):
     """REQ-2491 (4): no engine reads SPARQL in place with a connector of its own, so a source that
     asks to be read live (``reach: scan``) is attached through its built-in code source."""
@@ -127,7 +127,7 @@ def test_a_sparql_source_asking_to_be_read_live_is_attached_through_its_code(bui
     assert isinstance(engine.connector_for_source(_sparql("scan")), CodeHost)
 
 
-@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
 def test_a_sparql_source_left_as_it_is_is_a_refreshed_copy(build):
     """REQ-2491 (4): a refreshed copy stays the default, read by the API caller and landed."""
     engine = getattr(engine_module, build)()

@@ -95,14 +95,24 @@ def _through_worker(worker, **given) -> tuple[str, list[dict]]:
 
 
 def _every_row() -> list[dict]:
+    """Every row of the table's own SELECT, as the API caller reads a SPARQL table."""
     from provisa.api_source.caller import answer_rows, call_api
-    from provisa.sparql.source import sparql_headers
+    from provisa.sparql.source import (
+        SparqlSourceConfig,
+        build_api_source,
+        build_endpoint,
+        sparql_headers,
+    )
+
+    cfg = SparqlSourceConfig(source_id="fuseki", endpoint_url=_ENDPOINT_URL)
+    source = build_api_source(cfg)
+    table = build_endpoint(cfg, "co", _TEMPLATE, _COLUMNS)
 
     async def run() -> list[dict]:
         answer = await call_api(
-            _ENDPOINT, {"query": _TEMPLATE}, _ENDPOINT_URL, None, source_headers=sparql_headers()
+            table, {"query": _TEMPLATE}, source.base_url, None, source_headers=sparql_headers()
         )
-        return answer_rows(_ENDPOINT, answer)[0]
+        return answer_rows(table, answer)[0]
 
     return asyncio.run(run())
 
