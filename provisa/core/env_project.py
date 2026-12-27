@@ -243,7 +243,8 @@ def _assignments_for(
         carried["owner_role_id"] = row["role_id"]
         carried["owner_metric_name"] = row["metric_name"]
         carried["owner_agent_name"] = row["agent_name"]  # REQ-2465: an AGENT tag's, the agent's
-        carried["owner_domain_id"] = None
+        # REQ-1375 (amended 2026-12-08): a DOMAIN tag's file is the domain's (domain.yaml).
+        carried["owner_domain_id"] = row["domain_id"] if row["object_type"] == "domain" else None
         carried["owner_rule_tag_id"] = None
         if row["rls_rule_id"] is not None:
             # A ROW RULE tag is written where its rule is, beside it: the file of the rule's
@@ -310,7 +311,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 rls_by_domain.get(row["id"], []),
                 table="rls_rules",
             ),
-            tags=Child(  # REQ-2208: tags on the domain's row rules
+            tags=Child(  # the domain's own tags, and (REQ-2208) its row rules'
                 "at",
                 OWNER_KEYS,
                 tagged_by_domain.get(row["id"], []),

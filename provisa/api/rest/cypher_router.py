@@ -719,12 +719,25 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
             "directly — access is governed by table/view and relationship rights",
         )
 
+    from provisa.cypher.parser import writes_in
+
     with wildcards_within(None if domains is None else frozenset(domains)):
-        async with cypher_session.statement(request, body.query) as held:
-            response = await _answer(body, request, x_provisa_stats)
+        if writes_in(body.query):
+            async with cypher_session.statement(request, body.query) as held:
+                response = await _answer(body, request, x_provisa_stats)
+            # Written back as the binding ends: only then does it say it wrote.
+            response = cypher_session.answered(response, held)
+        else:
+            # A read refused on this worker's copy of the session is read again when another
+            # worker's write had moved past it (REQ-2176); a read never changes the session.
+            response = await cypher_session.read(
+                request,
+                lambda _held: _answer(body, request, x_provisa_stats),
+                lambda answer: answer.status_code >= 400,
+            )
     if observed is not None:
         await observed.keep(request, state, body, response)
-    return cypher_session.answered(response, held)
+    return response
 
 
 class _SessionReadRefused(Exception):

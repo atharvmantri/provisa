@@ -332,6 +332,9 @@ async def load_plans(
     marked = await marked_tables(conn)
     mapped = await mapped_tables(conn, sources, table_node)
     closures = {row["name"]: await kind_of_closure(conn, row["term_id"]) for row in listed}
+    # REQ-2281: a crosswalk row naming no entity in service is the first one's build's to list, so
+    # it is listed once (crosswalk.Crosswalk.entities); list_entities gives them by name.
+    everyone = tuple(row["name"] for row in listed)
     plans: list[EntityPlan] = []
     for row in listed:
         name = row["name"]
@@ -367,7 +370,9 @@ async def load_plans(
                 if other["name"] != name and row["term_id"] in closures[other["name"]]
             )
         )
-        crosswalks, crosswalked = await crosswalks_of(marked, mine, mapped, table_node)
+        crosswalks, crosswalked = await crosswalks_of(
+            marked, mine, mapped, table_node, everyone if name == everyone[0] else None
+        )
         plans.append(
             EntityPlan(
                 row["term_id"],
