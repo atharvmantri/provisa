@@ -316,7 +316,7 @@ async def _prepare_dev(state: Any) -> None:
     from provisa.core.request_context import require_current_org
     from provisa.federation.codehost_connectors import DevSource
 
-    from provisa.codesource.languages import served_by_code
+    from provisa.codesource.languages import LIVE_BY_CHOICE_TYPES, served_by_code
 
     rows = getattr(state, "runtime_sources", None) or {}
     dev = {
@@ -324,8 +324,12 @@ async def _prepare_dev(state: Any) -> None:
         for sid, row in rows.items()
         if row.get("type") in ATTACHED_CODE_TYPES
         and mode_of(row.get("mapping") or {}) != BUILT
-        # REQ-2491 (4): a SPARQL source that does not ask to be read live has no code.
-        and served_by_code(row["type"], row["federation_hints"])
+        # REQ-2491 (4): a SPARQL source that does not ask to be read live has no code; only its
+        # type reads what the source asks.
+        and (
+            row["type"] not in LIVE_BY_CHOICE_TYPES
+            or served_by_code(row["type"], row["federation_hints"])
+        )
     }
     attaching = _attaching(state, dev, built=False)
     await _restore_unattached(state, dev, attaching)
