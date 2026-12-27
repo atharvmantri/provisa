@@ -594,7 +594,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486: where a source of a reached type (Trino) is reached; None for another."""
+        """REQ-2486, REQ-2487: where a source of a reached type (Trino, Elasticsearch) is
+        reached; None for another."""
         if source_type in REACHED_TYPES:
             return Reached.of_source(src)
         return None
@@ -602,16 +603,21 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.builtin import written_at_save
     from provisa.codesource.remote_sources import BUILT, mode_of
 
+    from provisa.api.app import state
+    from provisa.codesource.attach import reads_natively
+
     # REQ-2489, REQ-2491: a TABLE_WRITTEN_TYPES source's code is written by the schema build where
     # an engine attaches it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources
-        if written_at_save(src.type.value) and mode_of(src.mapping) != BUILT
+        if written_at_save(src.type.value)
+        and mode_of(src.mapping) != BUILT
+        # REQ-2486 (amended 2026-12-26): a type the engine reads with its own connector has no code.
+        and not reads_natively(state, src.type.value)
     ]
     if not declared:
         return {}
-    from provisa.api.app import state
     from provisa.codesource.source import context_for, forget
 
     ctx = await context_for(state)
@@ -2121,7 +2127,7 @@ async def _load_after_tables(  # REQ-1919
     from provisa.core.repositories import agent as agent_repo
 
     for agent in config.agents:
-        await agent_repo.upsert(conn, agent)
+        await agent_repo.upsert(conn, agent, beside=config.agents)
     for ta in config.tag_assignments:
         if ta.object_type == "agent":
             await tag_repo.assign(conn, ta)

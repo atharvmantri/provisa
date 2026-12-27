@@ -50,6 +50,7 @@ import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModa
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
 import { LicenseBadge } from "./components/LicenseBadge";
 import { ChatPanel } from "./components/ChatPanel";
+import { InlinePollyStatus } from "./components/InlinePolly";
 import { TraceDetailsHost } from "./components/telemetry/TraceDetailsHost";
 import { fetchSetupStatus } from "./api/setup";
 import { PollyProvider } from "./context/PollyContext";
@@ -999,6 +1000,8 @@ function App() {
                                 <CapabilityGate capability="chat">
                                   <ChatPanel />
                                 </CapabilityGate>
+                                {/* REQ-2436: inline Polly, offered to a holder of chat on a configured model. */}
+                                <InlinePollyStatus />
                               </div>
                               <TraceDetailsHost />
                               {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial

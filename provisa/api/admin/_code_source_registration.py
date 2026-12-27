@@ -65,6 +65,7 @@ async def record_code(
     from provisa.api.app import state
     from provisa.codesource.bundle import BundleRefused
     from provisa.codesource.builtin import TABLE_WRITTEN_TYPES, written_at_save
+    from provisa.codesource.languages import BUILTIN_RECORDED
     from provisa.codesource.source import CODE_SOURCE_TYPES, context_for, forget, prepare
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
@@ -74,6 +75,14 @@ async def record_code(
     if source_type in TABLE_WRITTEN_TYPES:
         return _table_written_refusal(source_id, source_type, reached)
     if written_at_save(source_type):
+        from provisa.codesource.attach import reads_natively
+
+        if reads_natively(state, source_type):
+            # REQ-2486 (amended 2026-12-26): the engine's own in-place connector reads it, so no
+            # code is written for it and none recorded (REQ-2491: Druid on Trino).
+            for recorded in BUILTIN_RECORDED:
+                mapping.pop(recorded, None)
+            return None
         return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None
