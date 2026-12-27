@@ -227,6 +227,9 @@ export interface ChatMsg {
   acting?: ActingAs;
   /** The results this reply made (REQ-2465), the last where it made them twice. */
   version?: ResultsVersion;
+  /** REQ-2436: on a question asked from an inline Polly box, that box's ask, so the box shows the
+   *  answer to its own question in the shared conversation. */
+  ask?: number;
   /** The tools this reply called, in order: the steps a chat shows with it. */
   tools?: ToolEvent[];
   /** A question the person asked (REQ-2433), not their answer to a confirmation or a choice. */
@@ -237,6 +240,10 @@ export interface ChatMsg {
 export function lastAskedIndex(messages: ChatMsg[]): number {
   return messages.findLastIndex((m) => m.role === "user" && m.asked === true);
 }
+
+/** REQ-2436: the client tools a turn may not run, with why: an ask from an editor or an error
+ *  changes nothing on the screen until the reader chooses, so a tool that would is refused for it. */
+export type ClientToolRefusal = (name: string, ask: number | undefined) => string | null;
 
 /** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
  *  text; one that has neither (stopped or failed before it said or did anything) is no turn, since
@@ -347,7 +354,7 @@ export interface ChatError {
  */
 export function useMcpChat(
   roleId: string,
-  toolCtx: ClientToolContext,
+  toolCtx: ClientToolContext & { refuse: ClientToolRefusal },
   currentRoute?: string,
   // REQ-1820: server tools (admin_query, discover_relationships, ...) run entirely on the
   // backend — this is the ONLY signal the frontend gets that one succeeded, since the actual
@@ -532,13 +539,14 @@ export function useMcpChat(
   };
 
   /** Ask `raw`. REQ-2433: given `replacing`, a question in the conversation, that question and
-   *  everything after it are dropped first, so this one takes its exchange's place. */
-  const send = async (raw: string, replacing?: ChatMsg) => {
+   *  everything after it are dropped first, so this one takes its exchange's place.
+   *  `ask`: the inline box the question was asked from (REQ-2436), if any. */
+  const send = async (raw: string, { replacing, ask }: { replacing?: ChatMsg; ask?: number } = {}) => {
     const text = raw.trim();
     if (!text || busy) return;
     setError(null);
     setTools([]);
-    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId), asked: true };
+    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId), asked: true, ask };
     let before = messages;
     if (replacing === undefined) setMessages((prev) => [...prev, question]);
     else {
@@ -590,12 +598,16 @@ export function useMcpChat(
         const clientResults = [];
         for (const p of pending) {
           let result;
+          const refused = toolCtx.refuse(p.name, ask);
           try {
-            result = await executeClientTool(
-              p.name,
-              (p.input as Record<string, unknown>) ?? {},
-              toolCtx,
-            );
+            result =
+              refused !== null
+                ? { success: false, message: refused }
+                : await executeClientTool(
+                    p.name,
+                    (p.input as Record<string, unknown>) ?? {},
+                    toolCtx,
+                  );
           } catch (e) {
             result = { success: false, message: e instanceof Error ? e.message : String(e) };
           }

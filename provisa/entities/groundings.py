@@ -80,6 +80,7 @@ from provisa.compiler.sql_types import is_integer_type, is_value_kind_type
 from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
+from provisa.core.repositories.computed_column import ComputedRead, computed_reads
 from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.core.parameters import parameter_name
 from provisa.entities.model import (
@@ -365,14 +366,34 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     # REQ-2281 (amended 2026-12-16): a library table holds no instances: its columns are no
     # grounding any entity reads or lists.
     library = await library_tables(conn, sorted({r.table_id for r in rows}))
+    computed = await computed_reads(conn, {r.table_id for r in rows})
     own_hub = await _own_hub_terms(conn, {r.table_id for r in rows})
     return [
-        _with_text_array(_withdrawn_unconfirmed(_without_retired_role(dict(r._mapping))))
+        _with_text_array(
+            _withdrawn_unconfirmed(
+                _without_retired_role(
+                    _as_computed(dict(r._mapping), computed.get((r.table_id, r.column_name)))
+                )
+            )
+        )
         for r in rows
         if r.table_id not in needing
         and r.table_id not in library
         and r.term_id not in own_hub.get(r.table_id, set())
     ]
+
+
+def _as_computed(row: dict, computed: "ComputedRead | None") -> dict:
+    """``row`` with ``formula``: for a computed column (REQ-2378) its expression over its table's
+    stored columns, which a build reads its value by, and the type of that value; None for a
+    stored column."""
+    if computed is None:
+        return {**row, "formula": None}
+    return {
+        **row,
+        "data_type": computed.data_type,
+        "formula": computed.expression,
+    }
 
 
 async def _own_hub_terms(conn: "Connection", table_ids: "set[int]") -> dict[int, set[int]]:
@@ -1075,6 +1096,7 @@ async def _attribute_sources(
             "survivorship": chosen.get(a["attribute"], DEFAULT_ATTRIBUTE_SURVIVORSHIP),
             "separator": None,
             "text_array": False,
+            "formula": None,
         }
         for a in attributes
     ]
@@ -1150,6 +1172,7 @@ async def _identity_sources(conn: "Connection", closure: set[int], held: set[int
                 "survivorship": None,
                 "separator": None,
                 "text_array": False,
+                "formula": None,
             }
         )
     return out
@@ -1229,6 +1252,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "separator": g["separator"],
                     "text_array": g["text_array"],
                     "lookup": g["lookup"] if g["role"] == ATTRIBUTE_ROLE else None,
+                    # REQ-2378: the expression a computed column is read by, else None.
+                    "formula": g["formula"],
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
                     "suggested": suggested.get(g["table_id"], ()),
@@ -1652,7 +1677,10 @@ async def _data_type(conn: "Connection", table_id: int, column_name: str) -> str
             )
         )
     ).fetchone()
-    return None if row is None else row.data_type
+    if row is not None:
+        return row.data_type
+    computed = (await computed_reads(conn, {table_id})).get((table_id, column_name))  # REQ-2378
+    return None if computed is None else computed.data_type
 
 
 async def _is_table_key(conn: "Connection", table_id: int, column_name: str) -> bool:
@@ -1787,7 +1815,11 @@ async def refuse_alias_type(
             )
         )
     ).fetchone()
-    column = {} if row is None else dict(row._mapping)
+    column = (
+        {"data_type": await _data_type(conn, table_id, column_name)}  # REQ-2378: a computed one
+        if row is None
+        else dict(row._mapping)
+    )
     if is_text_array(column):
         if separator is not None:
             raise EntityRefused(
