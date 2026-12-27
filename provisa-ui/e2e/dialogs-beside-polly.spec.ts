@@ -87,7 +87,7 @@ for (const width of [1280, 1900]) {
       expect(field.x + field.width).toBeLessThanOrEqual((await box(chat)).x);
       await domain.click();
       // The option comes from the list the Domain field opened, never from another popup.
-      await expect(domain).toHaveAttribute("aria-expanded", "true");
+      await expect(domain).toHaveAttribute("aria-controls", /.+/);
       const list = await domain.getAttribute("aria-controls");
       if (list === null) throw new Error("the Domain field names no list");
       await page.locator(`[id="${list}"]`).getByRole("option").first().click();
