@@ -26,7 +26,7 @@ Every query ends up running through the federation engine, which is what lets an
 
 ## All Sources
 
-Provisa registers **86** source types, the ones the Sources form offers. The tables below cover all 86; the index is the count.
+Provisa registers **87** source types, the ones the Sources form offers. The tables below cover all 87; the index is the count.
 
 | # | Group | Source types |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa registers **86** source types, the ones the Sources form offers. The tab
 | 52–56 | [File-based](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observability & other](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [Enterprise SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–80 | [API sources](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker (see [Looker](#looker)), SAP |
-| 81 | [GovData](#govdata) | `govdata` |
-| 82–83 | [Data quality checkers](#data-quality-checkers) | `soda`, `great_expectations` |
-| 84 | [Data profiler](#data-profiler) | `data_profiler` |
-| 85 | [Kaggle datasets](#kaggle-datasets) | Kaggle (staged via Sources form; registers as a `files` source; see [Kaggle datasets](#kaggle-datasets)) |
-| 86 | [Wikipedia](#wikipedia) | Wikipedia (registers as a `files` source that crawls the named pages; see [Wikipedia](#wikipedia)) |
+| 68–81 | [API sources](#api-sources) | `openapi`, `odata`, [`powerbi`](#power-bi), [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker (see [Looker](#looker)), SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [Data quality checkers](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [Data profiler](#data-profiler) | `data_profiler` |
+| 86 | [Kaggle datasets](#kaggle-datasets) | Kaggle (staged via Sources form; registers as a `files` source; see [Kaggle datasets](#kaggle-datasets)) |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia (registers as a `files` source that crawls the named pages; see [Wikipedia](#wikipedia)) |
 
 Reference for every source type Provisa supports. "Direct driver" means single-source queries execute against the source natively (sub-100ms). "Connector Name" is the federated connector used when the source participates in multi-source JOINs.
 
@@ -1138,6 +1138,55 @@ Adding the source registers no tables. As with any OpenAPI source, each `GET` op
 
 Looker answers with what the key pair's user may see. To read the SQL behind an explore's fields, give that user a role with the `see_lookml` permission on the model.
 
+#### Power BI {: #power-bi }
+
+A `powerbi` source reads what Power BI holds about your data: its workspaces, its semantic models with their tables, columns, measures and relationships, its reports and dashboards, and its activity log. It appears in the Sources form as Power BI, under API. It is a built-in [code source](code-sources.md). Provisa writes its code when you save the source, and the code is Provisa's own.
+
+| Setting | Value |
+|---|---|
+| `path` | The Power BI REST API root, `https://api.powerbi.com/v1.0/myorg` |
+| `fabric_url` | The Fabric REST API root, `https://api.fabric.microsoft.com/v1` |
+| `auth` | The service principal: `type: oauth2_client_credentials`, `token_url` (`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`), `client_id` and `client_secret` |
+| `workspaces` | The ids of the workspaces read |
+| `activity_days` | How many days of the activity log are read, 1 to 28 |
+
+The client secret must be a `${secret:NAME}` reference. A source that gives the secret as a value is refused when it is saved, and the secret is never written into the source's code. A source with no workspaces, or with `activity_days` outside 1 to 28, is refused by name. Power BI keeps 28 days of activity.
+
+**What it calls.** The service principal signs in with the client credentials grant twice, once for the Power BI REST API and once for the Fabric REST API. Then the source calls:
+
+- the admin scanner, up to 100 workspaces a call: `POST admin/workspaces/getInfo`, then `scanStatus` until the scan has succeeded, then `scanResult`. This reads the workspaces, their semantic models with tables, columns, measures (their DAX) and source expressions, their reports and dashboards;
+- each semantic model's definition in TMSL, through Fabric's `getDefinition?format=TMSL`. This reads its relationships, and each column's description and source column;
+- the activity log, `GET admin/activityevents`, one UTC day at a time over the last `activity_days` days.
+
+A call that fails, or a scan that has not finished after 60 checks, is refused with the address and Power BI's answer. One read of the APIs answers every table's read for five minutes.
+
+**Its tables.** Each table is landed from the APIs when it is read.
+
+| Table | Key | Holds |
+|---|---|---|
+| `workspaces` | `id` | Each workspace, with its type, state, description and capacity |
+| `semantic_models` | `id` | Each semantic model, with its workspace, who configured it, its storage mode and when it was made |
+| `model_tables` | `semantic_model_id`, `name` | Each model table, with its source expression and the database table behind it (`backing_server`, `backing_database`, `backing_schema`, `backing_table`), or `unresolved` saying why there is none |
+| `model_columns` | `semantic_model_id`, `table_name`, `name` | Each column, with its data type, description and source column |
+| `measures` | `semantic_model_id`, `table_name`, `name` | Each measure, with its DAX in `expression` |
+| `relationships` | `semantic_model_id`, `name` | Each relationship, with its two ends, cardinality, cross-filtering and whether it is active |
+| `reports` | `id` | Each report, with its workspace, semantic model, type, and when and by whom it was last changed |
+| `dashboards` | `id` | Each dashboard, with its workspace and whether it is read-only |
+| `activity_events` | `id` | Each event of the activity log: when, the operation, the Power BI user (`user_id`), the item, and whether it succeeded |
+
+Each table with a `workspace_id` is related to `workspaces`, and each table with a `semantic_model_id` to `semantic_models`; the source declares these relationships itself. The description columns are tagged as prose.
+
+Provisa finds a model table's backing table in its Power Query M expression. It looks for a `Sql.Database`, `PostgreSQL.Database`, `MySQL.Database` or `Oracle.Database` call naming a server and a database, and the navigation step naming the schema and the item. A step that refers to a shared expression of the model is read through it. A native query, a file, a web call or anything else leaves the table unresolved, with the reason in `unresolved`.
+
+**Discovery.** `POST /admin/discover/bi/{source_id}` reads the source's semantic models and keeps what they propose, each for a person to accept or reject:
+
+- each model table proposes the database table behind it, on the registered source that reaches that database. Accepting it is refused until the table is registered;
+- each relationship whose two ends are registered tables proposes a relationship between them, listed with the other relationship candidates;
+- each measure proposes a metric. A measure that is one `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA` or `DISTINCTCOUNT` of one column, or a `COUNTROWS` of a table, is translated to its SQL aggregate over the registered table behind it. Accepting it saves the metric, with the DAX kept as its definition. Any other measure is kept with its DAX and the reason it was not translated, and cannot be accepted;
+- each description proposes a glossary term, as a draft.
+
+`GET /admin/discover/bi/proposals` lists the backing-table and metric proposals with their decisions. `POST /admin/discover/bi/proposals/{id}/accept` and `.../reject` decide one. Reading the source again updates the proposals still waiting, and a decided one keeps its decision.
+
 #### Exclusions on a specification-built source
 
 A published OpenAPI specification describes everything the remote API accepts, including what its vendor has deprecated and what a deployment must never send. An OpenAPI source can carry exclusions: things in the specification the source does not offer.
@@ -1262,7 +1311,7 @@ organization the request is running as.
 
 A value with no `${…}` in it is used as it is. `${env:VAR}` reads the deployment's process
 environment and needs nothing bound. `${secret:NAME}` names a secret an organization owns, so it
-resolves only inside that organization's own operations. The admin introspection seams and the
+resolves only inside that organization's own operations. The admin introspection entry points and the
 query terminal every surface reaches establish that binding.
 
 The field holds what you put in it, however the source was registered:
