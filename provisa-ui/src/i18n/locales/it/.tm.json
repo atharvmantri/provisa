@@ -1043,6 +1043,12 @@
   "it/chatPanel.json::chatPanel.emoji": "Insert an emoji",
   "it/chatPanel.json::chatPanel.emojiReplies": "Replies",
   "it/chatPanel.json::chatPanel.graphCaption": "Nodes: {{nodes}} · Relationships: {{relationships}}",
+  "it/chatPanel.json::chatPanel.hint.askAgain.request": "Help me get an answer to: {{question}}",
+  "it/chatPanel.json::chatPanel.hint.askAgain.tip": "Polly can work out this question with you, step by step.",
+  "it/chatPanel.json::chatPanel.hint.filterSample.request": "Apply my filter to all the data, not only the rows loaded.",
+  "it/chatPanel.json::chatPanel.hint.filterSample.tip": "Polly can apply this filter to all the data, not only the rows loaded.",
+  "it/chatPanel.json::chatPanel.hint.reshape.request": "Filter and sort these results for me.",
+  "it/chatPanel.json::chatPanel.hint.reshape.tip": "Polly can filter and sort these results for you.",
   "it/chatPanel.json::chatPanel.needsVendor": "Polly needs an LLM vendor and credential configured before it can chat.",
   "it/chatPanel.json::chatPanel.needsVendorReason": "Polly needs an LLM vendor and credential configured before it can chat ({{reason}}).",
   "it/chatPanel.json::chatPanel.no": "No",
@@ -10563,6 +10569,7 @@
   "it/sparqlVocabulary.json::sparqlVocabulary.relationships": "Relationships",
   "it/sparqlVocabulary.json::sparqlVocabulary.tableClass": "A table's own class",
   "it/sparqlVocabulary.json::sparqlVocabulary.termClasses": "Classes: {{classes}}",
+  "it/sqlCanvasTableCard.json::sqlCanvasTableCard.aliasTitle": "Alias in the SQL: {{alias}}",
   "it/sqlCanvasTableCard.json::sqlCanvasTableCard.allColumns": "All columns ({{selected}} of {{total}})",
   "it/sqlCanvasTableCard.json::sqlCanvasTableCard.connectColumn": "Start relationship from {{columnName}}",
   "it/sqlCanvasTableCard.json::sqlCanvasTableCard.joinsUnavailable": "The joins this role may write could not be read: {{reason}}",
@@ -13240,6 +13247,9 @@
   "it/userProfileModal.json::userProfileModal.patRoles": "Roles",
   "it/userProfileModal.json::userProfileModal.patRolesHelp": "The token can act only as the roles you pick here, and only while you hold them.",
   "it/userProfileModal.json::userProfileModal.patRolesPlaceholder": "Pick roles",
+  "it/userProfileModal.json::userProfileModal.pollyHints": "Polly hints",
+  "it/userProfileModal.json::userProfileModal.pollyHintsHelp": "Polly's button sparkles when she could do what you are doing by hand.",
+  "it/userProfileModal.json::userProfileModal.preferencesHeading": "Preferences",
   "it/userProfileModal.json::userProfileModal.role": "Role",
   "it/userProfileModal.json::userProfileModal.rolesAndDomainAccess": "Roles & Domain Access",
   "it/userProfileModal.json::userProfileModal.saveError": "Could not save profile",
@@ -13354,6 +13364,5 @@
   "it/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "it/yourData.json::yourData.rest": "REST",
   "it/yourData.json::yourData.sql": "SQL",
-  "it/yourData.json::yourData.title": "Your data",
-  "it/sqlCanvasTableCard.json::sqlCanvasTableCard.aliasTitle": "Alias in the SQL: {{alias}}"
+  "it/yourData.json::yourData.title": "Your data"
 }
