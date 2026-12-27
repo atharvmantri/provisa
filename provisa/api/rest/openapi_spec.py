@@ -334,7 +334,9 @@ def generate_rest_openapi_spec(
     if surface is None:
         return _empty_spec()
 
-    schema = surface.schema
+    from provisa.api.person_schema import served_schema
+
+    schema = served_schema(state, role_id, surface.schema)  # REQ-2478: as the person is served it
     query_type = schema.query_type
     if query_type is None:
         return _empty_spec()

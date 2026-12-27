@@ -2100,9 +2100,13 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     async def _run(name: str, args: dict) -> list[dict]:
         return await invoke_tracked_function(name, args, state, role_id, capped=capped)
 
+    from provisa.api.mcp.polly_helpers import one_budget
+
     # normalized_sql is postgres downstream (then transpiled per route), so build the inline
-    # relations in the postgres dialect for a faithful round-trip.
-    return await localize_commands(tree, commands, _run, dialect="postgres")
+    # relations in the postgres dialect for a faithful round-trip. REQ-2478: the agents the
+    # statement calls share one budget.
+    with one_budget(state, role_id):
+        return await localize_commands(tree, commands, _run, dialect="postgres")
 
 
 def _plan_span_attrs(
