@@ -48,6 +48,8 @@ const FOUND: FoundNames = {
   ],
 };
 
+const openSettings = vi.fn();
+
 const pick = async (n: number) =>
   userEvent.click(within(await screen.findByTestId(`found-names-item-${n}`)).getByRole("checkbox"));
 
@@ -59,7 +61,7 @@ beforeEach(() => {
 
 describe("FoundNamesReview", () => {
   it("lists every found name with its status, those waiting first", async () => {
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
     const waiting = await screen.findByTestId("found-names-item-2");
     expect(waiting).toHaveTextContent("Ada Lovelace");
     expect(waiting).toHaveTextContent("Person (from text)");
@@ -74,7 +76,7 @@ describe("FoundNamesReview", () => {
   });
 
   it("approves the names selected and reads the list again", async () => {
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
     await pick(2);
     await userEvent.click(screen.getByTestId("found-names-approve"));
     await waitFor(() =>
@@ -88,7 +90,7 @@ describe("FoundNamesReview", () => {
   });
 
   it("rejects a name the scan added at once", async () => {
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
     await pick(0);
     await userEvent.click(screen.getByTestId("found-names-reject"));
     await waitFor(() =>
@@ -101,16 +103,49 @@ describe("FoundNamesReview", () => {
 
   it("shows why a decision was refused and keeps the selection", async () => {
     api.decideFoundNames.mockRejectedValue(new Error("No found value"));
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
     await pick(2);
     await userEvent.click(screen.getByTestId("found-names-approve"));
     expect(await screen.findByTestId("found-names-problem")).toHaveTextContent("No found value");
     expect(screen.getByTestId("found-names-bulk")).toBeInTheDocument();
   });
 
+  it("counts the names by status beside the filter, and a status chip narrows the list", async () => {
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    const line = await screen.findByTestId("filter-line");
+    expect(within(line).getByTestId("found-names-filter")).toBeInTheDocument();
+    expect(within(line).getByTestId("found-names-counts-total")).toHaveTextContent("3");
+    expect(within(line).getByTestId("found-names-counts-waiting")).toHaveTextContent("1");
+    await userEvent.click(
+      within(line).getByTestId("found-names-counts-waiting").querySelector("input")!,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^found-names-state-/).map((cell) => cell.textContent)).toEqual([
+        "Waiting",
+      ]),
+    );
+  });
+
+  it("a filter that matches nothing offers to clear it", async () => {
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    await userEvent.type(await screen.findByTestId("found-names-filter"), "zzz");
+    const empty = await screen.findByTestId("found-names-empty");
+    expect(empty).toHaveTextContent("No found names match the filter.");
+    await userEvent.click(within(empty).getByRole("button"));
+    expect(await screen.findByTestId("found-names-item-2")).toBeInTheDocument();
+  });
+
+  it("with no name found, leads to the Settings tab where text is scanned", async () => {
+    api.fetchFoundNames.mockResolvedValue({ can_decide: true, hidden_count: 0, values: [] });
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    const empty = await screen.findByTestId("found-names-empty");
+    await userEvent.click(within(empty).getByRole("button", { name: "Open Settings" }));
+    expect(openSettings).toHaveBeenCalledTimes(1);
+  });
+
   it("tells a reader who is no steward that stewards decide", async () => {
     api.fetchFoundNames.mockResolvedValue({ can_decide: false, hidden_count: 3, values: [] });
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onOpenSettings={openSettings} />);
     expect(await screen.findByTestId("found-names-readonly")).toBeInTheDocument();
     expect(screen.queryByTestId("found-names-table")).toBeNull();
   });
