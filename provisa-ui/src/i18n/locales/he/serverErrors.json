@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "{{count}} פריטים עדיין מפנים אל {{env}}. יש להסיר או לשנות כל אחד מהם ואז למחוק שוב.",
-      "owner_not_member": "{{user}} יצר את הסביבה {{env}} אך אינו חבר ב-{{org}}; פעולה בה כבעלים מחייבת חברות."
+      "owner_not_member": "{{user}} יצר את הסביבה {{env}} אך אינו חבר ב-{{org}}; פעולה בה כבעלים מחייבת חברות.",
+      "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}} ואינו יכול לפעול על {{env}}."
     },
     "front_door": {
       "coordinator_waking": "הסביבה מופעלת. היא תהיה מוכנה בעוד כחמש דקות.",
@@ -622,7 +623,8 @@
       "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
-      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -748,7 +750,8 @@
       "undefined_variable_properties": "{{clause}} קורא את {{variable}}, ששום דבר במשפט אינו קושר: משתנה נקשר בתבנית MATCH, ב-WITH, ב-UNWIND או ב-CALL. קשורים כאן: {{bound}}. האם התכוונתם ל-{{suggestions}}? כל אחד מהם קשור לתווית שיש לה מאפיין {{variable}}.",
       "non_finite_number": "התשובה מכילה מספר ש-JSON אינו יכול לייצג: {{column}} הוא {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat ו-toBoolean של ערך שעשוי לא להיות ניתן להמרה דורשים PostgreSQL 16 ומעלה במנוע זה.",
-      "relationship_unread": "לא ניתן היה לקרוא קשר, ולכן הקשתות שלו אינן מוצגות: {{statement}}: {{reason}}"
+      "relationship_unread": "לא ניתן היה לקרוא קשר, ולכן הקשתות שלו אינן מוצגות: {{statement}}: {{reason}}",
+      "_modelPartKept": "נתוני המודל שהצהרה זו כתבה לפני שנכשלה נשמרים; מה שכתבה במפגש הגרף בוטל."
     },
     "requests": {
       "approver_outside_domains": "הזכות שלכם לאשר קשרים אינה מגיעה לאף דומיין שהבקשה הזו נוגעת בו ({{domains}})",
@@ -1189,7 +1192,8 @@
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט"
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "name_taken": "השם {{name}} תפוס על ידי סוכן ש-Provisa מספקת. בחרו שם אחר."
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
@@ -1208,6 +1212,17 @@
     },
     "nl": {
       "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
+    },
+    "dashboard": {
+      "unknown_period": "אין תקופה {{period}}: בחרו 24h, 7d או 30d."
+    },
+    "entity_text": {
+      "bad_decision": "יש לבחור מה לעשות בשם אחד לפחות: להוסיף אותו, להפוך אותו לכינוי, להשאיר אותו או לדחות אותו.",
+      "entity_not_listed": "{{type}} אינו מזוהה מול הישות {{entity}}.",
+      "entity_closed": "הישות {{entity}} סגורה: רק המקורות המוסמכים שלה מוסיפים לה שורות.",
+      "name_never_matches": "{{name}} לעולם לא יתאים לישות {{entity}}: כללי השמות שלה או השמות שהוחרגו ממנה מונעים זאת.",
+      "alias_of_no_row": "{{name}} אינו שורה בפני עצמה ב-{{entity}}, ולכן שום שם אינו יכול להיות כינוי שלו.",
+      "alias_of_other_type": "רק שם של {{entity}} יכול להיות כינוי של אחת השורות שלה."
     }
   }
 }

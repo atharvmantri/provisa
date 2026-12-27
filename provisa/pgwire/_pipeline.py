@@ -3326,9 +3326,11 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
-    from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.served_statements import ExpressionNotStatement, StatementNotServed
     from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
+    from provisa.core.pg_error import PostgresError
+    from provisa.federation.duckdb_backend import syntax_error
 
     try:
         _front = front or await prepare_front_end(
@@ -3337,6 +3339,13 @@ async def _govern_anew(
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
+    except ExpressionNotStatement:
+        # An expression where a statement stands: a syntax error when PostgreSQL's grammar does
+        # not read the text, answered in its words and SQLSTATE (42601); else not served.
+        said = syntax_error(raw_sql)
+        if said is None:
+            raise
+        raise ValueError(f"SQL parse error: {said}") from PostgresError("42601", said)
     except (StatementNotServed, WritePartNotCarried):
         # Nor is a statement that is neither a query nor a data write, or a write holding a part
         # that is not carried to its source.
@@ -3379,7 +3388,16 @@ async def _govern_anew(
         normalized_sql = _parsed_input.sql(dialect="postgres")
         if _metric_semantic_sql is not None:
             _metric_semantic_sql = normalized_sql
+    from provisa.compiler import pivot
+
     with write_refusals_recorded(sql, role_id, _parsed_input, _governance(), state):  # REQ-1386
+        # REQ-2474: a PIVOT or UNPIVOT is, from here on, the plain SQL it stands for, over the
+        # columns this role is served.
+        if pivot.mentions(normalized_sql):  # REQ-913: walk-test, spares the walk
+            if pivot.rewrite(_parsed_input, pivot.served_columns(_governance())):
+                normalized_sql = _parsed_input.sql(dialect="postgres")
+                if _metric_semantic_sql is not None:
+                    _metric_semantic_sql = normalized_sql
         # REQ-1157: view/MV-backed relations are query-only
         _reject_view_writes(_parsed_input, state, _governance())
         # REQ-1529: and a branch writes only through a binding whose supplier admits it.

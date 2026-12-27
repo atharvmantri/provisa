@@ -9,6 +9,29 @@
       "profile": "Profiliere die Tabelle orders",
       "fakes": "Gib der Tabelle customers Fake-Namen für Testdaten"
     },
+    "screenSuggestion": {
+      "filterSort": "Filtere oder sortiere diese Ergebnisse",
+      "explainQuery": "Erkläre diese Abfrage"
+    },
+    "listSuggestion": {
+      "sources": "Welche Quellen brauchen Aufmerksamkeit?",
+      "tables": "Welche Tabellen haben keine Beschreibung?",
+      "relationships": "Welche Tabellen haben keine Beziehungen?",
+      "views": "Was zeigt jede Sicht?",
+      "glossary": "Welche Glossarbegriffe haben keine Definition?",
+      "metrics": "Was misst jede Metrik?",
+      "dataProducts": "Welche Datenprodukte haben Befunde?",
+      "roles": "Was darf jede Rolle sehen?",
+      "commands": "Was macht jeder Befehl?",
+      "team": "Welche Mitglieder haben welche Rollen?",
+      "rls": "Welche Tabellen haben RLS-Regeln?",
+      "entities": "Welche Entitäten haben keine Beschreibung?",
+      "tags": "Welche Tags werden am häufigsten verwendet?",
+      "classification": "Welche Klassifizierungsarten sind deaktiviert?",
+      "documents": "Worum geht es in jedem Dokument?",
+      "sync": "Wann wurde jeder Katalog zuletzt synchronisiert?",
+      "requests": "Welche Anfragen warten auf Prüfung?"
+    },
     "toggleTooltip": "Polly, Ihr Datenassistent",
     "notSetUpTitle": "Polly ist noch nicht eingerichtet",
     "needsVendor": "Polly benötigt einen konfigurierten LLM-Anbieter und Zugangsdaten, bevor es chatten kann.",
@@ -82,6 +105,11 @@
         "tip": "Polly kann diese Frage Schritt für Schritt mit Ihnen klären.",
         "request": "Hilf mir, eine Antwort zu finden auf: {{question}}"
       }
-    }
+    },
+    "retry": "Erneut versuchen",
+    "editResend": "Bearbeiten und erneut senden",
+    "openInEditor": "Im {{language}}-Editor öffnen",
+    "openQuery": "Abfrage in ihrem Editor öffnen",
+    "insertAtCursor": "An der Cursorposition einfügen"
   }
 }

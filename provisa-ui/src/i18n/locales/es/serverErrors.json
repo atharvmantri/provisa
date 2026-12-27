@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "{{env}} sigue siendo referido por {{count}} elemento(s). Quite o cambie cada uno y vuelva a eliminarlo.",
-      "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro."
+      "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro.",
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}."
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
@@ -622,7 +623,8 @@
       "log_path_refused": "El registro de la fuente {{source}}: {{reason}}",
       "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
       "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
-      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente"
+      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente",
+      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -748,7 +750,8 @@
       "undefined_variable_properties": "{{clause}} lee {{variable}}, que nada en la sentencia vincula: una variable se vincula con un patrón MATCH, WITH, UNWIND o CALL. Vinculadas aquí: {{bound}}. ¿Quería decir {{suggestions}}? Cada una está vinculada a una etiqueta con una propiedad {{variable}}.",
       "non_finite_number": "La respuesta contiene un número que JSON no puede representar: {{column}} es {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat y toBoolean de un valor que puede no convertirse requieren PostgreSQL 16 o posterior en este motor.",
-      "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}"
+      "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}",
+      "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho."
     },
     "requests": {
       "approver_outside_domains": "Su derecho a aprobar relaciones no alcanza ningún dominio que toque esta solicitud ({{domains}})",
@@ -1189,7 +1192,8 @@
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat"
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
+      "name_taken": "El nombre {{name}} ya es de un agente que Provisa incluye. Elija otro nombre."
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",
@@ -1208,6 +1212,17 @@
     },
     "nl": {
       "examples_not_written": "El modelo de lenguaje no escribió preguntas de ejemplo"
+    },
+    "dashboard": {
+      "unknown_period": "No existe el periodo {{period}}: elija 24h, 7d o 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Elija qué hacer con al menos un nombre: añadirlo, convertirlo en alias, conservarlo o rechazarlo.",
+      "entity_not_listed": "{{type}} no se resuelve con la entidad {{entity}}.",
+      "entity_closed": "La entidad {{entity}} está cerrada: solo sus fuentes autorizadas le añaden filas.",
+      "name_never_matches": "{{name}} nunca puede coincidir con la entidad {{entity}}: lo impiden sus reglas de nombres o sus nombres excluidos.",
+      "alias_of_no_row": "{{name}} no es una fila propia de {{entity}}, por lo que ningún nombre puede ser un alias suyo.",
+      "alias_of_other_type": "Solo un nombre de {{entity}} puede ser alias de una de sus filas."
     }
   }
 }

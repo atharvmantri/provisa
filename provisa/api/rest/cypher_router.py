@@ -664,7 +664,10 @@ async def _each_statement(
     statement that fails is its entry's error, with the status and body the app answers it with,
     and the statements after it still run."""
 
+    from provisa.api import graph_session
+    from provisa.api.app import state
     from provisa.api.error_answer import error_answer
+    from provisa.api.rest import cypher_session
     from provisa.cypher.parser import split_cypher_statements
 
     from provisa.cypher.counters import counting_apart
@@ -672,13 +675,21 @@ async def _each_statement(
     results: list[dict[str, Any]] = []
     for statement in split_cypher_statements(body.query):
         one = CypherRequest(query=statement, params=body.params)
+        graph_session.begin()
         try:
             with counting_apart():
-                answered = await _answer(one, request, x_provisa_stats)
+                answered = await cypher_session.settled(
+                    await _answer(one, request, x_provisa_stats), state
+                )
         except (
             Exception
         ) as exc:  # allow-ble: answered as this statement's error, by the app's own handler for it
-            results.append({"statement": statement, **await error_answer(request, exc)})
+            await graph_session.undo(state)
+            failed = await error_answer(request, exc)
+            if graph_session.MODEL_PART_KEPT in str(exc):
+                # Beside the text: a client that words the error by its code says this too.
+                failed["body"]["model_part_kept"] = True
+            results.append({"statement": statement, **failed})
             continue
         results.append(
             {
@@ -719,12 +730,27 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
             "directly — access is governed by table/view and relationship rights",
         )
 
+    from provisa.cypher.parser import writes_in
+
     with wildcards_within(None if domains is None else frozenset(domains)):
-        async with cypher_session.statement(request, body.query) as held:
-            response = await _answer(body, request, x_provisa_stats)
+        if writes_in(body.query):
+            async with cypher_session.statement(request, body.query) as held:
+                response = await _answer(body, request, x_provisa_stats)
+                if body.results != "each":
+                    await cypher_session.settled(response, state)
+            # Written back as the binding ends: only then does it say it wrote.
+            response = cypher_session.answered(response, held)
+        else:
+            # A read refused on this worker's copy of the session is read again when another
+            # worker's write had moved past it (REQ-2176); a read never changes the session.
+            response = await cypher_session.read(
+                request,
+                lambda _held: _answer(body, request, x_provisa_stats),
+                lambda answer: answer.status_code >= 400,
+            )
     if observed is not None:
         await observed.keep(request, state, body, response)
-    return cypher_session.answered(response, held)
+    return response
 
 
 class _SessionReadRefused(Exception):
@@ -742,6 +768,7 @@ async def _session_write(
     governed write is done by the ephemeral layer (its governed parts through this route's own
     governed write); None for every other statement."""
     from provisa.api import graph_session
+    from provisa.api.rest import cypher_session
     from provisa.compiler import temp_tables
     from provisa.cypher.parser import CypherParseError
     from provisa.ephemeral import seam
@@ -783,8 +810,13 @@ async def _session_write(
             for r in content["rows"]
         ]
 
+    #: Whether model data was written, which stays written if the statement then fails.
+    model_written = False
+
     async def run_write(statement: str, values: dict) -> None:
+        nonlocal model_written
         await run(statement, values)
+        model_written = True
 
     from provisa.cypher.counters import counting
 
@@ -801,6 +833,8 @@ async def _session_write(
                 run_write,
             )
     except _SessionReadRefused as refused:
+        if model_written:
+            return cypher_session.model_part_said(refused.response)
         return refused.response
     except CypherParseError as exc:
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
@@ -814,18 +848,21 @@ async def _session_write(
             "type": "cypher",
             "columns": columns,
             "rows": [dict(zip(columns, row, strict=True)) for row in rows],
-            **_drawn_of(columns, reads),
+            **_drawn_of(body.query, columns, reads),
             **_counters(counted, body.query),
         }
     )
 
 
-def _drawn_of(columns: list[str], reads: list[dict]) -> dict[str, Any]:
+def _drawn_of(statement: str, columns: list[str], reads: list[dict]) -> dict[str, Any]:
     """The ``graph_columns`` of a session write's answer of ``columns``: none drawn for a write
-    that answers no columns; else its rest's, the last read the write made (ephemeral.then), as
+    that answers no columns, nor for an index ``statement``, whose listing (SHOW INDEXES) reads
+    no node or relationship; else its rest's, the last read the write made (ephemeral.then), as
     that read answers them -- a read whose answer names none (a CALL's) draws nothing, and the
     write's answer names none either."""
-    if not columns:
+    from provisa.ephemeral.indexes import is_index_statement
+
+    if not columns or is_index_statement(statement):
         return {"graph_columns": {}}
     assert reads, "a session write answering columns answers its rest's read"
     rest = reads[-1]

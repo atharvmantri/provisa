@@ -1336,7 +1336,9 @@ jobs:
   report:
     name: results by lane
     needs: [plan, trino-plugins, suite, cluster, warehouse, salesforce, athena, servicenow, microsoft_365, google_workspace]
-    if: always()
+    # Runs when lanes fail, not when the run is cancelled: a cancelled run uploads no lane results,
+    # so the report would fail and the cancelled run would read as red (run 52038139782).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
