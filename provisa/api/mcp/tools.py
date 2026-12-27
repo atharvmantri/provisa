@@ -534,9 +534,8 @@ async def delete_glossary_term(
 async def add_glossary_term_edge(
     state: Any, role: str, request: Any, term_id: int, to_term_id: int, rel_type: str
 ) -> dict:  # REQ-1835
-    """Connect two ontology terms with a typed relationship (e.g. 'broader', 'narrower',
-    'synonym' — check existing edges via list_glossary_terms/get_term for the vocabulary this
-    org already uses). This is also how a draft (not-yet-grounded) term is finalized without
+    """Connect two ontology terms with a typed relationship, one of
+    :data:`provisa.core.glossary.TERM_EDGE_TYPES`. This is also how a draft (not-yet-grounded) term is finalized without
     waiting for a column to land on it: connect it to an already-live term and it becomes live
     through that edge."""
     require_role(role, state)
