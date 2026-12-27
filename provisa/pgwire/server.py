@@ -549,22 +549,31 @@ _NO_CURSOR_KINDS = frozenset(
 )
 
 
+def _near_first_word(body: str) -> str:
+    """PostgreSQL's words for a cursor body that opens with no query: its error is at the first
+    word, the one its DECLARE grammar does not take."""
+    return f'syntax error at or near "{body.split()[0]}"'
+
+
 def _cursor_body_refusal(body: str) -> str | None:
     """PostgreSQL's words when its DECLARE does not take ``body``, the one query a cursor is
-    declared over, answered 42601 as PostgreSQL answers it: an empty body, one its grammar does
-    not read, several statements, or a data write or definition. None when it takes it."""
-    from provisa.federation.duckdb_backend import statement_kinds, syntax_error
+    declared over, answered 42601 as PostgreSQL answers it, before anything runs: an empty body,
+    several statements, or a data write or definition. None for any other body: it is run as
+    any statement is, and refused as it is anywhere (a definition DuckDB's parser does not read,
+    ``create table ssc ()``, is answered as one by the handler)."""
+    from provisa.federation.duckdb_backend import statement_kinds
 
-    said = syntax_error(body)
-    if said is not None:
-        return said
     kinds = statement_kinds(body)
+    if kinds is None:
+        # DuckDB's parser decides nothing here: PostgreSQL reads queries it does not
+        # (``SELECT ... FOR UPDATE``), so the body goes to the pipeline like any statement.
+        return None
     if not kinds:
         return "syntax error at end of input"
     if len(kinds) > 1:
         return "cannot insert multiple commands into a prepared statement"
     if kinds[0] in _NO_CURSOR_KINDS:
-        return f'syntax error at or near "{body.split()[0]}"'
+        return _near_first_word(body)
     return None
 
 
@@ -4709,7 +4718,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
-        from provisa.compiler.definitions import definition_refusal
+        from provisa.compiler.definitions import DefinitionNotAvailable, definition_refusal
 
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
@@ -4758,7 +4767,10 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             ctx.mark_error()
         except Exception as exc:
             refusal = definition_refusal(exc)
-            if refusal is not None:
+            if isinstance(refusal, DefinitionNotAvailable):
+                # PostgreSQL's DECLARE takes a query: a definition there is a syntax error.
+                self._send_pg_error("ERROR", "42601", _near_first_word(inner_sql))
+            elif refusal is not None:
                 self._send_pg_error("ERROR", "0A000", str(refusal))
             else:
                 self._send_pg_error("ERROR", "42601", str(exc))

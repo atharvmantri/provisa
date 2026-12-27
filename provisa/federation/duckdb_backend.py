@@ -352,11 +352,14 @@ def syntax_error(sql: str) -> str | None:
     return None
 
 
-def statement_kinds(sql: str) -> list[str]:
-    """The kind of each statement ``sql`` holds as PostgreSQL's grammar (DuckDB's parser) reads it:
-    ``SELECT``, ``INSERT``, ``CALL`` ... Runs nothing; raises ``duckdb.ParserException`` when the
-    grammar does not read it (:func:`syntax_error` gives its words)."""
-    return [statement.type.name for statement in _parser().extract_statements(sql)]
+def statement_kinds(sql: str) -> list[str] | None:
+    """The kind of each statement ``sql`` holds as DuckDB's parser reads it: ``SELECT``,
+    ``INSERT``, ``CALL`` ...; None when it does not read it, as for a query PostgreSQL reads and
+    DuckDB does not (``SELECT ... FOR UPDATE``). Runs nothing."""
+    try:
+        return [statement.type.name for statement in _parser().extract_statements(sql)]
+    except (duckdb.ParserException, duckdb.NotImplementedException):
+        return None
 
 
 def local_catalog_connection() -> duckdb.DuckDBPyConnection:

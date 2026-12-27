@@ -153,10 +153,17 @@ class _Fronts:
         return answer.status_code, answer.json()
 
     async def pgwire(
-        self, role: str, sqls: list[str], *, prepare: bool = False, cursor: str | None = None
+        self,
+        role: str,
+        sqls: list[str],
+        *,
+        prepare: bool = False,
+        cursor: str | None = None,
+        columns: bool = False,
     ) -> list[Any]:
         """Each statement's rows, or the error it was answered; through a server cursor of that
-        name (psycopg's DECLARE ... CURSOR FOR the statement) when ``cursor`` is given."""
+        name (psycopg's DECLARE ... CURSOR FOR the statement) when ``cursor`` is given; with
+        each column's type as psycopg displays it and its precision when ``columns`` is set."""
         from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 
         port = _free_port()
@@ -176,7 +183,12 @@ class _Fronts:
                     try:
                         if cursor is None:
                             asked = conn.execute(sql, prepare=prepare)
-                            said.append(asked.fetchall() if asked.description else [])
+                            rows = asked.fetchall() if asked.description else []
+                            if columns:
+                                shown = [(c.type_display, c.precision) for c in asked.description]
+                                said.append((rows, shown))
+                            else:
+                                said.append(rows)
                         else:
                             with conn.cursor(cursor) as named:
                                 named.execute(sql)
@@ -448,7 +460,7 @@ async def test_an_expression_where_a_statement_stands_is_a_syntax_error(fronts):
 _NO_CURSOR_QUERY = {
     "": "syntax error at end of input",
     "wat": 'syntax error at or near "wat"',
-    "create table ssc ()": "Table must have at least one column",
+    "create table ssc ()": 'syntax error at or near "create"',
     "CREATE TABLE ssc (a INT)": 'syntax error at or near "CREATE"',
     "select 1; select 2": "cannot insert multiple commands into a prepared statement",
     "INSERT INTO public.people (id, name, region) VALUES (9, 'x', 'west')": (
@@ -483,8 +495,28 @@ _INTERVAL_FIELDS = [
 
 async def test_a_cast_to_an_interval_with_its_fields_is_served(fronts):
     asked = [f"SELECT NULL::interval {fields}" for fields in _INTERVAL_FIELDS]
+    said = await fronts.pgwire("hidden", asked, columns=True)
+    expected = [([(None,)], [("interval", None)])] * len(asked)
+    assert said == expected, list(zip(asked, said, strict=True))
+
+
+#: Queries PostgreSQL reads and DuckDB's parser does not: a cursor over one is still served.
+_READ_BY_POSTGRES_ALONE = [
+    "SELECT id FROM public.people FOR UPDATE",
+    "SELECT id FROM public.people FOR SHARE",
+    "SELECT * FROM ONLY public.people",
+    "SELECT id FROM public.people ORDER BY id FETCH FIRST 1 ROWS WITH TIES",
+]
+
+
+async def test_a_cursor_is_declared_over_a_query_duckdb_does_not_read(fronts):
+    plain = await fronts.pgwire("hidden", _READ_BY_POSTGRES_ALONE)
+    assert not [answer for answer in plain if isinstance(answer, Exception)], plain
+    asked = []
+    for i, sql in enumerate(_READ_BY_POSTGRES_ALONE):
+        asked += [f"DECLARE c{i} CURSOR FOR {sql}", f"FETCH ALL FROM c{i}"]
     said = await fronts.pgwire("hidden", asked)
-    assert said == [[(None,)]] * len(asked), list(zip(asked, said, strict=True))
+    assert said == [answer for rows in plain for answer in ([], rows)], said
 
 
 async def test_nothing_is_written_to_a_file(fronts, tmp_path):
