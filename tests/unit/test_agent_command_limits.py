@@ -158,11 +158,32 @@ async def test_what_a_named_command_calls_is_its_own(desk, model, data, monkeypa
     assert inside == [None]
 
 
-def test_the_catalog_a_turn_reads_is_no_command_it_names():
-    command = {"name": "list_tables", "system": True}
-    assert as_command.not_named("refund_desk", (), command) is None
+def test_a_command_provisa_ships_is_called_only_when_named():
+    command = {"name": "provisa.remove_source", "system": True}
+    assert as_command.not_named("refund_desk", (), command) is not None
+    assert as_command.not_named("refund_desk", ("provisa.remove_source",), command) is None
     assert as_command.not_named("refund_desk", (), {"name": "find_pets"}) is not None
     assert as_command.not_named("refund_desk", ("find_pets",), {"name": "find_pets"}) is None
+
+
+async def test_the_catalog_a_turns_own_tool_reads_is_the_turns_own(monkeypatch):
+    from provisa.api.mcp import tool_commands
+
+    asked: list[Any] = []
+
+    async def call(_state: Any, _role: str, tool: str, _arguments: dict) -> list[dict]:
+        command = {"name": f"provisa.{tool}", "system": True}
+        asked.append(as_command._NAMING.get())
+        as_command.refuse_unnamed(command)
+        return []
+
+    monkeypatch.setattr(tool_commands, "call", call)
+    with as_command.naming("refund_desk", ()):
+        assert await chat_mod._turns_own_tool(None, "viewer", "list_schemas", {}) == []
+        with pytest.raises(ApiError) as refused:
+            await call(None, "viewer", "remove_source", {})
+    assert refused.value.code == "agents.command_not_named"
+    assert asked[0] is None
 
 
 @pytest.mark.parametrize("names", [(), ("add_note",)])

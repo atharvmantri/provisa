@@ -2739,6 +2739,13 @@ def _source_types(name: str | None) -> dict:
     }
 
 
+async def _turns_own_tool(state: Any, role: str, tool: str, arguments: dict) -> list[dict]:
+    """A catalog read the turn's own tool makes through its system command (REQ-1008): the
+    turn's own, so an agent's turn reads it whatever commands the agent names (REQ-2478)."""
+    with as_command.as_itself():
+        return await tool_commands.call(state, role, tool, arguments)
+
+
 async def _dispatch_tool(
     state: Any,
     role: str,
@@ -2757,12 +2764,12 @@ async def _dispatch_tool(
     files read_attachment reads."""
     # REQ-1008: the catalog reads call their system commands, as the caller.
     if name == "list_schemas":
-        return await tool_commands.call(state, role, "list_schemas", {})
+        return await _turns_own_tool(state, role, "list_schemas", {})
     if name == "list_tables":
-        return await tool_commands.call(state, role, "list_tables", {"schema": args["schema"]})
+        return await _turns_own_tool(state, role, "list_tables", {"schema": args["schema"]})
     if name == "describe_table":
         return catalog_commands.describe_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "describe_table",
@@ -2771,7 +2778,7 @@ async def _dispatch_tool(
         )
     if name == "describe_role":  # REQ-2082
         described = catalog_commands.role_from_rows(
-            await tool_commands.call(state, role, "describe_role", {})
+            await _turns_own_tool(state, role, "describe_role", {})
         )
         # REQ-2246: the command's caller is a role; what the person behind this chat can do is read
         # from their request, as their profile is, so the two agree (an environment they own, a
@@ -2780,11 +2787,11 @@ async def _dispatch_tool(
         return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
     if name == "list_commands":  # REQ-1156
         return catalog_commands.commands_from_rows(
-            await tool_commands.call(state, role, "list_commands", {})
+            await _turns_own_tool(state, role, "list_commands", {})
         )
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "graphql_field_names",
@@ -2793,7 +2800,7 @@ async def _dispatch_tool(
         )
     if name == "cypher_field_names":
         return catalog_commands.cypher_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "cypher_field_names",
@@ -2808,11 +2815,11 @@ async def _dispatch_tool(
         }
         if mcp_address.current() is None:
             return search_commands.explore_from_rows(
-                await tool_commands.call(state, role, name, asked)
+                await _turns_own_tool(state, role, name, asked)
             )
         # REQ-2465: an agent answers from the rows of the query itself, on its own page.
         answer, detail = search_commands.answer_from_rows(
-            await tool_commands.call(state, role, name, {**asked, "with_rows": True})
+            await _turns_own_tool(state, role, name, {**asked, "with_rows": True})
         )
         person = await asyncio.to_thread(person_of, state, role, request)
         if not person.explores():
@@ -2821,13 +2828,13 @@ async def _dispatch_tool(
         return {**answer, "artifact": {"type": chat_page.MADE, **detail}}
     if name == "search_catalog":
         return search_commands.catalog_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state, role, "search_catalog", {"query": args["query"], "k": int(args.get("k", 5))}
             )
         )
     if name == "search_text":  # REQ-2282
         return text_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "search_text",
@@ -2843,7 +2850,7 @@ async def _dispatch_tool(
         from provisa.reference_library.retrieve import from_rows as library_from_rows
 
         return library_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "search_reference_library",

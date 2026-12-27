@@ -176,11 +176,10 @@ def as_itself() -> Iterator[None]:
 
 def not_named(agent: str, commands: Collection[str], command: dict) -> str | None:
     """Why ``agent``'s turn may not call ``command`` when it names ``commands``, or None when it
-    may: one Provisa ships is how a turn reads the catalog, and is no command an agent names."""
-    from provisa.core.builtin_commands import is_system
-
+    may. A command Provisa ships is held to the same rule (an agent names it like any other); the
+    catalog reads the turn's own tools make run as the turn's own (``chat._turns_own_tool``)."""
     name = command["name"]
-    if is_system(command) or name in commands:
+    if name in commands:
         return None
     return f"the agent {agent!r} calls only the commands it names, and it does not name {name!r}"
 

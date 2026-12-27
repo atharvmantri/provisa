@@ -385,8 +385,8 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             except CommandBindingRefused as exc:
                 raise ApiError(422, "agents.name_taken", str(exc), reason=str(exc)) from exc
             except ViewCallsAgent as exc:  # REQ-2478: a view calls no agent
-                view, agent = exc.params["view"], exc.params["agent"]
-                raise ApiError(422, exc.code, str(exc), view=view, agent=agent) from exc
+                view, called = exc.params["view"], exc.params["agent"]
+                raise ApiError(422, exc.code, str(exc), view=view, agent=called) from exc
     await _serve_agents_as_stored()
     return _definition(request, agent.model_dump())
 
