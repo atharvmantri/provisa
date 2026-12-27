@@ -1278,19 +1278,18 @@ def test_an_attach_of_a_table_with_no_schema_is_refused(endpoint):
 # -- reach, strategy, replicas, routing --------------------------------------------------------
 
 
-def test_reachable_on_every_engine_and_live_where_attached():
+def test_reachable_and_live_on_every_engine():
     for key in ("trino", "duckdb", "pg", "clickhouse"):
         assert "govdata" in reachable_source_types(key), key
-    for key in ("duckdb", "pg", "clickhouse"):
         assert "govdata" in live_source_types(key), key
 
 
-def test_strategy_is_virtual_where_attached_and_a_replica_on_trino():
-    assert federate(_source(), build_duckdb_engine()) is Strategy.VIRTUAL
-    assert federate(_source(), build_trino_engine()) is Strategy.MATERIALIZED
-    # Trino has no connector of its own for it: its replica is landed through the server.
-    assert pr.needs_pgwire_replica(_source(), build_trino_engine())
-    assert not pr.needs_pgwire_replica(_source(), build_duckdb_engine())
+def test_strategy_is_virtual_on_every_engine_and_no_replica_is_landed():
+    # REQ-2486 (amended 2026-12-26): Trino reads it live through its PostgreSQL connector, as
+    # DuckDB attaches it; no replica is landed through the server on either.
+    for engine in (build_duckdb_engine(), build_trino_engine()):
+        assert federate(_source(), engine) is Strategy.VIRTUAL
+        assert not pr.needs_pgwire_replica(_source(), engine)
 
 
 def test_it_owns_replicas_as_its_siblings_do():
@@ -2471,15 +2470,17 @@ def test_the_engines_attach_pass_never_waits_on_a_source_whose_catalog_is_being_
     assert complete is False  # retried by the next pass, when the catalog is prepared
 
 
-# -- Trino: live through its own PostgreSQL connector, once its CI test has passed --------------
+# -- Trino: live through its own PostgreSQL connector (REQ-2486, amended 2026-12-26) -------------
 
 
-def test_trino_reads_a_replica_until_the_live_route_is_proven():
+def test_trino_reads_it_live_through_its_postgresql_connector():
+    """tests/integration/test_govdata_trino_source_e2e.py is green on engine-v0.131.1: the switch
+    is on and the govdata catalog is Trino's own PostgreSQL connector."""
     from provisa.federation import trino_connectors as tc
 
-    assert tc.TRINO_READS_PGWIRE_ADAPTER_LIVE is False
-    assert "govdata" not in tc.TRINO_CONNECTORS
-    assert tc.trino_connector_name("govdata") is None
+    assert tc.TRINO_READS_PGWIRE_ADAPTER_LIVE is True
+    assert isinstance(tc.TRINO_CONNECTORS["govdata"], tc.TrinoGovdataConnector)
+    assert tc.trino_connector_name("govdata") == "postgresql"
 
 
 def test_the_switch_registers_the_live_trino_connector(monkeypatch):
