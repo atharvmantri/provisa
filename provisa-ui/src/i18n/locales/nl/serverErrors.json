@@ -18,7 +18,8 @@
       "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
       "system_command_not_found": "'{{name}}' is geen systeemopdracht",
-      "agent_exists": "Een agent, ook een commando, heet '{{name}}'"
+      "agent_exists": "Een agent, ook een commando, heet '{{name}}'",
+      "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft"
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
@@ -218,10 +219,10 @@
       "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
       "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
       "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
+      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Kies de tabel waaraan ten minste één systeem wordt gekoppeld.",
       "mdm_rule_stale": "De tabel of de entiteit is gewijzigd sinds dit voorstel: {{what}} is er niet meer. Voer de detectie opnieuw uit.",
-      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}",
-      "bi_refused": "{{reason}}"
+      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
@@ -609,6 +610,7 @@
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",

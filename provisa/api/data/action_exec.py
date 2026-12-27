@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import httpx
 
-from provisa.agents.as_command import AGENT, is_agent, withheld
+from provisa.agents.as_command import AGENT, as_itself, is_agent, refuse_unnamed, withheld
 from provisa.core.command_hints import declared as declared_hints, metered, used_model
 from provisa.api.data.action_governance import ActionEnforcement, govern_action_rows
 from provisa.api.data.argument_literals import UnknownLiteral, read_literal
@@ -73,6 +73,7 @@ def admit_command(command: dict, state, role_id: str | None, name: str) -> dict:
     assert role is not None and role_id is not None  # admit_command refuses a call without one
     if withheld(state, role_id, command):  # REQ-2478: an agent takes the person's entitlement too
         raise unknown_command(name)
+    refuse_unnamed(command)  # REQ-2478: an agent's turn calls only what the agent names
     # REQ-2253, REQ-2465: an AI-assisted call runs no command of a domain outside its own; one
     # Provisa ships reads the domains itself.
     if not is_system(command):
@@ -654,10 +655,11 @@ async def invoke_command(
         assert role_id is not None
         if fn.get("impl_kind") == "statement":
             async with metered(name, state):  # REQ-2478
-                rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
+                with as_itself():
+                    rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
             return await _answered(rows, fn, role_id, state, capped=capped)
         async with metered(name, state):  # REQ-2478
-            with _recorded_call(name, args, state, role_id):
+            with _recorded_call(name, args, state, role_id), as_itself():
                 rows = await dispatch_function(fn, args, state, role_id)
         # A statement command's write passed the pipeline's own write terminal, which already
         # did what follows a write to its table (REQ-2001).
