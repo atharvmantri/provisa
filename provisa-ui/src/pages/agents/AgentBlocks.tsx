@@ -38,12 +38,19 @@ import { ChatPlan } from "../../components/ChatPlan";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useAuth } from "../../context/AuthContext";
-import type { AgentEstimate, AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
+import type {
+  AgentImage,
+  AgentEstimate,
+  AgentResultValue,
+  ResultsVersion,
+} from "../../hooks/useMcpChat";
+import { ReturnedImage } from "../../components/ReturnedImage";
 import { ChartPickers } from "../nl/ChartPickers";
 import { AnswerChart } from "../nl/AnswerChart";
 import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
-import { TOP_LIMIT, chartColumns, chartShape, opensAsChart, type ChartShape } from "../nl/answer";
+import { chartColumns, chartShape, opensAsChart, type ChartShape } from "../nl/answer";
+import { TOP_LIMIT } from "../nl/bars";
 import "../nl/nl.css";
 import "./agents.css";
 import { madeFor, readable } from "./agentPage";
@@ -410,6 +417,12 @@ function ChartBlock(props: BlockProps) {
   );
 }
 
+function ImageBlock(props: BlockProps) {
+  return (
+    <ResultCard {...props}>{(r) => <ReturnedImage image={r.value as AgentImage} />}</ResultCard>
+  );
+}
+
 function EstimatesBlock(props: BlockProps) {
   const { t, i18n } = useTranslation();
   const { range, basis } = props.block.parameters;
@@ -503,7 +516,9 @@ function ExplanationBlock({ block, of }: BlockProps) {
                   tool: ranFor(r),
                   count: r.made_by.total_rows,
                 })
-              : t("agents.howText", { result: readable(name) })}
+              : t(r.type === "image" ? "agents.howImage" : "agents.howText", {
+                  result: readable(name),
+                })}
           </Text>
         ))}
       </Stack>
@@ -545,6 +560,7 @@ const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => Re
   table: TableBlock,
   chart: ChartBlock,
   estimates: EstimatesBlock,
+  image: ImageBlock,
   queries: QueriesBlock,
   explanation: ExplanationBlock,
   steps: StepsBlock,
@@ -552,7 +568,15 @@ const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => Re
 };
 
 /** The widgets that draw an answer: what the agent keeps up to date, and how it came to it. */
-const PRESENTS_RESULTS = new Set(["text", "table", "chart", "estimates", "explanation", "queries"]);
+const PRESENTS_RESULTS = new Set([
+  "text",
+  "table",
+  "chart",
+  "image",
+  "estimates",
+  "explanation",
+  "queries",
+]);
 
 /** The blocks of a layout that show its answer, for the whole answer inline in Chat (REQ-2465). */
 // eslint-disable-next-line react-refresh/only-export-components -- the one list of widgets is here

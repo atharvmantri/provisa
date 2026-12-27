@@ -118,6 +118,16 @@ async def page(org, monkeypatch):  # noqa: F811
     async def _llm(_state):
         return model
 
+    # REQ-603: each example is held to the tables the job's table selection names for it. By
+    # default the selection names none, which needs no path; a test sets the table names it gives.
+    selection = SimpleNamespace(tables=[], asked=[])
+    types = {t.table_name: t.type_name for t in state.contexts["analyst"].tables.values()}
+
+    async def _select(_nodes, question, *_a, **_k):
+        selection.asked.append(question)
+        return {types[t] for t in selection.tables}
+
+    monkeypatch.setattr("provisa.api.data.endpoint_dev._run_table_selection", _select)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     monkeypatch.setattr(nl_router, "_get_llm", _llm)
     caller = SimpleNamespace(role="analyst")
@@ -159,7 +169,14 @@ async def page(org, monkeypatch):  # noqa: F811
         return resp.json()["examples"]
 
     return SimpleNamespace(
-        org=org, state=state, model=model, limiter=limiter, caller=caller, ask=ask, shown=shown
+        org=org,
+        state=state,
+        model=model,
+        limiter=limiter,
+        caller=caller,
+        ask=ask,
+        shown=shown,
+        selection=selection,
     )
 
 
@@ -215,6 +232,20 @@ async def test_a_scope_with_no_table_asks_nothing(page):
 async def test_an_example_the_model_does_not_hold_is_dropped(page, wrong):
     page.model.replies(COUNT, wrong, LIST)
     assert await page.shown() == [COUNT["question"], LIST["question"]]
+
+
+async def test_an_example_the_job_would_answer_not_available_is_dropped(page):
+    """REQ-603: the example names only orders, but the job's table selection names orders and
+    employees for it, which no registered relationship connects: asked, it would be Not
+    available, so it is not offered."""
+    page.selection.tables = ["orders", "employees"]
+    assert await page.shown() == []
+    assert sorted(page.selection.asked) == sorted(GOOD)
+
+
+async def test_an_example_the_job_connects_is_offered(page):
+    page.selection.tables = ["orders", "accounts"]
+    assert await page.shown() == GOOD
 
 
 async def test_a_table_outside_the_chosen_domains_is_dropped(page):
