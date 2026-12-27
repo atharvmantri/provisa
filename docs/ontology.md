@@ -64,7 +64,7 @@ An entity is **open** by default: any source's rows can mint a hub row. Switch o
 
 ### Identifier kinds and foreign keys
 
-A grounding takes a role: name, identifier, surrogate or attribute. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
+A grounding takes a role: name, identifier, alias or authoritative key. Any other column of a table the entity's Class grounds is an **Attribute**: its value is kept in the golden record and nothing is matched by it. **Leave out** does neither. Choosing Attribute again brings back a column that was left out. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
 
 A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
 

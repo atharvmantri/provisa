@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "El intervalo de tiempo {{range}} no es un número seguido de s, m, h o d, como 1h.",
       "defined_table_engine_reads_live": "Este motor lee {{source_type}} con su propio conector, que no admite tablas definidas. Elija la tabla de la lista.",
       "defined_table_registered": "La tabla {{table}} de este origen ya está registrada.",
+      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Elija la tabla a la que corresponde al menos un sistema.",
       "mdm_rule_stale": "La tabla o su entidad cambió desde esta sugerencia: {{what}} ya no está. Ejecute el descubrimiento de nuevo.",
-      "mdm_sql_refused": "No se puede leer el SQL: {{reason}}",
-      "bi_refused": "{{reason}}"
+      "mdm_sql_refused": "No se puede leer el SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "La solicitud al modelo falló: {{reason}}",
@@ -610,6 +610,7 @@
       "domain_stewards_saved": "Stewards del dominio '{{domain}}' guardados",
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
       "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
+      "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
       "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",

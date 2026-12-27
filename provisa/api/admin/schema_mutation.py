@@ -69,6 +69,7 @@ from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._logs_source import logs_notes
@@ -6169,6 +6170,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=str(_shape),
                                 code=_shape.code,
                                 params=dict(_shape.params),
+                            )
+                        )
+                    except ViewCallsAgent as _calls:
+                        # REQ-2478: a view calls no agent; refused at save, naming both.
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False,
+                                message=str(_calls),
+                                code=_calls.code,
+                                params=dict(_calls.params),
                             )
                         )
                     except table_repo.ViewLoopRefused as _loop:
