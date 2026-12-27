@@ -6037,6 +6037,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model.row_materialize,
                             model.replicate,
                             model.load_protected,
+                            model.freshness_gate,
                         ),
                     )
                     if _ttl_refusal is not None:
@@ -7466,6 +7467,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.row_materialize,
                     registered_tables.c.replicate,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             _t_row = _t.fetchone()
@@ -7482,6 +7484,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         _t_row.row_materialize,
                         _t_row.replicate,
                         _t_row.load_protected,
+                        _t_row.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -7660,6 +7663,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.materialize,
                     registered_tables.c.row_materialize,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             row = _row.fetchone()
@@ -7683,6 +7687,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     row.row_materialize,
                     replicate,
                     row.load_protected,
+                    row.freshness_gate,
                 ),
             )
             if _refusal is not None:

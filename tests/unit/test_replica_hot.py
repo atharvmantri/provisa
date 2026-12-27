@@ -347,6 +347,7 @@ def test_candidates_are_read_from_rows_as_the_registry_view_builds_them():
             "landing_filter": None,
             "log": None,
             "read_wait": None,
+            "freshness_gate": None,
             "alias": None,
             "change_signal": None,
             "region": None,  # REQ-1921: it names no region

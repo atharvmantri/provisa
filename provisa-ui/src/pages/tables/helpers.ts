@@ -58,6 +58,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     arguments: t.arguments ?? null, // REQ-2061
     landingFilter: t.landingFilter || null, // REQ-2062
     readWait: t.readWait ?? null, // REQ-2224
+    freshnessGate: t.freshnessGate ?? null, // REQ-860
     materialize: t.materialize,
     mvRefreshInterval: t.mvRefreshInterval,
     mvDebounceQuiet: t.mvDebounceQuiet,

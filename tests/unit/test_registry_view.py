@@ -124,6 +124,7 @@ async def test_registered_tables_carry_the_settings_their_rows_hold(monkeypatch)
             "landing_filter": None,
             "log": None,
             "read_wait": None,
+            "freshness_gate": None,
             "role_ttl": {},  # REQ-1907
             "pagination": None,  # REQ-318: the table sets no paging
             "replicate": None,
@@ -163,6 +164,7 @@ async def test_registered_tables_carry_the_settings_their_rows_hold(monkeypatch)
             "landing_filter": None,
             "log": None,
             "read_wait": None,
+            "freshness_gate": None,
             "role_ttl": {},  # REQ-1907
             "pagination": None,  # REQ-318: the table sets no paging
             "replicate": None,

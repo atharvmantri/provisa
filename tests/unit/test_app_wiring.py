@@ -160,6 +160,7 @@ def _state(*, ready=True):
             "landing_filter": None,
             "log": None,
             "read_wait": None,
+            "freshness_gate": None,
             "columns": [_rcol("id", "bigint", pk=True)],
             "dq_contract": None,
             "query_template": None,
@@ -336,6 +337,7 @@ def _state_with_mv(*, column_types, probed: list | None = None):
                 "landing_filter": None,
                 "log": None,
                 "read_wait": None,
+                "freshness_gate": None,
                 "alias": None,
             }
         ],
@@ -391,6 +393,7 @@ async def test_registered_checker_table_carries_its_contract_to_the_loop(monkeyp
                 "landing_filter": None,
                 "log": None,
                 "read_wait": None,
+                "freshness_gate": None,
                 "columns": [_rcol("scan_id", "varchar", pk=True)],
                 "dq_contract": contract,
                 "query_template": None,

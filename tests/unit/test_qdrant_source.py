@@ -495,6 +495,7 @@ def _ttl_table(**kw) -> Any:
         row_materialize=False,
         replicate=None,
         load_protected=None,
+        freshness_gate=None,
     )
     return TableTtl(**{**fields, **kw})
 
