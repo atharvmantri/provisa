@@ -1617,9 +1617,11 @@ class TranslatorExprContext:
             if held is not None:
                 return held
             if nm is not None:
-                return exp.Array(
-                    value_constructor=False, expressions=[exp.Literal.string(nm.label)]
-                )
+                # A model node: its type's label and the tags the session gives it.
+                from provisa.gql.translator_union import model_labels
+
+                alias = t._var_table[var][0]
+                return model_labels(t._lm, nm, node_identity(alias, nm))
             # A node matched with no label: the label of the table its row is from.
             if var in t._domain_nodes:
                 return exp.Array(value_constructor=False, expressions=[_col("__label", var)])

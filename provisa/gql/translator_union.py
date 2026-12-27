@@ -272,6 +272,42 @@ def _same_row(left: str, right: str, nm: "NodeMapping") -> exp.Expression:  # py
     return same
 
 
+def tags_given(lm: "CypherLabelMap") -> bool:
+    """Whether ``lm`` is a graph session's overlay in which the session gives a model node a tag:
+    every tag on a model node is a label the session reads that node's type as (read_as)."""
+    return lm.session_walk is not None and bool(lm.read_as)
+
+
+def model_labels(
+    lm: "CypherLabelMap", nm: "NodeMapping", identity: exp.Expression
+) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The labels of the model node of type ``nm`` and graph identity ``identity`` in ``lm``: its
+    type's, and, where the session tags model nodes (:func:`tags_given`), each tag it gives this
+    one, from its labels relation (label_map.SESSION_LABELS_RELATION, REQ-2176)."""
+    own = exp.Array(value_constructor=False, expressions=[exp.Literal.string(nm.label)])
+    walk = lm.session_walk
+    if walk is None or not lm.read_as:
+        return own
+    held = exp.Table(
+        this=exp.to_identifier(SESSION_LABELS_RELATION),
+        db=exp.to_identifier(walk.schema_name),
+        catalog=exp.to_identifier(walk.catalog_name),
+        alias=exp.TableAlias(this=exp.to_identifier("_tags")),
+    )
+    given = (
+        exp.select(exp.ArrayAgg(this=exp.column("label", table="_tags")))
+        .from_(held)
+        .where(exp.EQ(this=exp.column("node_id", table="_tags"), expression=identity.copy()))
+    )
+    none = exp.Cast(
+        this=exp.Array(value_constructor=False, expressions=[]),
+        to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
+    )
+    return exp.ArrayConcat(
+        this=own, expressions=[exp.Coalesce(this=exp.Subquery(this=given), expressions=[none])]
+    )
+
+
 def labels_pair(nm: "NodeMapping", alias: str | None = None) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The key and value by which the node JSON of ``nm``'s row (read as ``alias``) names its every
     label, a graph session's node's (REQ-2176), which labels() of a node held as a value reads;
@@ -365,33 +401,12 @@ class _UnionMixin:  # mixin for _Translator
     ) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The key and value by which a model node's JSON in a read of every relationship names
         its every label where the statement reads them (``tagged``): its type's and each tag the
-        graph session gives it, by its graph identity ``identity`` (REQ-2176). Read within the
-        node's own arm, the session's labels are matched with that one row; none for a session
-        node, whose own labels pair names them (labels_pair)."""
-        walk = self._lm.session_walk
-        if not tagged or walk is None or is_session_node(nm):
+        graph session gives it (:func:`model_labels`), read within the node's own arm, where the
+        session's labels are matched with that one row; none for a session node, whose own labels
+        pair names them (labels_pair)."""
+        if not tagged or is_session_node(nm) or not tags_given(self._lm):
             return []
-        held = exp.Table(
-            this=exp.to_identifier(SESSION_LABELS_RELATION),
-            db=exp.to_identifier(walk.schema_name),
-            catalog=exp.to_identifier(walk.catalog_name),
-            alias=exp.TableAlias(this=exp.to_identifier("_tags")),
-        )
-        given = (
-            exp.select(
-                exp.ArrayAgg(this=exp.column("label", table="_tags")),
-            )
-            .from_(held)
-            .where(exp.EQ(this=exp.column("node_id", table="_tags"), expression=identity.copy()))
-        )
-        none = exp.Cast(
-            this=exp.Array(value_constructor=False, expressions=[]),
-            to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
-        )
-        every = exp.ArrayConcat(
-            this=exp.Array(value_constructor=False, expressions=[exp.Literal.string(nm.label)]),
-            expressions=[exp.Coalesce(this=exp.Subquery(this=given), expressions=[none])],
-        )
+        every = model_labels(self._lm, nm, identity)
         # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
         return [exp.Literal.string("labels"), exp.Anonymous(this="to_json", expressions=[every])]
 
@@ -473,8 +488,11 @@ class _UnionMixin:  # mixin for _Translator
 
         def tagged(var: str) -> bool:
             """Whether the end ``var`` lands in names the tags a graph session gives its model
-            node: the statement reads its labels (REQ-2176)."""
-            return self._lm.session_walk is not None and labels_read(self._reads(), var)
+            node: the statement reads its labels, or the node as a value a later clause may read
+            them of (REQ-2176)."""
+            return tags_given(self._lm) and (
+                ends_read or self._reads_value(var) or labels_read(self._reads(), var)
+            )
 
         src_tagged = tagged(src_props_of or src_col)
         tgt_tagged = tagged(tgt_props_of or tgt_col)
@@ -1034,8 +1052,8 @@ class _UnionMixin:  # mixin for _Translator
                     labels = (
                         exp.Column(this=exp.Identifier(this=LABELS_COLUMN, quoted=True))
                         if nm.catalog_name == walk.catalog_name
-                        else exp.Array(
-                            value_constructor=False, expressions=[exp.Literal.string(nm.label)]
+                        else model_labels(
+                            self._lm, nm, node_identity(f"_{nm.type_name.lower()}", nm)
                         )
                     )
                     branch.select(exp.alias_(labels, alias=LABELS_COLUMN), copy=False)

@@ -25,7 +25,7 @@ from provisa.compiler.cte_utils import unregistered
 from provisa.compiler.name_binding import bind_written_columns
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.gql.label_map import RelationshipMapping
+from provisa.gql.label_map import SESSION_LABELS_RELATION, RelationshipMapping
 from tests.sql_text import validate_sql
 from tests.unit.ephemeral_harness import Session
 
@@ -183,19 +183,38 @@ def test_both_ends_named_by_the_added_label(s):
 
 
 @pytest.mark.parametrize(
-    "walk", ["(a:Star)-[x]->(b)", "(a:Person {id: 1})-[x]->(b)", "(a)-[x]->(b)", "(b)<-[x]-(a)"]
+    "walk",
+    [
+        "(a:Star)-[x]->(b)",
+        "(a:Person {id: 1})-[x]->(b)",
+        "(a)-[x]->(b)",
+        "(b)<-[x]-(a)",
+        "(a)-[x]-(b)",
+        "(a:Person)-[x:OWNS]->(b)",
+        "(a:Person)-[x:REPORTS_TO]->(b:Person)",
+        "(a:Person)-[x]->(b) WITH a, b",
+        "(a:Person)-[x]->(c) WITH a, c AS b",
+        "(a:Person), (b:Pet)",
+        "(a), (b) WHERE a.name IN ['Ann', 'Bo', 'Cy'] AND b.name IN ['Rex', 'Ann']",
+    ],
 )
-def test_labels_of_an_untyped_hops_ends_are_every_label_the_node_has(s, walk):
-    """REQ-2176: an end of a hop of no type is held as its JSON value, which names its type alone;
-    labels() of it is its type's and every tag the session gives it, at either end."""
+def test_labels_are_every_label_the_node_has_however_it_is_read(s, walk):
+    """REQ-2176: labels() of a model node is its type's and every tag the session gives it,
+    however the node is read: by its own label or a tag, by none, at either end of a hop of a
+    type or of none (held there as its JSON value), or carried by a WITH."""
     s.run("MATCH (p:Person {id: 1}) SET p:Star")
     rows = s.run(f"MATCH {walk} RETURN a.name AS a, labels(a) AS l, b.name AS b, labels(b) AS m")
-    held = {"Ann": ["Person", "Star"], "Bo": ["Person"], "Cy": ["Person"]}
-    pets = {"Rex": ["Pet"], "Mia": ["Pet"]}
+    every = {
+        "Ann": ["Person", "Star"],
+        "Bo": ["Person"],
+        "Cy": ["Person"],
+        "Rex": ["Pet"],
+        "Mia": ["Pet"],
+    }
     assert rows
     for r in rows:
-        assert sorted(r["l"]) == held[r["a"]], (walk, rows)
-        assert sorted(r["m"]) == {**held, **pets}[r["b"]], (walk, rows)
+        assert sorted(r["l"]) == every[r["a"]], (walk, rows)
+        assert sorted(r["m"]) == every[r["b"]], (walk, rows)
 
 
 @pytest.mark.parametrize("hop", ["-[x]->", "-[x]-", "-[x:HAS]->", "-[x:HAS]-"])
@@ -289,6 +308,17 @@ def test_id_of_an_untyped_hops_ends_is_id_of_any_node(s):
     assert found == [{"n": rows[0]["b"]}]
 
 
+def test_an_untagged_session_reads_no_labels_relation(s):
+    """REQ-2176: a session that tags no model node reads labels() of one as the model does,
+    never naming the session's labels relation; nor once its only tag is removed."""
+    read = "MATCH (a)-[x]->(b) RETURN labels(a), labels(b)"
+    for walk in (read, "MATCH (p:Person) RETURN labels(p)"):
+        assert SESSION_LABELS_RELATION not in s.sql(walk), walk
+    s.run("MATCH (p:Person {id: 1}) SET p:Star")
+    s.run("MATCH (p:Star) REMOVE p:Star")
+    assert all(r["l"] == ["Person"] for r in s.run("MATCH (p:Person) RETURN labels(p) AS l"))
+
+
 @pytest.mark.parametrize(
     "walk",
     [
@@ -308,6 +338,10 @@ def test_id_of_an_untyped_hops_ends_is_id_of_any_node(s):
         "MATCH (z:Star)-[x]-(g) RETURN labels(z), labels(g)",
         "MATCH (a:Person {id: 1})-[x]->(b) RETURN labels(a), labels(b)",
         "MATCH (a)-[x]-(b) RETURN labels(a), labels(b)",
+        "MATCH (p:Person) RETURN labels(p) AS l, count(*) AS n",
+        "MATCH (n) RETURN labels(n)",
+        "MATCH (a:Person)-[x:OWNS]->(b) RETURN labels(a), labels(b)",
+        "MATCH (a:Person)-[x]->(b) WITH a AS c RETURN labels(c)",
     ],
 )
 def test_the_reads_pass_governance(s, walk):
