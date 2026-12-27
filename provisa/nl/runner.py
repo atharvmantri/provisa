@@ -46,7 +46,7 @@ from provisa.nl.answered import (
 )
 from provisa.nl.context_terms import NO_CONTEXT, QuestionContext, read_context
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
-from provisa.nl.paths import ConnectingPath, Unconnected
+from provisa.nl.paths import ConnectingPath, Unconnected, joinable_selection
 from provisa.nl.prompt import format_context
 from provisa.nl.loop import (
     CompileResult,
@@ -1017,7 +1017,8 @@ def _question_paths(
     ``named_types`` (the tables the question names) in the role's graph narrowed to ``scope``,
     for each language's first prompt; Unconnected naming the tables no path connects; None when
     fewer than two tables are named, including a selection that named none (no path hint). ``schema``: the role's GraphQL schema as the job narrowed it
-    (None: the role has none)."""
+    (None: the role has none). A table read only by its argument, named beside tables a path
+    connects, is left out (``joinable_selection``)."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.nl.paths import paths_first
     from provisa.nl.scope import label_map_within
@@ -1026,7 +1027,7 @@ def _question_paths(
     return paths_first(
         label_map,
         schema,
-        sorted(named_types),
+        sorted(joinable_selection(label_map, named_types)),
         lambda domain_id: domain_to_sql_name(domain_id) if domain_id else "default",
     )
 
@@ -1158,13 +1159,14 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     if ctx is not None:
         from provisa.nl.scope import label_map_within
 
+        scoped_label_map = label_map_within(_build_cypher_label_map(ctx, role, app_state), scope)
         question_context = await read_context(
             app_state,
             role,
             nl_query,
             scope,
             ctx,
-            label_map_within(_build_cypher_label_map(ctx, role, app_state), scope),
+            scoped_label_map,
             {m.name for m in _metrics},
         )
         from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
@@ -1182,14 +1184,21 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
 
         _shared_llm_config, _shared_llm_api_keys = await _resolve_llm_org_ctx(app_state)
         try:
-            shared_selected_types = await _run_table_selection(
-                _u_nodes,
-                # A table named otherwise than the question says is chosen by its term.
-                "\n\n".join(p for p in (nl_query, format_context(question_context, "sql")) if p),
-                _sql_dom,
-                _tbl_to_type,
-                config=_shared_llm_config,
-                api_keys=_shared_llm_api_keys,
+            # REQ-603: a table read only by its argument, selected beside tables a path connects,
+            # is left out before the path is found and the schema is chosen.
+            shared_selected_types = joinable_selection(
+                scoped_label_map,
+                await _run_table_selection(
+                    _u_nodes,
+                    # A table named otherwise than the question says is chosen by its term.
+                    "\n\n".join(
+                        p for p in (nl_query, format_context(question_context, "sql")) if p
+                    ),
+                    _sql_dom,
+                    _tbl_to_type,
+                    config=_shared_llm_config,
+                    api_keys=_shared_llm_api_keys,
+                ),
             )
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Shared table-selection LLM call has
         # an unbounded failure taxonomy (auth, rate limit, network); a failure must become each
