@@ -546,7 +546,8 @@ if [ "$DEMO" = true ]; then
   # process to orphan, no directory to race, no dependence on `stop()` working at all. Org-level
   # ADMIN SETTINGS (org_settings: metadata-export target, AI keys, …) are the exception: they are
   # operator configuration, not demo model state, so they are dumped across the wipe and restored
-  # once the backend has recreated the schema.
+  # once the backend has recreated the schema. text_scan goes with the wipe: it names the entities
+  # found names resolve against, which are the model's.
   _DEMO_CP_DIR="${PROVISA_HOME:-$HOME/.provisa}/demo/control-pg"
   _DEMO_SETTINGS_BAK="${PROVISA_HOME:-$HOME/.provisa}/demo/org_settings.restore.sql"
   # The demo's own data directory, beside its control plane: its organisations' folders (their files
@@ -556,7 +557,7 @@ if [ "$DEMO" = true ]; then
   rm -f "$_DEMO_SETTINGS_BAK"
   if [ -d "$_DEMO_CP_DIR" ]; then
     "$SCRIPT_DIR/.venv/bin/python" -m provisa.core.control_plane_pg dump-table "$_DEMO_CP_DIR" \
-      --table org_settings --out "$_DEMO_SETTINGS_BAK" >/dev/null
+      --table org_settings --without text_scan --out "$_DEMO_SETTINGS_BAK" >/dev/null
     "$SCRIPT_DIR/.venv/bin/python" -m provisa.core.control_plane_pg reset "$_DEMO_CP_DIR"
     echo "Dropped and will rebuild the demo control-plane database — this start reinitializes it."
   fi
