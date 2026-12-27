@@ -11,9 +11,11 @@
 """What an encoder cannot write is refused in words that name the column and its type where the
 encoder knows them, and never the value (REQ-2087): the message reaches the client and the log.
 
-One case for each refusal of the JSON, gRPC and pgwire encoders, and of ``serialize``'s integer
-column, each with a value whose text is distinctive (``7731``, ``zq``), so a message that quotes
-it in any form is caught."""
+One case for each refusal of the JSON, gRPC and pgwire encoders that a Python caller reaches, and
+of the Python twins (``serialize.integer_value``, pgwire's coercers), each with a value whose text
+is distinctive (``7731``, ``zq``), so a message that quotes it in any form is caught. The refusals
+only a source's own rows reach (a kept read's cells, a data route's integer column) are the Rust
+crates' own tests (``kept::tests``, ``convert::tests``)."""
 
 # Requirements: REQ-2087
 
@@ -28,7 +30,6 @@ from typing import Any
 import pyarrow as pa
 import pytest
 
-from provisa._encoders import json as json_encoders
 from provisa._encoders import pgwire as pgwire_encoder
 from provisa.executor import json_encoders as je
 from provisa.executor.serialize import integer_value
@@ -115,14 +116,6 @@ REFUSALS = [
             [_batch(pa.array([Decimal("7731.25")], pa.decimal128(10, 2)))], C("v", integer=True)
         ),
         ("'v'", "integer"),
-    ),
-    Refusal(
-        "json-integer-nan",
-        lambda: _rest(
-            json_encoders.RowBatches([[(Decimal("NaN"),)]], ["numeric"]), C("v", integer=True)
-        ),
-        ("'v'", "integer"),
-        (r"NaN",),
     ),
     Refusal(
         "serialize-integer-fraction",
