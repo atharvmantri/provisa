@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 
+import psutil
 import pytest
 
 from provisa.api import http_listener
@@ -105,6 +106,23 @@ def workers():
     for w in started:
         if w._thread.is_alive():
             w.stop()
+
+
+def _descriptors_not_files() -> int:
+    """This process's open descriptors that are not regular files: sockets, pipes, an event
+    loop's epoll and self-pipe. A port lease's file is a regular file, held for the process."""
+    held = psutil.Process()
+    return held.num_fds() - len(held.open_files())
+
+
+def test_a_stopped_worker_leaves_no_descriptor_open():
+    """A test process starts many of these workers; each one's loop left open counts toward
+    select()'s 1,024 descriptors in every later test of the process."""
+    _Worker("w0", lease_port()).stop()  # what one start opens once per process
+    before = _descriptors_not_files()
+    for n in range(3):
+        _Worker(f"w{n + 1}", lease_port()).stop()
+    assert _descriptors_not_files() == before
 
 
 def test_a_worker_serves_the_app_on_its_own_listener(workers):

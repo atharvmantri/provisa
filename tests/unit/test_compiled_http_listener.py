@@ -34,6 +34,7 @@ import threading
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 import uvicorn
 import uvloop
@@ -188,6 +189,25 @@ def serve(monkeypatch):
     yield _serve
     for served in started:
         served.stop()
+
+
+def _descriptors_not_files() -> int:
+    """This process's open descriptors that are not regular files: sockets, pipes, an event
+    loop's epoll, eventfd and io_uring. A port lease's file is a regular file, held for the
+    process."""
+    held = psutil.Process()
+    return held.num_fds() - len(held.open_files())
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_stopped_server_leaves_no_descriptor_open(monkeypatch, mode):
+    """A test process starts hundreds of these servers; one that left its loop's descriptors
+    open took the process past select()'s 1,024 (the Compiled Build lane, 2026-12-23)."""
+    _Served(mode, monkeypatch).stop()  # what one start opens once per process
+    before = _descriptors_not_files()
+    for _ in range(3):
+        _Served(mode, monkeypatch).stop()
+    assert _descriptors_not_files() == before
 
 
 def _read_all(sock: socket.socket, into: bytearray | None = None) -> bytes:
