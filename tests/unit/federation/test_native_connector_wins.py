@@ -14,7 +14,7 @@ source type keeps it; the built-in code source is the reach only on an engine wi
 The code host types are patched to hold a type each engine reads natively (Elasticsearch on
 Trino, PostgreSQL on DuckDB and the PostgreSQL engine), as a built-in type of it would add it."""
 
-# Requirements: REQ-2486
+# Requirements: REQ-2486, REQ-2491
 
 from __future__ import annotations
 
@@ -110,3 +110,31 @@ def test_trino_source_is_attached_through_the_code_host(build):
     engine = getattr(engine_module, build)()
     assert "trino" in engine.code_host_types
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
+
+
+# -- REQ-2491: Qdrant is attached through the code host, a native connector winning where one is --
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_qdrant_is_attached_through_the_code_host(build):
+    """No engine reads Qdrant in place with a connector of its own, so each attaches a Qdrant
+    source's collection tables through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "qdrant" in ATTACHED_CODE_TYPES
+    assert "qdrant" in engine.code_host_types
+    chosen = engine.connector_for_source(_source("qdrant"))
+    assert isinstance(chosen, CodeHost)
+    assert chosen.reads_in_place
+
+
+def test_a_native_qdrant_connector_would_win_over_the_code_host():
+    """An engine given a native in-place Qdrant connector keeps it: the code host is dropped."""
+    from provisa.federation.codehost_connectors import natives_win
+
+    class _NativeQdrant(trino_connectors.TrinoElasticsearchConnector):
+        source_type = "qdrant"
+
+    native = _NativeQdrant()
+    host = trino_connectors.TrinoCodeHostConnector("qdrant")
+    assert native.reads_in_place
+    assert natives_win([host, native]) == [native]

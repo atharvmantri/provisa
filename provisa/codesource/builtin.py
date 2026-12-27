@@ -108,10 +108,25 @@ class Reached:
 REACHED_TYPES = frozenset({"trino"})
 
 
+#: REQ-2489, REQ-2491: the built-in types whose code is written from the source's row and its
+#: registered tables at each schema build where an engine attaches it (:func:`write_from_tables`,
+#: codesource.attach), never at its save or a configuration's apply: an engine reading the type
+#: with a native connector of its own is given no code, and a save contacts nothing. A Qdrant
+#: source's collection tables are read with the paths and types its registered columns give.
+TABLE_WRITTEN_TYPES = frozenset({"qdrant"})
+
+
+def written_at_save(source_type: str) -> bool:
+    """Whether a source of ``source_type`` has its built-in code written when it is saved or a
+    configuration declaring it is applied: a built-in not of :data:`TABLE_WRITTEN_TYPES`."""
+    return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
+
+
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path``."""
-    if source_type in REACHED_TYPES:
+    whose code is written from its ``path``. A source of a :data:`TABLE_WRITTEN_TYPES` type
+    (REQ-2489, REQ-2491) is checked at its save where an engine attaches it."""
+    if source_type in REACHED_TYPES or source_type in TABLE_WRITTEN_TYPES:
         return Reached.of_row(row)
     return None
 
@@ -226,6 +241,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
     Python host."""
     module = module_of(source_type)
+    if source_type == "qdrant":  # REQ-2491
+        qdrant = module.QdrantCode.load(directory)
+        manifest = qdrant.manifest()
+        return manifest, qdrant.host_command(directory, manifest)
     if source_type == "trino":  # REQ-2486
         trino = module.TrinoCode.load(directory)
         manifest = trino.manifest()
@@ -440,6 +459,11 @@ async def _generate(
     """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
     source's capability settings, page bound and write settings are kept in ``mapping`` (in
     place). Whatever stops it is refused by name."""
+    if source_type in TABLE_WRITTEN_TYPES:
+        raise TypeError(
+            f"a {source_type} source's code is written from its registered tables "
+            "(write_from_tables), never from its save"
+        )
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
@@ -507,6 +531,45 @@ async def write(
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
+
+
+def write_from_tables(
+    source_id: str, source_type: str, mapping: dict, row: dict, tables: list[dict], ctx: Context
+) -> bool:
+    """REQ-2489: the code of a source of a :data:`TABLE_WRITTEN_TYPES` type written from its
+    ``sources`` ``row`` and its registered ``tables`` (``state.tables`` rows), and recorded in
+    ``mapping`` (in place) as :func:`write` records a save's. The source's folder takes the code
+    in one step per file, only where it holds other code (processes sharing the folder may write
+    it at once, with the same bytes). Each table the code does not serve is logged by name.
+    Whether ``mapping`` changed. Refused by name (:class:`BundleRefused`) when the code cannot be
+    written from them."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
+
+    module = module_of(source_type)
+    staging = Path(mkdtemp("builtin-code-", ctx.org_id))
+    try:
+        try:
+            config, secrets, unserved = module.configuration(source_id, row, tables)
+            module.write_code(staging, config)
+        except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
+            named = _refused(refused, source_id)
+            if named is refused:
+                raise  # already refused by name: raised as it is, never as its own cause
+            raise named from refused
+        generated = content_hash(staging)
+        directory = code_directory(ctx.org_id, source_id)
+        if content_hash(directory) != generated:
+            _replace_files(directory, staging)
+    finally:
+        shutil.rmtree(staging)
+    for table, why in unserved.items():
+        # One table the code cannot serve leaves the others served; it is not attached.
+        log.warning("source %r: table %r is not read live: %s", source_id, table, why)
+    recorded = {"code": {"kind": BUILTIN_KIND}, "secrets": secrets, "content_hash": generated}
+    changed = any(mapping.get(key) != value for key, value in recorded.items())
+    mapping.update(recorded)
+    return changed
 
 
 # -- a server whose folder does not hold the recorded code --------------------------------------------
