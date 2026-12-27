@@ -491,7 +491,7 @@ export function EntityPanel({
         </DetailTabList>
         <Tabs.Panel value="records" pt="sm">
           <RecordsTab
-            key={`${entity.name}|${record ?? ""}`}
+            key={`${entity.name}|${record ?? ""}|${entity.scan.built_at ?? ""}`}
             entity={entity.name}
             record={record}
             onRecord={onRecord}
