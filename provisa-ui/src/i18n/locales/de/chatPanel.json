@@ -69,6 +69,20 @@
       "failed": "Fehlgeschlagen",
       "unfinished": "Nicht abgeschlossen"
     },
-    "commandResult": "Befehlsergebnis: {{name}}"
+    "commandResult": "Befehlsergebnis: {{name}}",
+    "hint": {
+      "reshape": {
+        "tip": "Polly kann diese Ergebnisse für Sie filtern und sortieren.",
+        "request": "Filtere und sortiere diese Ergebnisse für mich."
+      },
+      "filterSample": {
+        "tip": "Polly kann diesen Filter auf alle Daten anwenden, nicht nur auf die geladenen Zeilen.",
+        "request": "Wende meinen Filter auf alle Daten an, nicht nur auf die geladenen Zeilen."
+      },
+      "askAgain": {
+        "tip": "Polly kann diese Frage Schritt für Schritt mit Ihnen klären.",
+        "request": "Hilf mir, eine Antwort zu finden auf: {{question}}"
+      }
+    }
   }
 }
