@@ -54,10 +54,10 @@ def _asked(refused) -> list[dict]:
 
 async def test_a_setting_that_names_the_host_does_not_send_the_secret_to_code(admin):  # noqa: F811
     await _put(admin, value=VALUE, hosts=[A], replace=False)
-    [use] = _asked(await sh.source_refusal(_info(), _code("rates", "1", {"about": f"https://{A}"})))
-    assert use["used_for"] == [
-        str(code_of("python", "rates", json.loads(_code("rates", "1").mapping_json)))
-    ]
+    given = _code("rates", "1", {"about": f"https://{A}"})
+    [use] = _asked(await sh.source_refusal(_info(), given))
+    # Its settings are part of its code's destination (secret_hosts._NOT_THE_CODE), never host A.
+    assert use["used_for"] == [str(code_of("python", "rates", json.loads(given.mapping_json)))]
 
 
 async def test_the_question_says_the_code_itself_is_given_the_value(admin):  # noqa: F811
