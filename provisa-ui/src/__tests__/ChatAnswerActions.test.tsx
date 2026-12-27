@@ -34,6 +34,7 @@ vi.mock("../context/AuthContext", () => ({
     displayName: null,
     email: null,
     picture: null,
+    capabilities: [],
   }),
 }));
 vi.mock("../api/mcpChat", () => ({
