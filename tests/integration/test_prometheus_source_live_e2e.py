@@ -156,6 +156,17 @@ def _config(source, prometheus_url: str) -> dict:
                 ],
             },
         ],
+        "relationships": [
+            {
+                "id": "teams-up",
+                "source_table_id": "teams",
+                "target_table_id": "up",
+                "source_column": "job",
+                "target_column": "job",
+                "cardinality": "one-to-many",
+                "graphql_alias": "samples",
+            }
+        ],
     }
 
 
