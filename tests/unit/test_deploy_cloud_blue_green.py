@@ -796,9 +796,12 @@ def test_the_front_door_is_closed_and_opened_with_its_cost_guard():
 
 
 def test_the_site_checks_go_to_the_private_address_while_a_tunnel_is_open():
-    for name in ("verify", "verify_api"):
+    for name in ("verify", "await_health"):
         body = _function(name)
         assert "site_curl -s" in body and "$(curl " not in body, name
+    # Both waits for /health are await_health's: the coordinator's too.
+    for name in ("verify_api", "ensure_coordinator"):
+        assert "await_health" in _function(name), name
     walk = _function("verify_sandbox_demos")
     assert '${SITE_CONNECT:+--connect "$SITE_CONNECT"}' in walk
     curl = _function("site_curl")

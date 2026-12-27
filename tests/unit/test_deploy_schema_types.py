@@ -172,9 +172,10 @@ def _layout_checks(dsn: str) -> list[Check]:
         return [*read_checks(conn, "public", "public"), *read_checks(conn, "org_default", "org")]
 
 
-def _check_rows(dsn: str) -> list[str]:
-    query = check_query(_layout_checks(dsn), redone_at_start(_SCHEMA_SQL))
-    return _mismatches(dsn, query)
+def _check_rows(dsn: str, expected: list[Check]) -> list[str]:
+    """The check query's rows on ``dsn``, against ``expected``: the checks read before the test
+    changed anything."""
+    return _mismatches(dsn, check_query(expected, redone_at_start(_SCHEMA_SQL)))
 
 
 def _run(dsn: str, *statements: str) -> None:
@@ -199,11 +200,13 @@ def test_the_throwaway_layout_has_the_checks_of_a_control_plane_laid_out_from_sc
 
 
 def test_a_control_plane_laid_out_from_schema_sql_has_every_check(control_plane):
-    assert _check_rows(control_plane.pg.dsn(control_plane.name)) == []
+    dsn = control_plane.pg.dsn(control_plane.name)
+    assert _check_rows(dsn, _layout_checks(dsn)) == []
 
 
 def test_an_older_check_is_named_with_the_statement_that_brings_it_to_schema_sql(control_plane):
     dsn = control_plane.pg.dsn(control_plane.name)
+    expected = _layout_checks(dsn)
     _run(
         dsn,
         "ALTER TABLE org_default.reference_citations"
@@ -212,7 +215,7 @@ def test_an_older_check_is_named_with_the_statement_that_brings_it_to_schema_sql
         " reference_citations_citer_kind_check"
         " CHECK (citer_kind IN ('tag', 'tag_assignment', 'dq_check'))",
     )
-    rows = _check_rows(dsn)
+    rows = _check_rows(dsn, expected)
     assert len(rows) == 1, rows
     assert rows[0].startswith(
         f"{CHECK_PREFIX}org_default.reference_citations: reference_citations_citer_kind_check is"
@@ -226,31 +229,33 @@ def test_an_older_check_is_named_with_the_statement_that_brings_it_to_schema_sql
         " 'term'::text])));"
     )
     _run(dsn, _statement(rows[0]))
-    assert _check_rows(dsn) == []
+    assert _check_rows(dsn, expected) == []
 
 
 def test_a_missing_check_and_one_schema_sql_has_not_are_named_in_public_and_org_schemas(
     control_plane,
 ):
     dsn = control_plane.pg.dsn(control_plane.name)
+    expected = _layout_checks(dsn)
     _run(
         dsn,
         "ALTER TABLE public.orgs DROP CONSTRAINT orgs_tier_check",
         "ALTER TABLE org_default.reference_citations ADD CONSTRAINT old_rule"
         " CHECK (cite_key <> '')",
     )
-    rows = _check_rows(dsn)
+    rows = _check_rows(dsn, expected)
     assert [_statement(row) for row in rows] == [
         "ALTER TABLE org_default.reference_citations DROP CONSTRAINT old_rule;",
         "ALTER TABLE public.orgs ADD CONSTRAINT orgs_tier_check CHECK (((tier IS NULL) OR"
         " (tier = ANY (ARRAY['free'::text, 'standard'::text, 'premium'::text]))));",
     ], rows
     _run(dsn, *(_statement(row) for row in rows))
-    assert _check_rows(dsn) == []
+    assert _check_rows(dsn, expected) == []
 
 
 def test_what_the_start_puts_right_itself_is_not_named(control_plane):
     dsn = control_plane.pg.dsn(control_plane.name)
+    expected = _layout_checks(dsn)
     assert "relationships_cardinality_check" in redone_at_start(_SCHEMA_SQL)
     _run(
         dsn,
@@ -261,4 +266,4 @@ def test_what_the_start_puts_right_itself_is_not_named(control_plane):
         # A column the table does not have yet comes with its check at the start.
         "ALTER TABLE public.orgs DROP COLUMN tier CASCADE",
     )
-    assert _check_rows(dsn) == []
+    assert _check_rows(dsn, expected) == []
