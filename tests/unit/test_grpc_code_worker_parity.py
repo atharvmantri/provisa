@@ -246,10 +246,11 @@ def shop(tmp_path: Path):
 
 
 class Served:
-    """A gRPC source's code started in the Rust worker."""
+    """A gRPC source's code, written as a save writes it, started in the Rust worker."""
 
     def __init__(self, directory: Path, config: dict) -> None:
-        code = gc.GrpcCode(config)
+        gc.write_code(directory, config)
+        code = gc.GrpcCode.load(directory)
         self.manifest = code.manifest()
         command = code.host_command(directory, self.manifest)
         grant = services.ServiceGrant(org_id="acme", source_id="grpc-src", secrets={})
