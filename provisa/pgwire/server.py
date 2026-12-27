@@ -1553,6 +1553,34 @@ def _describe_typed_array(
     types[i], oids[i] = described, None
 
 
+def _registered_json(declared: str) -> bool:  # REQ-1965
+    """Whether a result column is a registered column the wire describes as json: a JSON column
+    that does not record the subtype jsonb (REQ-2171)."""
+    from provisa.compiler.result_shape import RegisteredType
+
+    return isinstance(declared, RegisteredType) and _sql_type_to_bvtype(declared) is BVType.JSON
+
+
+def _describe_json(
+    i: int, declared: str, types: list[BVType], oids: list[int | None]
+) -> None:  # REQ-1965
+    """A result column that is a registered JSON column is described as JSON, as Describe says it,
+    whatever reads it: DuckDB returns a PostgreSQL source's jsonb as varchar, the source itself as
+    jsonb, and a copy that holds it as JSON as that."""
+    if types[i] in (BVType.TEXT, BVType.JSONB) and _registered_json(declared):
+        types[i], oids[i] = BVType.JSON, None
+
+
+def _json_sent_in_binary(formats: Sequence[int], read_shape: list[tuple[str, str]] | None) -> bool:
+    """Whether a registered JSON column of an undescribed read is asked for in binary (REQ-1965).
+    It is told to the client as json, and a source's jsonb has another binary form (a version byte
+    first), so the source's own bytes are not forwarded."""
+    if read_shape is None or not any(formats):
+        return False
+    each = formats if len(formats) > 1 else [formats[0]] * len(read_shape)
+    return any(f and _registered_json(declared) for f, (_name, declared) in zip(each, read_shape))
+
+
 def _duckdb_inet(value: Any) -> Any:  # REQ-2167
     """DuckDB's INET value (its ip_type, address and mask) as the address it is; an IPv6 address
     is held with its top bit flipped, so it orders as a signed integer."""
@@ -1819,6 +1847,9 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         for i, oid in enumerate(getattr(engine_result, "column_type_oids", None) or ()):
             if oid is not None:
                 self._type_oids[i] = oid
+        # After the OID the engine names: a PostgreSQL engine names the source's jsonb.
+        for i, (_name, declared) in enumerate(read_shape or ()):
+            _describe_json(i, declared, self._types, self._type_oids)
 
     def has_results(self) -> bool:
         return len(self._cols) > 0
@@ -3091,6 +3122,12 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # The type OIDs the client was told at Describe (None when the statement was not described)
         # — a raw-DataRow passthrough forwards the source's bytes only where they have that layout.
         described_oids = [_described_oid(t) for _, t in shape] if shape is not None else None
+        if (
+            result_fmt
+            and isinstance(governed, _Plan)
+            and _json_sent_in_binary(result_fmt, _undescribed_read_shape(governed, shape))
+        ):
+            result_fmt = None  # decoded, and encoded as json
 
         from provisa.pgwire._pipeline import serve_stream_through_cache
 
