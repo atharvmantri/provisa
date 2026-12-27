@@ -352,6 +352,13 @@ def syntax_error(sql: str) -> str | None:
     return None
 
 
+def statement_kinds(sql: str) -> list[str]:
+    """The kind of each statement ``sql`` holds as PostgreSQL's grammar (DuckDB's parser) reads it:
+    ``SELECT``, ``INSERT``, ``CALL`` ... Runs nothing; raises ``duckdb.ParserException`` when the
+    grammar does not read it (:func:`syntax_error` gives its words)."""
+    return [statement.type.name for statement in _parser().extract_statements(sql)]
+
+
 def local_catalog_connection() -> duckdb.DuckDBPyConnection:
     """Private in-memory DuckDB connection for pgwire's pg_catalog emulation (REQ-127,
     REQ-128, REQ-363). Independent of any federated engine's dialect — this connection

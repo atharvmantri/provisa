@@ -536,9 +536,38 @@ _COPY_RE = re.compile(r"^\s*COPY\b", re.IGNORECASE)
 _DECLARE_CURSOR_RE = re.compile(
     r"^\s*DECLARE\s+(?P<name>\"[^\"]+\"|[A-Za-z_][\w$]*)\s+"
     r"(?:BINARY\s+|INSENSITIVE\s+|ASENSITIVE\s+|(?P<scroll>NO\s+SCROLL|SCROLL)\s+)*"
-    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR\s+(?P<sql>.+?)\s*;?\s*$",
+    # An empty body is still a DECLARE, answered as PostgreSQL answers it (_cursor_body_refusal).
+    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR(?:\s+(?P<sql>.+?))?\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+
+#: What PostgreSQL's grammar reads as a statement of its own that DECLARE takes no cursor over: a
+#: data write or a definition. A statement Provisa serves nowhere (CALL, EXPLAIN) is refused as not
+#: served, as on every surface (REQ-264).
+_NO_CURSOR_KINDS = frozenset(
+    {"INSERT", "UPDATE", "DELETE", "MERGE_INTO", "CREATE", "CREATE_FUNC", "ALTER", "DROP"}
+)
+
+
+def _cursor_body_refusal(body: str) -> str | None:
+    """PostgreSQL's words when its DECLARE does not take ``body``, the one query a cursor is
+    declared over, answered 42601 as PostgreSQL answers it: an empty body, one its grammar does
+    not read, several statements, or a data write or definition. None when it takes it."""
+    from provisa.federation.duckdb_backend import statement_kinds, syntax_error
+
+    said = syntax_error(body)
+    if said is not None:
+        return said
+    kinds = statement_kinds(body)
+    if not kinds:
+        return "syntax error at end of input"
+    if len(kinds) > 1:
+        return "cannot insert multiple commands into a prepared statement"
+    if kinds[0] in _NO_CURSOR_KINDS:
+        return f'syntax error at or near "{body.split()[0]}"'
+    return None
+
+
 _FETCH_RE = re.compile(r"^\s*FETCH\b", re.IGNORECASE)
 _MOVE_RE = re.compile(r"^\s*MOVE\b", re.IGNORECASE)
 _CLOSE_CURSOR_RE = re.compile(
@@ -4686,7 +4715,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         m = _DECLARE_CURSOR_RE.match(stmt)
         assert m is not None  # caller only dispatches here on a match
         name = _normalize_cursor_name(m.group("name"))
-        inner_sql = m.group("sql")
+        inner_sql = m.group("sql") or ""
+        refused = _cursor_body_refusal(inner_sql)
+        if refused is not None:
+            self._send_pg_error("ERROR", "42601", refused)
+            ctx.mark_error()
+            return
         # PostgreSQL cursors are NO SCROLL (forward-only) unless SCROLL is given explicitly —
         # thread that through so _cursor_move can bound memory for the (overwhelmingly common)
         # forward-only case instead of buffering every row forever (REQ-1862 amendment 2026-09-25).
