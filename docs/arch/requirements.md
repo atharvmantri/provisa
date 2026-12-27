@@ -29907,3 +29907,25 @@ Maintainer 2026-12-27 (relates to [REQ-1938](#REQ-1938), [REQ-2463](#REQ-2463)):
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2502 · UI {#REQ-2502}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-27 (relates to [REQ-1908](#REQ-1908), [REQ-1437](#REQ-1437)): when query results include a binary column, probe whether a value is an image and show it as a thumbnail that opens on a click. (Claude, the detail the maintainer accepted:) (1) WHERE: the shared results grid, so the SQL explorer, the admin reports and the table preview all have it. The GraphQL, OData and natural-language result views are not part of this. (2) THE PROBE: in a column whose type is binary, the browser reads the first bytes of each value it already holds and recognizes PNG, JPEG, GIF and WebP by their signatures. No server call is made and nobody marks the column as an image. A text column is never probed. (3) IN THE CELL: an image shows as a thumbnail that fits the grid's row height, so rows do not grow. Only the rows on the current page are decoded. (4) ON A CLICK: a dialog shows the image at full size with its type, dimensions and size in bytes, and a download button. (5) BINARY THAT IS NOT A RECOGNIZED IMAGE: the cell reads Binary and its size, such as Binary, 48 KB, instead of the hex text, and a click offers the download. A null still shows as null. (6) COPY AND EXPORT ARE UNCHANGED: they give the value, not the thumbnail or the label. Large values are [REQ-2503](#REQ-2503).
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2503 · UI {#REQ-2503}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-27 (relates to [REQ-2502](#REQ-2502)): large binary values in the results grid. (Claude, the detail the maintainer accepted:) Today a binary value reaches the browser whole, as hex text at twice its size, so 100 rows of 2 MB photos are about 400 MB. (1) For a large binary value the grid receives only the value's first bytes, enough to recognize its type, and its size. (2) The cell shows the image's type and size, or Binary and its size, without a thumbnail. (3) A click fetches that one value and opens the dialog of [REQ-2502](#REQ-2502). The fetch runs under the person's own rights, with the same row and column rules as the query. (4) An export still holds the whole value. (5) This applies to the grid only: a client reading over any protocol still gets whole values. OPEN, for the maintainer before this is built: the size at which a value counts as large, and how the one value is found again when the result carries no key, as with a join, an aggregate or an arbitrary query.
+
+**Code:** —
+
+**Tests:** —

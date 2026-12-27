@@ -101173,3 +101173,90 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2494
   - REQ-2495
   notes: What OpenMetadata, DataHub, ServiceNow and dbt reveal about a database's host is a judgment, to be confirmed against each API when built. Depends on at least one type's source discovery being on main.
+- id: REQ-2502
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: UI
+  feature: explorers-results-grid
+  priority: SHOULD
+  type: ui
+  value: A person sees the pictures in a query's results, and a readable label for any other binary value, instead of hex text.
+  description: 'Maintainer 2026-12-27 (relates to REQ-1908, REQ-1437): when query results include a binary column, probe whether a value is an image and show it as a thumbnail that opens on a click. (Claude, the detail the maintainer accepted:) (1) WHERE: the shared results grid, so the SQL explorer, the admin reports and the table preview all have it. The GraphQL, OData and natural-language result views are not part of this. (2) THE PROBE: in a column whose type is binary, the browser reads the first bytes of each value it already holds and recognizes PNG, JPEG, GIF and WebP by their signatures. No server call is made and nobody marks the column as an image. A text column is never probed. (3) IN THE CELL: an image shows as a thumbnail that fits the grid''s row height, so rows do not grow. Only the rows on the current page are decoded. (4) ON A CLICK: a dialog shows the image at full size with its type, dimensions and size in bytes, and a download button. (5) BINARY THAT IS NOT A RECOGNIZED IMAGE: the cell reads Binary and its size, such as Binary, 48 KB, instead of the hex text, and a click offers the download. A null still shows as null. (6) COPY AND EXPORT ARE UNCHANGED: they give the value, not the thumbnail or the label. Large values are REQ-2503.'
+  scenario: 'Given a table with a binary column holding a PNG in one row, 48 KB that is no known image in a second, and null in a third
+
+
+    When a person queries it in the SQL explorer
+
+
+    Then the first row shows a thumbnail, the second shows Binary, 48 KB, and the third shows null
+
+
+    And the rows are the same height as in a result with no binary column
+
+
+    And showing them made no further server call
+
+
+    Given the person clicks the thumbnail
+
+
+    Then a dialog shows the full image with its type, dimensions and size, and a download button
+
+
+    Given the person exports the result as CSV
+
+
+    Then the binary column holds the same text as before this requirement
+
+
+    Given a text column whose value is the hex text of a PNG
+
+
+    Then the cell shows that text'
+  related_reqs:
+  - REQ-1437
+  - REQ-1444
+  - REQ-1908
+  - REQ-2503
+- id: REQ-2503
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: UI
+  feature: explorers-results-grid
+  priority: SHOULD
+  type: behavioral
+  value: Browsing a table of photos does not download every photo in full.
+  description: 'Maintainer 2026-12-27 (relates to REQ-2502): large binary values in the results grid. (Claude, the detail the maintainer accepted:) Today a binary value reaches the browser whole, as hex text at twice its size, so 100 rows of 2 MB photos are about 400 MB. (1) For a large binary value the grid receives only the value''s first bytes, enough to recognize its type, and its size. (2) The cell shows the image''s type and size, or Binary and its size, without a thumbnail. (3) A click fetches that one value and opens the dialog of REQ-2502. The fetch runs under the person''s own rights, with the same row and column rules as the query. (4) An export still holds the whole value. (5) This applies to the grid only: a client reading over any protocol still gets whole values. OPEN, for the maintainer before this is built: the size at which a value counts as large, and how the one value is found again when the result carries no key, as with a join, an aggregate or an arbitrary query.'
+  scenario: 'Given a table with a key and a binary column holding a 2 MB JPEG in each of 100 rows
+
+
+    When a person queries it in the SQL explorer
+
+
+    Then each cell shows JPEG and its size, and the response does not hold the images
+
+
+    Given the person clicks one cell
+
+
+    Then that one image is fetched under the person''s rights and shown in the dialog
+
+
+    Given the person exports the result
+
+
+    Then the export holds the whole values
+
+
+    Given another client reads the same query over pgwire
+
+
+    Then it receives the whole values'
+  related_reqs:
+  - REQ-029
+  - REQ-1444
+  - REQ-1908
+  - REQ-2502
+  notes: Built after REQ-2502. The two open questions are product decisions to bring to the maintainer first.
