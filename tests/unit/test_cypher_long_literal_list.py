@@ -97,15 +97,13 @@ def _replayed(n: int) -> str:
 
 
 def _parse_seconds(n: int) -> float:
-    """The least CPU time this thread took to parse it, of three parses. The wall clock also counts
-    the other threads and test workers that ran meanwhile, which is not the parser's time."""
+    """The CPU time this thread took to parse it. The wall clock also counts the other threads and
+    test workers that ran meanwhile. Each length is parsed once: a parsed text is kept, so a second
+    parse of it times the lookup."""
     statement = _replayed(n)
-    took = []
-    for _ in range(3):
-        start = time.thread_time()
-        parse_cypher_statement(statement)
-        took.append(time.thread_time() - start)
-    return min(took)
+    start = time.thread_time()
+    parse_cypher_statement(statement)
+    return time.thread_time() - start
 
 
 def test_a_long_literal_list_parses_in_time_linear_in_its_length():
