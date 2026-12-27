@@ -106,6 +106,9 @@ async def page(org, monkeypatch):  # noqa: F811
 
     model, limiter = _Model(), _Limiter()
     state = org.state
+    # REQ-2469 (amended 2026-12-24): Ask your data is an agent, so its reader holds chat; chat
+    # reads no data by itself, so the reader keeps the right that reads it.
+    state.roles["analyst"]["capabilities"] = [*state.roles["analyst"]["capabilities"], "chat"]
     state.response_cache_store = RedisCacheStore(None)
     state.redis_url = None
     state.model_stamp = next(_stamps)  # the embedded store outlives a test
@@ -316,7 +319,7 @@ async def test_a_model_that_reasons_first_has_room_to_answer_within_its_own_limi
 async def test_without_the_right_to_ask_the_model_is_not_reached(page):
     page.state.roles["analyst"]["capabilities"] = ["usage"]
     resp = await page.ask()
-    assert resp.status_code == 403 and "query_development" in resp.text
+    assert resp.status_code == 403 and "chat" in resp.text
     assert page.model.sent == []
 
 
