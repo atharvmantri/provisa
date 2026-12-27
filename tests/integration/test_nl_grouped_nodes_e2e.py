@@ -54,7 +54,8 @@ def _graphql(said: str) -> str:
     """The shape the screenshot's model wrote, in the names the SDL it was sent gives: the
     inquiries group-by root, grouped by its pet key, each group's rows with their pet's species."""
     # The SDL's field, by its typed by: argument -- the prompt's own example names the root too.
-    root = re.search(r"\b(\w*inquiries_group_by)\(\s*by:\s*\[(\w+)!\]!", said)
+    # Spelled by the served convention: the harness's apollo_graphql serves inquiriesGroupBy.
+    root = re.search(r"\b(\w*inquiries(?:_group_by|GroupBy))\(\s*by:\s*\[(\w+)!\]!", said)
     assert root is not None, "the SDL sent names no inquiries group-by root"
     values = re.search(r"enum " + root.group(2) + r"\s*\{([^}]*)\}", said)
     assert values is not None, root.group(2)
