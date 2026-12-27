@@ -26,7 +26,7 @@
 
 ## Все источники {: #all-sources }
 
-Provisa регистрирует **86** типов источников — те, что предлагает форма Sources. Приведённые ниже таблицы охватывают все 86; индекс — это счётчик.
+Provisa регистрирует **87** типов источников — те, что предлагает форма Sources. Приведённые ниже таблицы охватывают все 87; индекс — это счётчик.
 
 | # | Группа | Типы источников |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa регистрирует **86** типов источников — те
 | 52–56 | [На основе файлов](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Наблюдаемость и прочее](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [Корпоративный SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–80 | [API-источники](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker, SAP |
-| 81 | [GovData](#govdata) | `govdata` |
-| 82–83 | [Проверки качества данных](#data-quality-checkers) | `soda`, `great_expectations` |
-| 84 | [Профайлер данных](#data-profiler) | `data_profiler` |
-| 85 | [Наборы данных Kaggle](#kaggle-datasets) | Kaggle (загружается через форму Sources; регистрируется как источник `files` — см. [Наборы данных Kaggle](#kaggle-datasets)) |
-| 86 | [Wikipedia](#wikipedia) | Wikipedia (регистрируется как источник `files`, который обходит указанные страницы — см. [Wikipedia](#wikipedia)) |
+| 68–81 | [API-источники](#api-sources) | `openapi`, `odata`, `powerbi`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker, SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [Проверки качества данных](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [Профайлер данных](#data-profiler) | `data_profiler` |
+| 86 | [Наборы данных Kaggle](#kaggle-datasets) | Kaggle (загружается через форму Sources; регистрируется как источник `files` — см. [Наборы данных Kaggle](#kaggle-datasets)) |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia (регистрируется как источник `files`, который обходит указанные страницы — см. [Wikipedia](#wikipedia)) |
 
 Справочник по каждому типу источника, поддерживаемому Provisa. «Прямой драйвер» означает, что однопоточные запросы выполняются напрямую к источнику (менее 100 мс). «Имя коннектора» — это федеративный коннектор, используемый, когда источник участвует в многопоточных (multi-source) JOIN.
 

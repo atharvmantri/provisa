@@ -62,6 +62,12 @@ def http(monkeypatch, serve_deployment_org):
         *, multitenant: bool, source: str, pin: str | None, roles: tuple[str, ...] = ("analyst",)
     ) -> dict[str, Any]:
         serve_deployment_org("root" if multitenant else "acme")
+        # The runtimes below go in a copy of the registry's, put back when the test ends, before
+        # the org id is (monkeypatch undoes its attributes newest first, and every attribute before
+        # any item): the deployment org's own runtime, moved to this org's key just above, holds
+        # the deployment's cache store, and replaced in place it was lost to every later test of
+        # the worker.
+        monkeypatch.setattr(state.org_registry, "_runtimes", dict(state.org_registry._runtimes))
         for org in ("root", "acme"):
             for env, area in _AREA.items():
                 # The deployment's own runtime is the one served as "root" or "acme" here

@@ -21,14 +21,8 @@ import type { AgentBlock, AgentValue } from "../../../api/agents";
 import type { MadeDetail } from "../../../hooks/useMcpChat";
 import { getStored, removeStored } from "../../../lib/browserStorage";
 import { act, render, screen, waitFor, within } from "../../../test-utils/render";
-import {
-  barsOf,
-  chartColumns,
-  chartShape,
-  opensAsChart,
-  withCategory,
-  withMeasure,
-} from "../../nl/answer";
+import { chartColumns, chartShape, opensAsChart, withCategory, withMeasure } from "../../nl/answer";
+import { barsOf } from "../../nl/bars";
 
 // The roles acted as, which a test may change.
 const acting = vi.hoisted(() => ({ roles: "analyst,steward" }));
