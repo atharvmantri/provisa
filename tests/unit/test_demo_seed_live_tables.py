@@ -201,3 +201,13 @@ def test_a_source_the_engine_cannot_reach_is_refused_not_taken_for_read_live(mon
     monkeypatch.setattr("provisa.federation.strategy.federate", _unreachable)
     with pytest.raises(UnreachableSource):
         replica_routing.reads_in_place(_sources()["pg"], _reg(1, _LIVE), _ENGINE, promoted=False)
+
+
+def test_an_elasticsearch_index_is_read_live_on_the_sandbox_engine():
+    """REQ-2487: the reviews demo's index, which its bundle's seed carries a replica of, is read
+    live on DuckDB (the sandbox tier's engine) through its built-in code source."""
+    engine = build_engine("duckdb")
+    source = Source(id="reviews", type=SourceType.elasticsearch, host="h", port=9200, cache_ttl=300)
+    index = _reg(1, ("reviews", "default", "reviews_reviews_f5eae406"))
+    assert replica_routing.reads_in_place(source, index, engine, promoted=False) is True
+    assert replica_routing.reads_replica(source, index, engine, promoted=False) is False
