@@ -59,7 +59,7 @@ from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
 
-from pyparsing import MatchFirst, Suppress
+from pyparsing import MatchFirst, ParseElementEnhance, ParseExpression, ParserElement, Suppress
 from rdflib import BNode, Literal as RdfLiteral, URIRef, Variable as RdfVariable
 from rdflib.paths import AlternativePath, InvPath, MulPath, NegatedPath, Path, SequencePath
 from rdflib.plugins.sparql.algebra import translateQuery
@@ -862,6 +862,31 @@ def _keep_negated_inverse_iris() -> None:
 
 
 _keep_negated_inverse_iris()
+
+
+def _parse_outside_packrat_cache() -> None:
+    """Parse SPARQL outside pyparsing's packrat cache. The cache is one per process, sized for the
+    Cypher expression grammar's nested literals (provisa.cypher.expr_parser, 16 384 entries), and
+    every parse through it holds its process-wide lock. rdflib's grammar gains nothing from it:
+    through it, the 41-51 KB SPARQL a term's graph opens as took 21-28 s to parse on a CI runner
+    (run 52165587512), about six times its uncached time, half the request's 60 s timeout. Each
+    element of the grammar, the rule replaced above included, parses uncached."""
+    seen: set[int] = set()
+    stack: list[ParserElement] = [_rdf_parser.QueryUnit, _rdf_parser.UpdateUnit]
+    while stack:
+        element = stack.pop()
+        if id(element) in seen:
+            continue
+        seen.add(id(element))
+        setattr(element, "_parse", element._parseNoCache)
+        stack.extend(element.ignoreExprs)
+        if isinstance(element, ParseExpression):
+            stack.extend(element.exprs)
+        elif isinstance(element, ParseElementEnhance) and element.expr is not None:
+            stack.append(element.expr)
+
+
+_parse_outside_packrat_cache()
 
 
 def _negated_member(arg: Any) -> tuple[Any, bool]:
