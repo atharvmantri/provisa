@@ -56,6 +56,19 @@ class ViewBeingRebuilt(ReadRefused):
         self.params = {"view": view}
 
 
+class ViewNotBuilt(ReadRefused):
+    """A view read from its stored rows alone that has never been built (REQ-1922)."""
+
+    code = "data.view_not_built"
+
+    def __init__(self, view: str) -> None:
+        super().__init__(
+            f"the view {view!r} has not been built yet; it can be read once its first build has "
+            "finished"
+        )
+        self.params = {"view": view}
+
+
 def _store_alone(mv: "MVDefinition", state: Any) -> bool:
     """Whether the view ``mv`` builds is read from its stored rows alone. A domain's library table
     (REQ-2282) is not judged: its definition is Provisa's, and it is kept a document at a time."""
@@ -215,7 +228,9 @@ async def refuse_redefined(
     left = await settle(state, [by_view[view] for view in sorted(read)])
     if left and building is None:
         assert left[0].view is not None
-        raise ViewBeingRebuilt(view_table(left[0].view))
+        named = view_table(left[0].view)
+        unbuilt = left[0].built is None and left[0].recorded is None
+        raise ViewNotBuilt(named) if unbuilt else ViewBeingRebuilt(named)
 
 
 # --- the rebuild ----------------------------------------------------------------------------------

@@ -319,6 +319,9 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
+        # REQ-1922: the views declared materialized: read from their stored rows, by their own
+        # rules alone.
+        _own_rules: set[str] = set()
         from provisa.entities.served import stored_view_of as _entity_view_of
         from provisa.reference_library.domain_tables import owned_kind
 
@@ -388,15 +391,15 @@ async def _register_user_views_in_state(
             _view_columns.setdefault(_c.table_id, []).append(_c.column_name)
         for _vr in _view_rows:
             # Store the *semantic* view SQL; _compile_view_sqls rewrites it to a physical plan.
-            # EVERY user view (materialized or not) goes into view_sql_map so the query path can
-            # inline-expand it live. A materialized view is ALSO registered as an MV below — the query
-            # path expands the view and, when its MV is fresh, the optimize stage (view_reinject)
-            # redirects to the materialized table. Without the view_sql_map entry a materialized-but-unrefreshed view
-            # is unqueryable: its raw source catalog (e.g. __derived__) reaches the engine and fails
-            # with "Catalog __derived__ does not exist".
+            # EVERY user view (materialized or not) goes into view_sql_map: a plain one as its SQL,
+            # which the query path expands inline, a materialized one as the read of its stored
+            # table, also registered as an MV below. Without the entry its raw source catalog
+            # (e.g. __derived__) reaches the engine and fails with "Catalog __derived__ does not
+            # exist".
             _semantic_sql = _defined_sql(_vr)
             # Keyed by its schema and name: a reference is the view only under its own schema.
             _key = view_key(_vr["schema_name"], _vr["table_name"])
+            _declared = bool(_vr["materialize"])
             # REQ-1162, REQ-2109: reconstruct the bitemporal spec from the persisted declaration;
             # a materialized view declaring none may inherit its versions from the one versioned
             # table it groups (None = ordinary).
@@ -442,9 +445,9 @@ async def _register_user_views_in_state(
                     with_inherited_read_columns(
                         next(t for t in tables if t["id"] == _vr["id"]), _bt_spec
                     )
-            elif _stored_alone(_vr, _transforms, _code_commands):
+            elif _vr.get("materialize") or _stored_alone(_vr, _transforms, _code_commands):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
-                # it reads.
+                # it reads. REQ-1922: a view declared materialized is read from its stored rows too.
                 from provisa.mv.models import stored_table_ref
 
                 _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
@@ -461,6 +464,10 @@ async def _register_user_views_in_state(
                     _owned_reads.add(_key)
             else:
                 _view_map[_key] = _semantic_sql
+            if _declared and not _stored_alone(_vr, _transforms, _code_commands):
+                # REQ-1922: published as a table. One landed for a transform or a code command it
+                # applies stays held to its inputs' rules (REQ-2131, REQ-2249).
+                _own_rules.add(_key)
             if _vr.get("materialize"):
                 from provisa.mv.models import MVDefinition, MVStatus
                 from provisa.mv.readable_inputs import read_table_names
@@ -595,10 +602,12 @@ async def _register_user_views_in_state(
             _bt_reads.pop(_name, None)
             _stored_reads.discard(_name)
             _owned_reads.discard(_name)
+            _own_rules.discard(_name)
         state.view_sql_map = _view_map
         state.bitemporal_view_reads = _bt_reads
         state.stored_view_reads = _stored_reads
         state.owned_view_reads = _owned_reads  # REQ-2282
+        state.own_rules_views = _own_rules  # REQ-1922
         # REQ-2109: a bitemporal table updated in place keeps its versions in a log Provisa
         # captures, an MV of its own refreshed on that MV's interval.
         from provisa.mv.bitemporal_capture import register_logs

@@ -977,6 +977,15 @@ class AppState:
         self._active_runtime().owned_view_reads = value
 
     @property
+    def own_rules_views(self) -> set[str]:
+        """REQ-1922: the views declared materialized, each judged by its own rules alone."""
+        return self._active_runtime().own_rules_views
+
+    @own_rules_views.setter
+    def own_rules_views(self, value: set[str]) -> None:
+        self._active_runtime().own_rules_views = value
+
+    @property
     def view_registration_failure(self) -> Exception | None:
         """Why the last build's view registration registered nothing, or None when it ran."""
         return self._active_runtime().view_registration_failure
@@ -3741,6 +3750,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.bitemporal_view_reads = model.bitemporal_view_reads
     _rt.stored_view_reads = model.stored_view_reads
     _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.own_rules_views = model.own_rules_views  # REQ-1922
     _rt.stored_inputs = model.stored_inputs  # REQ-1914
     _rt.class_tables = model.class_tables
     _rt.refused_classes = model.refused_classes
