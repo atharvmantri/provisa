@@ -1190,7 +1190,11 @@
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
-      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}"
+      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
+      "no_widget": "The page of {{name}} has no block {{at}}",
+      "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
+      "value_refused": "A page value was refused: {{reason}}",
+      "widget_refused": "The data of this widget was refused: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

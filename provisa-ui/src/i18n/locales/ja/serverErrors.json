@@ -1190,7 +1190,11 @@
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
       "no_chat_page": "エージェント {{name}} にはチャットページがありません",
-      "name_taken": "名前 {{name}} は Provisa に付属するエージェントが使用しています。別の名前を選んでください。"
+      "name_taken": "名前 {{name}} は Provisa に付属するエージェントが使用しています。別の名前を選んでください。",
+      "no_widget": "{{name}} のページにブロック {{at}} はありません",
+      "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
+      "value_refused": "ページの値が拒否されました: {{reason}}",
+      "widget_refused": "このウィジェットのデータは拒否されました: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

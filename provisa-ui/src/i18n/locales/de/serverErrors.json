@@ -1190,7 +1190,11 @@
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
       "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
-      "name_taken": "Der Name {{name}} gehört bereits einem Agenten, den Provisa mitliefert. Wählen Sie einen anderen Namen."
+      "name_taken": "Der Name {{name}} gehört bereits einem Agenten, den Provisa mitliefert. Wählen Sie einen anderen Namen.",
+      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
+      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
+      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

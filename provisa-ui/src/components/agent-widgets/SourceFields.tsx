@@ -11,9 +11,10 @@
 // REQ-2465 (ONE CHART WIDGET, TWO SOURCES): the fields of an agent's form that say what a data
 // widget reads and which page values narrow it.
 
-import { NumberInput, TextInput, Textarea } from "@mantine/core";
+import { NumberInput, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { AgentBlock, AgentDefinition, WidgetParameter, WidgetSource } from "../../api/agents";
+import { CodeEditorField } from "../CodeEditorField";
 import { FormField } from "../form/FormLayout";
 import { MultiSelect } from "../MultiSelect";
 import { Select, TagsInput } from "../Select";
@@ -58,15 +59,13 @@ export function SourceFields({
       </FormField>
       {source !== null && source.kind === "query" && (
         <>
-          <FormField size="full">
-            <Textarea
+          <FormField size="full" hint={t("agents.sourceSqlHelp")}>
+            <CodeEditorField
               label={t("agents.sourceSql")}
-              description={t("agents.sourceSqlHelp")}
-              autosize
-              minRows={2}
+              language="sql"
               required
               value={source.sql}
-              onChange={(e) => put({ sql: e.currentTarget.value })}
+              onChange={(sql) => put({ sql })}
             />
           </FormField>
           <FormField size="medium">

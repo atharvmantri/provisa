@@ -1190,7 +1190,11 @@
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
       "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
-      "name_taken": "Il nome {{name}} appartiene già a un agente fornito con Provisa. Scegli un altro nome."
+      "name_taken": "Il nome {{name}} appartiene già a un agente fornito con Provisa. Scegli un altro nome.",
+      "no_widget": "La pagina di {{name}} non ha il blocco {{at}}",
+      "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
+      "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
+      "widget_refused": "I dati di questo widget sono stati negati: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",

@@ -17,17 +17,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  Alert,
-  Button,
-  Loader,
-  NumberInput,
-  Paper,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Button, Loader, NumberInput, Paper, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { useTranslation } from "react-i18next";
 import type { AgentValue, WidgetRows, WidgetSource } from "../../api/agents";
 import type { AgentResultValue } from "../../hooks/useMcpChat";

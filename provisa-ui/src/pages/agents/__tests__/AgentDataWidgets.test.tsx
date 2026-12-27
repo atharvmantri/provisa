@@ -1,0 +1,268 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 9d1e7b52-6a04-4c3f-8e21-b5f0a7c3d914
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2465 (AN AGENT IS ALIGNED ON ONE KIND OF RESPONSE; A FILTER IS A PAGE VALUE): a
+// profitability agent whose page holds data widgets opens with them drawn, without a call to a
+// model. A message changes what they show, and Reset returns to the opening view.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route, Routes } from "react-router-dom";
+import type { AgentBlock } from "../../../api/agents";
+import { removeStored } from "../../../lib/browserStorage";
+import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
+
+const idb = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("idb-keyval", () => ({
+  get: vi.fn(async (k: string) => idb.get(k)),
+  set: vi.fn(async (k: string, v: unknown) => void idb.set(k, v)),
+  del: vi.fn(async (k: string) => void idb.delete(k)),
+  keys: vi.fn(async () => [...idb.keys()]),
+}));
+vi.mock("../../../context/AuthContext", async (original) => ({
+  ...(await original<typeof import("../../../context/AuthContext")>()),
+  useAuth: () => ({
+    capabilities: ["chat"],
+    loading: false,
+    role: { id: "analyst" },
+    actingRoles: "analyst",
+    availableRoles: [{ id: "analyst" }],
+    selectedRole: { id: "analyst" },
+    selectedRoles: [{ id: "analyst" }],
+    derivedRoles: [],
+    selectedDerivedRoles: [],
+    roles: [],
+    displayName: "Ada",
+  }),
+}));
+
+import { AgentPage } from "../../AgentPage";
+
+const OFFER = {
+  name: "profitability",
+  domainId: "finance",
+  purpose: "Profitability by region",
+  domains: ["finance"],
+  commands: [],
+  openingMessage: "Profit by region, as of today.",
+  suggestedQuestions: ["Why did the west fall?"],
+  chatPage: true,
+  uri: "provisa://acme/finance/agents/profitability",
+  shipped: false,
+};
+const block = (widget: string, parameters: Record<string, unknown>): AgentBlock => ({
+  widget,
+  width: "whole",
+  parameters,
+});
+const source = (kind: string, more: Record<string, unknown>) => ({
+  kind,
+  name: "",
+  sql: "",
+  values: [],
+  by: [],
+  ...more,
+});
+const LAYOUT = [
+  block("filter", {
+    name: "region",
+    label: "Region",
+    type: "choice",
+    options: ["east", "west"],
+    default: "east",
+  }),
+  block("number", {
+    source: source("metric", { name: "finance.profit" }),
+    filters: { region: "region" },
+    column: "value",
+    label: "Profit",
+  }),
+  block("table", {
+    source: source("query", {
+      sql: "SELECT product, margin FROM finance.margins WHERE region = $1",
+      values: ["region"],
+    }),
+    filters: {},
+    label: "Margins",
+  }),
+  block("button", { label: "Explain the margins", does: "ask", target: "Explain the margins" }),
+  block("conversation", { place: "page" }),
+];
+
+interface Read {
+  at: number;
+  values: Record<string, unknown>;
+}
+let reads: Read[];
+let refuse: number | null;
+let chats: string[];
+interface Turn {
+  body: Record<string, unknown>;
+  answer: (...events: Record<string, unknown>[]) => void;
+}
+let turns: Turn[];
+
+const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code });
+const PROFIT: Record<string, number> = { east: 1200, west: 300 };
+
+function rows(at: number, values: Record<string, unknown>) {
+  const region = String(values.region);
+  const answer =
+    at === 1
+      ? { columns: ["value"], rows: [{ value: PROFIT[region] }] }
+      : { columns: ["product", "margin"], rows: [{ product: `${region}-widget`, margin: 0.4 }] };
+  return {
+    ...answer,
+    total_rows: 1,
+    truncated: false,
+    at: "2026-12-26T09:00:00Z",
+    statement: null,
+  };
+}
+
+function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
+  if (url.endsWith("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
+  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
+  if (url.endsWith("/admin/agent-definitions")) return json({ agents: [] });
+  if (url.endsWith("/admin/agents/profitability")) return json(OFFER);
+  if (url.endsWith("/profitability/page"))
+    return json({ settings: [], page: "own", views: ["results", "chat"], layout: LAYOUT });
+  if (url.endsWith("/profitability/contract"))
+    return json({
+      ask: [{ name: "question", type: "text", required: true, default: null, options: [] }],
+      results: [],
+    });
+  const widget = url.match(/\/profitability\/widgets\/(\d+)\/rows$/);
+  if (widget) {
+    const at = Number(widget[1]);
+    const values = (JSON.parse(init!.body as string) as { values: Record<string, unknown> }).values;
+    reads.push({ at, values });
+    if (at === refuse)
+      return json(
+        {
+          detail: "",
+          code: "agents.widget_refused",
+          params: { reason: "analyst may not read finance.margins" },
+        },
+        403,
+      );
+    return json(rows(at, values));
+  }
+  if (url.endsWith("/admin/mcp/chat")) {
+    chats.push(url);
+    return new Promise((resolve) => {
+      turns.push({
+        body: JSON.parse(init!.body as string),
+        answer: (...events) =>
+          resolve(
+            new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), {
+              status: 200,
+            }),
+          ),
+      });
+    });
+  }
+  throw new Error(`nothing answers ${url}`);
+}
+
+beforeEach(() => {
+  removeStored("agents.view.profitability");
+  idb.clear();
+  reads = [];
+  refuse = null;
+  chats = [];
+  turns = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+    answered(String(url), init),
+  );
+});
+afterEach(() => vi.restoreAllMocks());
+
+function open() {
+  return render(
+    <Routes>
+      <Route path="/agents/:name" element={<AgentPage />} />
+    </Routes>,
+    { initialEntries: ["/agents/profitability"] },
+  );
+}
+
+const widget = (at: number) => screen.getByTestId(`agent-widget-${at}`);
+const drawnFor = async (region: string) => {
+  await waitFor(() => expect(widget(1)).toHaveTextContent(PROFIT[region].toLocaleString("en")));
+  await waitFor(() => expect(widget(2)).toHaveTextContent(`${region}-widget`));
+};
+
+describe("a profitability agent with data widgets", () => {
+  it("opens with its widgets drawn and no call to a model", async () => {
+    open();
+    await screen.findByTestId("agent-widget-1");
+    await drawnFor("east");
+    expect(screen.getByTestId("agent-filter-region")).toHaveValue("east");
+    expect(screen.getByTestId("agent-widget-1-at")).toBeInTheDocument();
+    expect(reads.filter((r) => r.at === 1)[0].values).toEqual({ region: "east" });
+    expect(chats).toEqual([]);
+    // At the opening there is nothing to reset to.
+    expect(screen.getByTestId("agent-reset")).toBeDisabled();
+  });
+
+  it("reads again with a page value the person sets", async () => {
+    open();
+    await drawnFor("east");
+    fireEvent.click(screen.getByTestId("agent-filter-region"));
+    fireEvent.click(await screen.findByRole("option", { name: "west", hidden: true }));
+    await drawnFor("west");
+    expect(reads.at(-1)!.values).toEqual({ region: "west" });
+    expect(chats).toEqual([]);
+  });
+
+  it("is changed by a message, gives the page values with it, and Reset returns the opening", async () => {
+    open();
+    await drawnFor("east");
+    fireEvent.click(screen.getByTestId("agent-button"));
+    await waitFor(() => expect(turns).toHaveLength(1));
+    expect(turns[0].body.values).toEqual({ region: "east" });
+    turns[0].answer(
+      {
+        type: "results",
+        version: {
+          shows: "Profit in the west",
+          changed: "The region is west",
+          at: "2026-12-26T09:05:00Z",
+          results: {},
+          now: { values: { region: "west" } },
+          values: { region: "west" },
+        },
+      },
+      { type: "text", text: "The west sells fewer widgets." },
+      { type: "done" },
+    );
+    await drawnFor("west");
+    expect(screen.getByTestId("agent-filter-region")).toHaveValue("west");
+    const reset = screen.getByTestId("agent-reset");
+    await waitFor(() => expect(reset).toBeEnabled());
+    fireEvent.click(reset);
+    await drawnFor("east");
+    expect(screen.getByTestId("agent-filter-region")).toHaveValue("east");
+    // Reset keeps the conversation.
+    expect(screen.getByTestId("agent-conversation")).toHaveTextContent(
+      "The west sells fewer widgets.",
+    );
+    expect(turns).toHaveLength(1);
+  });
+
+  it("says in its place that a widget was refused, and draws the others", async () => {
+    refuse = 2;
+    open();
+    expect(await screen.findByTestId("agent-widget-2-refused")).toHaveTextContent(
+      "analyst may not read finance.margins",
+    );
+    await waitFor(() => expect(widget(1)).toHaveTextContent("1,200"));
+  });
+});
