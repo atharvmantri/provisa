@@ -634,7 +634,7 @@ The vendor field accepts any `aisuite`-compatible vendor (`anthropic`, `openai`,
 
 ### Reading an unstructured PDF
 
-This section covers plain text (`.txt`) documents too. The heading keeps its name because the help on **Admin → AI Models** links to it.
+This section covers plain text (`.txt`) documents as well as PDFs.
 
 A PDF with bookmarks, heading numbers that run in sequence, or headings set clearly apart from the body text is read by the reference library's rules alone. Plain text is read by the same rules, with the cues it can carry: a short line standing alone, all capitals, a line underlined by a row of `=` or `-`, a line ending in a colon over an indented block, and blank lines between blocks. A document with none of these is read by position, and its sections are guesses. For such a document the org's model can decide how it is read.
 
@@ -663,8 +663,8 @@ The rules then apply that profile to every line. The table of contents and the i
 - it names no table of contents, no index and no heading level;
 - it leaves out every page or line;
 - a heading level has the body text's style, with no heading number to tell it apart;
-- no line of the document has a heading level's style.
-- it makes so many lines headings that they are body text, not headings.
+- no line of the document has a heading level's style;
+- it makes more than a third of the body's lines headings.
 
 The profile is kept with the document by its content, so an unchanged file is never sent again and its sections stay the same across rescans. A steward may correct the profile on the document's detail panel: a PDF's correction gives pages and type styles, a plain text's gives lines and text cues. The correction is checked the same way and replaces the model's profile until the file changes.
 

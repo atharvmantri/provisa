@@ -14,12 +14,16 @@ import { useTranslation } from "react-i18next";
 export interface NumberSeparators {
   thousandSeparator: string;
   decimalSeparator: string;
+  allowedDecimalSeparators: string[];
   thousandsGroupStyle: "thousand" | "lakh";
 }
 
 /** The language's own digit-group and decimal separators, both from one place, so a number input
  * never gets a thousands separator whose default decimal separator is the same character (a
- * language that groups by a point marks decimals by a comma). Hindi groups in lakhs. */
+ * language that groups by a point marks decimals by a comma). Only the language's decimal
+ * separator marks decimals: NumberInput otherwise takes both "." and "," as one, so a group
+ * separator typed or pasted (12,345.5 in English, 12.345,5 in German) would become a decimal
+ * point. Hindi groups in lakhs. */
 export function numberSeparators(language: string): NumberSeparators {
   const parts = new Intl.NumberFormat(language).formatToParts(10000000.5);
   const of = (type: Intl.NumberFormatPartTypes): string => {
@@ -30,9 +34,11 @@ export function numberSeparators(language: string): NumberSeparators {
   // Lakh grouping writes ten million as 1,00,00,000: its integer groups after the first are two
   // digits wide.
   const groups = parts.filter((p) => p.type === "integer").map((p) => p.value.length);
+  const decimalSeparator = of("decimal");
   return {
     thousandSeparator: of("group"),
-    decimalSeparator: of("decimal"),
+    decimalSeparator,
+    allowedDecimalSeparators: [decimalSeparator],
     thousandsGroupStyle: groups.length > 3 && groups[1] === 2 ? "lakh" : "thousand",
   };
 }

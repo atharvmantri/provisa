@@ -13,6 +13,7 @@
 // Typing, pasting and saving a number gives the same value in every language.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, screen, waitFor } from "../test-utils/render";
 import i18n, { supportedLngs } from "../i18n";
 import { AiModelsTab } from "../components/admin/AiModelsTab";
@@ -123,7 +124,65 @@ describe.each([...supportedLngs])("AiModelsTab in %s", (language) => {
     );
   });
 
-  it("saves a typed limit and a pasted price as the same numbers", async () => {
+  /** Saves the tab and returns what it sent. */
+  async function saved() {
+    fireEvent.click(screen.getByTestId("ai-models-save"));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
+    return mockSet.mock.calls[0][0];
+  }
+
+  it("saves figures typed key by key, separators included, as the same numbers", async () => {
+    const user = userEvent.setup();
+    render(<AiModelsTab />);
+
+    const input = await screen.findByTestId("ai-model-sql_generation-input-limit");
+    await user.clear(input);
+    await user.type(input, written(language, 500000));
+    expect(input).toHaveValue(written(language, 500000));
+    const price = screen.getByTestId("ai-models-vector-0-price");
+    await user.clear(price);
+    await user.type(price, written(language, 12345.5, 1));
+    expect(price).toHaveValue(`$${written(language, 12345.5, 1)}`);
+
+    const sent = await saved();
+    expect(sent.model_limits).toEqual({
+      anthropic: { "claude-opus-4-6": { input_tokens: 500000, output_tokens: 128000 } },
+    });
+    expect(sent.vector_models?.[0].price_per_million_tokens).toBe(12345.5);
+  });
+
+  it("saves a small price typed key by key, its zeros after the decimal kept", async () => {
+    const user = userEvent.setup();
+    render(<AiModelsTab />);
+
+    const price = await screen.findByTestId("ai-models-vector-0-price");
+    await user.clear(price);
+    await user.type(price, written(language, 0.05, 2));
+    expect(price).toHaveValue(`$${written(language, 0.05, 2)}`);
+
+    expect((await saved()).vector_models?.[0].price_per_million_tokens).toBe(0.05);
+  });
+
+  it("saves pasted figures as the same numbers", async () => {
+    const user = userEvent.setup();
+    render(<AiModelsTab />);
+
+    const texts = await screen.findByTestId("ai-models-vector-0-batch-texts");
+    await user.clear(texts);
+    await user.paste(written(language, 32000));
+    expect(texts).toHaveValue(written(language, 32000));
+    const price = screen.getByTestId("ai-models-vector-0-price");
+    await user.clear(price);
+    await user.paste(written(language, 12345.5, 1));
+    expect(price).toHaveValue(`$${written(language, 12345.5, 1)}`);
+
+    expect((await saved()).vector_models?.[0]).toMatchObject({
+      batch_texts: 32000,
+      price_per_million_tokens: 12345.5,
+    });
+  });
+
+  it("saves a limit and a price set whole as the same numbers", async () => {
     render(<AiModelsTab />);
 
     const input = await screen.findByTestId("ai-model-sql_generation-input-limit");
@@ -131,20 +190,19 @@ describe.each([...supportedLngs])("AiModelsTab in %s", (language) => {
     fireEvent.change(screen.getByTestId("ai-models-vector-0-batch-texts"), {
       target: { value: written(language, 32000) },
     });
-    // A paste lands the whole written figure in the field at once.
     fireEvent.change(screen.getByTestId("ai-models-vector-0-price"), {
-      target: { value: `$${written(language, 1234.5, 1)}` },
+      target: { value: `$${written(language, 12345.5, 1)}` },
     });
     fireEvent.click(screen.getByTestId("ai-models-save"));
 
     await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
-    const saved = mockSet.mock.calls[0][0];
-    expect(saved.model_limits).toEqual({
+    const sent = mockSet.mock.calls[0][0];
+    expect(sent.model_limits).toEqual({
       anthropic: { "claude-opus-4-6": { input_tokens: 500000, output_tokens: 128000 } },
     });
-    expect(saved.vector_models?.[0]).toMatchObject({
+    expect(sent.vector_models?.[0]).toMatchObject({
       batch_texts: 32000,
-      price_per_million_tokens: 1234.5,
+      price_per_million_tokens: 12345.5,
     });
   });
 });

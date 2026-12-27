@@ -16,10 +16,13 @@ describe.each([...supportedLngs])("numberSeparators in %s", (language) => {
   it("gives a number input the language's own two separators, never the same one", () => {
     const parts = new Intl.NumberFormat(language).formatToParts(10000000.5);
     const of = (type: string) => parts.find((p) => p.type === type)?.value;
-    const { thousandSeparator, decimalSeparator } = numberSeparators(language);
+    const { thousandSeparator, decimalSeparator, allowedDecimalSeparators } =
+      numberSeparators(language);
     expect(thousandSeparator).toBe(of("group"));
     expect(decimalSeparator).toBe(of("decimal"));
     expect(thousandSeparator).not.toBe(decimalSeparator);
+    // A typed or pasted group separator is never read as a decimal point.
+    expect(allowedDecimalSeparators).toEqual([decimalSeparator]);
   });
 });
 
