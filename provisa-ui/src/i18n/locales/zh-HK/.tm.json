@@ -8926,6 +8926,7 @@
   "zh-HK/serverErrors.json::serverErrors.entity.record_not_found": "There is no {{name}} record {{key}}, or you may not read it.",
   "zh-HK/serverErrors.json::serverErrors.environments.in_use": "{{env}} is still referred to by {{count}} item(s). Remove or change each one, then delete it again.",
   "zh-HK/serverErrors.json::serverErrors.environments.owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership.",
+  "zh-HK/serverErrors.json::serverErrors.environments.token_addresses_another": "This token was issued for environment {{token_env}} and cannot act on {{env}}.",
   "zh-HK/serverErrors.json::serverErrors.erd.database_unavailable": "The ERD layouts cannot be read: the database is unavailable",
   "zh-HK/serverErrors.json::serverErrors.erd.layout_name_required": "A layout needs a name",
   "zh-HK/serverErrors.json::serverErrors.erd.layout_not_found": "No layout named {{name}}",
