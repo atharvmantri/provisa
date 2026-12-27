@@ -599,13 +599,15 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
             return Reached.of_source(src)
         return None
 
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.builtin import written_at_save
     from provisa.codesource.remote_sources import BUILT, mode_of
 
+    # REQ-2489: a MongoDB source's code is written by the schema build where an engine attaches
+    # it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources
-        if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
+        if written_at_save(src.type.value) and mode_of(src.mapping) != BUILT
     ]
     if not declared:
         return {}

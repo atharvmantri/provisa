@@ -11,7 +11,7 @@
 """The MongoDB source type (REQ-2251). A pipeline table (one with a query template) is read
 once per statement (REQ-1980)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2489
 from __future__ import annotations
 
 from typing import Any
@@ -21,6 +21,14 @@ from provisa.core.source_type_descriptor import SourceDescriptor
 
 def _read_once(table: dict, state: Any) -> bool:
     return bool(table.get("query_template"))
+
+
+def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
+    """REQ-2489: a collection table is served by the built-in code source as a table where an
+    engine attaches it; a pipeline table stays Provisa's native read (REQ-1980)."""
+    from provisa.mongodb.code_source import serves_as_table
+
+    return serves_as_table(state, source_id, table_name)
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
@@ -36,5 +44,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         path_columns="resolved",
         row_fetch_by_keys="provisa.events.source_loader:make_mongodb_keyed_loader",
         live_strategies=frozenset({"native", "poll"}),
+        serves_as_table=_serves_as_table,
     ),
 )

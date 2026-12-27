@@ -258,8 +258,14 @@ async def _attached_code_refusal(
 
     if source_type not in ATTACHED_CODE_TYPES:
         return None
+    engine = state.federation_engine
+    fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
+    if source_type not in fed.code_host_types:
+        # REQ-2489: a type the engine reads with a native connector of its own (MongoDB on
+        # DuckDB) is no code source here; its row_materialize is judged as any source's.
+        return None
     source = await _stored_reach(conn, source_id, source_type)
-    if not engine_attaches_source(state.federation_engine, source):
+    if not engine_attaches_source(engine, source):
         return None
     return MutationResult(
         success=False,

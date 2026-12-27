@@ -394,12 +394,17 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
     from provisa.codesource.source import context_for
     from provisa.core.org_files import OrgFolderUnavailable
 
+    from provisa.codesource.builtin import TABLE_WRITTEN_TYPES
+
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
+    # REQ-2489: a MongoDB source's code serves only an engine's attach: one nothing attaches is
+    # read by the engine's native connector, or landed by its native reader, and needs none.
     unattached = {
         sid: row
         for sid, row in dev.items()
         if is_builtin(row["type"], row.get("mapping"))
+        and row["type"] not in TABLE_WRITTEN_TYPES
         and not (row["type"] in attached_types and sid in with_tables)
     }
     if not unattached:
@@ -420,11 +425,23 @@ async def _prepared_dev_source(
     """The dev-mode source ``source_id`` (its ``row`` of ``state.runtime_sources``) prepared, its
     code written first where it is a built-in whose code is not (:func:`_prepare_dev`), and
     generated again where this server's is not the recorded one (:func:`_restore_builtin`)."""
-    from provisa.codesource.builtin import is_builtin, written
+    from provisa.codesource.builtin import (
+        TABLE_WRITTEN_TYPES,
+        is_builtin,
+        write_from_tables,
+        written,
+    )
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.source import prepare as prepare_code
 
     source_type, mapping = row["type"], row["mapping"]
+    if source_type in TABLE_WRITTEN_TYPES:
+        # REQ-2489: its code is written from its row and its registered tables at each build
+        # where an engine attaches it, so a table registered or changed since is served; the
+        # model records it only when it changed.
+        if write_from_tables(source_id, source_type, mapping, row, state.tables, ctx):
+            await _record_mapping(state, source_id, mapping)
+        return await prepare_code(source_id, source_type, mapping, ctx)
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
         or (is_builtin(source_type, mapping) and not written(org_id, source_id))
@@ -447,21 +464,24 @@ async def _prepared_dev_source(
             base_url=row["base_url"],
             reached=reached_of(source_type, row),
         )
-        model_db = getattr(state, "model_db", None)
-        if model_db is not None:
-            from sqlalchemy import update as _sa_update
-
-            from provisa.core.schema_org import sources as _sources_t
-
-            async with model_db.acquire() as _conn:
-                await _conn.execute_core(
-                    _sa_update(_sources_t)
-                    .where(_sources_t.c.id == source_id)
-                    .values(mapping=mapping)
-                )
+        await _record_mapping(state, source_id, mapping)
     elif is_builtin(source_type, mapping):
         await _restore_builtin(source_id, row, ctx, graphql_remote_config)
     return await prepare_code(source_id, source_type, mapping, ctx)
+
+
+async def _record_mapping(state: Any, source_id: str, mapping: dict) -> None:
+    """The source's ``mapping`` as its built-in code was written for it, in the model store."""
+    model_db = getattr(state, "model_db", None)
+    if model_db is not None:
+        from sqlalchemy import update as _sa_update
+
+        from provisa.core.schema_org import sources as _sources_t
+
+        async with model_db.acquire() as _conn:
+            await _conn.execute_core(
+                _sa_update(_sources_t).where(_sources_t.c.id == source_id).values(mapping=mapping)
+            )
 
 
 def _drop_on_engine(state: Any, source_id: str) -> None:

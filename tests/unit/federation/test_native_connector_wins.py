@@ -14,7 +14,7 @@ source type keeps it; the built-in code source is the reach only on an engine wi
 The code host types are patched to hold a type each engine reads natively (Elasticsearch on
 Trino, PostgreSQL on DuckDB and the PostgreSQL engine), as a built-in type of it would add it."""
 
-# Requirements: REQ-2486
+# Requirements: REQ-2486, REQ-2489
 
 from __future__ import annotations
 
@@ -110,3 +110,35 @@ def test_trino_source_is_attached_through_the_code_host(build):
     engine = getattr(engine_module, build)()
     assert "trino" in engine.code_host_types
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
+
+
+# -- REQ-2489: MongoDB is read by each engine's native connector where it has one --------------
+
+
+@pytest.mark.parametrize(
+    ("build", "native"),
+    [
+        ("build_duckdb_engine", "DuckDBMongoConnector"),
+        ("build_trino_engine", "TrinoMongoConnector"),
+        ("build_clickhouse_engine", "ClickHouseMongoConnector"),
+    ],
+)
+def test_mongodb_keeps_each_native_connector(build, native):
+    """DuckDB's mongo extension, Trino's mongodb connector and ClickHouse's MongoDB table engine
+    each stay the reach of a MongoDB source: the built-in code source is not chosen over them."""
+    engine = getattr(engine_module, build)()
+    assert "mongodb" in ATTACHED_CODE_TYPES
+    assert "mongodb" not in engine.code_host_types
+    chosen = engine.connector_for_source(_source("mongodb"))
+    assert type(chosen).__name__ == native
+    assert chosen.reads_in_place
+
+
+def test_mongodb_is_attached_through_the_code_host_on_postgres():
+    """The PostgreSQL engine has no native in-place MongoDB connector: a MongoDB source is read
+    live through its built-in code source."""
+    engine = engine_module.build_pg_engine()
+    assert "mongodb" in engine.code_host_types
+    chosen = engine.connector_for_source(_source("mongodb"))
+    assert isinstance(chosen, CodeHost)
+    assert chosen.reads_in_place

@@ -20,6 +20,8 @@ mod http;
 #[cfg(unix)]
 mod key;
 #[cfg(unix)]
+mod mongo;
+#[cfg(unix)]
 mod openapi;
 #[cfg(unix)]
 mod python;
