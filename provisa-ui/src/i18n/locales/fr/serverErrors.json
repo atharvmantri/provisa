@@ -1210,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "Le modèle de langage n’a pas rédigé d’exemples de questions"
+    },
+    "dashboard": {
+      "unknown_period": "La période {{period}} n'existe pas : choisissez 24h, 7d ou 30d."
     }
   }
 }

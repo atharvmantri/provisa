@@ -1210,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "语言模型未能写出示例问题"
+    },
+    "dashboard": {
+      "unknown_period": "不存在时间段 {{period}}：请选择 24h、7d 或 30d。"
     }
   }
 }

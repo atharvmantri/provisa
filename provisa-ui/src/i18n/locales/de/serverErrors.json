@@ -1210,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
+    },
+    "dashboard": {
+      "unknown_period": "Es gibt keinen Zeitraum {{period}}: Wählen Sie 24h, 7d oder 30d."
     }
   }
 }

@@ -1210,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "言語モデルが質問例を作成できませんでした"
+    },
+    "dashboard": {
+      "unknown_period": "期間 {{period}} はありません。24h、7d、30d のいずれかを選んでください。"
     }
   }
 }

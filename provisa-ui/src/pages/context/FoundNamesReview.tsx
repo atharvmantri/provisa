@@ -17,10 +17,16 @@ import {
   type FoundName,
   type FoundNames,
 } from "../../api/entityText";
+import { FilterInput } from "../../components/admin/FilterInput";
+import { CountStrip } from "../../components/list/CountStrip";
+import { FilterLine } from "../../components/list/FilterLine";
 import { ListRow } from "../../components/list/ListTable";
 import { PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { useListSelection } from "../../components/list/listSelection";
+import { useStatusFilter } from "../../components/list/statusFilter";
+import { useUrlFilter } from "../../components/list/useUrlFilter";
+import { matchesQuery } from "../../lib/searchItems";
 import { notifySuccess } from "../../lib/notifySuccess";
 
 const STATES = ["waiting", "added", "rejected"] as const;
@@ -55,9 +61,28 @@ export function FoundNamesReview() {
 
   const items = useMemo(() => found?.values ?? [], [found]);
   const position = useMemo(() => new Map(items.map((n, i) => [keyOf(n), i])), [items]);
-  const keys = useMemo(() => items.map(keyOf), [items]);
+  // REQ-2277 rule 12: a management list's count strip, on its filter box's line. The strip counts
+  // the names the search leaves, one chip per state; the list shows those of the state chosen.
+  // Both live in the URL, under names of their own: the Entities tab's search is `search`.
+  const [query, setQuery] = useUrlFilter("names-search");
+  const [state, setState] = useStatusFilter("names-state");
+  const searched = useMemo(
+    () =>
+      items.filter((n) =>
+        matchesQuery(
+          [n.display_value, t(`entityTextScan.type.${typeOf(n)}`), ...n.examples],
+          query,
+        ),
+      ),
+    [items, query, t],
+  );
+  const shown = useMemo(
+    () => (state === "" ? searched : searched.filter((n) => stateOf(n) === state)),
+    [searched, state],
+  );
+  const keys = useMemo(() => shown.map(keyOf), [shown]);
   const selection = useListSelection(keys);
-  const selected = items.filter((n) => selection.selected.has(keyOf(n)));
+  const selected = shown.filter((n) => selection.selected.has(keyOf(n)));
 
   const decide = async (approve: boolean) => {
     setBusy(true);
@@ -101,6 +126,24 @@ export function FoundNamesReview() {
           </Text>
         ) : (
           <>
+            <FilterLine
+              filter={<FilterInput value={query} onChange={setQuery} testId="found-names-filter" />}
+              counts={
+                <CountStrip
+                  items={searched}
+                  status={{
+                    of: stateOf,
+                    values: STATES.map((s) => ({
+                      value: s,
+                      label: t(`entitiesPage.foundNames.state.${s}`),
+                    })),
+                    active: state,
+                    onSelect: setState,
+                  }}
+                  testId="found-names-counts"
+                />
+              }
+            />
             {selected.length > 0 && (
               <Group gap="sm" role="toolbar" data-testid="found-names-bulk">
                 <Text fz="sm" fw={600}>
@@ -129,7 +172,7 @@ export function FoundNamesReview() {
             <SortGroupTable
               testPrefix="found-names"
               testId="found-names-table"
-              rows={items}
+              rows={shown}
               selection={selection}
               initialSortCol="state"
               columns={[

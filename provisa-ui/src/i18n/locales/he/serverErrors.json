@@ -1210,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
+    },
+    "dashboard": {
+      "unknown_period": "אין תקופה {{period}}: בחרו 24h, 7d או 30d."
     }
   }
 }

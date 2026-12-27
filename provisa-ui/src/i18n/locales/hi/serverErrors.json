@@ -1210,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "भाषा मॉडल ने उदाहरण प्रश्न नहीं लिखे"
+    },
+    "dashboard": {
+      "unknown_period": "{{period}} नाम की कोई अवधि नहीं है: 24h, 7d या 30d चुनें।"
     }
   }
 }
