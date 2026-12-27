@@ -303,7 +303,7 @@ def test_a_type_its_inputs_do_not_tell_is_unknown():
 _LINK, _STAFF = 9001, 7
 _DECLARED = [
     {"table_id": _STAFF, "domain_id": "crm", "table_name": "staff", "column_name": "full_name",
-     "formula": "first_name || ' ' || last_name"},
+     "formula": "first_name || ' ' || last_name", "suggested": ()},
 ]  # fmt: skip
 
 
@@ -323,11 +323,24 @@ def _staff_table(last_name_to: list[str]) -> dict:
 _ROLES = [{"id": r, "domain_access": ["*"]} for r in ("a", "b")]
 
 
+#: A role's rule on the link table: rows of its one input, and none of them (REQ-2281).
+_ITS_OWN = "source_ref IN ('staff.full_name')"
+_WITHHELD = f"({_ITS_OWN}) AND (source_ref <> 'staff.full_name')"
+
+
+def _link_rules(rules: list[dict]) -> dict[str, str]:
+    return {
+        r["role_id"]: r["filter_expr"].sql(dialect="postgres")
+        for r in rules
+        if r["table_id"] == _LINK
+    }
+
+
 def test_its_links_are_withheld_from_a_role_not_served_a_column_it_reads():
     tables = [_staff_table(["a"])]
     inputs = link_inputs(_DECLARED, {"crm": _LINK}, views_behind(tables, {}))
-    withheld = {r["role_id"] for r in with_link_rules([], tables, inputs, _ROLES)}
-    assert withheld == {"b"}
+    rules = _link_rules(with_link_rules([], tables, inputs, _ROLES))
+    assert rules == {"a": _ITS_OWN, "b": _WITHHELD}
 
 
 def test_a_row_rule_on_its_table_selects_its_values_by_their_expression():
@@ -335,12 +348,10 @@ def test_a_row_rule_on_its_table_selects_its_values_by_their_expression():
     inputs = link_inputs(_DECLARED, {"crm": _LINK}, views_behind(tables, {}))
     rule = {"role_id": "a", "table_id": _STAFF, "right": "R",
             "filter_expr": sqlglot.parse_one("id > 1", read="postgres")}  # fmt: skip
-    [derived] = [
-        r for r in with_link_rules([rule], tables, inputs, _ROLES) if r["table_id"] == _LINK
-    ]
-    assert 'SELECT "first_name" || \' \' || "last_name" FROM "crm"."staff" WHERE id > 1' in derived[
-        "filter_expr"
-    ].sql(dialect="postgres")
+    rules = _link_rules(with_link_rules([rule], tables, inputs, _ROLES))
+    read = 'SELECT "first_name" || \' \' || "last_name" FROM "crm"."staff" WHERE id > 1'
+    assert read in rules["a"]
+    assert rules["b"] == _ITS_OWN
 
 
 def test_a_mask_on_one_column_it_reads_hides_the_whole_value_in_its_links():
@@ -378,7 +389,8 @@ def test_a_mask_or_a_hide_on_it_holds_in_its_links():
     masks = with_link_masks({(_STAFF, "a"): {"full_name": (dots, "varchar")}}, inputs)
     assert "raw_value" in masks[(_LINK, "a")]
     tables[0]["computed_columns"][0]["visible_to"] = ["a"]
-    assert {r["role_id"] for r in with_link_rules([], tables, inputs, _ROLES)} == {"b"}
+    rules = _link_rules(with_link_rules([], tables, inputs, _ROLES))
+    assert rules == {"a": _ITS_OWN, "b": _WITHHELD}
 
 
 _HUB_ID = 60
@@ -412,3 +424,16 @@ def test_its_golden_records_name_is_shown_to_a_role_reading_it_whole(
     inputs = held_inputs([entity], declared, [], [], {(HUB, "staffer"): _HUB_ID}, tables, {})
     read = held_whole([], tables, inputs, _ROLES, masks)
     assert {role for role, table_id in read if table_id == _HUB_ID} == whole
+
+
+def test_a_computed_column_suggested_first_is_still_read_by_its_expression():
+    [computed] = _DECLARED
+    stored = {
+        **computed,
+        "column_name": "id",
+        "formula": None,
+        "suggested": ((computed["column_name"], "rel-1", 0.8),),
+    }
+    inputs = link_inputs([stored, computed], {"crm": _LINK}, {})
+    [read] = [i for i in inputs if i.column_name == computed["column_name"]]
+    assert set(read.columns) == {"first_name", "last_name"}

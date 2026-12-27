@@ -203,6 +203,8 @@ def link_input_rows(scan_targets: Iterable[ScanTarget]) -> list[dict]:
             "column_name": t.column_name,
             "watermark_column": None,
             "formula": None,  # a scanned text column is a stored one
+            # A text column joins by no identity relationship: no candidate link is drawn from one.
+            "suggested": (),
         }
         for t in scan_targets
     ]
