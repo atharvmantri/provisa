@@ -760,6 +760,8 @@ _FOUND = {
     "rejected": False,
     "found_by": "model",
     "text_recorded": True,
+    "alias_of": None,
+    "resolved_to": [],
 }
 
 
@@ -809,7 +811,7 @@ async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted
 
 async def test_found_names_are_counted_for_a_reader_who_is_no_steward(found_names):
     out = await _found("entity_reader")
-    assert out == {"can_decide": False, "values": [], "hidden_count": 1}
+    assert out == {"can_decide": False, "choices": {}, "values": [], "hidden_count": 1}
 
 
 def _exclusion(raw: str | None) -> dict:
