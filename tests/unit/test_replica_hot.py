@@ -225,6 +225,7 @@ def _reg(table_id: int, name: str, source_id: str = "pg", **settings) -> SimpleN
         "change_signal": None,
         "region": None,  # REQ-1921: it names no region
         "cache_ttl": None,
+        "freshness_gate": None,  # REQ-860: its source's guarantee
         "columns": [registry_column("id", "integer")],
         "row_materialize": False,
     }
