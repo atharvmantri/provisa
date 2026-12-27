@@ -594,7 +594,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486: where a source of a reached type (Trino) is reached; None for another."""
+        """REQ-2486, REQ-2487: where a source of a reached type (Trino, Elasticsearch) is
+        reached; None for another."""
         if source_type in REACHED_TYPES:
             return Reached.of_source(src)
         return None
