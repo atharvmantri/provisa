@@ -60,6 +60,7 @@ from provisa.core.repositories.integrity import (
     Dependent,
     ObjectRef,
     remove_parts,
+    rename_view,
     view_loop,
 )
 from provisa.core.repositories.key_size import require_table_keys_sized
@@ -1877,6 +1878,7 @@ async def update_values(  # REQ-1919, REQ-2308
                 registered_tables.c.domain_id,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
+                registered_tables.c.view_sql,
             ).where(registered_tables.c.id == table_id)
         )
     ).fetchone()
@@ -1889,6 +1891,13 @@ async def update_values(  # REQ-1919, REQ-2308
     result = await conn.execute_core(
         update(registered_tables).where(registered_tables.c.id == table_id).values(**values)
     )
+    if held.view_sql is not None:
+        # REQ-2465: an agent's page draws a view by the name it is read by.
+        was = held.alias or held.table_name
+        alias = values["alias"] if "alias" in values else held.alias
+        now = alias or (values["table_name"] if "table_name" in values else held.table_name)
+        if now != was:
+            await rename_view(conn, held.domain_id, was, now)
     return int(result.rowcount or 0)
 
 
