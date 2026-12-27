@@ -52,7 +52,7 @@ import logging
 import os
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,7 +94,9 @@ class Reached:
     username: str
     password: str
     #: REQ-2491: the row's ``federation_hints`` (a gRPC source's namespace, TLS and import paths).
-    federation_hints: dict
+    #: Empty for a source whose code reads none of them (REQ-2486: a Trino source's is written
+    #: from its host, port, catalog and user alone).
+    federation_hints: dict = field(default_factory=dict)
 
     @classmethod
     def of_row(cls, row: dict) -> Reached:
