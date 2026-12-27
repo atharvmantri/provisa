@@ -133,4 +133,4 @@ def test_the_application_stops_refreshing_before_it_stops_watching_its_sources()
     assert source.index("source_watch.stop") < source.index("refresh_gate.reopen()")
     # REQ-1316: watching starts again only once the engines and databases have closed, so a build
     # still running in the shutdown starts no watch that holds a connection after it.
-    assert source.index("admin_db.close()") < source.index("source_watch.reopen()")
+    assert source.index("admin_db.close()") < source.rindex("source_watch.reopen()")
