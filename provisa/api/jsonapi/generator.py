@@ -766,8 +766,13 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             return _jsonapi_error_response(
                 400, "Bad Request", f"No schema available for role {role_id!r}"
             )
+        from provisa.api.person_schema import served_schema
+
         try:
-            cf = command_at(surface.schema, domain_id, command_name, "rest")
+            # REQ-2478: of the schema as the person is served it.
+            cf = command_at(
+                served_schema(state, role_id, surface.schema), domain_id, command_name, "rest"
+            )
             if cf is None:
                 raise unknown_command(command_name)
             if cf.is_read != read:

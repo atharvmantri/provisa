@@ -27,7 +27,7 @@ from provisa.core.cypher_refusal import LIST_COMPARE_TOO_DEEP, RANGE_STEP_ZERO
 STATES = frozenset(
     """
     0A000 21000 22000 22001 22003 22004 22007 22008 2200F 2200L 2200M 2200S 2200T 22011 22012
-    22013 22014 22016 2201B 2201E 2201F 22021 22023 22025 22026 2202E 22030 22033 22038 22039
+    22013 22014 22016 2201B 2201E 2201F 2201G 22021 22023 22025 22026 2202E 22030 22033 22038 22039
     2203A 2203C 2203D 22P02 22P05 25006 28000 28P01 34000 3F000 42501 42601 42602 42704 42804
     42809 42846 42883 42P01 42P22 54000 54001 55000 55P02 58P01 XX000
     """.split()
@@ -70,6 +70,7 @@ _RAISED_WITH = {
         null value not allowed for object key
         null values cannot be formatted as an SQL identifier
         row filter expression must not be null
+        thresholds array must not contain NULLs
         weight array may not contain nulls
     """,
     "22008": """
@@ -113,6 +114,12 @@ _RAISED_WITH = {
         cannot take square root of a negative number
         zero raised to a negative power is undefined
     """,
+    "2201G": """
+        count must be greater than zero
+        lower and upper bounds must be finite
+        lower bound cannot equal upper bound
+        operand, lower bound, and upper bound cannot be NaN
+    """,
     "22023": """
         argument is not an object
         argument list must have even number of elements
@@ -138,6 +145,7 @@ _RAISED_WITH = {
         key value must be scalar, not array, composite, or json
         lower bound must be less than or equal to upper bound
         null_value_treatment must be
+        open path cannot be converted to polygon
         requested length cannot be negative
         step size cannot equal zero
         string is not a valid identifier

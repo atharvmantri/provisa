@@ -645,9 +645,6 @@ class StoreWriter:
         # which is held for no call to a store: any thread can say what the log lacks.
         self._held_rows: list[AuditRecord] = []
         self._rows = threading.RLock()
-        # Held while the adapter's count moves from the queue to ``_drops``, and while it is read:
-        # not ``_rows``, which a drain holds while it waits.
-        self._moving = threading.Lock()
         # A write whose commit went unanswered, and what to do once it is known to have been made,
         # or not. Until then nothing else is written to the log.
         self._doubt: "tuple[Written, Callable[[], None], Callable[[], None]] | None" = None
@@ -674,6 +671,9 @@ class StoreWriter:
         # Records dealt with whose settling waits for the grants they used to be recorded.
         self._landed = 0
         self._drops = Drops(quiet_s=gap_quiet_s, most_s=gap_most_s)
+        # Held while what an adapter dropped passes from the queue's count to ``_drops``, so the
+        # records the log lacks are counted in one of the two, never in neither or both.
+        self._handoff = threading.Lock()
         self._gap_files = gap_files
         # Its own file there, once it has something to keep.
         self._own_file: "OwnFile | None" = None
@@ -814,10 +814,10 @@ class StoreWriter:
     @property
     def records_missing(self) -> int:
         """The records dropped that no gap entry holds yet, by this process, and what others left
-        that could not be entered. What a compiled adapter dropped counts at once, before the
-        writer's next pass takes it from the queue (REQ-2410), and is read whole while it moves."""
-        with self._moving:
-            return self._queue.dropped + self._drops.records_missing + self._left_missing
+        that could not be entered. What an adapter's requests dropped is counted as they drop it,
+        before the writer's next pass takes it (REQ-2410)."""
+        with self._handoff:
+            return self._drops.records_missing + self._queue.dropped + self._left_missing
 
     @contextlib.contextmanager
     def _store_call(self, *further: Any) -> "Iterator[None]":
@@ -974,7 +974,7 @@ class StoreWriter:
     def _count_dropped(self) -> None:
         """Count what a compiled adapter dropped since the last pass, which its queue holds."""
         # What is taken from the one is in the other when another thread looks.
-        with self._rows, self._moving:
+        with self._rows, self._handoff:
             for record, user_id, served, count, first, last in self._queue.take_dropped():
                 self._drops.add(
                     replace(record, user_id=user_id, status_code=200 if served else 500),

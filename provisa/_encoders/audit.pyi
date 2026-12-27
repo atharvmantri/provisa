@@ -78,8 +78,7 @@ class Queue:
         plan's record, the user, whether served, how many, the first's time, the last's)."""
     @property
     def dropped(self) -> int:
-        """What an adapter's requests dropped at a full queue that ``take_dropped`` has not taken
-        yet: read, not taken."""
+        """How many records an adapter's requests dropped that take_dropped has not taken yet."""
     def settle(self, n: int) -> None:
         """``n`` drained records are dealt with."""
     @property
