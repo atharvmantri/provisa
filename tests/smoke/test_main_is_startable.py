@@ -908,7 +908,7 @@ def test_sql_over_pgwire_reads_postgresql(instance: Instance):
 
 
 def test_graphql_reads_postgresql(instance: Instance):
-    rows = _graphql_rows(instance, "ps__smoke_accounts", "id owner")
+    rows = _graphql_rows(instance, "ps__smokeAccounts", "id owner")
     assert [(r["id"], r["owner"]) for r in rows] == ACCOUNTS
 
 
