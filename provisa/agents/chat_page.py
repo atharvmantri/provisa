@@ -30,26 +30,34 @@ current are the browser's; each request says what the results show now. The tool
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from provisa.agents import mcp_address
 from provisa.agents.contract import (
     AgentContract,
     AgentResult,
+    ChartOf,
     LayoutBlock,
     answer_filled,
     answer_made,
     contract_of,
     views_offered,
+    ways_to_name,
 )
 from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
 
 UPDATE_RESULTS = "update_results"
+
+#: The event that gives the browser what an answer's step says beside its rows: how it was reached,
+#: its time and route, and its queries in each language. The browser keeps it by the call it is of
+#: (``made_by.call``) and shows it with the results taken from that step; none of it is the model's.
+MADE = "made"
 
 #: The tools an agent has that the engine does not, and whether each only reads.
 ONLY_READS = {SKILL_TOOL: True, UPDATE_RESULTS: False}
@@ -60,7 +68,10 @@ _STEP = re.compile(r"\AStep (\d+)\n")
 _ROWS_SAID = 5
 _DECIMAL = re.compile(r"-?\d+\.\d+")
 
-_ROWS_OF = "the number of the step whose rows it is, as its result says (Step 3: 3)"
+_ROWS_OF = (
+    "The number of the step whose rows it is, and nothing else: the integer 3 for the result that "
+    "begins Step 3"
+)
 _TAKES: dict[str, dict[str, str]] = {
     "rows": {"type": "integer", "description": f"{_ROWS_OF}."},
     "estimates": {
@@ -70,8 +81,7 @@ _TAKES: dict[str, dict[str, str]] = {
     },
     "text": {
         "type": "string",
-        "description": "The text. A figure in it names the result it comes from, never a number "
-        "written out: {{result.estimate}}, {{result[column=value].column}} or {{result.0.column}}.",
+        "description": "The text.",
     },
 }
 
@@ -85,6 +95,7 @@ def _field(block: Any, name: str) -> Any:
 class _Step:
     """A step of the conversation the model may name: the call, and what it returned."""
 
+    call: str
     name: str
     arguments: Mapping[str, Any]
     content: str
@@ -114,7 +125,7 @@ def _steps(convo: list[Any], asks: Callable[[Mapping[str, Any]], bool]) -> dict[
                     call = calls[_field(block, "tool_use_id")]
                     found[int(numbered[1])] = answering, call, content[numbered.end() :]
     return {
-        n: _Step(_field(c, "name"), _field(c, "input"), content, at == answering)
+        n: _Step(_field(c, "id"), _field(c, "name"), _field(c, "input"), content, at == answering)
         for n, (at, c, content) in found.items()
     }
 
@@ -160,7 +171,11 @@ class _Taken:
 def _rows_of(name: str, number: Any, steps: Mapping[int, _Step]) -> _Taken:
     """The rows of step ``number`` for the result ``name``; ValueError says why it has none."""
     if isinstance(number, bool) or not isinstance(number, int):
-        raise ValueError(f"the result {name!r} takes the number of a step")
+        there = ", ".join(f"{n} ({s.name})" for n, s in steps.items() if s.current)
+        raise ValueError(
+            f"the result {name!r} takes the number of a step, a bare integer, and was given "
+            f"{_quoted(number)[:80]}; the steps of this message are {there or 'none yet'}"
+        )
     step = steps.get(number)
     if step is None:
         raise ValueError(
@@ -183,14 +198,49 @@ def _rows_of(name: str, number: Any, steps: Mapping[int, _Step]) -> _Taken:
         rows,
         returned.get("columns") or (list(rows[0]) if rows else []),
         {
+            "call": step.call,
             "tool": step.name,
-            # What was run, for the person to read and open: a statement, or a command's name.
-            "statement": given.get("sql"),
+            # What was run, for the person to read and open: a statement, the one written or, of
+            # the query generator, the one it wrote; or a command's name.
+            "statement": given.get("sql") or returned.get("query"),
             "command": given.get("name") if step.name == "call_command" else None,
             "total_rows": returned["total_rows"],
             "truncated": returned["truncated"],
         },
     )
+
+
+def _chart(name: str, chart: ChartOf, rows: list[dict[str, Any]]) -> dict[str, str]:
+    """The image ``name``: the chart of ``rows`` its contract names, drawn here."""
+    from provisa.api.mcp.tools import render_chart
+
+    for column in (chart.category, chart.measure) if rows else ():
+        if column not in rows[0]:
+            raise ValueError(
+                f"the image {name!r} is a chart of the column {column!r}, and the result "
+                f"{chart.result!r} has the columns {', '.join(rows[0])}: give it that column"
+            )
+    png = render_chart(rows, chart.category, chart.measure)
+    return {
+        "media_type": "image/png",
+        "content": base64.b64encode(png).decode("ascii"),
+        "caption": f"{chart.measure} by {chart.category}",
+    }
+
+
+def _listed(result: AgentResult) -> str:
+    """A result as the model is told of it."""
+    said = f"- {result.name} ({result.type})"
+    if result.description:
+        said += f": {result.description}"
+    if result.source is None:
+        return said
+    if result.source.command:
+        return (
+            f"{said}. It is the image the command {result.source.command} returns: call that "
+            f"command before {UPDATE_RESULTS}, which takes it from the call"
+        )
+    return f"{said}. Provisa draws it from the result {result.source.chart.result}: never give it"  # type: ignore[union-attr]
 
 
 def _quoted(value: Any) -> str:
@@ -205,6 +255,11 @@ class AgentTurn:
     #: What the results show now, as the last version of them said (:meth:`updated`); None before
     #: there is one.
     showing: Mapping[str, Any] | None = None
+    #: The image each command returned in this answer, the last one of each. Its bytes are kept
+    #: here and never pass through the model (REQ-2478).
+    pictures: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Whether a query or a program called it (:class:`CalledTurn`) and no person reads its chat.
+    called: ClassVar[bool] = False
 
     @property
     def name(self) -> str:
@@ -239,7 +294,17 @@ class AgentTurn:
         return [*own, self._update_tool()] if self.keeps_results() else own
 
     def _update_tool(self) -> dict[str, Any]:
-        returned = self.contract.returned()
+        returned = [r for r in self.contract.returned() if r.type != "image"]
+        ways = ways_to_name(self.contract)
+        figures = (
+            "A figure in it names the result it comes from, never a number written out: "
+            f"{' or '.join(ways)}, a row counted from 0 and column and value its own."
+        )
+
+        def _taken(r: AgentResult) -> str:
+            named = figures if r.type == "text" and ways else None
+            return " ".join(filter(None, (r.description, _TAKES[r.type]["description"], named)))
+
         return {
             "name": UPDATE_RESULTS,
             "description": (
@@ -265,13 +330,7 @@ class AgentTurn:
                     "results": {
                         "type": "object",
                         "properties": {
-                            r.name: _TAKES[r.type]
-                            | {
-                                "description": " ".join(
-                                    filter(None, (r.description, _TAKES[r.type]["description"]))
-                                )
-                            }
-                            for r in returned
+                            r.name: _TAKES[r.type] | {"description": _taken(r)} for r in returned
                         },
                         "required": [r.name for r in returned],
                         "additionalProperties": False,
@@ -302,10 +361,7 @@ class AgentTurn:
         return "\n\n".join(told)
 
     def _told_of_results(self, update_when: str | None) -> str:
-        listed = [
-            f"- {r.name} ({r.type})" + (f": {r.description}" if r.description else "")
-            for r in self.contract.returned()
-        ]
+        listed = [_listed(r) for r in self.contract.returned()]
         return "\n".join(
             [
                 "YOUR RESULTS: what you keep up to date for the person, shown in the view Results "
@@ -359,9 +415,27 @@ class AgentTurn:
             last += 1
             result["content"] = f"Step {last}\n{result['content']}"
 
-    def updated(self, arguments: Mapping[str, Any], convo: list[Any], nudge: str) -> dict[str, Any]:
+    def _image(self, result: AgentResult, values: Mapping[str, Any]) -> dict[str, str]:
+        source = result.source
+        assert source is not None  # an image has one
+        if source.chart is not None:
+            if source.chart.result not in values:
+                raise ValueError(f"the answer lacks its result {source.chart.result!r}")
+            return _chart(result.name, source.chart, values[source.chart.result])
+        picture = self.pictures.get(str(source.command))
+        if picture is None:
+            raise ValueError(
+                f"the image {result.name!r} is what the command {source.command!r} returns, and it "
+                "has returned no image for this message: call it first"
+            )
+        return picture
+
+    def updated(
+        self, arguments: Mapping[str, Any], convo: list[Any], nudge: str, *, with_queries: bool
+    ) -> dict[str, Any]:
         """The version of the results a call of :data:`UPDATE_RESULTS` makes; ValueError says why
-        it makes none, and then nothing changes."""
+        it makes none, and then nothing changes. ``with_queries``: whether the person is shown the
+        statement each result came from (REQ-2469)."""
         said = {k: arguments.get(k) for k in ("shows", "changed")}
         for key, words in said.items():
             if not isinstance(words, str) or not words.strip():
@@ -371,21 +445,27 @@ class AgentTurn:
             raise ValueError("results is missing: every result by its name")
         declared: dict[str, AgentResult] = {r.name: r for r in self.contract.returned()}
         steps = _steps(convo, _asked_by_a_person(nudge))
+        images = [r for r in declared.values() if r.type == "image"]
+        if drawn := [r.name for r in images if r.name in given]:
+            raise ValueError(f"the result {drawn[0]!r} is an image and is not given: leave it out")
         taken = {
             name: _rows_of(name, value, steps)
             for name, value in given.items()
             if name in declared and declared[name].type != "text"
         }
+        values = {
+            name: _figures(taken[name].rows) if name in taken else v for name, v in given.items()
+        }
         answer = answer_made(
-            self.contract,
-            {name: _figures(taken[name].rows) if name in taken else v for name, v in given.items()},
+            self.contract, values | {r.name: self._image(r, values) for r in images}
         )
         filled = answer_filled(self.contract, answer)
         results = {}
         for name, result in declared.items():
             held: dict[str, Any] = {"type": result.type, "value": filled[name]}
             if name in taken:
-                held |= {"made_by": taken[name].made_by}
+                hidden = {} if with_queries else {"statement": None}
+                held |= {"made_by": taken[name].made_by | hidden}
                 if result.type == "rows":
                     held |= {"value": taken[name].rows, "columns": taken[name].columns}
             results[name] = held
@@ -398,11 +478,51 @@ class AgentTurn:
         }
 
 
+@dataclass(frozen=True)
+class CalledTurn(AgentTurn):
+    """An agent answering one call of it as a command (REQ-2478, ``agents.as_command``): the same
+    turn with nobody at the other end. It gives its results through :data:`UPDATE_RESULTS`,
+    whatever views its page offers."""
+
+    called: ClassVar[bool] = True
+
+    def keeps_results(self) -> bool:
+        return bool(self.contract.results)
+
+    def _told_of_results(self, update_when: str | None) -> str:
+        return "\n".join(
+            [
+                "YOUR RESULTS, which the caller waits for:",
+                *map(_listed, self.contract.returned()),
+                f"Make all of them for what is asked and give them in one call of {UPDATE_RESULTS}, "
+                "naming the steps. That call is your answer; without it the caller gets nothing.",
+            ]
+        )
+
+    def updated(
+        self, arguments: Mapping[str, Any], convo: list[Any], nudge: str, *, with_queries: bool
+    ) -> dict[str, Any]:
+        version = super().updated(arguments, convo, nudge, with_queries=with_queries)
+        for name, result in version["results"].items():
+            made_by = result.get("made_by")
+            if made_by is not None and made_by["truncated"]:
+                # The caller would take the rows for all there are.
+                raise ValueError(
+                    f"the result {name!r} is cut: its step returned some of its "
+                    f"{made_by['total_rows']} rows. The caller takes it whole; make it with fewer "
+                    "rows, by grouping them or by what the ask is about"
+                )
+        return version
+
+
 def _in_short(result: Mapping[str, Any]) -> dict[str, Any]:
     """A result as the model is told of it with the next message."""
     if result["type"] == "text":
         return {"text": result["value"]}
-    made_by = {k: v for k, v in result["made_by"].items() if v is not None and k != "truncated"}
+    if result["type"] == "image":
+        return {"image": result["value"]["caption"]}
+    said = result["made_by"].items()
+    made_by = {k: v for k, v in said if v is not None and k not in ("truncated", "call")}
     if result["type"] == "estimates":
         return {"made_by": made_by, "estimates": result["value"]}
     return {

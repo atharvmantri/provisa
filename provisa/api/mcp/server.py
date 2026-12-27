@@ -431,6 +431,8 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
     docstring for why a real Request isn't available here."""
     from types import SimpleNamespace
 
+    from provisa.security.rights import members_of
+
     identity = _request_identity.get()
     org_id = _request_org_id.get()
     if identity is None:
@@ -455,10 +457,11 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
         )
     # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
     # is that role's (REQ-2152, catalog_scope).
-    # No headers: a tool call carries no Idempotency-Key, so a decision applies as it always
-    # did (REQ-2216).
+    # The one header names the role, as a page's does: a change to another environment than the
+    # one serving the call asks what that role holds there (admin/env_rights). A tool call carries
+    # no Idempotency-Key, so a decision applies as it always did (REQ-2216).
     return SimpleNamespace(
-        headers={},
+        headers={"x-provisa-role": ",".join(members_of(resolved_role))},
         state=SimpleNamespace(identity=identity, active_org_id=org_id, role=resolved_role),
     )
 
@@ -1111,7 +1114,7 @@ def build_mcp_server(state: Any):
         """Generate ready-to-run sql, graphql, cypher, grpc, jsonapi and openapi queries from a
         natural-language question, as for aggregation, a business-term filter or several tables.
         domains: only these domain ids; omitted, every one the role reaches."""
-        # The pipeline the NL Explore page runs, as the system command
+        # The pipeline Ask your data runs, as the system command
         # provisa.generate_explore_queries.
         return search_commands.explore_from_rows(
             await tool_commands.call(
@@ -1767,7 +1770,7 @@ def _install_tool_groups(
     from mcp.server.lowlevel import NotificationOptions
     from mcp.shared.exceptions import McpError
 
-    from provisa.api.mcp import tool_groups
+    from provisa.api.mcp import command_tools, tool_groups
 
     async def _offered_builtins() -> tuple[set[str], list]:
         held, commands = await offer()
@@ -1828,7 +1831,8 @@ def _install_tool_groups(
             return await mcp.call_tool(name, arguments)
         if _is_skill_tool(name):
             return list(_convert_to_content(await read_skill(arguments)))
-        return list(_convert_to_content(await call_command(name, arguments)))
+        answer = await call_command(name, arguments)
+        return command_tools.as_image(answer["rows"]) or list(_convert_to_content(answer))
 
     async def _called(name: str, arguments: dict[str, Any]) -> Any:
         # REQ-2411: every tool result carries the channel notices its person is owed, read after

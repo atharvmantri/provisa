@@ -590,18 +590,31 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
     and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
     from provisa.codesource.attach import graphql_remote_limits, seed_config_declared_builtin
+    from provisa.codesource.builtin import Reached, REACHED_TYPES
     from provisa.codesource.bundle import BundleRefused
+
+    def reached_of(source_type: str, src: Any) -> Reached | None:
+        """REQ-2486: where a source of a reached type (Trino) is reached; None for another."""
+        if source_type in REACHED_TYPES:
+            return Reached.of_source(src)
+        return None
+
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
+
+    from provisa.api.app import state
+    from provisa.codesource.attach import reads_natively
 
     declared = [
         src
         for src in config.written.sources
-        if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
+        if src.type.value in BUILTIN_TYPES
+        and mode_of(src.mapping) != BUILT
+        # REQ-2486 (amended 2026-12-26): a type the engine reads with its own connector has no code.
+        and not reads_natively(state, src.type.value)
     ]
     if not declared:
         return {}
-    from provisa.api.app import state
     from provisa.codesource.source import context_for, forget
 
     ctx = await context_for(state)
@@ -619,6 +632,7 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
                 ctx,
                 limits,
                 base_url=src.base_url,
+                reached=reached_of(src.type.value, src),
             )
         except BundleRefused as refused:
             log.warning(
@@ -1234,6 +1248,7 @@ def _expand_view_metrics(config: ProvisaConfig) -> None:  # REQ-1318
     # view_sql_map / MV registration). Free-hand view_sql with metric() calls is inlined
     # the same way. Config relationships key tables by table_name, so the registry ids
     # here ARE the semantic table names.
+    from provisa.compiler import pivot
     from provisa.compiler.metric_expand import (
         expand_metric_calls_in_sql,
         generate_view_metrics_sql,
@@ -1268,6 +1283,25 @@ def _expand_view_metrics(config: ProvisaConfig) -> None:  # REQ-1318
             )
         elif tbl.view_sql is not None:
             tbl.view_sql, _ = expand_metric_calls_in_sql(tbl.view_sql, metric_registry)
+            if pivot.mentions(tbl.view_sql):  # REQ-2474
+                tbl.view_sql = pivot.plain_definition(
+                    tbl.view_sql, [_registry_row(t) for t in config.tables]
+                )
+
+
+def _registry_row(table: Table) -> dict[str, Any]:
+    """What ``pivot.registered_columns`` reads of a table's stored row, of one declared."""
+    return {
+        "table_name": table.table_name,
+        "alias": table.alias,
+        "domain_id": table.domain_id,
+        "schema_name": table.schema_name,
+        "source_id": table.source_id,
+        "columns": [
+            {"column_name": c.name, "alias": c.alias, "data_type": c.data_type}
+            for c in table.columns
+        ],
+    }
 
 
 def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
@@ -2090,7 +2124,7 @@ async def _load_after_tables(  # REQ-1919
     from provisa.core.repositories import agent as agent_repo
 
     for agent in config.agents:
-        await agent_repo.upsert(conn, agent)
+        await agent_repo.upsert(conn, agent, beside=config.agents)
     for ta in config.tag_assignments:
         if ta.object_type == "agent":
             await tag_repo.assign(conn, ta)

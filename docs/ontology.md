@@ -165,15 +165,45 @@ Each type has a handling.
 
 | Handling | What happens to a name the model finds |
 | --- | --- |
-| **Add** | It becomes a row of the type's text entity, approved, marked as found by the model. Its mention links to that row with the model's confidence. |
-| **Review** | It goes to the review list. Once you approve it, it is a row, and the next scan links its mentions. |
+| **Add** | It is added at once, marked as found by the model, and its mention links with the model's confidence. A name that could be one of several of your entities waits on the **Found names** tab instead. |
+| **Review** | It waits on the **Found names** tab of the Entities page, with the expected choice suggested. |
 | **Ignore** | No mention is kept. |
+
+The handling applies to a name that matches nothing. A name that matches a row or an alias links to it without review.
 
 Organization, person, place and product start on Add. Nationality or group, event, work of art, law and language start on Ignore. Dates, amounts and other numbers are never offered. A tag narrowed to some entities uses only the types whose text entity, or resolve-against entity, it names.
 
 #### Resolve against
 
-A type can also resolve against one of your table-based entities. Organization against `company` is the usual case. A mention that matches one of that entity's values or aliases links to its row. The remaining names stay rows of the text entity, or go to review, as the handling says. A type set to Ignore has nothing to resolve.
+A type can also resolve against your table-based entities, listed in order. Organization against `company` is the usual case. A name that matches a value or alias of a listed entity links to its row. One name can be a row of several entities, such as a vet who is also a customer, and it links to each.
+
+What happens to a name that matches none depends on the list:
+
+| The list | Add | Review |
+| --- | --- | --- |
+| One entity, open | The name becomes a row of that entity | Waits, with that entity suggested |
+| Several entities, at least one open | Waits, with no suggestion | Waits, with no suggestion |
+| Empty, or every entity closed | The name becomes a row of the text entity | Waits, with the text entity suggested |
+
+The order decides which entity is offered first in review. A type set to Ignore has nothing to resolve.
+
+When you change a type to **Add**, or change its list, the next scan applies this table to the names no steward has decided, both those waiting and those added earlier. A change to **Review** sends back only the names that were added to the text entity and are now expected in another, or could be in several. A name a steward decided stays as decided.
+
+#### Found names
+
+The **Found names** tab lists every name found, those waiting first. A steward of the Entities domain selects names and chooses one of these:
+
+| Choice | What the name becomes |
+| --- | --- |
+| **Accept suggestions** | What the **Resolves to** column suggests |
+| **Add to…** | A row of each open entity you pick |
+| **Alias of…** | Another name of an existing row, in a listed entity, open or closed, or in the text entity itself |
+| **Keep as its type** | A row of the text entity |
+| **Reject** | Nothing. It is not added again |
+
+The decision holds for later documents: the next scan links the name's mentions, and so does every scan after it. A name already decided can be decided again. Making names of the text entity aliases of one another collapses the spellings of one person into one row.
+
+A name added to an entity is shown only to readers who can read the text columns it came from.
 
 #### Mentions
 
