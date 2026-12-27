@@ -9264,12 +9264,7 @@
   feature: cypher-and-graph-analytics-endpoint
   priority: SHOULD
   type: behavioral
-  description: 'Provisa exposes a `POST /query/cypher` endpoint that accepts a Cypher SELECT query and optional
-    named parameters (`$param`). The query is compiled to SQL and executed via Trino. All existing governance
-    (RLS, column masking, domain visibility, row ceiling) applies via Stage 2 identically to GraphQL-compiled
-    queries. (Amended 2026-10-23, WHERE SCOPE:) A WHERE belongs to the MATCH or OPTIONAL MATCH it follows.
-    A MATCH''s WHERE filters the rows. An OPTIONAL MATCH''s WHERE is that match''s condition, every conjunct
-    of it, and never removes a row: where it does not hold, the optional match''s variables are null.'
+  description: 'Provisa exposes a `POST /query/cypher` endpoint that accepts a Cypher SELECT query and optional named parameters (`$param`). The query is compiled to SQL and executed via Trino. All existing governance (RLS, column masking, domain visibility, row ceiling) applies via Stage 2 identically to GraphQL-compiled queries. (Amended 2026-10-23, WHERE SCOPE:) A WHERE belongs to the MATCH or OPTIONAL MATCH it follows. A MATCH''s WHERE filters the rows. An OPTIONAL MATCH''s WHERE is that match''s condition, every conjunct of it, and never removes a row: where it does not hold, the optional match''s variables are null. (Amended 2026-12-26, maintainer, via the bugs session:) Where no relationship of a hop''s type joins its two bound ends, an OPTIONAL MATCH binds null and no SQL is written for it; a MATCH finds nothing. Neither is an error.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
