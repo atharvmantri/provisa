@@ -208,17 +208,24 @@ def _join(region: str) -> str:
 
 
 class _Monitor:
-    """The commands Redis runs on this module's keys while it watches (MONITOR)."""
+    """The commands Redis runs on this module's keys while it watches (MONITOR).
+
+    The watch reads with no timeout: redis-py drops its connection on a read timeout
+    (Connection.read_response), after which MONITOR shows nothing more, so a pause of a second
+    before the read reaches Redis would lose every command. The watch ends when it sees the stop
+    marker, which leaving the block sends once the read has answered."""
 
     def __init__(self) -> None:
         self.commands: list[str] = []
-        self._stop = threading.Event()
+        self._marker = f"monitor_stop_{uuid.uuid4().hex[:8]}"
+        self._stopped = False
+        # No read timeout (redis-py 8 reads with 5 s by default).
         self._client = redis.Redis(
             host="localhost",
             port=int(os.environ["REDIS_PORT"]),
             password=os.environ["PROVISA_REDIS_PASSWORD"],
             decode_responses=True,
-            socket_timeout=1,
+            socket_timeout=None,
         )
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._watch, daemon=True)
@@ -226,11 +233,11 @@ class _Monitor:
     def _watch(self) -> None:
         with self._client.monitor() as watched:
             self._ready.set()
-            while not self._stop.is_set():
-                try:
-                    command = watched.next_command()["command"]
-                except redis.TimeoutError:
-                    continue
+            while True:
+                command = watched.next_command()["command"]
+                if self._marker in command:
+                    self._stopped = True
+                    return
                 if _TABLE in command:
                     self.commands.append(command)
 
@@ -240,9 +247,14 @@ class _Monitor:
         return self
 
     def __exit__(self, *_exc) -> None:
-        self._stop.set()
+        stopper = _redis()
+        try:
+            stopper.echo(self._marker)
+        finally:
+            stopper.close()
         self._thread.join(10)
         self._client.close()
+        assert self._stopped, "MONITOR watched until the stop marker"
 
 
 def test_redis_is_sent_the_read_in_its_own_query_form(server, east_and_west):

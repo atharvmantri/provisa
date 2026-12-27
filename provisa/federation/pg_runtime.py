@@ -1107,7 +1107,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 # shared-loop fix moved it off the main thread (it stopped blocking OTHER
                 # concurrent requests, but this query's own call still paid the full re-ANALYZE
                 # cost every time).
-                cur.execute(_analyze(remote))
+                #
+                # A code host's foreign table is the exception (PgCodeHostConnector's
+                # never_analyzed): the host refuses the storage function ANALYZE asks it.
+                if not details.get("never_analyzed"):
+                    cur.execute(_analyze(remote))
         elif (
             "server_ddl" in details
         ):  # file_fdw (csv) — per-table foreign table from column metadata
