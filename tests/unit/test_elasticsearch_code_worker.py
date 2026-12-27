@@ -256,7 +256,7 @@ def test_the_search_sent_is_the_compiled_read(read):
     assert (method, path) == ("POST", "/reviews/_search?scroll=1m")
     sent = json.loads(body)
     assert sent["query"] == {"bool": {"filter": [{"range": {"rating": {"gte": 4}}}]}}
-    assert sent["_source"] == ["review_id", "rating"] and sent["size"] == 1
+    assert sent["_source"] == ["review_id", "rating"] and sent["size"] == ec.PLAIN_PAGE
     assert "authorization" not in headers
     # Stopped at its limit: no next page is asked for.
     assert [m for m, *_ in served.requests if m == "POST"] == ["POST"]

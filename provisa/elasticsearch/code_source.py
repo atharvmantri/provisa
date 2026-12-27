@@ -82,6 +82,8 @@ CONFIG_FIELDS = ("server", "user", "password", "tables")
 CONTEXT_KEYS = ("filters", "order_by", "limit", "columns")
 #: The hits asked for per page of a scroll: fetch._PAGE_SIZE, the source reader's page.
 PAGE = 1000
+#: The fewest hits asked for per page of a limited read whose hits are counted (``plain``).
+PLAIN_PAGE = 100
 #: The format a date is read in: milliseconds since the epoch, with the fraction a date_nanos
 #: field holds.
 DATE_FORMAT = "epoch_millis"
@@ -204,14 +206,16 @@ def _keyword_sub(field_def: dict) -> tuple[str, int | None] | None:
     if "fields" not in field_def:
         return None
     for name, sub in sorted(field_def["fields"].items()):
-        if sub.get("type") in _KEYWORDS and not sub.get("normalizer"):
+        if sub.get("type") in _KEYWORDS and not sub.get("normalizer") and "null_value" not in sub:
             return name, sub.get("ignore_above")
     return None
 
 
 def _facts(field_def: dict, nested: bool) -> dict | None:
-    """What a field's index answers of a filter on it; None: nothing every row is kept by."""
-    if nested or field_def.get("index") is False:
+    """What a field's index answers of a filter on it; None: nothing every row is kept by. A field
+    with a ``null_value`` indexes a document's null as that value, which is read as null: no
+    query on it, nor its order, is the statement's."""
+    if nested or field_def.get("index") is False or "null_value" in field_def:
         return None
     es_type = field_def.get("type")
     if es_type in _KEYWORDS:
@@ -817,6 +821,10 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     # as the index matched it).
     keyed = [f["column"] for f in context["filters"]] + [k["column"] for k in context["order_by"]]
     plain = sorted({by_name[n]["path"] for n in keyed if not by_name[n]["dated"]})
+    if stop_at is not None and plain:
+        # A hit read through a list is not counted: a page holds more than the limit, so a
+        # limit of one is not read a hit per request.
+        size = min(PAGE, max(stop_at, PLAIN_PAGE))
     sources = [c["path"] for c in read if not c["dated"]]
     search: dict = {
         # No track_total_hits: Elasticsearch refuses one turned off in a scroll.

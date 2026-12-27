@@ -214,7 +214,7 @@ def test_an_exact_filter_and_limit_reach_elasticsearch():
     compiled, search = _read(filters=[("review_id", "eq", "r1")], limit=5)
     assert compiled["path"] == "/reviews/_search"
     assert _query(search) == [{"term": {"review_id": "r1"}}]
-    assert compiled["stop_at"] == 5 and search["size"] == 5
+    assert compiled["stop_at"] == 5 and search["size"] == ec.PLAIN_PAGE
     assert search["_source"] == ["review_id"]
     # A hit counts towards the limit where the field filtered by is read through no list.
     assert compiled["plain"] == ["review_id"]
@@ -390,6 +390,47 @@ def test_a_text_order_or_one_with_its_nulls_first_is_sent_without_the_limit():
     compiled, search = _read(order_by=[("rating", False, True)], limit=4)
     assert search["sort"] == [{"rating": {"order": "asc", "missing": "_first"}}, "_doc"]
     assert compiled["stop_at"] is None
+
+
+def test_a_limit_with_nothing_counted_is_the_page():
+    compiled, search = _read(limit=5)
+    assert compiled["stop_at"] == 5 and compiled["plain"] == [] and search["size"] == 5
+
+
+def test_a_field_indexing_null_as_a_value_is_neither_filtered_nor_ordered_by():
+    mappings = {
+        "graded": {
+            "mappings": {
+                "properties": {
+                    "grade": {"type": "integer", "null_value": 0},
+                    "status": {"type": "keyword", "null_value": "NONE"},
+                    "label": {
+                        "type": "text",
+                        "fields": {"raw": {"type": "keyword", "null_value": "NONE"}},
+                    },
+                }
+            }
+        }
+    }
+    config = {**_config(), "tables": ec.tables_of(mappings, {}, [])}
+
+    def compiled(**given):
+        context = {"columns": [], "filters": [], "order_by": [], "limit": 3, **given}
+        out = ec.compiled_read(config, "graded", context)
+        return out, json.loads(out["search"])
+
+    for column, value in (("status", "NONE"), ("grade", 0)):
+        out, search = compiled(filters=[{"column": column, "op": "eq", "value": value}])
+        assert search["query"] == {"match_all": {}}, column
+        assert out["stop_at"] is None
+    # The keyword sub-field is not used; the analyzed field indexes no null: its match is sent.
+    out, search = compiled(filters=[{"column": "label", "op": "eq", "value": "NONE"}])
+    assert list(search["query"]["bool"]["filter"][0]) == ["match"]
+    assert out["stop_at"] is None
+    out, search = compiled(
+        order_by=[{"column": "grade", "descending": False, "nulls_first": False}]
+    )
+    assert search["sort"] == ["_doc"] and out["stop_at"] is None
 
 
 def test_a_read_of_a_column_the_table_lacks_is_refused_by_name():
