@@ -887,15 +887,16 @@ async def register_table(
                         model = model.model_copy(update={"golden_record": golden_record})
                     from provisa.api.admin._declared_keys import registration_keys
 
+                    from provisa.mv import source_rules
+
+                    # REQ-1922: read before a removed view is restored, whose columns start anew.
+                    _rules_before = await source_rules.stored_rules(_conn)
                     # REQ-433: a removed source table registered again is that table restored.
                     await table_repo.restore_registered(_conn, model)
                     from provisa.api.admin._query_api_registration import registration_manifest
 
                     # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                     # (amended 2026-12-09): a code table's tags with the code it was checked against.
-                    from provisa.mv import source_rules
-
-                    _rules_before = await source_rules.stored_rules(_conn)
                     table_id = await table_repo.upsert(
                         _conn,
                         model,

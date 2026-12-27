@@ -11,7 +11,7 @@
 """A materialized view's columns start with their sources' masks and hidden roles, stored as the
 view's own, and stay as its owner leaves them (REQ-1922)."""
 
-# Requirements: REQ-1922, REQ-2059, REQ-2278, REQ-2378
+# Requirements: REQ-1922, REQ-2059, REQ-2278, REQ-2281, REQ-2378
 
 from __future__ import annotations
 
@@ -279,3 +279,133 @@ async def test_saving_copies_only_for_the_columns_the_save_adds(conn):
             await copy_source_rules(conn, before, only=table_id)
     assert (await _held(conn, "mail"))["email"][0] == []
     assert await _reads(conn, "mail", "again", "reader") == "a***"
+
+
+ANIMALS = (
+    [
+        ("id", "integer"),
+        ("animal_name", "varchar"),
+        ("color", "varchar"),
+        ("born", "date"),
+        ("chip", "varchar"),
+        ("breeder", "varchar"),
+    ],
+    [],
+)
+YEAR = {"type": "truncate", "precision": "year"}
+
+
+@pytest.fixture
+async def golden_animal(control_plane):
+    """Entity animal and its views registered, its name, chip and birth date masked for reader and
+    its breeder hidden from it; and a function registering its adopted golden record."""
+    from sqlalchemy import insert, update
+
+    from provisa.core import model_change
+    from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import roles, sources
+    from provisa.entities import golden, groundings, store, views
+    from provisa.mv.source_rules import copy_source_rules, stored_rules
+    from tests.unit.test_entity_attributes_from_term import _ref, _table as _source, _term
+
+    async with control_plane.org().acquire() as conn:
+        for role in BOTH:
+            await conn.execute_core(insert(roles).values(id=role, capabilities=[]))
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+        animal = await _term(conn, "animal")
+        table = await _source(conn, "animals", ANIMALS, cls=animal)
+        for column, role, space in (
+            ("animal_name", "name", None),
+            ("chip", "identifier", "email_address"),
+        ):
+            await _ref(conn, animal, table, column)
+            await groundings.confirm_role(conn, table, column, role=role, key_space=space, by="s")
+        for column, masks, readers in (
+            ("id", [], BOTH),
+            ("animal_name", _masked(PARTIAL), BOTH),
+            ("color", [], BOTH),
+            ("born", _masked(YEAR), BOTH),
+            ("chip", _masked(LAST), BOTH),
+            ("breeder", [], ["steward"]),
+        ):
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == table, table_columns.c.column_name == column)
+                .values(masks=masks, visible_to=readers)
+            )
+        async with model_change.scope("test"):
+            await store.create_entity(conn, animal, by="s")
+            await views.sync(conn)
+
+        async def adopt(sql: str | None = None) -> None:
+            columns = golden.record_columns(
+                "animal", await groundings.entity_sources(conn, "animal")
+            )
+            async with model_change.scope("test"):
+                before = await stored_rules(conn)
+                table_id = await table_repo.upsert(
+                    conn,
+                    Table(
+                        source_id=DERIVED_SOURCE_ID,
+                        domain_id="crm",
+                        schema_name="views",
+                        table_name="golden_animal",
+                        view_sql=sql or golden.record_sql("animal", columns),
+                        materialize=True,
+                        golden_record=GoldenRecord(entity="animal"),
+                        columns=[
+                            Column(name=n, data_type="varchar", visible_to=BOTH)
+                            for n in golden.column_names(columns)
+                        ],
+                    ),
+                )
+                assert table_id is not None
+                await copy_source_rules(conn, before, only=table_id)
+
+        yield conn, adopt
+
+
+async def test_each_column_of_a_golden_record_starts_with_its_own_sources_rules(golden_animal):
+    """REQ-2281: its definition folds every value out of one column; the masks are told apart."""
+    conn, adopt = golden_animal
+    await adopt()
+    held = await _held(conn, "golden_animal")
+    assert held["hub_key"] == held["color"] == ([], BOTH)
+    read = {c: await _reads(conn, "golden_animal", c, "reader") for c in held}
+    assert read == {
+        "hub_key": "abc",
+        "display_name": "a***",
+        "aliases": "****",
+        "email_address": "***c",
+        "born": "****",  # a year of a date is no mask of its text
+        "breeder": "abc",
+        "color": "abc",
+    }
+    assert {c: await _reads(conn, "golden_animal", c, "steward") for c in held} == dict.fromkeys(
+        held, "abc"
+    )
+    assert held["breeder"][1] == ["steward"]
+    assert all(readers == BOTH for c, (_masks, readers) in held.items() if c != "breeder")
+
+
+async def test_a_golden_record_starts_with_a_mask_set_on_the_entitys_own_table(golden_animal):
+    conn, adopt = golden_animal
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+    from provisa.entities.served import values_table
+
+    table_id = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(
+                registered_tables.c.table_name == values_table("animal").table_name
+            )
+        )
+    ).scalar_one()
+    async with model_change.scope("test"):
+        await table_repo.update_column_values(
+            conn, table_id, "value", {"masks": _masked(PARTIAL, "steward")}
+        )
+    await adopt()
+    assert await _reads(conn, "golden_animal", "color", "steward") == "a***"
+    assert await _reads(conn, "golden_animal", "display_name", "steward") == "abc"

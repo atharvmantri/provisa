@@ -121,7 +121,12 @@ async def copy_source_rules(
                 if any(changed):
                     due.setdefault(table_id, {})[name] = changed
     if due:
+        from provisa.entities.reading import one_reading
+
         copier = await _Copier.read(conn, due)
+        with one_reading(conn):  # every column of an entity's asks what feeds it
+            for table_id in due.keys() - copier.through.keys():
+                copier.origins[table_id] = await copier._origins(table_id)
         for table_id in due:
             await copier.settle(table_id)
 
@@ -192,6 +197,8 @@ class _Copier:
     chains: dict[str, list[str]]
     #: The definitions read through: a view with no rules of its own, by its id.
     through: dict[int, str] = field(default_factory=dict)
+    #: Where the columns of each view due come from (:meth:`_origins`).
+    origins: dict[int, dict[str, tuple[frozenset[_Column], bool]]] = field(default_factory=dict)
     settled: set[int] = field(default_factory=set)
 
     @classmethod
@@ -257,7 +264,7 @@ class _Copier:
         self.settled.add(table_id)
         if table_id not in self.due or table_id in self.through:
             return  # read through its inputs' own rules, which are not copied
-        origins = await self._origins(table_id)
+        origins = self.origins[table_id]
         for name, (masks_due, readers_due) in self.due[table_id].items():
             column = self.columns[table_id][name]
             sources, carried = origins[name]
@@ -465,7 +472,7 @@ class _Copier:
         from provisa.compiler.view_expand import parsed_view
         from provisa.entities import golden
         from provisa.entities.groundings import entity_sources
-        from provisa.entities.served import golden_table
+        from provisa.entities.served import HUB, VALUES, golden_table, view_of
 
         row = self.rows[table_id]
         if row["golden_record"] is None:
@@ -479,7 +486,19 @@ class _Copier:
         ]
         if parsed_view(golden.record_sql(entity, record)) != parsed_view(defined_sql(row)):
             return None
-        return {name: await self._of_view(golden_table(entity), name) for name in names}
+        read = {
+            view.kind: t
+            for t, r in self.rows.items()
+            if (view := view_of(r)) is not None and view.key == entity
+        }
+        out: dict[str, tuple[frozenset[_Column], bool]] = {}
+        for name in names:
+            sources, carried = await self._of_view(golden_table(entity), name)
+            # The column of the hub or values view it is read from, with what a steward set on it.
+            on_hub = name in ("hub_key", "display_name")
+            own = (read[HUB], name) if on_hub else (read[VALUES], "value")
+            out[name] = (sources | {own}, carried)
+        return out
 
     async def _of_entity(self, column: _Column) -> tuple[frozenset[_Column], bool]:
         """What ``column`` holds of the sources of an entity, where its table is an entity view;
