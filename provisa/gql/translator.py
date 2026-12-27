@@ -130,7 +130,7 @@ from provisa.gql.translator_types import (
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
 from provisa.gql.translator_rel import _RelJoinMixin
-from provisa.gql.translator_union import _UnionMixin
+from provisa.gql.translator_union import _UnionMixin, each_value_once, holds_session_nodes
 
 
 if TYPE_CHECKING:
@@ -891,18 +891,37 @@ def _each_row_once(union: "exp.Select | exp.Union") -> exp.Select:
     )
 
 
+def _one_level(parts: list[tuple[CypherAST, bool]]) -> list[tuple[CypherAST, bool]]:
+    """A UNION's ``parts`` with those of each part that is a UNION itself (the parser holds the
+    third part in the second) beside it, where duplicates are removed from them all."""
+    flat: list[tuple[CypherAST, bool]] = []
+    for ast, is_all in parts:
+        if is_all or not ast.union_parts or ast.modifiers_of_whole:
+            flat.append((ast, is_all))
+            continue
+        below = _one_level([(part, False) for part, _ in ast.union_parts])
+        flat += [(replace(ast, union_parts=[]), False), *below]
+    return flat
+
+
 def _answered_names(query: exp.Expression) -> list[exp.Identifier]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """The name of each column ``query`` answers, as the SELECT that names it writes it: a part
-    with modifiers of its own is a SELECT * over one that does (_as_union_part)."""
+    """The name of each column ``query`` answers, as the SELECT that names it writes it."""
+    return [name for name, _ in _answered_projections(query)]
+
+
+def _answered_projections(query: exp.Expression) -> list[tuple[exp.Identifier, exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The name of each column ``query`` answers and its projection, as the SELECT that names it
+    writes it: a part with modifiers of its own is a SELECT * over one that does
+    (_as_union_part)."""
     while isinstance(query, (exp.Union, exp.Subquery)):
         query = query.this
-    names: list[exp.Identifier] = []
+    answered: list[tuple[exp.Identifier, exp.Expr]] = []
     for item in query.expressions:
         if isinstance(item, exp.Star):
-            names += _answered_names(query.args["from_"].this)
+            answered += _answered_projections(query.args["from_"].this)
         else:
-            names.append(_projected_name(item))
-    return names
+            answered.append((_projected_name(item), item))
+    return answered
 
 
 #: What a returned node, relationship or path is.
@@ -1279,7 +1298,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # REQ-348: a path's step edges, each where it matched forward and backward, or None.
         self._path_step_either_way: dict[str, list[EitherWay | None]] = {}
         # A path an OPTIONAL MATCH names: null where it matched nothing.
-        self._optional_paths: set[str] = set()
+        #: Each path of an OPTIONAL MATCH, and where its hops between held nodes matched.
+        self._optional_paths: dict[str, list[exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        self._rel_step_matched: dict[int, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         self._held_end_conditions: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-1586: relationship variable → (junction alias, JunctionMapping) for a junction-backed
         # edge. This is what makes the junction row's columns reachable as the relationship's
@@ -1760,6 +1781,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 )
                 where_expr = _and(where_expr, kept)
             joins = _optional_step_matches_whole(joins, step_vars)
+        joins = [j for j in joins if not (j.get("one_row") and j.get("never"))]
         return where_expr, joins, [self._optional_step(*of, joins) for of in picked]
 
     def _build_main_query(
@@ -1878,7 +1900,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _fold_union_parts(self, result: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
         """Fold UNION / UNION ALL parts into result. A part that carries the cut column and one
         that does not are made to match: the one without it is never cut (REQ-2135)."""
-        for i, (sub_ast, is_all) in enumerate(self._ast.union_parts):
+        parts = [result]
+        joined: list[bool] = []
+        in_session = holds_session_nodes(self._lm)
+        union_parts = self._ast.union_parts
+        if in_session:
+            union_parts = _one_level(union_parts)
+        for i, (sub_ast, is_all) in enumerate(union_parts):
             if self._call_of is not None:
                 sub_sql, sub_graph_vars = self._call_part(sub_ast)
             else:
@@ -1895,7 +1923,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     node.set("this", exp.Literal.number(at))
             head_cut = CUT_COLUMN in self._graph_vars
             if CUT_COLUMN in sub_graph_vars and not head_cut:
-                result = _with_uncut_column(result)
+                parts = [_with_uncut_column(part) for part in parts]
             elif head_cut and CUT_COLUMN not in sub_graph_vars:
                 sub_sql = _with_uncut_column(sub_sql)
             sub_sql.meta[PART_KINDS] = sub_graph_vars
@@ -1908,11 +1936,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 sub_sql = _as_union_part(sub_sql, f"_ub{i}")
             # PostgreSQL's UNION compares no JSON: the rows of parts that return graph values are
             # put together whole, and each kept once by the SELECT over them (_each_row_once).
-            distinct = not is_all and not self._graph_vars
-            result = exp.Union(this=result, expression=sub_sql, distinct=distinct)
-        if self._graph_vars and not all(a for _, a in self._ast.union_parts):
-            result = _each_row_once(result)
-        return result
+            joined.append(not is_all and not self._graph_vars)
+            parts.append(sub_sql)
+        once = bool(self._graph_vars) and not all(is_all for _, is_all in union_parts)
+        if once and in_session:
+            # REQ-2168: a session's node is read as another value by each of its labels.
+            return _each_row_once(each_value_once([(p, _answered_projections(p)) for p in parts]))
+        result = parts[0]
+        for part, distinct in zip(parts[1:], joined, strict=True):
+            result = exp.Union(this=result, expression=part, distinct=distinct)
+        return _each_row_once(result) if once else result
 
     def _order_across_readings(self, select_exprs: list["exp.Expr"]) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The ORDER BY of a statement read once per relationship (_every_reading), over the
@@ -3301,14 +3334,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         for path in carried_paths:
             self._path_vars.pop(path, None)
             self._path_step_either_way.pop(path, None)
-            self._optional_paths.discard(path)
+            self._optional_paths.pop(path, None)
         for key in new_var_table:
             # A name the WITH gives a value of its own (WITH [x IN collect(p) | ...] AS p) is no
             # longer the path that pattern named.
             if key not in carried_paths:
                 self._path_vars.pop(key, None)
                 self._path_step_either_way.pop(key, None)
-                self._optional_paths.discard(key)
+                self._optional_paths.pop(key, None)
         # A relationship or node of a union the WITH does not carry is out of scope after it: a
         # later MATCH naming it binds it anew (MATCH (me)-[r1]->() WITH me MATCH (me)-[r1]->()).
         self._all_rels_rel_vars &= set(new_var_table)

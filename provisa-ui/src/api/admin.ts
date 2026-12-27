@@ -1242,6 +1242,32 @@ export async function discoverSourceSchema(
   return resp.json();
 }
 
+/** REQ-2234: a table defined on a Redis, Elasticsearch or Prometheus source, each type's fields. */
+export interface DefinedTableInput {
+  name: string;
+  columns: { name: string; data_type: string; path?: string }[];
+  key_pattern?: string;
+  key_column?: string;
+  value_type?: string;
+  index?: string;
+  metric?: string;
+  value_column?: string;
+  default_range?: string;
+}
+
+// REQ-2234: write a defined table to its source's mapping, so that it can be registered and read.
+export async function defineSourceTable(sourceId: string, table: DefinedTableInput): Promise<void> {
+  const resp = await fetch(`${API_BASE_RAW}/admin/schema-discovery/tables/${sourceId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(table),
+  });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(serverMessage(body, requestFailed("defineSourceTable", resp.status)));
+  }
+}
+
 // REQ-1093: introspect declared UNIQUE constraints for one (schema, table) to seed the
 // register/edit "Uniques" panel. Empty list when the source declares none.
 export async function fetchTableUniqueConstraints(
@@ -1557,10 +1583,16 @@ export interface EngineRegistryEntry {
   /** The part of `dev_live_source_types` whose built sources the engine refuses by name for want
    *  of the identity directory shared with its server (a Postgres engine). */
   identity_gated_source_types?: string[];
+  /** REQ-2492: every type this engine reaches, by its reach label, as the server computes it. */
+  source_type_reach?: Record<string, SourceTypeReach>;
   /** What this install could not load for the engine (its driver library), or null: an
    *  unavailable engine reaches nothing and cannot be selected. */
   unavailable?: string | null;
 }
+
+/** REQ-2492: a type's reach on an engine: read in place (live; in dev mode alone for a code
+ *  type), written by its own process (push), or a copy Provisa refreshes (pull). */
+export type SourceTypeReach = "live" | "live_dev" | "live_dev_identity" | "push" | "pull";
 
 export interface FederationEngineState {
   /** The engine the service is actually running (resolved at boot), not the persisted selection. */
@@ -1583,7 +1615,7 @@ export interface FederationEngineState {
  *  none of the engine settings, which are the platform's. */
 export interface SourceReach {
   engine: string;
-  engines: Pick<
+  engines: (Pick<
     EngineRegistryEntry,
     | "key"
     | "label"
@@ -1592,7 +1624,8 @@ export interface SourceReach {
     | "identity_gated_source_types"
     | "reachable_source_types"
     | "unavailable"
-  >[];
+  > &
+    Required<Pick<EngineRegistryEntry, "source_type_reach">>)[];
 }
 
 export async function fetchSourceReach(): Promise<SourceReach> {
@@ -2291,6 +2324,78 @@ export async function fetchApprovedJoins(): Promise<ApprovedJoin[]> {
   });
   if (!resp.ok) throw new Error(await refusal(resp, "fetchApprovedJoins"));
   return ((await resp.json()) as { joins: ApprovedJoin[] }).joins;
+}
+
+/** REQ-2429: what the SQL page's Canvas draws of a statement, as the server parses it. */
+/** The join types the Canvas offers. */
+export type SqlJoinType = "inner" | "left" | "right" | "full";
+
+export interface SqlCanvasModel {
+  tables: { alias: string; tableId: number }[];
+  joins: {
+    fromAlias: string;
+    fromColumn: string;
+    toAlias: string;
+    toColumn: string;
+    approved: boolean;
+    /** The alias of the table this line's join brings in, and that join's type: null for a kind
+     * the Canvas does not offer. Every line of a composite key is of the one join. */
+    joined: string;
+    type: SqlJoinType | null;
+  }[];
+  columns: { alias: string; column: string }[];
+  /** The aliases the select list reads with a star: no column of theirs is ticked. */
+  star: string[];
+  metric: { name: string; dimensions: string[] } | null;
+  /** What the Canvas cannot draw, read only: its kind (where, cte, select ...) and its SQL. */
+  also: { kind: string; sql: string }[];
+  editable: boolean;
+  /** The statement does not parse: the parser's message and position. */
+  error: { message: string; line: number | null; col: number | null } | null;
+}
+
+/** REQ-2429: one Canvas edit of the statement. */
+export type SqlCanvasEdit =
+  | { op: "addTable"; tableId: number }
+  | { op: "removeTable"; alias: string }
+  | { op: "toggleColumn"; alias: string; column: string }
+  | {
+      op: "addJoin" | "removeJoin";
+      fromAlias: string;
+      fromColumn: string;
+      toAlias: string;
+      toColumn: string;
+    }
+  | { op: "setJoinType"; alias: string; type: SqlJoinType }
+  // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
+  | { op: "toggleDimension"; dimension: string }
+  | { op: "removeStatement" };
+
+/** REQ-2429: what the Canvas draws of ``sql`` (POST /data/sql/canvas). The UI parses no SQL. */
+export async function fetchSqlCanvas(sql: string, signal?: AbortSignal): Promise<SqlCanvasModel> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas`, {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "fetchSqlCanvas"));
+  return (await resp.json()) as SqlCanvasModel;
+}
+
+/** REQ-2429: ``sql`` with one Canvas edit applied by the server to its FROM/JOIN clauses and
+ * select list, everything else as written (POST /data/sql/canvas/edit). */
+export async function editSqlCanvas(
+  sql: string,
+  edit: SqlCanvasEdit,
+): Promise<{ sql: string; canvas: SqlCanvasModel }> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas/edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql, edit }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "editSqlCanvas"));
+  return (await resp.json()) as { sql: string; canvas: SqlCanvasModel };
 }
 
 /** The statements of a batch, as /data/sql splits it (a `;` in a string, a comment or a
@@ -3227,35 +3332,6 @@ export async function recomputeSchemaClusters(): Promise<{
   return res.json();
 }
 
-export async function submitNlQuery(
-  q: string,
-  role: string,
-  strict: boolean,
-  domains: ReadonlySet<string> | null,
-): Promise<{ job_id: string }> {
-  const res = await fetch(`${API_BASE}/query/nl`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
-    body: JSON.stringify({ q, strict, ...selectedDomainsBody(domains) }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(serverMessage(data, data.error || requestFailed("NL submit", res.status)));
-  }
-  return res.json();
-}
-
-/** Whether `role` may run non-strict NL: only a role that may bypass the relationship guard, by the
- * server's one bypass rule (REQ-603). The NL page holds its Strict switch on for any other. */
-export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }> {
-  const res = await fetch(`${API_BASE}/query/nl/mode`, { headers: { "X-Provisa-Role": role } });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(serverMessage(data, data.error || requestFailed("NL mode", res.status)));
-  }
-  return res.json();
-}
-
 /** REQ-2427 (3): the example questions the language model wrote for what `role` reaches in
  * `domains` (null: every domain), in `language`. None when no language model is set up. */
 export async function fetchNlExamples(
@@ -3301,6 +3377,8 @@ export interface NlHowAnswered {
     /** REQ-2473: the ontology terms, and the library passages they cite, sent with the question. */
     terms: number;
     passages: number;
+    /** The rows of the answer, which the agent's model reads to write it (REQ-2465). */
+    rows: number;
   };
   row_security: {
     /** The role asked as; several when the reader asked as all of theirs. */
@@ -3309,84 +3387,6 @@ export interface NlHowAnswered {
     /** The tables limited; the rule's text only for a role that administers rules. */
     tables: { table: string; rule: string | null }[];
   };
-}
-
-export interface NlBranchEvent {
-  target: "sql" | "graphql" | "cypher" | "grpc" | "jsonapi" | "openapi";
-  query: string | null;
-  result: unknown | null;
-  error: string | null;
-  /** REQ-2427: how long the query ran, and the route it was answered by: "direct", "engine" or
-   *  "cache", comma-separated when it took several. Null when it did not run. */
-  elapsed_ms: number | null;
-  route: string | null;
-  how: NlHowAnswered | null;
-}
-
-export function streamNlResult(
-  jobId: string,
-  onBranch: (event: NlBranchEvent) => void,
-  onDone: (state: string) => void,
-  onError: (msg: string) => void,
-): () => void {
-  // REQ-1349: read the SSE stream with fetch, not EventSource. EventSource cannot carry headers
-  // and is not routed through the window.fetch interceptor (REQ-1267/REQ-1317) that attaches the
-  // bearer token and X-Org-Provisa, so on an authenticated deployment every NL stream answered 401
-  // and the results never arrived.
-  const controller = new AbortController();
-
-  const dispatch = (event: string, data: string) => {
-    if (event === "branch") {
-      onBranch(JSON.parse(data) as NlBranchEvent);
-    } else if (event === "done") {
-      const payload = JSON.parse(data) as { state: string };
-      onDone(payload.state);
-    } else if (event === "timeout") {
-      onError("NL query timed out");
-    }
-  };
-
-  void (async () => {
-    let res: Response;
-    try {
-      res = await fetch(`${API_BASE}/query/nl/${jobId}/stream`, { signal: controller.signal });
-    } catch (err) {
-      if (!controller.signal.aborted) onError(String(err));
-      return;
-    }
-    if (!res.ok || !res.body) {
-      onError(`NL stream failed: ${res.status}`);
-      return;
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        // SSE frames are separated by a blank line; a partial trailing frame stays in the buffer.
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
-        for (const frame of frames) {
-          let event = "message";
-          const dataLines: string[] = [];
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event:")) event = line.slice(6).trim();
-            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-          }
-          if (dataLines.length > 0) dispatch(event, dataLines.join("\n"));
-        }
-      }
-    } catch (err) {
-      // A read or parse failure ends the stream — surface it rather than leaving the caller
-      // waiting on a "done" that will never arrive.
-      if (!controller.signal.aborted) onError(String(err));
-    }
-  })();
-
-  return () => controller.abort();
 }
 
 // --- Apache Ossie semantic interchange (REQ-1316) ---

@@ -323,7 +323,8 @@ def _commands_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
         if tool == "list_commands":
             return catalog_commands.list_commands(state, role)
         assert tool == "generate_explore_queries"
-        return await search_commands.generate_explore_queries_command(arguments, state, role)
+        given = {"with_rows": False} | arguments
+        return await search_commands.generate_explore_queries_command(given, state, role)
 
     monkeypatch.setattr(tool_commands, "call", _call)
     monkeypatch.setattr(catalog_commands, "commands_from_rows", lambda rows: rows)
@@ -374,7 +375,7 @@ async def test_no_command_of_another_domain_is_listed_or_run(desk, monkeypatch):
     async def _ran(fn: dict, *_a: Any) -> list[dict]:
         return [{"ran": fn["name"]}]
 
-    async def _answered(rows: list[dict], *_a: Any) -> tuple[list[dict], None]:
+    async def _answered(rows: list[dict], *_a: Any, capped: bool = True) -> tuple[list[dict], None]:
         return rows, None
 
     _commands_in_process(monkeypatch)

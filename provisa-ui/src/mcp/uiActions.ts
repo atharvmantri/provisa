@@ -414,12 +414,15 @@ function searchFor(el: HTMLElement, text: string) {
  * explorer's Send. runButtonGuard.test.ts holds each to a class its library draws. */
 export const LIBRARY_RUN_BUTTONS = [".graphiql-execute-button", ".cs-button--send"] as const;
 
-/** Whether pressing `el` changes something, so the user is asked first. */
+/** Whether pressing `el` changes something, so the user is asked first. The screen's own mark
+ * decides first: a press is declared a change only for what the screen does not mark (a page
+ * whose presses all wait for a yes declares each, and a results grid's sort is still no change
+ * there, REQ-2430). */
 function changes(el: HTMLElement, declared: boolean | undefined): boolean {
-  if (declared) return true;
   const marked = el.closest("[data-changes]")?.getAttribute("data-changes");
   if (marked === "false") return false;
   if (marked === "true") return true;
+  if (declared) return true;
   if (LIBRARY_RUN_BUTTONS.some((button) => el.closest(button) !== null)) return true;
   if (el instanceof HTMLButtonElement && el.type === "submit") return true;
   return el.closest(".form-footer") !== null;
@@ -466,8 +469,29 @@ function actionLabel(action: UiAction): string {
   }
 }
 
+// REQ-2432: how many runs are pressing controls now. A press made by a run is not the reader's own,
+// so it never counts toward a Polly hint (context/pollyHints.ts).
+let running = 0;
+
+/** True while Polly's (or the tour's) steps are pressing controls on the screen. */
+export function uiActionsRunning(): boolean {
+  return running > 0;
+}
+
 /** Runs `actions` in order on the screen now open, stopping at the first that cannot be done. */
 export async function runUiActions(
+  actions: readonly UiAction[],
+  ctx: UiActionContext,
+): Promise<UiActionsResult> {
+  running++;
+  try {
+    return await runSteps(actions, ctx);
+  } finally {
+    running--;
+  }
+}
+
+async function runSteps(
   actions: readonly UiAction[],
   ctx: UiActionContext,
 ): Promise<UiActionsResult> {

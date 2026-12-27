@@ -1065,7 +1065,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 (step_nodes, step_edges), against_walk
             )
             if clause.optional:
-                self._optional_paths.add(clause.variable)  # type: ignore[attr-defined]
+                self._optional_paths[clause.variable] = []  # type: ignore[attr-defined]
         return primary_from, primary_joins
 
     def _zero_hop_path(

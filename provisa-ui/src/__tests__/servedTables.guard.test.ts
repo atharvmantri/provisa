@@ -240,9 +240,11 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "runSqlEach",
     "explainSql",
     "convertSql",
+    // The SQL page's Canvas (REQ-2429): a statement read and rewritten, nothing run.
+    "fetchSqlCanvas",
+    "editSqlCanvas",
     "nlToSql",
     "executeQuery",
-    "submitNlQuery",
     "fetchNlExamples",
     "importOssie", // proposals; each accepted one is registered by its own mutation
     "checkMasks",
@@ -255,6 +257,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveDiscoveryScoreFilter",
     "saveDiscoveryThreshold",
     "clearRejectedCandidates",
+    // A table defined in its source's mapping (REQ-2234), refused once registered: registering it
+    // afterwards is what changes a table.
+    "defineSourceTable",
     // The deployment's settings.
     "setFederationEngine",
     "setOrgEngine",
