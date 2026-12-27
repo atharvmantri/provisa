@@ -11,7 +11,6 @@
     "whoDefines": "可以在某个域中定义代理的人可以授予您一个代理。",
     "noneDefined": "尚未定义代理。请根据域、角色和说明定义一个。",
     "generalTitle": "通用聊天",
-    "generalPurpose": "用您自己的话询问您可以读取的所有数据。",
     "open": "打开聊天",
     "openNamed": "打开 {{name}} 的聊天",
     "edit": "编辑",
@@ -47,11 +46,7 @@
     "partOfRows": "显示 {{total}} 行中的 {{shown}} 行",
     "range": "从 {{low}} 到 {{high}}",
     "basis": "依据：{{basis}}",
-    "queries": "查询",
-    "queryLanguage": "查询语言",
     "noQueries": "没有为这些结果运行 {{language}} 查询。",
-    "copyQuery": "复制查询",
-    "openQuery": "在 SQL 中打开",
     "how": "回答方式",
     "howRows": "{{result}}：来自 {{tool}}，{{count}} 行",
     "howImage": "{{result}}：一张图片",
@@ -185,6 +180,13 @@
     "option_written": "代理自己的列表",
     "option_model": "数据模型",
     "option_page": "整个页面",
-    "option_follow_up": "回答下方的后续对话"
+    "option_follow_up": "回答下方的后续对话",
+    "copyAsNew": "复制",
+    "copyNamed": "以 {{name}} 的副本新建代理",
+    "summary": "摘要",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "通过链接打开",
+    "parameter_in_box": "在问题框内",
+    "parameter_table_switch": "可显示为表格"
   }
 }

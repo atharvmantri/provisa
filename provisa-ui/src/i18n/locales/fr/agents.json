@@ -11,7 +11,6 @@
     "whoDefines": "Toute personne pouvant définir des agents dans un domaine peut vous en accorder un.",
     "noneDefined": "Aucun agent n'est encore défini. Définissez-en un à partir de son domaine, de ses rôles et de ses instructions.",
     "generalTitle": "Chat général",
-    "generalPurpose": "Posez vos questions, avec vos propres mots, sur toutes les données que vous pouvez lire.",
     "open": "Ouvrir le chat",
     "openNamed": "Ouvrir le chat de {{name}}",
     "edit": "Modifier",
@@ -47,11 +46,7 @@
     "partOfRows": "{{shown}} lignes affichées sur {{total}}",
     "range": "De {{low}} à {{high}}",
     "basis": "D'après {{basis}}",
-    "queries": "Requêtes",
-    "queryLanguage": "Langage de requête",
     "noQueries": "Aucune requête {{language}} n'a été exécutée pour ces résultats.",
-    "copyQuery": "Copier la requête",
-    "openQuery": "Ouvrir dans SQL",
     "how": "Comment la réponse a été obtenue",
     "howRows": "{{result}} : de {{tool}}, {{count}} lignes",
     "howImage": "{{result}} : une image",
@@ -185,6 +180,13 @@
     "option_written": "La liste propre à l'agent",
     "option_model": "Le modèle de données",
     "option_page": "La page entière",
-    "option_follow_up": "Suite sous la réponse"
+    "option_follow_up": "Suite sous la réponse",
+    "copyAsNew": "Copier",
+    "copyNamed": "Commencer un nouvel agent à partir d'une copie de {{name}}",
+    "summary": "Résumé",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "Derrière un lien",
+    "parameter_in_box": "Dans la zone de question",
+    "parameter_table_switch": "Affichable en tableau"
   }
 }

@@ -29,13 +29,10 @@ import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   fetchAgentWidgets,
-  furtherValues,
-  previewAgentPage,
   type AgentAskValue,
   type AgentBlock,
   type AgentContract,
   type AgentDefinition,
-  type AgentPageLayout,
   type AgentSetting,
   type AgentSkill,
   type AgentValue,
@@ -60,19 +57,19 @@ import { Select } from "../../components/Select";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { CommandHintFields } from "../commands/CommandHints";
 import type { RoleNode } from "../../components/restrictedToRoles";
-import { AgentBlocks, LANGUAGE_NAMES } from "./AgentBlocks";
+import { LiveView } from "./LiveView";
+import { useDrawnPage } from "./useDrawnPage";
+import { LANGUAGE_NAMES } from "./languages";
 import { ImageSourceFields } from "./ImageSourceFields";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
-  asSaved,
   imageOf,
   lackedByRoles,
   moved,
   newBlock,
   resultsFor,
   retyped,
-  sampleVersion,
   startValue,
 } from "./agentDraft";
 
@@ -860,86 +857,6 @@ function LayoutBlockFields({
         />
       ))}
     </FieldGroup>
-  );
-}
-
-interface Drawn {
-  of: AgentDefinition;
-  page: AgentPageLayout;
-  contract: AgentContract;
-}
-
-/** The page `agent` would draw, asked of the server as the form changes; the last good one stands,
- *  with why, while the agent as typed is refused. */
-function useDrawnPage(agent: AgentDefinition): { drawn: Drawn | null; refused: string | null } {
-  const [drawn, setDrawn] = useState<Drawn | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
-  const text = JSON.stringify(asSaved(agent));
-  useEffect(() => {
-    let live = true;
-    const asked = setTimeout(() => {
-      const of = JSON.parse(text) as AgentDefinition;
-      previewAgentPage(of).then(
-        (made) => {
-          if (!live) return;
-          setDrawn({ of, ...made });
-          setRefused(null);
-        },
-        (e) => live && setRefused(e instanceof Error ? e.message : String(e)),
-      );
-    }, 300);
-    return () => {
-      live = false;
-      clearTimeout(asked);
-    };
-  }, [text]);
-  return { drawn, refused };
-}
-
-/** The page the layout makes, with sample results: a picture of it, nothing in it can be used. */
-function LiveView({ drawn, refused }: ReturnType<typeof useDrawnPage>) {
-  const { t } = useTranslation();
-  return (
-    <section className="agent-live" aria-label={t("agents.liveView")} data-testid="agent-live-view">
-      <Title order={5}>{t("agents.liveView")}</Title>
-      {refused !== null && (
-        <Alert color="yellow" data-testid="agent-live-refused">
-          {refused}
-        </Alert>
-      )}
-      {drawn !== null && (
-        <div inert>
-          <AgentBlocks
-            // Its blocks start from their parameters, so a changed layout is drawn anew.
-            key={JSON.stringify(drawn.page)}
-            blocks={drawn.page.layout}
-            of={{
-              offer: {
-                ...drawn.of,
-                domains: [drawn.of.domainId, ...drawn.of.otherDomains],
-                uri: "",
-              },
-              page: drawn.page,
-              ask: furtherValues(drawn.page, drawn.contract),
-              version: sampleVersion(drawn.contract, t("agents.sample")),
-              made: { question: t("agents.sampleQuestion"), plan: undefined },
-              changed: new Set(),
-              onSeen: () => {},
-              held: true,
-              onAsk: () => {},
-              onSetting: () => {},
-              domains: null,
-              onDomains: () => {},
-              conversation: () => (
-                <Text size="sm" c="dimmed" className="agent-live__chat">
-                  {t("agents.conversationHere")}
-                </Text>
-              ),
-            }}
-          />
-        </div>
-      )}
-    </section>
   );
 }
 

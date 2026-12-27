@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete
 from sqlalchemy import select
 
+from provisa.agents import ask_your_data
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.command_bindings import CommandBindingRefused, check_names
 from provisa.core.models import Agent
@@ -43,6 +44,13 @@ from provisa.core.schema_org import (
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+
+
+class AgentNameTaken(ValueError):
+    """An agent under the name of the one Provisa ships, which is no row of the model."""
+
+    def __init__(self, agent: str) -> None:
+        super().__init__(f"the name {agent!r} is taken by the agent Provisa ships")
 
 
 class AgentReferenceUnknown(ValueError):
@@ -158,9 +166,12 @@ async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str,
 
 async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = ()) -> None:
     """Create the agent, or replace its definition. :class:`AgentReferenceUnknown` when it names a
-    domain, a role or a command that does not exist, :class:`AgentCircle` when it would use itself,
-    and ``CommandBindingRefused`` when another command holds its name. ``beside`` are the agents a
-    configuration saves with it, in whatever order it names them."""
+    domain, a role or a command that does not exist, :class:`AgentNameTaken` when its name is the
+    shipped agent's, :class:`AgentCircle` when it would use itself, and ``CommandBindingRefused``
+    when another command holds its name. ``beside`` are the agents a configuration saves with it,
+    in whatever order it names them."""
+    if agent.name == ask_your_data.NAME:
+        raise AgentNameTaken(agent.name)
     others = {a.name: a for a in beside}
     await _refuse_unknown(conn, agent, others)
     await _refuse_circle(conn, agent, others)

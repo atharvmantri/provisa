@@ -17,7 +17,7 @@ script that rebuilds it (REQ-2446) and clears it here."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Request
@@ -41,6 +41,20 @@ async def statement(request: Request, query: str) -> AsyncGenerator[GraphSession
         yield held
 
 
+async def read[T](
+    request: Request,
+    statement: Callable[[GraphSession], Awaitable[T]],
+    failed: Callable[[T], bool] = lambda _answer: False,
+) -> T:
+    """``statement``, one with no write clause, run in the requesting principal's graph session,
+    once more when it failed on a copy of it another worker's write had moved past
+    (:func:`graph_session.read_statement`)."""
+    from provisa.api.app import state
+
+    user_id, claims = graph_session.principal(state, request.state.identity)
+    return await graph_session.read_statement(state, user_id, claims, statement, failed)
+
+
 def answered(response: Response, held: GraphSession) -> Response:
     """The statement's answer, saying it wrote to the graph session when it did."""
     if not held.changed or not isinstance(response, JSONResponse):
@@ -59,8 +73,10 @@ async def describe(request: Request) -> Response:
     whether it holds nothing."""
     from provisa.api.app import state
 
-    async with statement(request, "") as held:
+    async def contents(held: GraphSession) -> Response:
         return JSONResponse(content=await graph_session.contents(state, held.session))
+
+    return await read(request, contents)
 
 
 @router.get("/data/cypher/session/script")

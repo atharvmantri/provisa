@@ -11,7 +11,6 @@
     "whoDefines": "Chi può definire agenti in un dominio può concedertene uno.",
     "noneDefined": "Nessun agente è ancora definito. Definiscine uno a partire dal suo dominio, dai suoi ruoli e dalle sue istruzioni.",
     "generalTitle": "Chat generale",
-    "generalPurpose": "Chiedi con parole tue su tutti i dati che puoi leggere.",
     "open": "Apri la chat",
     "openNamed": "Apri la chat di {{name}}",
     "edit": "Modifica",
@@ -47,11 +46,7 @@
     "partOfRows": "{{shown}} righe mostrate su {{total}}",
     "range": "Da {{low}} a {{high}}",
     "basis": "In base a {{basis}}",
-    "queries": "Query",
-    "queryLanguage": "Linguaggio di query",
     "noQueries": "Nessuna query {{language}} è stata eseguita per questi risultati.",
-    "copyQuery": "Copia la query",
-    "openQuery": "Apri in SQL",
     "how": "Come è stata ottenuta la risposta",
     "howRows": "{{result}}: da {{tool}}, {{count}} righe",
     "howImage": "{{result}}: un'immagine",
@@ -185,6 +180,13 @@
     "option_written": "L'elenco proprio dell'agente",
     "option_model": "Il modello di dati",
     "option_page": "L'intera pagina",
-    "option_follow_up": "Seguito sotto la risposta"
+    "option_follow_up": "Seguito sotto la risposta",
+    "copyAsNew": "Copia",
+    "copyNamed": "Inizia un nuovo agente da una copia di {{name}}",
+    "summary": "Riepilogo",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "Dietro un link",
+    "parameter_in_box": "Nella casella della domanda",
+    "parameter_table_switch": "Si può mostrare come tabella"
   }
 }

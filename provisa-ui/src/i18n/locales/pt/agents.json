@@ -11,7 +11,6 @@
     "whoDefines": "Quem pode definir agentes em um domínio pode conceder um a você.",
     "noneDefined": "Nenhum agente foi definido ainda. Defina um a partir de seu domínio, suas funções e suas instruções.",
     "generalTitle": "Chat geral",
-    "generalPurpose": "Pergunte com suas próprias palavras sobre todos os dados que você pode ler.",
     "open": "Abrir o chat",
     "openNamed": "Abrir o chat de {{name}}",
     "edit": "Editar",
@@ -47,11 +46,7 @@
     "partOfRows": "Mostrando {{shown}} de {{total}} linhas",
     "range": "De {{low}} a {{high}}",
     "basis": "Com base em {{basis}}",
-    "queries": "Consultas",
-    "queryLanguage": "Linguagem de consulta",
     "noQueries": "Nenhuma consulta {{language}} foi executada para estes resultados.",
-    "copyQuery": "Copiar a consulta",
-    "openQuery": "Abrir em SQL",
     "how": "Como isto foi respondido",
     "howRows": "{{result}}: de {{tool}}, {{count}} linhas",
     "howImage": "{{result}}: uma imagem",
@@ -185,6 +180,13 @@
     "option_written": "A lista do próprio agente",
     "option_model": "O modelo de dados",
     "option_page": "A página inteira",
-    "option_follow_up": "Continuação abaixo da resposta"
+    "option_follow_up": "Continuação abaixo da resposta",
+    "copyAsNew": "Copiar",
+    "copyNamed": "Começar um novo agente a partir de uma cópia de {{name}}",
+    "summary": "Resumo",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "Atrás de um link",
+    "parameter_in_box": "Na caixa de pergunta",
+    "parameter_table_switch": "Pode ser mostrado como tabela"
   }
 }

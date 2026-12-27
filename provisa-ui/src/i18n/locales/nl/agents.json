@@ -11,7 +11,6 @@
     "whoDefines": "Wie in een domein agents mag definiëren, kan u er een toekennen.",
     "noneDefined": "Er is nog geen agent gedefinieerd. Definieer er een met een domein, rollen en instructies.",
     "generalTitle": "Algemene chat",
-    "generalPurpose": "Stel in uw eigen woorden vragen over alle gegevens die u mag lezen.",
     "open": "Chat openen",
     "openNamed": "De chat van {{name}} openen",
     "edit": "Bewerken",
@@ -47,11 +46,7 @@
     "partOfRows": "{{shown}} van {{total}} rijen getoond",
     "range": "Van {{low}} tot {{high}}",
     "basis": "Op basis van {{basis}}",
-    "queries": "Query's",
-    "queryLanguage": "Querytaal",
     "noQueries": "Voor deze resultaten is geen {{language}}-query uitgevoerd.",
-    "copyQuery": "De query kopiëren",
-    "openQuery": "Openen in SQL",
     "how": "Hoe dit is beantwoord",
     "howRows": "{{result}}: uit {{tool}}, {{count}} rijen",
     "howImage": "{{result}}: een afbeelding",
@@ -185,6 +180,13 @@
     "option_written": "De eigen lijst van de agent",
     "option_model": "Het gegevensmodel",
     "option_page": "De hele pagina",
-    "option_follow_up": "Vervolg onder het antwoord"
+    "option_follow_up": "Vervolg onder het antwoord",
+    "copyAsNew": "Kopiëren",
+    "copyNamed": "Een nieuwe agent beginnen met een kopie van {{name}}",
+    "summary": "Samenvatting",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "Achter een link",
+    "parameter_in_box": "In het vraagvak",
+    "parameter_table_switch": "Kan als tabel worden getoond"
   }
 }
