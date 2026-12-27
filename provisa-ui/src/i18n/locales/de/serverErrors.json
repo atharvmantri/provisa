@@ -14,11 +14,11 @@
       "webhook_not_found": "Webhook '{{name}}' nicht gefunden",
       "written_table_not_registered": "'{{table}}' ist keine registrierte Tabelle der Quelle '{{source_id}}'",
       "function_exists": "Die Funktion '{{name}}' existiert bereits",
-      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
       "webhook_exists": "Der Webhook '{{name}}' existiert bereits",
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
-      "system_command_not_found": "'{{name}}' ist kein Systembefehl"
+      "system_command_not_found": "'{{name}}' ist kein Systembefehl",
+      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
@@ -218,6 +218,9 @@
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
+      "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
+      "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
@@ -1191,14 +1194,18 @@
     "agents": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "name_taken": "Nicht gespeichert: {{reason}}",
+      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
+      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
+      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
       "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
       "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
-      "name_taken": "Nicht gespeichert: {{reason}}",
       "in_use": "Nicht gelöscht: {{reason}}",
       "call_refused": "Der Agent {{name}}: {{reason}}",
       "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",

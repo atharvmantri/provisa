@@ -1714,7 +1714,7 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
                 validate_masking_rule(rule_of(entry["mask"]), col_name, data_type, is_nullable)
         masked.append((table_id, col_name, masks, data_type))
     masked = await _with_synthetic_masks(conn, masked, col_types_converted, rules)
-    masked = _with_ruled_masks(masked, state.ruled_columns, col_types_converted, rules)
+    masked = await _with_ruled_masks(conn, masked, state.ruled_columns, col_types_converted, rules)
     for role in roles:
         for key, cols in reader_masks(masked, role["id"], chains[role["id"]]).items():
             rules.setdefault(key, {}).update(cols)
@@ -1729,7 +1729,8 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
     )
 
 
-def _with_ruled_masks(  # REQ-2278
+async def _with_ruled_masks(  # REQ-2278
+    conn: Any,
     masked: list[tuple[int, str, list[dict], str]],
     ruled: dict[Any, Any],
     col_types_converted: dict[int, list[ColumnMetadata]],
@@ -1738,8 +1739,10 @@ def _with_ruled_masks(  # REQ-2278
     """``masked`` with each table column a mask rule reaches (REQ-2278) carrying the rule's floor
     entries after its own: its own list decides first, and a reader it leaves unmasked reads the
     rule's mask (:func:`provisa.security.masking.resolve`). A column with no list of its own is
-    added with the floor entries alone. A column a Test (fake) environment fakes for every role
-    (``faked``) is left as it is: no reader reads its real value."""
+    added with the floor entries alone, a computed column (REQ-2378) by the type of its value. A
+    column a Test (fake) environment fakes for every role (``faked``) is left as it is: no reader
+    reads its real value."""
+    from provisa.core.repositories.computed_column import computed_reads
     from provisa.security.column_rules import floor_entries
 
     floors = {
@@ -1756,8 +1759,17 @@ def _with_ruled_masks(  # REQ-2278
         if floor is not None and (table_id, column) not in everyone:
             masks = [*masks, *floor]
         out.append((table_id, column, masks, data_type))
+    computed = await computed_reads(conn, {t for t, _ in floors if t in col_types_converted})
     for (table_id, column), floor in floors.items():
         if (table_id, column) in everyone:
+            continue
+        if (table_id, column) in computed:
+            data_type = computed[(table_id, column)].data_type
+            if data_type is None:
+                # REQ-2142, a mask fails closed: no mask is known to fit a value whose type its
+                # inputs do not tell, so it is masked completely, as text.
+                floor, data_type = [{**entry, "mask": None} for entry in floor], "varchar"
+            out.append((table_id, column, floor, data_type))
             continue
         data_type = next(
             (c.data_type for c in col_types_converted.get(table_id, []) if c.column_name == column),

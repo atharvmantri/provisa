@@ -20,11 +20,17 @@ kept apart (``core.models.Agent`` holds them beside its instructions and its rol
 * The layout is its presentation: blocks in order, each a widget of :data:`WIDGETS` with a width and
   that widget's parameters. A block draws one result, and one result may have several blocks. It is
   data; nothing in it is run. An agent with none gets a plain page.
+* A data widget draws a result, or a source of its own (:class:`Source`): a view, a metric or an
+  entity of the model it names, or a query written in the block. A filter widget sets a named page
+  value, which a data widget takes as a query parameter and the agent is told
+  with each message (``agents.widgets``).
 
 :func:`layout_refusal` checks a layout against the results and the settings it names. Every way of
-saving an agent checks all three (the admin API, a configuration, a deploy). They name no object of
-the model, so no rename or removal reaches into them: a setting of domains stands for the domains
-the agent itself names.
+saving an agent checks all three (the admin API, a configuration, a deploy). The contract and the
+settings name no object of the model, so no rename or removal reaches into them: a setting of
+domains stands for the domains the agent itself names. A layout's sources and buttons do name
+objects of the model: :func:`named` lists them, and the reference registry keeps them
+(``repositories.integrity``, ``Match.LAYOUT``).
 
 :func:`answer_made` checks what an agent returns against its contract and :func:`answer_filled`
 writes the figures of its prose from the results they name, so that the prose and the table beside
@@ -276,7 +282,21 @@ class Parameter(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
-    type: Literal["text", "boolean", "choice", "choices", "setting", "result"]
+    # setting, result, source and value name a part of the agent or of its page; filters maps a
+    # column to a page value; list is texts, each once; typed is a value of the type its block says.
+    type: Literal[
+        "text",
+        "boolean",
+        "choice",
+        "choices",
+        "setting",
+        "result",
+        "source",
+        "value",
+        "filters",
+        "list",
+        "typed",
+    ]
     required: bool = False
     default: Any = None
     options: tuple[str, ...] = ()
@@ -289,9 +309,11 @@ class Widget(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
-    group: Literal["page", "ask", "answer", "conversation"]
+    group: Literal["page", "ask", "answer", "conversation", "data", "action"]
     shows: str
     parameters: tuple[Parameter, ...] = ()
+    #: A data widget draws a result or a source of its own, exactly one of the two.
+    drawn_from: tuple[str, ...] = ()
 
 
 def _shown(name: str, default: bool = True) -> Parameter:
@@ -300,6 +322,22 @@ def _shown(name: str, default: bool = True) -> Parameter:
 
 def _of(result_type: ResultType) -> Parameter:
     return Parameter(name="result", type="result", result_type=result_type, required=True)
+
+
+#: The kinds of source a widget of rows draws, and those an entity's record and graph draw.
+ROW_SOURCES = ("view", "metric", "query")
+ENTITY_SOURCES = ("entity",)
+
+
+def _rows_from(*more: Parameter) -> tuple[Parameter, ...]:
+    """The parameters of a widget that draws rows: a result of the contract, or a source of its own
+    narrowed by the page's values (``filters``: each column by the page value it equals)."""
+    return (
+        Parameter(name="result", type="result", result_type="rows"),
+        Parameter(name="source", type="source", options=ROW_SOURCES),
+        Parameter(name="filters", type="filters", default={}),
+        *more,
+    )
 
 
 _EXPANDED = _shown("expanded", False)
@@ -358,13 +396,20 @@ WIDGETS: tuple[Widget, ...] = (
         parameters=(_shown("rows"), _shown("time"), _shown("route")),
     ),
     Widget(name="text", group="answer", shows="a text", parameters=(_of("text"),)),
-    Widget(name="table", group="answer", shows="rows as a table", parameters=(_of("rows"),)),
+    Widget(
+        name="table",
+        group="answer",
+        shows="rows as a table: a result, or a source of its own",
+        parameters=_rows_from(),
+        drawn_from=("result", "source"),
+    ),
     Widget(
         name="chart",
         group="answer",
         shows="rows as a chart, or, with a switch between the two, as a table where a chart does "
-        "not suit them",
-        parameters=(_of("rows"), _shown("table_switch", False)),
+        "not suit them: a result, or a source of its own",
+        parameters=_rows_from(_shown("table_switch", False)),
+        drawn_from=("result", "source"),
     ),
     Widget(
         name="image",
@@ -407,6 +452,67 @@ WIDGETS: tuple[Widget, ...] = (
         parameters=(_EXPANDED,),
     ),
     Widget(
+        name="number",
+        group="data",
+        shows="one figure: a column of the first row of a result or of a source of its own",
+        # column: the one it shows; empty, the first that holds a number.
+        parameters=_rows_from(
+            Parameter(name="column", type="text", default=""),
+            Parameter(name="label", type="text", default=""),
+        ),
+        drawn_from=("result", "source"),
+    ),
+    Widget(
+        name="record",
+        group="data",
+        shows="the record of one entity, the one whose key is a page value",
+        parameters=(
+            Parameter(name="source", type="source", options=ENTITY_SOURCES, required=True),
+            Parameter(name="key", type="value", required=True),
+        ),
+    ),
+    Widget(
+        name="graph",
+        group="data",
+        shows="the graph of the records related to one entity, the one whose key is a page value",
+        parameters=(
+            Parameter(name="source", type="source", options=ENTITY_SOURCES, required=True),
+            Parameter(name="key", type="value", required=True),
+        ),
+    ),
+    Widget(
+        name="filter",
+        group="data",
+        shows="a page value the person sets: the data widgets take it as a query parameter, and "
+        "the agent is told it with the next question",
+        parameters=(
+            Parameter(name="name", type="text", required=True),
+            Parameter(name="label", type="text", default=""),
+            Parameter(
+                name="type",
+                type="choice",
+                options=("text", "number", "date", "choice"),
+                default="text",
+            ),
+            Parameter(name="options", type="list", default=[]),
+            # Empty: no value, and what takes it is not narrowed by it.
+            Parameter(name="default", type="typed"),
+        ),
+    ),
+    Widget(
+        name="button",
+        group="action",
+        shows="a button that sends a question, runs a command or opens a page",
+        parameters=(
+            Parameter(name="label", type="text", required=True),
+            Parameter(
+                name="does", type="choice", options=("ask", "command", "open"), default="ask"
+            ),
+            # The question, the command's name, or the page's address within Provisa.
+            Parameter(name="target", type="text", required=True),
+        ),
+    ),
+    Widget(
         name="conversation",
         group="conversation",
         shows="the chat, as the whole page or as follow-up under an answer",
@@ -420,12 +526,54 @@ WIDGETS: tuple[Widget, ...] = (
 _WIDGETS = {w.name: w for w in WIDGETS}
 
 
+def draws_a_source(widget: str) -> bool:
+    """Whether a block of ``widget`` may draw a source of its own (:class:`Source`): its
+    ``source`` parameter is one, and not, as suggested_questions' is, a choice."""
+    return any(p.name == "source" and p.type == "source" for p in _WIDGETS[widget].parameters)
+
+
 class LayoutBlock(_Declared):
     """One block of an agent's page: a widget, its width in the row, and its parameters."""
 
     widget: str
     width: Width = "whole"
     parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+SourceKind = Literal["view", "metric", "query", "entity"]
+
+
+class Source(_Declared):
+    """What a data widget draws when it draws no result: a view, a metric or an entity of the
+    model, by its name, or a query kept in the block, so that it is versioned and promoted with the
+    agent. It is read when the page opens, with the reader's own rights (``agents.widgets``)."""
+
+    kind: SourceKind
+    #: The view's, the metric's or the entity's name.
+    name: str = ""
+    #: The query: SQL whose ``$1``, ``$2``... are bound to ``values``, never written into its text.
+    sql: str = ""
+    #: The page value each placeholder of the query is bound to, in their order.
+    values: list[str] = Field(default_factory=list)
+    #: A metric's dimensions: the columns it is read by.
+    by: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _is_whole(self) -> "Source":
+        named = self.kind != "query"
+        if named != bool(self.name.strip()):
+            raise ValueError(
+                f"a source of kind {self.kind} "
+                + ("names what it reads" if named else "is its SQL and names nothing")
+            )
+        if named == bool(self.sql.strip()) or (named and self.values):
+            raise ValueError(
+                f"a source of kind {self.kind} "
+                + ("holds no SQL and no values" if named else "needs its SQL")
+            )
+        if self.by and self.kind != "metric":
+            raise ValueError("only a metric is read by dimensions")
+        return self
 
 
 def named_twice(names: list[str]) -> str:
@@ -497,13 +645,26 @@ def settings_refusal(settings: Sequence[AgentSetting], contract: AgentContract) 
     return None
 
 
+def page_values(layout: Sequence[LayoutBlock]) -> dict[str, dict[str, Any]]:
+    """The values a page's filters set, each by its name with its type, options and default."""
+    held: dict[str, dict[str, Any]] = {}
+    for block in layout:
+        if block.widget == "filter":
+            declared = {p.name: p.default for p in _WIDGETS["filter"].parameters}
+            held[str(block.parameters["name"])] = declared | block.parameters
+    return held
+
+
 def layout_refusal(
     layout: Sequence[LayoutBlock], contract: AgentContract, settings: Sequence[AgentSetting]
 ) -> str | None:
     """Why ``layout`` cannot lay out the page of an agent with ``contract`` and ``settings``, or
     None when it can."""
+    filters = [str(b.parameters.get("name")) for b in layout if b.widget == "filter"]
+    if twice := named_twice(filters):
+        return f"sets the page value {twice} in more than one filter"
     for at, block in enumerate(layout, start=1):
-        refusal = _block_refusal(block, contract, settings)
+        refusal = _block_refusal(block, contract, settings, filters)
         if refusal is not None:
             return f"layout block {at} ({block.widget}) {refusal}"
     return None
@@ -522,12 +683,15 @@ def views_offered(
     and Chat for an agent with a result to keep current, and Chat alone for one that has none."""
     if views:
         return list(views)
-    draws = any(_WIDGETS[b.widget].group == "answer" for b in layout)
+    draws = any(_WIDGETS[b.widget].group in ("answer", "data") for b in layout)
     return ["results", "chat"] if contract.results or draws else ["chat"]
 
 
 def _block_refusal(
-    block: LayoutBlock, contract: AgentContract, settings: Sequence[AgentSetting]
+    block: LayoutBlock,
+    contract: AgentContract,
+    settings: Sequence[AgentSetting],
+    filters: Sequence[str],
 ) -> str | None:
     widget = _WIDGETS.get(block.widget)
     if widget is None:
@@ -536,16 +700,78 @@ def _block_refusal(
     for name, value in block.parameters.items():
         if name not in known:
             return f"has no parameter {name!r}"
-        refusal = _parameter_refusal(known[name], value, contract, settings)
+        if value is None and known[name].default is None and not known[name].required:
+            continue  # left unset, as the page it was read from writes it (describe_page)
+        refusal = _parameter_refusal(known[name], value, contract, settings, filters)
         if refusal is not None:
             return refusal
     missing = [n for n, p in known.items() if p.required and n not in block.parameters]
-    return f"needs its {missing[0]!r}" if missing else None
+    if missing:
+        return f"needs its {missing[0]!r}"
+    if widget.drawn_from:
+        drawn = [n for n in widget.drawn_from if block.parameters.get(n) is not None]
+        if len(drawn) != 1:
+            either = " or its ".join(map(repr, widget.drawn_from))
+            return (
+                f"needs its {either}, one of them" if not drawn else f"takes its {either}, not both"
+            )
+        if drawn == ["result"] and block.parameters.get("filters"):
+            return "draws a result, which the page's values do not narrow; filters are a source's"
+    if block.widget == "filter":
+        return _filter_refusal(block.parameters)
+    if block.widget == "button" and block.parameters.get("does") == "open":
+        target = str(block.parameters["target"])
+        # "//host" is an address of another site, read from the page's own scheme.
+        if not target.startswith("/") or target.startswith("//"):
+            return "opens a page of Provisa: its target is an address that starts with one /"
+    return None
+
+
+def _filter_refusal(parameters: Mapping[str, Any]) -> str | None:
+    declared = {p.name: p.default for p in _WIDGETS["filter"].parameters} | dict(parameters)
+    name, type_, options = declared["name"], declared["type"], declared["options"]
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        return f"names the page value {name!r}, which must be snake_case"
+    if (type_ == "choice") != bool(options):
+        return "needs its options" if type_ == "choice" else "takes no options"
+    default = declared["default"]
+    if default is None:
+        return None
+    refusal = value_refusal(type_, default, options)
+    return None if refusal is None else f"parameter 'default' {refusal}"
 
 
 def _parameter_refusal(
-    parameter: Parameter, value: Any, contract: AgentContract, settings: Sequence[AgentSetting]
+    parameter: Parameter,
+    value: Any,
+    contract: AgentContract,
+    settings: Sequence[AgentSetting],
+    filters: Sequence[str],
 ) -> str | None:
+    def _no_value(name: Any) -> str | None:
+        if name in filters:
+            return None
+        return f"names the page value {name!r}, which no filter of the page sets"
+
+    if parameter.type == "value":
+        return _no_value(value)
+    if parameter.type == "filters":
+        if not isinstance(value, dict) or any(not isinstance(c, str) for c in value):
+            return "parameter 'filters' takes each column by the page value it equals"
+        return next(filter(None, map(_no_value, value.values())), None)
+    if parameter.type == "list":
+        refusal = value_refusal("choices", value, value if isinstance(value, list) else ())
+        return None if refusal is None else f"parameter {parameter.name!r} takes texts, each once"
+    if parameter.type == "typed":
+        return None  # the filter's own check holds it to its type (_filter_refusal)
+    if parameter.type == "source":
+        try:
+            source = Source.model_validate(value)
+        except ValidationError as exc:
+            return f"has a source that is none: {exc.errors()[0]['msg']}"
+        if source.kind not in parameter.options:
+            return f"draws a source of kind {', '.join(parameter.options)}, and not {source.kind}"
+        return next(filter(None, map(_no_value, source.values)), None)
     if parameter.type == "setting":
         if value not in [s.name for s in settings]:
             return f"names the setting {value!r}, which the agent does not have"
@@ -892,6 +1118,65 @@ def _named_value(
         raise AnswerRefused(f"the text {text!r} names {reference!r}, {exc.args[0]}") from exc
 
 
+#: What a block of a layout names of the model, by the kind of object
+#: (``repositories.integrity.KINDS``): a source by its kind, a button's command.
+_SOURCE_NAMES = {"view": "table", "metric": "metric", "entity": "entity"}
+
+
+def named(layout: Iterable[Mapping[str, Any]], kind: str) -> set[str]:
+    """The names of the objects of ``kind`` that the stored ``layout`` names outright: a view, a
+    metric or an entity it draws, and the command a button runs (``command`` and ``webhook``
+    alike: a button names a command by the name either is called by). The objects a query kept in a
+    block reads are its SQL's, which the reference registry reads (:func:`queries`)."""
+    found: set[str] = set()
+    for block in layout:
+        parameters = block.get("parameters") or {}
+        source = parameters.get("source")
+        if isinstance(source, Mapping) and _SOURCE_NAMES.get(source.get("kind", "")) == kind:
+            found.add(source["name"])
+        if (
+            kind in ("command", "webhook")
+            and block.get("widget") == "button"
+            and parameters.get("does") == "command"
+        ):
+            found.add(parameters["target"])
+    return found
+
+
+def queries(layout: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The SQL of each query the stored ``layout`` keeps in a block."""
+    return [
+        source["sql"]
+        for block in layout
+        if isinstance(source := (block.get("parameters") or {}).get("source"), Mapping)
+        and source.get("kind") == "query"
+    ]
+
+
+def renamed(layout: Sequence[Mapping[str, Any]], kind: str, old: str, new: str) -> list[dict]:
+    """The stored ``layout`` with each name :func:`named` finds of the object ``old`` of ``kind``
+    changed to ``new``."""
+    moved: list[dict] = []
+    for block in layout:
+        parameters = dict(block.get("parameters") or {})
+        source = parameters.get("source")
+        if (
+            isinstance(source, Mapping)
+            and _SOURCE_NAMES.get(source.get("kind", "")) == kind
+            and source.get("name") == old
+        ):
+            parameters["source"] = {**source, "name": new}
+        if (
+            kind in ("command", "webhook")
+            and block.get("widget") == "button"
+            and parameters.get("does") == "command"
+            and parameters.get("target") == old
+        ):
+            parameters["target"] = new
+        moved.append({**block, "parameters": parameters})
+    return moved
+
+
 def contract_of(agent: Mapping[str, Any]) -> AgentContract:
     """The contract of a stored agent; one that declares none has the empty one, which takes a
     question and answers in text."""
@@ -992,9 +1277,9 @@ def is_headless(agent: Mapping[str, Any]) -> bool:
     return bool(contract_of(agent).results) and not agent["layout"]
 
 
-def _plain_layout(contract: AgentContract, settings: Sequence[AgentSetting]) -> list[LayoutBlock]:
-    """The page of an agent that lays out none, drawn from its contract and settings; and what the
-    form starts a layout with."""
+def plain_layout(contract: AgentContract, settings: Sequence[AgentSetting]) -> list[LayoutBlock]:
+    """The page of an agent that lays out none, drawn from its contract and settings; a pin to its
+    page writes it out, with the answer under it."""
     return [
         *(
             LayoutBlock(widget="setting", parameters={"setting": s.name})
@@ -1037,6 +1322,6 @@ def describe_page(
                 "parameters": {p.name: p.default for p in _WIDGETS[b.widget].parameters}
                 | b.parameters,
             }
-            for b in layout or _plain_layout(contract, settings)
+            for b in layout or plain_layout(contract, settings)
         ],
     }

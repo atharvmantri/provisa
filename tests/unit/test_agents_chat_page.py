@@ -516,7 +516,7 @@ async def desk(org):  # noqa: F811
         async with org.db.acquire() as conn:
             await conn.execute_core(update(agents).where(agents.c.name == "vault").values(**values))
 
-    laid_out = [{"widget": "table", "width": "full", "parameters": {"result": "sales"}}]
+    laid_out = [{"widget": "table", "width": "whole", "parameters": {"result": "sales"}}]
     await store(chat_page=True, other_domains=["sales"], contract=CONTRACT, layout=laid_out)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
