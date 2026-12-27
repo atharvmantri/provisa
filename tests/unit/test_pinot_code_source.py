@@ -236,3 +236,31 @@ def test_a_controller_that_is_down_refuses_the_source_by_name(tmp_path):
         )
     assert refused.value.code == "codesource.builtin_unwritable"
     assert "pinot-src" in str(refused.value)
+
+
+def test_a_declared_pinot_table_keeps_its_pinot_name_on_duckdb():
+    """Its code serves each table as the function of its Pinot name, so a declared table is
+    registered under that name, not the naming authority's (the table is read by it)."""
+    from provisa.core.config_loader import _settle_table_names, parse_config_dict
+    from provisa.federation.engine import build_engine
+
+    config = parse_config_dict(
+        {
+            "sources": [{"id": "olap", "type": "pinot", "host": "pinot.example", "port": 9000}],
+            "domains": [{"id": "d"}],
+            "roles": [
+                {"id": "r", "description": "A role.", "capabilities": [], "domain_access": ["d"]}
+            ],
+            "tables": [
+                {
+                    "source_id": "olap",
+                    "domain_id": "d",
+                    "schema": "default",
+                    "table": "airlineStats",
+                    "columns": [{"name": "Carrier", "visible_to": ["r"], "data_type": "varchar"}],
+                }
+            ],
+        }
+    )
+    _settle_table_names(build_engine("duckdb"), config)
+    assert [t.table_name for t in config.tables] == ["airlineStats"]

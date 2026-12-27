@@ -22,6 +22,7 @@ LIKE."""
 from __future__ import annotations
 
 import os
+import time
 
 import httpx
 import pytest
@@ -74,6 +75,26 @@ def _config() -> dict:
             }
         ],
     }
+
+
+@pytest.fixture(autouse=True)
+def _pinot_answers():
+    """Each test's Pinot container answers queries of the sample table: the controller lists it,
+    then the broker routes a query to it (it answers ``TableDoesNotExistError`` until its
+    segments are loaded)."""
+    _wait_for_pinot_table()
+    deadline = time.monotonic() + 180
+    while True:
+        response = httpx.post(
+            f"{_BROKER}/query/sql", json={"sql": f"SELECT COUNT(*) FROM {_TABLE}"}, timeout=60
+        )
+        body = response.json() if response.status_code == 200 else {}
+        rows = (body.get("resultTable") or {}).get("rows") or [[0]]
+        if not body.get("exceptions") and rows[0][0] > 0:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the Pinot broker never answered for {_TABLE!r}: {response.text}")
+        time.sleep(3)
 
 
 @pytest.fixture(scope="module")
