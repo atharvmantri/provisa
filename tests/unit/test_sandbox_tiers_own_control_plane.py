@@ -70,7 +70,9 @@ def launched(monkeypatch) -> _Plane:
     monkeypatch.setattr(isolated_server, "launch_server", _launch)
 
     def no_first_start(*_args: object) -> None:
-        raise AssertionError("a tier on a plane of its own seeds the session's plane")
+        raise AssertionError(
+            "the tier seeded the session's shared plane: it is not on a plane of its own"
+        )
 
     monkeypatch.setattr(isolated_server, "_first_start", no_first_start)
     return plane
