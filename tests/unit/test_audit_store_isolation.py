@@ -19,10 +19,16 @@ import asyncio
 import dataclasses
 import json
 import logging
+import os
+import subprocess
+import sys
 import threading
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -108,6 +114,7 @@ def make():
             "gap_quiet_s": 0.05,
             "look_s": 0.02,
             "served": lambda _db: True,
+            "control_plane": lambda: None,
             **given,
         }
         made.append(AuditWriter(**options).start())
@@ -361,7 +368,7 @@ def test_a_file_of_a_process_that_still_runs_is_left_to_it(a, make, tmp_path):
     stopping.join(10)
     time.sleep(0.2)
     assert len(a.rows) == 6 and a.gaps == []
-    assert not list(tmp_path.iterdir())
+    _until(lambda: not list(tmp_path.iterdir()))
 
 
 def test_what_a_process_leaves_after_its_successor_started_is_taken_up_without_a_restart(
@@ -631,6 +638,76 @@ def test_whether_a_kept_files_org_was_deleted(control_plane, monkeypatch):
     assert ask("org_other_rg_eu", "other", "eu") is True
 
 
+# -- a process that never loaded the application ----------------------------------------------------
+
+
+_NO_APPLICATION = """
+import sys, time
+from pathlib import Path
+
+from provisa.audit.gap_files import GapFiles, org_is_gone
+from provisa.audit.writer import AuditWriter
+from provisa.core import process_region
+from tests.unit.test_audit_store_isolation import _Org, _denied, _exists, _insert, _insert_gaps
+
+APP = "provisa.api.app"
+assert APP not in sys.modules
+process_region.bind_launch({}, requested=None)
+org, folder = _Org("a"), Path(sys.argv[2])
+options = dict(
+    interval_s=0.01, retry_s=0.02, look_s=0.02, insert=_insert, insert_gaps=_insert_gaps, exists=_exists
+)
+
+def until(holds):
+    ends = time.monotonic() + 60
+    while not holds():
+        assert time.monotonic() < ends, "it never came to it"
+        time.sleep(0.01)
+
+if sys.argv[1] == "idle":
+    writer = AuditWriter(stay_s=0.05, **options).start()
+    writer.enqueue(org.record(0))
+    first = writer.store(org)
+    until(lambda: first.join(0))
+    assert len(org.rows) == 1
+else:
+    org.fails = ConnectionError("store unreachable")
+    first = AuditWriter(gap_files=GapFiles(folder), **options).start()
+    first.enqueue(_denied(org, 0))
+    first.close(0.1)
+    assert list(folder.glob("*.json"))
+    answers = []
+
+    async def gone(schema, left):
+        answers.append(await org_is_gone(schema, left))
+        return answers[-1]
+
+    writer = AuditWriter(gap_files=GapFiles(folder, gone=gone), **options).start()
+    until(lambda: answers)
+    assert answers[0] is None and list(folder.glob("*.json"))
+loaded = APP in sys.modules
+writer.close(1.0)
+sys.exit("a thread of the audit writer loaded the application" if loaded else 0)
+"""
+
+
+@pytest.mark.parametrize("asks", ["idle", "kept"])
+def test_the_writers_threads_load_no_application(asks, tmp_path):
+    """Whether a log is still served here, and whose a kept file is, is asked on the writer's own
+    threads: in a process without the application they answer without importing it beside whatever
+    that process does meanwhile."""
+    repo = Path(__file__).resolve().parents[2]
+    done = subprocess.run(
+        [sys.executable, "-c", _NO_APPLICATION, asks, str(tmp_path)],
+        cwd=repo,
+        env={**os.environ, "PYTHONPATH": str(repo)},
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert done.returncode == 0, done.stderr
+
+
 # -- the level --------------------------------------------------------------------------------------
 
 
@@ -645,3 +722,28 @@ def test_high_security_in_force_is_guaranteed_whatever_was_saved_since(monkeypat
     assert level.guaranteed() and level.query_log_on()
     said["security.mode"] = "standard"
     assert not level.guaranteed() and not level.query_log_on()
+
+
+# -- a stand-in application ------------------------------------------------------------------------
+
+
+def _session_writer_looks(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The session's writer reads the clock of the application's control plane, as its thread does
+    every minute. What that time is of a time of this server's."""
+    writer = writer_mod.audit_writer()
+    monkeypatch.setattr(writer, "_clock", type(writer._clock)())
+    monkeypatch.setattr(writer, "_clock_at", 0.0)
+    asyncio.run(writer._read_clock())
+    return writer._clock.of(datetime.now(timezone.utc))
+
+
+def test_the_sessions_writer_takes_no_time_from_a_stand_in(monkeypatch):
+    """Its thread may look while a test has a mock for the application's state. A mock's answer,
+    kept as the time, failed every denial recorded in the tests that followed."""
+    with patch("provisa.api.app.state", MagicMock()):
+        assert _session_writer_looks(monkeypatch) is None
+
+
+def test_the_sessions_writer_takes_the_time_of_a_real_control_plane(monkeypatch, control_plane):
+    with patch("provisa.api.app.state", SimpleNamespace(admin_db=control_plane.platform)):
+        assert isinstance(_session_writer_looks(monkeypatch), datetime)

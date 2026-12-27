@@ -290,7 +290,7 @@ def _build_fk_constraint_rows(
     con_oid = con_oid_start
     used_names: set[str] = set()
     for e in stored:
-        base_name = f"fk_{semantic_table_name(e['src_tm'])}__{semantic_table_name(e['tgt'])}"
+        base_name = _composite_fk_name(e["src_tm"], e["tgt"])
         con_name = base_name if base_name not in used_names else f"{base_name}_{con_oid}"
         used_names.add(con_name)
         ns_oid_fk = idx.ns_map.get(idx.toid_to_table[e["src_toid"]][1], 2200)
@@ -331,9 +331,7 @@ def _build_fk_constraint_rows(
             # pairs with confkey[i].
             ordered = [by_tgt[c] for c in pk_cols]
             remaining = [e for e in entries if not any(e is k for k in ordered)]
-            src_sem_name = semantic_table_name(entries[0]["src_tm"])
-            tgt_sem_name = semantic_table_name(entries[0]["tgt"])
-            base_name = f"fk_{src_sem_name}__{tgt_sem_name}"
+            base_name = _composite_fk_name(entries[0]["src_tm"], entries[0]["tgt"])
             con_name = base_name if base_name not in used_names else f"{base_name}_{con_oid}"
             used_names.add(con_name)
             rows.append(
@@ -374,6 +372,13 @@ def _build_fk_constraint_rows(
         rows.append(_fk_row(con_oid, con_name, ns_oid_fk, src_toid, tgt_toid, conkey, confkey))
         con_oid += 1
     return rows, con_oid
+
+
+def _composite_fk_name(src_tm, tgt) -> str:
+    """The name of a foreign key over several columns from table ``src_tm`` to table ``tgt``."""
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return f"fk_{semantic_table_name(src_tm)}__{semantic_table_name(tgt)}"
 
 
 def _stored_composite(
