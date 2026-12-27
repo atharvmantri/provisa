@@ -50,6 +50,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -67,7 +68,7 @@ log = logging.getLogger(__name__)
 
 #: The columns of a source that are its place: a change of any moves the table elsewhere
 #: (REQ-1914). What a read of the source reaches, and as whom (``source_version.READS_FROM``), of
-#: what a source holds; never a credential itself.
+#: what a source holds; never a credential itself (the secrets it names are :func:`_credential`).
 _SOURCE_IDENTITY = (
     "type",
     "host",
@@ -82,10 +83,47 @@ _SOURCE_IDENTITY = (
 )
 
 
+#: The columns of a source that may name the credential it is read with: its password, and in its
+#: mapping or hints a token, an auth block or a code source's secrets (``mapping.auth``,
+#: ``mapping.secrets``).
+_CREDENTIAL_HOLDERS = ("password", "mapping", "federation_hints")
+
+#: A reference to a secret as an operator writes one (``${secret:NAME}``, ``${env:NAME}``):
+#: ``core.secrets``' own pattern.
+_REFERENCE = re.compile(r"\$\{\w+:[^}]+\}")
+
+
+def _references(value: Any, at: str, found: dict[str, list[str]]) -> None:
+    """Into ``found``, by where it stands under ``at``, each secret reference ``value`` holds."""
+    if isinstance(value, dict):
+        for name in sorted(value, key=str):
+            _references(value[name], f"{at}.{name}", found)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _references(item, f"{at}[{index}]", found)
+    elif isinstance(value, str) and (named := _REFERENCE.findall(value)):
+        found[at] = named
+
+
+def _credential(source: Any) -> dict[str, list[str]]:
+    """Where ``source`` names a secret it is read with, and which: the references alone, never a
+    value (REQ-1914). Pointed at another account by another reference, its copy is of another
+    account's rows. A value written in place of a reference is no part of it, as the value a
+    reference resolves to is not: a secret rotated under one name moves nothing."""
+    found: dict[str, list[str]] = {}
+    for name in _CREDENTIAL_HOLDERS:
+        _references(getattr(source, name, None), name, found)
+    return found
+
+
 def _place(source: Any) -> str:
-    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`) and, for one called through an
-    ``api_sources`` row, of that row's base URL and credential (``Source.api_place``, REQ-1895)."""
+    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`), of the secrets it is read with
+    (:func:`_credential`) and, for one called through an ``api_sources`` row, of that row's base
+    URL and credential (``Source.api_place``, REQ-1895)."""
     identity = {name: _plain(getattr(source, name, None)) for name in _SOURCE_IDENTITY}
+    credential = _credential(source)
+    if credential:  # a source naming no secret keeps the digest it always had
+        identity["credential"] = credential
     api_place = getattr(source, "api_place", None)
     if api_place is not None:  # a source with no API row keeps the digest it always had
         identity["api"] = api_place
