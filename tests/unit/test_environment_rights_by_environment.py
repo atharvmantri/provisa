@@ -30,6 +30,7 @@ from sqlalchemy import insert, select
 
 from provisa.api import data_change_commands
 from provisa.api.admin import (  # noqa: F401 -- each binds the app's state as it is imported
+    bi_discovery,
     discovery,
     environments_router,
     fakes_router,
