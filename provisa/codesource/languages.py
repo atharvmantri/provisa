@@ -89,8 +89,9 @@ LANGUAGES: dict[str, CodeLanguage] = {
 }
 
 #: Every code source type. REQ-2192 (amended 2026-11-29): an OData source has no serving path
-#: but its built-in code, so its tables are code tables wherever a code table is asked about.
-CODE_SOURCE_TYPES: frozenset[str] = frozenset(LANGUAGES) | {"odata"}
+#: but its built-in code, so its tables are code tables wherever a code table is asked about; so
+#: has a Power BI source (REQ-2495).
+CODE_SOURCE_TYPES: frozenset[str] = frozenset(LANGUAGES) | {"odata", "powerbi"}
 
 #: REQ-2267 (amended 2026-11-24): the code kind of a built-in code source, whose code is
 #: Provisa's own, written by its save into a server-owned directory (provisa/codesource/builtin.py).
@@ -108,11 +109,16 @@ BUILTIN_TYPES: dict[str, str] = {
     "graphql_remote": "provisa.graphql_remote.discovered",
     # REQ-2192 (amended 2026-11-29): the generic OData source.
     "odata": "provisa.odata_source.code_source",
+    # REQ-2495: the Power BI source.
+    "powerbi": "provisa.powerbi.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
     # REQ-2491: an Apache Pinot cluster, read live through Provisa's Rust worker where the engine
     # has no Pinot connector of its own (REQ-2486, amended 2026-12-26).
     "pinot": "provisa.pinot.code_source",
+    # REQ-2491: an Apache Druid broker, read live through Provisa's Rust worker where the engine
+    # has no Druid connector of its own (REQ-2486, amended 2026-12-26).
+    "druid": "provisa.druid.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach

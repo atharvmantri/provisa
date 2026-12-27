@@ -69,6 +69,18 @@ def _connector(state: Any, source_type: str) -> Any:
     return found if isinstance(found, CodeHost) else None
 
 
+def reads_natively(state: Any, source_type: str) -> bool:
+    """REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in place with
+    a connector of its own, which wins over its built-in code source: the source is saved, applied
+    and built with no code written (REQ-2491: Druid and Pinot on Trino). Only a type some engine
+    has such a connector for (builtin.NATIVE_READ_TYPES) is asked of the engine."""
+    from provisa.codesource.builtin import NATIVE_READ_TYPES
+
+    if source_type not in NATIVE_READ_TYPES:
+        return False
+    return state.federation_engine.engine.reads_natively(source_type)
+
+
 def engine_attaches(state: Any, source_type: str) -> bool:
     """Whether the bound engine attaches a code source of ``source_type``: it has an attach
     connector for the type (its probe found what the attach needs)."""
@@ -386,16 +398,6 @@ async def _restore_builtin(source_id: str, row: dict, ctx: Any, graphql_remote_c
     )
 
 
-def read_natively(state: Any, source_type: str) -> bool:
-    """REQ-2486 (amended 2026-12-26): whether the bound engine reads sources of the built-in
-    ``source_type`` in place with a connector of its own (Trino's Pinot connector). Such a source
-    is no code source on that engine: it writes no built-in code, and its save or apply reaches
-    nothing of the source's."""
-    from provisa.federation.strategy import engine_attaches as engine_reads_in_place
-
-    return engine_reads_in_place(state.federation_engine, source_type)
-
-
 async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
     """Bring this server's folder to the recorded code of each built-in source of ``dev`` that
     nothing attaches: one with no registered table yet, or on an engine that attaches no code
@@ -411,6 +413,7 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
         for sid, row in dev.items()
         if is_builtin(row["type"], row.get("mapping"))
         and not (row["type"] in attached_types and sid in with_tables)
+        and not reads_natively(state, row["type"])  # REQ-2486: no code serves it here
     }
     if not unattached:
         return

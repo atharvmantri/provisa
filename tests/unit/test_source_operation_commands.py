@@ -663,6 +663,7 @@ def test_the_flag_is_kept_with_the_command():
             "returns": "",
             "arguments": [],
             "language_bindings": {},
+            "hints": {},
         }
     )
     assert stored.requires_approval is True

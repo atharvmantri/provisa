@@ -140,11 +140,13 @@ def test_pinot_is_attached_through_the_code_host_off_trino(build):
     [("build_trino_engine", True), ("build_pg_engine", False), ("build_duckdb_engine", False)],
 )
 def test_pinot_is_read_natively_only_on_trino(build, native):
-    from provisa.codesource.attach import read_natively
+    from provisa.codesource.attach import reads_natively
 
-    state = SimpleNamespace(federation_engine=getattr(engine_module, build)())
-    assert read_natively(state, "pinot") is native
-    assert read_natively(state, "openapi") is False  # Trino lands an OpenAPI source
+    state = SimpleNamespace(
+        federation_engine=SimpleNamespace(engine=getattr(engine_module, build)())
+    )
+    assert reads_natively(state, "pinot") is native
+    assert reads_natively(state, "openapi") is False  # Trino lands an OpenAPI source
 
 
 def test_a_pinot_save_on_trino_writes_no_code(monkeypatch):
@@ -154,9 +156,8 @@ def test_a_pinot_save_on_trino_writes_no_code(monkeypatch):
     from provisa.api.admin import _code_source_registration as registration
     from provisa.codesource import builtin
 
-    monkeypatch.setattr(
-        app_module, "state", SimpleNamespace(federation_engine=engine_module.build_trino_engine())
-    )
+    trino = SimpleNamespace(engine=engine_module.build_trino_engine())
+    monkeypatch.setattr(app_module, "state", SimpleNamespace(federation_engine=trino))
 
     async def _never(*args, **kwargs):
         raise AssertionError("no built-in code is written for a source Trino reads natively")
@@ -168,3 +169,27 @@ def test_a_pinot_save_on_trino_writes_no_code(monkeypatch):
     )
     assert refused is None
     assert mapping == {}
+
+
+# -- REQ-2491: Druid, a built-in type Trino reads with its own connector ---------------------------
+
+
+def test_trino_reads_druid_with_its_own_connector():
+    """No patching: Druid is a built-in code type, and Trino keeps its Druid connector."""
+    assert "druid" in ATTACHED_CODE_TYPES
+    engine = engine_module.build_trino_engine()
+    assert "druid" not in engine.code_host_types
+    assert engine.reads_natively("druid")
+    chosen = engine.connector_for_source(_source("druid"))
+    assert isinstance(chosen, trino_connectors.TrinoDruidConnector)
+    reaches = [c for c in trino_connectors.build_trino_connectors() if c.source_type == "druid"]
+    assert [type(c) for c in reaches] == [trino_connectors.TrinoDruidConnector]
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_druid_is_attached_through_the_code_host_elsewhere(build):
+    """An engine with no Druid connector of its own reads it through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "druid" in engine.code_host_types
+    assert not engine.reads_natively("druid")
+    assert isinstance(engine.connector_for_source(_source("druid")), CodeHost)

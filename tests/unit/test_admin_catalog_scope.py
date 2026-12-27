@@ -47,6 +47,7 @@ _TABLES = [
         "source_id": "pg",
         "schema_name": "public",
         "table_name": "orders",
+        "computed_columns": [],
     },
     {
         "id": 2,
@@ -54,8 +55,16 @@ _TABLES = [
         "source_id": "pg",
         "schema_name": "public",
         "table_name": "customers",
+        "computed_columns": [],
     },
-    {"id": 3, "domain_id": "hr", "source_id": "hrdb", "schema_name": "hr", "table_name": "staff"},
+    {
+        "id": 3,
+        "domain_id": "hr",
+        "source_id": "hrdb",
+        "schema_name": "hr",
+        "table_name": "staff",
+        "computed_columns": [],
+    },
 ]
 _COLUMNS = {
     1: ["id", "region", "margin", "customer_id", "rep_id"],

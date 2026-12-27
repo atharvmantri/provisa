@@ -603,15 +603,15 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.remote_sources import BUILT, mode_of
 
     from provisa.api.app import state
-    from provisa.codesource.attach import read_natively
+    from provisa.codesource.attach import reads_natively
 
     declared = [
         src
         for src in config.written.sources
         if src.type.value in BUILTIN_TYPES
         and mode_of(src.mapping) != BUILT
-        # REQ-2486: a type the engine reads with a connector of its own has no code on it.
-        and not read_natively(state, src.type.value)
+        # REQ-2486 (amended 2026-12-26): a type the engine reads with its own connector has no code.
+        and not reads_natively(state, src.type.value)
     ]
     if not declared:
         return {}
@@ -2129,7 +2129,7 @@ async def _load_after_tables(  # REQ-1919
     from provisa.core.repositories import agent as agent_repo
 
     for agent in config.agents:
-        await agent_repo.upsert(conn, agent)
+        await agent_repo.upsert(conn, agent, beside=config.agents)
     for ta in config.tag_assignments:
         if ta.object_type == "agent":
             await tag_repo.assign(conn, ta)

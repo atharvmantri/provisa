@@ -14,6 +14,7 @@
       "webhook_not_found": "未找到 Webhook '{{name}}'",
       "written_table_not_registered": "'{{table}}' 不是数据源 '{{source_id}}' 的已注册表",
       "function_exists": "函数 '{{name}}' 已存在",
+      "agent_exists": "已有名为“{{name}}”的代理，代理也是命令",
       "webhook_exists": "Webhook '{{name}}' 已存在",
       "mask_constant_not_text": "非文本列上的常量脱敏规则读取为 NULL；只能保存 NULL：{{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' 是系统命令：其定义不可编辑",
@@ -23,7 +24,8 @@
       "vector_model_fields_required": "每个 vector_models 条目都需要 id、provider 和 dimensions",
       "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供方，需要 {{extra}} 扩展（模块 {{module}} 未安装）：pip install 'provisa[{{extra}}]'。",
       "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必须是大于零的整数",
-      "library_setting_invalid": "library.pdf_structure_by_model 为 true 或 false"
+      "library_setting_invalid": "library.pdf_structure_by_model 为 true 或 false",
+      "vector_model_price_invalid": "向量模型 {{model}}：price_per_million_tokens 必须是大于或等于零的数字"
     },
     "ai": {
       "key_required": "{{vendor}} 没有密钥。请在 管理 > AI 模型 中设置。",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "此引擎无法读取 {{value_type}} 类型的 Redis 值;可以读取 hash 和 string。",
       "defined_table_range_invalid": "时间范围 {{range}} 不是数字后接 s、m、h 或 d 的形式,例如 1h。",
       "defined_table_engine_reads_live": "此引擎通过自己的连接器读取 {{source_type}},不支持定义的表。请从列表中选择表。",
-      "defined_table_registered": "此数据源的表 {{table}} 已注册。"
+      "defined_table_registered": "此数据源的表 {{table}} 已注册。",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "对模型的请求失败：{{reason}}",
@@ -1188,12 +1191,18 @@
     "agents": {
       "database_unavailable": "无法连接控制平面",
       "not_found": "没有名为 {{name}} 的代理",
+      "no_chat_page": "代理 {{name}} 没有聊天页面",
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 没有聊天页面",
-      "name_taken": "名称 {{name}} 已被 Provisa 自带的代理使用。请选择其他名称。"
+      "no_page": "代理 {{name}} 没有页面：它作为命令被调用",
+      "uses_itself": "未保存：该代理会使用它自己：{{circle}}",
+      "name_taken": "未保存：{{reason}}",
+      "in_use": "未删除：{{reason}}",
+      "call_refused": "代理 {{name}}：{{reason}}",
+      "call_failed": "代理 {{name}} 没有给出答案：{{reason}}",
+      "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",
