@@ -1593,12 +1593,13 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 if _org_binding[1] != named_env[1]:
                     await ensure_org_runtime(active_org_id, _org_binding[1])
 
-        if (
-            _org_binding is None
-            and active_org_id is not None
-            and (request.headers.get("x-provisa-env") or identity.credential_env)
-        ):
-            # An environment is named, in an org whose assignments are the platform read's.
+        if _org_binding is None and active_org_id is not None:
+            # An org whose assignments are the platform read's (the default org, or any org whose
+            # roles come from claims): the environment serving the request is resolved here as
+            # _OrgRoutingMiddleware resolves it -- the one it names, the credential's, or the
+            # membership's pin (REQ-1596) -- so the attributes and derived roles read below are
+            # that environment's. A pinned member naming none is served the pin, never prod's
+            # record of them. One membership read (resolve_selected_env).
             bound = await self._served_binding(
                 request,
                 active_org_id,
@@ -1761,17 +1762,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     return JSONResponse(
                         status_code=403, content={"detail": role_probe.refusal(probe, said)}
                     )
-            if (
-                _org_binding is None
-                and active_org_id is not None
-                and (qualifiers or len(acting_set) > 1)
-            ):
-                # The default org's request: its meta-role is built in the environment it will be
-                # served from, as a tenant org's is above.
-                bound = await self._served_binding(request, active_org_id, identity)
-                if isinstance(bound, JSONResponse):
-                    return bound
-                _org_binding = bound
+            # A meta-role is built in _org_binding: the environment serving the request, resolved
+            # above for every request in an org (None: the default org's prod).
             if qualifiers:
                 # A set naming derived roles acts as its meta-role even with one data role. Named
                 # with no data role it reaches no data, and is refused as such.
