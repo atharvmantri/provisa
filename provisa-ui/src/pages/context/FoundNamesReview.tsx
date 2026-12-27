@@ -20,14 +20,16 @@ import {
 import { FilterInput } from "../../components/admin/FilterInput";
 import { CountStrip } from "../../components/list/CountStrip";
 import { EmptyState } from "../../components/list/EmptyState";
+import { undoNarrowingAction } from "../../components/list/emptyStateAction";
 import { FilterLine } from "../../components/list/FilterLine";
+import { filterNarrowing } from "../../components/list/leftOut";
+import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
+import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { ListRow } from "../../components/list/ListTable";
 import { PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
-import { undoNarrowingAction } from "../../components/list/emptyStateAction";
-import { searchNarrowing, shownBy } from "../../components/list/leftOut";
 import { useListSelection } from "../../components/list/listSelection";
-import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
+import { matchesQuery } from "../../lib/searchItems";
 import { notifySuccess } from "../../lib/notifySuccess";
 
 const STATES = ["waiting", "added", "rejected"] as const;
@@ -41,20 +43,18 @@ const keyOf = (n: FoundName) => JSON.stringify([n.entity, n.norm_value]);
 /** The type a built-in text entity gathers (text_person: person). */
 const typeOf = (n: FoundName) => n.entity.replace(/^text_/, "");
 
+const percentOf = (n: FoundName) => `${Math.round(n.confidence * 100)}%`;
+
 /**
  * REQ-2282: the Entities page's Found names tab. Each name the statistical model found in scanned
  * text, those a type set to Review sent here to wait first. A steward approves the rows selected,
  * making each a row of its text entity, or rejects them; a name added at once can be rejected too.
- * REQ-2277 rules 12 and 16: the list's filter and count strip, a chip per status, on one line; an
- * empty list says what to do next. No name found leads to the Settings tab, where text is scanned.
  */
-export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
   const { t } = useTranslation();
   const [found, setFound] = useState<FoundNames | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useStatusFilter();
 
   const load = () =>
     fetchFoundNames()
@@ -66,21 +66,32 @@ export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => voi
 
   const items = useMemo(() => found?.values ?? [], [found]);
   const position = useMemo(() => new Map(items.map((n, i) => [keyOf(n), i])), [items]);
-  const searched = searchNarrowing<FoundName>(
+  /** Every text a name's row shows: the filter finds a row by any of them. */
+  const textsOf = (n: FoundName) => [
+    n.display_value,
+    t(`entityTextScan.type.${typeOf(n)}`),
+    t(`entitiesPage.foundNames.state.${stateOf(n)}`),
+    percentOf(n),
+    n.mentions.toLocaleString(),
+    ...n.examples,
+  ];
+  const [search, setSearch] = useUrlFilter("foundName");
+  const [status, setStatus] = useStatusFilter("foundStatus");
+  const searched = filterNarrowing<FoundName>(
     t,
-    search,
+    search.trim() !== "",
+    t("entitiesPage.foundNames.columnName"),
+    (n) => matchesQuery(textsOf(n), search),
     () => setSearch(""),
-    (n) => [
-      n.display_value,
-      t(`entityTextScan.type.${typeOf(n)}`),
-      t(`entitiesPage.foundNames.state.${stateOf(n)}`),
-      ...n.examples,
-    ],
   );
-  const statusNarrowed = statusNarrowing<FoundName>(t, status, stateOf, () => setStatus(""));
-  // The rows the strip counts: every narrowing but its own status filter.
-  const counted = shownBy(items, [searched]);
-  const shown = shownBy(counted, [statusNarrowed]);
+  const narrowed = statusNarrowing<FoundName>(t, status, stateOf, () => setStatus(""));
+  // The strip counts the names the search leaves; the list shows those of the status chosen too.
+  const counted = items.filter((n) => !searched?.hides(n));
+  const shown = counted.filter((n) => !narrowed?.hides(n));
+  const undo =
+    items.length > 0 && shown.length === 0
+      ? undoNarrowingAction(t, items, [searched, narrowed])
+      : null;
   const keys = shown.map(keyOf);
   const selection = useListSelection(keys);
   const selected = shown.filter((n) => selection.selected.has(keyOf(n)));
@@ -107,20 +118,6 @@ export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => voi
     }
   };
 
-  // Nothing found leads to where text is scanned; a list the filter or a status emptied undoes it.
-  const empty =
-    items.length === 0 ? (
-      <EmptyState
-        message={t("entitiesPage.foundNames.empty")}
-        action={{ label: t("entitiesPage.foundNames.openSettings"), onClick: onOpenSettings }}
-      />
-    ) : shown.length === 0 ? (
-      <EmptyState
-        message={t("entitiesPage.foundNames.noMatch")}
-        action={undoNarrowingAction(t, items, [searched, statusNarrowed])}
-      />
-    ) : undefined;
-
   const alert = problem && (
     <Alert color="red" data-testid="found-names-problem">
       {problem}
@@ -141,31 +138,6 @@ export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => voi
           </Text>
         ) : (
           <>
-            <FilterLine
-              filter={
-                <FilterInput
-                  value={search}
-                  onChange={setSearch}
-                  testId="found-names-filter"
-                  remember={false}
-                />
-              }
-              counts={
-                <CountStrip
-                  items={counted}
-                  status={{
-                    of: stateOf,
-                    values: STATES.map((st) => ({
-                      value: st,
-                      label: t(`entitiesPage.foundNames.state.${st}`),
-                    })),
-                    active: status,
-                    onSelect: setStatus,
-                  }}
-                  testId="found-names-counts"
-                />
-              }
-            />
             {selected.length > 0 && (
               <Group gap="sm" role="toolbar" data-testid="found-names-bulk">
                 <Text fz="sm" fw={600}>
@@ -191,6 +163,31 @@ export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => voi
                 </Button>
               </Group>
             )}
+            <FilterLine
+              filter={
+                <FilterInput
+                  testId="found-names-filter"
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t("entitiesPage.foundNames.filterPlaceholder")}
+                />
+              }
+              counts={
+                <CountStrip
+                  items={counted}
+                  status={{
+                    of: stateOf,
+                    values: STATES.map((value) => ({
+                      value,
+                      label: t(`entitiesPage.foundNames.state.${value}`),
+                    })),
+                    active: status,
+                    onSelect: setStatus,
+                  }}
+                  testId="found-names-counts"
+                />
+              }
+            />
             <SortGroupTable
               testPrefix="found-names"
               testId="found-names-table"
@@ -240,8 +237,22 @@ export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => voi
               ]}
               colSpan={6}
               rowKey={keyOf}
-              empty={empty}
-              emptyTestId="found-names-empty"
+              empty={
+                <EmptyState
+                  message={
+                    undo === null
+                      ? t("entitiesPage.foundNames.empty")
+                      : t("entitiesPage.foundNames.noMatch")
+                  }
+                  action={
+                    undo === null
+                      ? { label: t("entitiesPage.tab.settings"), onClick: onSettings }
+                      : undo
+                  }
+                  testId="found-names-empty"
+                />
+              }
+              emptyTestId="found-names-empty-row"
               render={(n) => {
                 const key = keyOf(n);
                 const at = position.get(key);
@@ -252,7 +263,7 @@ export function FoundNamesReview({ onOpenSettings }: { onOpenSettings: () => voi
                     <Table.Td data-testid={`found-names-state-${at}`}>
                       {t(`entitiesPage.foundNames.state.${stateOf(n)}`)}
                     </Table.Td>
-                    <Table.Td>{`${Math.round(n.confidence * 100)}%`}</Table.Td>
+                    <Table.Td>{percentOf(n)}</Table.Td>
                     <Table.Td>{n.mentions.toLocaleString()}</Table.Td>
                     <Table.Td>{n.examples.join(", ")}</Table.Td>
                   </ListRow>

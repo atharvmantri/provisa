@@ -223,7 +223,9 @@
       "approved": "Genehmigte Namen: {{count}}.",
       "rejected": "Abgelehnte Namen: {{count}}.",
       "empty": "Keine Namen im Text gefunden.",
-      "hidden": "Namen aus Texten, die Sie nicht lesen dürfen: {{count}}."
+      "hidden": "Namen aus Texten, die Sie nicht lesen dürfen: {{count}}.",
+      "filterPlaceholder": "Namen filtern",
+      "noMatch": "Kein gefundener Name entspricht dem Filter."
     },
     "definedTitle": "Definiert in",
     "newTitle": "Neue Entität",

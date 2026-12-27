@@ -13364,5 +13364,7 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data"
+  "de/yourData.json::yourData.title": "Your data",
+  "de/entitiesPage.json::entitiesPage.foundNames.filterPlaceholder": "Filter names",
+  "de/entitiesPage.json::entitiesPage.foundNames.noMatch": "No found name matches the filter."
 }

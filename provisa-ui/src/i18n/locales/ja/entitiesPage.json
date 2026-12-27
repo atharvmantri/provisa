@@ -223,7 +223,9 @@
       "approved": "承認した名前: {{count}}",
       "rejected": "却下した名前: {{count}}",
       "empty": "テキストから検出された名前はありません。",
-      "hidden": "閲覧できないテキストで検出された名前: {{count}}"
+      "hidden": "閲覧できないテキストで検出された名前: {{count}}",
+      "filterPlaceholder": "名前を絞り込む",
+      "noMatch": "絞り込みに一致する名前はありません。"
     },
     "definedTitle": "定義箇所",
     "newTitle": "新しいエンティティ",

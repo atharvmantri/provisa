@@ -222,10 +222,10 @@
       "reject": "Reject ({{count}})",
       "approved": "Names approved: {{count}}.",
       "rejected": "Names rejected: {{count}}.",
-      "empty": "No names found in text. Text scanning on the Settings tab finds them.",
-      "openSettings": "Open Settings",
-      "noMatch": "No found names match the filter.",
-      "hidden": "Names found in text you cannot read: {{count}}."
+      "empty": "No names found in text.",
+      "hidden": "Names found in text you cannot read: {{count}}.",
+      "filterPlaceholder": "Filter names",
+      "noMatch": "No found name matches the filter."
     },
     "definedTitle": "Defined in",
     "newTitle": "New entity",

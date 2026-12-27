@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "../../../test-utils/render";
+import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 import userEvent from "@testing-library/user-event";
 import type { FoundName, FoundNames } from "../../../api/entityText";
 
@@ -48,8 +49,6 @@ const FOUND: FoundNames = {
   ],
 };
 
-const openSettings = vi.fn();
-
 const pick = async (n: number) =>
   userEvent.click(within(await screen.findByTestId(`found-names-item-${n}`)).getByRole("checkbox"));
 
@@ -59,9 +58,39 @@ beforeEach(() => {
   api.decideFoundNames.mockResolvedValue({ decided: 1 });
 });
 
+const onSettings = vi.fn();
+
 describe("FoundNamesReview", () => {
+  it("narrows by status and by name, counting each, and selects only what is shown", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await pick(0);
+    expect(screen.getByTestId("found-names-counts")).toHaveTextContent("Waiting");
+    await userEvent.click(within(screen.getByTestId("found-names-counts")).getByText(/^Waiting/));
+    expect(screen.getByTestId("found-names-item-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("found-names-item-0")).toBeNull();
+    expect(screen.queryByTestId("found-names-bulk")).toBeNull();
+    await userEvent.type(screen.getByPlaceholderText("Filter names"), "zzz");
+    await userEvent.click(await screen.findByTestId("found-names-empty-action"));
+    expect(await screen.findByTestId("found-names-item-0")).toBeInTheDocument();
+  });
+
+  it("finds each name by every text its row shows", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await screen.findByTestId("found-names-item-0");
+    await expectFilterFindsEveryCell(screen.getByTestId("found-names-filter"), () =>
+      screen.getByTestId("found-names-table"),
+    );
+  });
+
+  it("offers the scan settings while no name is found", async () => {
+    api.fetchFoundNames.mockResolvedValue({ ...FOUND, values: [] });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.click(await screen.findByTestId("found-names-empty-action"));
+    expect(onSettings).toHaveBeenCalled();
+  });
+
   it("lists every found name with its status, those waiting first", async () => {
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     const waiting = await screen.findByTestId("found-names-item-2");
     expect(waiting).toHaveTextContent("Ada Lovelace");
     expect(waiting).toHaveTextContent("Person (from text)");
@@ -76,7 +105,7 @@ describe("FoundNamesReview", () => {
   });
 
   it("approves the names selected and reads the list again", async () => {
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     await pick(2);
     await userEvent.click(screen.getByTestId("found-names-approve"));
     await waitFor(() =>
@@ -90,7 +119,7 @@ describe("FoundNamesReview", () => {
   });
 
   it("rejects a name the scan added at once", async () => {
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     await pick(0);
     await userEvent.click(screen.getByTestId("found-names-reject"));
     await waitFor(() =>
@@ -103,49 +132,36 @@ describe("FoundNamesReview", () => {
 
   it("shows why a decision was refused and keeps the selection", async () => {
     api.decideFoundNames.mockRejectedValue(new Error("No found value"));
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     await pick(2);
     await userEvent.click(screen.getByTestId("found-names-approve"));
     expect(await screen.findByTestId("found-names-problem")).toHaveTextContent("No found value");
     expect(screen.getByTestId("found-names-bulk")).toBeInTheDocument();
   });
 
-  it("counts the names by status beside the filter, and a status chip narrows the list", async () => {
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
-    const line = await screen.findByTestId("filter-line");
-    expect(within(line).getByTestId("found-names-filter")).toBeInTheDocument();
-    expect(within(line).getByTestId("found-names-counts-total")).toHaveTextContent("3");
-    expect(within(line).getByTestId("found-names-counts-waiting")).toHaveTextContent("1");
-    await userEvent.click(
-      within(line).getByTestId("found-names-counts-waiting").querySelector("input")!,
-    );
+  it("counts the names by state above the list, and a state chosen narrows it (REQ-2277 rule 12)", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    const counts = await screen.findByTestId("found-names-counts");
+    expect(within(counts).getByTestId("found-names-counts-total")).toHaveTextContent("3");
+    expect(within(counts).getByTestId("found-names-counts-waiting")).toHaveTextContent("1");
+    await userEvent.click(within(counts).getByText("Rejected"));
     await waitFor(() =>
-      expect(screen.getAllByTestId(/^found-names-state-/).map((cell) => cell.textContent)).toEqual([
-        "Waiting",
+      expect(screen.getAllByTestId(/^found-names-state-/).map((c) => c.textContent)).toEqual([
+        "Rejected",
       ]),
     );
   });
 
-  it("a filter that matches nothing offers to clear it", async () => {
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
-    await userEvent.type(await screen.findByTestId("found-names-filter"), "zzz");
-    const empty = await screen.findByTestId("found-names-empty");
-    expect(empty).toHaveTextContent("No found names match the filter.");
-    await userEvent.click(within(empty).getByRole("button"));
-    expect(await screen.findByTestId("found-names-item-2")).toBeInTheDocument();
-  });
-
-  it("with no name found, leads to the Settings tab where text is scanned", async () => {
-    api.fetchFoundNames.mockResolvedValue({ can_decide: true, hidden_count: 0, values: [] });
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
-    const empty = await screen.findByTestId("found-names-empty");
-    await userEvent.click(within(empty).getByRole("button", { name: "Open Settings" }));
-    expect(openSettings).toHaveBeenCalledTimes(1);
+  it("the filter box narrows the list to the names it matches", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.type(await screen.findByTestId("found-names-filter"), "lovelace");
+    await waitFor(() => expect(screen.queryByTestId("found-names-item-0")).toBeNull());
+    expect(screen.getByTestId("found-names-item-2")).toHaveTextContent("Ada Lovelace");
   });
 
   it("tells a reader who is no steward that stewards decide", async () => {
     api.fetchFoundNames.mockResolvedValue({ can_decide: false, hidden_count: 3, values: [] });
-    render(<FoundNamesReview onOpenSettings={openSettings} />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     expect(await screen.findByTestId("found-names-readonly")).toBeInTheDocument();
     expect(screen.queryByTestId("found-names-table")).toBeNull();
   });
