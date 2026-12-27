@@ -54,6 +54,8 @@ import {
 import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
+import { DATA_PARAMETERS, withParameter } from "../../components/agent-widgets/pageValues";
+import { DataParameterField } from "../../components/agent-widgets/SourceFields";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { CommandHintFields } from "../commands/CommandHints";
 import type { RoleNode } from "../../components/restrictedToRoles";
@@ -706,16 +708,20 @@ const WIDTHS: readonly BlockWidth[] = ["whole", "half", "third"];
 function ParameterField({
   parameter,
   value,
+  block,
   agent,
   onChange,
 }: {
   parameter: WidgetParameter;
   value: unknown;
+  block: AgentBlock;
   agent: AgentDefinition;
   onChange: (value: unknown) => void;
 }) {
   const { t } = useTranslation();
   const label = t(`agents.parameter_${parameter.name}`);
+  if (DATA_PARAMETERS.has(parameter.type))
+    return <DataParameterField {...{ parameter, value, block, agent, onChange }} />;
   if (parameter.type === "boolean")
     return (
       <FormField size="short">
@@ -760,7 +766,7 @@ function ParameterField({
         label={label}
         required={parameter.required}
         data={data}
-        value={String(value) || null}
+        value={value === null ? null : String(value) || null}
         allowDeselect={false}
         onChange={onChange}
       />
@@ -850,10 +856,9 @@ function LayoutBlockFields({
           key={p.name}
           parameter={p}
           value={p.name in block.parameters ? block.parameters[p.name] : p.default}
+          block={block}
           agent={agent}
-          onChange={(value) =>
-            onChange({ ...block, parameters: { ...block.parameters, [p.name]: value } })
-          }
+          onChange={(value) => onChange(withParameter(block, widget, p.name, value))}
         />
       ))}
     </FieldGroup>
