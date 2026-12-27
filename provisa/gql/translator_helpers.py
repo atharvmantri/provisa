@@ -385,6 +385,19 @@ def is_bound(alias: str, column: str) -> "exp.Expression":  # pyright: ignore[re
     return exp.not_(exp.Is(this=via_column(alias, column), expression=exp.null()))
 
 
+def where_matched(matched: "exp.Expression", value: "exp.Expression") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``value`` where an OPTIONAL MATCH's hop between held nodes ``matched``, else null; null alone
+    for a hop that never does."""
+    if never_matches(matched):
+        return exp.Null()
+    return exp.Case(ifs=[exp.If(this=matched.copy(), true=value)], default=exp.Null())
+
+
+def never_matches(matched: "exp.Expression") -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``matched`` is the condition of a hop no relationship joins the ends of."""
+    return isinstance(matched, exp.Boolean) and matched.this is False
+
+
 def _and_all(conds: list[exp.Expression]) -> exp.Expression:  # REQ-1586
     """AND a non-empty list of conditions together, left to right."""
     head, *rest = conds

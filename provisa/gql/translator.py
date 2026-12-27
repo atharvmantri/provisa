@@ -1309,7 +1309,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # REQ-348: a path's step edges, each where it matched forward and backward, or None.
         self._path_step_either_way: dict[str, list[EitherWay | None]] = {}
         # A path an OPTIONAL MATCH names: null where it matched nothing.
-        self._optional_paths: set[str] = set()
+        #: Each path of an OPTIONAL MATCH, and where its hops between held nodes matched.
+        self._optional_paths: dict[str, list[exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        self._rel_step_matched: dict[int, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         self._held_end_conditions: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-1586: relationship variable → (junction alias, JunctionMapping) for a junction-backed
         # edge. This is what makes the junction row's columns reachable as the relationship's
@@ -1699,6 +1701,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 )
                 where_expr = _and(where_expr, kept)
             joins = _optional_step_matches_whole(joins, step_vars)
+        joins = [j for j in joins if not (j.get("one_row") and j.get("never"))]
         return where_expr, joins, [self._optional_step(*of, joins) for of in picked]
 
     def _build_main_query(
@@ -3275,14 +3278,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         for path in carried_paths:
             self._path_vars.pop(path, None)
             self._path_step_either_way.pop(path, None)
-            self._optional_paths.discard(path)
+            self._optional_paths.pop(path, None)
         for key in new_var_table:
             # A name the WITH gives a value of its own (WITH [x IN collect(p) | ...] AS p) is no
             # longer the path that pattern named.
             if key not in carried_paths:
                 self._path_vars.pop(key, None)
                 self._path_step_either_way.pop(key, None)
-                self._optional_paths.discard(key)
+                self._optional_paths.pop(key, None)
         # A relationship or node of a union the WITH does not carry is out of scope after it: a
         # later MATCH naming it binds it anew (MATCH (me)-[r1]->() WITH me MATCH (me)-[r1]->()).
         self._all_rels_rel_vars &= set(new_var_table)

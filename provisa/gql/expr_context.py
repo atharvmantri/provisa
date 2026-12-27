@@ -65,6 +65,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
     RelEndpoints,
     _make_junction_joins,
     edge_properties_column,
+    never_matches,
     oriented_rel,
     refused_when_read,
     via_alias_for,
@@ -1600,11 +1601,11 @@ class TranslatorExprContext:
                 return _anon("cardinality", t._walk_trails[var][1].copy())
             # A recursive walk counts its hops (#309); shortestPath reads the same column.
             recursive = var in t._path_vars and t._path_vars[var][2]
-            return (
-                _col("hops", "_t")
-                if t._shortestpath_hops_col is not None or recursive
-                else exp.Literal.number(1)
-            )
+            if t._shortestpath_hops_col is not None or recursive:
+                return _col("hops", "_t")
+            steps = t._path_steps.get(var)
+            hops = 1 if steps is None else len(steps[1])
+            return t._where_path_matched(var, exp.Literal.number(hops))
         if name == "labels":
             # REQ-2176: a graph session's node carries every label the session holds for it
             # (ephemeral.read), as its relation or its union names them.
@@ -1683,7 +1684,15 @@ class TranslatorExprContext:
             rel_type = t._rel_var_types.get(var)
             if rel_type is None:
                 return None
-            return exp.Literal.string(rel_type)
+            absent = self.relationship_absent(var)
+            if absent is None:
+                return exp.Literal.string(rel_type)
+            # An OPTIONAL MATCH that matched none binds null, whose type is null.
+            if absent == exp.true():
+                return exp.Null()
+            return exp.Case(
+                ifs=[exp.If(this=absent, true=exp.Null())], default=exp.Literal.string(rel_type)
+            )
         return None
 
     @staticmethod
@@ -1821,15 +1830,17 @@ class TranslatorExprContext:
             steps = t._path_steps.get(var) or t._path_steps.get(t._varlen_rel_vars.get(var, ""))
             if steps is None:
                 return exp.Null()
-            return exp.Anonymous(
+            edges = exp.Anonymous(
                 this="JSON_ARRAY", expressions=[t._build_edge_object(*e) for e in steps[1]]
             )
+            return t._where_path_matched(var, edges)
         if name == "nodes":
             if var in t._path_vars and (steps := t._path_steps.get(var)) is not None:
-                return exp.Anonymous(
+                nodes = exp.Anonymous(
                     this="JSON_ARRAY",
                     expressions=[t._build_node_object_expr(a, m) for a, m in steps[0]],
                 )
+                return t._where_path_matched(var, nodes)
             return None
         if name == "startnode":
             return self._path_endpoint(var, start=True)
@@ -2169,12 +2180,19 @@ class TranslatorExprContext:
         absent = self.relationship_absent(name)
         if absent is None or value is None:
             return value
+        if absent == exp.true():
+            return exp.Null()
         return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
 
     def resolve_graph_absent(self, name: str) -> exp.Expression | None:
         t = self._t
+        if name in t._path_vars and t._element_kind(name) == "path":
+            # A path is no column: null where the value RETURN p answers is.
+            return exp.Is(this=t._build_path_object(name), expression=exp.Null())
         if name in t._rel_var_types:
             matched = t._rel_var_matched.get(name)
+            if matched is not None and never_matches(matched):
+                return exp.true()
             if matched is not None:
                 # Between two held nodes (#303): absent where its condition does not hold.
                 return exp.Case(
