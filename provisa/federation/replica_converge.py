@@ -17,9 +17,9 @@ compares the two, in every process that does background work, each time that pro
 its model (at boot, after its own change, and when another worker's change reaches it through
 the model stamp, REQ-1914):
 
-- a table that should have a replica and has no completed build in this store, or whose
-  definition has changed since its last build, has a build requested (one that never expires,
-  only when its copy cannot answer the model or its source has moved: :func:`needs_build`);
+- a table that should have a replica and has no completed build in this store, or whose copy
+  cannot answer the model or was read from where its source no longer is, has a build requested
+  (:func:`needs_build`); a change the copy still answers leaves it standing;
 - a replica the state store records whose table is no longer declared (table or source
   deleted, setting changed to Never, demoted) is RETIRED — marked, nothing dropped — and
   dropped by a later pass once every node has had time to reload its model and every statement
@@ -50,8 +50,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -67,7 +68,7 @@ log = logging.getLogger(__name__)
 
 #: The columns of a source that are its place: a change of any moves the table elsewhere
 #: (REQ-1914). What a read of the source reaches, and as whom (``source_version.READS_FROM``), of
-#: what a source holds; never a credential itself.
+#: what a source holds; never a credential itself (the secrets it names are :func:`_credential`).
 _SOURCE_IDENTITY = (
     "type",
     "host",
@@ -82,22 +83,113 @@ _SOURCE_IDENTITY = (
 )
 
 
+#: The columns of a source that may name the credential it is read with: its password, and in its
+#: mapping or hints a token, an auth block or a code source's secrets (``mapping.auth``,
+#: ``mapping.secrets``).
+_CREDENTIAL_HOLDERS = ("password", "mapping", "federation_hints")
+
+#: A reference to a secret as an operator writes one (``${secret:NAME}``, ``${env:NAME}``):
+#: ``core.secrets``' own pattern.
+_REFERENCE = re.compile(r"\$\{\w+:[^}]+\}")
+
+
+def _references(value: Any, at: str, found: dict[str, list[str]]) -> None:
+    """Into ``found``, by where it stands under ``at``, each secret reference ``value`` holds."""
+    if isinstance(value, dict):
+        for name in sorted(value, key=str):
+            _references(value[name], f"{at}.{name}", found)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _references(item, f"{at}[{index}]", found)
+    elif is_dataclass(value) and not isinstance(value, type):
+        # A log a source holds, as its table reads it (``logs.held.Held``): its own login.
+        for part in fields(value):
+            _references(getattr(value, part.name), f"{at}.{part.name}", found)
+    elif isinstance(value, str) and (named := _REFERENCE.findall(value)):
+        found[at] = named
+
+
+def _credential(source: Any) -> dict[str, list[str]]:
+    """Where ``source`` names a secret it is read with, and which: the references alone, never a
+    value (REQ-1914). Pointed at another account by another reference, its copy is of another
+    account's rows. A value written in place of a reference is no part of it, as the value a
+    reference resolves to is not: a secret rotated under one name moves nothing."""
+    found: dict[str, list[str]] = {}
+    for name in _CREDENTIAL_HOLDERS:
+        _references(getattr(source, name, None), name, found)
+    return found
+
+
 def _place(source: Any) -> str:
-    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`) and, for one called through an
-    ``api_sources`` row, of that row's base URL and credential (``Source.api_place``, REQ-1895)."""
+    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`), of the secrets it is read with
+    (:func:`_credential`) and, for one called through an ``api_sources`` row, of that row's base
+    URL and credential (``Source.api_place``, REQ-1895)."""
     identity = {name: _plain(getattr(source, name, None)) for name in _SOURCE_IDENTITY}
+    credential = _credential(source)
+    if credential:  # a source naming no secret keeps the digest it always had
+        identity["credential"] = credential
     api_place = getattr(source, "api_place", None)
     if api_place is not None:  # a source with no API row keeps the digest it always had
         identity["api"] = api_place
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
-def built_at_place(definition: str | None) -> str | None:
-    """The place of the source a replica of digest ``definition`` (:func:`definition_hash`) was
-    built from; None for one recorded before its place was."""
+#: Ends the place of a definition whose build reads the commit time of its rows (REQ-1163).
+_COMMITS = "+commits"
+
+
+def _place_of(definition: str | None) -> str | None:
     if definition is None or ":" not in definition:
         return None
     return definition.split(":", 1)[0]
+
+
+def built_at_place(definition: str | None) -> str | None:
+    """The place of the source a replica of digest ``definition`` (:func:`definition_hash`) was
+    built from; None for one recorded before its place was."""
+    place = _place_of(definition)
+    return None if place is None else place.removesuffix(_COMMITS)
+
+
+def _reads_commits(definition: str | None) -> bool:
+    return (_place_of(definition) or "").endswith(_COMMITS)
+
+
+def filter_digest(landing_filter: str | None) -> str | None:
+    """What a definition says of the landing filter (REQ-2062) its rows were kept by; None: every
+    row of the table was landed."""
+    if landing_filter is None:
+        return None
+    from provisa.core.landing_filter import normal
+
+    return hashlib.sha256(normal(landing_filter).encode()).hexdigest()
+
+
+def built_filter(definition: str | None) -> str | None:
+    """The :func:`filter_digest` a replica of digest ``definition`` was landed under."""
+    parts = (definition or "").split(":")
+    return parts[2] if len(parts) > 2 else None
+
+
+def forget_built_from(definition: str | None) -> str | None:
+    """``definition`` with everything but its landing filter forgotten: what a copy whose source
+    changed as it was read is recorded built from. Which rows it lacks is still known."""
+    kept = built_filter(definition)
+    return None if kept is None else f"::{kept}"
+
+
+def carried_definition(recorded: str | None, was: str, now: str) -> str | None:
+    """What a copy recorded as built from ``recorded`` is recorded built from once it is carried to
+    where the model that gave it ``was`` gives it ``now``: ``now``, when it was built from that very
+    model. One the model has changed under since keeps what it was built from, read at the place
+    ``now`` names, so its next refresh still finds it changed and copies it whole."""
+    if recorded == was:
+        return now
+    if recorded is None or ":" not in recorded:
+        return recorded  # what it was built from is not known, there or here
+    place = built_at_place(now) or ""
+    rest = recorded.split(":", 1)[1]
+    return f"{place + _COMMITS if _reads_commits(recorded) else place}:{rest}"
 
 
 def definition_hash(
@@ -111,13 +203,15 @@ def definition_hash(
     """What a replica is built from, as a digest: the address it is written at, its columns in
     order with their types, its key, its source's place and, where it has one, its landing filter
     (REQ-2062). A model that gives a different digest than the last build recorded asks for a
-    rebuild. It leads with the digest of the place alone (:func:`built_at_place`), so a move is
-    told from any other change (REQ-1914)."""
+    new copy when the copy there is cannot answer it (:func:`needs_build`). It leads with the digest
+    of the place alone (:func:`built_at_place`), so a move is told from any other change
+    (REQ-1914), and ends with that of the landing filter alone (:func:`built_filter`), where there
+    is one, so a copy that holds other rows is too."""
     place = _place(source)
     from provisa.federation.commit_time import SOURCE_COMMITTED_AT, reads_commit_time
 
-    # REQ-1163: a table carrying its commit time is built anew when its source starts or stops
-    # keeping commit timestamps -- the column fills or empties.
+    # REQ-1163: a table carrying its commit time is built anew when its source starts keeping
+    # commit timestamps -- the column fills.
     commit_time = (
         {"commit_time": reads_commit_time(source)}
         if any(name == SOURCE_COMMITTED_AT for name, _type in columns)
@@ -132,7 +226,14 @@ def definition_hash(
         **({"landing_filter": landing_filter} if landing_filter is not None else {}),
         **commit_time,
     }
-    return f"{place}:{hashlib.sha256(json.dumps(described, sort_keys=True).encode()).hexdigest()}"
+    parts = [
+        place + _COMMITS if commit_time.get("commit_time") else place,
+        hashlib.sha256(json.dumps(described, sort_keys=True).encode()).hexdigest(),
+    ]
+    kept_by = filter_digest(landing_filter)
+    if kept_by is not None:
+        parts.append(kept_by)
+    return ":".join(parts)
 
 
 def replica_definition(source: Any, address: Any, args: LandingArgs) -> str:
@@ -154,11 +255,24 @@ def _plain(value: Any) -> Any:
     return getattr(value, "value", value)  # an enum's value, anything else as it is
 
 
-def still_answers(built_columns: list | None, columns: list[tuple[str, str]]) -> bool:
-    """Whether a replica with ``built_columns`` can answer anything the model can now ask of a
-    table declaring ``columns``: every declared column is there with the same type. A column
-    removed from the model, a changed key or a moved source leave the old rows usable until the
-    rebuild swaps; a column added or retyped does not."""
+def still_answers(
+    built_from: str | None,
+    built_columns: list | None,
+    columns: list[tuple[str, str]],
+    kept_by: str | None,
+) -> bool:
+    """Whether a replica recorded as built from the definition ``built_from`` with
+    ``built_columns`` can answer anything the model can now ask of a table declaring ``columns``
+    and the landing filter of digest ``kept_by`` (:func:`filter_digest`): it was landed under that
+    filter, so it holds the rows the table now has, and it has the columns
+    (:func:`has_columns`). A column removed from the model, a changed key or a moved source leave
+    the old rows usable."""
+    return built_filter(built_from) == kept_by and has_columns(built_columns, columns)
+
+
+def has_columns(built_columns: list | None, columns: list[tuple[str, str]]) -> bool:
+    """Whether every one of ``columns`` is among ``built_columns`` with the same type: a column
+    added or retyped is not."""
     if built_columns is None:
         return False
     have = {(name, ir_type) for name, ir_type in built_columns}
@@ -170,20 +284,18 @@ def needs_build(
     built_columns: list | None,
     wanted: str,
     columns: list[tuple[str, str]],
-    *,
-    kept_for_good: bool,
 ) -> bool:
     """Whether a copy standing in its engine's store, recorded as built from the definition
     ``built_from`` with ``built_columns``, is to be built again for the model that gives it the
-    definition ``wanted`` and ``columns``: when it was built from another definition. A table that never expires (``kept_for_good``, REQ-2031) lands once, and its
-    source is asked again only for what the model cannot be answered without: a copy that lacks what
-    the model declares (:func:`still_answers`), or one of a source that has moved (REQ-1914)."""
-    if built_from == wanted:
-        return False
-    return not (
-        kept_for_good
-        and still_answers(built_columns, columns)
-        and built_at_place(built_from) == built_at_place(wanted)
+    definition ``wanted`` and ``columns``: when it cannot answer that model
+    (:func:`still_answers`), when its source has moved (REQ-1914), or when its source has begun to
+    keep the commit times its rows lack (REQ-1163; one that stops takes none from the copy). Any
+    other change leaves the copy as it stands, whether it expires or not: the next refresh of one
+    that does lands it as the model then declares it."""
+    return (
+        built_at_place(built_from) != built_at_place(wanted)
+        or (_reads_commits(wanted) and not _reads_commits(built_from))
+        or not still_answers(built_from, built_columns, columns, built_filter(wanted))
     )
 
 
@@ -317,8 +429,7 @@ async def converge_replicas(state: Any) -> Converged:
     (see the module's docstring). Raises what fails; :func:`converge_logged` is the entry that
     records and logs a failure instead."""
     from provisa.federation import replica_builds
-    from provisa.core.cache_ttl import NEVER_EXPIRES
-    from provisa.federation.replica_routing import replica_tables, resolved_cache_ttl
+    from provisa.federation.replica_routing import replica_tables
     from provisa.federation.replica_state_view import view_for
 
     engine = state.federation_engine.engine
@@ -335,9 +446,6 @@ async def converge_replicas(state: Any) -> Converged:
     # Of those, the ones a build makes: a row-level or parameterized table is declared (its
     # table at the resolver's address is never retired) and never built.
     whole = {key for key, src, reg in served if whole_copy(src, reg, engine)}
-    kept_for_good = {
-        key for key, src, reg in served if resolved_cache_ttl(src, reg) == NEVER_EXPIRES
-    }
     # The tables of those whose columns are all resolved: what a build needs. One whose type
     # is not resolved yet is declared (never retired) and built once it is.
     shapes = await wanted_shapes(state, whole)
@@ -368,7 +476,12 @@ async def converge_replicas(state: Any) -> Converged:
                 continue
             wanted_hash, columns = shape
             built = record is not None and record.exists_in(store)
-            serving = built and still_answers(record.built_columns, columns)  # type: ignore[union-attr]
+            serving = built and still_answers(
+                record.definition_hash,  # type: ignore[union-attr]
+                record.built_columns,  # type: ignore[union-attr]
+                columns,
+                built_filter(wanted_hash),
+            )
             # A standing replica that cannot answer the model is not read until a build of the
             # model's definition has completed (the read backstop asks the view).
             view.await_definition(org_id, key, wanted_hash if built and not serving else None)
@@ -379,7 +492,6 @@ async def converge_replicas(state: Any) -> Converged:
                 record.built_columns,  # type: ignore[union-attr]
                 wanted_hash,
                 columns,
-                kept_for_good=key in kept_for_good,
             ):
                 continue
             reason = replica_state.REASON_DEFINITION if built else replica_state.REASON_MODEL

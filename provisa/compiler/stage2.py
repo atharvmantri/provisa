@@ -220,6 +220,8 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # table's physical columns (compiler.computed_expand.expanded). The governed relation projects
     # each one the role is served every input of, computed from the inputs as the role reads them.
     computed_columns: dict[int, list[tuple[str, exp.Expr]]] = field(default_factory=dict)  # pyright: ignore[reportPrivateImportUsage]
+    # REQ-2278: (table id, name) of each of them a hide rule keeps from the role.
+    computed_withheld: frozenset[tuple[int, str]] = frozenset()
     # REQ-039, REQ-1942: the write the statement last governed with this context, admitted (its
     # grant's rows and the role's U or D rule in its WHERE) as the role wrote it, before what it
     # reads was moved over the governed relation; None for a read. A Reversible environment keeps
@@ -282,6 +284,7 @@ def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
     made_from = (
         columns,
         computed,
+        gov_ctx.computed_withheld,
         gov_ctx.visible_columns.get(tid),
         gov_ctx.published_name,
         gov_ctx.withheld_name,
@@ -301,7 +304,9 @@ def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
     for physical, _dtype in columns:
         (served if _served(gov_ctx, tid, physical) else hidden)[physical] = wanted(physical)
     for name, expression in computed:
-        shown = all(c.name not in hidden for c in expression.find_all(exp.Column))
+        shown = (tid, name) not in gov_ctx.computed_withheld and all(
+            c.name not in hidden for c in expression.find_all(exp.Column)
+        )
         (served if shown else hidden)[name] = name
     exposed = unique_names(served)
     parameters = [name for name, _dtype in gov_ctx.parameter_columns.get(tid, [])]
@@ -1208,12 +1213,16 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         computed = tbl.get("computed_columns")
         if computed:
             from provisa.compiler.computed_expand import expanded
+            from provisa.security.column_rules import computed_served
 
             gov.computed_columns[table_id] = expanded(
                 tbl.get("table_name", str(table_id)),
                 computed,
                 [c["column_name"] for c in cols if not c.get("native_filter_type")],
             )
+            gov.computed_withheld |= {
+                (table_id, c["name"]) for c in computed if not computed_served(c, role_id)
+            }
         embeddings = {
             c["column_name"]: c["embedding_model"]
             for c in cols
@@ -1309,6 +1318,19 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
 
                 visible = {c for c, ts in reads.columns.items() if any(t[0] != HIDDEN for t in ts)}
                 all_visible = len(visible) == len(cols)
+            if computed:
+                # REQ-2378: a computed column is judged by its name as a stored one is: one the
+                # role is not served narrows the table, and one it is served -- neither withheld
+                # nor made from a column it is not -- is among a narrowed table's columns. A role
+                # served no stored column of the table is served none of it.
+                made = {
+                    name
+                    for name, expression in gov.computed_columns[table_id]
+                    if (table_id, name) not in gov.computed_withheld
+                    and all(c.name in visible for c in expression.find_all(exp.Column))
+                }
+                all_visible = all_visible and len(made) == len(computed)
+                visible = visible | made if visible else visible
             gov.visible_columns[table_id] = None if all_visible else frozenset(visible)
 
         # per-table ceiling (REQ-005)
@@ -2120,8 +2142,9 @@ def _governed_relation(
     plain = len(columns)
     computed_values: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for name, expression in _computed_named(tbl, alias, tid, gov_ctx):
-        computed = _computed_value(expression, read_as, hidden, tid, name, view_body)
+        computed = _computed_value(expression, read_as, hidden, tid, name, view_body, gov_ctx)
         if computed is None:
+            withheld.add(name)
             continue
         value, unserved = computed
         as_named = next(names, None)
@@ -2253,22 +2276,30 @@ def _computed_value(
     tid: int,
     name: str,
     view_body: bool,
+    gov_ctx: GovernanceContext,
 ) -> tuple[exp.Expr, bool] | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2378
     """Computed column ``name`` of table ``tid`` as its governed relation projects it: its
     ``expression`` over each input's value as the role reads it (``read_as``, masked where the
-    input is), marked (transpiler.computed_pushdown) for the router and EXPLAIN, and whether the
-    reader is not served it (an input is hidden, read only inside a view body). None where an
-    input is not in the relation: the role is not served it, outside a view body."""
+    input is), marked (transpiler.computed_pushdown) for the router and EXPLAIN, and under the mask
+    a rule on the column itself sets (REQ-2278); and whether the reader is not served it (it, or an
+    input, is hidden, read only inside a view body). None where the role is not served it, outside
+    a view body."""
     from provisa.compiler.computed_expand import projected
     from provisa.transpiler.computed_pushdown import mark
 
     value = projected(expression, read_as)
     if value is None:
         return None
-    unserved = any(c.name in hidden for c in expression.find_all(exp.Column))
+    unserved = (tid, name) in gov_ctx.computed_withheld or any(
+        c.name in hidden for c in expression.find_all(exp.Column)
+    )
     if unserved and not view_body:
         return None
-    return mark(value, tid, name), unserved
+    read: exp.Expr = mark(value, tid, name)  # pyright: ignore[reportPrivateImportUsage]
+    if (tid, name) in gov_ctx.masking_rules:
+        rule, data_type = gov_ctx.masking_rules[(tid, name)]
+        read = mask_expression(rule, read, data_type)
+    return read, unserved
 
 
 def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-151, REQ-152
@@ -2397,6 +2428,10 @@ def _approved_keys(
             continue
         tbl, tid = found
         physical = key_name(gov_ctx, tid, col.name)
+        if tid in gov_ctx.computed_columns and any(
+            physical == name for name, _ in gov_ctx.computed_columns[tid]
+        ):
+            continue  # REQ-2378: the table holds no such column: joined on as the role reads it
         members = _differing_members(tid, gov_ctx) or []
         if (
             _served(gov_ctx, tid, physical)
@@ -6063,12 +6098,14 @@ def govern(
     """:func:`apply_governance` on a statement already a tree: the governed statement, as a tree.
     ``tree`` is governed in place; the statement returned may be a new root (a ceiling put round
     a LIMIT it cannot lower)."""
+    from provisa.compiler import pivot
     from provisa.compiler.name_binding import bind_written_columns
     from provisa.compiler.relation_columns import model_columns
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
 
+    pivot.refuse_left(tree)  # REQ-2474: rewritten before here, or refused; never dropped
     flatten_leftmost_join_groups(tree)
     hidden = parenthesised_join_tables(tree, gov_ctx)
     if hidden:

@@ -13,6 +13,8 @@ import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { useViewDomainsRead } from "../lib/viewDomains";
 import { selectedEnv } from "../lib/authFetch";
 import { getStored } from "../lib/browserStorage";
+import type { NlHowAnswered } from "../api/admin";
+import type { Target } from "../pages/nl/answer";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -48,7 +50,7 @@ export async function fileToBase64(file: Blob): Promise<string> {
 }
 
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
+ *  an image a command returned (REQ-2478), a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
  *  the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
@@ -59,6 +61,7 @@ export type ChatArtifact =
       expires_in: number | null;
       content_type: string | null;
     }
+  | ({ kind: "image" } & AgentImage)
   | { kind: "download"; filename: string; content_type: string; size: number; data: string };
 
 /** The artifact an `artifact` stream event carries: the event minus its `type` tag. Shared by every
@@ -68,9 +71,24 @@ export function artifactFromEvent(ev: { type: string }): ChatArtifact {
   return artifact as ChatArtifact;
 }
 
+/** What an answer's step says beside its rows (the server's `made` event): the query in each
+ *  language, each with its own answer or why there is none, how the answer was reached, how long it
+ *  took and its route. It is for the person alone, never the model. */
+export interface MadeDetail {
+  queries: Partial<
+    Record<Target, { query: string | null; error: string | null; result: unknown | null }>
+  >;
+  how: NlHowAnswered | null;
+  elapsed_ms: number | null;
+  route: string | null;
+}
+
 /** A result of an agent as it stands (REQ-2465), and what made it. */
 export type AgentResultValue = {
   made_by?: {
+    /** The call whose rows it is of, by which its detail is found. */
+    call: string;
+    detail?: MadeDetail;
     tool: string;
     statement: string | null;
     command: string | null;
@@ -81,7 +99,15 @@ export type AgentResultValue = {
   | { type: "rows"; value: Record<string, unknown>[]; columns: string[] }
   | { type: "estimates"; value: AgentEstimate[] }
   | { type: "text"; value: string }
+  | { type: "image"; value: AgentImage }
 );
+
+/** An image a command or an agent returned: its content in base64, and its caption. */
+export interface AgentImage {
+  media_type: string;
+  content: string;
+  caption: string;
+}
 
 export interface AgentEstimate {
   name: string;
@@ -102,6 +128,23 @@ export interface ResultsVersion {
   results: Record<string, AgentResultValue>;
   /** What the server is told the results show, with the next message. */
   now: unknown;
+}
+
+/** `version` with what the steps its results came from say beside their rows. */
+function withDetail(
+  version: ResultsVersion,
+  details: ReadonlyMap<string, MadeDetail>,
+): ResultsVersion {
+  const results = Object.fromEntries(
+    Object.entries(version.results).map(([name, result]) => {
+      const detail = result.made_by && details.get(result.made_by.call);
+      return [
+        name,
+        detail ? { ...result, made_by: { ...result.made_by!, detail } } : result,
+      ] as const;
+    }),
+  );
+  return { ...version, results };
 }
 
 /** The agent a chat is with. Its server keeps nothing between requests, so each says what the
@@ -184,7 +227,23 @@ export interface ChatMsg {
   acting?: ActingAs;
   /** The results this reply made (REQ-2465), the last where it made them twice. */
   version?: ResultsVersion;
+  /** REQ-2436: on a question asked from an inline Polly box, that box's ask, so the box shows the
+   *  answer to its own question in the shared conversation. */
+  ask?: number;
+  /** The tools this reply called, in order: the steps a chat shows with it. */
+  tools?: ToolEvent[];
+  /** A question the person asked (REQ-2433), not their answer to a confirmation or a choice. */
+  asked?: true;
 }
+
+/** The index of the person's last question in `messages` (REQ-2433), or -1 when there is none. */
+export function lastAskedIndex(messages: ChatMsg[]): number {
+  return messages.findLastIndex((m) => m.role === "user" && m.asked === true);
+}
+
+/** REQ-2436: the client tools a turn may not run, with why: an ask from an editor or an error
+ *  changes nothing on the screen until the reader chooses, so a tool that would is refused for it. */
+export type ClientToolRefusal = (name: string, ask: number | undefined) => string | null;
 
 /** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
  *  text; one that has neither (stopped or failed before it said or did anything) is no turn, since
@@ -228,6 +287,18 @@ interface AssistantTurn {
   plan: (plan: ChatPlan) => void;
   rounds: (rounds: RawTurn[]) => void;
   version: (version: ResultsVersion) => void;
+  tool: (tool: ToolEvent) => void;
+}
+
+/** A row answer's count summary, which the server sends with the end of a call that answered rows
+ *  (REQ-2434: a partial or sampled result offers Apply to all the data). */
+export interface ToolRows {
+  row_count: number;
+  total_rows: number;
+  /** Rows were left out of what the call answered. */
+  truncated: boolean;
+  /** Its statement samples, or its own LIMIT was filled; null when the statement did not parse. */
+  sampled: boolean | null;
 }
 
 export interface ToolEvent {
@@ -237,13 +308,36 @@ export interface ToolEvent {
   input?: unknown;
   running?: boolean;
   error?: boolean;
+  /** Run by the browser, not the server (the server's `client` mark on its start). */
+  client?: boolean;
+  /** What a row answer gave, once it ended. */
+  rows?: ToolRows;
 }
 
-/** `tools` with the running call `id` ended. */
-export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+/** `tools` with the running call `id` ended, with the rows it answered when it answered rows. */
+export function withToolEnded(
+  tools: ToolEvent[],
+  id: string,
+  isError: boolean,
+  rows?: ToolRows,
+): ToolEvent[] {
   return tools.map((tool) =>
-    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+    tool.id === id && tool.running
+      ? { ...tool, running: false, error: isError, ...(rows && { rows }) }
+      : tool,
   );
+}
+
+/** The row summary a `tool_result` stream event carries; undefined for a call that answered no
+ *  rows (the server adds it to row answers alone). */
+function rowsOfEnd(ev: Partial<ToolRows>): ToolRows | undefined {
+  if (ev.truncated === undefined) return undefined;
+  return {
+    row_count: ev.row_count!,
+    total_rows: ev.total_rows!,
+    truncated: ev.truncated,
+    sampled: ev.sampled!,
+  };
 }
 
 export interface ChatError {
@@ -260,7 +354,7 @@ export interface ChatError {
  */
 export function useMcpChat(
   roleId: string,
-  toolCtx: ClientToolContext,
+  toolCtx: ClientToolContext & { refuse: ClientToolRefusal },
   currentRoute?: string,
   // REQ-1820: server tools (admin_query, discover_relationships, ...) run entirely on the
   // backend — this is the ONLY signal the frontend gets that one succeeded, since the actual
@@ -269,22 +363,33 @@ export function useMcpChat(
   onServerToolResult?: (name: string, isError: boolean) => void,
   /** REQ-2465: the agent the chat is with; none, it is Polly's. */
   agent?: ChatAgent,
+  /** The conversation it goes on from. */
+  begun: ChatMsg[] = [],
 ) {
   // REQ-2253: the chat works only within the navbar's selected domains; null sends none. They are
   // taken as a turn is sent: where the domain mode could not be read, that failure is the turn's.
   const readViewDomains = useViewDomainsRead();
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [messages, setMessages] = useState<ChatMsg[]>(begun);
   const [tools, setTools] = useState<ToolEvent[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
   // REQ-2114: the files attached in this conversation, sent with every turn.
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const attachSeq = useRef(0);
+  // What each answering step said beside its rows, by its call, until a result is taken from it.
+  const detailsRef = useRef(new Map<string, MadeDetail>());
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (id: string, isError: boolean) =>
-    setTools((prev) => withToolEnded(prev, id, isError));
+  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows) => {
+    setTools((prev) => withToolEnded(prev, id, isError, rows));
+    setMessages((prev) => {
+      const of = prev.find((m) => m.tools?.some((tool) => tool.id === id));
+      // In place, as a reply streams in (beginAssistantTurn): its message is found by reference.
+      if (of) of.tools = withToolEnded(of.tools!, id, isError, rows);
+      return [...prev];
+    });
+  };
 
   /** POST one turn of `convo` and consume its SSE stream. Returns the pending
    *  `awaiting_client_tools` event if the server paused, or null if the turn truly finished. */
@@ -345,13 +450,25 @@ export function useMcpChat(
         else if (ev.type === "artifact") {
           turn.artifact(artifactFromEvent(ev));
         } else if (ev.type === "results") {
-          turn.version(ev.version);
-          agent?.onResults(ev.version);
+          const version = withDetail(ev.version, detailsRef.current);
+          turn.version(version);
+          agent?.onResults(version);
+        } else if (ev.type === "made") {
+          const { type: _type, call, ...detail } = ev;
+          detailsRef.current.set(call, detail);
         } else if (ev.type === "plan") showPlan(ev.steps);
-        else if (ev.type === "tool_use")
-          setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
-        else if (ev.type === "tool_result") {
-          markToolResolved(ev.id, ev.is_error);
+        else if (ev.type === "tool_use") {
+          const tool: ToolEvent = {
+            id: ev.id,
+            name: ev.name,
+            input: ev.input,
+            running: true,
+            client: ev.client === true,
+          };
+          setTools((p) => [...p, tool]);
+          turn.tool(tool);
+        } else if (ev.type === "tool_result") {
+          markToolResolved(ev.id, ev.is_error, rowsOfEnd(ev));
           onServerToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
@@ -412,22 +529,39 @@ export function useMcpChat(
         update((msg) => {
           msg.version = version;
         }),
+      tool: (tool: ToolEvent) =>
+        update((msg) => {
+          // As an artifact is, added once.
+          if (!msg.tools?.some((held) => held.id === tool.id))
+            msg.tools = [...(msg.tools ?? []), tool];
+        }),
     };
   };
 
-  const send = async (raw: string) => {
+  /** Ask `raw`. REQ-2433: given `replacing`, a question in the conversation, that question and
+   *  everything after it are dropped first, so this one takes its exchange's place.
+   *  `ask`: the inline box the question was asked from (REQ-2436), if any. */
+  const send = async (raw: string, { replacing, ask }: { replacing?: ChatMsg; ask?: number } = {}) => {
     const text = raw.trim();
     if (!text || busy) return;
     setError(null);
     setTools([]);
-    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId) };
-    setMessages((prev) => [...prev, question]);
+    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId), asked: true, ask };
+    let before = messages;
+    if (replacing === undefined) setMessages((prev) => [...prev, question]);
+    else {
+      // The session offers a replacement only for a question still in the conversation.
+      const cut = messages.indexOf(replacing);
+      if (cut === -1) throw new Error("the question replaced is not in the conversation");
+      before = messages.slice(0, cut);
+      setMessages([...before, question]);
+    }
     setBusy(true);
     const controller = new AbortController();
     abortRef.current = controller;
 
     // The conversation so far, this turn's finished rounds added as they pause.
-    const exchange: ChatMsg[] = [...messages, question];
+    const exchange: ChatMsg[] = [...before, question];
 
     // REQ-2455: one plan an answer. It stays on the message that first showed it, through every
     // round the turn takes (each has a message of its own, above).
@@ -464,12 +598,16 @@ export function useMcpChat(
         const clientResults = [];
         for (const p of pending) {
           let result;
+          const refused = toolCtx.refuse(p.name, ask);
           try {
-            result = await executeClientTool(
-              p.name,
-              (p.input as Record<string, unknown>) ?? {},
-              toolCtx,
-            );
+            result =
+              refused !== null
+                ? { success: false, message: refused }
+                : await executeClientTool(
+                    p.name,
+                    (p.input as Record<string, unknown>) ?? {},
+                    toolCtx,
+                  );
           } catch (e) {
             result = { success: false, message: e instanceof Error ? e.message : String(e) };
           }
@@ -539,5 +677,16 @@ export function useMcpChat(
     },
     detach: (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     pushMessage: (msg: ChatMsg) => setMessages((prev) => [...prev, msg]),
+    /** REQ-2012: a question and its stored answer joined to the conversation, as an exchange no
+     *  request made: no call ran for it, so the last answer's calls and error are not its own. */
+    pushExchange: (question: string, answer: string) => {
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text: question, asked: true },
+        { role: "assistant", text: answer },
+      ]);
+      setTools([]);
+      setError(null);
+    },
   };
 }

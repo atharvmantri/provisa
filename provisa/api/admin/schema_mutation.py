@@ -3482,6 +3482,21 @@ async def _set_table_withdrawn(
     )
 
 
+def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
+    """REQ-2486: where a source being saved is reached, of a type whose built-in code is written
+    from it (Trino); None for another."""
+    from provisa.codesource.builtin import reached_of
+
+    row = {
+        "host": input.host,
+        "port": input.port,
+        "database": input.database,
+        "username": input.username,
+        "password_ref": password_ref,
+    }
+    return reached_of(input.type, row)
+
+
 async def _set_source_withdrawn(
     info: StrawberryInfo, source_id: str, withdrawn: bool, region: str | None
 ) -> MutationResult:  # REQ-1921
@@ -4002,8 +4017,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             return _join_refusal
         # A source created here is given no address of its own: SourceInput carries none (a
         # configuration's is on its row, written into its code at its first build).
-        _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267
-            input.id, input.type, _mapping, input.path, base_url=None
+        _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267, REQ-2486
+            input.id,
+            input.type,
+            _mapping,
+            input.path,
+            base_url=None,
+            reached=_reached(input, password_ref),
         )
         if _code_refusal is not None:
             return _code_refusal
@@ -4434,6 +4454,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _stored_mapping,
                 input.path,
                 base_url=existing["base_url"],
+                reached=_reached(input, password_ref),  # REQ-2486
             )
             if _code_refusal is not None:
                 return _code_refusal
@@ -5775,7 +5796,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _read_at is None:
             return version_missing(input)  # REQ-2307
         from provisa.api.admin._left_out import keep_left_out, null_setting, register_left_out
-        from provisa.api.admin._table_ops import land_transform_view
+        from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
         from provisa.api.admin._table_settings import null_refused
         from provisa.core.repositories import table as table_repo
 
@@ -5794,6 +5815,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             register_left_out(input)
         else:
             _kept_metrics = keep_left_out(input, _stored)
+        _pivot_refused = await write_out_pivots(pool, input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
         columns, _col_err = await _build_columns_for_input(pool, input)
         if _col_err is not None:

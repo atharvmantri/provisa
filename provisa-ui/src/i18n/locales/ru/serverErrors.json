@@ -14,6 +14,7 @@
       "webhook_not_found": "Вебхук '{{name}}' не найден",
       "written_table_not_registered": "'{{table}}' не является зарегистрированной таблицей источника '{{source_id}}'",
       "function_exists": "Функция '{{name}}' уже существует",
+      "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'",
       "webhook_exists": "Вебхук '{{name}}' уже существует",
       "mask_constant_not_text": "Константная маска на нетекстовом столбце читается как NULL; сохранить можно только NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' — системная команда: её определение нельзя изменить",
@@ -23,7 +24,8 @@
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
       "embedding_library_missing": "Модель эмбеддингов {{model}} использует провайдер {{provider}}, которому нужен дополнительный пакет {{extra}} (модуль {{module}} не установлен): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля",
-      "library_setting_invalid": "library.pdf_structure_by_model принимает значение true или false"
+      "library_setting_invalid": "library.pdf_structure_by_model принимает значение true или false",
+      "vector_model_price_invalid": "Векторная модель {{model}}: price_per_million_tokens должно быть числом не меньше нуля"
     },
     "ai": {
       "key_required": "У {{vendor}} нет ключа. Задайте его в разделе Администрирование, Модели ИИ.",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "Этот движок не может читать значения Redis типа {{value_type}}; hash и string может.",
       "defined_table_range_invalid": "Диапазон времени {{range}} не является числом, за которым следует s, m, h или d, например 1h.",
       "defined_table_engine_reads_live": "Этот движок читает {{source_type}} через собственный коннектор, в котором нет заданных таблиц. Выберите таблицу из списка.",
-      "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована."
+      "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Запрос к модели завершился ошибкой: {{reason}}",
@@ -224,7 +227,8 @@
     },
     "environments": {
       "in_use": "На {{env}} всё ещё ссылаются элементы: {{count}}. Удалите или измените каждый и повторите удаление.",
-      "owner_not_member": "{{user}} создал среду {{env}}, но не является участником {{org}}; чтобы действовать в ней как владелец, требуется членство."
+      "owner_not_member": "{{user}} создал среду {{env}}, но не является участником {{org}}; чтобы действовать в ней как владелец, требуется членство.",
+      "token_addresses_another": "Этот токен выпущен для среды {{token_env}} и не может действовать в {{env}}."
     },
     "front_door": {
       "coordinator_waking": "Окружение запускается. Оно будет готово примерно через пять минут.",
@@ -622,7 +626,8 @@
       "log_path_refused": "Журнал источника {{source}}: {{reason}}",
       "log_not_attached": "Журнал не присоединён к источнику {{source}}: {{reason}}",
       "log_attached": "Журнал {{logs_source}} теперь принадлежит источнику {{source}}",
-      "table_is_a_sources_log": "Таблица '{{name}}' — журнал источника {{source}}: выключите журнал в этом источнике"
+      "table_is_a_sources_log": "Таблица '{{name}}' — журнал источника {{source}}: выключите журнал в этом источнике",
+      "view_pivot_refused": "Представление '{{view}}' не сохранено. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Этот объект принадлежит оператору: он читает собственное окружение сервера и не может быть изменён здесь. Добавьте вместо него собственный.",
@@ -748,7 +753,8 @@
       "undefined_variable_properties": "{{clause}} читает {{variable}}, но ничто в запросе не связывает эту переменную: переменная связывается шаблоном MATCH, WITH, UNWIND или CALL. Связаны здесь: {{bound}}. Возможно, вы имели в виду {{suggestions}}? Каждая связана с меткой, у которой есть свойство {{variable}}.",
       "non_finite_number": "Ответ содержит число, которое JSON не может передать: {{column}} равно {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat и toBoolean для значения, которое может не преобразоваться, требуют PostgreSQL 16 или новее на этом движке.",
-      "relationship_unread": "Не удалось прочитать связь, поэтому её рёбра не показаны: {{statement}}: {{reason}}"
+      "relationship_unread": "Не удалось прочитать связь, поэтому её рёбра не показаны: {{statement}}: {{reason}}",
+      "_modelPartKept": "Данные модели, записанные этой инструкцией до сбоя, сохранены; записанное ею в сессию графа отменено."
     },
     "requests": {
       "approver_outside_domains": "Ваше право одобрять связи не распространяется ни на один домен, которого касается этот запрос ({{domains}})",
@@ -1185,11 +1191,18 @@
     "agents": {
       "database_unavailable": "Плоскость управления недоступна",
       "not_found": "Нет агента с именем {{name}}",
+      "no_chat_page": "У агента {{name}} нет страницы чата",
       "invalid": "Агент недействителен: {{reason}}",
       "unknown_reference": "Агент ссылается на несуществующий объект ({{kind}}): {{names}}",
       "change_not_permitted": "Это изменит агента {{name}}: для этого нужно право {{right}} в {{domains}}",
       "setting_refused": "Настройка {{setting}} не сохранена: {{reason}}",
-      "no_chat_page": "У агента {{name}} нет страницы чата"
+      "no_page": "У агента {{name}} нет страницы: он вызывается как команда",
+      "uses_itself": "Не сохранено: агент использовал бы сам себя: {{circle}}",
+      "name_taken": "Не сохранено: {{reason}}",
+      "in_use": "Не удалено: {{reason}}",
+      "call_refused": "Агент {{name}}: {{reason}}",
+      "call_failed": "Агент {{name}} не дал ответа: {{reason}}",
+      "called_per_row": "Агент {{name}} запрашивается один раз, а не для каждой строки: вызовите его отдельно или в FROM, со значениями и без столбцов"
     },
     "improvement_request": {
       "sign_in_required": "Войдите, чтобы попросить об исправлении.",
@@ -1208,6 +1221,17 @@
     },
     "nl": {
       "examples_not_written": "Языковая модель не составила примеры вопросов"
+    },
+    "dashboard": {
+      "unknown_period": "Периода {{period}} нет: выберите 24h, 7d или 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Выберите, что сделать хотя бы с одним именем: добавить, сделать псевдонимом, оставить или отклонить.",
+      "entity_not_listed": "{{type}} не сопоставляется с сущностью {{entity}}.",
+      "entity_closed": "Сущность {{entity}} закрыта: строки в неё добавляют только её авторитетные источники.",
+      "name_never_matches": "{{name}} никогда не совпадёт с сущностью {{entity}}: это исключают её правила имён или исключённые имена.",
+      "alias_of_no_row": "{{name}} не является отдельной строкой в {{entity}}, поэтому ни одно имя не может быть его псевдонимом.",
+      "alias_of_other_type": "Псевдонимом строки сущности {{entity}} может быть только имя из этой же сущности."
     }
   }
 }

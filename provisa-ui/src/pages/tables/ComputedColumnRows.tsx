@@ -20,6 +20,8 @@ import type { ComputedColumn } from "../../types/admin";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { CodeEditorField } from "../../components/CodeEditorField";
+import { shownType } from "../../irTypes";
+import { TagControl } from "../../components/TagControl";
 import { CreateButton } from "../../components/CreateButton";
 
 /** The rows of a column table holding the computed columns. `width` is the table's column count;
@@ -28,13 +30,20 @@ export function ComputedColumnRows({
   computed,
   shown,
   width,
+  typed = false,
+  tagged,
   onEdit,
   onChange,
 }: {
   computed: ComputedColumn[];
+  /** The table whose columns these are, where each row shows and edits its tags as a stored
+   * column's row does (REQ-2378). */
+  tagged?: { tableId: number; readOnly: boolean };
   /** The places in ``computed`` of the columns the list's page holds (REQ-2367). */
   shown: number[];
   width: number;
+  /** Whether the tab in view shows each column's type, in the cell after its name. */
+  typed?: boolean;
   /** Opens the dialog editing the column at this index. */
   onEdit?: (index: number) => void;
   onChange?: (next: ComputedColumn[]) => void;
@@ -66,9 +75,23 @@ export function ComputedColumnRows({
                 data-testid="computed-badge"
               >
                 {t("computedColumns.badge")}
-              </Badge>
+              </Badge>{" "}
+              {tagged && (
+                <TagControl
+                  objectType="column"
+                  tableId={tagged.tableId}
+                  columnName={c.name}
+                  readOnly={tagged.readOnly}
+                  piiTerm={c.piiTerm}
+                />
+              )}
             </Table.Td>
-            <Table.Td colSpan={Math.max(1, width - 1)}>
+            {typed && (
+              <Table.Td ff="monospace" data-testid={`computed-column-type-${c.name}`}>
+                {shownType(c.dataType)}
+              </Table.Td>
+            )}
+            <Table.Td colSpan={Math.max(1, width - (typed ? 2 : 1))}>
               <Group gap="xs" wrap="nowrap" justify="space-between" align="center">
                 <Text span ff="monospace" size="sm">
                   {c.expression}
@@ -128,7 +151,11 @@ export function ComputedColumnEditor({
       />
       {editing !== null && (
         <ComputedColumnDialog
-          initial={editing === "new" ? { name: "", expression: "" } : computed[editing]}
+          initial={
+            editing === "new"
+              ? { name: "", expression: "", dataType: null, piiTerm: null }
+              : computed[editing]
+          }
           onClose={() => setEditing(null)}
           onApply={(column) => {
             onChange(
@@ -192,7 +219,14 @@ function ComputedColumnDialog({
           action={
             <Button
               disabled={!complete}
-              onClick={() => onApply({ name: name.trim(), expression: expression.trim() })}
+              onClick={() =>
+                onApply({
+                  name: name.trim(),
+                  expression: expression.trim(),
+                  dataType: expression.trim() === initial.expression ? initial.dataType : null,
+                  piiTerm: name.trim() === initial.name ? initial.piiTerm : null,
+                })
+              }
               data-testid="computed-column-apply"
             >
               {t("computedColumns.apply")}

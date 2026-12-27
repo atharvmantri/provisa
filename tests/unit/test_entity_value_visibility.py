@@ -28,6 +28,7 @@ from provisa.entities import store
 from provisa.entities.governance import (
     held_inputs,
     held_whole,
+    value_inputs,
     with_held_masks,
     with_held_rules,
 )
@@ -36,6 +37,7 @@ from provisa.entities.text import found
 from provisa.entities.text.ner import ADD, REVIEW, Proposal
 from provisa.entities.text.scope import ScanTarget
 from provisa.security.masking import mask_expression
+from tests.helpers import hub_key_of
 from tests.unit import test_entities_build as build
 from tests.unit.test_entities_build import con  # noqa: F401
 from tests.unit.test_entities_router import _create, ground_name, plane  # noqa: F401
@@ -231,6 +233,33 @@ def _reads_found(builtin: list[dict], target: ScanTarget) -> bool:
     return held_whole([], tables, inputs, _roles("a"), {}) == {("a", 911), ("a", 912)}
 
 
+def test_a_name_given_to_an_entity_is_read_only_with_the_text_it_came_from(con):  # noqa: F811
+    con.execute("CREATE TABLE orders (order_id INTEGER, buyer VARCHAR)")
+    con.execute("INSERT INTO orders VALUES (1, 'IBM')")
+    build._refresh(
+        con, [build._g("sales", "orders", "buyer", "name")], found=[("globex", "Globex")]
+    )
+    # The name is a hub row of the entity, beside its source's, under the key its mentions take.
+    hub = con.execute('SELECT display_name, hub_key FROM "hub_party" ORDER BY 1').fetchall()
+    assert hub == [
+        ("Globex", hub_key_of("party", "n||globex")),
+        ("IBM", hub_key_of("party", "n||ibm")),
+    ]
+    entity = _entity(
+        value_sources=[{"ref": build.FOUND_SOURCE, "table_id": 3, "column_name": "note"}]
+    )
+    tables = [
+        _table(1, "sales", "orders", {"buyer": ["a", "b"]}),
+        _table(3, "sales", "notes", {"note": ["a"]}),
+    ]
+    declared = [_fed(1, "sales", "orders", "buyer")]
+    assert _shown(con, entity, declared, tables, "a")[0] == {"ibm", "globex"}
+    values, rows = _shown(con, entity, declared, tables, "b")
+    assert values == {"ibm"} and "Globex" not in str(rows)
+    # The approval hook is asked for the text's table too.
+    assert value_inputs([entity], declared, [], [], _IDS)[_HUB] == {1, 3}
+
+
 @pytest.mark.asyncio
 async def test_a_found_name_of_no_recorded_text_is_withheld_until_a_scan_finds_it(texts):
     async with appmod.state.model_db.acquire() as conn:
@@ -324,7 +353,7 @@ async def test_a_steward_decides_several_found_names_at_once_or_none(texts, monk
         async def body() -> dict:
             return {
                 "items": [{"entity": e, "norm_value": n} for e, n in items],
-                "approve": True,
+                "decision": "keep",
             }
 
         return await router.decide_found_values(
@@ -340,7 +369,7 @@ async def test_a_steward_decides_several_found_names_at_once_or_none(texts, monk
     assert refused.value.status_code == 404
     assert (await approved(), refreshed) == ([False, False], [])
 
-    assert await decide(names) == {"decided": 2, "approved": True}
+    assert await decide(names) == {"decided": 2}
     assert (await approved(), refreshed) == ([True, True], [{"text_person", "text_law"}])
 
 
@@ -543,6 +572,8 @@ def test_a_search_corrects_to_the_names_of_an_entity_whose_sources_are_read(
         all_columns={_HUB: columns, _VALUES: columns},
         visible_columns={_HUB: None, _VALUES: None},  # no column hidden
         masking_rules={},
+        computed_columns={},
+        computed_withheld=frozenset(),
         member_reads={},
     )
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: gov)
