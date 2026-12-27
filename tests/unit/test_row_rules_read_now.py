@@ -1090,3 +1090,68 @@ async def test_a_statement_the_hook_denies_reads_no_parameters_values(stand, mon
     ):
         await _plan(stood.state, entry, _BY_KEY, "ruled", None)
     assert asked and not reads, (asked, reads)
+
+
+@each_entry
+async def test_a_parameters_values_are_read_under_the_orgs_caps(stand, monkeypatch, entry):
+    """REQ-1044, REQ-1909: the read of a parameter's values is a plan the pipeline mints, before
+    the statement's own plan exists, so it carries the org's tier ceilings and the capped sources
+    it reads live as the statement does."""
+    from provisa.core import commerce, request_context
+    from provisa.federation import live_concurrency
+
+    stood = stand("over versioned", on=CUSTOMER, here="same", pets=True)
+    tier = object()
+    monkeypatch.setattr(request_context, "require_current_org", lambda: "org1")
+
+    async def caps_for_org(_state: Any, _org: Any) -> Any:
+        return {"marker": 1}, tier
+
+    async def live_caps_for_plan(_state: Any, _plan: Any) -> Any:
+        return "org1", [("pg", 3)]
+
+    monkeypatch.setattr(commerce, "caps_for_org", caps_for_org)
+    monkeypatch.setattr(commerce, "tier_session_hints", lambda caps: {})
+    monkeypatch.setattr(live_concurrency, "live_caps_for_plan", live_caps_for_plan)
+    keys: list[Any] = []
+
+    async def execute(plan: Any, *_state: Any) -> Any:
+        keys.append((plan.tier_caps, plan.tier_plan, tuple(plan.live_caps), plan.live_caps_org))
+        return SimpleNamespace(rows=_run(stood, plan).fetchall())
+
+    monkeypatch.setattr(_pipeline, "_execute_plan", execute)
+    outer = await _plan(stood.state, entry, _BY_KEY, "ruled", None)
+    assert (outer.tier_caps, tuple(outer.live_caps)) == ({"marker": 1}, (("pg", 3),))
+    assert keys == [({"marker": 1}, tier, (("pg", 3),), "org1")], keys
+
+
+@each_entry
+async def test_a_parameters_values_are_read_no_further_than_the_calls_cap(
+    stand, monkeypatch, entry
+):
+    """REQ-1986: the read of a parameter's values asks its source for no more rows than the calls
+    cap needs to refuse the statement: the cap and two (a NULL among its distinct rows asks
+    nothing). The people the customer view reads are 24, the cap 2: four are read, and the
+    statement is refused by the cap as it would be had all 24 been read."""
+    from provisa.core import settings_registry
+    from provisa.core.parameter_binding import CALLS_SETTING, ParameterCallsOverCap
+
+    stood = stand("over versioned", on=CUSTOMER, here="same", pets=True, rule="id > 0")
+    stood.con.execute(
+        "INSERT INTO pg.public.people SELECT i, 'p' || i, 'east' FROM range(9, 31) AS r(i)"
+    )
+    value = settings_registry.value
+    monkeypatch.setattr(
+        settings_registry, "value", lambda key: 2 if key == CALLS_SETTING else value(key)
+    )
+    read: list[int] = []
+
+    async def execute(plan: Any, *_state: Any) -> Any:
+        rows = _run(stood, plan).fetchall()
+        read.append(len(rows))
+        return SimpleNamespace(rows=rows)
+
+    monkeypatch.setattr(_pipeline, "_execute_plan", execute)
+    with pytest.raises(ParameterCallsOverCap):
+        await _plan(stood.state, entry, _BY_KEY, "ruled", None)
+    assert read == [4], read
