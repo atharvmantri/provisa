@@ -33,7 +33,7 @@ from provisa.entities.governance import (
 )
 from provisa.entities.served import HUB, VALUES
 from provisa.entities.text import found
-from provisa.entities.text.ner import ADD, Proposal
+from provisa.entities.text.ner import ADD, REVIEW, Proposal
 from provisa.entities.text.scope import ScanTarget
 from provisa.security.masking import mask_expression
 from tests.unit import test_entities_build as build
@@ -300,6 +300,48 @@ async def test_the_found_names_page_shows_only_names_of_a_recorded_text(texts, m
     page = await router.list_found_values(SimpleNamespace(state=SimpleNamespace(role="a")))
     assert [v["display_value"] for v in page["values"]] == ["Grace Hopper"]
     assert page["hidden_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_steward_decides_several_found_names_at_once_or_none(texts, monkeypatch):
+    from provisa.api import _entity_tables
+    from provisa.api.admin import entity_text_router as router
+    from provisa.api.errors import ApiError
+
+    names = [("text_person", "ada"), ("text_law", "data act")]
+    async with appmod.state.model_db.acquire() as conn:
+        await found.record_proposals(
+            conn,
+            [Proposal(entity, name, 0.7, REVIEW, (0, 3)) for entity, name in names],
+            {(entity, name): name for entity, name in names},
+            texts,
+        )
+    monkeypatch.setattr(router, "_require_steward", lambda _r: None)
+    refreshed: list[set[str]] = []
+    monkeypatch.setattr(_entity_tables, "refresh_in_background", refreshed.append)
+
+    async def decide(items: list[tuple[str, str]]) -> dict:
+        async def body() -> dict:
+            return {
+                "items": [{"entity": e, "norm_value": n} for e, n in items],
+                "approve": True,
+            }
+
+        return await router.decide_found_values(
+            SimpleNamespace(json=body, state=SimpleNamespace(role="a"))
+        )
+
+    async def approved() -> list[bool]:
+        async with appmod.state.model_db.acquire() as conn:
+            return [r["approved"] for r in await found.found_values(conn)]
+
+    with pytest.raises(ApiError) as refused:
+        await decide([*names, ("text_person", "nobody")])
+    assert refused.value.status_code == 404
+    assert (await approved(), refreshed) == ([False, False], [])
+
+    assert await decide(names) == {"decided": 2, "approved": True}
+    assert (await approved(), refreshed) == ([True, True], [{"text_person", "text_law"}])
 
 
 @pytest.mark.asyncio
