@@ -91,7 +91,7 @@ describe("a relationship pill dropped on a Cypher frame", () => {
     );
   });
 
-  it("runs the frame's query with the relationship joined to its node", async () => {
+  it("runs the frame's query with the relationship of its node in a part of its own", async () => {
     render(
       <MantineProvider>
         <MemoryRouter initialEntries={["/graph"]}>
@@ -118,7 +118,13 @@ describe("a relationship pill dropped on a Cypher frame", () => {
     expect(asked[1]).toBe(
       [
         "MATCH (p:Person)",
-        "OPTIONAL MATCH (p)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Company)",
+        "RETURN p, null AS rWORKSAT, null AS mWORKSAT",
+        "LIMIT 25",
+        "UNION ALL",
+        "MATCH (p:Person)",
+        "WITH *",
+        "LIMIT 25",
+        "MATCH (p)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Company)",
         "RETURN p, rWORKSAT, mWORKSAT",
         "LIMIT 25",
       ].join("\n"),

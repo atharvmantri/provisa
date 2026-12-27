@@ -54,49 +54,117 @@ const refusal = (...args: Parameters<typeof drop>) => {
   const done = drop(...args);
   return "refused" in done ? done.refused : done.query;
 };
-const added = (query: string) => query.match(/^OPTIONAL MATCH.*$/gm);
+/** The MATCH each part added to the query starts its relationship with. */
+const added = (query: string) => query.match(/^MATCH \(\w+\)-\[r[A-Z].*$/gm);
 
 const PATTERN = `MATCH (a:${GOLDEN})-[r:HAS_PET]->(b:${PETS})`;
 const QUERY = `${PATTERN} RETURN a, r, b LIMIT 25`;
 
 describe("REQ-2135 a relationship dropped on a Cypher frame", () => {
-  it("joins it to the node that has it, never apart from the result", () => {
+  it("is a part of its own after the query, from the rows the query returns", () => {
     expect(queryOf(QUERY, "MENTIONS")).toBe(
       [
         PATTERN,
-        `OPTIONAL MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
+        "RETURN a, r, b, null AS rMENTIONS, null AS mMENTIONS",
+        "LIMIT 25",
+        "UNION ALL",
+        PATTERN,
+        "WITH *",
+        "LIMIT 25",
+        `MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
         "RETURN a, r, b, rMENTIONS, mMENTIONS",
         "LIMIT 25",
       ].join("\n"),
     );
   });
 
+  it("orders and skips the query's rows, not the relationships", () => {
+    const query = queryOf(
+      `${PATTERN} RETURN a, b.name ORDER BY b.name SKIP 5 LIMIT 10`,
+      "MENTIONS",
+    );
+    expect(query.split("UNION ALL\n")[1]).toBe(
+      [
+        PATTERN,
+        "WITH *",
+        "ORDER BY b.name SKIP 5 LIMIT 10",
+        `MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
+        "RETURN a, b.name, rMENTIONS, mMENTIONS",
+        "LIMIT 10",
+      ].join("\n"),
+    );
+  });
+
+  it.each([
+    ["DISTINCT", "DISTINCT a", "LIMIT 10"],
+    ["an aggregate", "a, count(b) AS pets", "LIMIT 10"],
+    ["an alias its ORDER BY names", "a, b.name AS pet", "ORDER BY pet LIMIT 10"],
+  ])("pages after the RETURN where it has %s", (_what, own, paging) => {
+    const query = queryOf(`${PATTERN} RETURN ${own} ${paging}`, "MENTIONS");
+    expect(query.split("UNION ALL\n")[1]).toBe(
+      [
+        PATTERN,
+        `MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
+        `RETURN ${own}, rMENTIONS, mMENTIONS`,
+        paging,
+      ].join("\n"),
+    );
+  });
+
+  it("names its columns once where the query returns *", () => {
+    expect(queryOf(`${PATTERN} RETURN *`, "MENTIONS")).toBe(
+      [
+        PATTERN,
+        "WITH *, null AS rMENTIONS, null AS mMENTIONS",
+        "RETURN *",
+        "UNION ALL",
+        PATTERN,
+        `MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
+        "RETURN *",
+      ].join("\n"),
+    );
+  });
+
+  it("starts from the nodes an earlier drop added, and from no node twice", () => {
+    const inquiries = `MATCH (i:${INQUIRIES}) RETURN i LIMIT 25`;
+    const mentioned = queryOf(inquiries, "MENTIONS");
+    expect(added(queryOf(mentioned, "HAS_PET"))).toEqual([
+      `MATCH (i)-[rMENTIONS:MENTIONS]-(mMENTIONS:${GOLDEN})`,
+      `MATCH (i)-[rMENTIONS:MENTIONS]-(mMENTIONS:${GOLDEN})`,
+      `MATCH (mMENTIONS)-[rHASPET:HAS_PET]-(mHASPET:${PETS})`,
+    ]);
+    // i is read by the query and by the first drop's part: its mentions are read once.
+    expect(
+      added(queryOf(mentioned, "MENTIONS"))?.filter((m) => m.startsWith("MATCH (i)-[rMENTIONS2")),
+    ).toHaveLength(1);
+  });
+
   it("is a part of its own for each label at its other end, all with the same columns", () => {
     const query = queryOf(QUERY, "MENTIONS", scope());
     expect(added(query)).toEqual([
-      `OPTIONAL MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
-      `OPTIONAL MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${NOTES})`,
+      `MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${INQUIRIES})`,
+      `MATCH (a)-[rMENTIONS:MENTIONS]-(mMENTIONS:${NOTES})`,
     ]);
-    expect(query.match(/^UNION ALL$/gm)).toHaveLength(1);
+    expect(query.match(/^UNION ALL$/gm)).toHaveLength(2);
     expect(query.match(/^RETURN a, r, b, rMENTIONS, mMENTIONS$/gm)).toHaveLength(2);
-    expect(query.match(/^LIMIT 25$/gm)).toHaveLength(2);
+    expect(query.match(/^LIMIT 25$/gm)).toHaveLength(5);
   });
 
   it("starts from every variable that has it, both ends of it among them", () => {
     const pets = `MATCH (x:${PETS}), (y:${PETS}) RETURN x, y`;
     expect(added(queryOf(pets, "HAS_PET"))).toEqual([
-      `OPTIONAL MATCH (x)-[rHASPET:HAS_PET]-(mHASPET:${GOLDEN})`,
-      `OPTIONAL MATCH (y)-[rHASPET:HAS_PET]-(mHASPET:${GOLDEN})`,
+      `MATCH (x)-[rHASPET:HAS_PET]-(mHASPET:${GOLDEN})`,
+      `MATCH (y)-[rHASPET:HAS_PET]-(mHASPET:${GOLDEN})`,
     ]);
     expect(added(queryOf(QUERY, "HAS_PET"))).toEqual([
-      `OPTIONAL MATCH (a)-[rHASPET:HAS_PET]-(mHASPET:${PETS})`,
-      `OPTIONAL MATCH (b)-[rHASPET:HAS_PET]-(mHASPET:${GOLDEN})`,
+      `MATCH (a)-[rHASPET:HAS_PET]-(mHASPET:${PETS})`,
+      `MATCH (b)-[rHASPET:HAS_PET]-(mHASPET:${GOLDEN})`,
     ]);
   });
 
-  it("walks one of a label to itself along its direction", () => {
+  it("reads one of a label to itself both ways", () => {
     expect(added(queryOf(QUERY, "LITTERMATE"))).toEqual([
-      `OPTIONAL MATCH (b)-[rLITTERMATE:LITTERMATE]->(mLITTERMATE:${PETS})`,
+      `MATCH (b)-[rLITTERMATE:LITTERMATE]-(mLITTERMATE:${PETS})`,
     ]);
   });
 
@@ -117,6 +185,7 @@ describe("REQ-2135 a relationship dropped on a Cypher frame", () => {
   it("never repeats a query that writes", () => {
     const query = queryOf(`${PATTERN} SET b.seen = true RETURN a, b`, "HAS_PET");
     expect(query.match(/SET b\.seen/g)).toHaveLength(1);
+    expect(query).toContain(`OPTIONAL MATCH (a)-[rHASPET:HAS_PET]-(mHASPET:${PETS})`);
   });
 
   it("writes the query tests/unit/test_cypher_drop_shapes.py runs", () => {
@@ -137,12 +206,20 @@ describe("REQ-2135 a relationship dropped on a Cypher frame", () => {
     expect("query" in done && done.query).toBe(
       [
         "MATCH (p:Person)-[r:WORKS_AT]->(c:Company)",
-        "OPTIONAL MATCH (p)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Company)",
+        "RETURN p, r, c, null AS rWORKSAT, null AS mWORKSAT",
+        "LIMIT 25",
+        "UNION ALL",
+        "MATCH (p:Person)-[r:WORKS_AT]->(c:Company)",
+        "WITH *",
+        "LIMIT 25",
+        "MATCH (p)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Company)",
         "RETURN p, r, c, rWORKSAT, mWORKSAT",
         "LIMIT 25",
         "UNION ALL",
         "MATCH (p:Person)-[r:WORKS_AT]->(c:Company)",
-        "OPTIONAL MATCH (c)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Person)",
+        "WITH *",
+        "LIMIT 25",
+        "MATCH (c)-[rWORKSAT:WORKS_AT]-(mWORKSAT:Person)",
         "RETURN p, r, c, rWORKSAT, mWORKSAT",
         "LIMIT 25",
       ].join("\n"),

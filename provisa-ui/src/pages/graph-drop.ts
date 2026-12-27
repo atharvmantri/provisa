@@ -23,8 +23,9 @@
  * A drop that no path within the selected domains joins says so by name and changes nothing, as a
  * SPARQL frame's does: a parameterized table is never what a path adds.
  *
- * A relationship pill joins the relationships of its type to the nodes the query holds
- * (buildRelationshipDrop), its parts written the same way.
+ * A relationship pill adds the relationships of its type of the nodes the query holds
+ * (buildRelationshipDrop), each in a UNION ALL part of its own beside the query, which keeps every
+ * row it had.
  *
  * Kept out of the page component so the pattern it writes can be read back in a test.
  */
@@ -44,8 +45,10 @@ import {
 } from "../components/graph/dropPath";
 import {
   branchesOf,
+  itemsOf,
   labelEndpoints,
   lastReturn,
+  limitOf,
   mayWrite,
   patternsOf,
 } from "../components/graph/cypherEndpoints";
@@ -78,22 +81,31 @@ function noPath(name: string, held: readonly string[], hops: number | null): Dro
 }
 
 /**
- * ``query`` with ``matchBlock`` (its OPTIONAL MATCH lines) before its last RETURN and
- * ``extraReturn`` (", var, ...") added to that RETURN's projection. The result's own ORDER BY,
- * SKIP and LIMIT stay where Cypher puts them, after the projection: the expansion widens the
- * pattern, never the paging the query asked for. A query with no RETURN returns ``projection``.
+ * ``query`` with ``matchBlock`` (its OPTIONAL MATCH lines) before its last RETURN and ``columns``
+ * added to that RETURN's projection, each bound by ``matchBlock`` or, where not ``bound``, a null.
+ * The result's own ORDER BY, SKIP and LIMIT stay where Cypher puts them, after the projection: the
+ * expansion widens the pattern, never the paging the query asked for. RETURN * returns a bound
+ * column already, and a null once a WITH names it. A query with no RETURN returns ``anchor``.
  */
-export function withExpansion(
+function withExpansion(
   query: string,
   matchBlock: string,
-  extraReturn: string,
-  projection: string,
+  columns: readonly { name: string; bound: boolean }[],
+  anchor: string | null,
 ): string {
   const last = lastReturn(query);
   const added = matchBlock && `\n${matchBlock}`;
-  if (last === null) return `${query.trim()}${added}\nRETURN ${projection}`;
+  const items = columns.map(({ name, bound }) => (bound ? name : `null AS ${name}`));
+  if (last === null)
+    return `${query.trim()}${added}\nRETURN ${[...(anchor === null ? [] : [anchor]), ...items].join(", ")}`;
   const { before, own, paging } = last;
-  return `${before.trim()}${added}\nRETURN ${own}${extraReturn}${paging && `\n${paging}`}`;
+  const tail = paging && `\n${paging}`;
+  if (itemsOf(own).includes("*")) {
+    const nulls = columns.filter((c) => !c.bound).map((c) => `, null AS ${c.name}`);
+    const named = nulls.length > 0 ? `\nWITH *${nulls.join("")}` : "";
+    return `${before.trim()}${added}${named}\nRETURN ${own}${tail}`;
+  }
+  return `${before.trim()}${added}\nRETURN ${[own, ...items].join(", ")}${tail}`;
 }
 
 /** Each label ``query`` declares, as written (a compound label whole), to every variable bound to
@@ -193,9 +205,12 @@ export function buildDropExpansion(
 
 /**
  * ``query`` with the relationships of ``type``, the relationship pill dropped, of the nodes it
- * holds (REQ-2135): each variable of a label the type joins is a UNION ALL part of its own, for
- * each label at the other end, all in the one pair of columns named for the type. Never read apart
- * from the result, ``(x)-[:T]-(y)``: that would set every relationship of the type beside each row.
+ * holds (REQ-2135): the query as it is, its two new columns null, then a UNION ALL part for each
+ * variable of a label the type joins and each label at the other end, all in the one pair of columns
+ * named for the type. A part starts from the rows the query returns, its paging applied, and has the
+ * query's LIMIT again for its own rows, so no row of the query is cut and each part is bounded.
+ * Never read apart from the result, ``(x)-[:T]-(y)``: that would set every relationship of the type
+ * beside each row. A query that may write is never repeated: its relationships are joined in place.
  * A far end is of the selected domains and takes no arguments to read, as a path's is.
  */
 export function buildRelationshipDrop(
@@ -253,7 +268,123 @@ export function buildRelationshipDrop(
       .map(({ anchor, hop }) => ({ anchor, paths: [[hop]] })),
   );
   if (starts.every((s) => s.length === 0)) return noPath(type, held, null);
-  return writtenParts(query, labelled, starts, () => type);
+  if (labelled.branches.some(mayWrite)) return writtenParts(query, labelled, starts, () => type);
+  return relationshipParts(query, labelled, starts, type);
+}
+
+/** Whether every item of the projection ``own`` is read from the rows as they are, so that its
+ * ``paging`` can be applied to them before it: no DISTINCT, no aggregate, and no alias an ORDER BY
+ * could name. */
+function pagedAsRead(own: string, paging: string): boolean {
+  if (/^DISTINCT\s/i.test(own)) return false;
+  const ordered = /^ORDER\s+BY\s/i.test(paging);
+  return itemsOf(own).every((item) => {
+    if (item === "*" || /^null\s+AS\s+\w+$/i.test(item)) return true;
+    const read = /^\w+(?:\.\w+)?(\s+AS\s+\w+)?$/i.exec(item);
+    return read !== null && !(ordered && read[1] !== undefined);
+  });
+}
+
+/** Whether ``earlier``, a branch before ``branch``, reads the rows ``branch`` reads ``variable``
+ * from, as the parts of an earlier drop do: both begin with the lines that bind it, page them alike,
+ * and nothing more in ``earlier`` leaves a row out. */
+function readBefore(variable: string, branch: string, earlier: string): boolean {
+  const ours = lastReturn(branch);
+  const theirs = lastReturn(earlier);
+  if (ours === null || theirs === null) return false;
+  const a = ours.before.split("\n");
+  const b = theirs.before.split("\n");
+  let shared = 0;
+  while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++;
+  const binds = [...variablesByLabel(a.slice(0, shared).join("\n")).values()].flat();
+  return (
+    binds.includes(variable) &&
+    b.slice(shared).every((line) => /^(OPTIONAL MATCH |WITH \*, null AS )/.test(line)) &&
+    (ours.paging === theirs.paging ||
+      a.slice(shared).join("\n").startsWith(`WITH *\n${theirs.paging}\n`))
+  );
+}
+
+/** ``query`` with the relationships of ``type`` of ``starts``, each a part of its own after it. */
+function relationshipParts(
+  query: string,
+  { branches, joins, notices }: Labelled,
+  starts: DropStart[][],
+  type: string,
+): DropExpansion {
+  const { relVar, targetVar } = freePair(query, branches, [], nameOf(type), 1);
+  const nulls = [relVar, targetVar].map((name) => ({ name, bound: false }));
+  // A query with no RETURN returns the first node the type joins, in every part.
+  const anchors = branches.map((_, b) => starts[b][0]?.anchor ?? null);
+  const kept = branches.map((branch, b) => withExpansion(branch, "", nulls, anchors[b]));
+  const added = branches.flatMap((branch, b) =>
+    starts[b]
+      .filter(({ anchor }) => !branches.slice(0, b).some((e) => readBefore(anchor, branch, e)))
+      .flatMap(({ anchor, paths }) =>
+        paths.map(([{ to }]) => {
+          const last = lastReturn(branch) ?? {
+            before: branch,
+            own: anchors[b] as string, // the branch has a start, so its first is one
+            paging: "",
+          };
+          const asRead = last.paging !== "" && pagedAsRead(last.own, last.paging);
+          const paging = asRead ? limitOf(last.paging) : last.paging;
+          const own = itemsOf(last.own).includes("*")
+            ? last.own
+            : `${last.own}, ${relVar}, ${targetVar}`;
+          return [
+            last.before.trim(),
+            ...(asRead ? ["WITH *", last.paging] : []),
+            `MATCH (${anchor})-[${relVar}:${type}]-(${targetVar}:${to})`,
+            `RETURN ${own}`,
+            ...(paging ? [paging] : []),
+          ].join("\n");
+        }),
+      ),
+  );
+  const between = joins[0] ?? "UNION ALL";
+  const words = [...joins, ...added.map(() => between)];
+  return {
+    query: [...kept, ...added].reduce((q, part, i) => `${q}\n${words[i - 1]}\n${part}`),
+    targetVars: [targetVar],
+    notices,
+  };
+}
+
+/** The word ``name``, a label or a relationship type, gives the columns a drop of it adds. */
+const nameOf = (name: string): string =>
+  (name.split(":").pop() ?? name).replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
+
+interface Pair {
+  relVar: string;
+  targetVar: string;
+}
+
+/** A (rel, target) pair of variables named ``suffix`` that neither ``query`` nor ``named`` has,
+ * numbered from ``counter`` (1 is not written). */
+function freePair(
+  query: string,
+  branches: readonly string[],
+  named: readonly Pair[],
+  suffix: string,
+  counter: number,
+): Pair & { counter: number } {
+  const taken = (v: string) =>
+    branches.some((b) => b.includes(`[${v}`) || b.includes(` ${v}`) || b.includes(`(${v}`)) ||
+    query.includes(`(${v}`);
+  let n = counter;
+  let relVar = `r${suffix}`;
+  let targetVar = `m${suffix}`;
+  while (
+    taken(relVar) ||
+    taken(targetVar) ||
+    named.some((p) => p.relVar === relVar || p.targetVar === targetVar)
+  ) {
+    n++;
+    relVar = `r${suffix}${n}`;
+    targetVar = `m${suffix}${n}`;
+  }
+  return { relVar, targetVar, counter: n };
 }
 
 /** A query's UNION branches, the words between them, and what labelling its nodes says. */
@@ -310,32 +441,20 @@ function writtenParts(
   // label is the same column in every part), named on the first part that has it. Each path gets
   // its own OPTIONAL MATCH: a single-hop pattern resolves one relationship mapping, so alternation
   // is not a spelling the translator accepts.
-  const trimmed = query.trim();
-  const taken = (v: string) =>
-    branches.some((b) => b.includes(`[${v}`) || b.includes(` ${v}`) || b.includes(`(${v}`)) ||
-    trimmed.includes(`(${v}`);
-  const nameOf = (label: string) =>
-    (label.split(":").pop() ?? label).replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
-  const slots = new Map<string, { relVar: string; targetVar: string }>();
+  const slots = new Map<string, Pair>();
   const counters = new Map<string, number>();
   const slotOf = (path: number, fromEnd: number, label: string) => {
     const key = `${path}.${fromEnd}`;
     const known = slots.get(key);
     if (known) return known;
     const suffix = nameOf(columnOf(label));
-    let counter = counters.get(suffix) ?? 1;
-    let relVar = `r${suffix}`;
-    let targetVar = `m${suffix}`;
-    const named = [...slots.values()];
-    while (
-      taken(relVar) ||
-      taken(targetVar) ||
-      named.some((p) => p.relVar === relVar || p.targetVar === targetVar)
-    ) {
-      counter++;
-      relVar = `r${suffix}${counter}`;
-      targetVar = `m${suffix}${counter}`;
-    }
+    const { relVar, targetVar, counter } = freePair(
+      query,
+      branches,
+      [...slots.values()],
+      suffix,
+      counters.get(suffix) ?? 1,
+    );
     counters.set(suffix, counter);
     const slot = { relVar, targetVar };
     slots.set(key, slot);
@@ -364,16 +483,10 @@ function writtenParts(
   const order = [...slots.entries()];
   const rewritten = parts.map(({ branch }, i) => {
     const w = written[i];
-    const extra = order
-      .map(([key, { relVar, targetVar }]) =>
-        w?.keys.has(key)
-          ? `, ${relVar}, ${targetVar}`
-          : `, null AS ${relVar}, null AS ${targetVar}`,
-      )
-      .join("");
-    const lines = w?.lines.join("\n") ?? "";
-    const projection = `${w?.anchor ?? ""}${extra}`.replace(/^, /, "");
-    return withExpansion(branch, lines, extra, projection);
+    const columns = order.flatMap(([key, { relVar, targetVar }]) =>
+      [relVar, targetVar].map((name) => ({ name, bound: w?.keys.has(key) ?? false })),
+    );
+    return withExpansion(branch, w?.lines.join("\n") ?? "", columns, w?.anchor ?? null);
   });
   const lastSteps = new Set(starts.flat().flatMap(({ paths }) => paths.map((_, p) => `${p}.-1`)));
   return {
