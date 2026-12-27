@@ -357,29 +357,34 @@ async def _bound_definitions(
 
 async def _outgrown(template_org: str, rows: list[dict]) -> list[str]:
     """Which of the template's replicas ``rows`` its own convergence would build again for the model
-    as it is (``replica_converge.needs_build``): one that never expires is kept through a change its
-    copy still answers (REQ-2031), and is a sandbox's as it is the template's."""
+    as it is (``replica_converge.needs_build``): one is kept through a change its copy still answers,
+    and is a sandbox's as it is the template's."""
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.federation.replica_converge import needs_build, wanted_shapes
-    from provisa.federation.replica_routing import kept_replicas
 
     token = set_current_org(template_org)
     try:
         shapes = await wanted_shapes(state, {_key(row) for row in rows}, address_org=template_org)
-        kept = await kept_replicas(state)
     finally:
         reset_current_org(token)
     return [
         ".".join(_key(row))
         for row in rows
-        if needs_build(
-            row["definition_hash"],
-            row["built_columns"],
-            *shapes[_key(row)],
-            kept_for_good=_key(row) in kept,
-        )
+        if needs_build(row["definition_hash"], row["built_columns"], *shapes[_key(row)])
     ]
+
+
+def _carried(rows: list[dict], own: dict, defined: dict) -> dict:
+    """What each of the template's replicas ``rows`` is recorded built from in a sandbox: its
+    model's definition at the template's address is ``own``, at the sandbox's ``defined``
+    (``replica_converge.carried_definition``)."""
+    from provisa.federation.replica_converge import carried_definition
+
+    return {
+        key: carried_definition(row["definition_hash"], own[key], defined[key])
+        for key, row in ((_key(row), row) for row in rows)
+    }
 
 
 def _as_built(
@@ -438,9 +443,8 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             f"the {template_org} replica of {', '.join(outgrown)} was not built from the "
             "template's model; the template is landed again at the sandbox tier's next start"
         )
-    copied = _as_built(
-        rows, org_id, await definitions(template_org, keys, org_id), datetime.now(UTC)
-    )
+    defined = _carried(rows, own, await definitions(template_org, keys, org_id))
+    copied = _as_built(rows, org_id, defined, datetime.now(UTC))
     async with _state_db(org_id).acquire() as conn:
         await replica_state.record_copied(conn, copied)
 

@@ -160,7 +160,8 @@ def prepared(code, monkeypatch):
 def _table(manifest, name: str) -> dict:
     """The table as discovery registers it: its declared columns, parameters after them."""
     columns = [
-        {**c, "column_name": c["name"]} for c in declared_columns(manifest, manifest.export(name))
+        {**c, "column_name": c["name"], "embedding": False}
+        for c in declared_columns(manifest, manifest.export(name))
     ]
     return {"table_name": name, "source_id": "pets-src", "columns": columns, "arguments": None}
 
