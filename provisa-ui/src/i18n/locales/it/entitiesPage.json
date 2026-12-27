@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entità",
       "aliases": "Revisione degli alias",
+      "names": "Nomi trovati",
       "settings": "Impostazioni"
     },
     "viewErd": "Visualizza ERD",
@@ -201,6 +202,28 @@
         "column": "{{column}} (alias di due nomi)",
         "mention": "Testo analizzato"
       }
+    },
+    "foundNames": {
+      "title": "Nomi trovati nel testo",
+      "help": "I nomi che il modello statistico ha trovato nel testo analizzato. Un tipo impostato su Revisione invia qui ogni nuovo nome, in attesa. Un tipo impostato su Aggiungi aggiunge subito i suoi nomi, elencati anch'essi perché tu possa rifiutarne uno errato. Un nome approvato è una riga della sua entità di testo e la scansione successiva ne collega le menzioni. Un nome rifiutato non viene aggiunto di nuovo.",
+      "stewardsOnly": "Gli steward del dominio Entità decidono i nomi trovati nel testo.",
+      "columnName": "Nome",
+      "columnType": "Tipo",
+      "columnState": "Stato",
+      "columnConfidence": "Confidenza",
+      "columnMentions": "Menzioni",
+      "columnExamples": "Trovato come",
+      "state": {
+        "waiting": "In attesa",
+        "added": "Aggiunto",
+        "rejected": "Rifiutato"
+      },
+      "approve": "Approva ({{count}})",
+      "reject": "Rifiuta ({{count}})",
+      "approved": "Nomi approvati: {{count}}.",
+      "rejected": "Nomi rifiutati: {{count}}.",
+      "empty": "Nessun nome trovato nel testo.",
+      "hidden": "Nomi trovati in testi che non puoi leggere: {{count}}."
     },
     "definedTitle": "Definito in",
     "newTitle": "Nuova entità",
