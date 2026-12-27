@@ -389,27 +389,26 @@ async def list_found_values(request: Request) -> dict:
 
 
 @router.post("/found-values/decide")
-async def decide_found_value(request: Request) -> dict:
+async def decide_found_values(request: Request) -> dict:
+    """Approve or reject the found names ``items``, all of them or, where one is not held, none."""
     _require_steward(request)
     body = await request.json()
+    items = [(str(i["entity"]), str(i["norm_value"])) for i in body["items"]]
+    approve = bool(body["approve"])
     pool = await _pool()
-    async with pool.acquire() as conn:
-        done = await found.decide_value(
-            cast("Connection", conn),
-            str(body["entity"]),
-            str(body["norm_value"]),
-            approve=bool(body["approve"]),
-            by=_by(request),
-        )
-    if not done:
-        raise ApiError(
-            404,
-            "entity_text.value_not_found",
-            f"No found value {body['norm_value']!r} of {body['entity']!r}",
-        )
+    async with pool.acquire() as conn, conn.transaction():
+        for entity, norm_value in items:
+            if not await found.decide_value(
+                cast("Connection", conn), entity, norm_value, approve=approve, by=_by(request)
+            ):
+                raise ApiError(
+                    404,
+                    "entity_text.value_not_found",
+                    f"No found value {norm_value!r} of {entity!r}",
+                )
     # REQ-2282 (amended 2026-12-02): an approved name is a hub row of its text entity once the hub
     # is refreshed, and its mentions are linked by the next scan; a rejected one is retired.
     from provisa.api._entity_tables import refresh_in_background
 
-    refresh_in_background({str(body["entity"])})
-    return {"entity": body["entity"], "norm_value": body["norm_value"], "approved": body["approve"]}
+    refresh_in_background({entity for entity, _ in items})
+    return {"decided": len(items), "approved": approve}
