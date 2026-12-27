@@ -400,7 +400,8 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             stored = set() if held is None else {held["domain_id"]}
             require_right_in_domains_request(request, AGENT_RW, stored | {agent.domain_id})
             try:
-                check_command_names([command_of(agent.model_dump())])  # REQ-2478
+                # REQ-2478: its names alone are checked, which no command's hints change.
+                check_command_names([command_of(agent.model_dump(), {})])
                 await agent_repo.upsert(conn, agent)
             except agent_repo.AgentNameTaken as exc:
                 raise ApiError(409, "agents.name_taken", str(exc), name=name) from exc

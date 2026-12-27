@@ -76,7 +76,7 @@ def runs(monkeypatch):
     updated = CalledTurn.updated
 
     def _kept(self, arguments, convo, nudge, *, with_queries):
-        held.append(list(convo))
+        held.append(convo)  # the turn's own, which goes on to hold this call and its result
         return updated(self, arguments, convo, nudge, with_queries=with_queries)
 
     monkeypatch.setattr(CalledTurn, "updated", _kept)
@@ -312,3 +312,38 @@ def test_a_run_that_gave_no_results_fixes_no_plan():
     stored = _agent([{"name": "answer", "does": "model"}]).model_dump()
     with pytest.raises(plan_fix.PlanNotFixed, match="gave no results"):
         plan_fix.fixed(stored, convo, {}, chat_mod.ANSWER_NOW_PREFIX)
+
+
+# -- the hint follows from the steps ---------------------------------------------------------------
+
+_ORDERED = {**_ROWS, "sql": "SELECT region, total FROM sales.orders ORDER BY region"}
+_OF_SALES = {"name": "sales", "does": "command", "command": "of_sales", "gives": "sales"}
+
+
+@pytest.mark.parametrize(
+    ("plan", "hints", "deterministic"),
+    [
+        ([{"name": "answer", "does": "model"}], {}, False),
+        ([_ORDERED, {**_DRIVERS, "sql": "SELECT 2 ORDER BY 1"}, _TEXT], {}, True),
+        ([_ORDERED, _DRIVERS, _TEXT], {}, False),  # a query that declares no order
+        (
+            [_OF_SALES, {**_DRIVERS, "sql": "SELECT 2 ORDER BY 1"}, _TEXT],
+            {"deterministic": True},
+            True,
+        ),
+        ([_OF_SALES, {**_DRIVERS, "sql": "SELECT 2 ORDER BY 1"}, _TEXT], {}, False),
+    ],
+)
+def test_it_is_deterministic_when_its_steps_are(plan, hints, deterministic):
+    from provisa.agents.as_command import command_of
+    from provisa.core import command_hints
+
+    stored = _agent(plan, commands=["of_sales"]).model_dump()
+    commands = {"of_sales": {"name": "of_sales", "hints": hints}}
+    command = command_of(stored, commands)
+    assert command_hints.declared(command)["deterministic"] is deterministic
+
+
+def test_it_never_declares_whether_it_is_deterministic():
+    with pytest.raises(ValidationError, match="follows from its plan"):
+        _agent([_ROWS, _DRIVERS, _TEXT], hints={"deterministic": True})

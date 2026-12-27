@@ -2396,8 +2396,8 @@ class Agent(BaseModel):  # REQ-2465
     def _its_answers_vary(self) -> "Agent":  # REQ-2478
         if self.hints.deterministic is not None:
             raise ValueError(
-                f"agent {self.name!r}: an agent's answers may always vary, so it does not declare "
-                "whether it is deterministic"
+                f"agent {self.name!r}: whether an agent is deterministic follows from its plan "
+                "(REQ-2479), so it does not declare it"
             )
         return self
 

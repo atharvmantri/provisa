@@ -88,10 +88,39 @@ def _described(agent: Mapping[str, Any], contract: AgentContract) -> str:
     return f"{said} {RESULT}: which of its results the call returns, the first unless named: {results}."
 
 
-def command_of(agent: Mapping[str, Any]) -> dict[str, Any]:
+def deterministic(agent: Mapping[str, Any], commands: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether the stored ``agent`` gives the same answer for the same ask over the same data
+    (REQ-2479): its plan is fixed, every command it calls is declared deterministic among
+    ``commands`` (the registered commands by name), and every query declares the order of its
+    rows. It is never declared: it follows from the steps."""
+    import sqlglot
+    from pydantic import TypeAdapter
+
+    from provisa.agents.plan import CommandStep, PlanStep, QueryStep, is_fixed
+    from provisa.core.command_hints import declared
+
+    steps = TypeAdapter(list[PlanStep]).validate_python(agent["plan"])
+    if not is_fixed(steps):
+        return False
+    for step in steps:
+        if isinstance(step, CommandStep):
+            command = commands.get(step.command)
+            if command is None or declared(command)["deterministic"] is not True:
+                return False
+        if isinstance(step, QueryStep):
+            if sqlglot.parse_one(step.sql, read="postgres").args.get("order") is None:
+                return False
+    return True
+
+
+def command_of(
+    agent: Mapping[str, Any], commands: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
     """The stored agent as a registered command reads: its typed ask as the arguments, those a call
     may leave out after those it may not, and last the name of the result wanted. It declares no
-    columns: the result asked for has them. A setting left out is the caller's own value."""
+    columns: the result asked for has them. A setting left out is the caller's own value.
+    ``commands``, the registered commands by name, say whether its plan is deterministic
+    (:func:`deterministic`)."""
     from provisa.core.command_hints import CommandHints
     from provisa.core.models import Function, FunctionArgument
 
@@ -121,7 +150,9 @@ def command_of(agent: Mapping[str, Any]) -> dict[str, Any]:
         visible_to=list(agent["roles"]),
         domain_id=agent["domain_id"],
         description=_described(agent, contract),
-        hints=CommandHints.model_validate({**agent["hints"], "deterministic": False}),
+        hints=CommandHints.model_validate(
+            {**agent["hints"], "deterministic": deterministic(agent, commands)}
+        ),
         kind="query",  # called as a command it changes nothing: nobody is there to confirm
     )
     return {
