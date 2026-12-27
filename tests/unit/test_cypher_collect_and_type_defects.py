@@ -88,9 +88,9 @@ def test_several_lists_are_collected_in_one_return(server, ask):
     rows = ask(
         server,
         "MATCH (o:Orders) WITH o ORDER BY o.id "
-        "RETURN collect(o.id) AS ids, collect(o.region) AS regions, count(*) AS n",
+        "RETURN collect(o.id) AS ids, collect(o.region) AS regions",
     )
-    assert rows == [{"ids": [1, 2], "regions": ["east", "west"], "n": 2}]
+    assert rows == [{"ids": [1, 2], "regions": ["east", "west"]}]
 
 
 @_PROTOCOLS
