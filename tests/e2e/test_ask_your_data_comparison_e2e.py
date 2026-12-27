@@ -17,7 +17,10 @@ each way it reports how many answers hold the known answer (read from the demo w
 the answer took, and the tokens and calls it cost. Every call goes to OpenRouter through a counter
 in this process, so both are counted alike.
 
-It needs the live model, so it runs where OPENROUTER_API_KEY is set (the e2e lane).
+It needs the live model, so it runs where OPENROUTER_API_KEY is set (the e2e lane). OpenRouter
+holds back a call while the key's other calls in flight (other CI runs share it) would exceed its
+credit, saying when to ask again; a question so held back is asked again that way once that time has
+passed, within a bounded wait for the run. Any other refusal fails the comparison.
 """
 
 # Requirements: REQ-2465, REQ-2427
@@ -29,8 +32,9 @@ import os
 import statistics
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -55,6 +59,11 @@ pytestmark = [
 _MODEL = "anthropic/claude-haiku-5.5"
 _UPSTREAM = "https://openrouter.ai"
 _HEADERS = {"X-Provisa-Role": "org_admin"}
+#: OpenRouter's reason for a call held back until the key's calls in flight settle.
+_IN_FLIGHT = "in_flight_budget_exhausted"
+#: The most seconds the whole run waits for held-back calls to settle. The test's 3000 s timeout
+#: holds a normal run (about six minutes) and this many seconds of waiting with room for the asks.
+_SETTLE_BUDGET_S = 1200
 
 
 @dataclass
@@ -69,11 +78,14 @@ class _Spent:
 class _Counter:
     """OpenRouter behind a local address, counting what each call is billed for."""
 
-    def __init__(self) -> None:
+    def __init__(self, upstream: str = _UPSTREAM) -> None:
         self._lock = threading.Lock()
         self._spent = _Spent()
         #: Calls the model provider itself refused (out of credit, say): no comparison was made.
         self.upstream_failures: list[str] = []
+        #: Calls held back until the key's calls in flight settle, since last asked: what the
+        #: provider said, and the seconds it said to wait.
+        self._held: list[tuple[str, float]] = []
         counter = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -81,7 +93,7 @@ class _Counter:
                 asked = self.rfile.read(int(self.headers["Content-Length"]))
                 kept = ("authorization", "content-type", "accept")
                 headers = {k: v for k, v in self.headers.items() if k.lower() in kept}
-                url = f"{_UPSTREAM}{self.path}"
+                url = f"{upstream}{self.path}"
                 with httpx.stream("POST", url, content=asked, headers=headers, timeout=300) as got:
                     self.send_response(got.status_code)
                     self.send_header("Content-Type", got.headers["content-type"])
@@ -93,7 +105,7 @@ class _Counter:
                         self.wfile.write(part)
                         self.wfile.flush()
                 if got.status_code != 200:
-                    counter.refused_upstream(got.status_code, body)
+                    counter.refused_upstream(got.status_code, body, got.headers.get("retry-after"))
                     return
                 counter.count(asked, body)
 
@@ -120,9 +132,21 @@ class _Counter:
                 self._spent.input += usage[-1]["prompt_tokens"]
                 self._spent.output += usage[-1]["completion_tokens"]
 
-    def refused_upstream(self, status: int, body: bytes) -> None:
+    def refused_upstream(self, status: int, body: bytes, retry_after: str | None) -> None:
+        text = body.decode(errors="replace")
+        said = f"{status}: {text[:200]}"
+        wait = _in_flight_wait(status, text, retry_after)
         with self._lock:
-            self.upstream_failures.append(f"{status}: {body.decode(errors='replace')[:200]}")
+            if wait is None:
+                self.upstream_failures.append(said)
+            else:
+                self._held.append((said, wait))
+
+    def held_back(self) -> list[tuple[str, float]]:
+        """The calls held back for calls in flight since this was last asked."""
+        with self._lock:
+            held, self._held = self._held, []
+            return held
 
     def taken(self) -> _Spent:
         """What was spent since this was last asked."""
@@ -132,6 +156,51 @@ class _Counter:
 
     def close(self) -> None:
         self._server.shutdown()
+
+
+def _in_flight_wait(status: int, text: str, retry_after: str | None) -> float | None:
+    """The seconds OpenRouter said to wait when it held a call back for the key's calls in flight;
+    None for any other refusal, and for one that does not say when to ask again."""
+    if status != 402 or not text.lstrip().startswith("{"):
+        return None
+    error = json.loads(text).get("error") or {}
+    metadata = error.get("metadata") or {}
+    if metadata.get("reason") != _IN_FLIGHT:
+        return None
+    said = retry_after or (metadata.get("headers") or {}).get("Retry-After")
+    return None if said is None else float(said)
+
+
+class _Patience:
+    """What is left of the run's wait for held-back calls to settle."""
+
+    def __init__(self, seconds: float) -> None:
+        self.left = seconds
+
+
+def _asked_settled(
+    ask: Callable[[], "_Answer"],
+    counter: _Counter,
+    patience: _Patience,
+    sleep: Callable[[float], None] = time.sleep,
+) -> "_Answer":
+    """``ask``'s answer, and what it spent, from an ask no call of which was held back for the
+    key's calls in flight. A held-back ask is dropped, whatever it answered, and asked again once
+    the longest wait the provider gave has passed. A wait past ``patience`` is not taken: its
+    refusals join the counter's upstream failures, which fail the comparison."""
+    while True:
+        answer = ask()
+        answer.spent = counter.taken()
+        held = counter.held_back()
+        if not held:
+            return answer
+        wait = max(seconds for _, seconds in held)
+        if wait > patience.left:
+            counter.upstream_failures.extend(said for said, _ in held)
+            return answer
+        patience.left -= wait
+        print(f"\n  held back for calls in flight ({len(held)} calls): asked again in {wait:.0f} s")
+        sleep(wait)
 
 
 @dataclass
@@ -280,12 +349,13 @@ def test_the_agent_answers_the_demos_questions_as_the_generator_alone_does(serve
     answers: dict[str, list[_Answer]] = {way: [] for way in ways}
     lines = []
     counter.taken()
+    counter.held_back()
+    patience = _Patience(_SETTLE_BUDGET_S)
     for i, question in enumerate(WEBLOGS):
         known = _expected(server, question)
         # Each goes first in turn, so neither gains by what the other left warm.
         for way in sorted(ways, reverse=bool(i % 2)):
-            answer = ways[way](server, question.text)
-            answer.spent = counter.taken()
+            answer = _asked_settled(partial(ways[way], server, question.text), counter, patience)
             told = json.dumps(answer.rows, default=str)
             answer.right = answer.rows is not None and any(_names(told, k) for k in known)
             answers[way].append(answer)
