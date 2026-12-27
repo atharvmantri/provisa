@@ -426,7 +426,8 @@ def _preflight(target: str, failing: tuple[str, ...]) -> subprocess.CompletedPro
                 [
                     "set -euo pipefail",
                     f"TARGET={target}",
-                    "NODE=coordinator SANDBOX_NODE=sandbox",
+                    # The schema check is given the checkout's schema.sql.
+                    "NODE=coordinator SANDBOX_NODE=sandbox REPO=/checkout",
                     "sandbox_on_own_vm() { return 0; }",
                     *stubs,
                     _function("preflight_release"),
