@@ -623,7 +623,8 @@
       "log_path_refused": "ソース {{source}} のログ: {{reason}}",
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
-      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

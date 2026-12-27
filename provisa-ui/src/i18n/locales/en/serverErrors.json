@@ -623,7 +623,8 @@
       "log_path_refused": "The log of source {{source}}: {{reason}}",
       "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
-      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
