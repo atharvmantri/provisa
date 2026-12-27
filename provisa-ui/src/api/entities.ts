@@ -282,10 +282,12 @@ export type EntityAliasListInput =
 /** REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE; Context Health): a row of a table marked
  * as an MDM mapping that is not applied, and why. */
 export interface CrosswalkRefusal {
-  entity: string;
+  /** The entity the row names, as written; null where it names none. */
+  entity: string | null;
   domain_id: string;
   table_name: string;
   reason:
+    | "unknown_entity"
     | "no_master_id"
     | "unknown_table"
     | "unknown_columns"

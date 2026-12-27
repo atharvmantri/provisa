@@ -64,6 +64,43 @@
       "explain": "Explain it",
       "fix": "Fix it",
       "dismiss": "Hide suggestions"
+    },
+    "screenSuggestion": {
+      "filterSort": "Filter or sort these results",
+      "explainQuery": "Explain this query"
+    },
+    "listSuggestion": {
+      "sources": "Which sources need attention?",
+      "tables": "Which tables have no description?",
+      "relationships": "Which tables have no relationships?",
+      "views": "What does each view show?",
+      "glossary": "Which glossary terms have no definition?",
+      "metrics": "What does each metric measure?",
+      "dataProducts": "Which data products have findings?",
+      "roles": "What can each role see?",
+      "commands": "What does each command do?",
+      "team": "Which members hold which roles?",
+      "rls": "Which tables have RLS rules?",
+      "entities": "Which entities have no description?",
+      "tags": "Which tags are used the most?",
+      "classification": "Which classification kinds are disabled?",
+      "documents": "What is each document about?",
+      "sync": "When did each catalog last sync?",
+      "requests": "Which requests are waiting for review?"
+    },
+    "hint": {
+      "reshape": {
+        "tip": "Polly can filter and sort these results for you.",
+        "request": "Filter and sort these results for me."
+      },
+      "filterSample": {
+        "tip": "Polly can apply this filter to all the data, not only the rows loaded.",
+        "request": "Apply my filter to all the data, not only the rows loaded."
+      },
+      "askAgain": {
+        "tip": "Polly can work out this question with you, step by step.",
+        "request": "Help me get an answer to: {{question}}"
+      }
     }
   }
 }

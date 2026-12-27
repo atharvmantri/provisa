@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "{{env}} is still referred to by {{count}} item(s). Remove or change each one, then delete it again.",
-      "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership."
+      "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership.",
+      "token_addresses_another": "This token was issued for environment {{token_env}} and cannot act on {{env}}."
     },
     "front_door": {
       "coordinator_waking": "The environment is starting. It will be ready in about five minutes.",
@@ -1186,6 +1187,7 @@
       "database_unavailable": "The control plane is not reachable",
       "not_found": "No agent named {{name}}",
       "no_chat_page": "The agent {{name}} has no chat page",
+      "name_taken": "The name {{name}} is taken by an agent Provisa ships. Choose another name.",
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
@@ -1208,6 +1210,9 @@
     },
     "nl": {
       "examples_not_written": "The language model did not write example questions"
+    },
+    "dashboard": {
+      "unknown_period": "There is no period {{period}}: choose 24h, 7d or 30d."
     }
   }
 }

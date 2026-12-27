@@ -33,8 +33,9 @@ import { usePromptHistory } from "./usePromptHistory";
 /** Every chat a page draws with ChatConversation. */
 export type ChatSession = ReturnType<typeof useChatSession>;
 
-/** `agent`: the agent the chat is with; none, it is Polly's. */
-export function useChatSession(agent?: ChatAgent) {
+/** `agent`: the agent the chat is with; none, it is Polly's. `begun`: the conversation it goes on
+ *  from. */
+export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   const { t } = useTranslation();
   const { role, selectedRoles } = useAuth();
   // REQ-1812: local-dev/demo (unsecured) auth reconstructs request.state.assignments purely from
@@ -182,6 +183,7 @@ export function useChatSession(agent?: ChatAgent) {
     `${location.pathname}${location.search}`,
     onServerToolResult,
     agent,
+    begun,
   );
   const { busy, send, cancel, pushMessage } = chat;
 
