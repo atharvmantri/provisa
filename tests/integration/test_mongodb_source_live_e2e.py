@@ -233,23 +233,29 @@ _JOIN = (
 )
 
 
-def _finds_on_regions(mongo: _Mongo, since_ms: int) -> list[dict]:
-    """The finds the server ran on the regions collection since ``since_ms``: each its command
-    and the documents it returned (its profiler record's ``nreturned``)."""
-    from datetime import datetime, timezone
-
-    since = datetime.fromtimestamp(since_ms / 1000, tz=timezone.utc)
+def _profiled(mongo: _Mongo) -> int:
+    """How many operations the profiler has recorded on the module's database so far."""
     with mongo.client() as client:
-        profiled = client[_DB]["system.profile"].find(
-            {"ns": f"{_DB}.regions", "op": "query", "ts": {"$gte": since}}
-        )
-        return [{**p["command"], "nreturned": p["nreturned"]} for p in profiled]
+        return client[_DB]["system.profile"].count_documents({})
+
+
+def _finds_on_regions(mongo: _Mongo, before: int) -> list[dict]:
+    """The finds the server ran on the regions collection after the profiler's first ``before``
+    records (:func:`_profiled`): each its command and the documents it returned (its profiler
+    record's ``nreturned``)."""
+    with mongo.client() as client:
+        profiled = client[_DB]["system.profile"].find({}).sort("$natural", 1).skip(before)
+        return [
+            {**p["command"], "nreturned": p["nreturned"]}
+            for p in profiled
+            if p["ns"] == f"{_DB}.regions" and p["op"] == "query"
+        ]
 
 
 def test_mongodb_is_sent_only_the_documents_the_filter_keeps(server, mongo, east_and_west):
-    started = int(time.time() * 1000) - 1000
+    before = _profiled(mongo)
     assert _sql(server, _JOIN.format(label="East")) == [{"id": 1, "label": "East"}]
-    finds = _finds_on_regions(mongo, started)
+    finds = _finds_on_regions(mongo, before)
     assert finds, "the read reached MongoDB"
     filters = [str(f.get("filter")) for f in finds]
     # The filter, sent to MongoDB at the label's document path.
@@ -263,10 +269,10 @@ def test_mongodb_is_sent_only_the_documents_the_filter_keeps(server, mongo, east
 
 def test_mongodb_is_sent_only_the_document_of_an_object_id(server, mongo, east_and_west):
     east = str(east_and_west[0])
-    started = int(time.time() * 1000) - 1000
+    before = _profiled(mongo)
     rows = _sql(server, f"SELECT region FROM regions WHERE doc_key = '{east}'")
     assert rows == [{"region": "east"}]
-    finds = _finds_on_regions(mongo, started)
+    finds = _finds_on_regions(mongo, before)
     assert [f["nreturned"] for f in finds] == [1], finds
 
 
