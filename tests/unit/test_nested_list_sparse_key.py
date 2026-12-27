@@ -29,11 +29,14 @@ from types import SimpleNamespace
 
 import psycopg
 import pytest
+import sqlglot
 from psycopg.rows import dict_row
 
-from provisa.core.source_indexes import read_catalog
+from provisa.core.source_indexes import TableIndexes, read_catalog, read_values
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
+from provisa.transpiler.nested_reads import mark_indexes, mark_values
+from provisa.transpiler.transpile import transpile
 from tests import city_rows
 from tests.unit.test_nested_read_beside_aggregate import _governed
 
@@ -52,7 +55,7 @@ RUNS = 8
 @pytest.fixture(scope="module")
 def skewed(embedded_postgres):
     """The city's tables: 30 zones, the trips keyed by their id with an index on their zone, and
-    what the catalog tells of them."""
+    what the catalog tells of their indexes and values."""
     name = f"sparse_key_{uuid.uuid4().hex[:8]}"
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")  # pyright: ignore[reportArgumentType]
@@ -84,7 +87,8 @@ def skewed(embedded_postgres):
             async def fetch(sql):
                 return con.cursor(row_factory=dict_row).execute(sql).fetchall()
 
-            told = asyncio.run(read_catalog(SimpleNamespace(fetch=fetch)))
+            catalog = SimpleNamespace(fetch=fetch)
+            told = asyncio.run(read_catalog(catalog)), asyncio.run(read_values(catalog))
             yield con, told
         admin.execute(f"DROP DATABASE {name}")  # pyright: ignore[reportArgumentType]
 
@@ -94,6 +98,23 @@ def _query(zone: int, limit: int) -> str:
         f"{{ zones(where: {{id: {{eq: {zone}}}}}) {{ id"
         f" trips(order_by: [{{id: asc}}], limit: {limit}) {{ id fare }} }} }}"
     )
+
+
+def _sent(tree, told, *, rows: bool, zone_index: bool = True) -> str:
+    """The statement a PostgreSQL source is sent, its lists answered as rows (the values told) or
+    as JSON; ``zone_index``: the trips' index on their zone is told."""
+    indexes, values = told
+    if not zone_index:
+        indexes = {
+            table: TableIndexes(
+                tuple(i for i in held.indexes if i[0].name != "zone_id"), held.types
+            )
+            for table, held in indexes.items()
+        }
+    marked = mark_indexes(sqlglot.parse_one(tree.sql("postgres"), read="postgres"), indexes)
+    if rows:
+        mark_values(marked, values)
+    return transpile(marked, "postgres", generated=True, json_build_object=True)
 
 
 def _answer(con, sent: str, root) -> list:
@@ -140,17 +161,18 @@ def _kept_plan_reads(con, sent: str, by_zone: dict[int, list]) -> dict[int, int]
 
 
 # Limits the compiler writes in the statement (up to sql_selection.STATED_LIMIT), and one it binds.
+@pytest.mark.parametrize("rows", [True, False], ids=["rows", "json"])
 @pytest.mark.parametrize("limit", [1, 50, 1000, 5000])
-def test_a_sparse_parent_reads_its_own_rows_and_a_busy_one_still_walks(skewed, limit):
+def test_a_sparse_parent_reads_its_own_rows_and_a_busy_one_still_walks(skewed, limit, rows):
     con, told = skewed
     statements = {zone: _governed(_query(zone, limit), "open") for zone in (BUSY, SPARSE, EMPTY)}
-    sent = {zone: city_rows.on_postgres(tree, told) for zone, (_, tree) in statements.items()}
+    sent = {zone: _sent(tree, told, rows=rows) for zone, (_, tree) in statements.items()}
     # One statement for every zone: only its values differ.
     assert len(set(sent.values())) == 1, sent
     by_zone = {zone: root.params for zone, (root, _) in statements.items()}
     reads = _kept_plan_reads(con, sent[BUSY], by_zone)
     # The zone's own trips and the index entries counting them, never the table.
-    counted = 2 * (max(limit, 100) + 1)
+    counted = max(limit, 100) + 1
     assert reads[SPARSE] <= SPARSE_TRIPS + counted, reads
     assert reads[EMPTY] <= counted, reads
     # The busy zone's first trips are among the first ids: walked, it stops at its limit.
@@ -162,10 +184,26 @@ def test_a_sparse_parent_reads_its_own_rows_and_a_busy_one_still_walks(skewed, l
 def test_the_rows_are_those_of_the_grouped_read(skewed, zone, limit):
     con, told = skewed
     root, tree = _governed(_query(zone, limit), "open")
-    per_parent = _answer(con, city_rows.on_postgres(tree, told), root)
+    per_parent = _answer(con, _sent(tree, told, rows=False), root)
     grouped = _answer(con, city_rows.unindexed(tree), root)
     assert per_parent == grouped
     (held,) = per_parent
     expected = {BUSY: limit, SPARSE: SPARSE_TRIPS, EMPTY: 0}.get(zone)
     if expected is not None:
         assert len(held["trips"]) == min(expected, limit)
+
+
+@pytest.mark.parametrize("limit", [1, 50, 1000, 5000])
+@pytest.mark.parametrize("zone", [BUSY, SPARSE, EMPTY, 7])
+def test_the_rows_answered_are_those_walked(skewed, zone, limit):
+    """As rows, the statement answers the text of each row the walk alone answers."""
+    con, told = skewed
+    root, tree = _governed(_query(zone, limit), "open")
+
+    def fetched(sent: str) -> list[tuple]:
+        return psycopg.RawCursor(con).execute(sent, root.params).fetchall()
+
+    counted = _sent(tree, told, rows=True)
+    walked = _sent(tree, told, rows=True, zone_index=False)
+    assert "_provisa_counted" in counted and "_provisa_counted" not in walked
+    assert fetched(counted) == fetched(walked)

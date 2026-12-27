@@ -818,8 +818,9 @@ def _short(read: _Read) -> bool:
     )
 
 
-#: What a parent's rows are counted under, in the read that counts them.
+#: What a parent's rows are counted under, in the read that counts them, and whether it has many.
 _COUNTED = "_provisa_counted"
+_MANY = "_many"
 #: The fewest index entries a parent's count reads past. Asked for fewer, PostgreSQL may read the
 #: table in its own order instead, expecting a key it takes for a common one to be found at once,
 #: and so read all of it for a parent with none.
@@ -871,7 +872,8 @@ def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
     plan it keeps holds both reads and runs one. Each keeps the first rows in the read's order.
 
     The parent's rows are read whole before they are sorted (``OFFSET 0``): read under the order
-    and its limit, PostgreSQL could walk the order's index again."""
+    and its limit, PostgreSQL could walk the order's index again. The count is made once, beside
+    both reads (``OFFSET 0`` again: merged into each, it would be made twice)."""
     (key, outer), *_ = read.keys
     source = _source(read.rows)
     target = source.alias_or_name
@@ -893,8 +895,12 @@ def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
         select.set("where", exp.Where(this=all_of([held, condition])))
         return select
 
-    walked = when(kept.copy(), many)
-    whole = when(kept.copy(), exp.Not(this=many.copy()))
+    counted = exp.Select(
+        expressions=[as_(many, _MANY)], offset=exp.Offset(expression=exp.Literal.number(0))
+    )
+    is_many = col(_MANY, _COUNTED)
+    walked = when(kept.copy(), is_many)
+    whole = when(kept.copy(), exp.Not(this=is_many.copy()))
     whole.set("order", None)
     whole.set("limit", None)
     whole.set("offset", exp.Offset(expression=exp.Literal.number(0)))
@@ -904,8 +910,16 @@ def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
         order=kept.args["order"].copy(),
         limit=kept.args["limit"].copy(),
     )
-    return exp.Union(
+    either = exp.Union(
         this=exp.Subquery(this=walked), expression=exp.Subquery(this=every), distinct=False
+    )
+    lateral = exp.Lateral(
+        this=exp.Subquery(this=either), view=False, outer=False, alias=table_alias(target)
+    )
+    return exp.Select(
+        expressions=[exp.Column(this=exp.Star(), table=ident(target))],
+        from_=exp.From(this=subquery(counted, _COUNTED)),
+        joins=[exp.Join(this=lateral)],
     )
 
 
