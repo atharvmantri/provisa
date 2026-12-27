@@ -223,7 +223,9 @@
       "approved": "Nomi approvati: {{count}}.",
       "rejected": "Nomi rifiutati: {{count}}.",
       "empty": "Nessun nome trovato nel testo.",
-      "hidden": "Nomi trovati in testi che non puoi leggere: {{count}}."
+      "hidden": "Nomi trovati in testi che non puoi leggere: {{count}}.",
+      "filterPlaceholder": "Filtra nomi",
+      "noMatch": "Nessun nome trovato corrisponde al filtro."
     },
     "definedTitle": "Definito in",
     "newTitle": "Nuova entità",

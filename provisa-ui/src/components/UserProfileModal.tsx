@@ -302,7 +302,11 @@ export function UserProfileModal({ onClose }: Props) {
           </Title>
           <FormLayout>
             <FormChecks>
-              <FormField size="medium" help={t("userProfileModal.pollyHintsHelp")}>
+              <FormField
+                size="medium"
+                docs="features/#chat-assistant"
+                help={t("userProfileModal.pollyHintsHelp")}
+              >
                 <Switch
                   data-testid="pref-polly-hints"
                   label={t("userProfileModal.pollyHints")}

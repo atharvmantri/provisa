@@ -72,7 +72,14 @@ import { QueryBar } from "../components/graph/QueryBar";
 import { GraphStreamEmpty } from "../components/graph/GraphStreamEmpty";
 import { NativeFilterModal } from "../components/graph/graph-context-menus";
 import { GraphExportModal } from "../components/graph/GraphExportModal";
-import { buildDropExpansion, nativeFilterClauses, virtualResult } from "./graph-drop";
+import {
+  buildDropExpansion,
+  buildRelationshipDrop,
+  nativeFilterClauses,
+  virtualResult,
+  type DropExpansion,
+  type DropRefused,
+} from "./graph-drop";
 import { compoundLabelOf, inSelectedDomains } from "../components/graph/dropPath";
 import {
   allNodesQuery,
@@ -620,13 +627,12 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
 
   // A label dropped on a frame joins it along a path of named labels and types; a domain dropped
   // joins the nearest of its tables the same way (REQ-2376: never a hop of no type to its label).
-  const dropOn = useCallback(
-    (frameId: string, name: string, targets: string[]) => {
+  // Every drop is read against the frame's own query, as it is when the pill is let go.
+  const applyDrop = useCallback(
+    (frameId: string, build: (query: string) => DropExpansion | DropRefused) => {
       const frame = framesRef.current.find((fr) => fr.id === frameId);
       if (!frame) return;
-      const done =
-        virtualResult(frame.nodes.values()) ??
-        buildDropExpansion(frame.query, name, schemaRels, parameterized, pathScope, targets);
+      const done = virtualResult(frame.nodes.values()) ?? build(frame.query);
       if ("refused" in done) {
         const { refused } = done;
         changeFrame(frameId, () => ({ dropNotices: [refused], dropLimit: undefined }));
@@ -634,7 +640,21 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       }
       rerunFrame(frameId, done.query, { notices: done.notices });
     },
-    [changeFrame, rerunFrame, schemaRels, parameterized, pathScope],
+    [changeFrame, rerunFrame],
+  );
+  const dropOn = useCallback(
+    (frameId: string, name: string, targets: string[]) =>
+      applyDrop(frameId, (query) =>
+        buildDropExpansion(query, name, schemaRels, parameterized, pathScope, targets),
+      ),
+    [applyDrop, schemaRels, parameterized, pathScope],
+  );
+  const onRelationshipDrop = useCallback(
+    (frameId: string, type: string) =>
+      applyDrop(frameId, (query) =>
+        buildRelationshipDrop(query, type, schemaRels, parameterized, pathScope),
+      ),
+    [applyDrop, schemaRels, parameterized, pathScope],
   );
   const onTableDrop = useCallback(
     (frameId: string, compoundLabel: string) => dropOn(frameId, compoundLabel, [compoundLabel]),
@@ -1018,6 +1038,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
                   // relationships; a SPARQL drop edits its query, its expansion merges a DESCRIBE.
                   onTableDrop={sparql ? undefined : onTableDrop}
                   onDomainDrop={sparql ? undefined : onDomainDrop}
+                  onRelationshipDrop={sparql ? undefined : onRelationshipDrop}
                   onSparqlDrop={sparql ? onSparqlDrop : undefined}
                   onNodePath={sparql ? undefined : (a, b) => onNodePath(frame.id, a, b)}
                   colorOverrides={colorOverrides}

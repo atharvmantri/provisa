@@ -183,7 +183,7 @@ async def _build(plane, machine: Machine, monkeypatch) -> None:
     async def _context(_state):
         return None
 
-    async def _write(source_id, source_type, mapping, path, ctx, limits, *, base_url):
+    async def _write(source_id, source_type, mapping, path, ctx, limits, *, base_url, reached):
         code = folder / "code" / "builtin" / source_id
         code.mkdir(parents=True)
         (code / "config.json").write_text(json.dumps({"base_url": base_url, "path": path}))
