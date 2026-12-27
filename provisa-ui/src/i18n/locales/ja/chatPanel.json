@@ -73,6 +73,20 @@
     "editResend": "編集して再送信",
     "openInEditor": "{{language}} エディターで開く",
     "openQuery": "クエリをそのエディターで開く",
-    "insertAtCursor": "カーソル位置に挿入"
+    "insertAtCursor": "カーソル位置に挿入",
+    "hint": {
+      "reshape": {
+        "tip": "Polly がこの結果を代わりにフィルターして並べ替えられます。",
+        "request": "この結果をフィルターして並べ替えてください。"
+      },
+      "filterSample": {
+        "tip": "Polly はこのフィルターを、読み込まれた行だけでなくすべてのデータに適用できます。",
+        "request": "読み込まれた行だけでなく、すべてのデータに私のフィルターを適用してください。"
+      },
+      "askAgain": {
+        "tip": "Polly がこの質問を一緒に一歩ずつ解決できます。",
+        "request": "次の質問の答えを出すのを手伝ってください: {{question}}"
+      }
+    }
   }
 }
