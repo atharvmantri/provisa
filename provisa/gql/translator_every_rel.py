@@ -38,7 +38,12 @@ import sqlglot.expressions as exp
 
 from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
-from provisa.gql.translator_union import CarriedUnion, key_names, typed_stage_name
+from provisa.gql.translator_union import (
+    READS_NOTHING,
+    CarriedUnion,
+    key_names,
+    typed_stage_name,
+)
 from provisa.gql.translator_types import CypherTranslateError
 
 if TYPE_CHECKING:
@@ -583,6 +588,10 @@ class _EveryRelMixin:  # mixin for _Translator
                 tgt_keys=keyed[1],
                 path_var=clause.variable,
             )
+            if union.this.meta.get(READS_NOTHING) and any(keyed):
+                # No relationship the hop can be: it matches no row, a held end's key compared
+                # with nothing (whose null an engine reads as text, never as the key's type).
+                inner, outer = [], [exp.false()]
         for var in new_vars:
             self._domain_nodes.pop(var, None)
             self._var_table[var] = (var, None)

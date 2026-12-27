@@ -217,6 +217,11 @@ def key_names(nm: "NodeMapping") -> list[str]:
 DOMAIN_UNION = "provisa_domain_union"
 
 
+#: Meta of a read of every relationship that reads none (_build_all_rels_union): no relationship
+#: the hop can be, so it matches no row.
+READS_NOTHING = "provisa_reads_nothing"
+
+
 @dataclass(frozen=True, eq=False)
 class CarriedUnion:
     """A node of no one type a WITH carries as its union's columns, where a later stage may read
@@ -884,6 +889,7 @@ class _UnionMixin:  # mixin for _Translator
                 _none(edge_properties_column(rel_col)),
                 *held_keys,
             ).where(exp.false())
+            nothing.meta[READS_NOTHING] = True
             return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
