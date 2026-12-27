@@ -220,7 +220,11 @@ describe("a saved table's column editor", () => {
 
   it("lists computed columns after the table's own, edits the one shown and opens one added", async () => {
     render(
-      <Editor computed={names.slice(0, 60).map((n) => ({ name: `x${n}`, expression: "1" }))} />,
+      <Editor
+        computed={names
+          .slice(0, 60)
+          .map((n) => ({ name: `x${n}`, expression: "1", dataType: null, piiTerm: null }))}
+      />,
     );
     expect(rowsOf("computed-column-x")).toBe(0);
     toPage("table-columns-pager", 22);

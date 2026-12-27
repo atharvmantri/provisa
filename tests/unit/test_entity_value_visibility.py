@@ -572,6 +572,8 @@ def test_a_search_corrects_to_the_names_of_an_entity_whose_sources_are_read(
         all_columns={_HUB: columns, _VALUES: columns},
         visible_columns={_HUB: None, _VALUES: None},  # no column hidden
         masking_rules={},
+        computed_columns={},
+        computed_withheld=frozenset(),
         member_reads={},
     )
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: gov)

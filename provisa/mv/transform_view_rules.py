@@ -2110,6 +2110,8 @@ def reader_rows(
         V-rules, which read the definition down to its tables, name a column as the reader's own
         surface does, not as the build did. Left to them: a table a code command is given whole,
         no column of which is named, and a name the table registers no column by."""
+        if (table_id, column) in gov.computed_withheld:
+            return True  # REQ-2278, REQ-2378
         visible = gov.visible_columns.get(table_id)
         if visible is None or column in visible:
             return False

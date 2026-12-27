@@ -43,6 +43,7 @@ describe("useMcpChat current_route", () => {
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),
+          refuse: () => null,
         },
         "/admin/ai-models",
       ),
@@ -72,6 +73,7 @@ describe("useMcpChat current_route", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -113,6 +115,7 @@ describe("useMcpChat streaming text accumulation", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -139,6 +142,7 @@ describe("useMcpChat tool strip", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
   const sent = (sql: string, id: string) => ({
@@ -244,6 +248,7 @@ describe("useMcpChat history", () => {
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),
+          refuse: () => null,
         }),
       { initialProps: { role: "analyst" } },
     );
