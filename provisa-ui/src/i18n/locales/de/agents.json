@@ -11,7 +11,6 @@
     "whoDefines": "Wer in einer Domäne Agenten definieren darf, kann Ihnen einen freigeben.",
     "noneDefined": "Es ist noch kein Agent definiert. Definieren Sie einen aus seiner Domäne, seinen Rollen und seinen Anweisungen.",
     "generalTitle": "Allgemeiner Chat",
-    "generalPurpose": "Fragen Sie in eigenen Worten zu allen Daten, die Sie lesen dürfen.",
     "open": "Chat öffnen",
     "openNamed": "Chat von {{name}} öffnen",
     "edit": "Bearbeiten",
@@ -46,11 +45,7 @@
     "partOfRows": "{{shown}} von {{total}} Zeilen werden angezeigt",
     "range": "Von {{low}} bis {{high}}",
     "basis": "Grundlage: {{basis}}",
-    "queries": "Abfragen",
-    "queryLanguage": "Abfragesprache",
     "noQueries": "Für diese Ergebnisse wurde keine {{language}}-Abfrage ausgeführt.",
-    "copyQuery": "Abfrage kopieren",
-    "openQuery": "In SQL öffnen",
     "how": "Wie dies beantwortet wurde",
     "howRows": "{{result}}: aus {{tool}}, {{count}} Zeilen",
     "howText": "{{result}}: vom Agenten verfasst",
@@ -175,6 +170,13 @@
     "option_model": "Das Datenmodell",
     "option_page": "Die ganze Seite",
     "option_follow_up": "Nachfragen unter der Antwort",
-    "noModelUnsaid": "Der Chat kann nicht ausgeführt werden: Es ist kein KI-Modell eingerichtet."
+    "noModelUnsaid": "Der Chat kann nicht ausgeführt werden: Es ist kein KI-Modell eingerichtet.",
+    "copyAsNew": "Kopieren",
+    "copyNamed": "Einen neuen Agenten aus einer Kopie von {{name}} beginnen",
+    "summary": "Zusammenfassung",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "Hinter einem Link",
+    "parameter_in_box": "Im Fragefeld",
+    "parameter_table_switch": "Als Tabelle anzeigbar"
   }
 }

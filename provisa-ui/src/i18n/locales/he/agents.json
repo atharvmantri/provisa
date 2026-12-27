@@ -11,7 +11,6 @@
     "whoDefines": "מי שרשאי להגדיר סוכנים בתחום יכול להעניק לך סוכן.",
     "noneDefined": "עדיין לא הוגדר סוכן. אפשר להגדיר סוכן לפי התחום, התפקידים וההוראות שלו.",
     "generalTitle": "צ'אט כללי",
-    "generalPurpose": "אפשר לשאול במילים חופשיות על כל הנתונים שמותר לך לקרוא.",
     "open": "פתיחת הצ'אט",
     "openNamed": "פתיחת הצ'אט של {{name}}",
     "edit": "עריכה",
@@ -46,11 +45,7 @@
     "partOfRows": "מוצגות {{shown}} מתוך {{total}} שורות",
     "range": "מ-{{low}} עד {{high}}",
     "basis": "על סמך {{basis}}",
-    "queries": "שאילתות",
-    "queryLanguage": "שפת השאילתה",
     "noQueries": "לא הורצה שאילתת {{language}} עבור התוצאות האלה.",
-    "copyQuery": "העתקת השאילתה",
-    "openQuery": "פתיחה ב-SQL",
     "how": "איך זה נענה",
     "howRows": "{{result}}: מתוך {{tool}}, {{count}} שורות",
     "howText": "{{result}}: נכתב על ידי הסוכן",
@@ -175,6 +170,13 @@
     "option_model": "מודל הנתונים",
     "option_page": "כל העמוד",
     "option_follow_up": "המשך מתחת לתשובה",
-    "noModelUnsaid": "הצ'אט אינו יכול לפעול: לא הוגדר מודל AI."
+    "noModelUnsaid": "הצ'אט אינו יכול לפעול: לא הוגדר מודל AI.",
+    "copyAsNew": "העתקה",
+    "copyNamed": "התחלת סוכן חדש מעותק של {{name}}",
+    "summary": "סיכום",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "מאחורי קישור",
+    "parameter_in_box": "בתיבת השאלה",
+    "parameter_table_switch": "ניתן להצגה כטבלה"
   }
 }

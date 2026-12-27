@@ -22,14 +22,15 @@ import { useQueue } from "../../packages/agent-react/src/index";
 import type { ClientToolResult } from "../mcp/clientTools";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 import { refreshMvCommand } from "../mcp/refreshMvCommand";
-import { useMcpChat, type ChatAgent } from "./useMcpChat";
+import { useMcpChat, type ChatAgent, type ChatMsg } from "./useMcpChat";
 import { usePromptHistory } from "./usePromptHistory";
 
 /** Every chat a page draws with ChatConversation. */
 export type ChatSession = ReturnType<typeof useChatSession>;
 
-/** `agent`: the agent the chat is with; none, it is Polly's. */
-export function useChatSession(agent?: ChatAgent) {
+/** `agent`: the agent the chat is with; none, it is Polly's. `begun`: the conversation it goes on
+ *  from. */
+export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   const { role, selectedRoles } = useAuth();
   // REQ-1812: local-dev/demo (unsecured) auth reconstructs request.state.assignments purely from
   // this header, splitting it on commas (see provisa/auth/middleware.py) — sending only role?.id
@@ -114,6 +115,7 @@ export function useChatSession(agent?: ChatAgent) {
     `${location.pathname}${location.search}`,
     onServerToolResult,
     agent,
+    begun,
   );
   const { say, stop, stops, queue, editing, setEditing, saveEdit, sendQueued, unqueue } = useQueue(
     chat,

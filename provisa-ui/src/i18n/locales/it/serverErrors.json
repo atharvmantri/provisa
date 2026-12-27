@@ -1190,7 +1190,8 @@
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
       "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
-      "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato"
+      "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
+      "name_taken": "Il nome {{name}} appartiene già a un agente fornito con Provisa. Scegli un altro nome."
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",

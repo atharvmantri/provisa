@@ -163,6 +163,7 @@ The answer is a stream of server-sent events. Each `data:` line holds one JSON o
 | `tool_result` | `id`, `name` and `is_error` of a tool that has ended. |
 | `artifact` | Something handed over. `kind` is `graph`, `file` or `download`. When the `redirect_url` of a `file` is on your Provisa server, fetch it with the person's token. |
 | `results` | `version`: every result of the agent, made again for this message. |
+| `made` | `call`: the tool call it is of, and what that step says beside its rows: `queries` (its query in each language, with that query's own answer or error), `how` (how the answer was reached), `elapsed_ms` and `route`. A result in a later `results` event names its call in `made_by.call`. |
 | `awaiting_client_tools` | The answer is paused until your application replies. |
 | `usage` | The tokens this answer has used so far, and their cost where it is known. |
 | `error` | `error`: why the answer failed, in words for the person. |

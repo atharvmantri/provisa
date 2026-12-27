@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import {
   useConversation,
   type ActingAs,
+  type ChatMsg,
   type PersonAsks,
   type ResultsVersion,
 } from "../../packages/agent-react/src/index";
@@ -41,6 +42,7 @@ export type {
   ChatMsg,
   ChatPlan,
   ChatPlanStep,
+  MadeDetail,
   ResultsVersion,
   ToolEvent,
 } from "../../packages/agent-react/src/index";
@@ -76,36 +78,41 @@ export function useMcpChat(
   onServerToolResult?: (name: string, isError: boolean) => void,
   /** REQ-2465: the agent the chat is with; none, it is Polly's. */
   agent?: ChatAgent,
+  /** The conversation it goes on from. */
+  begun: ChatMsg[] = [],
 ) {
   const { t } = useTranslation();
   // REQ-2253: the chat works only within the navbar's selected domains; null sends none. They are
   // taken as a turn is sent: where the domain mode could not be read, that failure is the turn's.
   const readViewDomains = useViewDomainsRead();
-  return useConversation({
-    request: (path, init) =>
-      fetch(`${API_BASE}${path}`, {
-        ...init,
-        headers: { ...init.headers, "x-provisa-role": roleId },
-      }),
-    acting: () => actingNow(roleId),
-    about: () => {
-      // An agent has domains of its own, and its person's choice of them; the navbar's are Polly's.
-      const viewDomains = agent ? agent.domains() : readViewDomains();
-      const domains = viewDomains ? [...viewDomains] : undefined;
-      return agent
-        ? { agent: agent.name, showing: agent.showing()?.now, domains }
-        : { current_route: currentRoute, domains };
+  return useConversation(
+    {
+      request: (path, init) =>
+        fetch(`${API_BASE}${path}`, {
+          ...init,
+          headers: { ...init.headers, "x-provisa-role": roleId },
+        }),
+      acting: () => actingNow(roleId),
+      about: () => {
+        // An agent has domains of its own, and its person's choice of them; the navbar's are Polly's.
+        const viewDomains = agent ? agent.domains() : readViewDomains();
+        const domains = viewDomains ? [...viewDomains] : undefined;
+        return agent
+          ? { agent: agent.name, showing: agent.showing()?.now, domains }
+          : { current_route: currentRoute, domains };
+      },
+      runClientTool: (name, input, asks) => executeClientTool(name, input, { ...toolCtx, ...asks }),
+      words: {
+        confirmed: t("chatPanel.confirmed"),
+        cancelled: t("chatPanel.cancelled"),
+        choiceClosed: t("chatPanel.choiceClosed"),
+        choiceNone: "(none selected)",
+        yes: t("chatPanel.yes"),
+        no: t("chatPanel.no"),
+      },
+      onToolResult: onServerToolResult,
+      onResults: agent?.onResults,
     },
-    runClientTool: (name, input, asks) => executeClientTool(name, input, { ...toolCtx, ...asks }),
-    words: {
-      confirmed: t("chatPanel.confirmed"),
-      cancelled: t("chatPanel.cancelled"),
-      choiceClosed: t("chatPanel.choiceClosed"),
-      choiceNone: "(none selected)",
-      yes: t("chatPanel.yes"),
-      no: t("chatPanel.no"),
-    },
-    onToolResult: onServerToolResult,
-    onResults: agent?.onResults,
-  });
+    begun,
+  );
 }

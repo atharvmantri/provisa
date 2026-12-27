@@ -1190,7 +1190,8 @@
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
       "no_chat_page": "エージェント {{name}} にはチャットページがありません",
-      "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します"
+      "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します",
+      "name_taken": "名前 {{name}} は Provisa に付属するエージェントが使用しています。別の名前を選んでください。"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

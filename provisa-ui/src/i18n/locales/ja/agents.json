@@ -11,7 +11,6 @@
     "whoDefines": "ドメインでエージェントを定義できる人が、使用権を付与できます。",
     "noneDefined": "エージェントはまだ定義されていません。ドメイン、ロール、指示を決めて定義してください。",
     "generalTitle": "一般チャット",
-    "generalPurpose": "読み取れるすべてのデータについて、自分の言葉で質問できます。",
     "open": "チャットを開く",
     "openNamed": "{{name}} のチャットを開く",
     "edit": "編集",
@@ -46,11 +45,7 @@
     "partOfRows": "{{total}} 行中 {{shown}} 行を表示",
     "range": "{{low}} から {{high}}",
     "basis": "根拠: {{basis}}",
-    "queries": "クエリ",
-    "queryLanguage": "クエリ言語",
     "noQueries": "この結果のために実行された {{language}} クエリはありません。",
-    "copyQuery": "クエリをコピー",
-    "openQuery": "SQL で開く",
     "how": "回答の経緯",
     "howRows": "{{result}}: {{tool}} から {{count}} 行",
     "howText": "{{result}}: エージェントが作成",
@@ -175,6 +170,13 @@
     "option_model": "データモデル",
     "option_page": "ページ全体",
     "option_follow_up": "回答の下の続き",
-    "noModelUnsaid": "チャットを実行できません: AI モデルが設定されていません。"
+    "noModelUnsaid": "チャットを実行できません: AI モデルが設定されていません。",
+    "copyAsNew": "コピー",
+    "copyNamed": "{{name}} のコピーから新しいエージェントを作成",
+    "summary": "要約",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "リンクの中に表示",
+    "parameter_in_box": "質問ボックス内",
+    "parameter_table_switch": "テーブルでも表示可能"
   }
 }

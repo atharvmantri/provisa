@@ -1190,7 +1190,8 @@
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
       "no_chat_page": "De agent {{name}} heeft geen chatpagina",
-      "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten"
+      "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
+      "name_taken": "De naam {{name}} is al van een agent die Provisa meelevert. Kies een andere naam."
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

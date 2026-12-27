@@ -11,7 +11,6 @@
     "whoDefines": "Whoever may define agents in a domain can grant you one.",
     "noneDefined": "No agent is defined yet. Define one from its domain, its roles and its instructions.",
     "generalTitle": "General chat",
-    "generalPurpose": "Ask in your own words about all the data you may read.",
     "open": "Open chat",
     "openNamed": "Open the chat of {{name}}",
     "edit": "Edit",
@@ -47,11 +46,7 @@
     "partOfRows": "Showing {{shown}} of {{total}} rows",
     "range": "From {{low}} to {{high}}",
     "basis": "Based on {{basis}}",
-    "queries": "Queries",
-    "queryLanguage": "Query language",
     "noQueries": "No {{language}} query was run for these results.",
-    "copyQuery": "Copy the query",
-    "openQuery": "Open in SQL",
     "how": "How this was answered",
     "howRows": "{{result}}: from {{tool}}, {{count}} rows",
     "howText": "{{result}}: written by the agent",
@@ -175,6 +170,13 @@
     "option_written": "The agent's own list",
     "option_model": "The data model",
     "option_page": "The whole page",
-    "option_follow_up": "Follow-up under the answer"
+    "option_follow_up": "Follow-up under the answer",
+    "copyAsNew": "Copy",
+    "copyNamed": "Start a new agent from a copy of {{name}}",
+    "summary": "Summary",
+    "chosenOf": "{{label}} ({{chosen}}/{{total}})",
+    "parameter_folded": "Behind a link",
+    "parameter_in_box": "In the question box",
+    "parameter_table_switch": "Can be shown as a table"
   }
 }

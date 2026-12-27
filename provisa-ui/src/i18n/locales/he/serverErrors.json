@@ -1190,7 +1190,8 @@
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
       "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
-      "site_not_listed": "לא ניתן להטמיע את הסוכן {{name}} באתר {{site}}: הבעלים שלו קובעים באילו אתרים מותר להטמיע אותו"
+      "site_not_listed": "לא ניתן להטמיע את הסוכן {{name}} באתר {{site}}: הבעלים שלו קובעים באילו אתרים מותר להטמיע אותו",
+      "name_taken": "השם {{name}} תפוס על ידי סוכן ש-Provisa מספקת. בחרו שם אחר."
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
