@@ -9,6 +9,29 @@
       "profile": "Profila la tabella orders",
       "fakes": "Dai alla tabella customers nomi fittizi per i dati di test"
     },
+    "screenSuggestion": {
+      "filterSort": "Filtra o ordina questi risultati",
+      "explainQuery": "Spiega questa query"
+    },
+    "listSuggestion": {
+      "sources": "Quali origini richiedono attenzione?",
+      "tables": "Quali tabelle non hanno una descrizione?",
+      "relationships": "Quali tabelle non hanno relazioni?",
+      "views": "Cosa mostra ogni vista?",
+      "glossary": "Quali termini del glossario non hanno una definizione?",
+      "metrics": "Cosa misura ogni metrica?",
+      "dataProducts": "Quali prodotti dati hanno risultati da esaminare?",
+      "roles": "Cosa può vedere ogni ruolo?",
+      "commands": "Cosa fa ogni comando?",
+      "team": "Quali membri hanno quali ruoli?",
+      "rls": "Quali tabelle hanno regole RLS?",
+      "entities": "Quali entità non hanno una descrizione?",
+      "tags": "Quali tag sono i più usati?",
+      "classification": "Quali tipi di classificazione sono disattivati?",
+      "documents": "Di cosa parla ogni documento?",
+      "sync": "Quando è stato sincronizzato l'ultima volta ogni catalogo?",
+      "requests": "Quali richieste attendono una revisione?"
+    },
     "toggleTooltip": "Polly, il tuo assistente per i dati",
     "notSetUpTitle": "Polly non è ancora configurato",
     "needsVendor": "Polly ha bisogno di un fornitore LLM e di una credenziale configurati prima di poter chattare.",
@@ -69,39 +92,7 @@
       "failed": "Non riuscito",
       "unfinished": "Non terminato"
     },
-    "followUp": {
-      "label": "Passi successivi",
-      "chart": "Fanne un grafico",
-      "applyAll": "Applica a tutti i dati",
-      "saveView": "Salva come vista",
-      "run": "Eseguila",
-      "explain": "Spiegala",
-      "fix": "Correggilo",
-      "dismiss": "Nascondi i suggerimenti"
-    },
-    "screenSuggestion": {
-      "filterSort": "Filtra o ordina questi risultati",
-      "explainQuery": "Spiega questa query"
-    },
-    "listSuggestion": {
-      "sources": "Quali origini richiedono attenzione?",
-      "tables": "Quali tabelle non hanno una descrizione?",
-      "relationships": "Quali tabelle non hanno relazioni?",
-      "views": "Cosa mostra ogni vista?",
-      "glossary": "Quali termini del glossario non hanno una definizione?",
-      "metrics": "Cosa misura ogni metrica?",
-      "dataProducts": "Quali prodotti dati hanno risultati da esaminare?",
-      "roles": "Cosa può vedere ogni ruolo?",
-      "commands": "Cosa fa ogni comando?",
-      "team": "Quali membri hanno quali ruoli?",
-      "rls": "Quali tabelle hanno regole RLS?",
-      "entities": "Quali entità non hanno una descrizione?",
-      "tags": "Quali tag sono i più usati?",
-      "classification": "Quali tipi di classificazione sono disattivati?",
-      "documents": "Di cosa parla ogni documento?",
-      "sync": "Quando è stato sincronizzato l'ultima volta ogni catalogo?",
-      "requests": "Quali richieste attendono una revisione?"
-    },
+    "commandResult": "Risultato del comando: {{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly può filtrare e ordinare questi risultati per te.",
@@ -120,6 +111,16 @@
     "editResend": "Modifica e invia di nuovo",
     "openInEditor": "Apri nell'editor {{language}}",
     "openQuery": "Apri una query nel suo editor",
-    "insertAtCursor": "Inserisci al cursore"
+    "insertAtCursor": "Inserisci al cursore",
+    "followUp": {
+      "label": "Passi successivi",
+      "chart": "Fanne un grafico",
+      "applyAll": "Applica a tutti i dati",
+      "saveView": "Salva come vista",
+      "run": "Eseguila",
+      "explain": "Spiegala",
+      "fix": "Correggilo",
+      "dismiss": "Nascondi i suggerimenti"
+    }
   }
 }

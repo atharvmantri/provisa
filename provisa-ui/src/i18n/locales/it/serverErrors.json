@@ -18,7 +18,8 @@
       "mask_constant_not_text": "Una maschera costante su una colonna non di testo viene letta come NULL; si può salvare solo NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
       "system_command_not_found": "'{{name}}' non è un comando di sistema",
-      "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'"
+      "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'",
+      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce"
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
@@ -218,6 +219,9 @@
       "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
       "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
       "defined_table_registered": "La tabella {{table}} di questa origine è già registrata.",
+      "mdm_no_rule": "Scegliere la tabella a cui corrisponde almeno un sistema.",
+      "mdm_rule_stale": "La tabella o la sua entità è cambiata dopo questo suggerimento: {{what}} non c'è più. Eseguire di nuovo il rilevamento.",
+      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
