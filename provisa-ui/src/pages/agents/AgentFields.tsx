@@ -54,10 +54,7 @@ import {
 import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
-import {
-  DATA_PARAMETERS,
-  withParameter,
-} from "../../components/agent-widgets/pageValues";
+import { DATA_PARAMETERS, withParameter } from "../../components/agent-widgets/pageValues";
 import { DataParameterField } from "../../components/agent-widgets/SourceFields";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { CommandHintFields } from "../commands/CommandHints";

@@ -18,13 +18,8 @@ import type { AgentResultValue } from "../../hooks/useMcpChat";
 import { AnswerChart } from "../../pages/nl/AnswerChart";
 import { ChartPickers } from "../../pages/nl/ChartPickers";
 import { ResultTable } from "../../pages/nl/ResultTable";
-import {
-  TOP_LIMIT,
-  chartColumns,
-  chartShape,
-  opensAsChart,
-  type ChartShape,
-} from "../../pages/nl/answer";
+import { chartColumns, chartShape, opensAsChart, type ChartShape } from "../../pages/nl/answer";
+import { TOP_LIMIT } from "../../pages/nl/bars";
 import "../../pages/nl/nl.css";
 
 export type RowsResult = Extract<AgentResultValue, { type: "rows" }>;
