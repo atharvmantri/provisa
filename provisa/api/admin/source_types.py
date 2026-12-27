@@ -21,7 +21,8 @@ Where each part comes from:
 
 - the backend types: :class:`SourceType`; a member is offered by some entry, or is one of the
   Supabase ``wrappers`` stubs nothing reaches yet (:data:`WRAPPER_STUBS`), or a type whose one
-  source Provisa seeds (:data:`SEEDED_TYPES`);
+  source Provisa seeds (:data:`SEEDED_TYPES`), or a type whose entry is not offered yet
+  (:data:`UNRELEASED_TYPES`);
 - the brands: the GraphQL brands (provisa.graphql_remote.brands), the OpenAPI brands
   (provisa.openapi.brands) -- their labels, setup fields and credential kind -- and the Wikipedia
   and Wikidata brands (provisa.file_source.wikipedia, provisa.sparql.wikidata), and the OData
@@ -231,8 +232,6 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("websocket", "WebSocket Feed", "Streaming", 0, None),
     ("rss", "RSS / Atom Feed", "Streaming", 0, None),
     ("ingest", "Ingest (HTTP Push Receiver)", "Streaming", 0, None),
-    # REQ-2494: OpenTelemetry spans pushed over OTLP to the source's own collector receiver.
-    ("traces", "Traces (OpenTelemetry)", "Streaming", 0, None),
     # Enterprise SaaS
     ("sharepoint", "SharePoint", "Enterprise", 0, None),
     ("salesforce", "Salesforce", "Enterprise", 0, None),
@@ -270,6 +269,11 @@ WRAPPER_STUBS: frozenset[str] = types_with("stub")
 #: SourceType members no entry offers because Provisa seeds their one source itself: the derived
 #: source's type (REQ-1328, REQ-2251).
 SEEDED_TYPES: frozenset[str] = types_with("seeded")
+
+#: SourceType members no entry offers yet because what makes a source of them work is not
+#: delivered: traces (REQ-2494) has no collector config rendering or compaction job, so its entry
+#: returns with its form (traces-ui-form).
+UNRELEASED_TYPES: frozenset[str] = frozenset({"traces"})
 
 # ---------------------------------------------------------------------------------------------
 # Connection-field families (moved from the UI's constants.ts).
@@ -884,6 +888,7 @@ _OWN: dict[str, tuple[Field, ...]] = {
     "ingest": (),
     # REQ-2494: the source's OTLP endpoint (its own gRPC and HTTP ports on the traces collector),
     # the token a service presents to it, and the collector's push options (provisa.traces.settings).
+    # Read once its picker entry returns (UNRELEASED_TYPES).
     "traces": (
         _map(
             "token",
