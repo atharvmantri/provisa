@@ -35,7 +35,8 @@ const FIRST_WAIT: Duration = Duration::from_millis(100);
 /// How many pages wait to be sent before the next is asked for.
 const WAITING: usize = 1;
 
-/// How a column's values are read from Trino's answer (code_source.decoding).
+/// How a column's values are read from Trino's answer (code_source.decoding), or Druid's
+/// (druid.rs, provisa/druid/code_source.py).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decoding {
     Text,
@@ -49,6 +50,11 @@ pub enum Decoding {
     JsonText,
     /// An array, map or row: Trino answers it as JSON.
     Json,
+    /// REQ-2491: a Druid time: ISO 8601 in UTC (`YYYY-MM-DDTHH:MM:SS.fffZ`).
+    Instant,
+    /// REQ-2491: a Druid text, or a multi-value dimension's list: text kept as it is, a list as
+    /// `json.dumps` writes it.
+    Dumped,
 }
 
 impl Decoding {
@@ -332,7 +338,7 @@ impl Query {
             Err(raised) => return vec![Err(raised)],
         };
         rows.chunks(BATCH)
-            .map(|rows| batch(&self.schema, &self.decodings, &places, rows))
+            .map(|rows| batch(&self.schema, &self.decodings, &places, rows, "Trino"))
             .collect()
     }
 }
@@ -354,10 +360,10 @@ fn places(page: &Value<'static>, schema: &Schema) -> Result<Vec<Option<usize>>, 
         .collect())
 }
 
-fn refused(value: &Value, to: &str) -> Raised {
+fn refused(value: &Value, to: &str, said: &str) -> Raised {
     Raised::new(
         "ArrowInvalid",
-        format!("a Trino value {} is not a {to}", python::repr(value)),
+        format!("a {said} value {} is not a {to}", python::repr(value)),
     )
 }
 
@@ -378,6 +384,12 @@ fn micros(written: &str) -> Option<i64> {
         .checked_add(part)
 }
 
+/// Micros since the epoch of Druid's `YYYY-MM-DDTHH:MM:SS[.fraction]Z`, a UTC instant.
+fn instant(written: &str) -> Option<i64> {
+    let (day, time) = written.strip_suffix('Z')?.split_once('T')?;
+    micros(&format!("{day} {time}"))
+}
+
 fn days(written: &str) -> Option<i32> {
     let day = NaiveDate::parse_from_str(written, "%Y-%m-%d").ok()?;
     let epoch = NaiveDate::from_ymd_opt(1970, 1, 1)?;
@@ -394,7 +406,7 @@ enum Builder {
 }
 
 impl Builder {
-    fn of(data_type: &DataType) -> Result<Self, Raised> {
+    fn of(data_type: &DataType, said: &str) -> Result<Self, Raised> {
         Ok(match data_type {
             DataType::Utf8 => Self::Text(StringBuilder::new()),
             DataType::Int64 => Self::Integer(Int64Builder::new()),
@@ -407,13 +419,13 @@ impl Builder {
             other => {
                 return Err(Raised::new(
                     "TypeError",
-                    format!("a Trino value is made for no {other} field"),
+                    format!("a {said} value is made for no {other} field"),
                 ))
             }
         })
     }
 
-    fn append(&mut self, value: &Value, decoding: Decoding) -> Result<(), Raised> {
+    fn append(&mut self, value: &Value, decoding: Decoding, said: &str) -> Result<(), Raised> {
         if matches!(value, Value::Null) {
             match self {
                 Self::Text(b) => b.append_null(),
@@ -430,40 +442,50 @@ impl Builder {
                 (Decoding::Json, _) => b.append_value(
                     String::from_utf8(dumps(value, Form::Wire)?).expect("the wire's JSON is ASCII"),
                 ),
+                (Decoding::Dumped, Value::List(_) | Value::Map(_)) => {
+                    b.append_value(python::utf8(&dumps(value, Form::Plain)?)?);
+                }
                 (_, Value::Str(text)) => b.append_value(python::utf8(text)?),
                 (_, Value::Int(_) | Value::Big(_) | Value::Float(_) | Value::Bool(_)) => {
                     b.append_value(python::utf8(&python::str_of(value))?);
                 }
-                _ => return Err(refused(value, "text")),
+                _ => return Err(refused(value, "text", said)),
             },
             Self::Integer(b) => match value {
                 Value::Int(i) => b.append_value(*i),
-                _ => return Err(refused(value, "64-bit integer")),
+                _ => return Err(refused(value, "64-bit integer", said)),
             },
             Self::Double(b) => match value {
                 Value::Float(f) => b.append_value(*f),
                 Value::Int(i) => b.append_value(*i as f64),
                 Value::Str(text) => b.append_value(python::float_of_text(text)?),
-                _ => return Err(refused(value, "double")),
+                _ => return Err(refused(value, "double", said)),
             },
             Self::Boolean(b) => match value {
                 Value::Bool(v) => b.append_value(*v),
-                _ => return Err(refused(value, "boolean")),
+                _ => return Err(refused(value, "boolean", said)),
             },
             Self::Date(b) => match value.as_str().and_then(days) {
                 Some(day) => b.append_value(day),
-                None => return Err(refused(value, "date")),
+                None => return Err(refused(value, "date", said)),
             },
-            Self::Timestamp(b) => match value.as_str().and_then(micros) {
-                Some(at) => b.append_value(at),
-                None => return Err(refused(value, "timestamp")),
-            },
+            Self::Timestamp(b) => {
+                let read = if decoding == Decoding::Instant {
+                    instant
+                } else {
+                    micros
+                };
+                match value.as_str().and_then(read) {
+                    Some(at) => b.append_value(at),
+                    None => return Err(refused(value, "timestamp", said)),
+                }
+            }
         }
         Ok(())
     }
 
     fn null(&mut self) {
-        self.append(&Value::Null, Decoding::Text)
+        self.append(&Value::Null, Decoding::Text, "")
             .expect("every field takes a null");
     }
 
@@ -480,27 +502,32 @@ impl Builder {
 }
 
 /// A batch of `schema` from `rows` of a page: each field the value of its column, a field the
-/// statement read nothing of null.
-fn batch(
+/// statement read nothing of null. `said`: whose answer the rows are, as a failure names it.
+pub(crate) fn batch(
     schema: &Arc<Schema>,
     decodings: &[Decoding],
     places: &[Option<usize>],
     rows: &[Value<'static>],
+    said: &str,
 ) -> Result<RecordBatch, Raised> {
     let mut builders = schema
         .fields()
         .iter()
-        .map(|f| Builder::of(f.data_type()))
+        .map(|f| Builder::of(f.data_type(), said))
         .collect::<Result<Vec<_>, _>>()?;
     for row in rows {
         let Value::List(values) = row else {
-            return Err(Raised::value("a Trino row is a list of its values"));
+            return Err(Raised::value(format!("a {said} row is a list of its values")));
         };
         for (at, builder) in builders.iter_mut().enumerate() {
             match places[at].map(|place| values.get(place)) {
                 None => builder.null(),
-                Some(Some(value)) => builder.append(value, decodings[at])?,
-                Some(None) => return Err(Raised::value("a Trino row is shorter than its columns")),
+                Some(Some(value)) => builder.append(value, decodings[at], said)?,
+                Some(None) => {
+                    return Err(Raised::value(format!(
+                        "a {said} row is shorter than its columns"
+                    )))
+                }
             }
         }
     }
@@ -521,6 +548,14 @@ mod tests {
         // Past six digits (a timestamp(9)), the rest is cut.
         assert_eq!(micros("1970-01-01 00:00:00.123456789"), Some(123_456));
         assert_eq!(micros("2024-02-29T12:00:00"), None);
+    }
+
+    #[test]
+    fn a_druid_instant_is_read_to_the_microsecond() {
+        assert_eq!(instant("1970-01-01T00:00:01.500Z"), Some(1_500_000));
+        assert_eq!(instant("2024-02-29T12:00:00.000Z"), Some(1_709_208_000_000_000));
+        assert_eq!(instant("2024-02-29 12:00:00"), None);
+        assert_eq!(instant("2024-02-29T12:00:00.000+01:00"), None);
     }
 
     #[test]

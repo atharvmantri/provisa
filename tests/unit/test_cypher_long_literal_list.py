@@ -17,6 +17,8 @@ nodes, and it parses to the tree the grammar gives any list literal."""
 
 from __future__ import annotations
 
+import gc
+import math
 import time
 
 import pytest
@@ -97,15 +99,28 @@ def _replayed(n: int) -> str:
 
 
 def _parse_seconds(n: int) -> float:
+    """The least CPU time of three parses by this thread: the parser's work, not the wall clock,
+    which counts what other test workers on a shared runner take from it, nor a full collection
+    of the objects every earlier test in the process left alive, which is frozen out of it (the
+    proportion failed in Unit run 52073640475 at 33 times, the long parse paying for a collection
+    the short one did not)."""
     statement = _replayed(n)
-    start = time.perf_counter()
-    parse_cypher_statement(statement)
-    return time.perf_counter() - start
+    least = math.inf
+    for _ in range(3):
+        start = time.thread_time()
+        parse_cypher_statement(statement)
+        least = min(least, time.thread_time() - start)
+    return least
 
 
 def test_a_long_literal_list_parses_in_time_linear_in_its_length():
     _parse_seconds(10)  # the grammar's first use
-    short, long = _parse_seconds(300), _parse_seconds(3000)
+    gc.collect()
+    gc.freeze()
+    try:
+        short, long = _parse_seconds(300), _parse_seconds(3000)
+    finally:
+        gc.unfreeze()
     # Four lists of n elements: linear growth makes the long one about 10 times the short one.
     assert long < 25 * max(short, 0.001)
     assert long / (4 * 3000) < 0.00025  # under a quarter of a millisecond an element
