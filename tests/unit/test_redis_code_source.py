@@ -79,9 +79,64 @@ def test_an_odd_prefix_and_field_are_served():
     assert manifest.export("user-sessions") is not None
 
 
-def test_a_column_of_no_redis_type_is_refused_by_name():
-    with pytest.raises(rc.ConfigRefused, match="'blob'"):
-        _config({rc.SERVED_TABLES: {"agent": [["key", "varchar"], ["photo", "blob"]]}})
+def test_a_column_of_no_redis_type_refuses_its_tables_read_by_name():
+    config = _config(
+        {
+            rc.SERVED_TABLES: {
+                "agent": [["key", "varchar"], ["photo", "blob"]],
+                "other": [["key", "varchar"], ["n", "varchar"]],
+            }
+        }
+    )
+    assert rc.RedisCode(config).manifest().export("agent") is not None
+    with pytest.raises(rc.ReadRefused, match="'photo' of type 'blob'"):
+        rc.compiled_read(config, "agent", _context(columns=["key"]))
+    assert rc.compiled_read(config, "other", _context(columns=["key"]))["match"] == "other:*"
+
+
+def test_a_json_column_and_one_declaring_no_type_are_read_as_text():
+    config = _config(
+        {
+            "tables": [
+                {
+                    "name": "doc",
+                    "key_pattern": "doc:*",
+                    "key_column": "id",
+                    "value_type": "hash",
+                    "columns": [{"name": "body", "data_type": "json"}, {"name": "title"}],
+                }
+            ]
+        }
+    )
+    columns = {c["name"]: c["decoding"] for c in config["tables"]["doc"]["columns"]}
+    assert columns == {"id": "text", "body": "json", "title": "text"}
+
+
+def test_a_source_with_no_tables_yet_has_code():
+    config = _config({})
+    assert config["tables"] == {}
+    assert rc.RedisCode(config).manifest().exports == ()
+
+
+def test_a_declared_hash_table_declaring_no_columns_serves_its_registered_ones():
+    mapping = {
+        "tables": [{"name": "agent", "key_pattern": "ag:*", "key_column": "k"}],
+    }
+    registered = [
+        {
+            "table_name": "agent",
+            "columns": [
+                {"column_name": "k", "data_type": "varchar"},
+                {"column_name": "name", "data_type": "varchar"},
+            ],
+        }
+    ]
+    recorded = rc.served_tables(mapping, registered)
+    assert recorded == {"agent": [["k", "varchar"], ["name", "varchar"]]}
+    config = _config({**mapping, rc.SERVED_TABLES: recorded})
+    table = config["tables"]["agent"]
+    assert table["key_pattern"] == "ag:*"
+    assert [c["name"] for c in table["columns"]] == ["k", "name"]
 
 
 def test_an_equality_on_the_key_names_the_keys():
@@ -109,7 +164,19 @@ def test_a_like_on_the_key_narrows_the_match():
     )
     assert plan["keys"] is None
     assert plan["match"] == "agent:1*"
-    assert plan["where"] == [{"column": "key", "op": "like", "values": ["agent:1%"]}]
+    assert plan["where"] == [
+        {"column": "key", "op": "like", "decoding": "text", "values": ["agent:1%"]}
+    ]
+
+
+def test_a_like_wider_than_the_tables_pattern_keeps_the_pattern():
+    plan = rc.compiled_read(
+        _config(AGENTS),
+        "agent",
+        _context(filters=[{"column": "key", "op": "like", "value": "%:1"}]),
+    )
+    assert plan["match"] == "agent:*"
+    assert plan["where"][0]["values"] == ["%:1"]
 
 
 def test_a_like_is_globbed_with_redis_specials_escaped():
@@ -148,6 +215,45 @@ def test_a_typed_columns_filter_is_left_to_the_engine():
     assert plan["limit"] is None
 
 
+def test_a_typed_columns_comparison_is_applied_by_the_worker():
+    config = _config(
+        {
+            rc.SERVED_TABLES: {
+                "t": [["key", "varchar"], ["n", "integer"], ["on", "boolean"], ["d", "date"]]
+            }
+        }
+    )
+    plan = rc.compiled_read(
+        config,
+        "t",
+        _context(
+            columns=["n"],
+            filters=[
+                {"column": "n", "op": "gte", "value": 5},
+                {"column": "on", "op": "eq", "value": True},
+                {"column": "d", "op": "lt", "value": {"$day": "1970-01-11"}},
+            ],
+            limit=2,
+        ),
+    )
+    assert plan["where"] == [
+        {"column": "n", "op": "gte", "decoding": "integer", "values": [5]},
+        {"column": "on", "op": "eq", "decoding": "boolean", "values": [True]},
+        {"column": "d", "op": "lt", "decoding": "date", "values": [10]},
+    ]
+    assert plan["limit"] == 2
+
+
+def test_a_range_over_text_is_left_to_the_engine():
+    plan = rc.compiled_read(
+        _config(AGENTS),
+        "agent",
+        _context(filters=[{"column": "name", "op": "lt", "value": "M"}], limit=1),
+    )
+    assert plan["where"] == []
+    assert plan["limit"] is None
+
+
 def test_a_zset_table_is_refused_at_its_read():
     config = _config(
         {
@@ -179,10 +285,15 @@ def test_a_literal_password_is_refused():
         rc.declared_secrets(rc.Server("redis.example", 6379, "plain"))
 
 
-def test_a_source_names_its_host_and_port():
-    with pytest.raises(rc.ConfigRefused, match="host"):
-        rc.server(None, 6379, None)
+def test_a_source_naming_no_host_or_port_reaches_the_ones_its_reader_does():
+    assert rc.server(None, None, None) == rc.Server("localhost", 6379, None)
     assert rc.server("redis.example", 6380, "").password is None
+
+
+def test_the_served_tables_record_is_written_by_the_build_not_a_person():
+    from provisa.codesource.languages import BUILTIN_RECORDED
+
+    assert rc.SERVED_TABLES in BUILTIN_RECORDED
 
 
 @pytest.mark.parametrize(

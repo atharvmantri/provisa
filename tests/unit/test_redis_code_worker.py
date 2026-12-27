@@ -298,7 +298,44 @@ def test_declared_columns_are_read_as_their_types(read, seeded):
     assert "'x' is not a 64-bit integer" in str(failed.value)
 
 
-def test_the_password_is_read_from_its_declared_secret(read, seeded):
-    with read("${secret:redis}") as (source, recorder):
-        source.rows("status")
+def test_the_password_is_read_from_its_declared_secret(read, seeded, server):
+    client = redis.Redis(port=server)
+    client.config_set("requirepass", "s3cret")  # a server refuses AUTH when it has no password
+    try:
+        with read("${secret:redis}") as (source, recorder):
+            rows = source.rows("status")
+    finally:
+        client.config_set("requirepass", "")
     assert recorder.commands()[0] == ["AUTH", "s3cret"]
+    assert sorted(r["id"] for r in rows) == ["status:1", "status:2"]
+
+
+def test_a_wrong_password_is_refused(read, seeded, server):
+    client = redis.Redis(port=server)
+    client.config_set("requirepass", "other")
+    try:
+        with read("${secret:redis}") as (source, _recorder):
+            with pytest.raises(w.CodeFailed) as failed:
+                source.rows("status")
+    finally:
+        client.config_set("requirepass", "")
+    assert "AuthenticationError" in str(failed.value)
+
+
+def test_a_typed_comparison_is_applied_before_rows_are_sent(read, seeded):
+    with read() as (source, _):
+        paid = source.rows(
+            "shift",
+            columns=["key", "paid"],
+            filters=[{"column": "paid", "op": "eq", "value": True}],
+        )
+        cheap = source.rows(
+            "shift",
+            columns=["key", "rate"],
+            filters=[
+                {"column": "rate", "op": "lt", "value": 10},
+                {"column": "paid", "op": "eq", "value": False},
+            ],
+        )
+    assert paid == [{"key": "shift:1", "paid": True}]
+    assert cheap == [{"key": "shift:2", "rate": 9.0}]

@@ -455,6 +455,10 @@ async def _prepared_dev_source(
         # recorded code (below) or prepare refuses it.
         from provisa.codesource.builtin import reached_of
 
+        if registered_anew:
+            from provisa.codesource.source import forget
+
+            forget(source_id)  # REQ-2489: what was prepared for the code before its new tables
         await seed_config_declared_builtin(
             source_id,
             source_type,

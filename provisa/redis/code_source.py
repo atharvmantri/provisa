@@ -29,9 +29,12 @@ THE READS. A read's filters, columns and limit (its read context, REQ-2100) are 
 :func:`compiled_read` into a plan in Redis's own query form: the keys an equality on the key
 column names, read by name; else a SCAN whose MATCH is the table's key pattern, narrowed to a LIKE
 on the key column; HMGET of only the fields the read needs. A filter Redis has no form for (a hash
-field's equality) is applied by the worker to each key's row before it is sent, so no row the
-filters drop is sent on; the limit stops the scan only when every filter is applied exactly and
-the read asks for no order.
+field's comparison) is applied by the worker to each key's row before it is sent, so no row the
+filters drop is sent on: a text column's equality, inequality, IN and LIKE, and every comparison
+of an integer, double, boolean, date or timestamp column. A range over text is left to the engine,
+whose collation may order text as Redis's bytes do not, and a decimal or json column's filter
+likewise; the limit stops the scan only when every filter is applied exactly and the read asks
+for no order.
 """
 
 # Requirements: REQ-2489, REQ-2267, REQ-251, REQ-2234
@@ -40,8 +43,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from provisa.redis.fetch import KEY_COLUMN, table_spec
 from provisa.redis.source import ValueType, required_key_pattern
@@ -81,16 +86,15 @@ class Server:
 
 def server(host: str | None, port: int | None, password: str | None) -> Server:
     """The server of a Redis source's row, its host resolved now as the source's reader resolves
-    it (an ``${env:...}`` in it). A source missing its host and port is refused by name."""
+    it (an ``${env:...}`` in it). REQ-250, REQ-2489 (4): a source naming no host or port reaches
+    the one its reader reaches today, RedisSourceConfig's default (localhost, 6379)."""
     from provisa.core.secrets import resolve_secrets
+    from provisa.redis.source import RedisSourceConfig
 
-    missing = [name for name, given in (("host", host), ("port", port)) if not given]
-    if missing:
-        raise ConfigRefused(f"a Redis source names its {', '.join(missing)}")
-    assert host is not None and port is not None  # refused above
+    defaults = RedisSourceConfig(id="")
     return Server(
-        host=resolve_secrets(host),
-        port=int(port),
+        host=resolve_secrets(host) if host else defaults.host,  # REQ-2489 (4): as today
+        port=int(port) if port else defaults.port,  # REQ-2489 (4): as today
         password=password if password else None,
     )
 
@@ -125,9 +129,9 @@ def _base(data_type: str) -> str:
     return re.split(r"[(\s]", data_type.strip().lower(), maxsplit=1)[0]
 
 
-def decoding(table: str, column: str, data_type: str) -> str:
-    """How the worker reads a Redis value, always text, as a column of ``data_type``; a type it
-    is read as none of is refused by name."""
+def decoding(data_type: str) -> str | None:
+    """How the worker reads a Redis value, always text, as a column of ``data_type``; None for a
+    type it is read as none of (a table with such a column is refused at its read)."""
     base = _base(data_type)
     if base in _TEXTS:
         return "text"
@@ -139,12 +143,19 @@ def decoding(table: str, column: str, data_type: str) -> str:
         return "decimal"
     if base in ("boolean", "bool"):
         return "boolean"
-    if base in ("date", "timestamp"):
+    if base in ("date", "timestamp", "json"):
         return base
-    raise ConfigRefused(
-        f"Redis table {table!r}: column {column!r} of type {data_type!r} is read as no type of "
-        "a Redis value (text, integer, double, decimal, boolean, date, timestamp)"
-    )
+    return None
+
+
+def _column(table: dict, name: str, field: str | None, data_type: str) -> None:
+    """The column ``name`` of ``data_type`` added to ``table``, reading the hash field ``field``
+    (None: the key, a string's value); a type read as none is named in the table's refusal."""
+    read = decoding(data_type)
+    if read is None:
+        table["refused"].append(f"column {name!r} of type {data_type!r}")
+        read = "text"  # declared, never read: the table's read is refused (compiled_read)
+    table["columns"].append({"name": name, "field": field, "decoding": read})
 
 
 def _declared_entries(mapping: dict) -> list[dict]:
@@ -153,6 +164,10 @@ def _declared_entries(mapping: dict) -> list[dict]:
     if "tables" not in mapping:
         return []
     return list(mapping["tables"])
+
+
+def _declares_columns(entry: dict) -> bool:
+    return bool(entry["columns"]) if "columns" in entry else False
 
 
 def _recorded(mapping: dict) -> dict[str, list[list[str]]]:
@@ -169,47 +184,52 @@ def _field(column: dict) -> str:
     return named if named else column["name"]
 
 
-def _declared_table(mapping: dict, entry: dict) -> dict:
-    """A ``mapping.tables`` entry as the code serves it: its pattern, key column and value type as
-    the source's reader takes them (fetch.table_spec)."""
-    name = entry["name"]
-    pattern, key_column, value_type = table_spec(mapping, name)
-    columns = [{"name": key_column, "field": None, "decoding": "text"}]
-    declared = entry["columns"] if "columns" in entry else []
-    for c in declared:
-        columns.append(
-            {
-                "name": c["name"],
-                "field": _field(c),
-                "decoding": decoding(name, c["name"], str(c["data_type"])),
-            }
-        )
-    if not declared and value_type == ValueType.STRING:
-        columns.append({"name": "value", "field": None, "decoding": "text"})
-    return {
+def _data_type(column: dict) -> str:
+    """A declared column's type: REQ-251, a column declaring none is VARCHAR, as the source's
+    reader types it (fetch.prefix_columns)."""
+    return str(column["data_type"]) if "data_type" in column else "VARCHAR"
+
+
+def _table(pattern: str, key_column: str, value_type: str) -> dict:
+    table = {
         "key_pattern": pattern,
         "key_column": key_column,
         "value_type": value_type,
-        "columns": columns,
+        "columns": [],
+        "refused": [],
     }
+    _column(table, key_column, None, "VARCHAR")
+    return table
+
+
+def _declared_table(mapping: dict, entry: dict) -> dict:
+    """A ``mapping.tables`` entry as the code serves it: its pattern, key column and value type as
+    the source's reader takes them (fetch.table_spec); a hash table declaring no columns has the
+    ones it is registered with (:data:`SERVED_TABLES`), as the reader types it from its fields."""
+    name = entry["name"]
+    pattern, key_column, value_type = table_spec(mapping, name)
+    table = _table(pattern, key_column, value_type)
+    if _declares_columns(entry):
+        for c in entry["columns"]:
+            _column(table, c["name"], _field(c), _data_type(c))
+    elif value_type == ValueType.STRING:
+        _column(table, "value", None, "VARCHAR")
+    else:
+        recorded = _recorded(mapping)
+        for column, data_type in recorded[name] if name in recorded else []:
+            if column != key_column:
+                _column(table, column, column, data_type)
+    return table
 
 
 def _convention_table(name: str, columns: list[list[str]]) -> dict:
     """A table registered from the key prefix ``name``: its keys ``<name>:*``, each a hash, its
     columns ``[name, type]`` as registered, ``key`` the key."""
-    return {
-        "key_pattern": required_key_pattern(name),
-        "key_column": KEY_COLUMN,
-        "value_type": ValueType.HASH,
-        "columns": [
-            {
-                "name": column,
-                "field": None if column == KEY_COLUMN else column,
-                "decoding": "text" if column == KEY_COLUMN else decoding(name, column, data_type),
-            }
-            for column, data_type in columns
-        ],
-    }
+    table = _table(required_key_pattern(name), KEY_COLUMN, ValueType.HASH)
+    for column, data_type in columns:
+        if column != KEY_COLUMN:
+            _column(table, column, column, data_type)
+    return table
 
 
 def tables_of(mapping: dict) -> dict[str, dict]:
@@ -223,13 +243,13 @@ def tables_of(mapping: dict) -> dict[str, dict]:
 
 
 def served_tables(mapping: dict, registered: list[dict]) -> dict[str, list[list[str]]] | None:
-    """The tables registered from key prefixes the code must serve, ``registered`` the source's
-    ``state.tables`` rows: what :data:`SERVED_TABLES` records now with each registered column
-    added, None when it records every one already. A declared table is served from its
-    declaration."""
+    """The registered tables whose columns the code serves as registered, ``registered`` the
+    source's ``state.tables`` rows (a table from a key prefix, a declared hash table declaring no
+    columns): what :data:`SERVED_TABLES` records now with each registered column added, None when
+    it records every one already. A table declaring its columns is served from its declaration."""
     from provisa.core.parameters import is_parameter
 
-    declared = {t["name"] for t in _declared_entries(mapping)}
+    declared = {t["name"] for t in _declared_entries(mapping) if _declares_columns(t)}
     recorded = {name: dict(columns) for name, columns in _recorded(mapping).items()}
     wanted = {name: dict(columns) for name, columns in recorded.items()}
     for table in registered:
@@ -295,6 +315,7 @@ _DECLARED: dict[str, dict] = {
     "boolean": {"kind": "boolean"},
     "date": {"kind": "day"},
     "timestamp": {"kind": "date"},
+    "json": {"kind": "any"},
 }
 
 
@@ -408,24 +429,88 @@ def like_glob(pattern: str) -> str:
     return "".join(out)
 
 
+#: The operators the worker applies to a text column: a range is left to the engine, whose
+#: collation may order text as Redis's bytes do not.
+_TEXT_OPS = frozenset({"eq", "ne", "in", "like"})
+#: The operators the worker applies to a column of a typed decoding.
+_TYPED_OPS = frozenset({"eq", "ne", "in", "gt", "gte", "lt", "lte"})
+_EPOCH = date(1970, 1, 1)
+_EPOCH_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _typed(value: Any, read: str) -> Any:
+    """``value`` (a filter's, as the wire carries it) as the worker compares it with a value read
+    as ``read``: an integer, a float, a boolean, days since the epoch for a date, microseconds
+    since the epoch (a UTC wall time) for a timestamp, text for text; None where it has no exact
+    form there."""
+    from provisa.codesource.worker import decode
+
+    value = decode(value)
+    if read == "text":
+        return value if isinstance(value, str) else None
+    if isinstance(value, bool):
+        return value if read == "boolean" else None
+    if read == "integer":
+        if isinstance(value, int):
+            return value
+        if isinstance(value, (float, Decimal)) and value == int(value):
+            return int(value)
+        return None
+    if read == "double":
+        return float(value) if isinstance(value, (int, float, Decimal)) else None
+    if read == "date":
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return (value - _EPOCH).days
+        return None
+    if read == "timestamp" and isinstance(value, datetime):
+        wall = value if value.tzinfo is None else value.astimezone(timezone.utc)
+        return (wall.replace(tzinfo=timezone.utc) - _EPOCH_AT) // timedelta(microseconds=1)
+    return None
+
+
 def _exact(given: dict, by_name: dict) -> dict | None:
     """``given`` (a read context's filter) as the worker applies it exactly, None where it
-    cannot: a text column's equality, inequality, IN, LIKE with text values."""
-    if by_name[given["column"]]["decoding"] != "text":
+    cannot: a text column's equality, inequality, IN, LIKE; a typed column's comparison."""
+    read = by_name[given["column"]]["decoding"]
+    op = given["op"]
+    allowed = _TEXT_OPS if read == "text" else _TYPED_OPS
+    if read in ("decimal", "json") or op not in allowed:
         return None
-    op, value = given["op"], given["value"]
-    if op in ("eq", "ne", "like") and isinstance(value, str):
-        return {"column": given["column"], "op": op, "values": [value]}
-    if op == "in" and isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return {"column": given["column"], "op": op, "values": sorted(set(value))}
-    return None
+    if op == "like" and not isinstance(given["value"], str):
+        return None
+    given_values = given["value"] if op == "in" else [given["value"]]
+    if not isinstance(given_values, list):
+        return None
+    values = [_typed(v, read) for v in given_values] if op != "like" else given_values
+    if any(v is None for v in values):
+        return None
+    return {"column": given["column"], "op": op, "decoding": read, "values": values}
+
+
+def _literal_head(glob: str) -> str:
+    """The literal text a Redis glob begins with, up to its first wildcard."""
+    head: list[str] = []
+    escaped = False
+    for ch in glob:
+        if escaped:
+            head.append(ch)
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch in "*?[":
+            break
+        else:
+            head.append(ch)
+    return "".join(head)
 
 
 def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     """REQ-2489 (3): the plan reading ``export``'s rows as ``context`` (its read context) asks, in
-    Redis's own query form: the keys named, else the SCAN MATCH; the fields read; the filters the
-    worker applies; the limit, where every filter is applied exactly and no order is asked. A
-    table of a value type read in neither form is refused by name, as its reader refuses it."""
+    Redis's own query form: the keys named, else the SCAN MATCH (a LIKE on the key narrowing the
+    table's pattern where it begins with more of it); the fields read; the filters the worker
+    applies; the limit, where every filter is applied exactly and no order is asked. A table
+    of a value type read in neither form, or with a column of a type read as none, is refused by
+    name."""
     if context is None or any(k not in context for k in CONTEXT_KEYS):
         raise ReadRefused(f"{export}: a Redis table is read with its read context, not {context!r}")
     table = config["tables"][export]
@@ -433,6 +518,11 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
         raise ReadRefused(
             f"Redis table {export!r}: value_type {table['value_type']!r} is not readable "
             "natively (hash and string are)"
+        )
+    if table["refused"]:
+        raise ReadRefused(
+            f"Redis table {export!r} is read as no type of a Redis value (text, integer, double, "
+            f"decimal, boolean, date, timestamp, json): its {', '.join(table['refused'])}"
         )
     by_name = {c["name"]: c for c in table["columns"]}
     unknown = [
@@ -459,8 +549,12 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
         if exact["op"] in ("eq", "in"):
             named = set(exact["values"])
             keys = named if keys is None else keys & named
-        elif exact["op"] == "like" and match == table["key_pattern"]:
-            match = like_glob(exact["values"][0])
+        elif exact["op"] == "like":
+            narrowed = like_glob(exact["values"][0])
+            if len(_literal_head(narrowed)) > len(_literal_head(match)) and _literal_head(
+                narrowed
+            ).startswith(_literal_head(match)):
+                match = narrowed
     limit = context["limit"]
     if not every_exact or context["order_by"]:
         limit = None

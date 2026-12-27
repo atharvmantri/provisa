@@ -8,6 +8,7 @@
 // SCAN page at a time, typed as the call's schema types them. The server is reached over plain
 // TCP, its password read from Provisa at each read, as the source's own reader reaches it.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,6 +45,8 @@ enum Decoding {
     Boolean,
     Date,
     Timestamp,
+    /// JSON text, sent as it is.
+    Json,
 }
 
 impl Decoding {
@@ -56,6 +59,7 @@ impl Decoding {
             "boolean" => Self::Boolean,
             "date" => Self::Date,
             "timestamp" => Self::Timestamp,
+            "json" => Self::Json,
             other => return Err(format!("a Redis column is not read as {other:?}")),
         })
     }
@@ -234,14 +238,50 @@ enum Op {
     Ne,
     In,
     Like,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
+/// A filter's value, as a row's value read as its column is compares with it (code_source._typed):
+/// a date as days and a timestamp as microseconds since the epoch, both integers.
+#[derive(Clone, Debug, PartialEq)]
+enum Typed {
+    Text(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
 }
 
 /// A filter the worker applies to each row exactly (code_source._exact).
 struct Condition {
-    /// Where its column is among the table's: None for the key column.
+    /// The hash field of its column: None for the key column.
     field: Option<String>,
+    /// Its column's name, for a refusal's words.
+    column: String,
+    decoding: Decoding,
     op: Op,
-    values: Vec<String>,
+    values: Vec<Typed>,
+}
+
+fn typed(value: &Value<'static>, decoding: Decoding) -> Result<Typed, Raised> {
+    let refused = || {
+        Raised::value(format!(
+            "a Redis filter's value {} is not of its column's type",
+            python::repr(value)
+        ))
+    };
+    Ok(match (decoding, value) {
+        (Decoding::Text, Value::Str(_)) => {
+            Typed::Text(value.as_str().ok_or_else(refused)?.to_owned())
+        }
+        (Decoding::Integer | Decoding::Date | Decoding::Timestamp, Value::Int(i)) => Typed::Int(*i),
+        (Decoding::Double, Value::Float(f)) => Typed::Float(*f),
+        (Decoding::Double, Value::Int(i)) => Typed::Float(*i as f64),
+        (Decoding::Boolean, Value::Bool(b)) => Typed::Bool(*b),
+        _ => return Err(refused()),
+    })
 }
 
 struct Plan {
@@ -321,16 +361,35 @@ impl Plan {
                 Some("ne") => Op::Ne,
                 Some("in") => Op::In,
                 Some("like") => Op::Like,
+                Some("gt") => Op::Gt,
+                Some("gte") => Op::Gte,
+                Some("lt") => Op::Lt,
+                Some("lte") => Op::Lte,
                 other => {
                     return Err(Raised::value(format!(
                         "a Redis filter is applied by no operator {other:?}"
                     )))
                 }
             };
+            let decoding = table
+                .columns
+                .iter()
+                .find(|c| c.name == column)
+                .map(|c| c.decoding)
+                .ok_or_else(|| Raised::value(format!("{name} has no column {column}")))?;
+            let Some(Value::List(given)) = condition.get("values") else {
+                return Err(Raised::value("a Redis filter gives its values"));
+            };
+            let values = given
+                .iter()
+                .map(|v| typed(v, decoding))
+                .collect::<Result<Vec<_>, _>>()?;
             conditions.push(Condition {
                 field: field_of(column)?,
+                column: column.to_owned(),
+                decoding,
                 op,
-                values: texts(condition.get("values"), "filter values")?,
+                values,
             });
         }
         let limit = match plan.get("limit") {
@@ -421,23 +480,86 @@ fn glob(text: &[u8], pattern: &[u8]) -> bool {
     }
 }
 
+/// SQL's order of doubles, as DuckDB and PostgreSQL keep it: NaN equals NaN and is above every
+/// other value, and -0 equals 0.
+fn sql_order(a: f64, b: f64) -> Ordering {
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => a.partial_cmp(&b).expect("neither is NaN"),
+    }
+}
+
 impl Condition {
-    /// Whether a row whose column holds `value` is kept; a null is kept by none.
-    fn keeps(&self, value: Option<&str>) -> bool {
-        let Some(value) = value else {
-            return false;
+    /// The row's `value` (Redis's text) as its column reads it, for the key `key`.
+    fn read(&self, value: &str, key: &str) -> Result<Typed, Raised> {
+        let refused = |to: &str| {
+            Raised::new(
+                "ValueError",
+                format!(
+                    "the Redis key {key:?}'s {} value {} is not a {to}",
+                    self.column,
+                    python::repr_text(value.as_bytes())
+                ),
+            )
         };
-        match self.op {
-            Op::Eq | Op::In => self.values.iter().any(|v| v == value),
-            Op::Ne => self.values.iter().all(|v| v != value),
-            Op::Like => {
-                let text: Vec<char> = value.chars().collect();
-                self.values.iter().all(|pattern| {
-                    let pattern: Vec<char> = pattern.chars().collect();
-                    like(&text, &pattern)
-                })
-            }
+        Ok(match self.decoding {
+            Decoding::Text | Decoding::Decimal | Decoding::Json => Typed::Text(value.to_owned()),
+            Decoding::Integer => Typed::Int(
+                value
+                    .trim()
+                    .parse()
+                    .map_err(|_| refused("64-bit integer"))?,
+            ),
+            Decoding::Double => Typed::Float(value.trim().parse().map_err(|_| refused("double"))?),
+            Decoding::Boolean => Typed::Bool(truth(value).ok_or_else(|| refused("boolean"))?),
+            Decoding::Date => Typed::Int(i64::from(days(value).ok_or_else(|| refused("date"))?)),
+            Decoding::Timestamp => Typed::Int(micros(value).ok_or_else(|| refused("timestamp"))?),
+        })
+    }
+
+    /// Whether a row whose column holds `value` is kept; a null is kept by none.
+    fn keeps(&self, value: Option<&str>, key: &str) -> Result<bool, Raised> {
+        let Some(value) = value else {
+            return Ok(false);
+        };
+        if self.op == Op::Like {
+            let text: Vec<char> = value.chars().collect();
+            return Ok(self.values.iter().all(|pattern| match pattern {
+                Typed::Text(pattern) => like(&text, &pattern.chars().collect::<Vec<_>>()),
+                _ => false,
+            }));
         }
+        let held = self.read(value, key)?;
+        let order = |given: &Typed| -> Option<Ordering> {
+            match (&held, given) {
+                (Typed::Text(a), Typed::Text(b)) => (a == b).then_some(Ordering::Equal),
+                (Typed::Int(a), Typed::Int(b)) => Some(a.cmp(b)),
+                (Typed::Float(a), Typed::Float(b)) => Some(sql_order(*a, *b)),
+                (Typed::Bool(a), Typed::Bool(b)) => Some(a.cmp(b)),
+                _ => None,
+            }
+        };
+        let equal = |given: &Typed| order(given) == Some(Ordering::Equal);
+        Ok(match self.op {
+            Op::Eq | Op::In => self.values.iter().any(equal),
+            Op::Ne => !self.values.iter().any(equal),
+            Op::Gt => self
+                .values
+                .iter()
+                .all(|v| order(v) == Some(Ordering::Greater)),
+            Op::Gte => self
+                .values
+                .iter()
+                .all(|v| matches!(order(v), Some(Ordering::Greater | Ordering::Equal))),
+            Op::Lt => self.values.iter().all(|v| order(v) == Some(Ordering::Less)),
+            Op::Lte => self
+                .values
+                .iter()
+                .all(|v| matches!(order(v), Some(Ordering::Less | Ordering::Equal))),
+            Op::Like => unreachable!("a LIKE is applied above"),
+        })
     }
 }
 
@@ -446,7 +568,7 @@ impl Condition {
 /// A reply, as RESP2 gives it.
 #[derive(Debug)]
 enum Reply {
-    Simple(String),
+    Simple(Vec<u8>),
     Error(String),
     /// An integer, which no command read here answers with.
     Integer,
@@ -552,7 +674,9 @@ impl Connection {
                 .split_first()
                 .ok_or_else(|| failed("the Redis server answered an empty line"))?;
             Ok(match kind {
-                b'+' => Reply::Simple(String::from_utf8_lossy(rest).into_owned()),
+                b'+' => Reply::Simple(rest.to_vec()),
+                // RESP3's null, which a server speaking it answers for a missing value.
+                b'_' => Reply::Bulk(None),
                 b'-' => Reply::Error(String::from_utf8_lossy(rest).into_owned()),
                 b':' => {
                     Self::number(rest)?;
@@ -669,8 +793,9 @@ impl Read {
                 let Reply::Bulk(Some(key)) = key else {
                     return Err(failed("the Redis server answered a key in no known form"));
                 };
-                // A SCAN may name a key twice.
-                if seen.insert(key.clone()) {
+                // A SCAN may name a key twice; one its MATCH found beyond the table's pattern (a
+                // LIKE's glob) is no key of the table, and is never read.
+                if glob(&key, self.table.pattern.as_bytes()) && seen.insert(key.clone()) {
                     let shown = String::from_utf8_lossy(&key).into_owned();
                     keys.push(utf8(key, &shown)?);
                 }
@@ -738,34 +863,42 @@ impl Read {
         let mut rows = Vec::with_capacity(keys.len());
         for key in keys {
             let kind = replies.next().expect("a reply to each TYPE");
-            let values = if hash && self.plan.read.is_empty() {
-                Vec::new()
+            let answer = if hash && self.plan.read.is_empty() {
+                None
             } else {
-                match replies.next().expect("a reply to each read") {
-                    Reply::Array(Some(items)) => items
-                        .into_iter()
-                        .map(|item| match item {
-                            Reply::Bulk(Some(v)) => utf8(v, &key).map(Some),
-                            _ => Ok(None),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                    Reply::Bulk(Some(v)) => vec![Some(utf8(v, &key)?)],
-                    // A key of another type answers WRONGTYPE; one that is gone, nothing.
-                    _ => Vec::new(),
-                }
+                Some(replies.next().expect("a reply to each read"))
             };
             match kind {
-                Reply::Simple(found) if found == wanted => {}
+                Reply::Simple(found) if found == wanted.as_bytes() => {}
                 Reply::Error(said) => return Err(Raised::new("ResponseError", said)),
                 _ => continue, // of another type, or gone since the SCAN
             }
+            let values = match answer {
+                None => Vec::new(),
+                Some(Reply::Array(Some(items))) => items
+                    .into_iter()
+                    .map(|item| match item {
+                        Reply::Bulk(Some(v)) | Reply::Simple(v) => utf8(v, &key).map(Some),
+                        _ => Ok(None),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                Some(Reply::Bulk(Some(v)) | Reply::Simple(v)) => vec![Some(utf8(v, &key)?)],
+                // Its type changed between its TYPE and its read: it is no row of this table.
+                Some(Reply::Error(said)) if said.starts_with("WRONGTYPE") => continue,
+                Some(Reply::Error(said)) => return Err(Raised::new("ResponseError", said)),
+                // Gone between its TYPE and its read.
+                Some(Reply::Bulk(None)) => continue,
+                Some(_) => return Err(failed("the Redis server answered a read in no known form")),
+            };
             let row = Row { key, values };
-            if self
-                .plan
-                .conditions
-                .iter()
-                .all(|c| c.keeps(self.value(&row, c.field.as_deref())))
-            {
+            let mut kept = true;
+            for condition in &self.plan.conditions {
+                if !condition.keeps(self.value(&row, condition.field.as_deref()), &row.key)? {
+                    kept = false;
+                    break;
+                }
+            }
+            if kept {
                 rows.push(row);
             }
         }

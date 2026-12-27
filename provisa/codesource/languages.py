@@ -99,7 +99,9 @@ BUILTIN_KIND = "builtin"
 #: What a source's ``mapping`` records of its pinned code.
 CONTENT_HASH = "content_hash"
 #: What the ``mapping`` of a built-in source records of the code Provisa wrote for it.
-BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH)
+#: REQ-2489: ``served_tables``, the tables a Redis source's code serves as its schema build
+#: registered them (provisa.redis.code_source.SERVED_TABLES), recorded by that build, not a person.
+BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH, "served_tables")
 
 #: REQ-2267: the source types saved as built-in code sources, each its module: its ``ENTRY``,
 #: ``write_code`` and ``declared_secrets``. Their code runs as Python code does.
@@ -110,6 +112,9 @@ BUILTIN_TYPES: dict[str, str] = {
     "odata": "provisa.odata_source.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2489: a Redis server, read live through Provisa's Rust worker on an engine with no
+    # native Redis connector of its own (codesource.builtin.written_here).
+    "redis": "provisa.redis.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach
