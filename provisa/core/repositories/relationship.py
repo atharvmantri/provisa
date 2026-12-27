@@ -114,7 +114,8 @@ async def _end_table(conn: "Connection", name: str, stored: int | None) -> dict 
 async def require_registered_columns(conn: "Connection", rel: Relationship) -> None:  # REQ-2400
     """Refuse (:class:`ColumnNotRegistered`) a relationship naming a column its table does not
     have registered: a key column of either end, a source column that fills a parameter of the
-    target, or a column of the junction. Asked where a person saves one, where a configuration
+    target, or a column of the junction. A computed column of the table is registered on it
+    (REQ-2378: a computed column can be joined on). Asked where a person saves one, where a configuration
     declares one and where a materialized view's joins make one.
 
     An end whose table is not registered raises :class:`TableNotRegistered` once every registered
@@ -148,7 +149,7 @@ async def require_registered_columns(conn: "Connection", rel: Relationship) -> N
                     )
                 )
             ).fetchall()
-        }
+        } | {computed["name"] for computed in table["computed_columns"]}
         absent = tuple(c for c in dict.fromkeys(columns) if c not in registered)
         if absent:
             raise ColumnNotRegistered(rel.id, table_name, absent, source_id=table["source_id"])

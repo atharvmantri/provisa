@@ -54,6 +54,7 @@ import type { Source } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { cdcTransportApplicable, sourceChangeSignals } from "../liveCapability";
 import {
+  BACKEND_TYPE,
   BRAND_CARRIER,
   brandSetupDefaults,
   CATEGORIES,
@@ -67,6 +68,7 @@ import {
   pickerTypeLabel,
   reachInfoFor,
   reachSuffix,
+  withoutFreshness,
   carrierOf,
   sourceTypeLabel,
 } from "./sources/sourceHelpers";
@@ -380,7 +382,8 @@ export function SourcesPage() {
       : emptySourceForm(),
   );
   // Whether the server says a source of this kind states its Cache TTL itself (REQ-1907).
-  const cacheTtlRequired = useCacheTtlRequired(form.type);
+  // Asked of the type the picker's entry registers as (REQ-2492).
+  const cacheTtlRequired = useCacheTtlRequired(BACKEND_TYPE[form.type]);
   // REQ-824: source-level CDC transport (Debezium), entered once per source
   const [cdc, setCdc] = useState<CdcState>({ ...EMPTY_CDC });
   const [authType, setAuthType] = useState("none");
@@ -524,7 +527,7 @@ export function SourcesPage() {
   const loading = sourcesLoading || (settingsLoading && settings === null);
 
   // Type dropdown annotated + gated by the current engine's reach (REQ-947): each option shows
-  // LIVE / REPLICA, and a type the engine cannot reach is disabled with the engine(s) that can.
+  // LIVE / PUSH / PULL (REQ-2492), and a type the engine cannot reach is disabled with the engine(s) that can.
   const typeSelectData = (): PickerGroup[] => [
     ...(connectors.length > 0
       ? [
@@ -551,7 +554,8 @@ export function SourcesPage() {
             label: `${pickerTypeLabel(s)}${reachSuffix(info)}`,
             // REQ-1938: the picker shows the plain name with a reach icon instead of the suffix.
             name: pickerTypeLabel(s),
-            reach: info,
+            // Unlabelled until the engine's reach is read (REQ-2492).
+            reach: info.tag === null ? undefined : { tag: info.tag, liveEngines: info.liveEngines },
             disabled: !info.selectable,
           };
         }),
@@ -585,8 +589,11 @@ export function SourcesPage() {
       log: undefined, // REQ-2451: another type's log is read by other settings
       ...(offered ? connectorFormValues(offered) : {}),
     };
+    // REQ-2492: a pushed type keeps no replica or freshness setting from the type it replaces.
+    const reached =
+      reachInfoFor(picked, sourceReach).tag === "push" ? withoutFreshness(pickedForm) : pickedForm;
     // REQ-1923: Wikidata fills its endpoint and scheduled replication.
-    setForm(type === WIKIDATA ? wikidataPreset(pickedForm) : pickedForm);
+    setForm(type === WIKIDATA ? wikidataPreset(reached) : reached);
     // REQ-229: hive_s3 DECLARES S3 storage — the Storage Authentication select offers only "aws"
     // for this type (SourceFormFields.tsx), so default straight to it instead of "none".
     // REQ-1923: SAP takes no anonymous caller; its form starts at the first auth it takes.

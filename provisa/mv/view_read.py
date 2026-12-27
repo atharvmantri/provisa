@@ -760,11 +760,50 @@ def defined_through(
         and in_doubt(mv, state)
     }
     definitions, below = _read_through(builds, state, marked)
+    return _through(_own_definitions(builds, state, definitions), definitions, below)
+
+
+def _through(
+    own: Mapping[str, str], definitions: Mapping[str, str], below: Mapping[str, frozenset[str]]
+) -> dict[str, str]:
     through: dict[str, str] = {}
-    for view, own in _own_definitions(builds, state, definitions).items():
-        said = [own, *(f"{nested}\n{definitions[nested]}" for nested in sorted(below[view]))]
+    for view, sql in own.items():
+        said = [sql, *(f"{nested}\n{definitions[nested]}" for nested in sorted(below[view]))]
         through[view] = hashlib.sha256("\0".join(said).encode()).hexdigest()
     return through
+
+
+def restated(
+    mvs: "Collection[MVDefinition]", state: Any
+) -> tuple[dict[str, str], dict[str, frozenset[str]]]:
+    """What the model in force on ``state`` gives each of ``mvs``: for each view's build, its
+    :func:`defined_through` by its view's key; for every one, by its id, the sources it reads
+    (REQ-1914): those of each table its SQL reads as lowered, down through every view and Class it
+    reads, and a join pattern's inputs."""
+    from provisa.compiler.naming import lowered_catalog  # noqa: PLC0415
+
+    builds = [mv for mv in mvs if mv.view is not None and mv.semantic_sql]
+    definitions, below = _read_through(builds, state)
+    own = _own_definitions(builds, state, definitions)
+    by_catalog = {
+        lowered_catalog(state.source_catalogs, source): source for source in state.runtime_sources
+    }
+    sources: dict[str, frozenset[str]] = {}
+    for mv in mvs:
+        if mv.view is not None and mv.semantic_sql:
+            bodies = [own[mv.view], *(definitions[nested] for nested in below[mv.view])]
+        elif mv.semantic_sql:
+            bodies = [_lowered_definition(mv, state)]
+        else:
+            bodies = []
+        read = {
+            by_catalog[table.catalog]
+            for body in bodies
+            for table in _input_tables(body)
+            if table.catalog in by_catalog  # a store's table, or a derived one, is no source
+        }
+        sources[mv.id] = frozenset(read | {table.source_id for table in mv.inputs})
+    return _through(own, definitions, below), sources
 
 
 def _lowered_definition(mv: "MVDefinition", state: Any) -> str:
@@ -858,8 +897,18 @@ def stored_view_sources(state: Any) -> frozenset[str]:
 def definition_read(mv: "MVDefinition", state: Any) -> "Definition":
     """The definition a build of ``mv`` starting now reads: its own SQL, through the views of the
     model in force -- which a model being built beside it has not replaced yet, though it may have
-    restated ``mv``'s. Rows built from it are marked as of it (``MVRegistry.mark_refreshed``)."""
+    restated ``mv``'s -- from its sources at the versions this worker knows now (REQ-1914: a
+    source that moves after the build starts gives its rows another definition). Rows built from
+    it are marked as of it (``MVRegistry.mark_refreshed``)."""
+    from provisa.api.org_runtime import sources_of  # noqa: PLC0415
+    from provisa.mv.models import sources_digest  # noqa: PLC0415
+
     now = mv.definition
+    read = sources_of(state)
+    if read is not None:  # None: a state that routes nothing, with no model built beside it
+        now = now._replace(
+            sources=sources_digest(mv.read_sources, read.runtime.source_versions_now)
+        )
     if now.through is None or now.view is None:
         return now
     return now._replace(through=defined_through([mv], state, rows=True)[now.view])

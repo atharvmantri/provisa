@@ -76,9 +76,16 @@ import {
 import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
 import { fetchMcpServer, type McpServerStatus } from "../api/admin";
-import { fetchAgentDefinitions, type AgentDefinition } from "../api/agents";
+import { CommandHintFields } from "./commands/CommandHints";
+import { NO_HINTS } from "./commands/hints";
+import {
+  fetchAgentDefinition,
+  fetchAgentDefinitions,
+  hasPage,
+  type AgentDefinition,
+} from "../api/agents";
 import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
-import { EMPTY_AGENT, draftOf, type AgentSection } from "./agents/agentDraft";
+import { EMPTY_AGENT, copyOf, draftOf, type AgentSection } from "./agents/agentDraft";
 import { mcpAddressOf } from "./agents/agentPage";
 import { CountStrip } from "../components/list/CountStrip";
 import { FilterLine } from "../components/list/FilterLine";
@@ -93,6 +100,7 @@ import {
   CODE_ENTERED,
   returnShapeOf,
   returnShapeText,
+  returnedColumns,
   isSourceRead,
 } from "./commands/types";
 import { enteredCommandInput, enteredFieldsOf, enteredSourceInput } from "./commands/enteredCode";
@@ -165,18 +173,32 @@ export function CommandsPage() {
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
   const [mcpServer, setMcpServer] = useState<McpServerStatus | null>(null);
   // The Agents page's links here open an agent to be edited, or the form of a new one.
+  const [error, setError] = useState("");
   const arrived = useLocation();
   const navigate = useNavigate();
-  const arrival = arrived.state as { editAgent?: string; newAgent?: boolean } | null;
+  const arrival = arrived.state as {
+    editAgent?: string;
+    newAgent?: boolean;
+    copyAgent?: string;
+  } | null;
   const [editingAgent, setEditingAgent] = useState<string | null>(arrival?.editAgent ?? null);
   const [newAgent, setNewAgent] = useState<AgentDefinition | null>(
     arrival?.newAgent ? EMPTY_AGENT : null,
   );
+  // The agent a new one starts as a copy of: the form opens once its definition is read.
+  const copied = arrival?.copyAgent;
+  useEffect(() => {
+    if (copied === undefined) return;
+    fetchAgentDefinition(copied).then(
+      (agent) => setNewAgent(copyOf(agent)),
+      (e) => setError(e instanceof Error ? e.message : String(e)),
+    );
+  }, [copied]);
   // Taken once: a reload shows the page, not the form again.
   useEffect(() => {
-    if (arrival?.editAgent === undefined && !arrival?.newAgent) return;
+    if (arrival?.editAgent === undefined && !arrival?.newAgent && copied === undefined) return;
     navigate(`${arrived.pathname}${arrived.search}`, { replace: true, state: null });
-  }, [arrival, arrived.pathname, arrived.search, navigate]);
+  }, [arrival, copied, arrived.pathname, arrived.search, navigate]);
   const [typeShown, setTypeShown] = useUrlFilter("type");
   const orgId = activeOrgId ?? "root";
   const domainHints = domains.map((d) => d.id);
@@ -184,7 +206,6 @@ export function CommandsPage() {
   const [webhooks, setWebhooks] = useState<TrackedWebhook[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [cmdSearch, setCmdSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
@@ -247,7 +268,7 @@ export function CommandsPage() {
         a.name,
         a.domainId,
         a.purpose,
-        a.chatPage ? t("agents.hasChatPage") : t("agents.headless"),
+        hasPage(a) ? t("agents.hasChatPage") : t("agents.headless"),
         a.roles.join(", ") || t("restrictedToCell.noRole"),
       ],
     })),
@@ -400,6 +421,7 @@ export function CommandsPage() {
         outputColumns, // REQ-1159
         languageBindings: fn.languageBindings ?? {}, // REQ-2168
         exposedAsTable: fn.exposedAsTable ?? null, // REQ-1986
+        hints: fn.hints ?? NO_HINTS, // REQ-2478
         enteredCode: entered?.enteredCode ?? "",
         enteredDependencies: entered?.enteredDependencies ?? "",
       };
@@ -431,6 +453,7 @@ export function CommandsPage() {
       outputColumns: [],
       languageBindings: {},
       exposedAsTable: null, // REQ-1986: a webhook has no table form
+      hints: wh.hints ?? NO_HINTS, // REQ-2478
       enteredCode: "",
       enteredDependencies: "",
     };
@@ -488,7 +511,9 @@ export function CommandsPage() {
   const agentChoices = {
     domains: domainHints,
     roles: roles.map((r) => r.id),
-    commands: [...functions, ...webhooks].map((c) => c.name),
+    commands: [...functions, ...webhooks, ...agents].map((c) => c.name),
+    agents,
+    roleNodes: roles,
   };
 
   // Duplicate: the same create form, filled with the command's definition and language bindings
@@ -551,6 +576,7 @@ export function CommandsPage() {
             writesTable: isStatement || isTemplate ? undefined : form.writesTable || null, // REQ-1924, REQ-871
             languageBindings: form.languageBindings, // REQ-2168
             exposedAsTable: form.exposedAsTable ?? undefined, // REQ-1986
+            hints: form.hints, // REQ-2478
           },
           editingName, // the open command is updated; a new one is created
         );
@@ -569,6 +595,7 @@ export function CommandsPage() {
             description: form.description || undefined,
             kind: form.kind,
             requiresApproval: form.requiresApproval, // REQ-209
+            hints: form.hints, // REQ-2478
           },
           editingName,
         );
@@ -636,6 +663,12 @@ export function CommandsPage() {
     setEditingName(null);
   };
 
+  // REQ-2478: what its author declares of a command, function or webhook alike.
+  const hintsOfForm = (
+    <FormLayout>
+      <CommandHintFields hints={form.hints} onChange={(hints) => setForm({ ...form, hints })} />
+    </FormLayout>
+  );
   const formFieldsProps = {
     form,
     setForm,
@@ -799,6 +832,7 @@ export function CommandsPage() {
               <CommandBindingsFields
                 name={form.name}
                 bindings={form.languageBindings}
+                returned={returnedColumns({ ...fn, outputColumns: form.outputColumns })}
                 onChange={(languageBindings) => setForm({ ...form, languageBindings })}
               />
             ) : fnSection === "columns" ? (
@@ -808,7 +842,10 @@ export function CommandsPage() {
                 roleOptions={formFieldsProps.roleOptions}
               />
             ) : (
-              <CommandFormFields {...formFieldsProps} />
+              <>
+                <CommandFormFields {...formFieldsProps} />
+                {hintsOfForm}
+              </>
             )}
             <FormFooter panel submit form="commands-form" saving={saving} onCancel={handleCancel} />
           </Stack>
@@ -948,6 +985,7 @@ export function CommandsPage() {
         editingName === wh.name ? (
           <Stack component="form" id="commands-form" gap="sm" onSubmit={handleSave}>
             <CommandFormFields {...formFieldsProps} />
+            {hintsOfForm}
             <FormFooter panel submit form="commands-form" saving={saving} onCancel={handleCancel} />
           </Stack>
         ) : (

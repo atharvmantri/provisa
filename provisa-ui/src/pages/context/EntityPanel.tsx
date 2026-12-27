@@ -56,6 +56,7 @@ import {
   AliasesTitle,
   TypedAliasLabel,
 } from "../../components/entities/AliasesFields";
+import { isAttribute } from "../../components/entities/groundingChoice";
 import { Tip } from "../../components/Tip";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
@@ -265,6 +266,10 @@ function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }
             </Text>
           )}
         </>
+      ) : isAttribute(g) ? (
+        <Text span fz="xs" c="dimmed">
+          {t("groundingRoles.keepAttribute")}
+        </Text>
       ) : g.not_a_source === "withdrawn" ? (
         <Text span fz="xs" c="dimmed">
           {t("entitiesPage.notASourceWithdrawn")}
@@ -491,7 +496,7 @@ export function EntityPanel({
         </DetailTabList>
         <Tabs.Panel value="records" pt="sm">
           <RecordsTab
-            key={`${entity.name}|${record ?? ""}`}
+            key={`${entity.name}|${record ?? ""}|${entity.scan.built_at ?? ""}`}
             entity={entity.name}
             record={record}
             onRecord={onRecord}

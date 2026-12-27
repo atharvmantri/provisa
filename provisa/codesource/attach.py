@@ -61,7 +61,24 @@ def _connector(state: Any, source_type: str) -> Any:
     engine = getattr(getattr(state, "federation_engine", None), "engine", None)
     # An opt-in reach (codehost_connectors): a code source asks for it by its mode.
     reaches = getattr(engine, "scan_connectors", {}) if engine is not None else {}
-    return reaches.get(source_type)
+    from provisa.federation.codehost_connectors import CodeHost
+
+    # REQ-2486: a type the engine reads with a native in-place connector of its own has no
+    # code host; another opt-in reach of the type (a scan) is no attach of its code.
+    found = reaches.get(source_type)
+    return found if isinstance(found, CodeHost) else None
+
+
+def reads_natively(state: Any, source_type: str) -> bool:
+    """REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in place with
+    a connector of its own, which wins over its built-in code source: the source is saved, applied
+    and built with no code written (REQ-2491: Druid on Trino). Only a type some engine has such a
+    connector for (builtin.NATIVE_READ_TYPES) is asked of the engine."""
+    from provisa.codesource.builtin import NATIVE_READ_TYPES
+
+    if source_type not in NATIVE_READ_TYPES:
+        return False
+    return state.federation_engine.engine.reads_natively(source_type)
 
 
 def engine_attaches(state: Any, source_type: str) -> bool:
@@ -250,17 +267,26 @@ async def seed_config_declared_builtin(
     graphql_remote_config: Any,
     *,
     base_url: str | None,
+    reached: Any = None,
 ) -> None:
-    """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
-    not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
+    """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata, trino) that
+    was not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
     it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
     both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
     ``graphql_remote_config`` is the deployment's graphql_remote limits; ``base_url`` the
-    source's own address (its row's), None where it was given none."""
+    source's own address (its row's), None where it was given none; ``reached`` where a Trino
+    source is reached (builtin.Reached, REQ-2486), None for another type."""
     from provisa.codesource import builtin
 
     await builtin.write(
-        source_id, source_type, mapping, path, ctx, graphql_remote_config, base_url=base_url
+        source_id,
+        source_type,
+        mapping,
+        path,
+        ctx,
+        graphql_remote_config,
+        base_url=base_url,
+        reached=reached,
     )
 
 
@@ -368,6 +394,7 @@ async def _restore_builtin(source_id: str, row: dict, ctx: Any, graphql_remote_c
         ctx,
         graphql_remote_config,
         base_url=row["base_url"],
+        reached=builtin.reached_of(row["type"], row),
     )
 
 
@@ -375,17 +402,21 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
     """Bring this server's folder to the recorded code of each built-in source of ``dev`` that
     nothing attaches: one with no registered table yet, or on an engine that attaches no code
     source. Such a source is still discovered, registered from and called by this server."""
-    from provisa.codesource.builtin import is_builtin
+    from provisa.codesource.builtin import TABLE_WRITTEN_TYPES, is_builtin
     from provisa.codesource.source import context_for
     from provisa.core.org_files import OrgFolderUnavailable
 
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
+    # REQ-2491: a Cosmos DB source's code serves only an engine's attach, written from its tables
+    # at the build that attaches it: one nothing attaches is read by its Python reader.
     unattached = {
         sid: row
         for sid, row in dev.items()
         if is_builtin(row["type"], row.get("mapping"))
+        and row["type"] not in TABLE_WRITTEN_TYPES
         and not (row["type"] in attached_types and sid in with_tables)
+        and not reads_natively(state, row["type"])  # REQ-2486: no code serves it here
     }
     if not unattached:
         return
@@ -405,11 +436,24 @@ async def _prepared_dev_source(
     """The dev-mode source ``source_id`` (its ``row`` of ``state.runtime_sources``) prepared, its
     code written first where it is a built-in whose code is not (:func:`_prepare_dev`), and
     generated again where this server's is not the recorded one (:func:`_restore_builtin`)."""
-    from provisa.codesource.builtin import is_builtin, written
+    from provisa.codesource.builtin import (
+        TABLE_WRITTEN_TYPES,
+        is_builtin,
+        write_from_tables,
+        written,
+    )
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.source import prepare as prepare_code
 
     source_type, mapping = row["type"], row["mapping"]
+    if source_type in TABLE_WRITTEN_TYPES:
+        # REQ-2491: its code is written from its row and its registered tables at each build
+        # where an engine attaches it, so a table registered or changed since is served. Its
+        # record is held in the registry's row (``mapping``, which the attach reads), never
+        # written to the model: every server writes the same code from the same rows, and a
+        # write would be the source's change (REQ-1914), refusing the attach it serves.
+        write_from_tables(source_id, source_type, mapping, row, state.tables, ctx)
+        return await prepare_code(source_id, source_type, mapping, ctx)
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
         or (is_builtin(source_type, mapping) and not written(org_id, source_id))
@@ -420,6 +464,8 @@ async def _prepared_dev_source(
         # code the same way an admin save does, then persist to the model store. Code that
         # is present and differs from its record is never recorded: it is replaced by the
         # recorded code (below) or prepare refuses it.
+        from provisa.codesource.builtin import reached_of
+
         await seed_config_declared_builtin(
             source_id,
             source_type,
@@ -428,6 +474,7 @@ async def _prepared_dev_source(
             ctx,
             graphql_remote_config,
             base_url=row["base_url"],
+            reached=reached_of(source_type, row),
         )
         model_db = getattr(state, "model_db", None)
         if model_db is not None:

@@ -77,6 +77,7 @@ from provisa.pgwire.governed_plan import (
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
+    from provisa.cache.hot_tables import Answering, Generation
     from provisa.executor.pool import SourceHandles
     from provisa.federation.query_residency import JudgedReplica
     from provisa.compiler.directives import CacheHint
@@ -100,6 +101,7 @@ _ROUTE = plans.Key("decision", "", "route")
 _UNANSWERED = plans.Key("decision", "", "unanswered")
 _MODEL_ROUTE = plans.Key("decision", "", "route by model")
 _HOT_ROUTE = plans.Key("decision", "", "route with hot rows")
+_TO_ITS_SOURCE = plans.Key("decision", "", "goes to its source")
 #: How the optimization stage names a table whose rows held hot it put in (REQ-1517).
 _HOT_INLINE = "hot-table inline: "
 
@@ -693,8 +695,7 @@ async def _optimize_and_route(
     from provisa.api_source.engine_cache import rewrite_all_from_cache
     from provisa.cache.values_cte import with_values_ctes
     from provisa.compiler.stage2 import extract_sources, reduce_sources_for_routing
-    from provisa.fakes.read_sql import reads_fakes
-    from provisa.transpiler.router import Route, RouteDecision, decide_route
+    from provisa.transpiler.router import Route
 
     # REQ-1914: before the stages below read any source for the statement.
     _read = _sources_read()
@@ -796,54 +797,22 @@ async def _optimize_and_route(
     # with no pool to the engine, and the org's environments share that engine, which still holds
     # the attach prod made of the same source.
     _refuse_unbound(state, sources)
-    from provisa.federation.registry_view import operator_floor
-
     routed = set(sources)
-    # REQ-1660: read once, here: the route carries it to the statement written for the file.
-    _declared = (
-        source_indexes.declared_of(state, min(routed)) if answered_by_file(routed, state) else None
-    )
-    decision = decide_route(
-        sources=routed,
-        source_types=state.source_types,
-        source_dialects=state.source_dialects,
-        statement=governed_sql,
-        tree=governed_tree,
+    decision = await _decided_route(
+        routed,
+        governed_sql,
+        governed_tree,
+        ctx,
+        state,
+        table_ids,
+        tree=exec_tree if optimized else governed_tree,
+        optimized=optimized,
+        view=_view,
+        rewrites=_rewrites,
         has_json_extract=has_json_extract,
-        source_dsns=getattr(state, "source_dsns", None),
         is_mutation=is_mutation,
-        operator_floor=operator_floor(state, table_ids),
-        steward_hint=steward_hint,  # the request's route hint (REQ-1203, REQ-030): tried, not forced
-        reads_fakes=reads_fakes(governed_sql),  # REQ-1494
-        # The engine decides a write's route (its connector may be the only way to the source,
-        # REQ-910); a read's route does not depend on it here.
-        engine=state.federation_engine.engine if is_mutation else None,
-        forced=()
-        if is_mutation
-        else (
-            *_forced_engine(routed, _view, _rewrites, ctx, state, table_ids),
-            *_file_keeps(
-                routed,
-                exec_tree if optimized else governed_tree,
-                optimized,
-                ctx,
-                state,
-                _declared,
-            ),
-        ),
-        **({} if is_mutation else await _proxy_plan(routed, governed_tree, ctx, state, table_ids)),
+        steward_hint=steward_hint,
     )
-    if decision.route == Route.DIRECT and _declared is not None:
-        decision = dataclasses.replace(decision, declared=_declared)
-    if routed == {"provisa-admin"} and current_catalog_request.get() is not None:
-        # REQ-2190: a catalog statement reads the meta domain, and the store that holds meta answers
-        # it, under the role such statements run as. One that reads no table is the engine's.
-        decision = RouteDecision(
-            route=Route.DIRECT,
-            source_id="provisa-admin",
-            dialect=state.source_dialects["provisa-admin"],
-            reason="a catalog statement reads the control plane",
-        )
     if "provisa-admin" in routed and (
         decision.route != Route.DIRECT or decision.source_id != "provisa-admin"
     ):
@@ -880,6 +849,78 @@ async def _optimize_and_route(
         # PostgreSQL names it ?column?.
         name_as_postgres(exec_tree)
     return exec_tree, decision, optimized, sources, tuple(opt_labels), held
+
+
+async def _decided_route(
+    routed: set[str],
+    governed_sql: str,
+    governed_tree: Any,
+    ctx: Any,
+    state: Any,
+    table_ids: tuple[int, ...],
+    *,
+    tree: Any,
+    optimized: bool,
+    view: Any,
+    rewrites: dict,
+    has_json_extract: bool,
+    is_mutation: bool,
+    steward_hint: str | None,
+) -> Any:
+    """The route of a statement that reads the sources ``routed`` after the optimization stage
+    (REQ-863). ``tree``: the statement a direct read would send, which that stage changed when
+    ``optimized``, by the materialized view ``view`` or the landed rows ``rewrites`` among others.
+    Nothing is fetched and no tree is changed."""
+    from provisa.fakes.read_sql import reads_fakes
+    from provisa.federation.registry_view import operator_floor
+    from provisa.transpiler.router import Route, RouteDecision, decide_route
+
+    # REQ-1660: read once, here: the route carries it to the statement written for the file.
+    _declared = (
+        source_indexes.declared_of(state, min(routed)) if answered_by_file(routed, state) else None
+    )
+    decision = decide_route(
+        sources=routed,
+        source_types=state.source_types,
+        source_dialects=state.source_dialects,
+        statement=governed_sql,
+        tree=governed_tree,
+        has_json_extract=has_json_extract,
+        source_dsns=getattr(state, "source_dsns", None),
+        is_mutation=is_mutation,
+        operator_floor=operator_floor(state, table_ids),
+        steward_hint=steward_hint,  # the request's route hint (REQ-1203, REQ-030): tried, not forced
+        reads_fakes=reads_fakes(governed_sql),  # REQ-1494
+        # The engine decides a write's route (its connector may be the only way to the source,
+        # REQ-910); a read's route does not depend on it here.
+        engine=state.federation_engine.engine if is_mutation else None,
+        forced=()
+        if is_mutation
+        else (
+            *_forced_engine(routed, view, rewrites, ctx, state, table_ids),
+            *_file_keeps(
+                routed,
+                tree,
+                optimized,
+                ctx,
+                state,
+                _declared,
+            ),
+        ),
+        **({} if is_mutation else await _proxy_plan(routed, governed_tree, ctx, state, table_ids)),
+    )
+    if decision.route == Route.DIRECT and _declared is not None:
+        decision = dataclasses.replace(decision, declared=_declared)
+    if routed == {"provisa-admin"} and current_catalog_request.get() is not None:
+        # REQ-2190: a catalog statement reads the meta domain, and the store that holds meta answers
+        # it, under the role such statements run as. One that reads no table is the engine's.
+        decision = RouteDecision(
+            route=Route.DIRECT,
+            source_id="provisa-admin",
+            dialect=state.source_dialects["provisa-admin"],
+            reason="a catalog statement reads the control plane",
+        )
+    return decision
 
 
 def _held_read(
@@ -1484,16 +1525,25 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
         await attach_started(state, {source_id for source_id, _ in served})
 
 
-async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state, role_id, **kw):
-    """REQ-2403: :func:`_optimize_and_route_cached`, asked once per version of the model for a
-    kept statement (``memo``, ``kept_shape``) of a model nothing is held beside. The routes, the
-    engine and the registry a decision reads are the model's (``federation.model_answers``), and a
-    decision is kept only when nothing filled, inlined or answered the statement; with no view
-    registered and no row held hot, nothing can have since."""
-    # Every surface's statement passes here, kept or not, once per request.
-    from provisa.mv.view_rebuild import refuse_redefined
+async def _route_by_model(
+    exec_tree: Any,
+    governed_sql: str,
+    gov_ctx,
+    ctx,
+    state,
+    role_id,
+    *,
+    keeps_compiled: bool = False,
+    **kw,
+):
+    """The statement routed (:func:`_routed_by_model`), kept or not, and the small tables it reads
+    made hot for the next one where its route says so (REQ-236): the engine's reads, and any read
+    of a table declared ``hot: true``. One the compiled adapter keeps on the engine
+    (``keeps_compiled``, :func:`_kept_compiled`) promotes as one sent to its source does. Asked of
+    a kept route too: the hot tier is emptied by a new model stamp with the route still standing."""
+    from provisa.api.data.materialization import promote_on_read
+    from provisa.transpiler.router import Route
 
-    await refuse_redefined(state, kw["governed_tree"], gov_ctx, building=kw.get("building"))
     # REQ-1366: a row rule may read a table the statement does not name, held hot, kept in a
     # replica, an API source or a windowed view: the checks below and in the routing stage
     # (replica, window, live, hot and API inlining) count every table the governed statement
@@ -1504,6 +1554,27 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
         if memo is None
         else _kept_read_by(memo, kw["table_ids"], kw["governed_tree"], gov_ctx)
     )
+    routed = await _routed_by_model(exec_tree, governed_sql, gov_ctx, ctx, state, role_id, **kw)
+    promote_on_read(
+        state,
+        routed[0],
+        (*kw["table_ids"], *kw["views_read"]),
+        by_engine=routed[1].route == Route.ENGINE and not _kept_compiled(state, keeps_compiled),
+    )
+    return routed
+
+
+async def _routed_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state, role_id, **kw):
+    """REQ-2403: :func:`_optimize_and_route_cached`, asked once per version of the model for a
+    kept statement (``memo``, ``kept_shape``) of a model nothing is held beside. The routes, the
+    engine and the registry a decision reads are the model's (``federation.model_answers``), and a
+    decision is kept only when nothing filled, inlined or answered the statement; with no view
+    registered and no row held hot, nothing can have since."""
+    # Every surface's statement passes here, kept or not, once per request.
+    from provisa.mv.view_rebuild import refuse_redefined
+
+    await refuse_redefined(state, kw["governed_tree"], gov_ctx, building=kw.get("building"))
+    memo = kw.get("memo")
     answers = (
         answers_in_force(state)
         if memo is not None
@@ -1802,14 +1873,123 @@ async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaita
     return tree.copy(), decision, optimized, set(sources), labels, dict(held)
 
 
-def _hot_generation(state: Any) -> int | None:
-    """The hot tier's generation (``HotTableManager.generation``), None with no hot tier."""
+def _kept_compiled(state: Any, keeps_compiled: bool) -> bool:
+    """Whether a read the engine runs is one the compiled adapter keeps (REQ-2404):
+    ``keeps_compiled``, it is of a front whose engine reads it keeps, and the engine bound is one
+    it keeps reads on. Such a read holds no table for the engine's reads and is given no rows held
+    for them (REQ-236): rows put into a statement are judged on each request, by Python alone."""
+    return keeps_compiled and state.federation_engine.keeps_reads
+
+
+async def _hot_rows(
+    state: Any,
+    memo: dict[str, Any] | None,
+    table_ids: tuple[int, ...],
+    views_read: tuple[int, ...],
+    governed_sql: str,
+    governed_tree: Any,
+    gov_ctx: Any,
+    ctx: Any,
+    *,
+    is_mutation: bool,
+    has_json_extract: bool = False,
+    steward_hint: str | None = None,
+    keeps_compiled: bool = False,
+) -> "Answering | None":
+    """The rows held hot a statement may be answered from (``HotTableManager.confirm``, REQ-231):
+    of the tables and views it reads and of each table a row rule reads (REQ-1366), as
+    :func:`_route_by_model` counts them. None with no hot tier. A write is given none: rows put in
+    for the table it writes are not that table, and what it reads is to be its source's own. A
+    read that goes straight to its own source is given those of the tables held for every read
+    alone (REQ-236): it reads the others' current rows there, and asks nothing about them. So is
+    one the compiled adapter keeps on the engine (``keeps_compiled``, :func:`_kept_compiled`)."""
     hot = getattr(state, "hot_manager", None)
-    return None if hot is None else hot.generation
+    if hot is None:
+        return None
+    if is_mutation:
+        return await hot.confirm(state.federation_engine, ())
+    named = (
+        _read_by(table_ids, governed_tree, gov_ctx)
+        if memo is None
+        else _kept_read_by(memo, table_ids, governed_tree, gov_ctx)
+    )
+    read = (*named, *views_read)
+    if _kept_compiled(state, keeps_compiled):
+        given = await hot.confirm(state.federation_engine, hot.of_every_read(read))
+        return given.of_every_read()
+    if hot.held_for_the_engine(read) and await _goes_to_its_source(
+        state,
+        memo,
+        named,
+        frozenset(hot.entries_for(hot.of_every_read(read))),
+        governed_sql,
+        governed_tree,
+        gov_ctx,
+        ctx,
+        has_json_extract=has_json_extract,
+        steward_hint=steward_hint,
+    ):
+        read = tuple(hot.of_every_read(read))
+    return await hot.confirm(state.federation_engine, read)
+
+
+async def _goes_to_its_source(
+    state: Any,
+    memo: dict[str, Any] | None,
+    table_ids: tuple[int, ...],
+    inlined: frozenset[int],
+    governed_sql: str,
+    governed_tree: Any,
+    gov_ctx: Any,
+    ctx: Any,
+    *,
+    has_json_extract: bool,
+    steward_hint: str | None,
+) -> bool:
+    """Whether a read is sent straight to its own source when no rows but those of ``inlined``,
+    the tables held hot for every read, are put into it (REQ-236). Kept with the statement, as
+    its route is (:func:`_route_slot`)."""
+    from provisa.compiler.stage2 import reduce_sources_for_routing
+    from provisa.transpiler.router import Route
+
+    slot = None
+    if memo is not None and steward_hint is None and current_catalog_request.get() is None:
+        slot = _route_slot(memo, state, _TO_ITS_SOURCE, inlined)
+        kept = slot.cached()
+        if kept is not None:
+            return kept
+    decision = await _decided_route(
+        reduce_sources_for_routing(governed_tree, gov_ctx, ctx, set(inlined)),
+        governed_sql,
+        governed_tree,
+        ctx,
+        state,
+        table_ids,
+        tree=governed_tree,
+        optimized=False,
+        view=None,
+        rewrites={},
+        has_json_extract=has_json_extract,
+        is_mutation=False,
+        steward_hint=steward_hint,
+    )
+    direct = decision.route == Route.DIRECT
+    if slot is not None:
+        slot.keep(direct)
+    return direct
+
+
+def _answered_from(given: "Answering | None") -> contextlib.AbstractContextManager[None]:
+    """The block a statement is routed in, given the rows held hot of :func:`_hot_rows`."""
+    if given is None:
+        return contextlib.nullcontext()
+    from provisa.cache.hot_tables import answering
+
+    return answering(given)
 
 
 def _hot_lowered(
-    memo: dict[str, Any], key: str, generation: int | None, labels: tuple[str, ...]
+    memo: dict[str, Any], key: str, generation: "Generation | None", labels: tuple[str, ...]
 ) -> DecisionSlot | None:
     """Where the direct lowering ``key`` names of a kept statement is kept when the optimization
     stage only put rows held hot into it (REQ-232, REQ-913): under the hot tier's ``generation``,
@@ -1823,15 +2003,18 @@ def _hot_lowered(
     return DecisionSlot(memo, plans.Key("decision", "", f"hot {key}"), (), (generation,))
 
 
-def _route_slot(memo: dict[str, Any], state: Any) -> DecisionSlot:
+def _route_slot(
+    memo: dict[str, Any], state: Any, key: plans.Key = _ROUTE, *more: Any
+) -> DecisionSlot:
     """Where a governed statement's route decision and sources are kept (REQ-2403), under what they
     were reached under: the registry -- the bound engine, the schema generation and the replica
     generation (REQ-826: which tables a replica serves, the operator's floor) -- and the settings
     governance reads (``governed_plan.governance_settings``). The rest of what routing reads is the
-    governed statement's own, fixed with the memo it is kept in."""
+    governed statement's own, fixed with the memo it is kept in. ``key`` and ``more``: another
+    decision reached under the same, and what else it was reached under."""
     return DecisionSlot(
         memo,
-        _ROUTE,
+        key,
         # The engine by identity, as every kept form compares it (_kept_engine_form).
         (state.federation_engine,),
         (
@@ -1839,6 +2022,7 @@ def _route_slot(memo: dict[str, Any], state: Any) -> DecisionSlot:
             state.schema_version,
             state.replica_routes.generation,
             *governance_settings(state),
+            *more,
         ),
     )
 
@@ -2104,7 +2288,7 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     call — so the outer statement only ever sees ordinary local relations. Returns True on any hit
     (the caller then forces engine execution). No-op when no command is composed in the statement."""
     from provisa.api.data.action_exec import invoke_tracked_function, usable_commands
-    from provisa.executor.command_localize import localize_commands
+    from provisa.executor.command_localize import localize_commands, refuse_agents_per_row
 
     # Only the commands this role may call: one it may not reads as an unregistered relation.
     commands = usable_commands(state, role_id, webhooks=False)
@@ -2112,6 +2296,7 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
         return False
 
     _refuse_composed_mutators(tree, commands)
+    refuse_agents_per_row(tree, commands)
     from provisa.api.data.action_governance import capped_by_its_statement
 
     # REQ-005: the role's row cap bounds the statement's answer, after it orders and limits the
@@ -2122,9 +2307,13 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     async def _run(name: str, args: dict) -> list[dict]:
         return await invoke_tracked_function(name, args, state, role_id, capped=capped)
 
+    from provisa.api.mcp.polly_helpers import one_budget
+
     # normalized_sql is postgres downstream (then transpiled per route), so build the inline
-    # relations in the postgres dialect for a faithful round-trip.
-    return await localize_commands(tree, commands, _run, dialect="postgres")
+    # relations in the postgres dialect for a faithful round-trip. REQ-2478: the agents the
+    # statement calls share one budget.
+    with one_budget(state, role_id):
+        return await localize_commands(tree, commands, _run, dialect="postgres")
 
 
 def _plan_span_attrs(
@@ -2730,8 +2919,8 @@ class _KeptResultShape:
     def wire_typed(self) -> list[tuple[str, str]] | None:
         """The shape of a statement that reads a table with a column the wire types by the model
         -- a subtyped column (REQ-2171), a sized numeric or a column recording a native type
-        (REQ-1961) -- for one whose columns are otherwise typed by what the engine returned (not
-        described first); None for any other statement, which is not derived. Read on the
+        (REQ-1961), a JSON column (REQ-1965) -- for one whose columns are otherwise typed by what
+        the engine returned (not described first); None for any other statement, which is not derived. Read on the
         caller's own thread.
 
         The tables are the ones the statement reads, not every table of the role (``table_map``
@@ -2767,11 +2956,16 @@ class _KeptResultShape:
 
 def _typed_by_model(column: Any) -> bool:
     """Whether the wire types a registered column by the model rather than by what the engine
-    returned: a subtype (REQ-2171), a sized numeric's typmod or a native type (REQ-1961)."""
+    returned: a subtype (REQ-2171), a sized numeric's typmod or a native type (REQ-1961), or JSON,
+    which an engine may return as text or as jsonb (REQ-1965)."""
+    from provisa.core.catalog_types import is_json_type
     from provisa.core.numeric_type import numeric_size_of
 
     return bool(
-        column.subtype or column.native_type or numeric_size_of(column.data_type) is not None
+        column.subtype
+        or column.native_type
+        or numeric_size_of(column.data_type) is not None
+        or is_json_type(column.data_type)
     )
 
 
@@ -3349,9 +3543,11 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
-    from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.served_statements import ExpressionNotStatement, StatementNotServed
     from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
+    from provisa.core.pg_error import PostgresError
+    from provisa.federation.duckdb_backend import syntax_error
 
     try:
         _front = front or await prepare_front_end(
@@ -3360,6 +3556,13 @@ async def _govern_anew(
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
+    except ExpressionNotStatement:
+        # An expression where a statement stands: a syntax error when PostgreSQL's grammar does
+        # not read the text, answered in its words and SQLSTATE (42601); else not served.
+        said = syntax_error(raw_sql)
+        if said is None:
+            raise
+        raise ValueError(f"SQL parse error: {said}") from PostgresError("42601", said)
     except (StatementNotServed, WritePartNotCarried):
         # Nor is a statement that is neither a query nor a data write, or a write holding a part
         # that is not carried to its source.
@@ -3402,7 +3605,16 @@ async def _govern_anew(
         normalized_sql = _parsed_input.sql(dialect="postgres")
         if _metric_semantic_sql is not None:
             _metric_semantic_sql = normalized_sql
+    from provisa.compiler import pivot
+
     with write_refusals_recorded(sql, role_id, _parsed_input, _governance(), state):  # REQ-1386
+        # REQ-2474: a PIVOT or UNPIVOT is, from here on, the plain SQL it stands for, over the
+        # columns this role is served.
+        if pivot.mentions(normalized_sql):  # REQ-913: walk-test, spares the walk
+            if pivot.rewrite(_parsed_input, pivot.served_columns(_governance())):
+                normalized_sql = _parsed_input.sql(dialect="postgres")
+                if _metric_semantic_sql is not None:
+                    _metric_semantic_sql = normalized_sql
         # REQ-1157: view/MV-backed relations are query-only
         _reject_view_writes(_parsed_input, state, _governance())
         # REQ-1529: and a branch writes only through a binding whose supplier admits it.
@@ -5142,35 +5354,51 @@ async def route_governed(
 
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
-    _hot_gen = (
-        _hot_generation(state) if _physical is _kept and not (_read_args or _nf_args) else None
-    )
-    (
-        _qualified,
-        decision,
-        _optimized,
-        _sources,
-        _opts,
-        _held_rows,
-    ) = await _route_by_model(
-        _physical,
+    _hot = await _hot_rows(
+        state,
+        governed.memo,
+        _table_ids,
+        _views_read,
         governed_semantic,
+        governed.tree,
         gov_ctx,
         ctx,
-        state,
-        role_id,
-        governed_tree=governed.tree,
-        table_ids=_table_ids,
-        views_read=_views_read,
-        has_json_extract="->>" in governed_semantic,
         is_mutation=_is_mutation,
-        nf_args=_nf_args,
+        has_json_extract="->>" in governed_semantic,
         steward_hint=route_hint,
-        read_args=_read_args,
-        building=building,
-        kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
-        memo=governed.memo,
     )
+    _hot_gen = (
+        _hot.generation
+        if _hot is not None and _physical is _kept and not (_read_args or _nf_args)
+        else None
+    )
+    with _answered_from(_hot):
+        (
+            _qualified,
+            decision,
+            _optimized,
+            _sources,
+            _opts,
+            _held_rows,
+        ) = await _route_by_model(
+            _physical,
+            governed_semantic,
+            gov_ctx,
+            ctx,
+            state,
+            role_id,
+            governed_tree=governed.tree,
+            table_ids=_table_ids,
+            views_read=_views_read,
+            has_json_extract="->>" in governed_semantic,
+            is_mutation=_is_mutation,
+            nf_args=_nf_args,
+            steward_hint=route_hint,
+            read_args=_read_args,
+            building=building,
+            kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
+            memo=governed.memo,
+        )
     _routed_out = _qualified
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
@@ -7504,6 +7732,7 @@ async def govern_graphql_stream(  # REQ-2399, REQ-1224
         serve_cached=False,
         hold_for_cache=True,
         sdl_joins=True,
+        keeps_compiled=True,
         **common,
     )
     plan.answer_parts = True
@@ -8421,6 +8650,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     extra_selections: dict | None = None,
     sdl_joins: bool,
     explain: bool | None = None,
+    keeps_compiled: bool = False,
 ) -> _Plan:
     """Governance + routing for already-physical SQL, with the org's tier ceilings bound.
 
@@ -8451,7 +8681,9 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     ``cache_hint_from_grpc_metadata``, or ``NO_CACHE_HINT`` for a surface with no hint syntax.
     ``serve_cached``: the caller's terminal serves a Route.CACHE plan — see
     :func:`route_governed`. ``hold_for_cache``: the caller looks for the answer itself, and has
-    a plan that may have one routed when it does not (``_Plan.route_when_missed``)."""
+    a plan that may have one routed when it does not (``_Plan.route_when_missed``).
+    ``keeps_compiled``: the statement is of a front whose reads on the engine the compiled
+    adapter keeps (:func:`_kept_compiled`)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     from provisa.core.statement_warnings import collecting
@@ -8526,6 +8758,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 extra_selections=extra_selections,
                 sdl_joins=sdl_joins,
                 explain=explain,
+                keeps_compiled=keeps_compiled,
             )
             if plan.route_when_missed is None:
                 with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
@@ -8611,6 +8844,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     extra_selections: dict | None = None,
     sdl_joins: bool,
     explain: bool | None = None,
+    keeps_compiled: bool = False,
 ) -> _Plan:
     """Governance + routing for already-physical SQL. ``statement`` and ``sdl_joins``: see
     :func:`_govern_and_route_compiled`; ``statement.text`` is its key. ``view``: the role's
@@ -8811,6 +9045,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 extra_selections=extra_selections,
                 explain=explain,
                 approval_asked=_asked,
+                keeps_compiled=keeps_compiled,
             )
         plan.scratch = tuple(_scratch)
         plan.reads_session = _reads_session
@@ -9524,6 +9759,7 @@ async def _route_compiled(
     extra_selections: dict | None = None,
     explain: bool | None = None,
     approval_asked: bool,
+    keeps_compiled: bool = False,
 ) -> _Plan:
     """The per-call half of the compiled stage: optimization, routing and the plan. ``memo`` is
     the governed statement's own (see :func:`_kept_lowering`). ``as_of`` reads bitemporal views
@@ -9747,40 +9983,59 @@ async def _route_compiled(
         await _hydrate_api_tables_before_engine(api_compiled, ctx, state)
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
+    _hot = await _hot_rows(
+        state,
+        memo,
+        _table_ids,
+        views_read,
+        governed_sql,
+        governed_tree,
+        gov_ctx,
+        ctx,
+        is_mutation=_is_write,
+        steward_hint=steward_hint,
+        keeps_compiled=keeps_compiled,
+    )
     _hot_gen = (
-        _hot_generation(state)
-        if _exec_tree is _kept and not _read_args and not _nf_args and not extra_selections
+        _hot.generation
+        if _hot is not None
+        and _exec_tree is _kept
+        and not _read_args
+        and not _nf_args
+        and not extra_selections
         else None
     )
     # Route on the OUTPUT of the optimization stage (REQ-863): sources whose every referenced
     # table was inlined/pruned drop out of the routing set.
-    (
-        _exec_tree,
-        decision,
-        _optimized,
-        sources,
-        _opts,
-        _held_rows,
-    ) = await _route_by_model(
-        _exec_tree,
-        governed_sql,
-        gov_ctx,
-        ctx,
-        state,
-        role_id,
-        governed_tree=governed_tree,
-        table_ids=_table_ids,
-        views_read=views_read,
-        nf_args=_nf_args,
-        # REQ-031: a write goes to its source's own driver. The engine reaches an attached source
-        # (sqlite, a DuckDB file) through a view, which takes no write.
-        is_mutation=_is_write,
-        steward_hint=steward_hint,
-        extra_selections=extra_selections,
-        read_args=_read_args,
-        kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
-        memo=memo,
-    )
+    with _answered_from(_hot):
+        (
+            _exec_tree,
+            decision,
+            _optimized,
+            sources,
+            _opts,
+            _held_rows,
+        ) = await _route_by_model(
+            _exec_tree,
+            governed_sql,
+            gov_ctx,
+            ctx,
+            state,
+            role_id,
+            governed_tree=governed_tree,
+            table_ids=_table_ids,
+            views_read=views_read,
+            nf_args=_nf_args,
+            # REQ-031: a write goes to its source's own driver. The engine reaches an attached source
+            # (sqlite, a DuckDB file) through a view, which takes no write.
+            is_mutation=_is_write,
+            steward_hint=steward_hint,
+            extra_selections=extra_selections,
+            read_args=_read_args,
+            kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
+            memo=memo,
+            keeps_compiled=keeps_compiled,
+        )
     _routed_out = _exec_tree if not _history_read else None
     # REQ-2401: the ontology's history is in the routed tree alone, so a direct route reads that
     # tree, never the governed statement lowered afresh.

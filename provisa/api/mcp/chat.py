@@ -54,12 +54,15 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
-from provisa.agents import chat_page, mcp_address
+from provisa.agents import as_command, chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
+from provisa.agents.contract import IMAGE_COLUMNS, image_of
 from provisa.api.mcp import (
     admin_api,
     command_tools,
+    result_templates,
     docs_tools,
+    edge_types,
     model_tool_specs,
     polly_files,
     polly_helpers,
@@ -82,10 +85,11 @@ from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
-from provisa.api.mcp.sql_quoting import quote_identifiers
+from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
+from provisa.nl.sql_group_by import PIVOT_GUIDANCE
 from provisa.core.org_secrets import (
     NO_KEY,
     AiKeyRequired,
@@ -195,7 +199,7 @@ _TOOLS: list[Any] = [
             "Generate ready-to-run queries for NINE Explore surfaces (sql, graphql, cypher, "
             "grpc, jsonapi, openapi, nl, python, notebook; never sparql) from one natural-language "
             "question -- the "
-            "SAME pipeline the NL Explore page runs, with its own LLM call resolving table "
+            "SAME pipeline Ask your data runs, with its own LLM call resolving table "
             "selection, joins, and aggregation shape. Use this instead of graphql_field_names/"
             "cypher_field_names plus hand-built SQL for anything beyond a flat single-table "
             "browse: aggregation, GROUP BY, a business-term filter ('top customers by revenue'), "
@@ -208,7 +212,7 @@ _TOOLS: list[Any] = [
             "for grpc it IS the exact rpc call signature: a row read's signature is the method "
             "alone, so it reads every field and row limit the page sets; carry fields, a filter "
             "or a limit in state.grpcBody) — never rewrite, simplify, or "
-            "re-derive it. nl's query is the question for /nl, python's is the script for "
+            "re-derive it. nl's query is the question for Ask your data, python's is the script for "
             "/python (state.code), and notebook has `cells` for /notebook (state.cells)."
         ),
         "input_schema": {
@@ -794,9 +798,8 @@ _TOOLS: list[Any] = [
     {
         "name": "add_glossary_term_edge",
         "description": (
-            "Connect two ontology terms with a typed relationship (e.g. 'broader', "
-            "'narrower', 'synonym' — check list_glossary_terms/existing edges for the vocabulary "
-            "this org already uses before inventing a new rel_type). This is also the mechanism "
+            "Connect two ontology terms, term_id to to_term_id, with a typed relationship. "
+            "This is also the mechanism "
             "for finalizing a draft term without waiting for a column: connect it to an "
             "already-live term and it becomes live through that edge."
         ),
@@ -805,7 +808,7 @@ _TOOLS: list[Any] = [
             "properties": {
                 "term_id": {"type": "integer"},
                 "to_term_id": {"type": "integer"},
-                "rel_type": {"type": "string"},
+                "rel_type": edge_types.CHOICE,
             },
             "required": ["term_id", "to_term_id", "rel_type"],
         },
@@ -818,7 +821,7 @@ _TOOLS: list[Any] = [
             "properties": {
                 "term_id": {"type": "integer"},
                 "to_term_id": {"type": "integer"},
-                "rel_type": {"type": "string"},
+                "rel_type": edge_types.NAME,
             },
             "required": ["term_id", "to_term_id", "rel_type"],
         },
@@ -1052,7 +1055,7 @@ _CLIENT_TOOLS: list[Any] = [
             "/tables (the ERD at /tables?view=erd), /relationships, /context/ontology, /schema. Explore's query surfaces "
             "(never guess a route for these — NOT /explore, the MCP explorer, a separate chat, and NOT "
             "/admin/explorer, which doesn't exist): /query (GraphQL), /graph (Cypher), /sparql "
-            "(SPARQL), /sql, /grpc, /jsonapi, /openapi, /nl (Natural Language). When you have "
+            "(SPARQL), /sql, /grpc, /jsonapi, /openapi. Ask your data is an agent, /agents/ask_your_data. When you have "
             "already prepared a "
             "query for one of these, pass it via `state` instead of telling the user the text and "
             "asking them to paste it — each of these seven reads its own state key (see the "
@@ -1626,6 +1629,11 @@ _GUIDANCE = (
     "search_reference_library, answer from the passages it returns and cite each one you use by "
     "its path (document > part > chapter > section), with its page when it has one, and only "
     "those you use. "
+    # REQ-2433: the reader opens a query shown in an answer in its editor, or inserts it there. A
+    # section of its own, naming no tool, so every reader's guidance keeps it (REQ-2246).
+    + CUT
+    + "Show every query you write in a code block tagged with its language (```sql, ```graphql, "
+    "```cypher or ```sparql). "
     # REQ-2467: a wrong or missing answer, fixed at its source.
     + CUT
     + improvement_tools.GUIDANCE
@@ -1909,14 +1917,13 @@ _GUIDANCE = (
     + polly_helpers.SYSTEM_SECTION
     + "\n\n"
     + about(EXPLORE)
-    + "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
+    + "THE QUERY SURFACES: Provisa has NINE query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
     "state shape transfer to another. Route + navigate `state` key per surface: GraphQL /query "
     "(state.query), Cypher /graph (state.query), SPARQL /sparql (state.query), SQL /sql "
     "(state.sql), gRPC /grpc (state.grpcMethod, state.grpcBody), JSON:API /jsonapi "
     "(state.jsonapiUrl), OpenAPI /openapi (state.openApiUrl, state.openApiBody), "
-    "NL /nl (no state deep-link — type the question directly if asked to use the NL surface "
-    "itself), the Python tab /python (state.code into the active script tab; state.newTab=true "
+    "the Python tab /python (state.code into the active script tab; state.newTab=true "
     "and state.title for a new one when the user asks) and the Notebook tab /notebook (state.cells) "
     "-- use the one the user names, the Python tab only when they name neither, never call the "
     "Python tab a notebook, start the Python tab's code with `import provisa_client` and "
@@ -1940,11 +1947,13 @@ _GUIDANCE = (
     "a read-back the state must be exact: what you hand them is compared with what they show.\n"
     "For anything beyond browsing one table's plain columns — aggregation, GROUP BY, a "
     "business-term filter, or a question spanning more than one table — call "
-    "generate_explore_queries with the user's question FIRST; it runs the same pipeline the NL "
-    "page does and hands back a ready query per surface. Only fall back to the per-table lookups "
+    "generate_explore_queries with the user's question FIRST; it runs the same pipeline "
+    "Ask your data does and hands back a ready query per surface. Only fall back to the per-table lookups "
     "below for a plain single-table browse with no aggregation.\n"
     "- SQL: your existing schema/table/column names (from list_tables/describe_table) ARE the "
-    "real SQL-plane names already — no extra lookup needed. Give a query a name when the surface "
+    "real SQL-plane names already — no extra lookup needed. "
+    + PIVOT_GUIDANCE
+    + " Give a query a name when the surface "
     "supports it (GraphQL: `query Name { ... }` instead of an anonymous `{ ... }`) — good practice, "
     "and it makes the request traceable in logs.\n"
     "- GraphQL: call graphql_field_names for the table first (its SQL-plane name is usually "
@@ -2113,8 +2122,29 @@ _CANNOT_EXPLORE = (
     "THIS PERSON CANNOT OPEN EXPLORE, the pages where queries are written: that is the "
     "query_development right. " + _ANSWER_HERE
 )
-# REQ-2465: an agent answers on its own page, whatever else the person may open.
-_ON_ITS_OWN_PAGE = "THIS CHAT IS A PAGE OF ITS OWN, apart from the rest of Provisa. " + _ANSWER_HERE
+# REQ-2465: an agent answers on its own page, whatever else the person may open. Its query
+# generator runs the query it writes, so nothing is asked or run twice.
+_ON_ITS_OWN_PAGE = (
+    "THIS CHAT IS A PAGE OF ITS OWN, apart from the rest of Provisa. Answer their questions here, "
+    "in the chat, with the rows themselves or a picture of them, and never open, link to or name "
+    "an Explore page, or hand them a query to run. For aggregation, a business-term filter or a "
+    "question spanning more than one table, call generate_explore_queries with the question: it "
+    "writes the query, runs it and returns the rows, which are the answer. Read other data with "
+    "run_sql, whose names are the ones list_tables and describe_table give."
+)
+# REQ-2478: an agent called as a command answers a program, which reads its results alone.
+_CALLED_AS_A_COMMAND = (
+    "YOU WERE CALLED AS A COMMAND, by a query or a program. There is nobody to ask: where the ask "
+    "leaves something open, take the plainest reading. You can only read. Work until you have the "
+    "answer or know there can be none, and then say why in one sentence."
+)
+_AN_AGENTS_GENERATOR = (
+    "Answer one natural-language question with rows: writes the query, its table selection, joins "
+    "and aggregation resolved by its own LLM call, runs it under your role, and returns columns, "
+    "rows, total_rows, truncated, and the query with its language. The question is a whole one, "
+    "with every condition it is to be answered under. An error is why it has no answer; say so "
+    "plainly."
+)
 _TOOLS_WITHOUT_EXPLORE: dict[str, str] = {
     "generate_explore_queries": (
         "Write the query that answers one natural-language question, its table selection, joins "
@@ -2170,9 +2200,14 @@ def _tools_for(person: Person, *, hosted: bool, agent: AgentTurn | None = None) 
     tools = [*(_WEB_TOOLS if hosted else []), *_TOOLS, *_CLIENT_TOOLS]
     if agent is not None:
         theirs = [
-            _without_explore(t)
+            {**t, "description": _AN_AGENTS_GENERATOR}
+            if t["name"] == "generate_explore_queries"
+            else _without_explore(t)
             for t in tools
-            if tool_groups.agent_has(t["name"]) and person.offered(t["name"])
+            if tool_groups.agent_has(t["name"])
+            and person.offered(t["name"])
+            # REQ-2478: called as a command, it has no browser and nobody to ask.
+            and not (agent.called and t["name"] in _CLIENT_TOOL_NAMES)
         ]
         return [*theirs, *agent.tools()]
     offered = [person.described(t) for t in tools if person.offered(t["name"])]
@@ -2201,7 +2236,8 @@ def _system_prompt(
     if agent is not None:
         guidance = _guidance_for(available.difference(chat_page.ONLY_READS))
         rules = f"{agent.who()}{guidance.removeprefix(_WHO_POLLY_IS)}"
-        system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{_ON_ITS_OWN_PAGE}")
+        place = _CALLED_AS_A_COMMAND if agent.called else _ON_ITS_OWN_PAGE
+        system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{place}")
     else:
         available |= person.queries | person.mutations
         if person.explores():
@@ -2426,7 +2462,8 @@ def _users_graph_session(state: Any, request: Any, *, writes: bool = False) -> A
 
 
 async def _run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
-    """The rows of the command ``name`` (call_command's names), run as ``role`` now."""
+    """The rows of the command ``name`` (call_command's names), run as ``role`` now. One with a
+    template is shown in it (REQ-2466): the chat panel's artifact."""
     called = command_tools.cypher_only(state, role).get(name)
     if called is not None:
         # As its Cypher CALL runs: in the user's graph session, which holds its projections.
@@ -2436,7 +2473,16 @@ async def _run_command(state: Any, role: str, name: str, arguments: dict, *, req
     else:
         ran = await command_tools.call_served(state, role, name, arguments)
     # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
-    return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+    answer = mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+    command = command_tools.served(state, role, name)
+    shown = None if command is None else result_templates.artifact(command, answer["rows"])
+    if shown is not None:
+        answer["artifact"] = shown
+        answer["shown"] = (
+            "The rows are shown to the user in the command's own view, in the chat: do not write "
+            "them out again as a table."
+        )
+    return answer
 
 
 async def run_confirmed_command(
@@ -2552,8 +2598,15 @@ async def _offer_download(state: Any, role: str, args: dict, *, request: Any) ->
 def _split_artifact(result: Any) -> tuple[Any, dict | None]:
     """A tool result as the model gets it, and the artifact the chat panel shows, when it has one
     (a picture, a download): the artifact goes to the browser alone, never into the model's
-    context."""
-    if not isinstance(result, dict) or "artifact" not in result:
+    context. An image a command returned as its one row is one too (REQ-2478)."""
+    if not isinstance(result, dict):
+        return result, None
+    image = image_of(result.get("rows"))
+    if image is not None:
+        content = image.pop("content")
+        told = {**result, "columns": list(image), "rows": [image]}
+        return told, {"type": "artifact", "kind": "image", "content": content, **image}
+    if "artifact" not in result:
         return result, None
     kept = dict(result)
     return kept, {"type": "artifact", **kept.pop("artifact")}
@@ -2606,14 +2659,54 @@ async def _outcome(
                     attachments=attachments,
                 )
             )
-            return polly_lookups.Outcome(dumps_plain(result), False, artifact)
+            return polly_lookups.Outcome(
+                dumps_plain(result), False, artifact, _row_summary(call, result)
+            )
     except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
         return polly_lookups.Outcome(_tool_error(exc), True, None)
 
 
-def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute) -> Any:
+#: The tools whose answer is rows capped by mcp_tools.capped_rows: their summary reaches the
+#: browser with the call's end (REQ-2434).
+_ROW_ANSWERS = frozenset({"run_sql", "call_command"})
+
+
+def _row_summary(call: dict, result: Any) -> dict | None:
+    """A row answer's count summary for the browser (REQ-2434: a partial or sampled result offers
+    Apply to all the data); None for a tool that answers no rows. ``sampled`` is run_sql's alone,
+    read from its statement (sql_quoting.is_sample); a command's rows are no sample."""
+    if call["name"] not in _ROW_ANSWERS:
+        return None
+    summary = {
+        "row_count": result["row_count"],
+        "total_rows": result["total_rows"],
+        "truncated": result["truncated"],
+        "sampled": False,
+    }
+    if call["name"] == "run_sql":
+        summary["sampled"] = is_sample(call["input"]["sql"], result["total_rows"])
+    return summary
+
+
+def _as_agent(
+    agent: AgentTurn,
+    state: Any,
+    role: str,
+    person: Person,
+    convo: list[Any],
+    execute: polly_lookups.Execute,
+) -> Any:
     """``execute`` for an agent's turn (REQ-2465): every call is one made at the agent, as at its
-    MCP address, and the two tools that are its own are answered here."""
+    MCP address, and the two tools that are its own are answered here. The image a command returned
+    is kept for the result it is (REQ-2478). A ``person`` who may not open the Explore pages is
+    shown no query behind an answer (REQ-2469)."""
+
+    def _shown(call: dict, outcome: polly_lookups.Outcome) -> polly_lookups.Outcome:
+        artifact = outcome.artifact
+        if artifact is None or artifact["type"] != chat_page.MADE:
+            return outcome
+        hidden = {} if person.explores() else {"queries": {}}
+        return outcome._replace(artifact={**artifact, **hidden, "call": call["id"]})
 
     async def _execute(
         call: dict, within: contextlib.AbstractContextManager[Any]
@@ -2621,15 +2714,29 @@ def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute
         with (
             mcp_address.serving(agent.served),
             selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),
+            # REQ-2478: whatever it is asked, or reads, the turn calls only what the agent names.
+            as_command.naming(agent.name, agent.served.commands),
         ):
             if call["name"] not in chat_page.ONLY_READS:
-                return await execute(call, within)
+                outcome = await execute(call, within)
+                shown = outcome.artifact or {}
+                if call["name"] == "call_command" and shown.get("kind") == "image":
+                    command = command_tools.served(state, role, call["input"]["name"])
+                    assert command is not None  # it has just run
+                    agent.pictures[command["name"]] = {c: shown[c] for c in IMAGE_COLUMNS}
+                return _shown(call, outcome)
             try:
                 if call["name"] == mcp_address.SKILL_TOOL:
                     return polly_lookups.Outcome(
                         dumps_plain(agent.read_skill(call["input"])), False, None
                     )
-                version = agent.updated(call["input"], convo, _ANSWER_NOW_PREFIX)
+                # On a thread: a chart is drawn by a process of its own.
+                version = await asyncio.to_thread(
+                    functools.partial(agent.updated, with_queries=person.explores()),
+                    call["input"],
+                    convo,
+                    _ANSWER_NOW_PREFIX,
+                )
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
                 return polly_lookups.Outcome(_tool_error(exc), True, None)
             return polly_lookups.Outcome(
@@ -2639,6 +2746,14 @@ def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute
             )
 
     return _execute
+
+
+def _badge(event: dict, agent: AgentTurn | None, person: Person) -> dict:
+    """``event`` as the browser is sent it. An agent's step shows what it was given, a statement
+    among it, only to a person who may open the Explore pages (REQ-2469)."""
+    if agent is None or person.explores() or event["type"] != "tool_use":
+        return event
+    return {k: v for k, v in event.items() if k != "input"}
 
 
 def _source_types(name: str | None) -> dict:
@@ -2659,6 +2774,13 @@ def _source_types(name: str | None) -> dict:
     }
 
 
+async def _turns_own_tool(state: Any, role: str, tool: str, arguments: dict) -> list[dict]:
+    """A catalog read the turn's own tool makes through its system command (REQ-1008): the
+    turn's own, so an agent's turn reads it whatever commands the agent names (REQ-2478)."""
+    with as_command.as_itself():
+        return await tool_commands.call(state, role, tool, arguments)
+
+
 async def _dispatch_tool(
     state: Any,
     role: str,
@@ -2677,12 +2799,12 @@ async def _dispatch_tool(
     files read_attachment reads."""
     # REQ-1008: the catalog reads call their system commands, as the caller.
     if name == "list_schemas":
-        return await tool_commands.call(state, role, "list_schemas", {})
+        return await _turns_own_tool(state, role, "list_schemas", {})
     if name == "list_tables":
-        return await tool_commands.call(state, role, "list_tables", {"schema": args["schema"]})
+        return await _turns_own_tool(state, role, "list_tables", {"schema": args["schema"]})
     if name == "describe_table":
         return catalog_commands.describe_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "describe_table",
@@ -2691,7 +2813,7 @@ async def _dispatch_tool(
         )
     if name == "describe_role":  # REQ-2082
         described = catalog_commands.role_from_rows(
-            await tool_commands.call(state, role, "describe_role", {})
+            await _turns_own_tool(state, role, "describe_role", {})
         )
         # REQ-2246: the command's caller is a role; what the person behind this chat can do is read
         # from their request, as their profile is, so the two agree (an environment they own, a
@@ -2700,11 +2822,11 @@ async def _dispatch_tool(
         return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
     if name == "list_commands":  # REQ-1156
         return catalog_commands.commands_from_rows(
-            await tool_commands.call(state, role, "list_commands", {})
+            await _turns_own_tool(state, role, "list_commands", {})
         )
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "graphql_field_names",
@@ -2713,7 +2835,7 @@ async def _dispatch_tool(
         )
     if name == "cypher_field_names":
         return catalog_commands.cypher_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "cypher_field_names",
@@ -2722,28 +2844,32 @@ async def _dispatch_tool(
         )
     # REQ-1008: the search tools call their system commands, as the caller.
     if name == "generate_explore_queries":
-        return search_commands.explore_from_rows(
-            await tool_commands.call(
-                state,
-                role,
-                "generate_explore_queries",
-                {
-                    "question": args["question"],
-                    "domains": search_commands.domain_list(
-                        None if scope is None else sorted(scope)
-                    ),
-                },
+        asked = {
+            "question": args["question"],
+            "domains": search_commands.domain_list(None if scope is None else sorted(scope)),
+        }
+        if mcp_address.current() is None:
+            return search_commands.explore_from_rows(
+                await _turns_own_tool(state, role, name, asked)
             )
+        # REQ-2465: an agent answers from the rows of the query itself, on its own page.
+        answer, detail = search_commands.answer_from_rows(
+            await _turns_own_tool(state, role, name, {**asked, "with_rows": True})
         )
+        person = await asyncio.to_thread(person_of, state, role, request)
+        if not person.explores():
+            # REQ-2469: what the model is not told it cannot repeat.
+            answer = {k: v for k, v in answer.items() if k != "query"}
+        return {**answer, "artifact": {"type": chat_page.MADE, **detail}}
     if name == "search_catalog":
         return search_commands.catalog_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state, role, "search_catalog", {"query": args["query"], "k": int(args.get("k", 5))}
             )
         )
     if name == "search_text":  # REQ-2282
         return text_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "search_text",
@@ -2759,7 +2885,7 @@ async def _dispatch_tool(
         from provisa.reference_library.retrieve import from_rows as library_from_rows
 
         return library_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "search_reference_library",
@@ -3600,6 +3726,23 @@ def _calls_of(
         return {}, {}, [], calls
     proposed, refused = _proposed_commands(state, role, calls, scope)
     if agent is not None:
+        # REQ-2478: a change is put to the person only of a command the agent names.
+        for call in list(proposed):
+            given = next(c for c in calls if c["id"] == call)["input"]
+            command = command_tools.change(state, role, given["name"])
+            assert command is not None  # it was proposed for it
+            why = as_command.not_named(agent.name, agent.served.commands, command)
+            if why is not None:
+                refused[call] = f"Error: refused: {why}"
+                del proposed[call]
+    if agent is not None and agent.called:
+        refused |= {
+            call: "Error: this changes data, which only a person confirms, and nobody is here to: "
+            "you were called as a command. Do without it."
+            for call in proposed
+        }
+        proposed = {}
+    if agent is not None:
         offered = {t["name"] for t in tools}
         refused |= {
             c["id"]: f"Error: the agent {agent.name} has no tool {c['name']!r}"
@@ -3849,6 +3992,17 @@ def _cached_system(system: str) -> list[Any]:
     return [{"type": "text", "text": system, "cache_control": _EPHEMERAL}]
 
 
+def _as_sent(block: Any) -> dict[str, Any]:
+    """``block`` of the model's reply as the model sent it: what goes back to it in a later request,
+    which Anthropic refuses for any field it does not know ("Extra inputs are not permitted").
+
+    The SDK's own serializer drops the same two kinds of field: one it marks ``__api_exclude__``
+    (a text block's ``parsed_output``), and one the reply never held. A streamed block of a type
+    its reply union has no class for -- a hosted web search's ``code_execution_tool_result`` -- is
+    read as a text block, with an empty ``text`` and ``citations`` of its own."""
+    return block.model_dump(exclude_unset=True, exclude=getattr(block, "__api_exclude__", None))
+
+
 def _with_cache_breakpoint(convo: list[Any]) -> list[Any]:
     """REQ-2012: ``convo`` with a prompt-cache breakpoint on its last block, so a tool round trip
     (and the next turn) reads everything before it from the cache. A copy: ``convo`` itself, which
@@ -3861,10 +4015,7 @@ def _with_cache_breakpoint(convo: list[Any]) -> list[Any]:
     if isinstance(content, str):
         blocks: list[Any] = [{"type": "text", "text": content}]
     else:
-        blocks = [
-            b if isinstance(b, dict) else b.model_dump(exclude=getattr(b, "__api_exclude__", None))
-            for b in content
-        ]
+        blocks = [b if isinstance(b, dict) else _as_sent(b) for b in content]
     if not blocks:
         return convo
     blocks = [*blocks[:-1], {**blocks[-1], "cache_control": _EPHEMERAL}]
@@ -3926,7 +4077,7 @@ async def _run_chat_anthropic(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
     if agent is not None:
-        execute = _as_agent(agent, convo, execute)
+        execute = _as_agent(agent, state, role, person, convo, execute)
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4093,7 +4244,7 @@ async def _run_chat_anthropic(
         )
         async with contextlib.aclosing(work) as shown:
             async for event in shown:
-                yield event
+                yield _badge(event, agent, person)
         if agent is not None and not helper:
             agent.number(convo, server_calls, tool_results)
         helped = spent.total()
@@ -4159,19 +4310,8 @@ async def _run_chat_anthropic(
                 }
             yield {
                 "type": "awaiting_client_tools",
-                # REQ-1838/1839 regression: resp now comes from stream.get_final_message()
-                # (ParsedMessage), whose text blocks are ParsedTextBlock — carrying an extra
-                # parsed_output field (always None here; only meaningful with the structured-
-                # output param we never pass) that the SDK itself marks `__api_exclude__` but
-                # plain model_dump() doesn't know to drop. Sent back verbatim in the resume POST's
-                # assistant_content, Anthropic's API rejected it outright: 400 invalid_request_error
-                # "messages.N.content.M.text.parsed_output: Extra inputs are not permitted" —
-                # verified live, reproducible on every turn that paused for a client tool (e.g.
-                # present_choice) after this switch to streaming. .create()'s plain TextBlock never
-                # had this field, so the old non-streaming path never hit it.
-                "assistant_content": [
-                    b.model_dump(exclude=getattr(b, "__api_exclude__", None)) for b in resp.content
-                ],
+                # Sent back verbatim in the resume POST, so with no field of the SDK's own.
+                "assistant_content": [_as_sent(b) for b in resp.content],
                 "server_tool_results": tool_results,
                 "pending": pending,
                 # REQ-1850: every server-only round already completed earlier in THIS turn, in
@@ -4187,14 +4327,11 @@ async def _run_chat_anthropic(
         convo.append({"role": "assistant", "content": resp.content})
         convo.append({"role": "user", "content": tool_results})
         # REQ-1850: prior_messages travels over SSE as JSON (unlike `convo`, which stays in-process
-        # and can hold raw SDK block objects) — must be plain dicts, same exclusion as
-        # assistant_content below (see its comment for why __api_exclude__ matters).
+        # and can hold raw SDK block objects) — must be plain dicts, as assistant_content is.
         prior_messages.append(
             {
                 "role": "assistant",
-                "content": [
-                    b.model_dump(exclude=getattr(b, "__api_exclude__", None)) for b in resp.content
-                ],
+                "content": [_as_sent(b) for b in resp.content],
             }
         )
         prior_messages.append({"role": "user", "content": tool_results})
@@ -4366,7 +4503,7 @@ async def _run_chat_aisuite(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
     if agent is not None:
-        execute = _as_agent(agent, convo, execute)
+        execute = _as_agent(agent, state, role, person, convo, execute)
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4497,7 +4634,7 @@ async def _run_chat_aisuite(
         )
         async with contextlib.aclosing(work) as shown:
             async for event in shown:
-                yield event
+                yield _badge(event, agent, person)
         if agent is not None and not helper:
             agent.number(convo, server_calls, tool_results)
         helped = spent.total()
@@ -4666,6 +4803,7 @@ async def run_chat(
     domains: list[str] | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     agent: AgentTurn | None = None,
+    budget: Any = None,
 ) -> AsyncGenerator[dict]:
     """Drive the model's tool-use loop, yielding UI events until it stops calling tools.
 
@@ -4692,6 +4830,11 @@ async def run_chat(
 
     ``agent`` (REQ-2465): the agent this chat is with, already found to be the caller's to chat
     with; None for Polly's. Its ``domains`` are what the caller reaches of the agent's.
+
+    ``budget`` (REQ-2478): what this turn is held to when an agent's turn called it, the caller's
+    (``polly_helpers.shared_budget``), which counts and debits what is used here, or when a
+    statement or document called it, the one its calls share; None for a turn that is a start of
+    its own.
     """
     mcp_tools.require_role(role, state)  # raises ValueError / PermissionError
     from provisa.nl.scope import selected_scope
@@ -4732,9 +4875,14 @@ async def run_chat(
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
 
-    budget = llm_budget.guard(state, role, state.model_db)
-    # REQ-2467: what became of the person's own requests, told in this turn if it answers them.
-    news = await improvement_tools.News.of(state, None if request is None else _asker(request))
+    # A turn debits what it used where it starts, or where a statement's agents share a budget.
+    debits = budget is None or budget.debits_itself
+    if budget is None:
+        budget = llm_budget.guard(state, role, state.model_db)
+    # REQ-2467: what became of the person's own requests, told in this turn if it answers them. A
+    # turn called as a command answers no person.
+    told_to = None if request is None or (agent and agent.called) else _asker(request)
+    news = await improvement_tools.News.of(state, told_to)
     impl = (
         _run_chat_anthropic(
             state,
@@ -4778,7 +4926,7 @@ async def run_chat(
                     continue
                 turn_log.see(event)
                 answered &= event["type"] not in ("awaiting_client_tools", "error")
-                if event["type"] == "usage":
+                if event["type"] == "usage" and debits:
                     await budget.debit(_event_usage(event), event["model"])
                 yield event
     except BaseException as failure:

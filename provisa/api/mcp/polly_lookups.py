@@ -186,11 +186,15 @@ def check(tools: set[str]) -> None:
 
 
 class Outcome(NamedTuple):
-    """What one call came to: what the model is told, and what the browser alone is shown."""
+    """What one call came to: what the model is told, and what the browser alone is shown.
+    ``rows`` is a row answer's count summary (row_count, total_rows, truncated), carried on the
+    call's end so the chat panel can offer the next step for that result (REQ-2434); None for any
+    other call."""
 
     content: str
     is_error: bool
     artifact: dict | None
+    rows: dict | None = None
 
 
 #: Runs one call within the block it is given, a failure told in its outcome.
@@ -238,7 +242,9 @@ class _Lookup(OnOwnThread):
     def __init__(self, call: dict, execute: Execute) -> None:
         self._call = call
         self._execute = execute
-        self._deadline = request_deadline.Deadline(
+        # REQ-2478: no later than the deadline it is made under -- an agent called by another
+        # keeps what is left of the start's time.
+        self._deadline = request_deadline.no_later(
             request_timeout_for("mcp"),
             transport="mcp",
             setting=request_timeout_setting("mcp"),
@@ -280,6 +286,8 @@ def _ended(call: dict, outcome: Outcome) -> list[dict]:
         "name": call["name"],
         "is_error": outcome.is_error,
     }
+    if outcome.rows is not None:
+        end.update(outcome.rows)
     return [end] if outcome.artifact is None else [outcome.artifact, end]
 
 

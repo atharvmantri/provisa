@@ -13,7 +13,7 @@
 // conversation is the session every chat has (useChatSession), run as the agent. Only an update the
 // agent makes changes the results; anything else, a turn that failed among it, leaves them.
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   Anchor,
@@ -27,12 +27,15 @@ import {
   Text,
   VisuallyHidden,
 } from "@mantine/core";
-import { Pencil, RefreshCw, RotateCcw } from "lucide-react";
+import { Pencil, RefreshCw, RotateCcw, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import {
+  fetchAgentPage,
+  fetchWidgetRows,
+  ownValues,
   saveAgentSettings,
   type AgentOpened,
   type AgentPageLayout,
@@ -40,6 +43,15 @@ import {
   type AgentView,
 } from "../../api/agents";
 import type { McpChatStatus } from "../../api/mcpChat";
+import { AddToPage } from "../../components/agent-widgets/AddToPage";
+import {
+  answerQueries,
+  keptValues,
+  openingValues,
+  opensDrawn,
+  sameValues,
+  type PageValues,
+} from "../../components/agent-widgets/pageValues";
 import { ChatConversation } from "../../components/ChatConversation";
 import type { ChatAuthor } from "../../components/chatAuthor";
 import { ChatChoice, ChatDialogs } from "../../components/ChatRequests";
@@ -47,16 +59,24 @@ import { MarkdownLink } from "../../components/DocsLink";
 import { RelativeTime } from "../../components/RelativeTime";
 import { RoutePageHelp } from "../../components/RoutePageHelp";
 import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
+import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
-import { AgentBlocks, resultBlocks, useSuggestions, type AgentBlocksOf } from "./AgentBlocks";
+import {
+  AgentBlocks,
+  askedWithin,
+  resultBlocks,
+  useSuggestions,
+  type AgentBlocksOf,
+} from "./AgentBlocks";
 import {
   changedResults,
+  keepConversation,
   lastExchange,
   madeFor,
   openingView,
-  readable,
   rememberView,
+  titled,
   versionsOf,
 } from "./agentPage";
 
@@ -64,12 +84,15 @@ const NONE: ReadonlySet<string> = new Set();
 
 export function AgentOpen({
   opened,
+  begun,
   onPage,
   model,
   mcpAddress,
   editTo,
 }: {
   opened: AgentOpened;
+  /** The conversation as this browser last held it. */
+  begun: ChatMsg[];
   onPage: (page: AgentPageLayout) => void;
   /** Whether the organization has an AI model for a chat, and why not. */
   model: McpChatStatus;
@@ -80,19 +103,34 @@ export function AgentOpen({
 }) {
   const { t } = useTranslation();
   const { offer, page, ask } = opened;
+  const { title, purpose } = titled(t, offer);
   const [view, setView] = useState<AgentView>(() => openingView(offer.name, page));
-  const [version, setVersion] = useState<ResultsVersion | null>(null);
+  const [version, setVersion] = useState<ResultsVersion | null>(
+    () => versionsOf(begun).at(-1) ?? null,
+  );
   const [changed, setChanged] = useState(NONE);
   const [domains, setDomains] = useState<string[] | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
+  // REQ-2465: the page values its filters set. It opens with their defaults, or with those of the
+  // results it last showed; a message changes them (update_results), and Reset puts back the opening.
+  const openValues = useMemo(() => openingValues(page.layout), [page.layout]);
+  const [values, setValues] = useState<PageValues>(() =>
+    keptValues(openValues, versionsOf(begun).at(-1)?.values),
+  );
 
   // What a request says is read as it is sent: a turn that updated the results and goes on after
   // the browser's part of it says what they show by then.
-  const sent = useRef({ version, domains });
+  const sent = useRef({ version, domains, values });
+  const setPageValues = (next: PageValues) => {
+    sent.current.values = next;
+    setValues(next);
+  };
   const show = (next: ResultsVersion | null, marks: ReadonlySet<string>) => {
     sent.current.version = next;
     setVersion(next);
     setChanged(marks);
+    // Putting results back puts back the page values they were made under.
+    if (next?.values) setPageValues(keptValues(openValues, next.values));
   };
   const agent: ChatAgent = {
     name: offer.name,
@@ -103,10 +141,16 @@ export function AgentOpen({
       sent.current.version = next;
       setVersion(next);
       setChanged((unseen) => new Set([...unseen, ...differs]));
+      if (next.values) setPageValues(keptValues(openValues, next.values));
     },
+    values: () => (Object.keys(openValues).length > 0 ? sent.current.values : undefined),
   };
-  const session = useChatSession(agent);
+  const session = useChatSession(agent, begun);
   const { messages, busy, error } = session;
+  // Kept once each answer ends: a person who leaves the page finds it as it was.
+  useEffect(() => {
+    if (!busy) keepConversation(offer.name, messages);
+  }, [busy, messages, offer.name]);
 
   const open = (next: AgentView) => {
     // Leaving the results is having seen them.
@@ -117,18 +161,30 @@ export function AgentOpen({
   const startOver = () => {
     session.clear();
     show(null, NONE);
+    setPageValues(openValues);
   };
+  // Reset returns the results to the opening view and keeps the conversation (REQ-2465).
+  const drawnAtOpening = opensDrawn(page.layout);
+  const atOpening = version === null && sameValues(values, openValues);
+  const reset = () => {
+    show(null, NONE);
+    setPageValues(openValues);
+  };
+  const readRows = useCallback(
+    (at: number, asked: PageValues) => fetchWidgetRows(offer.name, at, asked),
+    [offer.name],
+  );
   // Asked beside the results, so what they last changed has been seen.
   const askHere = (question: string) => {
     setChanged(NONE);
+    // REQ-2432: on Ask, a similar question asked again this session offers a Polly hint.
+    if (offer.shipped) askedInPlainEnglish(question);
     session.say(question);
   };
   const setSetting = async (name: string, value: AgentValue) => {
-    const own = page.settings.filter((s) => s.setter === "person");
-    const values = Object.fromEntries(own.map((s) => [s.name, s.name === name ? value : s.value]));
     setRefused(null);
     try {
-      onPage(await saveAgentSettings(offer.name, values));
+      onPage(await saveAgentSettings(offer.name, ownValues(page, name, value)));
     } catch (e) {
       setRefused(e instanceof Error ? e.message : String(e));
       onPage({ ...page });
@@ -136,8 +192,18 @@ export function AgentOpen({
   };
 
   const has = (widget: string) => page.layout.some((b) => b.widget === widget);
-  const byAgent: ChatAuthor = { kind: "bot", name: offer.name };
-  const placeholder = t("agents.followUp", { name: readable(offer.name) });
+  const byAgent: ChatAuthor = { kind: "bot", name: title };
+  // "Ask Ask your data" says nothing: the shipped agent's name is itself what is done there.
+  const placeholder = offer.shipped
+    ? t("agents.questionPlaceholder")
+    : t("agents.followUp", { name: title });
+  // An answer with a heading of its own is one piece: the heading says what it shows, and none of
+  // it is drawn before there is one.
+  const headed = has("answer_heading");
+  const laidOut =
+    headed && version === null
+      ? page.layout.filter((b) => !resultBlocks(page.layout).includes(b))
+      : page.layout;
   const conversation = (place: "page" | "follow_up"): ReactNode => {
     // Until something is said there is nothing to follow, unless it is the one way to ask.
     if (place === "follow_up" && messages.length === 0 && has("question_box")) return null;
@@ -150,25 +216,30 @@ export function AgentOpen({
           placeholder={placeholder}
           suggestions={[]}
           under={place === "page" ? under : undefined}
+          stepsInline={place === "page"}
         />
       </div>
     );
   };
+  const made = useMemo(
+    () => (version === null ? null : madeFor(messages, version)),
+    [messages, version],
+  );
+  const onSeen = useCallback(
+    (result: string) =>
+      setChanged((unseen) => new Set([...unseen].filter((name) => name !== result))),
+    [setChanged],
+  );
+  // Asked for once: the results and the chat show the same questions.
+  const suggestions = useSuggestions(offer, page.layout, askedWithin({ offer, page, domains }));
   const blocksOf: AgentBlocksOf = {
     offer,
     page,
     ask,
     version,
-    made: useMemo(
-      () => (version === null ? null : madeFor(messages, version)),
-      [messages, version],
-    ),
+    made,
     changed,
-    onSeen: useCallback(
-      (result: string) =>
-        setChanged((unseen) => new Set([...unseen].filter((name) => name !== result))),
-      [],
-    ),
+    onSeen,
     held: busy || !model.configured,
     onAsk: askHere,
     onSetting: (name, value) => void setSetting(name, value),
@@ -178,13 +249,26 @@ export function AgentOpen({
       setDomains(chosen);
     },
     conversation,
+    suggestions,
+    values,
+    onValue: (name, value) => setPageValues({ ...sent.current.values, [name]: value }),
+    readRows,
   };
 
   /** An update of the results, a line of its own under the reply that made it: what it changed, the
    *  way to them, and the results as they were then. */
   function under(message: ChatMsg): ReactNode {
     const made = message.version;
-    if (made === undefined) return null;
+    // REQ-2465: whoever may change the agent puts a query the answer read on its page.
+    const add =
+      editTo !== null && !offer.shipped ? (
+        <AddToPage
+          agent={offer.name}
+          offered={answerQueries(message)}
+          onAdded={() => void fetchAgentPage(offer.name).then(onPage)}
+        />
+      ) : null;
+    if (made === undefined) return add;
     const current = made === version;
     return (
       <Stack gap="sm" mt="xs" data-testid="agent-update">
@@ -211,6 +295,7 @@ export function AgentOpen({
           blocks={resultBlocks(page.layout)}
           of={{ ...blocksOf, version: made, made: null, changed: NONE, held: true }}
         />
+        {add}
       </Stack>
     );
   }
@@ -220,10 +305,6 @@ export function AgentOpen({
   const older = version !== null && latest !== undefined && version !== latest;
 
   const suggested = page.layout.find((b) => b.widget === "suggested_questions");
-  const { questions } = useSuggestions(
-    offer,
-    (suggested?.parameters.source ?? "written") as "written" | "model",
-  );
   const opening = offer.openingMessage !== null && (
     <div className="agent-text" data-testid="agent-opening">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink }}>
@@ -247,15 +328,8 @@ export function AgentOpen({
             <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
               {t("agents.all")}
             </Anchor>
-            <Text
-              component="h1"
-              size="lg"
-              fw={600}
-              m={0}
-              truncate
-              title={offer.purpose ?? undefined}
-            >
-              {readable(offer.name)}
+            <Text component="h1" size="lg" fw={600} m={0} truncate title={purpose ?? undefined}>
+              {title}
             </Text>
             <RoutePageHelp placement="own" />
           </Group>
@@ -291,6 +365,18 @@ export function AgentOpen({
                 ]}
                 data-testid="agent-view"
               />
+            )}
+            {drawnAtOpening && (
+              <Button
+                size="xs"
+                variant="default"
+                leftSection={<Undo2 size={14} aria-hidden />}
+                disabled={atOpening || busy}
+                onClick={reset}
+                data-testid="agent-reset"
+              >
+                {t("agents.reset")}
+              </Button>
             )}
             <Button
               size="xs"
@@ -367,10 +453,10 @@ export function AgentOpen({
                 {version !== null && ` ${t("agents.lastGood")}`}
               </Alert>
             )}
-            {(version !== null || busy) && (
+            {((version !== null && !headed) || busy || older) && (
               <Group gap="sm" role="status" data-testid="agent-showing">
                 {busy && <Loader size="xs" aria-label={t("agents.stateWorking")} />}
-                {version !== null && <Text fw={600}>{version.shows}</Text>}
+                {version !== null && !headed && <Text fw={600}>{version.shows}</Text>}
                 {older && (
                   <>
                     <Text size="sm" c="dimmed">
@@ -392,9 +478,9 @@ export function AgentOpen({
               blocks={
                 // A reply that changes no result is still shown beside them.
                 has("conversation")
-                  ? page.layout
+                  ? laidOut
                   : [
-                      ...page.layout,
+                      ...laidOut,
                       {
                         widget: "conversation",
                         width: "whole",
@@ -413,9 +499,10 @@ export function AgentOpen({
             session={session}
             answeredBy={byAgent}
             placeholder={placeholder}
-            suggestions={questions}
+            suggestions={suggestions.questions}
             opening={opening}
             under={under}
+            stepsInline
           />
         </div>
       )}

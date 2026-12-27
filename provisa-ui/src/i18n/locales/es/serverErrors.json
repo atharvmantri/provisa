@@ -17,13 +17,16 @@
       "webhook_exists": "El webhook '{{name}}' ya existe",
       "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' es un comando del sistema: su definición no se puede editar",
-      "system_command_not_found": "'{{name}}' no es un comando del sistema"
+      "system_command_not_found": "'{{name}}' no es un comando del sistema",
+      "agent_exists": "Un agente, que también es un comando, se llama '{{name}}'",
+      "template_column_not_returned": "Comando {{name}}: su plantilla {{template}} necesita la columna {{column}}, que el comando no devuelve"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
       "embedding_library_missing": "El modelo de embeddings {{model}} usa el proveedor {{provider}}, que necesita el extra {{extra}} (el módulo {{module}} no está instalado): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modelo vectorial {{model}}: {{field}} debe ser un número entero mayor que cero",
-      "library_setting_invalid": "library.pdf_structure_by_model es true o false"
+      "library_setting_invalid": "library.pdf_structure_by_model es true o false",
+      "vector_model_price_invalid": "Modelo vectorial {{model}}: price_per_million_tokens debe ser un número mayor o igual que cero"
     },
     "ai": {
       "key_required": "{{vendor}} no tiene clave. Configure una en Administración, Modelos de IA.",
@@ -215,7 +218,11 @@
       "defined_table_value_type_unreadable": "Este motor no puede leer valores de Redis de tipo {{value_type}}; sí puede leer hash y string.",
       "defined_table_range_invalid": "El intervalo de tiempo {{range}} no es un número seguido de s, m, h o d, como 1h.",
       "defined_table_engine_reads_live": "Este motor lee {{source_type}} con su propio conector, que no admite tablas definidas. Elija la tabla de la lista.",
-      "defined_table_registered": "La tabla {{table}} de este origen ya está registrada."
+      "defined_table_registered": "La tabla {{table}} de este origen ya está registrada.",
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Elija la tabla a la que corresponde al menos un sistema.",
+      "mdm_rule_stale": "La tabla o su entidad cambió desde esta sugerencia: {{what}} ya no está. Ejecute el descubrimiento de nuevo.",
+      "mdm_sql_refused": "No se puede leer el SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "La solicitud al modelo falló: {{reason}}",
@@ -224,7 +231,8 @@
     },
     "environments": {
       "in_use": "{{env}} sigue siendo referido por {{count}} elemento(s). Quite o cambie cada uno y vuelva a eliminarlo.",
-      "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro."
+      "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro.",
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}."
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
@@ -602,6 +610,7 @@
       "domain_stewards_saved": "Stewards del dominio '{{domain}}' guardados",
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
       "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
+      "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
       "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
@@ -622,7 +631,8 @@
       "log_path_refused": "El registro de la fuente {{source}}: {{reason}}",
       "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
       "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
-      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente"
+      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente",
+      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -748,7 +758,8 @@
       "undefined_variable_properties": "{{clause}} lee {{variable}}, que nada en la sentencia vincula: una variable se vincula con un patrón MATCH, WITH, UNWIND o CALL. Vinculadas aquí: {{bound}}. ¿Quería decir {{suggestions}}? Cada una está vinculada a una etiqueta con una propiedad {{variable}}.",
       "non_finite_number": "La respuesta contiene un número que JSON no puede representar: {{column}} es {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat y toBoolean de un valor que puede no convertirse requieren PostgreSQL 16 o posterior en este motor.",
-      "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}"
+      "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}",
+      "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho."
     },
     "requests": {
       "approver_outside_domains": "Su derecho a aprobar relaciones no alcanza ningún dominio que toque esta solicitud ({{domains}})",
@@ -1189,7 +1200,18 @@
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat"
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
+      "name_taken": "No se guardó: {{reason}}",
+      "no_widget": "La página de {{name}} no tiene el bloque {{at}}",
+      "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
+      "value_refused": "Se rechazó un valor de la página: {{reason}}",
+      "widget_refused": "Se denegaron los datos de este widget: {{reason}}",
+      "no_page": "El agente {{name}} no tiene página: se llama como un comando",
+      "uses_itself": "No se guardó: el agente se usaría a sí mismo: {{circle}}",
+      "in_use": "No se eliminó: {{reason}}",
+      "call_refused": "El agente {{name}}: {{reason}}",
+      "call_failed": "El agente {{name}} no dio respuesta: {{reason}}",
+      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",
@@ -1208,6 +1230,17 @@
     },
     "nl": {
       "examples_not_written": "El modelo de lenguaje no escribió preguntas de ejemplo"
+    },
+    "dashboard": {
+      "unknown_period": "No existe el periodo {{period}}: elija 24h, 7d o 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Elija qué hacer con al menos un nombre: añadirlo, convertirlo en alias, conservarlo o rechazarlo.",
+      "entity_not_listed": "{{type}} no se resuelve con la entidad {{entity}}.",
+      "entity_closed": "La entidad {{entity}} está cerrada: solo sus fuentes autorizadas le añaden filas.",
+      "name_never_matches": "{{name}} nunca puede coincidir con la entidad {{entity}}: lo impiden sus reglas de nombres o sus nombres excluidos.",
+      "alias_of_no_row": "{{name}} no es una fila propia de {{entity}}, por lo que ningún nombre puede ser un alias suyo.",
+      "alias_of_other_type": "Solo un nombre de {{entity}} puede ser alias de una de sus filas."
     }
   }
 }

@@ -243,6 +243,9 @@ class HostCommand:
     table_reads: TableReads = "pgwire"
     #: REQ-2267: what the host reads on its standard input before it says it is ready; None: nothing.
     stdin: str | None = None
+    #: REQ-2486: a built-in whose reads Provisa's query compiler writes (a Trino source's): given a
+    #: table's name and its read context, the read context the host is given. None: as it is.
+    reads: Callable[[str, dict | None], dict] | None = None
 
     def argv_for(self, address: str) -> list[str]:
         return list(self.argv(address))
@@ -526,12 +529,19 @@ class Worker:
         :class:`WorkerFailed` when one does not come."""
         pairs = [socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(CONNECTIONS)]
         children = [child.fileno() for _, child in pairs]
+        conns = [mine for mine, _ in pairs]
         try:
             self._spawn(f"fd:{','.join(map(str, children))}", tuple(children))
+        except BaseException:
+            # A host that never started is a worker no pool holds: its grant is revoked and its
+            # connections closed here, or nothing ever would.
+            for conn in conns:
+                conn.close()
+            self.stop()
+            raise
         finally:
             for _, child in pairs:
                 child.close()
-        conns = [mine for mine, _ in pairs]
         hello: dict = {}
         for conn in conns:
             hello = self._hello(conn, timeout, conns)
@@ -1157,7 +1167,7 @@ class Worker:
                 _readers[(self._services_token, call_id)] = bound_reader()
         extra: dict = {}
         if takes is not None:
-            extra = {"takes": list(takes), "context": encode(context)}
+            extra = {"takes": list(takes), "context": encode(self._read_context(export, context))}
         return {
             "op": "call",
             "id": call_id,
@@ -1170,6 +1180,13 @@ class Worker:
             "window": _QUEUED,
             **extra,
         }
+
+    def _read_context(self, export: str, context: dict | None) -> dict | None:
+        """The read context the host is given for a call of ``export``: the host command's
+        ``reads`` of it where it has one (REQ-2486), else ``context`` as the call gives it."""
+        if self._command.reads is None:
+            return context
+        return self._command.reads(export, context)
 
     def ping(self, timeout: float = 5.0) -> bool:
         """Whether the host answers on a connection, within ``timeout``."""
