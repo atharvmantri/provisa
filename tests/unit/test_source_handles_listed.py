@@ -89,6 +89,8 @@ _AS_IT_STANDS = {
     ("discovery/catalog_cache.py", "fetch_schema_columns", "the catalog index"),
     ("discovery/run.py", "perform", "relationship discovery"),
     ("discovery/text_sample.py", "read_sample", "registration samples a text column"),
+    ("discovery/text_sample.py", "count_texts", "registration counts texts"),
+    ("discovery/text_sample.py", "row_statistic", "registration reads a row statistic"),
 }
 
 #: Each place a registry entry is taken for one statement or call that dials what it says.
@@ -125,6 +127,7 @@ _REGISTRY_READ = {
     ("api/admin/_query_api_registration.py", "preview_pipeline"): _ADMIN,
     ("api/admin/_query_api_registration.py", "preview_qdrant_search"): _ADMIN,
     ("api/admin/_table_settings.py", "landing_time_refusal"): _ADMIN,
+    ("api/admin/_embedding_estimate.py", "embedding_estimate"): _ADMIN,
     ("api/admin/_text_proposal.py", "text_proposal"): _ADMIN,
     ("api/admin/introspect.py", "unattached_source"): _ADMIN,
     ("api/admin/schema_mutation_ops.py", "reprovision_source_after_registration"): _ADMIN,
@@ -166,6 +169,7 @@ _REGISTRY_READ = {
     ("pgwire/_pipeline.py", "_engine_physical"): _SAYS,
     ("pgwire/_pipeline.py", "_read_document_paths"): _SAYS,
     ("pgwire/_pipeline.py", "propagate_literal_predicates"): _SAYS,
+    ("powerbi/discovery.py", "models"): _ADMIN,
     ("qdrant/introspect.py", "_source"): _ADMIN,
     ("scheduler/table_triggers.py", "source_changed"): _SAYS,
 }

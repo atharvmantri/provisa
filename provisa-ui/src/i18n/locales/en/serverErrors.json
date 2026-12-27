@@ -17,13 +17,15 @@
       "webhook_exists": "Webhook '{{name}}' already exists",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
-      "system_command_not_found": "'{{name}}' is not a system command"
+      "system_command_not_found": "'{{name}}' is not a system command",
+      "agent_exists": "An agent, a command too, is named '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
       "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero",
-      "library_setting_invalid": "library.pdf_structure_by_model is true or false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true or false",
+      "vector_model_price_invalid": "Vector model {{model}}: price_per_million_tokens must be a number at or above zero"
     },
     "ai": {
       "key_required": "{{vendor}} has no API key. Add one under Admin, AI Models.",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
       "defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
       "defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
-      "defined_table_registered": "Table {{table}} of this source is already registered."
+      "defined_table_registered": "Table {{table}} of this source is already registered.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",
@@ -1194,7 +1197,13 @@
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
       "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
-      "name_taken": "The name {{name}} is taken by an agent Provisa ships. Choose another name."
+      "name_taken": "Not saved: {{reason}}",
+      "no_page": "The agent {{name}} has no page: it is called as a command",
+      "uses_itself": "Not saved: the agent would use itself: {{circle}}",
+      "in_use": "Not deleted: {{reason}}",
+      "call_refused": "The agent {{name}}: {{reason}}",
+      "call_failed": "The agent {{name}} gave no answer: {{reason}}",
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

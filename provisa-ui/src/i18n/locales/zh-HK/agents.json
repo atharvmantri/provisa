@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "透過連結開啟",
     "parameter_in_box": "在問題框內",
-    "parameter_table_switch": "可顯示為表格"
+    "parameter_table_switch": "可顯示為表格",
+    "howImage": "{{result}}：一張圖片",
+    "roleLacks": "角色 {{role}} 有權使用此代理，但無權使用它所用的 {{agents}}。呼叫其中任何一個時，該角色的人員會被拒絕。",
+    "type_image": "圖片",
+    "imageFrom": "來源",
+    "imageFromChart": "某個結果的圖表",
+    "imageFromCommand": "命令",
+    "imageResult": "用於圖表的結果",
+    "image_category": "為每個長條命名的欄",
+    "image_measure": "數值欄",
+    "imageCommand": "命令",
+    "imageCommandHint": "代理的命令之一，會傳回一張圖片。",
+    "widget_image": "圖片"
   }
 }

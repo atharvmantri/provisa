@@ -13,7 +13,7 @@
 import { useState, type ComponentPropsWithoutRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentResultValue, ChatArtifact, ResultsVersion } from "./format.js";
+import type { AgentImage, AgentResultValue, ChatArtifact, ResultsVersion } from "./format.js";
 import type { AgentChatLabels } from "./labels.js";
 import type { ChatMsg, ChatPlan } from "./useConversation.js";
 
@@ -100,6 +100,16 @@ function SavedFile({
   );
 }
 
+/** REQ-2478: an image a command or an agent returned, over its caption. */
+function Picture({ image }: { image: AgentImage }) {
+  return (
+    <figure>
+      <img src={`data:${image.media_type};base64,${image.content}`} alt={image.caption} />
+      {image.caption !== "" && <figcaption>{image.caption}</figcaption>}
+    </figure>
+  );
+}
+
 function Artifact({
   artifact,
   labels,
@@ -136,6 +146,8 @@ function Artifact({
       );
     case "file":
       return <SavedFile file={artifact} labels={labels} onSave={onSave} />;
+    case "image":
+      return <Picture image={artifact} />;
   }
 }
 
@@ -175,6 +187,7 @@ function Table({ columns, rows }: { columns: string[]; rows: Record<string, unkn
 
 function Result({ result, labels }: { result: AgentResultValue; labels: AgentChatLabels }) {
   if (result.type === "text") return <Written text={result.value} />;
+  if (result.type === "image") return <Picture image={result.value} />;
   if (result.type === "estimates") {
     return (
       <dl>

@@ -16,6 +16,7 @@ import {
   useConversation,
   type ActingAs,
   type ChatMsg,
+  type ClientToolRefusal,
   type PersonAsks,
   type ResultsVersion,
 } from "../../packages/agent-react/src/index";
@@ -35,6 +36,7 @@ export {
 } from "../../packages/agent-react/src/index";
 export type {
   AgentEstimate,
+  AgentImage,
   AgentResultValue,
   ArtifactEvent,
   ChatArtifact,
@@ -43,9 +45,11 @@ export type {
   ChatMsg,
   ChatPlan,
   ChatPlanStep,
+  ClientToolRefusal,
   MadeDetail,
   ResultsVersion,
   ToolEvent,
+  ToolRows,
 } from "../../packages/agent-react/src/index";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -72,7 +76,7 @@ function actingNow(role: string): ActingAs {
 /** The conversation of Polly's panel, or of the page of `agent` (REQ-2465). */
 export function useMcpChat(
   roleId: string,
-  toolCtx: Omit<ClientToolContext, keyof PersonAsks>,
+  toolCtx: Omit<ClientToolContext, keyof PersonAsks> & { refuse: ClientToolRefusal },
   currentRoute?: string,
   // REQ-1820: told of every tool the server ran, so that a page showing what one changed reads it
   // again.
@@ -102,7 +106,12 @@ export function useMcpChat(
           ? { agent: agent.name, showing: agent.showing()?.now, domains }
           : { current_route: currentRoute, domains };
       },
-      runClientTool: (name, input, asks) => executeClientTool(name, input, { ...toolCtx, ...asks }),
+      runClientTool: async (name, input, asks, ask) => {
+        // REQ-2436: a tool the turn's inline ask may not run is refused, never run.
+        const refused = toolCtx.refuse(name, ask);
+        if (refused !== null) return { success: false, message: refused };
+        return executeClientTool(name, input, { ...toolCtx, ...asks });
+      },
       words: {
         confirmed: t("chatPanel.confirmed"),
         cancelled: t("chatPanel.cancelled"),

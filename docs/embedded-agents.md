@@ -160,8 +160,8 @@ The answer is a stream of server-sent events. Each `data:` line holds one JSON o
 | `reasoning` | `text`: what the model is considering. |
 | `plan` | `steps`: every step so far, each with its `text`, its `status` and, once it ends, its `result`. |
 | `tool_use` | `id`, `name` and `input` of a tool that has started. |
-| `tool_result` | `id`, `name` and `is_error` of a tool that has ended. |
-| `artifact` | Something handed over. `kind` is `graph`, `file` or `download`. When the `redirect_url` of a `file` is on your Provisa server, fetch it with the person's token. |
+| `tool_result` | `id`, `name` and `is_error` of a tool that has ended. A tool that answered rows also carries `row_count`, `total_rows`, `truncated` (rows were left out) and `sampled` (its statement samples or filled its own limit; null when the statement did not parse). |
+| `artifact` | Something handed over. `kind` is `graph`, `image`, `file` or `download`. An `image` carries `media_type`, `content` in base64 and `caption`. When the `redirect_url` of a `file` is on your Provisa server, fetch it with the person's token. |
 | `results` | `version`: every result of the agent, made again for this message. |
 | `made` | `call`: the tool call it is of, and what that step says beside its rows: `queries` (its query in each language, with that query's own answer or error), `how` (how the answer was reached), `elapsed_ms` and `route`. A result in a later `results` event names its call in `made_by.call`. |
 | `awaiting_client_tools` | The answer is paused until your application replies. |

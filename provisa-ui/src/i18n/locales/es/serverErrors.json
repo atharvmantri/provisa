@@ -17,13 +17,15 @@
       "webhook_exists": "El webhook '{{name}}' ya existe",
       "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' es un comando del sistema: su definición no se puede editar",
-      "system_command_not_found": "'{{name}}' no es un comando del sistema"
+      "system_command_not_found": "'{{name}}' no es un comando del sistema",
+      "agent_exists": "Un agente, que también es un comando, se llama '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
       "embedding_library_missing": "El modelo de embeddings {{model}} usa el proveedor {{provider}}, que necesita el extra {{extra}} (el módulo {{module}} no está instalado): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modelo vectorial {{model}}: {{field}} debe ser un número entero mayor que cero",
-      "library_setting_invalid": "library.pdf_structure_by_model es true o false"
+      "library_setting_invalid": "library.pdf_structure_by_model es true o false",
+      "vector_model_price_invalid": "Modelo vectorial {{model}}: price_per_million_tokens debe ser un número mayor o igual que cero"
     },
     "ai": {
       "key_required": "{{vendor}} no tiene clave. Configure una en Administración, Modelos de IA.",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "Este motor no puede leer valores de Redis de tipo {{value_type}}; sí puede leer hash y string.",
       "defined_table_range_invalid": "El intervalo de tiempo {{range}} no es un número seguido de s, m, h o d, como 1h.",
       "defined_table_engine_reads_live": "Este motor lee {{source_type}} con su propio conector, que no admite tablas definidas. Elija la tabla de la lista.",
-      "defined_table_registered": "La tabla {{table}} de este origen ya está registrada."
+      "defined_table_registered": "La tabla {{table}} de este origen ya está registrada.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "La solicitud al modelo falló: {{reason}}",
@@ -1194,7 +1197,13 @@
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
       "no_chat_page": "El agente {{name}} no tiene página de chat",
       "site_not_listed": "El agente {{name}} no se puede insertar en {{site}}: sus propietarios indican los sitios en los que se puede insertar",
-      "name_taken": "El nombre {{name}} ya es de un agente que Provisa incluye. Elija otro nombre."
+      "name_taken": "No se guardó: {{reason}}",
+      "no_page": "El agente {{name}} no tiene página: se llama como un comando",
+      "uses_itself": "No se guardó: el agente se usaría a sí mismo: {{circle}}",
+      "in_use": "No se eliminó: {{reason}}",
+      "call_refused": "El agente {{name}}: {{reason}}",
+      "call_failed": "El agente {{name}} no dio respuesta: {{reason}}",
+      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

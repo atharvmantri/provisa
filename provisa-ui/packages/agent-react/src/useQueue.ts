@@ -29,10 +29,12 @@ export function useQueue(
 
   // REQ-1795 (amended 2026-12-17, STOP AND QUEUED PROMPTS): prompts sent while Polly answers, in
   // order. Each can be edited or removed until it is sent; Stop leaves them in place.
-  const [queue, setQueue] = useState<{ id: number; text: string }[]>([]);
+  // REQ-2436: a prompt from an inline box keeps that box's ask while it waits.
+  const [queue, setQueue] = useState<{ id: number; text: string; ask?: number }[]>([]);
   const queueSeq = useRef(0);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
-  const enqueue = (text: string) => setQueue((q) => [...q, { id: ++queueSeq.current, text }]);
+  const enqueue = (text: string, ask?: number) =>
+    setQueue((q) => [...q, { id: ++queueSeq.current, text, ask }]);
   const unqueue = (id: number) => setQueue((q) => q.filter((item) => item.id !== id));
   const saveEdit = () => {
     if (editing === null) return;
@@ -49,7 +51,7 @@ export function useQueue(
     const item = queue.find((q) => q.id === id);
     if (item === undefined || busy) return;
     unqueue(id);
-    void send(item.text);
+    void send(item.text, { ask: item.ask });
   };
   // What the effect below reads when her answer ends: this render's queue and `send`, whose
   // history already holds the answer that just ended.
@@ -75,7 +77,7 @@ export function useQueue(
     const next = waiting.find((item) => item.id !== inEdit?.id);
     if (next === undefined) return;
     setQueue((q) => q.filter((item) => item.id !== next.id));
-    void sendNow(next.text);
+    void sendNow(next.text, { ask: next.ask });
   }, [busy]);
 
   /** Say `raw` in the chat, or queue it: REQ-1795 (amended 2026-12-17, STOP AND QUEUED PROMPTS),
@@ -90,6 +92,9 @@ export function useQueue(
 
   return {
     say,
+    /** Queue `text` to be sent when the answer being made ends; `ask`, the inline box it is from
+     *  (REQ-2436). */
+    enqueue,
     stop,
     /** How many turns the person has stopped, each counted when it ended. */
     stops,

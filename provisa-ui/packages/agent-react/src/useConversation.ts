@@ -25,6 +25,7 @@ import {
   type MadeDetail,
   type RawTurn,
   type ResultsVersion,
+  type ToolRows,
 } from "./format.js";
 import { usePersonRequests, type AnswerWords, type PersonAsks } from "./usePersonRequests.js";
 
@@ -112,6 +113,9 @@ export interface ChatMsg {
   acting?: ActingAs;
   /** The results this reply made (REQ-2465), the last where it made them twice. */
   version?: ResultsVersion;
+  /** REQ-2436: on a question asked from an inline Polly box, that box's ask, so the box shows the
+   *  answer to its own question in the shared conversation. */
+  ask?: number;
   /** The tools this reply called, in order: the steps a chat shows with it. */
   tools?: ToolEvent[];
   /** A question the person asked (REQ-2433), not their answer to a confirmation or a choice. */
@@ -192,14 +196,41 @@ export interface ToolEvent {
   input?: unknown;
   running?: boolean;
   error?: boolean;
+  /** Run by the browser, not the server (the server's `client` mark on its start). */
+  client?: boolean;
+  /** What a row answer gave, once it ended. */
+  rows?: ToolRows;
 }
 
-/** `tools` with the running call `id` ended. */
-export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+/** `tools` with the running call `id` ended, with the rows it answered when it answered rows. */
+export function withToolEnded(
+  tools: ToolEvent[],
+  id: string,
+  isError: boolean,
+  rows?: ToolRows,
+): ToolEvent[] {
   return tools.map((tool) =>
-    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+    tool.id === id && tool.running
+      ? { ...tool, running: false, error: isError, ...(rows && { rows }) }
+      : tool,
   );
 }
+
+/** The row summary a `tool_result` stream event carries; undefined for a call that answered no
+ *  rows (the server adds it to row answers alone). */
+function rowsOfEnd(ev: Partial<ToolRows>): ToolRows | undefined {
+  if (ev.truncated === undefined) return undefined;
+  return {
+    row_count: ev.row_count!,
+    total_rows: ev.total_rows!,
+    truncated: ev.truncated,
+    sampled: ev.sampled!,
+  };
+}
+
+/** REQ-2436: the client tools a turn may not run, with why: an ask from an editor or an error
+ *  changes nothing on the screen until the reader chooses, so a tool that would is refused for it. */
+export type ClientToolRefusal = (name: string, ask: number | undefined) => string | null;
 
 export interface ChatError {
   message: string;
@@ -215,11 +246,13 @@ export interface ConversationHost {
   acting: () => ActingAs;
   /** What each request says beside the conversation, read as it is sent. */
   about: () => Partial<ChatRequest>;
-  /** Do what the model asks of the browser: put a question to the person, or a change to confirm. */
+  /** Do what the model asks of the browser: put a question to the person, or a change to confirm.
+   *  `ask`: the inline box the turn's question was asked from (REQ-2436), if any. */
   runClientTool: (
     name: string,
     input: Record<string, unknown>,
     asks: PersonAsks,
+    ask: number | undefined,
   ) => Promise<ClientToolResult>;
   /** The words the person's answers are recorded in. */
   words: AnswerWords;
@@ -254,12 +287,12 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
   const pushMessage = (msg: ChatMsg) => setMessages((prev) => [...prev, msg]);
   const { confirm, presentChoice, ...asked } = usePersonRequests(pushMessage, host.words);
 
-  const markToolResolved = (id: string, isError: boolean) => {
-    setTools((prev) => withToolEnded(prev, id, isError));
+  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows) => {
+    setTools((prev) => withToolEnded(prev, id, isError, rows));
     setMessages((prev) => {
       const of = prev.find((m) => m.tools?.some((tool) => tool.id === id));
       // In place, as a reply streams in (beginAssistantTurn): its message is found by reference.
-      if (of) of.tools = withToolEnded(of.tools!, id, isError);
+      if (of) of.tools = withToolEnded(of.tools!, id, isError, rows);
       return [...prev];
     });
   };
@@ -326,11 +359,17 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
           detailsRef.current.set(call, detail);
         } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use") {
-          const tool: ToolEvent = { id: ev.id, name: ev.name, input: ev.input, running: true };
+          const tool: ToolEvent = {
+            id: ev.id,
+            name: ev.name,
+            input: ev.input,
+            running: true,
+            client: ev.client === true,
+          };
           setTools((p) => [...p, tool]);
           turn.tool(tool);
         } else if (ev.type === "tool_result") {
-          markToolResolved(ev.id, ev.is_error);
+          markToolResolved(ev.id, ev.is_error, rowsOfEnd(ev));
           host.onToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
@@ -401,13 +440,17 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
   };
 
   /** Ask `raw`. REQ-2433: given `replacing`, a question in the conversation, that question and
-   *  everything after it are dropped first, so this one takes its exchange's place. */
-  const send = async (raw: string, replacing?: ChatMsg) => {
+   *  everything after it are dropped first, so this one takes its exchange's place.
+   *  `ask`: the inline box the question was asked from (REQ-2436), if any. */
+  const send = async (
+    raw: string,
+    { replacing, ask }: { replacing?: ChatMsg; ask?: number } = {},
+  ) => {
     const text = raw.trim();
     if (!text || busy) return;
     setError(null);
     setTools([]);
-    const question: ChatMsg = { role: "user", text, acting: host.acting(), asked: true };
+    const question: ChatMsg = { role: "user", text, acting: host.acting(), asked: true, ask };
     let before = messages;
     if (replacing === undefined) setMessages((prev) => [...prev, question]);
     else {
@@ -454,7 +497,12 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
         for (const p of awaiting.pending) {
           let result: ClientToolResult;
           try {
-            result = await host.runClientTool(p.name, p.input ?? {}, { confirm, presentChoice });
+            result = await host.runClientTool(
+              p.name,
+              p.input ?? {},
+              { confirm, presentChoice },
+              ask,
+            );
           } catch (e) {
             result = { success: false, message: e instanceof Error ? e.message : String(e) };
           }
@@ -525,6 +573,17 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
     },
     detach: (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     pushMessage,
+    /** REQ-2012: a question and its stored answer joined to the conversation, as an exchange no
+     *  request made: no call ran for it, so the last answer's calls and error are not its own. */
+    pushExchange: (question: string, answer: string) => {
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text: question, asked: true },
+        { role: "assistant", text: answer },
+      ]);
+      setTools([]);
+      setError(null);
+    },
     ...asked,
   };
 }

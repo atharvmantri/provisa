@@ -44,6 +44,9 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   const navigate = useNavigate();
   const location = useLocation();
   const [draft, setDraft] = useState("");
+  // REQ-2434: the answer whose follow-up chips the reader hid (its last message), kept with the
+  // session so the row stays hidden through closing and opening the panel, until the next answer.
+  const [followUpsHiddenFor, setFollowUpsHiddenFor] = useState<ChatMsg | null>(null);
   // REQ-1795: the prompts sent, stepped through with Up and Down.
   const promptHistory = usePromptHistory(draft, setDraft);
 
@@ -108,9 +111,20 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   // A change sent through admin_request refreshes what it changed, as runAdminMutation's does.
   const changed = (path: string) => adminRequestSent(path, readAgain);
 
+  // REQ-2436: the inline asks that change nothing on the screen until the reader chooses (one from
+  // an editor or an error). A turn asked from one may not navigate: that tool fills editors and
+  // presses buttons on the page it opens. Her answer is offered in the box instead.
+  const heldAsks = useRef(new Set<number>());
+  const refuse = (name: string, ask: number | undefined): string | null =>
+    ask !== undefined && heldAsks.current.has(ask) && name === "navigate"
+      ? "navigate is not available for this question: the reader asked from the editor, and " +
+        "nothing on the screen changes until they choose. Answer in text, with any changed " +
+        "statement in one fenced code block."
+      : null;
+
   const chat = useMcpChat(
     roleId,
-    { navigate, runMutation, runAdminMutation, chooseFile, changed },
+    { navigate, runMutation, runAdminMutation, chooseFile, changed, refuse },
     // The route with its query: a page's open object is in it (the Ontology page's ?term=<id>).
     `${location.pathname}${location.search}`,
     onServerToolResult,
@@ -119,7 +133,8 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   );
   const { busy, send, messages } = chat;
   const queued = useQueue(chat, promptHistory.record);
-  const { stop, stops, queue, editing, setEditing, saveEdit, sendQueued, unqueue } = queued;
+  const { stop, stops, queue, editing, setEditing, saveEdit, sendQueued, unqueue, enqueue } =
+    queued;
 
   // REQ-2433, EDIT AND RESEND: the person's last question, put back in the prompt box; sending it
   // replaces that exchange. It holds only while that is still their last question and the box is
@@ -136,7 +151,8 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   /** REQ-2433, RETRY: ask the person's last question again. */
   const retry = () => {
     if (busy || lastAsked === -1) return;
-    void send(messages[lastAsked].text);
+    const last = messages[lastAsked];
+    void send(last.text, { ask: last.ask });
   };
 
   /** Say `raw` in the chat, or queue it (useQueue). REQ-2433: text put back by Edit and resend
@@ -150,15 +166,28 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
       return;
     }
     promptHistory.record(text);
-    void send(text, replacement);
+    void send(text, { replacing: replacement });
+  };
+
+  /** REQ-2436: ask from an inline box, as `say` does, the question tagged with the box's `ask`.
+   *  `holdScreen`: the ask changes nothing on the screen until the reader chooses. */
+  const askInline = (raw: string, ask: number, holdScreen: boolean) => {
+    const text = raw.trim();
+    if (!text) return;
+    if (holdScreen) heldAsks.current.add(ask);
+    if (busy) enqueue(text, ask);
+    else void send(text, { ask });
   };
 
   return {
     ...chat,
     draft,
     setDraft,
+    followUpsHiddenFor,
+    setFollowUpsHiddenFor,
     promptHistory,
     say,
+    askInline,
     stop,
     stops,
     queue,

@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "За ссылкой",
     "parameter_in_box": "В поле вопроса",
-    "parameter_table_switch": "Можно показать таблицей"
+    "parameter_table_switch": "Можно показать таблицей",
+    "howImage": "{{result}}: изображение",
+    "roleLacks": "Роль {{role}} имеет право на этого агента, но не на {{agents}}, которых он использует. Пользователю с этой ролью будет отказано при вызове любого из них.",
+    "type_image": "Изображение",
+    "imageFrom": "Откуда оно берётся",
+    "imageFromChart": "Диаграмма по результату",
+    "imageFromCommand": "Команда",
+    "imageResult": "Результат для диаграммы",
+    "image_category": "Столбец с названием каждой полосы",
+    "image_measure": "Столбец с числом",
+    "imageCommand": "Команда",
+    "imageCommandHint": "Одна из команд агента, возвращающая изображение.",
+    "widget_image": "Изображение"
   }
 }

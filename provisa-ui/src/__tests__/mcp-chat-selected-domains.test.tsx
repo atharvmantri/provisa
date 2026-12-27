@@ -72,6 +72,7 @@ const ctx = {
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
   changed: vi.fn(),
+  refuse: () => null,
 };
 
 async function sendFromHook(): Promise<void> {

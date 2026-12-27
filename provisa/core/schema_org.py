@@ -614,6 +614,8 @@ agents = Table(
         server_default='[{"name": "answer", "does": "model"}]',
     ),
     Column("views", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2478: what its author declares of it as a command (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
     # REQ-2468: the sites its chat may be embedded in.
     Column("sites", JSON, nullable=False, default=list, server_default="[]"),
 )
@@ -1843,6 +1845,31 @@ relationship_candidates = Table(
     ),
 )
 
+# REQ-2495: what a BI source's model proposes beside its relationships (relationship_candidates)
+# and its glossary terms (glossary_term_drafts): a backing table to register, or a metric. The
+# proposal as read is ``payload``; ``unresolved`` says why it cannot be accepted as it stands.
+# ``status``: suggested until a person accepts or rejects it (provisa/discovery/bi_proposals.py).
+bi_proposals = Table(
+    "bi_proposals",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_id", Text, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False),
+    Column("model", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("payload", JSON, nullable=False),
+    Column("unresolved", Text),
+    Column("status", Text, nullable=False, server_default="suggested"),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("source_id", "model", "kind", "name"),
+    CheckConstraint("kind IN ('table', 'metric')", name="bi_proposals_kind_check"),
+    CheckConstraint(
+        "status IN ('suggested', 'accepted', 'rejected')", name="bi_proposals_status_check"
+    ),
+)
+
 # REQ-2221: the connectors this organization offers: the model's ``connectors:`` block, promoted
 # with the model. path and build_command are the CLI's; the server keeps them and acts on neither.
 connectors = Table(
@@ -2069,6 +2096,8 @@ tracked_functions = Table(
     # REQ-1986: whether a source operation that reads rows is also exposed as a parameterized
     # table derived from it; NULL for a function that has no table form.
     Column("exposed_as_table", Boolean),
+    # REQ-2478: what its author declares of it (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 
@@ -2240,6 +2269,8 @@ tracked_webhooks = Table(
     Column("kind", Text, nullable=False, server_default="mutation"),
     # REQ-209, REQ-1924: each call is approved by the approval hook before the webhook is called.
     Column("requires_approval", Boolean, nullable=False, server_default=false()),
+    # REQ-2478: what its author declares of it (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 # REQ-1003, REQ-1004: the org's scheduled triggers. Model rows (REQ-1919): the org schema is the org,
@@ -3347,6 +3378,19 @@ role_llm_usage = Table(
     Column("bucket", DateTime(timezone=True), primary_key=True),  # the bucket's start, UTC
     Column("tokens", BigInteger(), nullable=False, server_default="0"),
     Column("usd", Float, nullable=False, server_default="0"),
+)
+
+
+# REQ-2478: what the calls of each command took together (core.command_hints).
+command_usage = Table(
+    "command_usage",
+    metadata,
+    Column("command", Text, primary_key=True),
+    Column("calls", BigInteger(), nullable=False),
+    Column("seconds", Float, nullable=False),
+    Column("model_calls", BigInteger(), nullable=False),  # those a model was used in
+    Column("priced_calls", BigInteger(), nullable=False),  # those whose cost is known
+    Column("usd", Float, nullable=False),
 )
 
 

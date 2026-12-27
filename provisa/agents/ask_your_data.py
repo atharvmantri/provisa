@@ -69,8 +69,18 @@ A question about an answer already given, or about what data there is, is answer
 _CONTRACT = {
     "ask": [],
     "results": [
-        {"name": "answer", "type": "rows", "description": "The rows that answer the question."},
-        {"name": "summary", "type": "text", "description": "What the rows say, in plain words."},
+        {
+            "name": "answer",
+            "type": "rows",
+            "description": "The rows that answer the question.",
+            "source": None,
+        },
+        {
+            "name": "summary",
+            "type": "text",
+            "description": "What the rows say, in plain words.",
+            "source": None,
+        },
     ],
 }
 
@@ -123,6 +133,7 @@ def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
         "contract": _CONTRACT,
         "other_domains": [d for d in domains if d != DOMAIN],
         "commands": [],
+        "hints": {},
         "instructions": _INSTRUCTIONS,
         "skills": [],
         "settings": _SETTINGS,

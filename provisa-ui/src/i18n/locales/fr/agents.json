@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "Derrière un lien",
     "parameter_in_box": "Dans la zone de question",
-    "parameter_table_switch": "Affichable en tableau"
+    "parameter_table_switch": "Affichable en tableau",
+    "howImage": "{{result}} : une image",
+    "roleLacks": "Le rôle {{role}} a droit à cet agent mais pas à {{agents}}, qu'il utilise. Une personne ayant ce rôle est refusée lorsque l'un d'eux est appelé.",
+    "type_image": "Image",
+    "imageFrom": "D'où elle provient",
+    "imageFromChart": "Un graphique d'un résultat",
+    "imageFromCommand": "Une commande",
+    "imageResult": "Résultat à représenter",
+    "image_category": "Colonne qui nomme chaque barre",
+    "image_measure": "Colonne contenant le nombre",
+    "imageCommand": "Commande",
+    "imageCommandHint": "L'une des commandes de l'agent, qui renvoie une image.",
+    "widget_image": "Image"
   }
 }

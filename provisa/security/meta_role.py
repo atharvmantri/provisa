@@ -533,6 +533,7 @@ def _build(
     and one reading no table would end every OR of row filters -- so they enter only the grants:
     a grant list naming one reaches the child, as a member's does."""
     from provisa.api.app_loaders import register_role_surface
+    from provisa.security.column_rules import computed_served
     from provisa.security.inheritance import expand_grants
     from provisa.security.masking import reader_masks
 
@@ -544,6 +545,13 @@ def _build(
     # members' would.
     for t in [*inputs["tables"], *inputs["withdrawn_tables"]]:
         expand_grants(t.get("columns") or [], chains)
+        # REQ-2378: a computed column a hide rule reaches is served where no member is hidden it:
+        # its rows are not read member by member, as a stored column's are (REQ-1620).
+        for computed in t["computed_columns"]:
+            if all(computed_served(computed, m) for m in member_ids) and not computed_served(
+                computed, meta_id
+            ):
+                computed["visible_to"].append(meta_id)
     expand_grants(inputs["metrics"], chains)
     expand_grants(inputs["functions"], chains)
     expand_grants(inputs["webhooks"], chains)

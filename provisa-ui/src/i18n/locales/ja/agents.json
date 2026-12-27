@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "リンクの中に表示",
     "parameter_in_box": "質問ボックス内",
-    "parameter_table_switch": "テーブルでも表示可能"
+    "parameter_table_switch": "テーブルでも表示可能",
+    "howImage": "{{result}}: 画像",
+    "roleLacks": "ロール {{role}} はこのエージェントの利用資格を持ちますが、これが使用する {{agents}} の資格はありません。それらが呼び出されると、そのロールのユーザーは拒否されます。",
+    "type_image": "画像",
+    "imageFrom": "取得元",
+    "imageFromChart": "結果のグラフ",
+    "imageFromCommand": "コマンド",
+    "imageResult": "グラフにする結果",
+    "image_category": "各棒の名前となる列",
+    "image_measure": "数値の列",
+    "imageCommand": "コマンド",
+    "imageCommandHint": "エージェントのコマンドのうち、画像を返すもの。",
+    "widget_image": "画像"
   }
 }

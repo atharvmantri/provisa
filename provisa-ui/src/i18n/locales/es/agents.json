@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "Detrás de un enlace",
     "parameter_in_box": "En el cuadro de pregunta",
-    "parameter_table_switch": "Se puede mostrar como tabla"
+    "parameter_table_switch": "Se puede mostrar como tabla",
+    "howImage": "{{result}}: una imagen",
+    "roleLacks": "El rol {{role}} tiene derecho a este agente y no a {{agents}}, que este utiliza. A una persona con ese rol se le deniega cuando se llama a uno de ellos.",
+    "type_image": "Imagen",
+    "imageFrom": "De dónde procede",
+    "imageFromChart": "Un gráfico de un resultado",
+    "imageFromCommand": "Un comando",
+    "imageResult": "Resultado que se representa",
+    "image_category": "Columna que nombra cada barra",
+    "image_measure": "Columna con el número",
+    "imageCommand": "Comando",
+    "imageCommandHint": "Uno de los comandos del agente, que devuelve una imagen.",
+    "widget_image": "Imagen"
   }
 }

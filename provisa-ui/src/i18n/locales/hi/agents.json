@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "लिंक के पीछे",
     "parameter_in_box": "प्रश्न बॉक्स में",
-    "parameter_table_switch": "तालिका के रूप में दिखाया जा सकता है"
+    "parameter_table_switch": "तालिका के रूप में दिखाया जा सकता है",
+    "howImage": "{{result}}: एक छवि",
+    "roleLacks": "भूमिका {{role}} इस एजेंट की हकदार है, पर {{agents}} की नहीं, जिनका यह उपयोग करता है। उनमें से किसी को कॉल करने पर इस भूमिका वाले व्यक्ति को मना कर दिया जाता है।",
+    "type_image": "छवि",
+    "imageFrom": "यह कहाँ से आती है",
+    "imageFromChart": "किसी परिणाम का चार्ट",
+    "imageFromCommand": "एक कमांड",
+    "imageResult": "चार्ट के लिए परिणाम",
+    "image_category": "हर बार को नाम देने वाला कॉलम",
+    "image_measure": "संख्या वाला कॉलम",
+    "imageCommand": "कमांड",
+    "imageCommandHint": "एजेंट की कमांड में से एक, जो छवि लौटाती है।",
+    "widget_image": "छवि"
   }
 }

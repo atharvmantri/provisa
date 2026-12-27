@@ -23,8 +23,8 @@ export const CONFIRMED_COMMAND_PATH = "/admin/mcp/call-command";
 export const IMPROVEMENT_PATH = "/admin/improvement-requests";
 
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
- *  the reply, never sent back to the model. */
+ *  an image a command returned (REQ-2478), a result run_sql delivered as a file, or a file
+ *  offer_download handed back (REQ-2114). Shown in the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
   | {
@@ -34,7 +34,15 @@ export type ChatArtifact =
       expires_in: number | null;
       content_type: string | null;
     }
+  | ({ kind: "image" } & AgentImage)
   | { kind: "download"; filename: string; content_type: string; size: number; data: string };
+
+/** An image a command or an agent returned: its content in base64, and its caption. */
+export interface AgentImage {
+  media_type: string;
+  content: string;
+  caption: string;
+}
 
 /** The query languages an answer's step states its query in. */
 export const QUERY_LANGUAGES = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
@@ -106,6 +114,7 @@ export type AgentResultValue = {
   | { type: "rows"; value: Record<string, unknown>[]; columns: string[] }
   | { type: "estimates"; value: AgentEstimate[] }
   | { type: "text"; value: string }
+  | { type: "image"; value: AgentImage }
 );
 
 export interface AgentEstimate {
@@ -183,12 +192,23 @@ export interface AwaitingEvent {
   prior_messages?: RawTurn[];
 }
 
+/** A row answer's count summary, which the server sends with the end of a call that answered rows
+ *  (REQ-2434: a partial or sampled result offers Apply to all the data). */
+export interface ToolRows {
+  row_count: number;
+  total_rows: number;
+  /** Rows were left out of what the call answered. */
+  truncated: boolean;
+  /** Its statement samples, or its own LIMIT was filled; null when the statement did not parse. */
+  sampled: boolean | null;
+}
+
 export type ChatEvent =
   | { type: "text"; text: string; unanswered?: boolean }
   | { type: "reasoning"; text: string }
   | { type: "plan"; steps: ChatPlanStep[] }
   | { type: "tool_use"; id: string; name: string; input?: unknown; client?: boolean }
-  | { type: "tool_result"; id: string; name: string; is_error: boolean }
+  | ({ type: "tool_result"; id: string; name: string; is_error: boolean } & Partial<ToolRows>)
   | ArtifactEvent
   | { type: "results"; version: ResultsVersion }
   | ({ type: "made"; call: string } & MadeDetail)

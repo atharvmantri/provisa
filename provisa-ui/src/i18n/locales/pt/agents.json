@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "Atrás de um link",
     "parameter_in_box": "Na caixa de pergunta",
-    "parameter_table_switch": "Pode ser mostrado como tabela"
+    "parameter_table_switch": "Pode ser mostrado como tabela",
+    "howImage": "{{result}}: uma imagem",
+    "roleLacks": "O papel {{role}} tem direito a este agente e não a {{agents}}, que ele usa. Uma pessoa com esse papel é recusada quando um deles é chamado.",
+    "type_image": "Imagem",
+    "imageFrom": "De onde vem",
+    "imageFromChart": "Um gráfico de um resultado",
+    "imageFromCommand": "Um comando",
+    "imageResult": "Resultado para o gráfico",
+    "image_category": "Coluna que nomeia cada barra",
+    "image_measure": "Coluna com o número",
+    "imageCommand": "Comando",
+    "imageCommandHint": "Um dos comandos do agente, que retorna uma imagem.",
+    "widget_image": "Imagem"
   }
 }

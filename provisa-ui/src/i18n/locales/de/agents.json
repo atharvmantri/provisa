@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "Hinter einem Link",
     "parameter_in_box": "Im Fragefeld",
-    "parameter_table_switch": "Als Tabelle anzeigbar"
+    "parameter_table_switch": "Als Tabelle anzeigbar",
+    "howImage": "{{result}}: ein Bild",
+    "roleLacks": "Die Rolle {{role}} ist für diesen Agenten berechtigt, aber nicht für {{agents}}, die er verwendet. Eine Person in dieser Rolle wird abgewiesen, sobald einer davon aufgerufen wird.",
+    "type_image": "Bild",
+    "imageFrom": "Woher es stammt",
+    "imageFromChart": "Ein Diagramm eines Ergebnisses",
+    "imageFromCommand": "Ein Befehl",
+    "imageResult": "Ergebnis für das Diagramm",
+    "image_category": "Spalte, die jeden Balken benennt",
+    "image_measure": "Spalte mit der Zahl",
+    "imageCommand": "Befehl",
+    "imageCommandHint": "Einer der Befehle des Agenten, der ein Bild zurückgibt.",
+    "widget_image": "Bild"
   }
 }

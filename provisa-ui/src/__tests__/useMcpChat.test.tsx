@@ -41,6 +41,7 @@ describe("useMcpChat current_route", () => {
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),
+          refuse: () => null,
         },
         "/admin/ai-models",
       ),
@@ -68,6 +69,7 @@ describe("useMcpChat current_route", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -107,6 +109,7 @@ describe("useMcpChat streaming text accumulation", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -131,6 +134,7 @@ describe("useMcpChat tool strip", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
   const sent = (sql: string, id: string) => ({
@@ -155,8 +159,15 @@ describe("useMcpChat tool strip", () => {
       await result.current.send("compare them");
     });
     expect(result.current.tools).toEqual([
-      { id: "q1", name: "run_sql", input: { sql: "SELECT nope" }, running: false, error: true },
-      { id: "q2", name: "run_sql", input: { sql: "SELECT 1" }, running: true },
+      {
+        id: "q1",
+        name: "run_sql",
+        input: { sql: "SELECT nope" },
+        running: false,
+        error: true,
+        client: false,
+      },
+      { id: "q2", name: "run_sql", input: { sql: "SELECT 1" }, running: true, client: false },
     ]);
   });
 
@@ -227,6 +238,7 @@ describe("useMcpChat history", () => {
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),
+          refuse: () => null,
         }),
       { initialProps: { role: "analyst" } },
     );

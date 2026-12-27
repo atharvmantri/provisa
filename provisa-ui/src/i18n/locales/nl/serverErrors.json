@@ -17,13 +17,15 @@
       "webhook_exists": "Webhook '{{name}}' bestaat al",
       "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
-      "system_command_not_found": "'{{name}}' is geen systeemopdracht"
+      "system_command_not_found": "'{{name}}' is geen systeemopdracht",
+      "agent_exists": "Een agent, ook een commando, heet '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
       "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn",
-      "library_setting_invalid": "library.pdf_structure_by_model is true of false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true of false",
+      "vector_model_price_invalid": "Vectormodel {{model}}: price_per_million_tokens moet een getal van nul of hoger zijn"
     },
     "ai": {
       "key_required": "{{vendor}} heeft geen sleutel. Stel er een in onder Beheer, AI-modellen.",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "Deze engine kan geen Redis-waarden van het type {{value_type}} lezen; hash en string wel.",
       "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
       "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
-      "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd."
+      "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
@@ -1194,7 +1197,13 @@
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
       "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
-      "name_taken": "De naam {{name}} is al van een agent die Provisa meelevert. Kies een andere naam."
+      "name_taken": "Niet opgeslagen: {{reason}}",
+      "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
+      "uses_itself": "Niet opgeslagen: de agent zou zichzelf gebruiken: {{circle}}",
+      "in_use": "Niet verwijderd: {{reason}}",
+      "call_refused": "De agent {{name}}: {{reason}}",
+      "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
+      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

@@ -177,6 +177,18 @@
     "chosenOf": "{{label}} ({{chosen}}/{{total}})",
     "parameter_folded": "מאחורי קישור",
     "parameter_in_box": "בתיבת השאלה",
-    "parameter_table_switch": "ניתן להצגה כטבלה"
+    "parameter_table_switch": "ניתן להצגה כטבלה",
+    "howImage": "{{result}}: תמונה",
+    "roleLacks": "התפקיד {{role}} זכאי לסוכן הזה אך לא ל-{{agents}}, שבהם הוא משתמש. אדם בתפקיד זה יידחה כאשר אחד מהם נקרא.",
+    "type_image": "תמונה",
+    "imageFrom": "מאין היא מגיעה",
+    "imageFromChart": "תרשים של תוצאה",
+    "imageFromCommand": "פקודה",
+    "imageResult": "התוצאה לתרשים",
+    "image_category": "העמודה שנותנת שם לכל עמוד בתרשים",
+    "image_measure": "העמודה עם המספר",
+    "imageCommand": "פקודה",
+    "imageCommandHint": "אחת הפקודות של הסוכן, שמחזירה תמונה.",
+    "widget_image": "תמונה"
   }
 }
