@@ -42,6 +42,12 @@ it rounds; ``TableIndexes.exact``), the read is grouped by the parents' values i
 each row of every value it equals, and joined back by them: each parent is answered once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
 ``core.source_indexes``); a table nothing is told of has none.
 
+A list walked in its order whose key an index also begins with is walked only for a parent with
+more rows than its limit, counted by the key's index as each parent is read
+(:func:`_walked_or_all`). PostgreSQL keeps one plan for every parent, made for the average key,
+and a parent with fewer rows would walk the whole index; its rows are read by the key's index and
+sorted instead.
+
 A PostgreSQL source writes no JSON of such a read: it answers the text of the rows themselves, one
 after another, and the compiled encoder writes their JSON, the same bytes
 (``rust/encoders/json/src/rows.rs``)::
