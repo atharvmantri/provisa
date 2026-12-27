@@ -36,6 +36,7 @@ binds; and one that is at work already is refused, naming the circle. A failure 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 from collections.abc import Collection, Coroutine, Iterable, Iterator, Mapping
@@ -354,11 +355,12 @@ async def _within_the_start[T](name: str, answer: Coroutine[Any, Any, T]) -> T:
     dl = request_deadline.current()
     if dl is None:
         return await answer
+    timer: asyncio.Timeout | None = None  # set as the timer is entered
     try:
-        async with request_deadline.timing_out(dl):
+        async with request_deadline.timing_out(dl) as timer:
             return await answer
     except TimeoutError:
-        if not dl.fired:
+        if timer is None or not timer.expired():
             raise  # a timeout of its own, not the start's
         raise _failed(name, str(dl.expired_error())) from None
 

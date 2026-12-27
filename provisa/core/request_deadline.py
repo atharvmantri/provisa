@@ -1277,10 +1277,11 @@ async def to_its_end[T](work: Coroutine[Any, Any, T], *, uncharged: float = 0.0)
 
 
 @contextlib.asynccontextmanager
-async def timing_out(dl: Deadline) -> AsyncGenerator[None]:
+async def timing_out(dl: Deadline) -> AsyncGenerator[asyncio.Timeout]:
     """``asyncio.timeout`` at ``dl``'s expiry, moving when its clock stops and starts
     (:func:`clock_stopped`): the coroutine timer of a request whose deadline is ``dl``. A timer set
-    once would cut off a wait that deadline has stopped its clock for."""
+    once would cut off a wait that deadline has stopped its clock for. Yields the timer, whose
+    ``expired()`` tells its own ``TimeoutError`` from one raised inside it."""
     loop = asyncio.get_running_loop()
     timer = asyncio.timeout_at(loop.time() + dl.remaining())
     entered = True
@@ -1296,7 +1297,7 @@ async def timing_out(dl: Deadline) -> AsyncGenerator[None]:
         dl._followers.append(moved)  # noqa: SLF001
     try:
         async with timer:
-            yield
+            yield timer
     finally:
         entered = False
         with dl._lock:  # noqa: SLF001

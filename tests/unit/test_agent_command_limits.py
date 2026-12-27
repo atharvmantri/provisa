@@ -180,10 +180,12 @@ async def test_the_catalog_a_turns_own_tool_reads_is_the_turns_own(monkeypatch):
     monkeypatch.setattr(tool_commands, "call", call)
     with as_command.naming("refund_desk", ()):
         assert await chat_mod._turns_own_tool(None, "viewer", "list_schemas", {}) == []
+        for tool, args in (("list_schemas", {}), ("list_tables", {"schema": "sales"})):
+            await chat_mod._dispatch_tool(None, "viewer", tool, args, scope=None)  # type: ignore[arg-type]
         with pytest.raises(ApiError) as refused:
             await call(None, "viewer", "remove_source", {})
     assert refused.value.code == "agents.command_not_named"
-    assert asked[0] is None
+    assert asked == [None, None, None, ("refund_desk", frozenset())]
 
 
 @pytest.mark.parametrize("names", [(), ("add_note",)])
@@ -769,3 +771,85 @@ async def test_a_view_calling_an_agent_in_any_form_is_refused(desk, view_sql):
     async with desk.db.acquire() as conn:
         with pytest.raises(ViewCallsAgent):
             await refuse_view_calling_agent(conn, "v", view_sql)
+
+
+@pytest.mark.parametrize("is_entitled", [False, True])
+def test_introspection_over_data_graphql_shows_an_agent_only_to_a_person_entitled_to_it(
+    monkeypatch, entitled, is_entitled
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from graphql import GraphQLField, GraphQLInt, GraphQLObjectType, GraphQLSchema, GraphQLString
+
+    import provisa.api.app as app_module
+    from provisa.api.data import endpoint
+    from provisa.compiler import parser
+    from provisa.compiler.sql_types import CompilationContext
+    from tests.role_state import RoleState
+
+    class _NoPlan:  # no plan store: every request parses
+        def __init__(self, *_: Any, **__: Any) -> None:
+            pass
+
+        def cached(self) -> None:
+            return None
+
+        def document(self, schema: Any, query: str, ctx: Any, parse: Any) -> Any:
+            return parse(schema, query, ctx=ctx)
+
+    entitled(is_entitled)
+    schema = GraphQLSchema(
+        query=GraphQLObjectType(
+            "Query",
+            {
+                "orders": GraphQLField(GraphQLInt),
+                "petDesk": GraphQLField(GraphQLString, extensions={"provisa_command": "pet_desk"}),
+            },
+        )
+    )
+    state = RoleState(
+        schemas={"analyst": schema},
+        contexts={"analyst": CompilationContext(role_id="analyst")},
+        rls_contexts={"analyst": object()},
+        roles={"analyst": {"id": "analyst"}},
+        compiled_query_cache=None,
+        schema_boot_id="boot",
+        schema_version=1,
+        model_stamp=1,
+        config=None,
+        tracked_functions=_pets_state().tracked_functions,
+    )
+    monkeypatch.setattr(app_module, "state", state)
+    monkeypatch.setattr(endpoint, "_check_role_capability", lambda role, cap: None)
+    monkeypatch.setattr("provisa.security.rights.require_role", lambda roles, rid: roles[rid])
+    monkeypatch.setattr(parser, "_refuse_missing_capability", lambda document, ctx: None)
+    monkeypatch.setattr(parser, "_refuse_unoffered_writes", lambda document, schema, ctx: None)
+    monkeypatch.setattr("provisa.api.data.graphql_plan.PlanRequest", _NoPlan)
+    app = FastAPI()
+    app.include_router(endpoint.router)
+    client = TestClient(app, headers={"x-provisa-role": "analyst"})
+    resp = client.post(
+        "/data/graphql",
+        content=json.dumps({"query": "{ __schema { queryType { fields { name } } } }"}),
+        headers={"content-type": "application/json"},
+    )
+    assert resp.status_code == 200, resp.text
+    fields = {f["name"] for f in resp.json()["data"]["__schema"]["queryType"]["fields"]}
+    assert ("petDesk" in fields) is is_entitled
+    assert "orders" in fields
+
+
+async def test_a_called_agents_own_timeout_is_not_called_the_starts(desk, monkeypatch):
+    """A timeout raised inside the called agent, the start's deadline far off, is its own."""
+
+    async def timing_out_itself(*_: Any, **__: Any) -> Any:
+        raise TimeoutError("the provider took too long")
+        yield  # a generator, as run_chat is
+
+    monkeypatch.setattr(chat_mod, "run_chat", timing_out_itself)
+    with (
+        _As(),
+        request_deadline.within(60.0),
+        pytest.raises(TimeoutError, match="provider took too long"),
+    ):
+        await _call(desk)
