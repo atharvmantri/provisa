@@ -147,6 +147,7 @@ Provisa never guesses. **Context Health** lists each of an entity's rows it coul
 
 | Reason | What to fix |
 | --- | --- |
+| Names no entity in service | `entity` is empty, or names no entity in service, for example because it is misspelled |
 | No master id | `master_id` is empty |
 | No such table feeds the entity | No table of that name in that source feeds the entity |
 | No such columns in the table | `columns` is not an array of the table's column names |
@@ -155,7 +156,7 @@ Provisa never guesses. **Context Health** lists each of an entity's rows it coul
 | Several rows have these keys | The columns do not identify one row |
 | MDMs disagree about this record | Two marked tables both know two records, and only one of them says they are the same. Neither is applied to those records |
 
-A row belongs to the entity it names. If `entity` is empty or misspelled, the row belongs to none, so it is neither applied nor listed.
+A row belongs to the entity it names. If `entity` is empty or misspelled, the row belongs to none and is not applied. It is listed once, under the entity it names, or under **No entity** when `entity` is empty. A row is listed only after an entity's refresh, so with no entity in service nothing is listed.
 
 ### A worked example
 
@@ -226,7 +227,7 @@ SELECT v.country, v.vendor_no,
 FROM "erp"."vendors" AS v
 ```
 
-Then register a relationship from `customer_xref_hashed.record_hash` to `vendor_hashes.record_hash`, because Provisa joins tables only along [registered relationships](admin.md#relationship-editor). The view you mark reads each key from `vendor_hashes`:
+Then register a relationship from `customer_xref_hashed.record_hash` to `vendor_hashes.record_hash`, because Provisa joins tables only along [registered relationships](admin.md#relationship-editor). Instead of the view, you can add `record_hash` to `vendors` as a computed column with the same expression, and register the relationship to `vendors.record_hash`. The view you mark reads each key from `vendor_hashes`:
 
 ```sql
 SELECT 'company' AS entity, x.master_id,
