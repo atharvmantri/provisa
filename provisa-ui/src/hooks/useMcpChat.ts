@@ -62,6 +62,8 @@ export interface ChatAgent {
   domains: () => string[] | undefined;
   showing: () => ResultsVersion | null;
   onResults: (version: ResultsVersion) => void;
+  /** The page values its filters are set to now; undefined for a page that has none. */
+  values?: () => Record<string, unknown> | undefined;
 }
 
 /** What the next request acts as. A request naming no environment is served prod (REQ-1487). */
@@ -103,7 +105,7 @@ export function useMcpChat(
         const viewDomains = agent ? agent.domains() : readViewDomains();
         const domains = viewDomains ? [...viewDomains] : undefined;
         return agent
-          ? { agent: agent.name, showing: agent.showing()?.now, domains }
+          ? { agent: agent.name, showing: agent.showing()?.now, values: agent.values?.(), domains }
           : { current_route: currentRoute, domains };
       },
       runClientTool: async (name, input, asks, ask) => {

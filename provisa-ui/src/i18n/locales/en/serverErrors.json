@@ -1203,7 +1203,11 @@
       "in_use": "Not deleted: {{reason}}",
       "call_refused": "The agent {{name}}: {{reason}}",
       "call_failed": "The agent {{name}} gave no answer: {{reason}}",
-      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column"
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
+      "no_widget": "The page of {{name}} has no block {{at}}",
+      "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
+      "value_refused": "A page value was refused: {{reason}}",
+      "widget_refused": "The data of this widget was refused: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

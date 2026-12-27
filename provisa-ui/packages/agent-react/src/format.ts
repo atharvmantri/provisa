@@ -134,6 +134,8 @@ export interface ResultsVersion {
   changed: string;
   at: string;
   results: Record<string, AgentResultValue>;
+  /** The page values it was made under, for a page whose filters set some (REQ-2465). */
+  values?: Record<string, string | number | null>;
   /** What the server is told the results show, with the next message. */
   now: unknown;
 }
@@ -161,6 +163,8 @@ export interface ChatRequest {
   agent?: string;
   /** What the agent's results show now: `now` of the last `results` event. */
   showing?: unknown;
+  /** The page values the agent page's filters are set to now (REQ-2465). */
+  values?: Record<string, unknown>;
   /** What the application has on screen, any JSON value: data to the model, granting nothing. */
   context?: unknown;
   /** The domains to work within, of those the agent and the person reach; left out, all of them. */

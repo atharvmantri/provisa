@@ -44,6 +44,7 @@ from provisa.agents.contract import (
 )
 from provisa.agents.embedding import site as embedded_site
 from provisa.agents.plan import PlanStep, plan_refusal, reasoning
+from provisa.agents.widgets import sources_refusal
 from provisa.agents.skills import Skill
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
@@ -2415,6 +2416,7 @@ class Agent(BaseModel):  # REQ-2465
             settings_refusal(self.settings, contract)
             or images_refusal(contract, self.commands)
             or layout_refusal(self.layout, contract, self.settings)
+            or sources_refusal(self.layout)
             or views_refusal(self.views)
             or plan_refusal(self.plan)
         )

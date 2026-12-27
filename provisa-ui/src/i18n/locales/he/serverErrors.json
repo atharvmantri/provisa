@@ -1203,7 +1203,11 @@
       "in_use": "לא נמחק: {{reason}}",
       "call_refused": "הסוכן {{name}}: {{reason}}",
       "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
-      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה"
+      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה",
+      "no_widget": "לדף של {{name}} אין בלוק {{at}}",
+      "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
+      "value_refused": "ערך של הדף נדחה: {{reason}}",
+      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

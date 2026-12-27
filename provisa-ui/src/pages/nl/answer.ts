@@ -53,7 +53,7 @@ export interface ChartShape {
 
 /** An exact decimal arrives as text ("5.60"), so a number is read from either form. */
 const DECIMAL = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
-const isNumber = (v: unknown) =>
+export const isNumber = (v: unknown) =>
   typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && DECIMAL.test(v);
 
 /** Whether a column's name ends in one of the words: `id`, `pet_id`, `p.id`, `Pet ID` and `petId`, never `paid`. */

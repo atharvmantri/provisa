@@ -262,7 +262,7 @@ async def test_the_applications_context_reaches_the_model_as_data(desk, ran):
 
 def _told(context: Any) -> str:
     agent = Agent(name="sales_desk", domain_id="sales", roles=["analyst"]).model_dump()
-    turn = AgentTurn(ServedAgent(agent, ("sales",), (), {}), None, context)
+    turn = AgentTurn(ServedAgent(agent, ("sales",), (), {}), None, context=context)
     return turn.instructions("RULES")
 
 

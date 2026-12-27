@@ -1203,7 +1203,11 @@
       "in_use": "No se eliminó: {{reason}}",
       "call_refused": "El agente {{name}}: {{reason}}",
       "call_failed": "El agente {{name}} no dio respuesta: {{reason}}",
-      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas"
+      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas",
+      "no_widget": "La página de {{name}} no tiene el bloque {{at}}",
+      "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
+      "value_refused": "Se rechazó un valor de la página: {{reason}}",
+      "widget_refused": "Se denegaron los datos de este widget: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

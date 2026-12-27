@@ -1203,7 +1203,11 @@
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
-      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne"
+      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
+      "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
+      "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
+      "value_refused": "Une valeur de la page a été refusée : {{reason}}",
+      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

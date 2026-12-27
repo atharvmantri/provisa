@@ -1203,7 +1203,11 @@
       "in_use": "Nicht gelöscht: {{reason}}",
       "call_refused": "Der Agent {{name}}: {{reason}}",
       "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",
-      "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte"
+      "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte",
+      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
+      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
+      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

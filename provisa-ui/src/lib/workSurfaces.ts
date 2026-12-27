@@ -65,6 +65,11 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
     surface: "the ontology and graph views",
     control: "a profile run's plots: terrain, relations map, joint cloud and drift strata",
   },
+  "components/agent-widgets/EntityWidgets.tsx": {
+    surface: "the ontology and graph views",
+    control:
+      "an agent page's record and graph widgets: one record, and its related records (REQ-2465)",
+  },
   "pages/context/RecordView.tsx": {
     surface: "the ontology and graph views",
     control: "one record's lineage and its related records, as graphs (REQ-2450)",
