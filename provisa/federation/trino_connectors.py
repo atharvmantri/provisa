@@ -1003,14 +1003,14 @@ def _kebab(operand_key: str) -> str:
 #: Whether Trino reads a pgwire-adapter source LIVE through its built-in PostgreSQL connector
 #: (``TrinoPgwireAdapterConnector``) rather than a replica landed through the adapter.
 #:
-#: REQ-540, REQ-2486 (amended 2026-12-26): on since tests/integration/test_govdata_trino_source_e2e.py
-#: passed in CI's warehouse lane on engine-v0.131.1 (govdata-ops #1416 fixed: the served catalog
-#: gives Trino its column types). That test settles what cannot be read from source: that pgjdbc's
-#: metadata queries return correct rows on the adapter's pg_catalog emulation, the binary result
-#: format for every column type, and how lower-cased identifiers resolve against the adapter.
-#: Turned off, a govdata source federates on Trino as every pgwire type without a Trino connector
-#: does (a ``pgwire_replica`` descriptor).
-TRINO_READS_PGWIRE_ADAPTER_LIVE = True
+#: REQ-540: off until tests/integration/test_govdata_trino_source_e2e.py is green in CI's Trino lane.
+#: That test is the first time Trino's PostgreSQL connector (pgjdbc) meets the adapter's pg_catalog
+#: emulation, and what it settles cannot be read from source: that the driver's metadata queries
+#: return correct rows, the binary result format for every column type, and how lower-cased
+#: identifiers resolve against the adapter. A stated, temporary condition, not a fallback: while
+#: it is False a govdata source federates on Trino as every pgwire type without a Trino connector
+#: does (a ``pgwire_replica`` descriptor). Turning it on is this one line.
+TRINO_READS_PGWIRE_ADAPTER_LIVE = False
 
 
 class TrinoPgwireAdapterConnector(_TrinoConnector):
