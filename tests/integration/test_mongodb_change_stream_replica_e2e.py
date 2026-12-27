@@ -223,8 +223,10 @@ def _copies(engine, table: str) -> list[tuple[str, str]]:
         ).fetchall()
 
 
-def test_each_change_in_mongodb_reaches_the_replica_without_a_ttl(mongo, server):
+def test_each_change_in_mongodb_reaches_the_replica_without_a_ttl(mongo, engine, server):
     assert _eventually(server, _DOCS) < _WITHIN_SECONDS  # the first build
+    # Its landing TTL lands it: its replica is in the engine's store.
+    assert _copies(engine, _LANDED) != []
 
     with mongo.client() as client:
         client["cs"][_LANDED].insert_one({"order_id": 3, "status": "open"})

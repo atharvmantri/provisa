@@ -108,6 +108,13 @@ def test_equal_to_any_of_an_array_is_a_list(where, values):
     assert context["limit"] == 2  # the list keeps exactly the statement's rows
 
 
+def test_not_equal_to_all_of_an_array_is_no_filter_and_gives_no_limit():
+    """A NOT IN as postgres_fdw sends it is the engine's to apply: no filter, so no limit."""
+    sql = "SELECT id FROM s.scores WHERE ((id <> ALL ('{3,4}'::integer[]))) LIMIT 2"
+    context = residual.read_context(_tree(sql, "postgres"), "scores", COLUMNS)
+    assert context["filters"] == [] and context["limit"] is None
+
+
 def test_a_limit_cast_to_a_number_type_is_given():
     """postgres_fdw writes its pushed LIMIT as a bigint constant, ``LIMIT 1::bigint``."""
     sql = "SELECT id FROM s.scores LIMIT 1::bigint"

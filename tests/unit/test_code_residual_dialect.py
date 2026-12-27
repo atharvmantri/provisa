@@ -93,11 +93,13 @@ _STATEMENTS = [
 
 
 #: What postgres_fdw alone writes (REQ-2489): an IN list as ``= ANY`` of PostgreSQL array text,
-#: a NULL and a quoted element among it, and its LIMIT as a bigint constant.
+#: a NULL and a quoted element among it, a NOT IN as ``<> ALL`` of it, and its LIMIT as a bigint
+#: constant.
 _ENGINE_PUSHED = [
     "SELECT v FROM t WHERE ((v = ANY ('{3,5,NULL}'::integer[]))) ORDER BY v",
     'SELECT s FROM t WHERE ((s = ANY (\'{"a%b",Zeta,"back\\\\slash"}\'::text[]))) ORDER BY s',
     "SELECT v FROM t WHERE ((v = ANY (ARRAY[1, 9]))) ORDER BY v",
+    "SELECT v FROM t WHERE ((v <> ALL ('{3,5}'::integer[]))) ORDER BY v",
     "SELECT v FROM t ORDER BY v LIMIT 2::bigint",
 ]
 
