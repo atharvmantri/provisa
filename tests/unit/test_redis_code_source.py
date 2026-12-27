@@ -374,3 +374,40 @@ def test_the_tables_a_config_registers_are_served_from_the_apply():
     mapping: dict = {}
     _record_config_tables(SimpleNamespace(tables=[table, other]), "r", mapping)
     assert mapping == {rc.SERVED_TABLES: {"regions": [["key", "varchar"], ["label", "varchar"]]}}
+
+
+def test_a_column_registered_again_with_another_type_is_served_as_that_type():
+    def registered(data_type: str) -> list[dict]:
+        return [
+            {
+                "table_name": "agent",
+                "columns": [
+                    {"column_name": "key", "data_type": "varchar"},
+                    {"column_name": "name", "data_type": data_type},
+                ],
+            }
+        ]
+
+    retyped = rc.served_tables(AGENTS, registered("integer"))
+    assert retyped == {"agent": [["key", "varchar"], ["name", "integer"]]}
+    assert rc.served_tables(AGENTS, registered("VARCHAR")) is None  # read alike: kept
+
+
+@pytest.mark.parametrize(
+    ("data_type", "read"),
+    [
+        ("character varying(20)", "text"),
+        ("uuid", "text"),
+        ("int8", "integer"),
+        ("double precision", "double"),
+        ("numeric(10,2)", "decimal"),
+        ("bool", "boolean"),
+        ("date", "date"),
+        ("timestamp with time zone", "timestamp"),
+        ("jsonb", "json"),
+        ("interval", None),
+        ("bytea", None),
+    ],
+)
+def test_each_ir_type_is_read_as_its_decoding(data_type, read):
+    assert rc.decoding(data_type) == read

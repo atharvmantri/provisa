@@ -41,7 +41,6 @@ for no order.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -119,33 +118,33 @@ def declared_secrets(found: Server) -> dict[str, str]:
 
 # -- the tables -----------------------------------------------------------------------------------
 
-_INTEGERS = frozenset({"tinyint", "smallint", "int", "integer", "bigint"})
-_FLOATS = frozenset({"real", "float", "double"})
-_TEXTS = frozenset({"varchar", "char", "text", "string"})
-
-
-def _base(data_type: str) -> str:
-    """A type's name without its parameters: ``varchar(25)`` is ``varchar``."""
-    return re.split(r"[(\s]", data_type.strip().lower(), maxsplit=1)[0]
+#: How the worker reads a Redis value, always text, as a column of each IR type (core.ir_types):
+#: a type missing here (time, interval, bytea, vector) is read as none.
+_DECODINGS: dict[str, str] = {
+    "text": "text",
+    "uuid": "text",
+    "smallint": "integer",
+    "integer": "integer",
+    "bigint": "integer",
+    "float": "double",
+    "double": "double",
+    "numeric": "decimal",
+    "boolean": "boolean",
+    "date": "date",
+    "timestamp": "timestamp",
+    "timestamptz": "timestamp",  # a UTC wall time, as the source's reader writes one
+    "json": "json",
+}
 
 
 def decoding(data_type: str) -> str | None:
-    """How the worker reads a Redis value, always text, as a column of ``data_type``; None for a
-    type it is read as none of (a table with such a column is refused at its read)."""
-    base = _base(data_type)
-    if base in _TEXTS:
-        return "text"
-    if base in _INTEGERS:
-        return "integer"
-    if base in _FLOATS:
-        return "double"
-    if base in ("decimal", "numeric"):
-        return "decimal"
-    if base in ("boolean", "bool"):
-        return "boolean"
-    if base in ("date", "timestamp", "json"):
-        return base
-    return None
+    """How the worker reads a Redis value, always text, as a column of ``data_type`` (any native
+    spelling of it); None for a type it is read as none of (a table with such a column is refused
+    at its read)."""
+    from provisa.core.ir_types import to_ir
+
+    ir = to_ir(data_type)
+    return _DECODINGS[ir] if ir in _DECODINGS else None
 
 
 def _column(table: dict, name: str, field: str | None, data_type: str) -> None:
@@ -261,8 +260,13 @@ def served_tables(mapping: dict, registered: list[dict]) -> dict[str, list[list[
             continue
         held = wanted.setdefault(table["table_name"], {})
         for column in table["columns"]:
-            if not is_parameter(column):
-                held.setdefault(column["column_name"], column["data_type"])
+            if is_parameter(column):
+                continue
+            name, data_type = column["column_name"], column["data_type"]
+            # The type it is registered with wins; one spelled otherwise and read alike (varchar,
+            # VARCHAR) keeps the record, so its code is not written again for it.
+            if name not in held or decoding(held[name]) != decoding(data_type):
+                held[name] = data_type
     if wanted == recorded:
         return None
     return {

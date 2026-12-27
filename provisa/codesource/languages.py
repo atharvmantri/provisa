@@ -102,6 +102,10 @@ CONTENT_HASH = "content_hash"
 #: REQ-2489: ``served_tables``, the tables a Redis source's code serves as its schema build
 #: registered them (provisa.redis.code_source.SERVED_TABLES), recorded by that build, not a person.
 BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH, "served_tables")
+#: REQ-2489: the built-in types whose code is written again as tables are registered on them (a
+#: Redis source's key prefixes), where they are reached unchanged: such a write of their record
+#: alone is no change of the source (core.object_version).
+TABLES_RECORDED_TYPES = ("redis",)
 
 #: REQ-2267: the source types saved as built-in code sources, each its module: its ``ENTRY``,
 #: ``write_code`` and ``declared_secrets``. Their code runs as Python code does.

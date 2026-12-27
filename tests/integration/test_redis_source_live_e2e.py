@@ -267,3 +267,63 @@ def test_redis_rows_are_read_live_with_no_copy(server, east_and_west):
         client.close()
     # The very next read answers the key added in Redis: nothing was copied in between.
     assert _sql(server, _join("north")) == [{"id": 3, "label": "North"}]
+
+
+#: A Redis source made through the admin API on the running server, with a landing clock as a
+#: source saved before REQ-2489 has, and the key prefix it registers a table from.
+_SAVED = f"saved_redis_{uuid.uuid4().hex[:6]}"
+_SHIFTS = f"itest_shifts_{uuid.uuid4().hex[:8]}"
+
+
+def _admin(srv, query: str, field: str) -> dict:
+    response = httpx.post(
+        f"{srv.base_url}/admin/graphql",
+        json={"query": query},
+        headers={"X-Provisa-Role": _ROLE},
+        timeout=srv.request_timeout + 120,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "errors" not in body, response.text
+    assert body["data"][field]["success"], response.text
+    return body["data"][field]
+
+
+@pytest.fixture
+def shifts():
+    client = _redis()
+    try:
+        client.hset(f"{_SHIFTS}:1", mapping={"agent": "ann", "hours": "8"})
+        client.hset(f"{_SHIFTS}:2", mapping={"agent": "bo", "hours": "6"})
+        yield
+        client.delete(f"{_SHIFTS}:1", f"{_SHIFTS}:2")
+    finally:
+        client.close()
+
+
+def test_a_source_saved_and_a_table_registered_are_read_at_once(server, shifts):
+    """Save a Redis source, register a table from its key prefix, rebuild: the first read
+    answers, the table's code written with its registration and no rebuild left to wait for."""
+    _admin(
+        server,
+        f"""mutation {{ createSource(input: {{
+            id: "{_SAVED}", type: "redis", host: "127.0.0.1", port: {os.environ["REDIS_PORT"]},
+            password: "${{env:PROVISA_REDIS_PASSWORD}}", cacheTtl: 60
+        }}) {{ success message }} }}""",
+        "createSource",
+    )
+    columns = ", ".join(
+        f'{{ name: "{name}", dataType: "{data_type}", visibleTo: ["{_ROLE}"] }}'
+        for name, data_type in (("key", "varchar"), ("agent", "varchar"), ("hours", "integer"))
+    )
+    _admin(
+        server,
+        f"""mutation {{ registerTable(input: {{
+            sourceId: "{_SAVED}", domainId: "shop", schemaName: "default",
+            tableName: "{_SHIFTS}", alias: "{_SHIFTS}", columns: [{columns}]
+        }}) {{ success message }} }}""",
+        "registerTable",
+    )
+    _admin(server, "mutation { rebuildSchemas { success message } }", "rebuildSchemas")
+    # Asked once: a 503 here is the model refused for a source written after it was read.
+    assert _sql(server, f"SELECT agent FROM {_SHIFTS} WHERE hours > 7") == [{"agent": "ann"}]
