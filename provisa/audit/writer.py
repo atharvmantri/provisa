@@ -811,8 +811,11 @@ class StoreWriter:
     @property
     def records_missing(self) -> int:
         """The records dropped that no gap entry holds yet, by this process, and what others left
-        that could not be entered."""
-        return self._drops.records_missing + self._left_missing
+        that could not be entered. What a compiled adapter dropped counts at once, before the
+        writer's next pass takes it from the queue (REQ-2410): the queue is read first, so a count
+        moved meanwhile is counted twice for that moment, never missed."""
+        adapter = self._queue.dropped
+        return adapter + self._drops.records_missing + self._left_missing
 
     @contextlib.contextmanager
     def _store_call(self, *further: Any) -> "Iterator[None]":

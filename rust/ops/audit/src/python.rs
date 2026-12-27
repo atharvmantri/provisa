@@ -231,6 +231,12 @@ impl PyQueue {
         self.0.take_dropped().into_iter().map(of).collect()
     }
 
+    /// What an adapter's requests dropped at a full queue that `take_dropped` has not taken yet.
+    #[getter]
+    fn dropped(&self) -> u64 {
+        self.0.dropped()
+    }
+
     /// The writer's: `n` drained records are dealt with.
     fn settle(&self, n: u64) {
         self.0.settle(n);
