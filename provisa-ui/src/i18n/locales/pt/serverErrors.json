@@ -626,7 +626,8 @@
       "log_path_refused": "O log da fonte {{source}}: {{reason}}",
       "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
       "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
-      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte"
+      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte",
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -752,7 +753,8 @@
       "undefined_variable_properties": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestions}}? Cada uma está vinculada a um rótulo com uma propriedade {{variable}}.",
       "non_finite_number": "A resposta contém um número que o JSON não consegue representar: {{column}} é {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean de um valor que pode não ser convertido exigem PostgreSQL 16 ou posterior neste motor.",
-      "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}"
+      "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
+      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito."
     },
     "requests": {
       "approver_outside_domains": "Seu direito de aprovar relacionamentos não alcança nenhum domínio tocado por esta solicitação ({{domains}})",
@@ -1216,6 +1218,14 @@
     },
     "dashboard": {
       "unknown_period": "Não existe o período {{period}}: escolha 24h, 7d ou 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Escolha o que fazer com pelo menos um nome: adicioná-lo, torná-lo um alias, mantê-lo ou rejeitá-lo.",
+      "entity_not_listed": "{{type}} não é resolvido com a entidade {{entity}}.",
+      "entity_closed": "A entidade {{entity}} está fechada: somente suas fontes autoritativas adicionam linhas a ela.",
+      "name_never_matches": "{{name}} nunca pode corresponder à entidade {{entity}}: as regras de nome ou os nomes excluídos impedem isso.",
+      "alias_of_no_row": "{{name}} não é uma linha própria de {{entity}}, portanto nenhum nome pode ser um alias dela.",
+      "alias_of_other_type": "Somente um nome de {{entity}} pode ser alias de uma de suas linhas."
     }
   }
 }

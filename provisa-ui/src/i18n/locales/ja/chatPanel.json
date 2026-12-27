@@ -105,6 +105,11 @@
         "tip": "Polly がこの質問を一緒に一歩ずつ解決できます。",
         "request": "次の質問の答えを出すのを手伝ってください: {{question}}"
       }
-    }
+    },
+    "retry": "再試行",
+    "editResend": "編集して再送信",
+    "openInEditor": "{{language}} エディターで開く",
+    "openQuery": "クエリをそのエディターで開く",
+    "insertAtCursor": "カーソル位置に挿入"
   }
 }
