@@ -354,7 +354,10 @@ def operations(config: dict) -> dict:
         "tables": {
             name: {
                 "container": table["container"],
-                "columns": {c["name"]: decoding(c["type"]) for c in table["columns"]},
+                "columns": {
+                    c["name"]: {"decoding": decoding(c["type"]), "type": c["type"]}
+                    for c in table["columns"]
+                },
             }
             for name, table in config["tables"].items()
         },
@@ -382,9 +385,10 @@ def _reference(path: str) -> str:
 
 
 def _exact_double(value: Any) -> int | float | None:
-    """``value`` as the JSON number Cosmos compares, where a double holds it exactly; None where
-    it is no number, or one a double rounds (a comparison of a rounded number could keep fewer
-    documents than the engine)."""
+    """``value`` as the JSON number Cosmos compares, where it is the shortest text of a double (a
+    document's number is read as its shortest text, mongodb.pipeline_rows._cell, so the order of
+    two such texts is the order of their doubles); None where it is no number, or one a double
+    rounds (a comparison of a rounded number could keep fewer documents than the engine)."""
     if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         return None
     if isinstance(value, float) and not math.isfinite(value):
@@ -393,7 +397,7 @@ def _exact_double(value: Any) -> int | float | None:
     if not exact.is_finite():
         return None
     held = float(exact)
-    if Decimal(held) != exact:
+    if not math.isfinite(held) or Decimal(repr(held)) != exact:
         return None
     if exact == exact.to_integral_value() and abs(held) < 2**53:
         return int(exact)

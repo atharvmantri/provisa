@@ -110,3 +110,25 @@ def test_trino_source_is_attached_through_the_code_host(build):
     engine = getattr(engine_module, build)()
     assert "trino" in engine.code_host_types
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_cosmosdb_source_is_attached_through_the_code_host(build):
+    """REQ-2491: no engine reads Azure Cosmos DB in place with a connector of its own, so each
+    attaches a Cosmos DB source through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "cosmosdb" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_source("cosmosdb")), CodeHost)
+
+
+def test_a_native_cosmosdb_connector_would_win_over_the_code_host():
+    """REQ-2486 amended 2026-12-26, for the type REQ-2491 adds: were an engine to ship a native
+    in-place Cosmos DB connector, natives_win keeps it and drops the code host."""
+    from provisa.federation.codehost_connectors import natives_win
+
+    class NativeCosmos(trino_connectors.TrinoElasticsearchConnector):
+        source_type = "cosmosdb"
+
+    native = NativeCosmos()
+    host = trino_connectors.TrinoCodeHostConnector("cosmosdb")
+    assert natives_win([host, native]) == [native]
