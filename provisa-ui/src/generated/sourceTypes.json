@@ -4682,6 +4682,56 @@
       "setup_flow": true
     },
     {
+      "name": "looker",
+      "label": "Looker",
+      "category": "Enterprise",
+      "default_port": 443,
+      "managed": null,
+      "backend_type": "openapi",
+      "brand": "looker",
+      "carrier": "openapi",
+      "code": null,
+      "create": {
+        "via": "admin_request",
+        "method": "POST",
+        "path": "/admin/openapi/register"
+      },
+      "fields": [
+        {
+          "name": "source_id",
+          "at": "body",
+          "required": true
+        },
+        {
+          "name": "brand",
+          "at": "body",
+          "required": true,
+          "value": "looker"
+        },
+        {
+          "name": "base_url",
+          "at": "setup",
+          "required": true,
+          "note": "matches https?://[^\\s{}/]+(/[^\\s{}]*[^\\s{}/])?"
+        },
+        {
+          "name": "client_id",
+          "at": "body",
+          "required": true
+        },
+        {
+          "name": "client_secret",
+          "at": "body",
+          "required": true,
+          "secret": true
+        }
+      ],
+      "note": "",
+      "mapping_json": [],
+      "federation_hints": [],
+      "setup_flow": true
+    },
+    {
       "name": "wikipedia",
       "label": "Wikipedia",
       "category": "File",
@@ -5102,6 +5152,7 @@
     "stripe": "openapi",
     "openmetadata": "openapi",
     "datahub": "openapi",
+    "looker": "openapi",
     "wikipedia": "files",
     "wikidata": "sparql",
     "sap": "odata"
@@ -5113,6 +5164,7 @@
     "stripe": "token",
     "openmetadata": "token",
     "datahub": "token",
+    "looker": "client_credentials",
     "wikipedia": "none",
     "wikidata": "none",
     "sap": "choice"

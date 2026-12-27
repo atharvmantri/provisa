@@ -143,7 +143,7 @@ OTHER_TYPES: frozenset[str] = frozenset(
 )
 
 APPLICATION_BRANDS: frozenset[str] = frozenset(
-    {"datahub", "github", "gitlab", "openmetadata", "sap", "shopify", "stripe"}
+    {"datahub", "github", "gitlab", "looker", "openmetadata", "sap", "shopify", "stripe"}
 )
 
 #: Published data, read as files or through a SPARQL endpoint.

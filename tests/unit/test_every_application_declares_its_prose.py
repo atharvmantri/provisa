@@ -233,6 +233,10 @@ DECLARED: dict[str, Callable[[], tuple[Mapping[str, tuple[str, ...]], Schema]]] 
     **{b: lambda b=b: _graphql(b) for b in ("github", "gitlab", "shopify")},
     "google_workspace": _mail,
     "jira": _jira,
+    "looker": lambda: (
+        OPENAPI_BRANDS["looker"].prose,
+        _spec_schema(OPENAPI_BRANDS["looker"].spec()),
+    ),
     "microsoft_365": _mail,
     "openmetadata": _openmetadata,
     "powerbi": _powerbi,

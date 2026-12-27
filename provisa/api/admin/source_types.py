@@ -248,6 +248,7 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("stripe", None, "Enterprise", 443, None),
     ("openmetadata", None, "Enterprise", 443, None),
     ("datahub", None, "Enterprise", 443, None),
+    ("looker", None, "Enterprise", 443, None),
     ("wikipedia", "Wikipedia", "File", 0, None),
     ("wikidata", "Wikidata", "Graph", 443, None),
     ("sap", None, "Enterprise", 443, None),

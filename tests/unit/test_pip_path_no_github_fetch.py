@@ -112,6 +112,12 @@ ALLOWED: dict[tuple[str, str], str] = {
     ): "Stripe's published spec, read only at build time by scripts/bake_openapi_brand_spec.py; "
     "the wheel ships the baked copy (_known_specs). No move.",
     (
+        "provisa/openapi/brands.py",
+        "https://raw.githubusercontent.com/looker-open-source/sdk-codegen/"
+        "056a659359c3effb4a70d59bdcb163853296099e/spec/Looker.4.0.oas.json",
+    ): "Looker's published API 4.0 spec, pinned, read only at build time by "
+    "scripts/bake_openapi_brand_spec.py; the wheel ships the baked copy (_known_specs). No move.",
+    (
         "provisa/api/metadata_export/openlineage.py",
         "https://github.com/provisa-dev/provisa",
     ): "OpenLineage producer URI, an identifier in emitted events, never fetched. No move.",
@@ -239,7 +245,8 @@ HOSTS: dict[str, str] = {
     # --- Dependency fetches outside the three registries: each names its move. ---
     "github.com": "GitHub release assets and links; each reference is listed with its move in "
     "ALLOWED above.",
-    "raw.githubusercontent.com": "Stripe spec read only at build time; see ALLOWED above. No move.",
+    "raw.githubusercontent.com": "Stripe and Looker specs read only at build time; see ALLOWED "
+    "above. No move.",
     "nodejs.org": "Node for JavaScript code sources (provisa/runtime_deps/code_runtimes.py). Move "
     "(follow-up): resolve the runtime through the organization's configured npm registry from "
     "per-platform Node packages on npm.",
@@ -383,6 +390,7 @@ HOSTS: dict[str, str] = {
     "data.example.com": _PLACEHOLDER,
     "datahub.example.com": _PLACEHOLDER,
     "dbc-xxxxx.cloud.databricks.com": _PLACEHOLDER,
+    "example.cloud.looker.com": _PLACEHOLDER,
     "example.com": _PLACEHOLDER,
     "example.org": _PLACEHOLDER,
     "goproxy.example.com": _PLACEHOLDER,
