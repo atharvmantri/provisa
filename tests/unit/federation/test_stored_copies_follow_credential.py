@@ -71,6 +71,19 @@ async def test_landed_copy_of_an_unchanged_credential_is_not_rebuilt(model):  # 
     assert (await converge_replicas(model.state)).requested == []
 
 
+def test_a_held_log_read_with_another_login_is_at_another_place():
+    """A log a source holds is read as a source of its own (``logs.held.reading``): its login is in
+    the settings it is read with."""
+    from provisa.logs.held import Held
+
+    def held(login: str) -> Source:
+        source = _src(password="", mapping={})
+        held_log = Held("postgresql", "audit", {"password": login})
+        return source.model_copy(update={"mapping": {"read_as": held_log}})
+
+    assert _place(held("${secret:a}")) != _place(held("${secret:b}"))
+
+
 def test_the_place_holds_no_value_written_for_a_credential():
     """A value typed in place of a reference is never part of the digest: two such values give one
     place, as a secret rotated under one name does."""
@@ -199,6 +212,10 @@ def test_the_fleet_record_tells_a_view_built_before_its_source_moved():
     before = Definition("sales.top", "SELECT 1", "t", sources_digest(frozenset({"pg"}), {"pg": 3}))
     after = before._replace(sources=sources_digest(frozenset({"pg"}), {"pg": 8}))
     assert before.version != after.version
+    # What the view's log is of: its SQL, whatever the versions of its sources.
+    own = Definition(after.view, after.sql, after.through).version
+    assert before.version.split(":")[0] == after.version.split(":")[0] == own
+
     legacy = Definition("sales.top", "SELECT 1", "t")
     assert (
         legacy.version == hashlib.sha256(repr(("sales.top", "SELECT 1", "t")).encode()).hexdigest()
@@ -288,3 +305,70 @@ async def test_no_read_of_a_source_with_another_credential_is_answered_before_it
     await _build(state, masked=False, then=_password("${env:CRM_B}"))
     assert seen == ["refused"]
     assert _read_of_the_source(state) == "read"
+
+
+# --- a bitemporal view's history across a source's move -------------------------------------------
+
+
+@pytest.fixture(params=["refresh", "event loop"])
+def history(request, control_plane, monkeypatch):
+    """The bitemporal views of test_history_view_rights.py, built by the real refresh, each as its
+    region's record keeps it."""
+    from tests.unit import test_history_view_rights as rights
+
+    held = rights.model.__wrapped__(monkeypatch)
+    built = next(held)
+    yield rights.refreshed.__wrapped__(built, control_plane, monkeypatch, request)
+    next(held, None)
+
+
+def _source_at(history, monkeypatch, version: int | None) -> None:
+    """The view ``totals`` reads the source ``pg`` at ``version``, as a model build states it; None:
+    as one built before the versions of its sources were stated."""
+    from provisa.mv.models import sources_digest
+    from provisa.mv.view_read import build_of
+
+    state = history.model.state
+    mv = build_of("sales.totals", state)
+    runtime = state._active_runtime()
+    if version is None:
+        monkeypatch.setattr(mv, "read_sources", frozenset())
+    else:
+        monkeypatch.setattr(mv, "read_sources", frozenset({"pg"}))
+        monkeypatch.setattr(
+            runtime, "source_versions_now", {**runtime.source_versions_now, "pg": version}
+        )
+        # The model in force is read with the source as it is now.
+        monkeypatch.setattr(runtime.model, "sources_at", max(runtime.model.sources_at, version))
+    monkeypatch.setattr(
+        mv, "sources_at", sources_digest(mv.read_sources, runtime.source_versions_now)
+    )
+
+
+@pytest.mark.parametrize("first", [3, None], ids=["stated", "recorded before sources were"])
+async def test_a_history_is_read_before_its_source_moved(history, monkeypatch, first) -> None:
+    """A source pointed at another account gives the view's rows another definition, built anew; the
+    versions logged before are still of the view's columns, and a narrowed reader reads them."""
+    from tests.unit.test_history_view_rights import _COUNTS, _READS, FEB, JAN, MAR, _as_of
+
+    views_model, read = history.model, _READS["totals"]
+    _source_at(history, monkeypatch, first)
+    await history.first("totals", _COUNTS, JAN)
+    _source_at(history, monkeypatch, 8)
+    assert await history.build("totals", MAR) is None
+    assert await views_model.sql("region_ruled", read, _as_of(FEB)) == [("east", 1)]
+
+
+async def test_a_history_redefined_with_its_source_moved_is_refused_before_it(
+    history, monkeypatch
+) -> None:
+    from tests.unit.test_history_view_rights import _COUNTS, _OTHERS, _READS, FEB, JAN, MAR, _as_of
+
+    views_model, read = history.model, _READS["totals"]
+    _source_at(history, monkeypatch, 3)
+    await history.first("totals", _OTHERS["over all"], JAN)
+    history.define("totals", _COUNTS)
+    _source_at(history, monkeypatch, 8)
+    assert await history.build("totals", MAR) is None
+    with pytest.raises(PermissionError, match=f"totals.*as recorded from {MAR}"):
+        await views_model.sql("region_ruled", read, _as_of(FEB))

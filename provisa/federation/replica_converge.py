@@ -52,7 +52,7 @@ import json
 import logging
 import re
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -101,6 +101,10 @@ def _references(value: Any, at: str, found: dict[str, list[str]]) -> None:
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _references(item, f"{at}[{index}]", found)
+    elif is_dataclass(value) and not isinstance(value, type):
+        # A log a source holds, as its table reads it (``logs.held.Held``): its own login.
+        for part in fields(value):
+            _references(getattr(value, part.name), f"{at}.{part.name}", found)
     elif isinstance(value, str) and (named := _REFERENCE.findall(value)):
         found[at] = named
 

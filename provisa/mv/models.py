@@ -67,10 +67,13 @@ class Definition(NamedTuple):
 
     @property
     def version(self) -> str:
-        """It as one text, for the fleet's record of what a build holds. One that states no
-        ``sources`` has the version it had before they were stated."""
-        held = tuple(self) if self.sources is not None else tuple(self)[:3]
-        return hashlib.sha256(repr(held).encode()).hexdigest()
+        """It as one text, for the fleet's record of what a build holds: a digest of the view, its
+        SQL and ``through``, then, where it states them, ``:`` and its ``sources``. The part before
+        is what the rows' columns are of: a bitemporal view's log is of it whatever the versions of
+        its sources (``coordination.log_since``). One that states no ``sources`` has the version it
+        had before they were stated."""
+        own = hashlib.sha256(repr(tuple(self)[:3]).encode()).hexdigest()
+        return own if self.sources is None else f"{own}:{self.sources}"
 
 
 def sources_digest(read: frozenset[str], versions: Mapping[str, int]) -> str | None:
