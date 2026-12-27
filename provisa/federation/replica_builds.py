@@ -1421,6 +1421,22 @@ def stop_replica_runners() -> None:
         runner.stop()
 
 
+def _code_table_attached(state: Any, source: Any, table_id: int) -> bool:
+    """Whether the engine reads ``table_id``, a table of the code source ``source``, by attaching
+    its host or sidecar (``codesource.attach.attached``, the judgment its reads make): a code
+    source's reach is the engine's CodeHost, an opt-in its type's reach does not show (REQ-2267,
+    REQ-2489: MongoDB on the PostgreSQL engine)."""
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+
+    source_type = source.type.value if hasattr(source.type, "value") else str(source.type)
+    if source_type not in ATTACHED_CODE_TYPES:
+        return False
+    from provisa.codesource.attach import attached
+
+    row = {t["id"]: t for t in state.tables}[table_id]
+    return attached(state, row)
+
+
 async def request_if_replicated(state: Any, table_id: int, source_id: str, reason: str) -> bool:
     """Ask for a build of the whole-table replica of a table whose rows changed at its source
     (REQ-1915): a write made through Provisa (REQ-1924), or a change its source reported
@@ -1430,7 +1446,9 @@ async def request_if_replicated(state: Any, table_id: int, source_id: str, reaso
     The table is judged as a read judges it (``query_residency``): it is served from a replica
     when the operator's settings put it there or the engine cannot read its source in place, and
     only a whole copy is built -- a table replicated row by row, or one with a parameter column,
-    has no whole to rebuild. Nothing is asked for a table that is not."""
+    has no whole to rebuild. A code table the engine attaches is read live (REQ-2489: a MongoDB
+    table's change stream on the PostgreSQL engine asks for nothing). Nothing is asked for a table
+    that is not."""
     from provisa.core.request_context import current_org
     from provisa.federation import replica_state
     from provisa.federation.registry_view import registered_sources, registered_tables
@@ -1450,8 +1468,9 @@ async def request_if_replicated(state: Any, table_id: int, source_id: str, reaso
 
     if never_expires(table, source):
         return False  # REQ-2031: landed once; a change at its source is never read again
-    served_from_replica = table.id in state.replica_routes.floored or not engine_attaches(
-        engine, reach_type(source, engine)
+    served_from_replica = table.id in state.replica_routes.floored or not (
+        engine_attaches(engine, reach_type(source, engine))
+        or _code_table_attached(state, source, table_id)
     )
     if not (served_from_replica and whole_copy(source, table, engine)):
         return False
