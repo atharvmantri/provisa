@@ -646,9 +646,24 @@ def _tested_against(
     inner = _substituted(_localized(inner, scope | outer, names), _constants(group))
     if any(isinstance(s, RdfLiteral) for s, _, _ in inner.triples):
         return kind != "EXISTS"  # a literal is no subject: the pattern never matches
+    if _of_its_own_triples(inner, group):
+        return kind == "EXISTS"  # each solution of the group matches it: nothing to read
     inner.unbound_free = tuple(sorted(_all_vars(inner) & (scope - certain)))
     (group.present if kind == "EXISTS" else group.absent).append(_reopened(inner, names))
     return True
+
+
+def _of_its_own_triples(inner: _Group, group: _Group) -> bool:
+    """Whether the EXISTS pattern ``inner`` is nothing but triple patterns ``group`` itself
+    requires, term for term: each solution of the group is a match of it (SPARQL 1.1, 18.6), so
+    ``?s ?p ?o FILTER EXISTS { ?s ?p ?o }`` keeps every solution and NOT EXISTS none, with nothing
+    read again."""
+    bare = _Group(triples=list(inner.triples), asked=inner.asked)
+    return (
+        bool(inner.triples)
+        and dataclasses.replace(inner, unbound_free=()) == bare
+        and all(t in group.triples for t in inner.triples)
+    )
 
 
 def _certain_vars(group: _Group) -> set[str]:

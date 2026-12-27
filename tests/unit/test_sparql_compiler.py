@@ -1447,3 +1447,38 @@ def test_in_an_empty_list_holds_of_nothing(con):
     assert _answer(con, "SELECT ?n WHERE { ?s p:name ?n FILTER(?n IN ()) }") == []
     rows = _answer(con, "SELECT ?n WHERE { ?s p:name ?n FILTER(?n NOT IN ()) }")
     assert sorted(r["n"] for r in rows) == ["Ann", "Bo", "Cy", "Di"]
+
+
+#: The W3C SPARQL 1.1 syntax-query tests of FILTER EXISTS / NOT EXISTS over the open pattern
+#: (syntax-not-exists-01..03, syntax-exists-01/02), each with whether it keeps every triple.
+_EXISTS_OF_THE_OPEN_PATTERN = {
+    "syntax-not-exists-01": ("SELECT * { ?s ?p ?o FILTER(NOT EXISTS{?s ?p ?o}) }", False),
+    "syntax-not-exists-02": ("SELECT * { ?s ?p ?o FILTER NOT EXISTS{?s ?p ?o} }", False),
+    "syntax-not-exists-03": ("SELECT * { ?s ?p ?o FILTER(true && NOT EXISTS{?s ?p ?o}) }", False),
+    "syntax-exists-01": ("SELECT * { ?s ?p ?o FILTER(EXISTS{?s ?p ?o}) }", True),
+    "syntax-exists-02": ("SELECT * { ?s ?p ?o FILTER EXISTS{?s ?p ?o} }", True),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_EXISTS_OF_THE_OPEN_PATTERN))
+def test_an_exists_of_the_group_own_triple_reads_no_subject_rows(name, monkeypatch):
+    """``?s ?p ?o FILTER EXISTS { ?s ?p ?o }``: each solution of the group matches its own
+    pattern, so EXISTS keeps every triple and NOT EXISTS none, reading nothing again -- over a
+    table with no registered key too, whose subject's rows a read past the lone triple joins,
+    which the guard refuses (V002). The ontology's table of each table is such a table, and every
+    role reads it (REQ-2135, REQ-2167)."""
+    from tests.unit import test_sparql_variable_predicate_positions as positions
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", positions.BASE)
+    query, kept = _EXISTS_OF_THE_OPEN_PATTERN[name]
+    model = positions._model(keyed=False)
+    everything = model.answer("SELECT * { ?s ?p ?o }")
+    assert everything
+    compiled = compile_sparql(query, model.vocab, model.graph)
+    if not kept:
+        assert compiled.empty and compiled.empty_row is None
+        return
+    sql, _ = model.semantic_sql(query)
+    assert [v.message for v in model.violations(sql) if v.code == "V002"] == []
+    names = ("s", "p", "o")
+    assert positions._rows(model.answer(query), *names) == positions._rows(everything, *names)
