@@ -186,9 +186,7 @@ async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> 
     from provisa.sparql_query.compiler import compile_sparql
 
     try:
-        _t0 = time.perf_counter()  # DIAG r523-056364-1
         read = await read_of(query, surface, role_id, state)
-        log.warning("DIAG sparql read_of %.2fs", time.perf_counter() - _t0)
 
         def build() -> tuple[Any, bool]:
             commands = commands_of(state, role_id)
@@ -199,13 +197,7 @@ async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> 
                 return commands(name, given)
 
             # REQ-2402: a command is bound as the caller on each run, so its query is not kept.
-            _t1 = time.perf_counter()  # DIAG r523-056364-1
-            from provisa.api.rest._diag_profile import profiled
-
-            with profiled("compile_sparql"):
-                made = compile_sparql(query, read.vocab, read.graph, command)
-            log.warning("DIAG sparql compile_sparql %.2fs", time.perf_counter() - _t1)
-            return made, not called
+            return compile_sparql(query, read.vocab, read.graph, command), not called
 
         return await kept_query(state, role_id, query, read, build), read
     except CypherTranslateError as exc:
@@ -324,7 +316,6 @@ async def answer_rows(  # REQ-2135, REQ-2165
     try:
         # The one pipeline: governed whole (REQ-264's relationship guard, the role's rights,
         # masks and row filters), routed, executed and audited as every read is.
-        _t0 = time.perf_counter()  # DIAG r523-056364-1
         plan = await _govern_and_route_compiled(
             statement,
             role_id,
@@ -344,17 +335,9 @@ async def answer_rows(  # REQ-2135, REQ-2165
         # REQ-1986: a condition that binds a parameter no value, or a class whose table needs
         # a parameter read without one, under the refusal's own code.
         return cypher_error(400, exc.code, str(exc), **exc.params)
-    log.warning(  # DIAG r523-056364-1
-        "DIAG sparql govern_and_route %.2fs route=%s sql=%d chars",
-        time.perf_counter() - _t0,
-        getattr(plan, "route", None),
-        len(plan.physical_sql or plan.exec_sql or ""),
-    )
     if plan.span_attrs is not None:
         plan.span_attrs["provisa.query_text"] = query
-    _t0 = time.perf_counter()  # DIAG r523-056364-1
     executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
-    log.warning("DIAG sparql run_plan %.2fs", time.perf_counter() - _t0)
     if isinstance(executed, Response):
         return executed
     return assemble_rows(take_cut(_dict_rows(executed), plan.warnings), graph_vars), plan, executed
@@ -509,12 +492,7 @@ async def _solutions(  # REQ-2135, REQ-2070
     rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
     if compiled.empty:
         return rows, "", None
-    _t0 = time.perf_counter()  # DIAG r523-056364-1
-    from provisa.api.rest._diag_profile import profiled
-
-    with profiled("sparql answerable_statement"):
-        lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
-    log.warning("DIAG sparql answerable_statement %.2fs", time.perf_counter() - _t0)
+    lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
     answered = await answer_rows(
@@ -547,11 +525,7 @@ async def _answered_query(  # REQ-2135
         write_select,
     )
 
-    _t0 = time.perf_counter()  # DIAG r523-056364-1
     made = await compiled_query(query, surface, role_id, state)
-    log.warning(
-        "DIAG sparql compiled_query %.2fs (%d chars)", time.perf_counter() - _t0, len(query)
-    )
     if isinstance(made, Response):
         return made
     compiled, read = made
