@@ -23,6 +23,7 @@ import {
   type DashboardUsage,
 } from "../../../api/admin";
 import { useAuth } from "../../../context/AuthContext";
+import { minuteTime } from "../../timeWords";
 import { StatCard } from "./StatCard";
 import { judge, type Change, type GoodWhen } from "./change";
 
@@ -80,7 +81,7 @@ function pointsChange(
 }
 
 function HourBars({ hours }: { hours: DashboardUsage["queries"]["per_hour"] }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const most = Math.max(...hours.map((h) => h.count));
   return (
     <Box
@@ -100,7 +101,7 @@ function HourBars({ hours }: { hours: DashboardUsage["queries"]["per_hour"] }) {
           key={h.hour}
           title={t("adminDashboard.perHourBar", {
             count: h.count,
-            hour: new Date(h.hour).toLocaleString(),
+            hour: minuteTime(h.hour, i18n.language),
           })}
           style={{
             flex: 1,
