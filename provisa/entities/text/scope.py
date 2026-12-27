@@ -202,6 +202,7 @@ def link_input_rows(scan_targets: Iterable[ScanTarget]) -> list[dict]:
             "domain_id": t.domain_id,
             "column_name": t.column_name,
             "watermark_column": None,
+            "formula": None,  # a scanned text column is a stored one
         }
         for t in scan_targets
     ]

@@ -440,6 +440,9 @@ class UniqueConstraintType:  # REQ-1093
 class ComputedColumnType:  # REQ-2378
     name: str
     expression: str
+    # The type of its value, derived from its expression and the columns it reads; null where
+    # they do not tell it.
+    data_type: str | None
 
 
 @strawberry.type

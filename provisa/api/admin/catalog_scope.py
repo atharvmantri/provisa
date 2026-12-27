@@ -35,6 +35,7 @@ request names (X-Provisa-Role).
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -76,7 +77,7 @@ class CatalogScope:
         for subject in self.subjects:
             for visible in visible_tables([narrowed], subject):
                 served.update(c["column_name"] for c in visible["columns"])
-        return served
+        return served | _computed_served(table, served)
 
     def answered_columns(self, table: dict) -> set[str] | None:
         """The columns of ``table`` (as :meth:`stored_columns` takes it) the caller is answered;
@@ -133,6 +134,22 @@ class CatalogScope:
         return self.reach is None or domain_id in self.reach
 
 
+def _computed_served(table: dict, served: Collection[str]) -> set[str]:  # REQ-2378
+    """The computed columns of ``table`` a role served the stored columns ``served`` is served:
+    each whose expression reads those alone."""
+    from provisa.compiler.computed_expand import expanded, inputs
+
+    computed = table.get("computed_columns")
+    if not computed:
+        return set()
+    stored = [c["column_name"] for c in table["columns"]]
+    return {
+        name
+        for name, expression in expanded(table["table_name"], computed, stored)
+        if set(inputs(expression)) <= set(served)
+    }
+
+
 def catalog_scope(info: Any) -> CatalogScope:
     """The scope of the caller behind a GraphQL ``info``."""
     from provisa.api.admin.capabilities import (
@@ -176,10 +193,14 @@ def catalog_scope(info: Any) -> CatalogScope:
     else:
         caps = _resolved_capabilities(identity, state)
         reach = allowed_domains_request(request)
+    visible = role_visibility(state, role) if role else {}
+    for table in state.tables:
+        if table["id"] in visible:
+            visible[table["id"]] |= _computed_served(table, visible[table["id"]])
     scope = CatalogScope(
         whole=False,
         reach=reach,
-        served=role_visibility(state, role) if role else {},
+        served=visible,
         governance=VIEW_GOVERNANCE in caps,
         role=role,
         compiled=frozenset(t["id"] for t in state.tables),

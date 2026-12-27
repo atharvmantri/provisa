@@ -21,6 +21,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from sqlglot import parse_one
+
 from provisa.entities import store
 from provisa.entities.attribute_checks import AttributeCheck, identity_pairs
 from provisa.entities.build import AliasList, Exclusion, Grounding, Lookup
@@ -177,6 +179,7 @@ def _grounding(
             key_column=looked_up["key_column"],
             column_name=looked_up["column_name"],
         ),
+        formula=None if row["formula"] is None else parse_one(row["formula"], read="postgres"),
     )
 
 

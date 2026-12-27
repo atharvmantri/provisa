@@ -63,6 +63,7 @@ from provisa.api.admin.types import (
 from provisa.compiler.aggregate_gen import (
     _classify_columns,
 )  # REQ-1360: reuse REQ-196 classification
+from provisa.compiler.computed_expand import types_of
 from provisa.compiler.introspect import ColumnMetadata
 
 from provisa.api.admin._row_mappers import (
@@ -421,6 +422,7 @@ async def _fetch_table_with_columns(
     if listing is None:
         listing = await table_listing(conn, [row])
     col_rows = listing.columns.get(row["id"], [])
+    computed_types = types_of(row["table_name"], row["computed_columns"], col_rows)  # REQ-2378
     from provisa.compiler.naming import apply_gql_name, apply_sql_name
 
     _pii = listing.pii.get(row["id"], {})
@@ -559,7 +561,9 @@ async def _fetch_table_with_columns(
         write_grants=write_grants,
         unique_constraints=unique_constraints,  # REQ-1093
         computed_columns=[
-            ComputedColumnType(name=c["name"], expression=c["expression"])
+            ComputedColumnType(
+                name=c["name"], expression=c["expression"], data_type=computed_types[c["name"]]
+            )
             for c in row["computed_columns"]
         ],  # REQ-2378
         api_endpoint=api_endpoint,

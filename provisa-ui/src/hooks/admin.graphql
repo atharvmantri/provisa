@@ -395,6 +395,11 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       isAlternateKey
       isProjectedKey
     }
+    computedColumns {
+      name
+      expression
+      dataType
+    }
   }
 }
 
@@ -558,6 +563,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     computedColumns {
       name
       expression
+      dataType
     }
   }
 }

@@ -78,7 +78,11 @@ function column(id: number, name: string): TableColumn {
   };
 }
 
-const FULL_NAME = { name: "full_name", expression: "first_name || ' ' || last_name" };
+const FULL_NAME = {
+  name: "full_name",
+  expression: "first_name || ' ' || last_name",
+  dataType: "varchar",
+};
 
 function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   const serving = "cache" as const;
@@ -245,6 +249,24 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     expect(within(row).getByText(FULL_NAME.expression)).toBeInTheDocument();
   });
 
+  it("are tagged on its page as its own columns are", async () => {
+    render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
+    const row = await screen.findByTestId("computed-column-full_name");
+    const own = screen.getByTestId("table-read-column-first_name");
+    expect(within(own).getByTestId("tag-picker-toggle")).toBeInTheDocument();
+    expect(within(row).getByTestId("tag-picker-toggle")).toBeInTheDocument();
+  });
+
+  it("show the type derived from their expression under Type and keys", async () => {
+    render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
+    await screen.findByTestId("computed-column-full_name");
+    expect(screen.queryByTestId("computed-column-type-full_name")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Type and keys" }));
+    expect(await screen.findByTestId("computed-column-type-full_name")).toHaveTextContent(
+      "text", // as the page names a varchar, a stored column's too
+    );
+  });
+
   it("are listed in the editor too", async () => {
     await openEditor();
     const row = await screen.findByTestId("computed-column-full_name");
@@ -263,11 +285,13 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     expect(await screen.findByTestId("computed-column-full_name")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("table-edit-save"));
     await waitFor(() => expect(updateTable).toHaveBeenCalledTimes(1));
-    expect(updateTable.mock.calls[0][0]).toMatchObject({ computedColumns: [FULL_NAME] });
+    expect(updateTable.mock.calls[0][0]).toMatchObject({
+      computedColumns: [{ name: FULL_NAME.name, expression: FULL_NAME.expression }],
+    });
   });
 
   it("edits and removes one, and Save sends what is left", async () => {
-    const initials = { name: "initials", expression: "left(first_name, 1)" };
+    const initials = { name: "initials", expression: "left(first_name, 1)", dataType: "text" };
     TABLES.tables = [people({ computedColumns: [FULL_NAME, initials] })];
     updateTable.mockResolvedValue({ success: true, message: "" });
     await openEditor();

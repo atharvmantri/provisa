@@ -65,8 +65,9 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlglot import exp
+from sqlglot import exp, parse_one
 
+from provisa.compiler.computed_expand import expanded, inputs, projected
 from provisa.compiler.rls import all_of, any_of
 from provisa.entities.served import HUB, LINKS, VALUES
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
@@ -94,6 +95,9 @@ class LinkInput:
     table_name: str
     column_name: str
     behind: Behind = frozenset()
+    #: REQ-2378: a computed column's expression over its table's stored columns: its links are
+    #: governed as the columns it reads are. None for a stored column.
+    formula: exp.Expr | None = None
 
     @property
     def source_ref(self) -> str:
@@ -103,7 +107,7 @@ class LinkInput:
     @property
     def columns(self) -> tuple[str, ...]:
         """The input columns its rows are drawn from."""
-        return (self.column_name,)
+        return (self.column_name,) if self.formula is None else tuple(inputs(self.formula))
 
     #: The link table's column that carries the input's value, masked as the input is.
     read_column = _RAW
@@ -114,10 +118,20 @@ class LinkInput:
         """The input row's value a link's :attr:`read_column` holds, as its table names it."""
         from provisa.compiler.naming import apply_sql_name
 
-        return exp.column(apply_sql_name(self.column_name), quoted=True)
+        def named(column: str) -> exp.Expr:
+            return exp.column(apply_sql_name(column), quoted=True)
+
+        if self.formula is None:
+            return named(self.column_name)
+        value = projected(self.formula, named)
+        assert value is not None  # every column has a name
+        return value
 
     def masked_read(self, rule: MaskingRule) -> MaskingRule:
-        """How the input column's mask ``rule`` reads in its links."""
+        """How the input column's mask ``rule`` reads in its links. A computed column's value joins
+        what it reads, so a mask on any of them hides it whole (REQ-2378)."""
+        if self.formula is not None:
+            return _FAKED_IN_LINKS
         return _FAKED_IN_LINKS if rule.mask_type == MaskType.fake else rule
 
 
@@ -197,6 +211,7 @@ def link_inputs(
                 c["table_name"],
                 c["column_name"],
                 behind.get(c["table_id"], frozenset()),  # a table that is no view has none
+                None if c["formula"] is None else parse_one(c["formula"], read="postgres"),
             ),
         )
     return list(seen.values())
@@ -507,7 +522,8 @@ class _BuildReader:
         reaches = not domain or reaches_domain(role["domain_access"], domain)
         held = {c["column_name"]: c for c in table.get("columns") or []}
         masked = self.masks.get((table_id, role_id), {})
-        for column in named:
+        computed = expanded(table["table_name"], table.get("computed_columns") or [], list(held))
+        for column in _stored(named, computed):
             if column not in held or column in masked:
                 return False
             if not column_served(role, domain, held[column], reaches=reaches):
@@ -518,6 +534,15 @@ class _BuildReader:
         ):
             return False
         return _served_whole(self.tables, under, role)
+
+
+def _stored(
+    named: Collection[str], computed: Iterable[tuple[str, exp.Expr]]
+) -> set[str]:  # REQ-2378
+    """The stored columns ``named`` hold the values of: each itself, or what a computed one (of
+    ``computed``, each with its expression over the stored columns) reads."""
+    reads = {name: inputs(expression) for name, expression in computed}
+    return {stored for column in named for stored in reads.get(column, [column])}
 
 
 def _read_rules(resolved: list[dict]) -> dict[tuple[str, int], Any]:
@@ -821,6 +846,7 @@ def reads_whole(
     source of its rows whole (:func:`held_whole`), which withholds no row of a known source."""
     if table_id not in gov.all_columns or (table_id in gov.rls_rules and not held):
         return False
+    columns = _stored(columns, gov.computed_columns.get(table_id, []))
     if any((table_id, column) in gov.masking_rules for column in columns):
         return False
     # REQ-1620: a column a meta-role's members read differently is masked row by row.
