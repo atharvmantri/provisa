@@ -59,6 +59,9 @@ _TRIP_ZONE = (
     "order_by: {tripId: asc}, limit: $n) { tripId fare pickupZone { locationId zone } } }"
 )
 _STEP = "query($first: Int!) { waits(where: {id: {gte: $first}}) { id } }"
+#: The same read in a document no request has been answered for: no request of it is kept, so
+#: each is run by one of Python's request threads.
+_UNKEPT_STEP = "query Unkept($first: Int!) { waits(where: {id: {gte: $first}}) { id } }"
 _DRAWS = 20
 
 
@@ -203,12 +206,12 @@ def _settled(srv) -> list[bytes]:
     return before
 
 
-def _until_unread(srv, ended: threading.Event) -> None:
+def _until_unread(srv, ended: threading.Event, step: str) -> None:
     """The step's requests, one client's: each is given up only once the step has ended."""
     with httpx.Client(headers={"X-Provisa-Role": _ADMIN}, timeout=_PERIOD_S * 3) as client:
         while not ended.is_set():
             client.post(
-                f"{srv.base_url}/data/graphql", json={"query": _STEP, "variables": {"first": 1}}
+                f"{srv.base_url}/data/graphql", json={"query": step, "variables": {"first": 1}}
             )
 
 
@@ -238,19 +241,23 @@ def _activity(watcher) -> list[tuple]:
     ).fetchall()
 
 
-def _step_that_times_out(srv, pg) -> None:
+def _step_that_times_out(srv, pg, kept: bool, since: int) -> None:
     """64 clients on a table no read of which ends, until a scheduled read of the source's facts
-    has had no connection for as long as it waits for one."""
+    has had no connection for as long as it waits for one. ``kept``: the step's read is kept by the
+    compiled adapter first; else every request of it is Python's. ``since``: where the server's
+    log of this step begins."""
     ended = threading.Event()
     deadline = time.monotonic() + _PERIOD_S + 4 * _POOL_WAIT_S
-    _keep_the_step(srv)
+    if kept:
+        _keep_the_step(srv)
+    step = _STEP if kept else _UNKEPT_STEP
     with (
         psycopg.connect(pg.dsn(), autocommit=True) as watcher,
         ThreadPoolExecutor(_CLIENTS) as clients,
         psycopg.connect(pg.dsn()) as lock,
     ):
         lock.execute("LOCK TABLE waits IN ACCESS EXCLUSIVE MODE")
-        asked = [clients.submit(_until_unread, srv, ended) for _ in range(_CLIENTS)]
+        asked = [clients.submit(_until_unread, srv, ended, step) for _ in range(_CLIENTS)]
         try:
             full = time.monotonic() + 20
             while (held := _held(watcher)) < _POOL:
@@ -259,7 +266,7 @@ def _step_that_times_out(srv, pg) -> None:
                     f"{srv.dump_stderr_debug()[-8000:]}"
                 )
                 time.sleep(0.2)
-            while _UNREAD not in srv.dump_stderr_debug():
+            while _UNREAD not in srv.dump_stderr_debug()[since:]:
                 assert time.monotonic() < deadline, srv.dump_stderr_debug()[-8000:]
                 time.sleep(0.2)
         finally:
@@ -269,13 +276,16 @@ def _step_that_times_out(srv, pg) -> None:
         one.result()
 
 
-def test_the_warm_up_after_a_step_that_times_out_answers_as_before(stack, tmp_path):
+@pytest.mark.parametrize("kept", [True, False], ids=["kept", "python"])
+def test_the_warm_up_after_a_step_that_times_out_answers_as_before(stack, tmp_path, kept):
     srv, source = stack
+    # The server serves both steps: each reads its own part of the log.
+    since = len(srv.dump_stderr_debug())
     checked = _settled(srv)
     # Stated by what is known of the source: the compact form.
     assert all(b'"locationId":' in body for body in checked), checked[0]
-    assert _UNREAD not in srv.dump_stderr_debug()
-    _step_that_times_out(srv, source)
+    assert _UNREAD not in srv.dump_stderr_debug()[since:]
+    _step_that_times_out(srv, source, kept, since)
     answered = _answers(srv)
     pairs = [loadgen.Differing(n, *pair) for n, pair in enumerate(zip(checked, answered))]
     differ = [pair.told() for pair in pairs if pair.checked != pair.answered]
