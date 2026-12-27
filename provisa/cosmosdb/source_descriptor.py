@@ -21,9 +21,19 @@ from provisa.core.source_type_descriptor import SourceDescriptor
 
 
 def _read_once(table: dict, state: Any) -> bool:
+    """A table with a query or parameters (REQ-1982); and a container table the engine does not
+    attach (REQ-2491: its source's code is not prepared, or refused -- a credential that is no
+    reference -- or the table declares a landing TTL), read by the Python reader per statement as
+    a code table its engine does not attach is read in its worker (codesource.table.read_in_worker).
+    A state that holds no registry (no ``source_types``) attaches nothing it could judge."""
+    from provisa.codesource.attach import attached
     from provisa.cosmosdb.table import has_parameters
 
-    return bool(table.get("query_template")) or has_parameters(table)
+    if table.get("query_template") or has_parameters(table):
+        return True
+    if getattr(state, "source_types", None) is None:
+        return False
+    return not attached(state, table)
 
 
 def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:

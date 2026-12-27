@@ -134,24 +134,6 @@ def _same_registry(
     return walked is not None and all(a is b for a, b in zip(walked, registry, strict=True))
 
 
-def _lands(state: Any, source_id: str, schema_name: str, table_name: str) -> bool:
-    """Whether the registered table ``schema_name.table_name`` of code source ``source_id`` is read
-    from its landed rows rather than answered live (codesource.attach.answered_live); False for a
-    table the registry does not hold."""
-    from provisa.codesource.attach import answered_live
-
-    tables = getattr(state, "tables", None)
-    if tables is None:  # the boot walk, before the registry is loaded: no table is known
-        return False
-    rows = [
-        t
-        for t in tables
-        if (t["source_id"], t["schema_name"], t["table_name"])
-        == (source_id, schema_name, table_name)
-    ]
-    return bool(rows) and not answered_live(state, rows[0])
-
-
 @dataclass
 class _OrgWalk:
     """One org's walk of its registry on this engine. Several orgs are served by one engine (the
@@ -950,13 +932,6 @@ class NativeEngineBackend(EngineBackend):
             # build (the boot reconcile) leaves it, and the walk after the build, which sees the
             # new registry, attaches it; Trino's connector decides the same way (details()).
             if isinstance(connector, CodeHost) and is_dev(src) and not connector.dev_ready(src.id):
-                # REQ-2491: a table that declares a landing TTL is read from its landed rows, never
-                # attached (codesource.attach.answered_live): code its source has none of (a
-                # built-in whose credential is no reference is refused its code) does not refuse
-                # it. A table the registry does not hold yet (the boot walk) waits as below.
-                if _lands(state, src.id, schema_name, table_name):
-                    self._failed.pop(key, None)
-                    return
                 complete = False
                 self._failed[key] = (
                     "its code is not prepared: the schema build prepares it, and logs why when "

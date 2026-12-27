@@ -273,3 +273,21 @@ def test_another_order_sends_no_limit(order_by):
 def test_a_read_naming_a_column_the_table_lacks_is_refused():
     with pytest.raises(cc.ReadRefused, match="orders has no column nope"):
         _read(columns=["nope"])
+
+
+@pytest.mark.parametrize("engine_attaches_it", [True, False])
+def test_a_container_table_the_engine_does_not_attach_is_read_by_the_python_reader(
+    monkeypatch, engine_attaches_it
+):
+    """REQ-2491: a container table is read per statement by the Python reader wherever the engine
+    does not attach it -- its source's code refused (a credential written in the config) or not
+    yet prepared, or a landing TTL -- as a code table not attached is read in its worker."""
+    from types import SimpleNamespace
+
+    from provisa.api.data.materialization import is_native_read
+    from provisa.codesource import attach
+
+    monkeypatch.setattr(attach, "attached", lambda state, table: engine_attaches_it)
+    state = SimpleNamespace(source_types={"cosmos": "cosmosdb"})
+    container = {"source_id": "cosmos", "query_template": None, "columns": ORDERS["columns"]}
+    assert is_native_read(container, state.source_types, state) is not engine_attaches_it
