@@ -112,6 +112,30 @@ def test_trino_source_is_attached_through_the_code_host(build):
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
 
 
+# -- REQ-2491: Druid, a built-in type Trino reads with its own connector ---------------------------
+
+
+def test_trino_reads_druid_with_its_own_connector():
+    """No patching: Druid is a built-in code type, and Trino keeps its Druid connector."""
+    assert "druid" in ATTACHED_CODE_TYPES
+    engine = engine_module.build_trino_engine()
+    assert "druid" not in engine.code_host_types
+    assert engine.reads_natively("druid")
+    chosen = engine.connector_for_source(_source("druid"))
+    assert isinstance(chosen, trino_connectors.TrinoDruidConnector)
+    reaches = [c for c in trino_connectors.build_trino_connectors() if c.source_type == "druid"]
+    assert [type(c) for c in reaches] == [trino_connectors.TrinoDruidConnector]
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_druid_is_attached_through_the_code_host_elsewhere(build):
+    """An engine with no Druid connector of its own reads it through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "druid" in engine.code_host_types
+    assert not engine.reads_natively("druid")
+    assert isinstance(engine.connector_for_source(_source("druid")), CodeHost)
+
+
 def _sparql(reach: str | None) -> SimpleNamespace:
     source = _source("sparql")
     source.federation_hints = {} if reach is None else {"reach": reach}

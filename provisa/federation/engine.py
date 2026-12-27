@@ -449,6 +449,17 @@ class FederationEngine:  # REQ-840
             if t in ATTACHED_CODE_TYPES and isinstance(c, CodeHost)
         )
 
+    def reads_natively(self, source_type: str) -> bool:
+        """REQ-2486 (amended 2026-12-26): whether this engine reads ``source_type`` in place with
+        a connector of its own (Trino's Druid connector), which wins over the type's built-in
+        code source: a source of the type is then saved with no code (REQ-2491)."""
+        from provisa.federation.codehost_connectors import CodeHost
+
+        reaches = (self.connectors.get(source_type), self.scan_connectors.get(source_type))
+        return any(
+            c is not None and not isinstance(c, CodeHost) and c.reads_in_place for c in reaches
+        )
+
     @staticmethod
     def asks_in_place(source: Any) -> bool:
         """Whether ``source`` asks to be read in place: ``reach: "scan"`` in its federation hints

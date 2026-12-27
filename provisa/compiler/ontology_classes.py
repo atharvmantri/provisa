@@ -213,6 +213,7 @@ def _row(term_id: int, name: str, columns: list[dict], bindings: list[dict]) -> 
         # reads there with their types.
         "class_term_id": term_id,
         "class_bindings": bindings,
+        "computed_columns": [],  # REQ-2378: every column of it is bound
     }
 
 
