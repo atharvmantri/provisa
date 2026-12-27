@@ -120,12 +120,17 @@ def source_read_catalog(state: Any, source_id: str) -> str | None:  # REQ-1730, 
     """The catalog the bound engine reads ``source_id`` through, as ``cache_location`` takes it
     (``source_catalog``): ``state.source_catalogs``' -- unless the engine attaches the source's
     type through a code host (REQ-2267: an OpenAPI source's pgwire sidecar), a read-only catalog,
-    when it is the engine's materialization store, where the source's rows land."""
+    when it is the engine's materialization store, where the source's rows land. REQ-2491 (4): a
+    Neo4j source is attached only when it asks; one that does not is read through its catalog."""
+    from provisa.codesource.languages import served_by_code
     from provisa.core.request_context import require_current_org
 
     source_type = (getattr(state, "source_types", None) or {}).get(source_id)
     engine = getattr(state.federation_engine, "engine", None)
-    if source_type in getattr(engine, "code_host_types", frozenset()):
+    # state.source_federation_hints holds a source's hints only when it has any (app_loaders).
+    hints = state.source_federation_hints.get(source_id)
+    hosted = getattr(engine, "code_host_types", frozenset())
+    if source_type is not None and source_type in hosted and served_by_code(source_type, hints):
         return state.federation_engine.materialize_store_target(require_current_org())[0]
     return (getattr(state, "source_catalogs", None) or {}).get(source_id)
 

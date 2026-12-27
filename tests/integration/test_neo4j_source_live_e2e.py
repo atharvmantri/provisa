@@ -17,8 +17,8 @@ Neo4j (``requires_neo4j``), each with a table of the same Cypher over this run's
 
 - the one asking to be read in place (``reach: scan``, no landing TTL) is joined with the orders
   and read live: a person added to Neo4j afterwards is in the very next answer;
-- the one left as it is is read as before: through the Python client's copy path, not its
-  built-in code."""
+- the one left as it is stays a refreshed copy, read through the Python client: the person
+  added after its first read is not in its answer until its copy is refreshed."""
 
 # Requirements: REQ-2491
 
@@ -237,15 +237,14 @@ def test_a_source_asking_to_be_read_live_is_read_live(server, ann_and_bob):
     assert _fetched_by_the_api_client(server, "buyers") == 0
 
 
-# The PostgreSQL engine's copy path fails before any row is read, for every API source: its
-# cache schema is created as ``provisa.<schema>`` (api_source.engine_cache.ensure_cache_schema),
-# which PostgreSQL refuses -- reported to the lead as its own job. The copy is shown on DuckDB.
-@pytest.mark.parametrize("server", ["duckdb"], indirect=True)
-def test_a_source_left_as_it_is_is_read_by_the_api_client(server, ann_and_bob):
+def test_a_source_left_as_it_is_is_a_refreshed_copy(server, ann_and_bob):
     before = _fetched_by_the_api_client(server, "buyers_copy")
-    assert _sql(server, "SELECT name FROM buyers_copy ORDER BY name") == [
-        {"name": "ann"},
-        {"name": "bob"},
-    ]
-    # Read as before this change: through the Python client's copy path, not built-in code.
-    assert _fetched_by_the_api_client(server, "buyers_copy") == before + 1
+    first = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
+    assert first == [{"name": "ann"}, {"name": "bob"}]
+    # Read through the Python client's copy path, not built-in code.
+    assert _fetched_by_the_api_client(server, "buyers_copy") > before
+    _neo4j(f"CREATE (:{_LABEL} {{name: 'dee', city: 'Kyiv'}})")
+    # Its copy is kept for its TTL: the person added since is not in the next answer.
+    again = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
+    log = [line for line in server.dump_stderr_debug().splitlines() if "buyers_copy" in line]
+    assert again == first, log
