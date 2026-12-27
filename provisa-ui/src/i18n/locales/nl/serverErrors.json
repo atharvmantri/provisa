@@ -18,7 +18,8 @@
       "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
       "system_command_not_found": "'{{name}}' is geen systeemopdracht",
-      "agent_exists": "Een agent, ook een commando, heet '{{name}}'"
+      "agent_exists": "Een agent, ook een commando, heet '{{name}}'",
+      "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft"
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
