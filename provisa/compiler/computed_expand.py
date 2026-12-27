@@ -29,6 +29,7 @@ from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.schema import MappingSchema
 
 from provisa.core.computed_columns import check, parsed
+from provisa.transpiler.node_names import pg_type_name
 
 
 def expanded(
@@ -120,7 +121,7 @@ def type_of(expression: exp.Expr, types: Mapping[str, str | None]) -> str | None
     kind = value.type
     if kind is None or kind.is_type(exp.DType.UNKNOWN, exp.DType.NULL):
         return None
-    return kind.sql(dialect="postgres").lower()
+    return pg_type_name(kind, sized=True)
 
 
 def types_of(

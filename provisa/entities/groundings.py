@@ -384,15 +384,15 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
 
 
 def _as_computed(row: dict, computed: "ComputedRead | None") -> dict:
-    """``row`` with ``formula``: for a computed column (REQ-2378) the PostgreSQL text of its
-    expression over its table's stored columns, which a build reads its value by, and the type of
-    that value; None for a stored column."""
+    """``row`` with ``formula``: for a computed column (REQ-2378) its expression over its table's
+    stored columns, which a build reads its value by, and the type of that value; None for a
+    stored column."""
     if computed is None:
         return {**row, "formula": None}
     return {
         **row,
         "data_type": computed.data_type,
-        "formula": computed.expression.sql(dialect="postgres"),
+        "formula": computed.expression,
     }
 
 

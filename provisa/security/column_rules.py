@@ -139,7 +139,11 @@ def computed_served(computed: Mapping[str, Any], role_id: str) -> bool:
     """Whether no hide rule on a table's ``computed`` column (REQ-2378) reaches ``role_id``. It has
     no grant of its own -- it is served with the columns it reads -- but the one
     :func:`hide_ruled_tables` gives a ruled one: the roles it is not hidden from."""
-    return "visible_to" not in computed or role_id in computed["visible_to"]
+    from provisa.security.rights import column_served
+
+    if "visible_to" not in computed:
+        return True
+    return column_served({"id": role_id}, None, dict(computed), reaches=True)
 
 
 def _hidden_from(entry: str, hidden: frozenset[str], chains: Mapping[str, list[str]]) -> bool:

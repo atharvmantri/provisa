@@ -303,7 +303,8 @@ def test_a_type_its_inputs_do_not_tell_is_unknown():
 _LINK, _STAFF = 9001, 7
 _DECLARED = [
     {"table_id": _STAFF, "domain_id": "crm", "table_name": "staff", "column_name": "full_name",
-     "formula": "first_name || ' ' || last_name", "suggested": ()},
+     "formula": sqlglot.parse_one("first_name || ' ' || last_name", read="postgres"),
+     "suggested": ()},
 ]  # fmt: skip
 
 

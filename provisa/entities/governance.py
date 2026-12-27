@@ -65,7 +65,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlglot import exp, parse_one
+from sqlglot import exp
 
 from provisa.compiler.computed_expand import expanded, inputs, projected
 from provisa.compiler.rls import all_of, any_of
@@ -212,7 +212,7 @@ def link_inputs(
     declared = list(declared)
     # REQ-2378: by column, so a computed one is read by its expression whichever names it first.
     formulas = {
-        (c["table_id"], c["column_name"]): parse_one(c["formula"], read="postgres")
+        (c["table_id"], c["column_name"]): c["formula"]
         for c in declared
         if c["formula"] is not None
     }
