@@ -729,7 +729,7 @@ async def test_a_called_agents_tool_call_at_work_is_stopped_when_the_start_passe
     desk, model, data, monkeypatch
 ):
     """The real turn, its model asking a statement that never ends: the lookup is stopped."""
-    from provisa.api.mcp import mcp_tools
+    from provisa.api.mcp import tools as mcp_tools
     from tests.unit.test_agents_chat_page import SALES
 
     stopped: list[bool] = []

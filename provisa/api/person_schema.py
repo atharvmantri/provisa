@@ -78,14 +78,15 @@ def served_schema(state: Any, role_id: str, schema: GraphQLSchema) -> GraphQLSch
     """``schema``, built for ``role_id``, as the bound person is served it: without the field of an
     agent they are not entitled to. The same object where they are withheld none of its agents."""
     query = schema.query_type
-    hidden = withheld_agents(state, role_id)
-    if query is None or not hidden:
+    offered = {
+        name: called
+        for name, f in (query.fields.items() if query is not None else ())
+        if (called := (f.extensions or {}).get("provisa_command")) is not None
+    }
+    if not offered:  # a schema offering no command offers no agent
         return schema
-    fields = frozenset(
-        name
-        for name, f in query.fields.items()
-        if (f.extensions or {}).get("provisa_command") in hidden
-    )
+    hidden = withheld_agents(state, role_id)
+    fields = frozenset(name for name, called in offered.items() if called in hidden)
     if not fields:
         return schema
     with _lock:

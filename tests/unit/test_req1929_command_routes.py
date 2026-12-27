@@ -29,6 +29,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 
+from provisa.agents import as_command
 from provisa.agents.as_command import command_of
 from provisa.api.data import action_exec, mutations
 from provisa.api.jsonapi import generator as jsonapi_generator
@@ -317,6 +318,7 @@ async def test_an_agent_is_read_with_get_its_result_named_and_an_image_given_by_
     """REQ-2478: by the path a query-kind function takes, the field its schema holds. Who is
     entitled to an agent is asked in test_agent_as_command; here the caller is."""
     monkeypatch.setattr(action_exec, "withheld", lambda *_: False)
+    monkeypatch.setattr(as_command, "withheld", lambda *_: False)  # its description too
     picture = base64.b64encode(b"\x89PNG").decode()
     asked = {"question": "Which pets?", "result": "picture"}
     api.answer[:] = [{"media_type": "image/png", "content": picture, "caption": "id by name"}]
