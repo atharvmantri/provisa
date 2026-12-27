@@ -198,6 +198,15 @@ def _source(**source: Any) -> dict[str, Any]:
             [{"widget": "button", "parameters": {"label": "Go", "does": "fly", "target": "x"}}],
             "parameter 'does' takes one of",
         ),
+        (
+            [
+                {
+                    "widget": "button",
+                    "parameters": {"label": "Go", "does": "open", "target": "x.com"},
+                }
+            ],
+            "an address that starts with /",
+        ),
     ],
 )
 def test_a_layout_whose_data_cannot_be_drawn_is_refused_saying_why(layout, reason):

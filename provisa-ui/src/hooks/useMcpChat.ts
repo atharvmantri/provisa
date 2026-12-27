@@ -117,6 +117,8 @@ export interface ResultsVersion {
   changed: string;
   at: string;
   results: Record<string, AgentResultValue>;
+  /** The page values it was made under, for a page whose filters set some (REQ-2465). */
+  values?: Record<string, string | number | null>;
   /** What the server is told the results show, with the next message. */
   now: unknown;
 }
@@ -146,6 +148,8 @@ export interface ChatAgent {
   domains: () => string[] | undefined;
   showing: () => ResultsVersion | null;
   onResults: (version: ResultsVersion) => void;
+  /** The page values its filters are set to now; undefined for a page that has none. */
+  values?: () => Record<string, unknown> | undefined;
 }
 
 /** One step of Polly's plan (REQ-2455), in her words. `result` is what an ended step gave, or why
@@ -345,7 +349,7 @@ export function useMcpChat(
     // An agent has domains of its own, and its person's choice of them; the navbar's are Polly's.
     const viewDomains = agent ? agent.domains() : readViewDomains();
     const about = agent
-      ? { agent: agent.name, showing: agent.showing()?.now }
+      ? { agent: agent.name, showing: agent.showing()?.now, values: agent.values?.() }
       : { current_route: currentRoute };
     const resp = await fetch(`${API_BASE}/admin/mcp/chat`, {
       method: "POST",

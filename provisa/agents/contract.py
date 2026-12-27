@@ -639,6 +639,9 @@ def _block_refusal(
             return "draws a result, which the page's values do not narrow; filters are a source's"
     if block.widget == "filter":
         return _filter_refusal(block.parameters)
+    if block.widget == "button" and block.parameters.get("does") == "open":
+        if not str(block.parameters["target"]).startswith("/"):
+            return "opens a page of Provisa: its target is an address that starts with /"
     return None
 
 

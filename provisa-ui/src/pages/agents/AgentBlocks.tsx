@@ -13,18 +13,7 @@
 // Chat view's results and the live view beside the agent's form all draw these.
 
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  Alert,
-  Badge,
-  Box,
-  Button,
-  Group,
-  Paper,
-  SegmentedControl,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Alert, Badge, Box, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type {
   AgentAskValue,
@@ -32,6 +21,7 @@ import type {
   AgentOffer,
   AgentPageLayout,
   AgentValue,
+  WidgetRows,
 } from "../../api/agents";
 import { fetchNlExamples } from "../../api/admin";
 import { ChatPlan } from "../../components/ChatPlan";
@@ -39,11 +29,20 @@ import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Coll
 import { RelativeTime } from "../../components/RelativeTime";
 import { useAuth } from "../../context/AuthContext";
 import type { AgentEstimate, AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
-import { ChartPickers } from "../nl/ChartPickers";
-import { AnswerChart } from "../nl/AnswerChart";
+import {
+  ButtonWidget,
+  FilterWidget,
+  GraphWidget,
+  NumberWidget,
+  OwnChart,
+  OwnTable,
+  RecordWidget,
+} from "../../components/agent-widgets/DataWidgets";
+import type { PageValues } from "../../components/agent-widgets/pageValues";
+import { sourceOf } from "../../components/agent-widgets/pageValues";
+import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
 import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
-import { TOP_LIMIT, chartColumns, chartShape, opensAsChart, type ChartShape } from "../nl/answer";
 import "../nl/nl.css";
 import "./agents.css";
 import { madeFor, readable } from "./agentPage";
@@ -81,6 +80,12 @@ export interface AgentBlocksOf {
   conversation: (place: "page" | "follow_up") => ReactNode;
   /** The questions to start from, made once for the page (useSuggestions) and read by every view. */
   suggestions: Suggestions;
+  /** The values the page's filters are set to now (REQ-2465: A FILTER IS A PAGE VALUE). */
+  values: PageValues;
+  onValue: (name: string, value: AgentValue) => void;
+  /** Reads the rows of the data widget at a place of the page's layout with page values, as the
+   *  reader; null where the page is only shown and reads nothing (the live view beside the form). */
+  readRows: ((at: number, values: PageValues) => Promise<WidgetRows>) | null;
 }
 
 export interface BlockProps {
@@ -305,21 +310,6 @@ function TextBlock(props: BlockProps) {
   return <ResultCard {...props}>{(r) => <Written text={r.value as string} />}</ResultCard>;
 }
 
-type RowsResult = Extract<AgentResultValue, { type: "rows" }>;
-
-function PartOfRows({ result }: { result: AgentResultValue }) {
-  const { t } = useTranslation();
-  if (!result.made_by?.truncated) return null;
-  return (
-    <Text size="xs" c="dimmed" mt={4} data-testid="agent-rows-part">
-      {t("agents.partOfRows", {
-        shown: (result as RowsResult).value.length,
-        total: result.made_by.total_rows,
-      })}
-    </Text>
-  );
-}
-
 function TableBlock(props: BlockProps) {
   return (
     <ResultCard {...props}>
@@ -333,68 +323,9 @@ function TableBlock(props: BlockProps) {
   );
 }
 
-/** Rows as a chart. `tableSwitch`: the reader has a table of them too, which is what rows a chart
- *  does not suit open as; without it they are a chart wherever one can be drawn. */
-function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSwitch: boolean }) {
-  const { t } = useTranslation();
-  const [chosen, setChosen] = useState<ChartShape | null>(null);
-  // The reader's choice is of these columns: other ones open as they suit.
-  const [view, setView] = useState<{ of: string; as: "chart" | "table" } | null>(null);
-  const rows = { columns: result.columns, rows: result.value };
-  const columns = chartColumns(rows);
-  const of = result.columns.join("\n");
-  const suits = columns !== null && (!tableSwitch || opensAsChart(rows, columns));
-  const as =
-    columns === null
-      ? "table"
-      : view !== null && view.of === of
-        ? view.as
-        : suits
-          ? "chart"
-          : "table";
-  // The reader's choice stands while an update still has its columns.
-  const holds =
-    chosen !== null &&
-    columns !== null &&
-    columns.measures.includes(chosen.measure) &&
-    columns.categories.includes(chosen.category);
-  const shape = columns === null ? null : holds ? chosen : chartShape(columns);
-  const switched = tableSwitch && rows.rows.length > 0;
-  return (
-    <Stack gap="sm">
-      {(switched || columns === null) && (
-        <Group gap="xs" justify="flex-end">
-          {columns === null && rows.rows.length > 0 && (
-            <Text size="xs" c="dimmed" data-testid="agent-no-chart">
-              {t("nlPage.chartNeeds")}
-            </Text>
-          )}
-          {switched && (
-            <SegmentedControl
-              size="xs"
-              aria-label={t("nlPage.answerView")}
-              value={as}
-              onChange={(v) => setView({ of, as: v as "chart" | "table" })}
-              data={[
-                { value: "chart", label: t("nlPage.chart"), disabled: columns === null },
-                { value: "table", label: t("nlPage.table") },
-              ]}
-              data-testid="agent-answer-view"
-            />
-          )}
-        </Group>
-      )}
-      {as === "chart" && columns !== null && shape !== null ? (
-        <>
-          <ChartPickers columns={columns} shape={shape} onChange={setChosen} />
-          <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
-        </>
-      ) : (
-        <ResultTable result={rows} />
-      )}
-      <PartOfRows result={result} />
-    </Stack>
-  );
+/** One figure of a result of the contract, in its card. */
+function NumberBlock(props: BlockProps) {
+  return <NumberWidget {...props} inCard={(draw) => <ResultCard {...props}>{draw}</ResultCard>} />;
 }
 
 function ChartBlock(props: BlockProps) {
@@ -542,8 +473,15 @@ const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => Re
   setting: (props) => <SettingBlock {...props} inBox={false} />,
   answer_heading: AnswerHeading,
   text: TextBlock,
-  table: TableBlock,
-  chart: ChartBlock,
+  table: (props) =>
+    sourceOf(props.block) === null ? <TableBlock {...props} /> : <OwnTable {...props} />,
+  chart: (props) =>
+    sourceOf(props.block) === null ? <ChartBlock {...props} /> : <OwnChart {...props} />,
+  number: NumberBlock,
+  record: RecordWidget,
+  graph: GraphWidget,
+  filter: FilterWidget,
+  button: ButtonWidget,
   estimates: EstimatesBlock,
   queries: QueriesBlock,
   explanation: ExplanationBlock,
@@ -552,12 +490,21 @@ const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => Re
 };
 
 /** The widgets that draw an answer: what the agent keeps up to date, and how it came to it. */
-const PRESENTS_RESULTS = new Set(["text", "table", "chart", "estimates", "explanation", "queries"]);
+const PRESENTS_RESULTS = new Set([
+  "text",
+  "table",
+  "chart",
+  "number",
+  "estimates",
+  "explanation",
+  "queries",
+]);
 
-/** The blocks of a layout that show its answer, for the whole answer inline in Chat (REQ-2465). */
+/** The blocks of a layout that show its answer, for the whole answer inline in Chat (REQ-2465). A
+ *  data widget with a source of its own shows no answer: it is drawn from the page's opening. */
 // eslint-disable-next-line react-refresh/only-export-components -- the one list of widgets is here
 export const resultBlocks = (layout: AgentBlock[]): AgentBlock[] =>
-  layout.filter((b) => PRESENTS_RESULTS.has(b.widget));
+  layout.filter((b) => PRESENTS_RESULTS.has(b.widget) && sourceOf(b) === null);
 
 export function AgentBlocks({ blocks, of }: { blocks: AgentBlock[]; of: AgentBlocksOf }) {
   const { t } = useTranslation();

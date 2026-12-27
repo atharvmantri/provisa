@@ -131,16 +131,28 @@ function firstOf(parameter: WidgetParameter, agent: AgentDefinition): unknown {
   if (parameter.type === "result")
     return resultsFor(agent.contract, parameter.result_type)[0] ?? "";
   if (parameter.type === "setting") return agent.settings[0]?.name ?? "";
+  if (parameter.type === "source")
+    return { kind: parameter.options[0], name: "", sql: "", values: [], by: [] };
+  if (parameter.type === "value") return pageValueNames(agent.layout)[0] ?? "";
   return "";
 }
 
-/** A new block of `widget`: what it must have, filled as far as the agent can fill it. */
+/** The names of the page values a layout's filters set (REQ-2465). */
+export function pageValueNames(layout: AgentBlock[]): string[] {
+  return layout.filter((b) => b.widget === "filter").map((b) => String(b.parameters.name));
+}
+
+/** A new block of `widget`: what it must have, filled as far as the agent can fill it; a data
+ *  widget starts drawing a result. */
 export function newBlock(widget: AgentWidget, agent: AgentDefinition): AgentBlock {
+  const first = widget.drawn_from[0];
   return {
     widget: widget.name,
     width: "whole",
     parameters: Object.fromEntries(
-      widget.parameters.filter((p) => p.required).map((p) => [p.name, firstOf(p, agent)]),
+      widget.parameters
+        .filter((p) => p.required || p.name === first)
+        .map((p) => [p.name, firstOf(p, agent)]),
     ),
   };
 }
