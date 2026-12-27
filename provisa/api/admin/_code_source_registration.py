@@ -121,9 +121,14 @@ async def _record_builtin(
     from provisa.api.app import state
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.attach import read_natively
     from provisa.codesource.source import context_for, forget, prepare
 
     forget(source_id)  # whatever was prepared for an earlier save of it
+    if read_natively(state, source_type):
+        # REQ-2486 (amended 2026-12-26), REQ-2487: the engine reads the type with its own native
+        # connector; the code host is no reach of it, so no code is written for the source.
+        return None
     try:
         ctx = await context_for(state)
         await builtin.write(

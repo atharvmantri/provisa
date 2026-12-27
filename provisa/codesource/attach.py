@@ -69,6 +69,21 @@ def _connector(state: Any, source_type: str) -> Any:
     return found if isinstance(found, CodeHost) else None
 
 
+def read_natively(state: Any, source_type: str) -> bool:
+    """REQ-2486 (amended 2026-12-26), REQ-2487: whether the bound engine reads sources of the
+    built-in ``source_type`` in place with a native connector of its own (Trino's elasticsearch
+    connector): its code host is then no reach of the type (codehost_connectors.natives_win), so
+    no code is written for such a source, nor its cluster read for it."""
+    from provisa.federation.codehost_connectors import CodeHost
+
+    connector = state.federation_engine.engine.connectors.get(source_type)
+    return (
+        connector is not None
+        and not isinstance(connector, CodeHost)
+        and bool(connector.reads_in_place)
+    )
+
+
 def engine_attaches(state: Any, source_type: str) -> bool:
     """Whether the bound engine attaches a code source of ``source_type``: it has an attach
     connector for the type (its probe found what the attach needs)."""

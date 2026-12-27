@@ -104,8 +104,9 @@ class Reached:
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``.
-REACHED_TYPES = frozenset({"trino"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
+#: cluster, its TLS and defined tables from its mapping.
+REACHED_TYPES = frozenset({"trino", "elasticsearch"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -230,6 +231,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         trino = module.TrinoCode.load(directory)
         manifest = trino.manifest()
         return manifest, trino.host_command(directory, manifest)
+    if source_type == "elasticsearch":  # REQ-2487
+        elastic = module.ElasticsearchCode.load(directory)
+        manifest = elastic.manifest()
+        return manifest, elastic.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -427,6 +432,30 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+async def _elasticsearch_code(directory: Path, reached: Reached | None, mapping: dict) -> dict:
+    """REQ-2487: an Elasticsearch source's code, its tables read from its index mappings with its
+    password (the reference's value, read now), its TLS and defined tables from its ``mapping``;
+    its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.elasticsearch.code_source import (
+        cluster,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("an Elasticsearch source's code is written from its host and port")
+    found = cluster(reached.host, reached.port, reached.username, reached.password, mapping)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password, mapping)))
+    return secrets
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -443,6 +472,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "elasticsearch":
+            secrets = await _elasticsearch_code(directory, reached, mapping)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none

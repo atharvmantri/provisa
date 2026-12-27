@@ -4,8 +4,11 @@
 use std::sync::Arc;
 
 use arrow::datatypes::Schema;
+use arrow::record_batch::RecordBatch;
+use tokio::sync::mpsc;
 
 use crate::document::Document;
+use crate::elasticsearch;
 use crate::graphql;
 use crate::openapi::{self, Read};
 use crate::python::Raised;
@@ -18,7 +21,12 @@ pub enum Source {
     Graphql(graphql::Source),
     /// REQ-2486: its table reads are paged to the caller as they come (host.rs).
     Trino(trino::Source),
+    /// REQ-2487: likewise.
+    Elasticsearch(elasticsearch::Source),
 }
+
+/// The batches of a paged table read, received as its source answers them.
+pub type Pages = mpsc::Receiver<Result<RecordBatch, Raised>>;
 
 impl Source {
     /// The source of the operations `value`: refused, with why, when they are not a source's.
@@ -26,6 +34,7 @@ impl Source {
         match value.get("type").and_then(Value::as_str) {
             Some("graphql_remote") => graphql::Source::read(value).map(Self::Graphql),
             Some("trino") => trino::Source::read(value).map(Self::Trino),
+            Some("elasticsearch") => elasticsearch::Source::read(value).map(Self::Elasticsearch),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
             }
@@ -37,6 +46,23 @@ impl Source {
             Self::OpenApi(source) => source.is_table(name),
             Self::Graphql(source) => source.is_table(name),
             Self::Trino(source) => source.is_table(name),
+            Self::Elasticsearch(source) => source.is_table(name),
+        }
+    }
+
+    /// REQ-2486, REQ-2487: the pages of the table `name`'s read where its source pages its reads
+    /// to the caller as they come (host.rs), each never read whole first; None for another.
+    pub async fn pages(
+        &self,
+        name: &str,
+        context: &Value<'static>,
+        schema: Arc<Schema>,
+        asked: &Asked,
+    ) -> Option<Result<Pages, Raised>> {
+        match self {
+            Self::Trino(source) => Some(source.pages(name, context, schema, asked).await),
+            Self::Elasticsearch(source) => Some(source.pages(name, context, schema, asked).await),
+            Self::OpenApi(_) | Self::Graphql(_) => None,
         }
     }
 
@@ -44,7 +70,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.is_command(name),
             Self::Graphql(source) => source.is_command(name),
-            Self::Trino(_) => false,
+            Self::Trino(_) | Self::Elasticsearch(_) => false,
         }
     }
 
@@ -70,8 +96,9 @@ impl Source {
                     .table(name, inputs, keys, context, schema, asked)
                     .await
             }
-            // A Trino table's rows are paged to the caller (host.rs), never read whole here.
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            // A Trino or Elasticsearch table's rows are paged to the caller (host.rs), never
+            // read whole here.
+            Self::Trino(_) | Self::Elasticsearch(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -85,7 +112,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.query(name, given, schema, asked).await,
             Self::Graphql(source) => source.query(name, given, schema, asked).await,
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Elasticsearch(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -98,7 +125,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.command(name, given, asked).await,
             Self::Graphql(source) => source.command(name, given, asked).await,
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Elasticsearch(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -111,7 +138,9 @@ impl Source {
         asked: &Asked,
     ) -> Result<Read, Raised> {
         match self {
-            Self::OpenApi(_) | Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::OpenApi(_) | Self::Trino(_) | Self::Elasticsearch(_) => {
+                Err(Self::served_by_pages(name))
+            }
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
         }
     }

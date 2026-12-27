@@ -594,7 +594,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486: where a source of a reached type (Trino) is reached; None for another."""
+        """REQ-2486, REQ-2487: where a source of a reached type (Trino, Elasticsearch) is
+        reached; None for another."""
         if source_type in REACHED_TYPES:
             return Reached.of_source(src)
         return None
@@ -610,12 +611,17 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     if not declared:
         return {}
     from provisa.api.app import state
+    from provisa.codesource.attach import read_natively
     from provisa.codesource.source import context_for, forget
 
     ctx = await context_for(state)
     limits = graphql_remote_limits(state)
     recorded: dict[str, dict] = {}
     for src in declared:
+        if read_natively(state, src.type.value):
+            # REQ-2486 (amended 2026-12-26), REQ-2487: read by the engine's own connector; no
+            # code is written for it.
+            continue
         mapping = dict(src.mapping)
         forget(src.id)  # whatever was prepared for the code an earlier apply or save wrote
         try:
