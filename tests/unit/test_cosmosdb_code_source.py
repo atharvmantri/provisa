@@ -216,6 +216,8 @@ def test_exact_filters_are_sent_as_parameters():
             "op": "lt",
             "value": Decimal("0.10000000000000001"),
         },  # a double rounds it
+        # A scaled decimal: the engine compares 12.499 rounded to 12.50, Cosmos 12.499 itself.
+        {"column": "amount", "op": "eq", "value": Decimal("12.5")},
         {"column": "rid", "op": "eq", "value": "x"},  # read as null by the reader
         {"column": "total", "op": "eq", "value": None},
     ],
@@ -224,7 +226,7 @@ def test_a_filter_that_could_drop_a_kept_row_is_not_sent_and_the_limit_with_it(g
     read = _read(filters=[given], limit=5)
     (query,) = read["queries"]
     assert "WHERE" not in query["query"] and "TOP" not in query["query"]
-    assert read["stop"] is None
+    assert read["stop"] is None and read["plain"] is None
 
 
 def test_a_limit_with_no_order_is_a_top_and_a_stop():
@@ -246,12 +248,15 @@ def test_an_order_by_one_number_reads_its_valued_and_unvalued_documents_apart():
         'IS_NULL(c["total"]))'
     )
     assert read["stop"] is None
+    # Sent instead where the container does not index every path (an ORDER BY is refused there).
+    assert read["plain"] == [{"query": 'SELECT VALUE {"v0": c["id"]} FROM c', "parameters": []}]
 
 
 @pytest.mark.parametrize(
     "order_by",
     [
         [{"column": "id", "descending": False, "nulls_first": False}],  # text: collations differ
+        [{"column": "amount", "descending": False, "nulls_first": False}],  # a scaled decimal
         [
             {"column": "total", "descending": False, "nulls_first": False},
             {"column": "count", "descending": False, "nulls_first": False},

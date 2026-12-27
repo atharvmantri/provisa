@@ -17,16 +17,22 @@ a reference (``${env:...}``), so its code is written and attached; no table has 
 every read is the worker's. The container's documents carry a nested path, a date, a missing and a
 null sort value, and a number:
 
-- a filtered, ordered, limited read is answered as the statement asks, value for value;
+- a filtered, ordered, limited read is answered as the statement asks, value for value, and the
+  queries the account was sent (recorded by a proxy between the server and the emulator) are the
+  worker's: the filter a parameter, the order and the limit Cosmos's own, never the whole
+  container;
 - a document added afterwards is in the very next answer, with no copy refreshed in between."""
 
 # Requirements: REQ-2491, REQ-2486
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -113,6 +119,66 @@ def emulator():
         e.stop()
 
 
+class _Recorder:
+    """A proxy the source's host names: each request forwarded to the emulator as it came (a
+    request's signature does not cover the host), the query of each POST recorded."""
+
+    def __init__(self, target: str) -> None:
+        self.queries: list[dict] = []
+        recorder = self
+
+        class _Forward(BaseHTTPRequestHandler):
+            def _forward(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length)
+                if self.command == "POST" and self.path.endswith("/docs"):
+                    recorder.queries.append(json.loads(body))
+                skipped = {"host", "content-length", "connection", "accept-encoding"}
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in skipped}
+                answer = httpx.request(
+                    self.command,
+                    target.rstrip("/") + self.path,
+                    headers=headers,
+                    content=body,
+                    timeout=120,
+                )
+                self.send_response(answer.status_code)
+                for name, value in answer.headers.items():
+                    if name.lower() not in {
+                        "content-length",
+                        "transfer-encoding",
+                        "connection",
+                        "content-encoding",
+                    }:
+                        self.send_header(name, value)
+                self.send_header("Content-Length", str(len(answer.content)))
+                self.end_headers()
+                self.wfile.write(answer.content)
+
+            do_GET = do_POST = do_PUT = do_DELETE = _forward  # noqa: N815 -- http.server's names
+
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Forward)
+        self._server.daemon_threads = True
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        self.endpoint = f"http://127.0.0.1:{self._server.server_address[1]}/"
+
+    def stop(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture(scope="module")
+def recorder(emulator):
+    r = _Recorder(emulator.endpoint)
+    try:
+        yield r
+    finally:
+        r.stop()
+
+
 def _col(name: str, data_type: str, **kw) -> dict:
     return {"name": name, "data_type": data_type, "visible_to": [_ROLE], **kw}
 
@@ -162,13 +228,13 @@ def _config(engine: str, endpoint: str) -> dict:
     scope="module",
     params=[pytest.param("duckdb", id="duckdb"), pytest.param("pg", id="pg")],
 )
-def server(request, emulator, tmp_path_factory):
+def server(request, recorder, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
     engine = request.param
     work = tmp_path_factory.mktemp(f"cosmos_live_{engine}")
     path = work / "config.yaml"
-    path.write_text(yaml.safe_dump(_config(engine, emulator.endpoint)))
+    path.write_text(yaml.safe_dump(_config(engine, recorder.endpoint)))
     env = {_KEY_ENV: _KEY}
     owned = []
     if engine == "pg":
@@ -204,7 +270,8 @@ def _sql(srv, sql: str) -> list[dict]:
     return response.json()["data"]["sql"]
 
 
-def test_a_filtered_ordered_limited_read_is_answered_value_for_value(server):
+def test_a_filtered_ordered_limited_read_is_answered_value_for_value(server, recorder):
+    recorder.queries.clear()
     rows = _sql(
         server,
         "SELECT id, total, placed, city FROM orders WHERE total > 10 ORDER BY total DESC LIMIT 2",
@@ -213,6 +280,14 @@ def test_a_filtered_ordered_limited_read_is_answered_value_for_value(server):
         {"id": "o3", "total": 300.0, "placed": "2025-04-01", "city": "Oslo"},
         {"id": "o1", "total": 120.5, "placed": "2025-03-02", "city": "Oslo"},
     ]
+    sent = [q["query"] for q in recorder.queries]
+    assert sent, "the read reached the account through the worker"
+    # The worker's projection of the columns read, each under its alias; never the whole document.
+    assert all(q.startswith("SELECT ") and 'VALUE {"v0": c[' in q for q in sent), sent
+    assert "SELECT * FROM c" not in sent
+    for query in recorder.queries:
+        if " WHERE " in query["query"]:
+            assert {"name": "@p0", "value": 10} in query["parameters"], query
 
 
 def test_missing_and_null_values_sort_as_the_statement_asks(server):

@@ -35,7 +35,7 @@ const LIMIT: Duration = Duration::from_secs(300);
 const API_VERSION: &str = "2020-07-15";
 /// A throttled request is asked again after the wait the account names, this many times at most
 /// (azure-cosmos's default retry count for throttling).
-const THROTTLED_ATTEMPTS: u32 = 9;
+const THROTTLED_RETRIES: u32 = 9;
 /// How many pages wait to be sent before the next is asked for.
 const WAITING: usize = 1;
 /// How a source signs in (code_source.account): its account key, or a Microsoft Entra service
@@ -251,20 +251,16 @@ impl Source {
                 "{name}: a Cosmos DB read gives its queries"
             )));
         };
-        let mut bodies = Vec::with_capacity(queries.len());
-        for query in queries {
-            let (Some(text), Some(parameters)) = (query.get("query"), query.get("parameters"))
-            else {
+        let bodies = query_bodies(name, queries)?;
+        let plain = match read.get("plain") {
+            Some(Value::Null) => None,
+            Some(Value::List(queries)) => Some(query_bodies(name, queries)?),
+            _ => {
                 return Err(Raised::value(format!(
-                    "{name}: a Cosmos DB query gives its text and parameters"
-                )));
-            };
-            let body = Value::Map(vec![
-                (b"query".to_vec().into(), text.clone()),
-                (b"parameters".to_vec().into(), parameters.clone()),
-            ]);
-            bodies.push(Bytes::from(dumps(&body, Form::Plain)?));
-        }
+                    "{name}: a Cosmos DB read gives its plain queries"
+                )))
+            }
+        };
         let Some(Value::Map(aliases)) = read.get("aliases") else {
             return Err(Raised::value(format!(
                 "{name}: a Cosmos DB read gives its aliases"
@@ -315,9 +311,55 @@ impl Source {
             stop,
         };
         let (sent, received) = mpsc::channel(WAITING);
-        tokio::spawn(read.run(bodies, sent));
+        tokio::spawn(read.run(bodies, plain, sent));
         Ok(received)
     }
+}
+
+/// Each query of `queries` as the body of its POST: its text and parameters.
+fn query_bodies(name: &str, queries: &[Value<'static>]) -> Result<Vec<Bytes>, Raised> {
+    let mut bodies = Vec::with_capacity(queries.len());
+    for query in queries {
+        let (Some(text), Some(parameters)) = (query.get("query"), query.get("parameters")) else {
+            return Err(Raised::value(format!(
+                "{name}: a Cosmos DB query gives its text and parameters"
+            )));
+        };
+        let body = Value::Map(vec![
+            (b"query".to_vec().into(), text.clone()),
+            (b"parameters".to_vec().into(), parameters.clone()),
+        ]);
+        bodies.push(Bytes::from(dumps(&body, Form::Plain)?));
+    }
+    Ok(bodies)
+}
+
+/// The path Cosmos's default indexing policy leaves out: every other path is indexed under it.
+const DEFAULT_EXCLUDED: &str = "/\"_etag\"/?";
+
+/// Whether `collection` (its GET) indexes every path a query could order by: an ORDER BY on a
+/// path its indexing policy leaves out is refused (400), where the same read unordered is
+/// answered. Only a policy that includes ``/*`` and leaves out no path but the default one is.
+pub fn orders_any_path(collection: &Value) -> bool {
+    let Some(policy) = collection.get("indexingPolicy") else {
+        return false;
+    };
+    let indexed = !policy
+        .get("indexingMode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("none"));
+    let paths = |name: &str| -> Vec<String> {
+        match policy.get(name) {
+            Some(Value::List(paths)) => paths
+                .iter()
+                .filter_map(|p| p.get("path").and_then(Value::as_str).map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    indexed
+        && paths("includedPaths").iter().any(|p| p == "/*")
+        && paths("excludedPaths").iter().all(|p| p == DEFAULT_EXCLUDED)
 }
 
 enum Signing {
@@ -405,7 +447,7 @@ impl Read {
         extra: &Headers,
         body: Option<&Body>,
     ) -> Result<Answer, Raised> {
-        let mut attempt = 1;
+        let mut retries = 0;
         loop {
             let mut headers = self.headers(verb, kind);
             headers.update(extra);
@@ -413,13 +455,13 @@ impl Read {
                 .client
                 .request(verb, url.clone(), &headers, body)
                 .await?;
-            if answer.status == 429 && attempt < THROTTLED_ATTEMPTS {
+            if answer.status == 429 && retries < THROTTLED_RETRIES {
                 if let Some(wait) = answer
                     .header("x-ms-retry-after-ms")
                     .and_then(|ms| ms.trim().parse::<f64>().ok())
                 {
                     tokio::time::sleep(Duration::from_micros((wait * 1000.0) as u64)).await;
-                    attempt += 1;
+                    retries += 1;
                     continue;
                 }
             }
@@ -476,7 +518,45 @@ impl Read {
             .collect())
     }
 
-    async fn run(mut self, bodies: Vec<Bytes>, sent: mpsc::Sender<Result<RecordBatch, Raised>>) {
+    /// The queries an ordered read sends: `ordered` where the container indexes every path,
+    /// else `plain`.
+    async fn chosen(
+        &mut self,
+        ordered: Vec<Bytes>,
+        plain: Option<Vec<Bytes>>,
+    ) -> Result<Vec<Bytes>, Raised> {
+        let Some(plain) = plain else {
+            return Ok(ordered);
+        };
+        let url = Url::parse(&format!("{}/{}", self.base, self.path))?;
+        let answer = self
+            .ask("GET", "colls", url, &Headers::default(), None)
+            .await?;
+        let collection = value::parse(&answer.body)?.owned();
+        Ok(if orders_any_path(&collection) {
+            ordered
+        } else {
+            plain
+        })
+    }
+
+    async fn run(
+        mut self,
+        ordered: Vec<Bytes>,
+        plain: Option<Vec<Bytes>>,
+        sent: mpsc::Sender<Result<RecordBatch, Raised>>,
+    ) {
+        let bodies = tokio::select! {
+            bodies = self.chosen(ordered, plain) => bodies,
+            () = sent.closed() => return,
+        };
+        let bodies = match bodies {
+            Ok(bodies) => bodies,
+            Err(raised) => {
+                let _ = sent.send(Err(raised)).await;
+                return;
+            }
+        };
         let ranges = tokio::select! {
             ranges = self.ranges() => ranges,
             () = sent.closed() => return,
@@ -602,92 +682,189 @@ fn mismatch(table: &str, column: &Column, value: &Value) -> Raised {
     )
 }
 
-/// An ISO 8601 text as Python's ``datetime.fromisoformat`` reads it (a ``Z`` read as UTC): its
-/// wall time, and its offset in seconds where it names one. None where Python refuses it.
-pub fn iso_moment(written: &str) -> Option<(NaiveDateTime, Option<i32>)> {
-    let written = written.replace('Z', "+00:00");
-    let bytes = written.as_bytes();
-    let (day, rest) = if bytes.len() >= 10 && bytes[4] == b'-' {
-        (
-            NaiveDate::parse_from_str(&written[..10], "%Y-%m-%d").ok()?,
-            &written[10..],
-        )
-    } else if bytes.len() >= 8 && bytes[..8].iter().all(u8::is_ascii_digit) {
-        (
-            NaiveDate::parse_from_str(&written[..8], "%Y%m%d").ok()?,
-            &written[8..],
-        )
-    } else {
+/// An ISO 8601 text as the Python reader reads it: ``datetime.fromisoformat`` (CPython 3.12's
+/// ``_datetimemodule.c``, ported step for step) after a ``Z`` is written ``+00:00``. Its wall time,
+/// and its offset east of UTC in microseconds where it names one; None where Python refuses it.
+pub fn iso_moment(written: &str) -> Option<(NaiveDateTime, Option<i64>)> {
+    let text: Vec<char> = written.replace('Z', "+00:00").chars().collect();
+    if text.len() < 7 {
         return None;
-    };
-    if rest.is_empty() {
-        return Some((day.and_hms_opt(0, 0, 0)?, None));
     }
-    // One separator of any character, then the time.
-    let mut chars = rest.chars();
-    chars.next()?;
-    let rest = chars.as_str();
-    let split = rest.find(['+', '-']).unwrap_or(rest.len());
-    let (clock, zone) = rest.split_at(split);
-    let time = iso_time(clock)?;
-    let offset = if zone.is_empty() {
-        None
+    let separator = iso_separator(&text)?;
+    let day = iso_date(&text, separator)?;
+    let (time, offset) = if text.len() > separator {
+        iso_time(&text[separator + 1..])?
     } else {
-        Some(iso_offset(zone)?)
+        (NaiveTime::MIN, None)
     };
     Some((day.and_time(time), offset))
 }
 
-fn digits(text: &str) -> Option<u32> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
+/// The character at `at`, or NUL past the end (C reads the string's terminator there).
+fn char_at(text: &[char], at: usize) -> char {
+    text.get(at).copied().unwrap_or('\0')
 }
 
-/// ``HH[:MM[:SS[.f...]]]`` or ``HH[MM[SS[.f...]]]``, a fraction's first six digits its micros.
-fn iso_time(clock: &str) -> Option<NaiveTime> {
-    let (whole, fraction) = match clock.find(['.', ',']) {
-        Some(at) => (&clock[..at], Some(&clock[at + 1..])),
-        None => (clock, None),
-    };
-    let parts: Vec<&str> = if whole.contains(':') {
-        whole.split(':').collect()
-    } else {
-        whole
-            .as_bytes()
-            .chunks(2)
-            .map(|c| std::str::from_utf8(c).ok())
-            .collect::<Option<Vec<_>>>()?
-    };
-    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.len() != 2) {
-        return None;
-    }
-    let hour = digits(parts[0])?;
-    let minute = parts.get(1).map_or(Some(0), |p| digits(p))?;
-    let second = parts.get(2).map_or(Some(0), |p| digits(p))?;
-    let micros = match fraction {
-        None => 0,
-        Some(f) if parts.len() == 3 => {
-            digits(f)?;
-            let mut six = f.as_bytes()[..f.len().min(6)].to_vec();
-            six.resize(6, b'0');
-            std::str::from_utf8(&six).ok()?.parse().ok()?
+/// `count` ASCII digits from `at` as a number (C's parse_digits).
+fn iso_digits(text: &[char], at: usize, count: usize) -> Option<u32> {
+    let mut number = 0u32;
+    for i in 0..count {
+        let c = char_at(text, at + i);
+        if !c.is_ascii_digit() {
+            return None;
         }
-        Some(_) => return None,
-    };
-    NaiveTime::from_hms_micro_opt(hour, minute, second, micros)
+        number = number * 10 + (c as u32 - '0' as u32);
+    }
+    Some(number)
 }
 
-/// ``+HH[:MM[:SS[.ffffff]]]`` (or without its colons), in seconds east of UTC.
-fn iso_offset(zone: &str) -> Option<i32> {
-    let sign = if zone.starts_with('-') { -1 } else { 1 };
-    let time = iso_time(&zone[1..])?;
-    let seconds = i32::try_from(chrono::Timelike::num_seconds_from_midnight(&time)).ok()?;
-    if chrono::Timelike::nanosecond(&time) != 0 {
+/// Where the date ends and the separator stands (_find_isoformat_datetime_separator).
+fn iso_separator(text: &[char]) -> Option<usize> {
+    let len = text.len();
+    if len == 7 {
+        return Some(7);
+    }
+    if text[4] == '-' {
+        if text[5] != 'W' {
+            return Some(10);
+        }
+        if len < 8 {
+            return None;
+        }
+        if len > 8 && text[8] == '-' {
+            if len == 9 {
+                return None;
+            }
+            if len > 10 && text[10].is_ascii_digit() {
+                return Some(8);
+            }
+            return Some(10);
+        }
+        return Some(8);
+    }
+    if text[4] != 'W' {
+        return Some(8);
+    }
+    let mut at = 7;
+    while at < len && text[at].is_ascii_digit() {
+        at += 1;
+    }
+    if at < 9 {
+        return Some(at);
+    }
+    Some(if at % 2 == 0 { 7 } else { 8 })
+}
+
+/// The date of the text's first `len` characters (parse_isoformat_date, then the year range
+/// datetime checks).
+fn iso_date(text: &[char], len: usize) -> Option<NaiveDate> {
+    let year = iso_digits(text, 0, 4)?;
+    let separated = char_at(text, 4) == '-';
+    let mut at = 4 + usize::from(separated);
+    let day = if char_at(text, at) == 'W' {
+        at += 1;
+        let week = iso_digits(text, at, 2)?;
+        at += 2;
+        let weekday = if at < len {
+            if separated {
+                if char_at(text, at) != '-' {
+                    return None;
+                }
+                at += 1;
+            }
+            iso_digits(text, at, 1)?
+        } else {
+            1
+        };
+        if !(1..=9999).contains(&year) || !(1..=7).contains(&weekday) {
+            return None;
+        }
+        let weekday = chrono::Weekday::try_from(u8::try_from(weekday - 1).ok()?).ok()?;
+        NaiveDate::from_isoywd_opt(i32::try_from(year).ok()?, week, weekday)?
+    } else {
+        let month = iso_digits(text, at, 2)?;
+        at += 2;
+        if separated {
+            if char_at(text, at) != '-' {
+                return None;
+            }
+            at += 1;
+        }
+        let day = iso_digits(text, at, 2)?;
+        NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)?
+    };
+    (1..=9999)
+        .contains(&chrono::Datelike::year(&day))
+        .then_some(day)
+}
+
+/// ``HH[:?MM[:?SS]][.,fraction]`` from `start`, the field ending at `end` (parse_hhmmss_micro):
+/// its hour, minute, second and microsecond, and whether a character other than NUL follows.
+fn iso_clock(text: &[char], start: usize, end: usize) -> Option<([u32; 4], bool)> {
+    let mut held = [0u32; 4];
+    let mut at = start;
+    let mut separated = true;
+    for (i, slot) in held.iter_mut().take(3).enumerate() {
+        *slot = iso_digits(text, at, 2)?;
+        at += 2;
+        let c = char_at(text, at);
+        at += 1;
+        if i == 0 {
+            separated = c == ':';
+        }
+        if at >= end {
+            return Some((held, c != '\0'));
+        }
+        if separated && c == ':' {
+            continue;
+        }
+        if c == '.' || c == ',' {
+            break;
+        }
+        if !separated {
+            at -= 1;
+        } else {
+            return None;
+        }
+    }
+    let remains = end - at;
+    let parsed = remains.min(6);
+    let mut micros = iso_digits(text, at, parsed)?;
+    if parsed < 6 {
+        micros *= 10u32.pow(u32::try_from(6 - parsed).ok()?);
+    }
+    held[3] = micros;
+    at += parsed;
+    while char_at(text, at).is_ascii_digit() {
+        at += 1;
+    }
+    Some((held, char_at(text, at) != '\0'))
+}
+
+/// The time after the separator, and its offset (parse_isoformat_time, then the ranges datetime
+/// and timezone check).
+fn iso_time(text: &[char]) -> Option<(NaiveTime, Option<i64>)> {
+    let end = text.len();
+    let zone = text
+        .iter()
+        .position(|c| matches!(c, 'Z' | '+' | '-'))
+        .unwrap_or(end);
+    let ([hour, minute, second, micros], more) = iso_clock(text, 0, zone)?;
+    let time = NaiveTime::from_hms_micro_opt(hour, minute, second, micros)?;
+    if zone == end {
+        return (!more).then_some((time, None));
+    }
+    if text[zone] == 'Z' {
+        return (zone + 1 == end).then_some((time, Some(0)));
+    }
+    let sign: i64 = if text[zone] == '-' { -1 } else { 1 };
+    let ([h, m, s, us], more) = iso_clock(text, zone + 1, end)?;
+    if more {
         return None;
     }
-    Some(sign * seconds)
+    let offset = sign
+        * ((i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s)) * 1_000_000 + i64::from(us));
+    (offset.abs() < 86_400_000_000).then_some((time, Some(offset)))
 }
 
 enum Builder {
@@ -790,8 +967,7 @@ impl Builder {
                     return Err(refused());
                 };
                 let (moment, offset) = iso_moment(python::utf8(written)?).ok_or_else(refused)?;
-                let utc = moment.and_utc().timestamp_micros()
-                    - i64::from(offset.unwrap_or(0)) * 1_000_000;
+                let utc = moment.and_utc().timestamp_micros() - offset.unwrap_or(0);
                 b.append_value(utc);
             }
             (decoding, _) => {
@@ -866,7 +1042,7 @@ mod tests {
         );
         assert_eq!(
             at("2025-03-02T10:20:30.123+0530"),
-            Some(("2025-03-02 10:20:30.123".into(), Some(19800)))
+            Some(("2025-03-02 10:20:30.123".into(), Some(19_800_000_000)))
         );
         assert_eq!(
             at("2025-03-02T10"),
@@ -874,9 +1050,22 @@ mod tests {
         );
         assert_eq!(
             at("2025-03-02 10:20-05:00"),
-            Some(("2025-03-02 10:20:00".into(), Some(-18000)))
+            Some(("2025-03-02 10:20:00".into(), Some(-18_000_000_000)))
         );
         assert_eq!(at("2025-03-02T24:00:00"), None);
+        assert_eq!(at("2025-W10-1"), Some(("2025-03-03 00:00:00".into(), None)));
+        assert_eq!(at("2025W10110"), Some(("2025-03-03 10:00:00".into(), None)));
+        assert_eq!(
+            at("2025-03-02é10:00"),
+            Some(("2025-03-02 10:00:00".into(), None))
+        );
+        assert_eq!(at("2025-03-0é"), None);
+        assert_eq!(
+            at("2025-03-02T10:20.5"),
+            Some(("2025-03-02 10:20:00.500".into(), None))
+        );
+        assert_eq!(at("0000-01-01"), None);
+        assert_eq!(at("9999-W52-6"), None);
         assert_eq!(at("someday"), None);
     }
 

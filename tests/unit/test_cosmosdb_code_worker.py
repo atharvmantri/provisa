@@ -23,8 +23,6 @@ value for value, or the same refusal."""
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
 import json
 import re
 import threading
@@ -112,6 +110,15 @@ DOCUMENTS = [
 ]
 
 
+#: Cosmos's default indexing policy: every path indexed but the _etag.
+DEFAULT_POLICY = {
+    "indexingMode": "consistent",
+    "automatic": True,
+    "includedPaths": [{"path": "/*"}],
+    "excludedPaths": [{"path": '/"_etag"/?'}],
+}
+
+
 @dataclass
 class Account:
     """The scripted account: its documents by partition key range, every request it was sent, and
@@ -123,15 +130,17 @@ class Account:
     requests: list[dict] = field(default_factory=list)
     first: list[tuple[int, dict, dict]] = field(default_factory=list)
     token: str | None = None
+    policy: dict = field(default_factory=lambda: dict(DEFAULT_POLICY))
 
 
 def _signed(verb: str, kind: str, link: str, date_text: str) -> str:
-    """The master-key signature azure-cosmos writes (azure/cosmos/auth.py)."""
-    text = f"{verb.lower()}\n{kind.lower()}\n{link}\n{date_text.lower()}\n\n"
-    digest = hmac.new(base64.b64decode(KEY), text.encode(), hashlib.sha256).digest()
-    return urllib.parse.quote(
-        f"type=master&ver=1.0&sig={base64.b64encode(digest).decode()}", "-_.!~*'()"
-    )
+    """The master-key signature azure-cosmos itself writes (azure/cosmos/auth.py), quoted as its
+    request does (azure/cosmos/_base.py)."""
+    from azure.cosmos import auth
+
+    sign = vars(auth)["__get_authorization_token_using_master_key"]
+    token = sign(verb, link, kind, {"x-ms-date": date_text}, KEY)
+    return urllib.parse.quote(token, "-_.!~*'()")
 
 
 _ALIAS = re.compile(r'"(v\d+)": c((?:\["[^"]*"\])+)')
@@ -180,8 +189,10 @@ def account() -> Iterator[Account]:
             if served.first:
                 self._send(*served.first.pop(0))
                 return
-            kind = "pkranges" if path.endswith("/pkranges") else "docs"
+            kind = path.rsplit("/", 1)[1]
             link = path.strip("/").rsplit("/", 1)[0]
+            if kind not in ("pkranges", "docs"):
+                kind, link = "colls", path.strip("/")
             expected = (
                 urllib.parse.quote(f"type=aad&ver=1.0&sig={served.token}", "-_.!~*'()")
                 if served.token
@@ -189,6 +200,9 @@ def account() -> Iterator[Account]:
             )
             if headers.get("authorization") != expected:
                 self._send(401, {"code": "Unauthorized", "message": "bad signature"}, {})
+                return
+            if kind == "colls":
+                self._send(200, {"id": "orders", "indexingPolicy": served.policy}, {})
                 return
             if kind == "pkranges":
                 ranges = [{"id": r, "parents": []} for r in served.ranges]
@@ -436,3 +450,94 @@ def test_an_entra_service_principal_signs_in_with_its_token(read):
     form = urllib.parse.parse_qs(asked["body"])
     assert form["grant_type"] == ["client_credentials"] and form["client_secret"] == [KEY]
     assert form["scope"] == ["http://127.0.0.1/.default"]
+
+
+_BY_TOTAL = [{"column": "total", "descending": True, "nulls_first": False}]
+
+
+def _posted(served: Account) -> list[str]:
+    return [json.loads(r["body"])["query"] for r in served.requests if r["verb"] == "POST"]
+
+
+def test_an_ordered_limited_read_is_sent_ordered_where_every_path_is_indexed(read):
+    with account() as served:
+        served.ranges = {"0": []}
+        read(served).rows(columns=["id"], order_by=_BY_TOTAL, limit=2)
+    assert [r["path"] for r in served.requests if r["verb"] == "GET"] == [
+        "/dbs/shop/colls/orders",
+        "/dbs/shop/colls/orders/pkranges",
+    ]
+    valued, unvalued = _posted(served)
+    assert valued.startswith("SELECT TOP 2 ") and valued.endswith('ORDER BY c["total"] DESC')
+    assert unvalued.startswith("SELECT TOP 2 ") and "IS_NULL" in unvalued
+
+
+def test_an_ordered_read_is_sent_whole_where_a_path_is_not_indexed(read):
+    """Cosmos refuses an ORDER BY on a path its indexing policy leaves out: the read is sent with
+    no order and no limit, and the engine orders and limits it."""
+    with account() as served:
+        served.ranges = {"0": DOCUMENTS[:2]}
+        served.policy = {**DEFAULT_POLICY, "excludedPaths": [{"path": "/total/?"}]}
+        rows = read(served).rows(columns=["id"], order_by=_BY_TOTAL, limit=1)
+    assert _posted(served) == ['SELECT VALUE {"v0": c["id"]} FROM c']
+    assert sorted(r["id"] for r in rows) == ["o1", "o2"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "2025-03-02",
+        "20250302",
+        "2025-W10-1",
+        "2025W101",
+        "2025-W10",
+        "2026-W53",
+        "2025-W53",
+        "2025-03-02T10:20:30,5",
+        "2025-03-02T10:20:30.123456789012",
+        "0000-01-01",
+        "2025-03-02T10:20:30+05:30:15",
+        "2025-03-02T10:20:30+05:30:15.5",
+        "2025-03-02é10:00",
+        "2025-03-0é",
+        "2025-03-02T10.5",
+        "2025-03-02T10:20.5",
+        "2025-03-02T24:00",
+        "2025-03-02T10:20:30.",
+        "20250302T1020",
+        "2025-03-02T10:2030",
+        "2025-03-02T10+0530",
+        "2025-03-02T10:20:30+24:00",
+        "2025-03-02T10-23:59",
+        "9999-W52-6",
+        "2025-3-2",
+        "  2025-03-02",
+        "2025-03-02T10:20:30Z",
+        "2025-03-02T10:20:30Z+01:00",
+        "2025-03-02T10:20:30.1234567x",
+        "2025-W01-1-10:00",
+        "2025W10110",
+        "2025W1010:00",
+        "someday",
+    ],
+)
+def test_each_date_text_is_read_or_refused_as_the_python_reader_does(read, monkeypatch, written):
+    document = {"id": "d1", "placed": written, "at": written}
+    with account() as served:
+        served.ranges = {"0": [document]}
+        try:
+            worker: list[dict] | str = read(served).rows(columns=["id", "placed", "at"])
+        except w.CodeFailed as failed:
+            worker = str(failed)
+    from provisa.mongodb.pipeline_rows import PipelineOutputMismatch
+
+    try:
+        python = _python_rows([dict(document)], monkeypatch)
+    except PipelineOutputMismatch as refused:
+        assert isinstance(worker, str), worker
+        assert f"PipelineOutputMismatch: {refused}" in worker
+        return
+    assert not isinstance(worker, str), worker
+    assert [{k: r[k] for k in ("id", "placed", "at")} for r in worker] == [
+        {k: r[k] for k in ("id", "placed", "at")} for r in python
+    ]

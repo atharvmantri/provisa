@@ -378,6 +378,17 @@ def _dropped(column: dict) -> bool:
     return column["path"].split(".")[0] in SYSTEM_FIELDS
 
 
+def _compared_kind(column: dict) -> str | None:
+    """How ``column``'s values are compared in a query, as they are read (:func:`decoding`); None
+    for a column no condition or order is sent on: a dropped system field (read as null), or a
+    decimal with a declared scale (the engine compares its value rounded to that scale, Cosmos the
+    number the document holds)."""
+    kind = decoding(column["type"])
+    if _dropped(column) or (kind == "decimal" and "(" in column["type"]):
+        return None
+    return kind
+
+
 def _reference(path: str) -> str:
     """A document path as Cosmos SQL reads it: each part a quoted property, so no name is read as
     a keyword or an expression."""
@@ -457,9 +468,10 @@ def _condition(query: _Query, column: dict, given: dict) -> str | None:
     value = decode(given["value"])
     values = value if op == "in" else [value]
     # A comparison with null keeps no row: the engine's statement says so.
-    if None in values or _dropped(column) or op not in (*_COMPARED, "in", "like"):
+    kind = _compared_kind(column)
+    if None in values or kind is None or op not in (*_COMPARED, "in", "like"):
         return None
-    sent = _sent_values(decoding(column["type"]), op, values)
+    sent = _sent_values(kind, op, values)
     if sent is None:
         return None
     ref = _reference(column["path"])
@@ -490,7 +502,7 @@ def _ordered(by_name: dict, order_by: list[dict]) -> tuple[dict, bool] | None:
     if len(order_by) != 1:
         return None
     column = by_name[order_by[0]["column"]]
-    if _dropped(column) or decoding(column["type"]) not in (*_NUMBERS, "boolean"):
+    if _compared_kind(column) not in (*_NUMBERS, "boolean"):
         return None
     return column, bool(order_by[0]["descending"])
 
@@ -516,6 +528,9 @@ def _written(
 def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     """REQ-2491 (3): the Cosmos DB SQL reading ``export``'s rows as ``context`` (its read
     context) asks: ``queries`` (each its text and parameters, sent to every partition key range),
+    ``plain`` (for a read whose queries are ordered, the one query of it with no order and no
+    limit, which the worker sends instead where the container's indexing policy does not index
+    every path: Cosmos refuses an ORDER BY on a path it does not index; None otherwise),
     ``aliases`` (the field of each column read) and ``stop`` (the rows the worker stops at, None
     for every row)."""
     if context is None or any(k not in context for k in CONTEXT_KEYS):
@@ -537,10 +552,10 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     whole, exact = _written(context, by_name, projection, [], "", None)
     ordered = _ordered(by_name, context["order_by"])
     if limit is None or limit <= 0 or not exact or (context["order_by"] and ordered is None):
-        return {"queries": [whole], "aliases": aliases, "stop": None}
+        return {"queries": [whole], "plain": None, "aliases": aliases, "stop": None}
     if ordered is None:  # no order: any of its documents are the statement's
         limited, _ = _written(context, by_name, projection, [], "", int(limit))
-        return {"queries": [limited], "aliases": aliases, "stop": int(limit)}
+        return {"queries": [limited], "plain": None, "aliases": aliases, "stop": int(limit)}
     column, descending = ordered
     ref = _reference(column["path"])
     valued, _ = _written(
@@ -554,7 +569,7 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     unvalued, _ = _written(
         context, by_name, projection, [f"NOT IS_DEFINED({ref}) OR IS_NULL({ref})"], "", int(limit)
     )
-    return {"queries": [valued, unvalued], "aliases": aliases, "stop": None}
+    return {"queries": [valued, unvalued], "plain": [whole], "aliases": aliases, "stop": None}
 
 
 @dataclass(frozen=True)
