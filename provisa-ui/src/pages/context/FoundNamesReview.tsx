@@ -17,10 +17,19 @@ import {
   type FoundName,
   type FoundNames,
 } from "../../api/entityText";
+import { FilterInput } from "../../components/admin/FilterInput";
+import { CountStrip } from "../../components/list/CountStrip";
+import { EmptyState } from "../../components/list/EmptyState";
+import { undoNarrowingAction } from "../../components/list/emptyStateAction";
+import { FilterLine } from "../../components/list/FilterLine";
+import { filterNarrowing } from "../../components/list/leftOut";
+import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
+import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { ListRow } from "../../components/list/ListTable";
 import { PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { useListSelection } from "../../components/list/listSelection";
+import { matchesQuery } from "../../lib/searchItems";
 import { notifySuccess } from "../../lib/notifySuccess";
 
 const STATES = ["waiting", "added", "rejected"] as const;
@@ -34,12 +43,14 @@ const keyOf = (n: FoundName) => JSON.stringify([n.entity, n.norm_value]);
 /** The type a built-in text entity gathers (text_person: person). */
 const typeOf = (n: FoundName) => n.entity.replace(/^text_/, "");
 
+const percentOf = (n: FoundName) => `${Math.round(n.confidence * 100)}%`;
+
 /**
  * REQ-2282: the Entities page's Found names tab. Each name the statistical model found in scanned
  * text, those a type set to Review sent here to wait first. A steward approves the rows selected,
  * making each a row of its text entity, or rejects them; a name added at once can be rejected too.
  */
-export function FoundNamesReview() {
+export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
   const { t } = useTranslation();
   const [found, setFound] = useState<FoundNames | null>(null);
   const [problem, setProblem] = useState("");
@@ -55,9 +66,35 @@ export function FoundNamesReview() {
 
   const items = useMemo(() => found?.values ?? [], [found]);
   const position = useMemo(() => new Map(items.map((n, i) => [keyOf(n), i])), [items]);
-  const keys = useMemo(() => items.map(keyOf), [items]);
+  /** Every text a name's row shows: the filter finds a row by any of them. */
+  const textsOf = (n: FoundName) => [
+    n.display_value,
+    t(`entityTextScan.type.${typeOf(n)}`),
+    t(`entitiesPage.foundNames.state.${stateOf(n)}`),
+    percentOf(n),
+    n.mentions.toLocaleString(),
+    ...n.examples,
+  ];
+  const [search, setSearch] = useUrlFilter("foundName");
+  const [status, setStatus] = useStatusFilter("foundStatus");
+  const searched = filterNarrowing<FoundName>(
+    t,
+    search.trim() !== "",
+    t("entitiesPage.foundNames.columnName"),
+    (n) => matchesQuery(textsOf(n), search),
+    () => setSearch(""),
+  );
+  const narrowed = statusNarrowing<FoundName>(t, status, stateOf, () => setStatus(""));
+  // The strip counts the names the search leaves; the list shows those of the status chosen too.
+  const counted = items.filter((n) => !searched?.hides(n));
+  const shown = counted.filter((n) => !narrowed?.hides(n));
+  const undo =
+    items.length > 0 && shown.length === 0
+      ? undoNarrowingAction(t, items, [searched, narrowed])
+      : null;
+  const keys = shown.map(keyOf);
   const selection = useListSelection(keys);
-  const selected = items.filter((n) => selection.selected.has(keyOf(n)));
+  const selected = shown.filter((n) => selection.selected.has(keyOf(n)));
 
   const decide = async (approve: boolean) => {
     setBusy(true);
@@ -126,10 +163,34 @@ export function FoundNamesReview() {
                 </Button>
               </Group>
             )}
+            <FilterLine
+              filter={
+                <FilterInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t("entitiesPage.foundNames.filterPlaceholder")}
+                />
+              }
+              counts={
+                <CountStrip
+                  items={counted}
+                  status={{
+                    of: stateOf,
+                    values: STATES.map((value) => ({
+                      value,
+                      label: t(`entitiesPage.foundNames.state.${value}`),
+                    })),
+                    active: status,
+                    onSelect: setStatus,
+                  }}
+                  testId="found-names-counts"
+                />
+              }
+            />
             <SortGroupTable
               testPrefix="found-names"
               testId="found-names-table"
-              rows={items}
+              rows={shown}
               selection={selection}
               initialSortCol="state"
               columns={[
@@ -175,8 +236,22 @@ export function FoundNamesReview() {
               ]}
               colSpan={6}
               rowKey={keyOf}
-              empty={t("entitiesPage.foundNames.empty")}
-              emptyTestId="found-names-empty"
+              empty={
+                <EmptyState
+                  message={
+                    undo === null
+                      ? t("entitiesPage.foundNames.empty")
+                      : t("entitiesPage.foundNames.noMatch")
+                  }
+                  action={
+                    undo === null
+                      ? { label: t("entitiesPage.tab.settings"), onClick: onSettings }
+                      : undo
+                  }
+                  testId="found-names-empty"
+                />
+              }
+              emptyTestId="found-names-empty-row"
               render={(n) => {
                 const key = keyOf(n);
                 const at = position.get(key);
@@ -187,7 +262,7 @@ export function FoundNamesReview() {
                     <Table.Td data-testid={`found-names-state-${at}`}>
                       {t(`entitiesPage.foundNames.state.${stateOf(n)}`)}
                     </Table.Td>
-                    <Table.Td>{`${Math.round(n.confidence * 100)}%`}</Table.Td>
+                    <Table.Td>{percentOf(n)}</Table.Td>
                     <Table.Td>{n.mentions.toLocaleString()}</Table.Td>
                     <Table.Td>{n.examples.join(", ")}</Table.Td>
                   </ListRow>
