@@ -63,6 +63,10 @@ def test_a_list_collected_after_an_ordering_with_holds_every_node(server, ask):
     assert ask(server, "MATCH (o:Orders) WITH o ORDER BY o.id RETURN collect(o) AS c") == [
         {"c": nodes}
     ]
+    assert ask(server, "MATCH (o:Orders) RETURN collect(o.id) AS c") in (
+        [{"c": [1, 2]}],
+        [{"c": [2, 1]}],
+    )
 
 
 @_PROTOCOLS
@@ -91,20 +95,33 @@ def test_several_lists_are_collected_in_one_return(server, ask):
         "RETURN collect(o.id) AS ids, collect(o.region) AS regions",
     )
     assert rows == [{"ids": [1, 2], "regions": ["east", "west"]}]
+    pairs = ask(
+        server,
+        "MATCH (t:Trips)-[:OF_ORDER]->(o:Orders) RETURN collect(t.id) AS t, collect(o.id) AS o",
+    )
+    assert [sorted(zip(row["t"], row["o"])) for row in pairs] == [[(1, 1), (2, 2)]]
 
 
-@_PROTOCOLS
-def test_each_relationship_of_an_untyped_hop_has_its_own_number(server, ask):
-    each = [
-        (row["t"], row["i"])
+def _http_edges(boot: WorkerBoot, query: str) -> list[tuple[str, Any]]:
+    return [(row["r"]["type"], row["r"]["identity"]) for row in _http(boot, query)]
+
+
+def _bolt_edges(boot: WorkerBoot, query: str) -> list[tuple[str, Any]]:
+    from neo4j import GraphDatabase
+
+    uri = f"bolt://127.0.0.1:{boot.ports['bolt']}"
+    with GraphDatabase.driver(uri, auth=(_ROLE, "")) as driver, driver.session() as session:
+        return [(record["r"].type, record["r"].element_id) for record in session.run(query)]
+
+
+@pytest.mark.parametrize("edges", [_http_edges, _bolt_edges], ids=["http", "bolt"])
+def test_each_relationship_of_an_untyped_hop_has_its_own_number(server, edges):
+    typed = [
+        edge
         for kind in ("OF_ORDER", "LINKED")
-        for row in ask(
-            server, f"MATCH (t:Trips)-[r:{kind}]->(o:Orders) RETURN '{kind}' AS t, id(r) AS i"
-        )
+        for edge in edges(server, f"MATCH (t:Trips)-[r:{kind}]->(o:Orders) RETURN r")
     ]
-    untyped = [
-        (row["t"], row["i"])
-        for row in ask(server, "MATCH (t:Trips)-[r]->(o) RETURN type(r) AS t, id(r) AS i")
-    ]
-    assert sorted(untyped) == sorted(each)
-    assert len({i for _, i in untyped}) == len(untyped)
+    assert len(typed) == 5
+    untyped = edges(server, "MATCH (t:Trips)-[r]->(o) RETURN r")
+    assert sorted(untyped, key=repr) == sorted(typed, key=repr)
+    assert len({number for _, number in untyped}) == len(untyped)
