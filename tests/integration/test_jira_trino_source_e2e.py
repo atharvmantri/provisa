@@ -520,6 +520,14 @@ def test_the_form_is_a_table_of_the_sources_schema_with_its_columns(catalog):
         )
 
 
+# Remove this skip and its calcite_issue mark once an engine with calcite ef8091c569 (govdata-ops #2477 fixed)
+# is pinned, to turn Trino's live read of a Jira form back on.
+@pytest.mark.calcite_issue("govdata-ops#2477")
+@pytest.mark.skip(
+    reason="calcite govdata-ops #2477: on engine-v0.131.1 the adapter rejects a table qualified with its own "
+    "database name (jira.jira_trino_itest.task: Object 'jira' not found), so Trino's PostgreSQL "
+    "connector reads no Jira form (integration run 52157787461)"
+)
 def test_a_filtered_read_equals_the_replicas(catalog):
     import asyncio
 
