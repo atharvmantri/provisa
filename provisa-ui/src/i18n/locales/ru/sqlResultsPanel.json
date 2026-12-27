@@ -9,8 +9,7 @@
     "running": "Выполнение…",
     "noResults": "Нет результатов.",
     "writeSqlPrompt": "Напишите SQL и нажмите «Выборка» для выполнения.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "Копировать результаты как TSV",
+    "downloadCsv": "Скачать CSV",
     "copied": "Скопировано",
     "copy": "Копировать",
     "rowCount_one": "{{count}} строка",
@@ -25,12 +24,10 @@
     "pageIndicator": "Страница {{page}} / {{total}}",
     "filterPlaceholder": "Фильтровать строки…",
     "groupByCol": "Группировать по {{label}}",
-    "sortByCol": "Сортировать по {{label}}",
     "ungroupLevel": "Убрать группировку уровня {{level}}",
     "resizeColumn": "Изменить ширину столбца",
     "nullValue": "null",
     "profileEmpty": "Выполните выборку запроса, чтобы профилировать столбцы результата.",
-    "downloadJson": "↓ JSON",
     "colColumn": "Столбец",
     "colNulls": "NULL",
     "colNullsTitle": "Строки, где значение равно NULL",
@@ -83,8 +80,7 @@
     "statsCacheHit": "попадание в кеш",
     "pageNumber": "Страница {{page}}",
     "rowsPerPage": "Строк на странице",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Скачать как книгу Excel: числа как числа, моменты времени как даты и лист происхождения",
+    "downloadXlsx": "Скачать XLSX",
     "clearFilters": "Очистить фильтры",
     "clearFiltersTitle": "Очистить все фильтры столбцов",
     "sheetData": "Данные",
@@ -107,6 +103,8 @@
     "provTypeText": "Текст",
     "statementTab": "Результат {{n}} · {{name}}",
     "statementTabUnnamed": "Результат {{n}}",
-    "statementFailed": "ошибка"
+    "statementFailed": "ошибка",
+    "commands": "Команды результатов",
+    "sortByCol": "Сортировать по {{label}}"
   }
 }
