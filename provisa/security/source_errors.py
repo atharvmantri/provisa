@@ -59,6 +59,7 @@ from provisa.core.pg_error import (
     MARK,
     PostgresError,
     driver_sqlstate,
+    exasol_error,
     from_engine,
     raised_in,
     without_marks,
@@ -790,14 +791,27 @@ def _without_notes[E: BaseException](exc: E) -> E:
 
 def _wrapped(exc: Exception) -> Exception | None:
     """The driver's own error in SQLAlchemy's ``exc``, whose text repeats the statement and its
-    values."""
+    values; pyexasol's under Exasol's websocket DBAPI driver's, whose own is empty and whose
+    cause it is (``pg_error.driver_sqlstate``): the error told keeps no cause, so Exasol's code was
+    lost with it (functions run 52054943529)."""
     under = getattr(exc, "orig", None)
-    return under if isinstance(under, Exception) else None
+    under = under if isinstance(under, Exception) else None
+    return _exasol_beneath(exc if under is None else under) or under
+
+
+def _exasol_beneath(exc: Exception) -> Exception | None:
+    """pyexasol's error that Exasol's websocket DBAPI driver's empty ``exc`` was raised from."""
+    cause = exc.__cause__
+    if _root(exc) != "exasol" or exc.args or not isinstance(cause, Exception):
+        return None
+    return exasol_error(cause)
 
 
 def _made_around(exc: Exception, alone: Exception) -> Exception:
     """The error that stands for SQLAlchemy's ``exc``, saying what the driver's ``alone`` does."""
-    made = _made(exc, str(alone), None)
+    exasol = exasol_error(alone)
+    # pyexasol's verbose text adds the connection's details and the statement.
+    made = _made(exc, str(alone) if exasol is None else exasol.message, None)
     made.__dict__["sqlstate"] = driver_sqlstate(alone)
     return made
 
@@ -1447,10 +1461,14 @@ def _condition(exc: Exception, sqlstate: str | None) -> str:
 
 
 def _text(exc: Exception) -> str:
-    """The message of ``exc`` as its database wrote it: Trino's and a numbered error (MySQL's
-    ``(1366, "...")``) print as more than that."""
+    """The message of ``exc`` as its database wrote it: Trino's, pyexasol's (with the connection's
+    details and the statement) and a numbered error (MySQL's ``(1366, "...")``) print as more than
+    that."""
     if _is_federation(exc):
         return getattr(exc, "message")
+    exasol = exasol_error(exc)
+    if exasol is not None:
+        return exasol.message
     if len(exc.args) == 2 and isinstance(exc.args[0], int) and isinstance(exc.args[1], str):
         return exc.args[1]
     return str(exc)
