@@ -258,6 +258,44 @@ def test_what_a_compiled_adapter_dropped_reaches_the_gap_entry(small, store, gap
     assert [row["missing"] for row in gaps.rows] == [5]
 
 
+def test_what_a_compiled_adapter_dropped_is_missing_before_the_writer_takes_it(small, store, gaps):
+    """REQ-2410: the operator is told of what an adapter's requests dropped as soon as they drop,
+    as of a request's own record: not only once the writer, held up by its store, takes the
+    queue's count with its next batch."""
+    record = _record(3)
+    pending: list[Any] = []
+
+    class Queue:
+        """The writer's queue, its adapter dropping five records of one plan while the writer
+        waits on the store."""
+
+        def __init__(self, queue: Any) -> None:
+            self._real = queue
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._real, name)
+
+        def take_dropped(self) -> list[Any]:
+            taken = [*pending, *self._real.take_dropped()]
+            pending.clear()
+            return taken
+
+        @property
+        def dropped(self) -> int:
+            return sum(entry[3] for entry in pending) + self._real.dropped
+
+    held = small.store(_DB)
+    held._queue = Queue(held._queue)  # noqa: SLF001
+    store.gate.clear()
+    small.enqueue(_record(0))
+    assert store.entered.wait(2)  # the writer's thread is in the store's insert
+    pending.append((record, "bob", True, 5, record.logged_at, record.logged_at))
+    assert small.records_missing == 5
+    store.gate.set()
+    _until(lambda: small.records_missing == 0)
+    assert [row["missing"] for row in gaps.rows] == [5]  # counted once
+
+
 # -- Guaranteed -------------------------------------------------------------------------------------
 
 
