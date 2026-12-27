@@ -678,7 +678,11 @@ impl Proto {
             return Ok(Value::Map(Map::new()));
         }
         let type_name = url.rsplit('/').next().unwrap_or_default();
-        let Some(message) = self.messages.get(type_name) else {
+        // The Python client's MessageToDict finds a packed type in the process's default pool,
+        // which holds the well-known types and never the source's own (executor.load_stubs
+        // builds those in a pool of their own): a packed message of the source's is refused.
+        let known = type_name.starts_with("google.protobuf.");
+        let Some(message) = self.messages.get(type_name).filter(|_| known) else {
             return Err(Raised::new(
                 "TypeError",
                 format!("Can not find message descriptor by type_url: {url}"),

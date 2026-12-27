@@ -117,17 +117,11 @@ class Shop:
         self.orders = self._orders()
 
     def _orders(self) -> list[Any]:
-        from google.protobuf import any_pb2, duration_pb2, field_mask_pb2, struct_pb2
-        from google.protobuf import timestamp_pb2, wrappers_pb2
+        """The orders, each well-known type set in place: the source's message classes are built
+        in a descriptor pool of their own (executor.load_stubs), the process's not theirs."""
+        from google.protobuf import duration_pb2
 
         pb2 = self.pb2
-        packed = any_pb2.Any()
-        packed.Pack(pb2.Inner(label="packed", big=-5))
-        extra = struct_pb2.Struct()
-        extra.update({"a": 1.5, "b": [True, None, "x"], "c": {"d": "e"}})
-        val = struct_pb2.Value(number_value=2.0)
-        lv = struct_pb2.ListValue()
-        lv.extend([1, "two", False])
         full = pb2.Order(
             id=1,
             name="one ü",
@@ -135,7 +129,7 @@ class Shop:
             total=2.5,
             paid=True,
             blob=b"\x00\xffbytes",
-            colour=pb2.RED,
+            colour=1,  # RED
             huge=2**63 - 1,
             delta=-7,
             f64=2**62,
@@ -147,30 +141,29 @@ class Shop:
             counts={"x": 10, "y": -(2**40)},
             by_num={3: pb2.Inner(label="three"), -1: pb2.Inner()},
             tags=["t1", "", "t3"],
-            at=timestamp_pb2.Timestamp(seconds=1_700_000_000, nanos=123_000_000),
-            took=duration_pb2.Duration(seconds=-3, nanos=-500),
-            extra=extra,
-            wrapped=wrappers_pb2.Int64Value(value=0),
-            mask=field_mask_pb2.FieldMask(paths=["a_b.c_d", "x"]),
-            any=packed,
-            val=val,
-            lv=lv,
             text_choice="chosen",
-            colours=[pb2.GREEN, pb2.COLOUR_UNSET],
-            sv=wrappers_pb2.StringValue(value="wrapped"),
+            colours=[2, 0],  # GREEN, COLOUR_UNSET
             doubles=[0.0, -1.25, 1e300],
         )
+        full.at.seconds, full.at.nanos = 1_700_000_000, 123_000_000
+        full.took.seconds, full.took.nanos = -3, -500
+        full.extra.update({"a": 1.5, "b": [True, None, "x"], "c": {"d": "e"}})
+        full.wrapped.value = 0
+        full.mask.paths.extend(["a_b.c_d", "x"])
+        # Packed from the process's own Duration: a well-known type its default pool holds.
+        full.any.Pack(duration_pb2.Duration(seconds=5, nanos=20))
+        full.val.number_value = 2.0
+        full.lv.extend([1, "two", False])
+        full.sv.value = "wrapped"
         sparse = pb2.Order(id=2)
         odd = pb2.Order(
-            id=3,
-            name="three",
-            price=float("-inf"),
-            total=float("nan"),
-            colour=7,
-            num_choice=0,
-            at=timestamp_pb2.Timestamp(seconds=-62_135_596_800),
-            took=duration_pb2.Duration(seconds=12, nanos=1_000),
+            id=3, name="three", price=float("-inf"), total=float("nan"), colour=7, num_choice=0
         )
+        odd.at.seconds = -62_135_596_800
+        odd.took.seconds, odd.took.nanos = 12, 1_000
+        # Only GetOrder answers it: a message packing one of the source's own types.
+        self.unknowable = pb2.Order(id=4)
+        self.unknowable.any.Pack(pb2.Inner(label="packed", big=-5))
         return [full, sparse, odd]
 
     def _of(self, ids: list[int]) -> list[Any]:
@@ -183,7 +176,7 @@ class Shop:
 
         def get_order(request: Any, context: grpc.ServicerContext) -> Any:
             self.requests.append(("GetOrder", request))
-            found = [o for o in self.orders if o.id == request.id]
+            found = [o for o in [*self.orders, self.unknowable] if o.id == request.id]
             if not found:
                 context.abort(grpc.StatusCode.NOT_FOUND, f"no order {request.id}")
             return found[0]
@@ -387,10 +380,22 @@ def test_a_unary_method_answers_its_one_row_value_for_value(shop):
     assert row["at"] == "2023-11-14T22:13:20.123Z"
     assert row["took"] == "-3.000000500s"
     assert row["mask"] == "aB.cD,x"
-    assert row["any"] == {"@type": "type.googleapis.com/provisa.test.grpc_worker.Inner",
-                          "label": "packed", "big": "-5"}  # fmt: skip
+    assert row["any"] == {
+        "@type": "type.googleapis.com/google.protobuf.Duration",
+        "value": "5.000000020s",
+    }
     assert row["maybe"] == 0  # proto3 optional: set to its default, still listed
     assert row["wrapped"] == "0"
+
+
+def test_a_packed_message_of_the_sources_own_type_fails_the_read_as_python_does(shop):
+    worker, python, _, _ = _both(shop, "Shop__GetOrder", "GetOrder", id=4)
+    expected = (
+        "TypeError: Can not find message descriptor by type_url: "
+        "type.googleapis.com/provisa.test.grpc_worker.Inner"
+    )
+    assert python == expected
+    assert worker == python
 
 
 def test_a_message_of_defaults_lists_none_of_them(shop):
@@ -433,7 +438,7 @@ def test_a_request_field_the_message_does_not_have_is_left_out(shop):
     )
     _same_rows(worker, python)
     assert sent == expected_sent
-    assert sent[0][1].colour == shop[3].GREEN and sent[0][1].inner.big == 4
+    assert sent[0][1].colour == 2 and sent[0][1].inner.big == 4
 
 
 def test_a_filter_on_a_fetched_key_is_sent_as_the_fetch(shop):
