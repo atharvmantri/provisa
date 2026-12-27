@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { closeCompletion, completionStatus } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 
 /**
@@ -16,4 +17,12 @@ import { EditorView } from "@codemirror/view";
  * then stands over whatever took the focus. The close is deferred like the library's own, so it
  * never dispatches inside an update.
  */
-export const closePendingCompletionOnBlur = EditorView.domEventHandlers({});
+export const closePendingCompletionOnBlur = EditorView.domEventHandlers({
+  blur(_event, view) {
+    if (completionStatus(view.state) !== "pending") return false;
+    setTimeout(() => {
+      if (!view.hasFocus) closeCompletion(view);
+    }, 0);
+    return false;
+  },
+});
