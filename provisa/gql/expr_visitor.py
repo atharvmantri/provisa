@@ -35,7 +35,7 @@ import sqlglot.expressions as exp
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, kind_of_type, regex_problem, type_mismatch
-from provisa.gql import virtual
+from provisa.gql import given_maps, virtual
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -359,6 +359,30 @@ _NUMBER_AGGREGATES = frozenset(
 
 _FLOAT_TYPES = re.compile(r"^(real|float|double|decimal|numeric)", re.I)
 
+#: The functions whose float value can be NaN or infinite where their arguments are finite (sqrt
+#: of a negative number, log of 0).
+_FLOAT_MATH = frozenset(
+    {
+        "sqrt",
+        "log",
+        "log10",
+        "exp",
+        "sin",
+        "cos",
+        "tan",
+        "cot",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "haversin",
+        "degrees",
+        "radians",
+    }
+)
+#: The floats JSON has no form for, as PostgreSQL SQL writes each.
+_NON_FINITE = ("NaN", "Infinity", "-Infinity")
+
 
 def _float_division(left: exp.Expression, right: exp.Expression) -> exp.Expression:
     """openCypher's float division: by zero, Infinity of the dividend's sign, or NaN for zero
@@ -574,12 +598,13 @@ def _literal_depth(node: CypherExpr) -> int:
 
 
 def _deep_written(
-    node: ListLiteral | MapLiteral, lower: Callable[[CypherExpr], exp.Expression]
+    node: ListLiteral | MapLiteral, json_of: Callable[[CypherExpr], exp.Expression]
 ) -> exp.Expression | None:
     """A list or map literal nested deeper than _DEEPEST_NESTED as its JSON (the answer decodes
     it, GraphVarKind.JSON_VALUE): one JSON literal where the statement writes it wholly, else its
     JSON text built from flat pieces -- the written structure as text, each computed item's JSON
-    joined in -- so the SQL holds no nesting of the literal's depth. None for a shallower one."""
+    (``json_of``) joined in -- so the SQL holds no nesting of the literal's depth. None for a
+    shallower one."""
     if _literal_depth(node) <= _DEEPEST_NESTED:
         return None
     value = _written_value(node)
@@ -610,9 +635,7 @@ def _deep_written(
             text(json.dumps(written))
         else:
             # A computed item's JSON text; null where it is null (a null joined in is no text).
-            item_json = exp.Cast(
-                this=_anon("to_json", lower(item)), to=exp.DataType.build("VARCHAR")
-            )
+            item_json = exp.Cast(this=json_of(item), to=exp.DataType.build("VARCHAR"))
             pieces.append(exp.Coalesce(this=item_json, expressions=[exp.Literal.string("null")]))
 
     write(node)
@@ -1912,7 +1935,7 @@ class ExprLowering:
     # -- structures -------------------------------------------------------- #
 
     def _lower_ListLiteral(self, node: ListLiteral) -> exp.Expression:
-        deep = _deep_written(node, self.lower)
+        deep = _deep_written(node, self._json_of)
         if deep is not None:
             return deep
         elements = [
@@ -1926,7 +1949,7 @@ class ExprLowering:
             return exp.Array(
                 value_constructor=False,
                 expressions=[
-                    _anon("to_json", self.lower(i) if e is None else e)
+                    self._json_of(i) if e is None else _anon("to_json", e)
                     for i, e in zip(node.items, elements, strict=True)
                 ],
             )
@@ -1940,9 +1963,7 @@ class ExprLowering:
                 return exp.Array(
                     value_constructor=False,
                     expressions=[
-                        _anon("to_json", self.lower(i))
-                        if isinstance(i, MapLiteral)
-                        else self.lower(i)
+                        self._json_of(i) if isinstance(i, MapLiteral) else self.lower(i)
                         for i in node.items
                     ],
                 )
@@ -1950,7 +1971,7 @@ class ExprLowering:
                 # [1, 'a', true]: one engine type only as each value's JSON (GraphVarKind.JSON_LIST).
                 return exp.Array(
                     value_constructor=False,
-                    expressions=[_anon("to_json", self.lower(i)) for i in node.items],
+                    expressions=[self._json_of(i) for i in node.items],
                 )
             return exp.Array(
                 value_constructor=False, expressions=[self.lower(i) for i in node.items]
@@ -1961,9 +1982,9 @@ class ExprLowering:
         return exp.Array(
             value_constructor=False,
             expressions=[
-                _anon("to_json", self.lower(i) if e is None else e)
-                if e is None or not _is_json_object(e)
-                else e
+                self._json_of(i)
+                if e is None
+                else (e if _is_json_object(e) else _anon("to_json", e))
                 for i, e in zip(node.items, elements, strict=True)
             ],
         )
@@ -1973,10 +1994,59 @@ class ExprLowering:
         untyped null cannot tell the type of."""
         if isinstance(value, Literal) and value.kind == "null":
             return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON"))
-        return _anon("to_json", self.lower(value))
+        return self._json_of(value)
+
+    def _json_of(self, value: CypherExpr) -> exp.Expression:  # REQ-778
+        """``value``'s JSON, inside a list or a map the engine builds as JSON. A float JSON has no
+        form for -- NaN, Infinity, -Infinity -- is the object a client's map writes it as
+        (given_maps), which the answer reads back as the float it is: DuckDB wrote it as a bare
+        NaN, PostgreSQL and Trino as the text "NaN", which reads as a string. Cypher over HTTP
+        then refuses a returned value holding it, and Bolt answers the float, as Neo4j does."""
+        lowered = self.lower(value)
+        encoded = _anon("to_json", lowered)
+        if not self._may_be_non_finite(value):
+            return encoded
+        as_float = exp.Cast(this=lowered.copy(), to=exp.DataType.build("DOUBLE"))
+
+        def marked(text: str) -> exp.Expression:
+            written = json.loads(given_maps.encoded(float(text)))
+            entries: list[tuple[str, CypherExpr]] = [
+                (k, Literal(v, "string")) for k, v in written.items()
+            ]
+            return _anon("to_json", self._lower_MapLiteral(MapLiteral(entries=entries)))
+
+        nan, *infinite = _NON_FINITE
+        ifs = [exp.If(this=exp.IsNan(this=as_float.copy()), true=marked(nan))]
+        for text in infinite:
+            same = exp.cast(exp.Literal.string(text), exp.DataType.build("DOUBLE PRECISION"))
+            ifs.append(
+                exp.If(this=exp.EQ(this=as_float.copy(), expression=same), true=marked(text))
+            )
+        return exp.Case(ifs=ifs, default=encoded)
+
+    def _may_be_non_finite(self, node: CypherExpr) -> bool:
+        """Whether ``node``'s value can be a float JSON has no form for: a float the statement
+        computes or reads (:meth:`_is_float`), or a function of floats that can be one from finite
+        arguments. A literal is written finite."""
+        if isinstance(node, Paren):
+            return self._may_be_non_finite(node.inner)
+        if isinstance(node, Literal):
+            return False
+        if isinstance(node, Unary) and node.op == "-":
+            return self._may_be_non_finite(node.operand)
+        if isinstance(node, FunctionCall) and node.name.lower() in _FLOAT_MATH:
+            return True
+        if isinstance(node, Binary) and node.op in ("-", "*", "/", "^"):
+            # Of literals too: 0.0 / 0 is NaN.
+            return (
+                self._is_float(node)
+                or self._may_be_non_finite(node.left)
+                or self._may_be_non_finite(node.right)
+            )
+        return self._is_float(node)
 
     def _lower_MapLiteral(self, node: MapLiteral) -> exp.Expression:
-        deep = _deep_written(node, self.lower)
+        deep = _deep_written(node, self._json_of)
         if deep is not None:
             return deep
         # {k: v, ...} → MAP(ARRAY['k',...], ARRAY[to_json(v), ...]) — encode each value to a JSON value
