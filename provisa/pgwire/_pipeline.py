@@ -1260,20 +1260,33 @@ async def _bound_statement(
 def _key_reader(
     table_ids: tuple[int, ...],
     gov_ctx: Any,
+    state: Any,
     route: Callable[[Any, tuple[int, ...]], Awaitable["_Plan"]],
-) -> Callable[[Any], Awaitable[list]]:  # REQ-1986, REQ-039
+) -> Callable[[Any], Awaitable[list]]:  # REQ-1986, REQ-039, REQ-1044, REQ-1909
     """The read of a parameter's values (``materialization._join_keys``): ``route`` routes a read
     cut out of the governed statement as a step of it, given the statement's own tables it reads
     (of ``table_ids``) -- the parameter's own table is not among them -- and the first value of
     each row it answers is returned. It runs before the statement does, so under its own audit
-    record, the request's deadline and the role's time limit (:func:`_execute_plan`)."""
+    record, the request's deadline and the role's time limit (:func:`_execute_plan`), and with
+    the org's tier ceilings and the capped sources it reads live bound (:func:`_capped`): the
+    statement's plan does not exist yet to carry them.
+
+    REQ-1986: the read asks for at most the calls cap
+    (``parameter_binding.CALLS_SETTING``) plus two rows. Its rows are distinct, so at most one
+    is NULL, which asks nothing (``nf_extractor._distinct_values``); a read that has more values
+    than the cap still answers more than the cap and is refused by it, and one within the cap
+    answers every value."""
 
     async def read(key: Any) -> list:
         from provisa.compiler.stage2 import read_table_ids
+        from provisa.core import settings_registry
+        from provisa.core.parameter_binding import CALLS_SETTING
 
         reads = set(read_table_ids(key, gov_ctx))
-        plan = await route(key, tuple(t for t in table_ids if t in reads))
-        return [row[0] for row in (await _execute_plan(plan)).rows]
+        # The binder's tree is never changed (REQ-913): the limit is put on a copy.
+        bounded = key.copy().limit(settings_registry.value(CALLS_SETTING) + 2)
+        plan = await route(bounded, tuple(t for t in table_ids if t in reads))
+        return [row[0] for row in (await _execute_plan(await _capped(plan, state))).rows]
 
     return read
 
@@ -5331,6 +5344,7 @@ async def route_governed(
         _key_reader(
             governed.table_ids,
             governed.gov_ctx,
+            state,
             lambda key, ids: route_governed(
                 _step(
                     governed,
@@ -9955,6 +9969,7 @@ async def _route_compiled(
         _key_reader(
             table_ids,
             gov_ctx,
+            state,
             # Cut out after the statement's times were read (read_views_at, read_logs,
             # read_snapshots, read_history above): it reads at none again.
             lambda key, ids: _routed_step(
