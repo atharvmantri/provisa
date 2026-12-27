@@ -14,6 +14,7 @@
 import { Alert, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { furtherValues } from "../../api/agents";
+import { shownOnly } from "../../components/agent-widgets/pageValues";
 import { AgentBlocks, askedWithin, useSuggestions } from "./AgentBlocks";
 import { sampleVersion } from "./agentDraft";
 import type { Drawn, useDrawnPage } from "./useDrawnPage";
@@ -54,6 +55,7 @@ function LivePage({ drawn }: { drawn: Drawn }) {
           </Text>
         ),
         suggestions,
+        ...shownOnly(drawn.page.layout),
       }}
     />
   );

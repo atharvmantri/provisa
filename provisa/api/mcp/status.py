@@ -299,18 +299,27 @@ def _selected_domains(body: dict) -> list[str] | None:
 async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     """The agent the chat of ``body`` is with (REQ-2465), None for Polly's. ``agent`` names it, and
     whether the caller may chat with it is asked with every message; ``showing`` is what its results
-    show now, as the last version of them said."""
+    show now, as the last version of them said, and ``values`` the page values its filters are set
+    to."""
     from provisa.agents.chat_page import AgentTurn
     from provisa.api.admin.agents_admin import agent_to_chat_with
 
-    name, showing = body.get("agent"), body.get("showing")
+    name, showing, values = body.get("agent"), body.get("showing"), body.get("values")
     if name is None:
         return None
-    if not isinstance(name, str) or not (showing is None or isinstance(showing, dict)):
+    if not isinstance(name, str) or not all(
+        v is None or isinstance(v, dict) for v in (showing, values)
+    ):
         raise HTTPException(
-            status_code=400, detail="agent is an agent's name, and showing an object"
+            status_code=400,
+            detail="agent is an agent's name, and showing and values are objects",
         )
-    return AgentTurn(await agent_to_chat_with(request, name), showing)
+    turn = AgentTurn(await agent_to_chat_with(request, name), showing, values)
+    try:
+        turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return turn
 
 
 class _ChatStream(StreamingResponse):  # REQ-2470
