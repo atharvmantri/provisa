@@ -1130,7 +1130,7 @@ Looker is a branded source carried by `openapi`. It appears in the Sources form 
 | Base URL | The address of your Looker instance, such as `https://example.cloud.looker.com`, with no trailing slash |
 | API called at | `<base URL>/api/4.0` |
 | Credential | An API key pair: the client id and client secret of a Looker user |
-| Credential checked with | `GET /user` |
+| Credential checked with | `GET /api/4.0/user` |
 
 Provisa exchanges the key pair for an access token at `<base URL>/api/4.0/login` and sends that token with each call. The specification is the one Looker publishes for API 4.0. It ships with Provisa and is not fetched when you add the source.
 
