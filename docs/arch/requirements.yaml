@@ -68504,14 +68504,7 @@
   feature: chat-assistant-actions
   priority: SHOULD
   type: behavioral
-  description: 'Polly could not manage the glossary at all: no tool let her create, rename, redefine,
-    retire, delete, or relate a glossary term. Added list_glossary_terms, create_glossary_term, update_glossary_term,
-    delete_glossary_term, add_glossary_term_edge, and remove_glossary_term_edge, each reusing the exact
-    capability checks (glossary_read/glossary_rw, per-term curatability, declared-domain validation) the
-    /admin/glossary REST router applies to the same real, AuthMiddleware-verified request, so a permission denial through Polly matches what the identical router call would have denied. "Proposed" vs. "live"
-    in this catalog is a derived state (grounded to a real column, or edge-connected to something grounded),
-    not a settable flag, so there is no direct "finalize" action: a proposed term is admitted either automatically
-    (a column registration lands on it) or by connecting it to an already-live term via add_glossary_term_edge. The system prompt documents this so Polly explains it correctly rather than claiming a flag exists.'
+  description: 'Polly could not manage the glossary at all: no tool let her create, rename, redefine, retire, delete, or relate a glossary term. Added list_glossary_terms, create_glossary_term, update_glossary_term, delete_glossary_term, add_glossary_term_edge, and remove_glossary_term_edge, each reusing the exact capability checks (glossary_read/glossary_rw, per-term curatability, declared-domain validation) the /admin/glossary REST router applies to the same real, AuthMiddleware-verified request, so a permission denial through Polly matches what the identical router call would have denied. "Proposed" vs. "live" in this catalog is a derived state (grounded to a real column, or edge-connected to something grounded), not a settable flag, so there is no direct "finalize" action: a proposed term is admitted either automatically (a column registration lands on it) or by connecting it to an already-live term via add_glossary_term_edge. The system prompt documents this so Polly explains it correctly rather than claiming a flag exists. (Amended 2026-12-27, maintainer approval relayed by the bugs session.) A TOOL OFFERS THE FIXED LIST. A tool field that takes one of a fixed list offers exactly that list, on Polly and the MCP server alike. A tool that adds a term relationship also says what each type means and which way it runs, in the same words the relationship assistant uses.'
   use_case: A user should be able to ask Polly to define, correct, retire, or relate glossary terms without
     switching to the Glossary admin page for every edit.
   code:
