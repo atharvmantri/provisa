@@ -301,14 +301,14 @@ def test_the_served_tables_record_is_written_by_the_build_not_a_person():
     [("build_trino_engine", False), ("build_duckdb_engine", True), ("build_pg_engine", True)],
 )
 def test_the_code_is_written_only_where_no_native_connector_reads_redis(build, written):
-    from provisa.codesource.builtin import written_here
+    from provisa.codesource.attach import reads_natively
     from provisa.federation import engine as engine_module
 
     state = SimpleNamespace(
         federation_engine=SimpleNamespace(engine=getattr(engine_module, build)())
     )
-    assert written_here(state, "redis") is written
-    assert written_here(state, "openapi") is True  # a land reach is no native connector
+    assert reads_natively(state, "redis") is not written
+    assert reads_natively(state, "openapi") is False  # a land reach is no native connector
 
 
 def _source(source_type: str) -> SimpleNamespace:
@@ -346,9 +346,9 @@ def test_a_save_on_an_engine_reading_redis_natively_writes_no_code(monkeypatch):
     import asyncio
 
     from provisa.api.admin._code_source_registration import record_code
-    from provisa.codesource import builtin
+    from provisa.codesource import attach, builtin
 
-    monkeypatch.setattr(builtin, "read_natively", lambda state, source_type: True)
+    monkeypatch.setattr(attach, "reads_natively", lambda state, source_type: True)
     mapping: dict = {}
     reached = builtin.Reached("redis", 6379, "", "", "plain-password")
     assert (

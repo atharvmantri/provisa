@@ -33,6 +33,8 @@ import {
   usePollyRoom,
 } from "./modal/pollyLayer";
 import { usePolly } from "../context/pollyState";
+import { useCapability } from "../hooks/useCapability";
+import { followUps } from "../lib/followUps";
 import { clearPollyHint, setPollyLauncherShown, usePollyHint } from "../context/pollyHints";
 import "./PollyHint.css";
 import { useChatSession } from "../hooks/useChatSession";
@@ -91,23 +93,35 @@ export function ChatPanel() {
   usePollyRoom(open ? width : null);
 
   const session = useChatSession();
-  const { messages, busy, clear, pushMessage } = session;
+  const { messages, busy, clear, pushExchange } = session;
+
+  // REQ-2434: the next steps for her last answer, from what it produced: every message of hers
+  // since the reader's last, and the calls that answer made.
+  const canCreateView = useCapability("create_view");
+  const sinceAsked = messages.slice(messages.findLastIndex((m) => m.role === "user") + 1);
+  const nextSteps =
+    messages.length === 0
+      ? []
+      : followUps({
+          tools: session.tools,
+          answer: sinceAsked.map((m) => m.text).join("\n\n"),
+          canCreateView,
+        }).map((k) => t(`chatPanel.followUp.${k}`));
 
   // REQ-2012: a tour step's question and its stored answer join the conversation as an exchange,
   // once for each showing; an exchange already last in the conversation (Back to the step) is not
   // added twice.
-  const chatRef = useRef({ messages, pushMessage });
+  const chatRef = useRef({ messages, pushExchange });
   useEffect(() => {
-    chatRef.current = { messages, pushMessage };
+    chatRef.current = { messages, pushExchange };
   });
   useEffect(() => {
     if (shownExchange === null) return;
-    const { messages: shown, pushMessage: push } = chatRef.current;
+    const { messages: shown, pushExchange: push } = chatRef.current;
     const { question, answer } = shownExchange.exchange;
     const [asked, answered] = shown.slice(-2);
     if (asked?.text === question && answered?.text === answer) return;
-    push({ role: "user", text: question, asked: true });
-    push({ role: "assistant", text: answer });
+    push(question, answer);
   }, [shownExchange]);
 
   // REQ-2432: Polly hints. The launcher on screen (Polly closed) is where a hint can show; one
@@ -276,6 +290,7 @@ export function ChatPanel() {
           answeredBy={{ kind: "polly" }}
           placeholder={t("chatPanel.composerPlaceholder")}
           suggestions={suggestedQuestions}
+          followUps={nextSteps}
           offered={offered}
           onOfferDone={() => setOffered(null)}
           onLeave={closePolly}
