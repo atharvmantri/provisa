@@ -473,7 +473,7 @@ The left panel lists every registered table in the `ops` domain, sorted by alias
 
 ### What tags are for
 
-A tag is a named label you apply to a table, column, source, role, row rule or other object. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
+A tag is a named label you apply to an object of the model: a source, domain, table, column, relationship, command, command output column, data product, glossary term, row rule, role, metric or agent, or a library document or one of its sections. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
 
 **Ad hoc workflows.** A workflow tag is an ordered set of steps, each carrying an assignee. Assigning the tag to an object puts the object at the first step. The assignee completes it and the object moves to the next. Steps record who acted, when and a note, so the history is the workflow's audit trail. Example: a `pending-steward-review` workflow with two steps, `open` then `reviewed`. Apply it to every table that lacks a domain owner. The Tags report shows each table at its current step and flags the overdue ones.
 
@@ -495,7 +495,7 @@ The `via` column says how the tag got onto the object. `assigned` means someone 
 
 Provisa computes the citation columns and the status each time you read the report and stores none of them. `citations_broken` counts cited sections that no longer exist. `citations_drifted` counts sections whose text changed after they were cited. `citation_missing` is true when the tag requires a citation and the assignment has none. `expired` is true once the expiry date has passed. A row with any of these, a `missing` row, or whose tag definition cites a section that changed, has the status `needs attention`, and `status_reason` lists why. Every other row is `clean`.
 
-You see a row exactly when the tag admin would show you that assignment. A tag on a table, column, relationship, command, data product or row rule needs every domain the object touches. A tag on a source needs one of the source's allowed domains, if it names any. A tag on a glossary term or a library document is read the way the term or document is. A tag on a row rule also needs the `access_config` right. A tag on a role needs `user_management`, unless the role is your own. A tag on a metric needs the metric's role list to name your role.
+You see a row exactly when the tag admin would show you that assignment. A tag on a table, column, relationship, command, data product or row rule needs every domain the object touches. A tag on a domain needs that domain. A tag on a source needs one of the source's allowed domains, if it names any. A tag on a glossary term or a library document is read the way the term or document is. A tag on a row rule also needs the `access_config` right. A tag on a role needs `user_management`, unless the role is your own. A tag on a metric needs the metric's role list to name your role.
 
 Group by `base_tag_id` to see each tag's quality, or by `domain_id` or `object_key` to see what needs attention there.
 
