@@ -315,9 +315,24 @@ async def test_a_table_and_a_plain_view_start_no_build(builds):
     assert builds == []
 
 
-async def test_a_materialized_withdrawn_views_preview_starts_its_build_and_reads_live(builds):
-    body = table_read._view_body(_state(_registered()), _withdrawn_view())
-    assert body == "/*physical*/ SELECT id FROM orders"  # answered now, from its inputs
+_STORED_READ = 'SELECT * FROM "store"."views"."mv_views__big_orders"'
+
+
+async def test_a_materialized_withdrawn_views_preview_starts_its_build_and_never_reads_live(builds):
+    """REQ-1922: a materialized view is never answered from what it is built from."""
+    from provisa.federation.replica_state import ReplicaBuilding
+
+    with pytest.raises(ReplicaBuilding) as building:
+        table_read._view_body(_state(_registered()), _withdrawn_view())
+    assert building.value.replica == "big_orders"
+    await asyncio.sleep(0)
+    assert builds == ["view-views.big_orders"]
+
+
+async def test_an_old_build_of_a_withdrawn_view_is_read_while_it_is_built_again(builds):
+    mv = _registered()
+    mv.last_refresh_at = 1.0
+    assert table_read._view_body(_state(mv), _withdrawn_view()) == _STORED_READ
     await asyncio.sleep(0)
     assert builds == ["view-views.big_orders"]
 
@@ -325,10 +340,8 @@ async def test_a_materialized_withdrawn_views_preview_starts_its_build_and_reads
 @pytest.mark.parametrize("status", [MVStatus.FRESH, MVStatus.REFRESHING])
 async def test_a_build_that_is_fresh_or_running_is_not_started_again(builds, status):
     mv = _registered()
-    mv.status = status
-    assert (
-        table_read._view_body(_state(mv), _withdrawn_view()) == "/*physical*/ SELECT id FROM orders"
-    )
+    mv.status, mv.last_refresh_at = status, 1.0
+    assert table_read._view_body(_state(mv), _withdrawn_view()) == _STORED_READ
     await asyncio.sleep(0)
     assert builds == []
 

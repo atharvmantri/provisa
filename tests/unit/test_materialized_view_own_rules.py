@@ -79,9 +79,20 @@ async def test_a_plain_view_is_still_held_to_its_input(model, monkeypatch):  # n
     assert await model.sql("analyst", _READ) == [(7, "XXX"), (8, "XXX")]
 
 
-async def test_an_old_build_is_read_as_it_is(model, monkeypatch):  # noqa: F811
-    _publish(model, monkeypatch).status = MVStatus.STALE
-    assert await model.sql("analyst", _READ) == STORED
+@languages
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("status", list(MVStatus))
+async def test_no_state_of_its_build_sends_a_read_to_its_inputs(
+    model,  # noqa: F811
+    monkeypatch,
+    status,
+    enabled,
+    language,
+):
+    """Out of date, being rebuilt, held back or switched off: it answers from its stored rows."""
+    mv = _publish(model, monkeypatch)
+    mv.status, mv.enabled = status, enabled
+    assert await _names(model, language, "analyst") == [("Ada (stored)",), ("Bo (stored)",)]
 
 
 async def test_its_own_rules_hold(model, monkeypatch):  # noqa: F811
