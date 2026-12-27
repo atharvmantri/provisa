@@ -867,6 +867,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if zone is not None:
                 parsed = temporal.returned_in_zone(parsed, zone)
                 self._graph_vars[name.lower()] = GraphVarKind.ZONED
+        key = self._temporal_context().map_key(expr)
+        if name and key is not None and key.mixed and isinstance(expr, Property):
+            # Integers and floats: each as the map gives it, not both as the float they are
+            # computed with.
+            parsed = self._temporal_context().map_key_json(self._parse_expr(expr.obj), expr.name)
+            self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
         _prop_m = _variable_property(expr)
         if _prop_m:
             _var, _prop = _prop_m
@@ -994,8 +1000,9 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         passthrough_vars = getattr(self, "_passthrough_vars", set())
 
         for item in return_clause.items:
-            expr = item.expression
-            alias = item.alias
+            # properties(m) of a map is the map m, answered as m is, under the name written.
+            expr = self._temporal_context().map_itself(item.expression)
+            alias = item.alias if expr is item.expression else item.alias or item.name.strip()
             is_bare = isinstance(expr, Variable)
             expr_text = expr.name if isinstance(expr, Variable) else ""
 
