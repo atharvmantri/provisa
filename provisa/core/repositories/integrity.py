@@ -1236,27 +1236,28 @@ class ViewCallsAgent(ValueError):
 
 
 def calls_in_sql(sql: str) -> set[str]:
-    """The names a SQL text calls as a relation (``FROM name(...)``), a command's call form. Text
-    that does not parse raises ``ValueError``: what it calls is unknown."""
+    """The names a SQL text calls that are no function SQL itself knows -- a command's call form,
+    in FROM (``FROM name(...)``, ``LATERAL name(...)``) or as a value (``SELECT name(...)``) -- in
+    lower case, as an unquoted name is read. Parsed as :func:`names_in_sql` parses a view's SQL;
+    text that does not parse raises ``ValueError``: what it calls is unknown."""
     try:
-        statement = sqlglot.parse_one(sql, read="postgres")
+        statement = sqlglot.parse_one(sql)
     except SqlglotError as e:
         raise ValueError(f"SQL could not be parsed, so what it calls is unknown: {e}") from e
-    return {
-        t.this.name
-        for t in statement.find_all(exp.Table)
-        if isinstance(t.this, exp.Anonymous) and t.this.name
-    }
+    return {call.name.lower() for call in statement.find_all(exp.Anonymous) if call.name}
 
 
 async def refuse_view_calling_agent(conn: "Connection", view: str, view_sql: str) -> None:
     """Refuse view ``view`` when ``view_sql`` calls an agent, naming both (:class:`ViewCallsAgent`)."""
-    called = calls_in_sql(view_sql)
+    try:
+        called = calls_in_sql(view_sql)
+    except ValueError as e:
+        raise ValueError(f"view {view!r}: {e}") from e
     if not called:
         return
     agents = metadata.tables["agents"]
-    rows = await conn.execute_core(select(agents.c.name).where(agents.c.name.in_(sorted(called))))
-    found = sorted(r[0] for r in rows.fetchall())
+    rows = await conn.execute_core(select(agents.c.name))
+    found = sorted(r[0] for r in rows.fetchall() if r[0].lower() in called)
     if found:
         raise ViewCallsAgent(view, found[0])
 
@@ -1269,7 +1270,11 @@ async def refuse_agent_a_view_calls(conn: "Connection", agent: str) -> None:
         select(tables.c.table_name, tables.c.view_sql).where(tables.c.view_sql.isnot(None))
     )
     for view, view_sql in sorted(rows.fetchall()):
-        if view_sql and agent in calls_in_sql(view_sql):
+        try:
+            called = calls_in_sql(view_sql) if view_sql else set()
+        except ValueError as e:
+            raise ValueError(f"view {view!r}: {e}") from e
+        if agent.lower() in called:
             raise ViewCallsAgent(view, agent)
 
 

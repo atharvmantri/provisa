@@ -101,11 +101,11 @@ def role_descriptor(state: Any, role_id: str) -> OrgDescriptor | None:
     proto = state.proto_files.get(role_id)
     if not proto:
         return None
-    # REQ-2478: as the bound person is served it, kept for each set of agents withheld.
+    # REQ-2478: as the bound person is served it, kept for each set of agents withheld with the
+    # role's proto it was made from.
     key = (role_id, withheld_agents(state, role_id))
-    proto = served_proto(state, role_id, proto)
     kept = state.grpc_role_descriptors
     held = kept.get(key)
-    if held is None or held.proto != proto:
-        held = kept[key] = OrgDescriptor(proto)
-    return held
+    if held is None or held[0] != proto:
+        held = kept[key] = (proto, OrgDescriptor(served_proto(state, role_id, proto)))
+    return held[1]

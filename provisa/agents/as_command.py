@@ -359,6 +359,8 @@ async def _within_the_start[T](name: str, answer: Coroutine[Any, Any, T]) -> T:
         async with request_deadline.timing_out(dl):
             return await answer
     except TimeoutError:
+        if not dl.fired:
+            raise  # a timeout of its own, not the start's
         raise _failed(name, str(dl.expired_error())) from None
 
 

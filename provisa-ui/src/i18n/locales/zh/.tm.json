@@ -9465,6 +9465,7 @@
   "zh/serverErrors.json::serverErrors.schema.version_removed": "Table '{{table}}' was not saved: it was removed after you opened it.",
   "zh/serverErrors.json::serverErrors.schema.version_stale": "Table '{{table}}' was not saved: someone changed it after you opened it ({{changed}}). Make your change again on the table as it is now.",
   "zh/serverErrors.json::serverErrors.schema.version_stale_unread": "Table '{{table}}' was not saved: someone changed it after you opened it, in settings you cannot read. Make your change again on the table as it is now.",
+  "zh/serverErrors.json::serverErrors.schema.view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view.",
   "zh/serverErrors.json::serverErrors.schema.view_deploy_unsupported_type": "source '{{source}}' is of type '{{type}}', which cannot host a deployed view; supported types: {{supported}}",
   "zh/serverErrors.json::serverErrors.schema.view_deployed": "View '{{view}}' deployed to '{{source}}' schema '{{schema}}'",
   "zh/serverErrors.json::serverErrors.schema.view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",

@@ -495,7 +495,7 @@ async def _answer_graphql(
 
     _subgraph = _federation.subgraph(state)
     fed = (
-        _federation.federated(surface, state.active_org_id, role_id)
+        _federation.federated(surface, state.active_org_id, role_id, schema)
         if _subgraph.enabled and _subgraph.role == role_id
         else None
     )

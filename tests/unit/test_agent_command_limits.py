@@ -563,3 +563,188 @@ async def test_an_agent_a_view_calls_is_refused_naming_both(desk):
         )
         with pytest.raises(ViewCallsAgent, match="'desk_view'.*'tax_desk'"):
             await agent_repo.upsert(conn, Agent(**_named("tax_desk", [])))
+
+
+# -- the wiring: each surface reads the schema and proto as the person is served them -------------
+
+
+@pytest.mark.parametrize("endpoint", ["get_sdl", "get_introspection"])
+@pytest.mark.parametrize("is_entitled", [False, True])
+async def test_sdl_and_introspection_show_an_agent_only_to_a_person_entitled_to_it(
+    monkeypatch, entitled, endpoint, is_entitled
+):
+    import provisa.api.app as appmod
+    from provisa.api.data import sdl
+
+    entitled(is_entitled)
+    pets = _pets_state()
+    monkeypatch.setattr(appmod.state, "schemas", {"analyst": _role_schema()}, raising=False)
+    monkeypatch.setattr(appmod.state, "tracked_functions", pets.tracked_functions, raising=False)
+    monkeypatch.setattr(appmod.state, "config", None, raising=False)
+    request = SimpleNamespace(state=SimpleNamespace(role="analyst"))
+    resp = await getattr(sdl, endpoint)(request, None, None, x_role=None)
+    said = resp if isinstance(resp, str) else json.dumps(resp, default=str)
+    if hasattr(resp, "body"):
+        said = resp.body.decode()
+    assert ("petDesk" in said) is is_entitled
+    assert "findPets" in said
+
+
+@pytest.mark.parametrize("is_entitled", [False, True])
+async def test_the_proto_download_has_an_agents_rpc_only_for_a_person_entitled_to_it(
+    monkeypatch, entitled, is_entitled
+):
+    import provisa.api.app as appmod
+    from provisa.api import acting_role
+    from provisa.api.data import endpoint_dev
+    from provisa.grpc.proto_gen import generate_proto
+    from tests.unit.test_req1929_command_routes import _si
+
+    entitled(is_entitled)
+    _role_schema()  # the naming convention the proto is written in
+    pets = _pets_state()
+    monkeypatch.setattr(acting_role, "named_role", lambda _request, named: named)
+    monkeypatch.setattr(
+        appmod.state, "proto_files", {"analyst": generate_proto(_si("analyst"))}, raising=False
+    )
+    monkeypatch.setattr(appmod.state, "tracked_functions", pets.tracked_functions, raising=False)
+    resp = await endpoint_dev.proto_endpoint("analyst", SimpleNamespace(), "")
+    said = resp.body.decode()
+    assert ("CallPetDesk" in said) is is_entitled
+    assert "CallFindPets" in said
+
+
+def test_two_people_of_one_role_each_get_their_own_service(monkeypatch):
+    from provisa.grpc.descriptor import role_descriptor
+    from provisa.grpc.proto_gen import generate_proto
+    from tests.unit.test_req1929_command_routes import _si
+
+    who = {"entitled": True}
+
+    def withheld(_state: Any, _role: str, command: Any) -> bool:
+        return not who["entitled"] and as_command.is_agent(command)
+
+    monkeypatch.setattr(as_command, "withheld", withheld)
+    _role_schema()  # the naming convention the proto is written in
+    state = _pets_state()
+    state.proto_files = {"analyst": generate_proto(_si("analyst"))}
+    state.grpc_role_descriptors = {}
+    for entitled_now in (True, False, True, False):
+        who["entitled"] = entitled_now
+        served = role_descriptor(state, "analyst")
+        assert served is not None
+        assert (served.method("CallPetDesk") is not None) is entitled_now
+        assert served.method("CallFindPets") is not None
+    assert len(state.grpc_role_descriptors) == 2  # one for each set of agents withheld
+
+
+async def test_a_person_held_to_one_agent_is_served_no_field_of_another(desk):
+    """With the org's own entitlement lists: alice holds refund_desk alone."""
+    from graphql import GraphQLField, GraphQLObjectType, GraphQLSchema, GraphQLString
+
+    from provisa.api import person_schema
+    from tests.unit.test_agent_as_command import _hold
+
+    await desk.store("refund_desk", contract={}, commands=[])
+    fields = {
+        name: GraphQLField(GraphQLString, extensions={"provisa_command": name})
+        for name in ("sales_desk", "refund_desk")
+    }
+    schema = GraphQLSchema(query=GraphQLObjectType("Query", fields))
+    await _hold(desk.org, ["sales.refund_desk"])
+    with _As("alice"):
+        served = person_schema.served_schema(desk.state, "viewer", schema)
+    assert set(served.query_type.fields) == {"refund_desk"}  # type: ignore[union-attr]
+    with _As("bob"):
+        assert person_schema.served_schema(desk.state, "viewer", schema) is schema
+
+
+async def test_one_graphql_document_holds_its_agent_fields_to_one_budget(
+    desk, model, data, monkeypatch, guards
+):
+    from graphql import parse
+
+    from provisa.api.data.endpoint import _answer_mixed_fields
+
+    seen = _scripted(model, monkeypatch, {"sales_desk": WHOLE})
+    document = parse(
+        f'{{ a: sales_desk(question: "{QUESTION} 1") b: sales_desk(question: "{QUESTION} 2") }}'
+    )
+    selections = list(document.definitions[0].selection_set.selections)  # type: ignore[attr-defined]
+    with _As():
+        await _answer_mixed_fields(document, selections, [], None, desk.state, {}, "viewer", {})
+    budgets = [b for _, b in seen["order"]]
+    assert len(budgets) == 2
+    assert len({id(b._statement) for b in budgets}) == 1
+    assert len(guards) == 1 and len(guards[0].debited) == 2
+
+
+async def test_one_cypher_statement_holds_its_agent_calls_to_one_budget(
+    desk, model, data, monkeypatch, guards
+):
+    from sqlglot import exp
+
+    from provisa.api.data.cypher_commands import CALL_MARKER, put_command_rows
+
+    seen = _scripted(model, monkeypatch, {"sales_desk": WHOLE})
+    tree = sqlglot.parse_one(
+        "SELECT c.region FROM t AS c UNION ALL SELECT d.region FROM t AS d", read="postgres"
+    )
+    for i, table in enumerate(list(tree.find_all(exp.Table))):
+        parts = ["sales_desk", '["region"]', json.dumps([f"{QUESTION} {i}"])]
+        table.set(
+            "this",
+            exp.Anonymous(this=CALL_MARKER, expressions=[exp.Literal.string(p) for p in parts]),
+        )
+    with _As():
+        await put_command_rows(tree, "viewer", desk.state)
+    budgets = [b for _, b in seen["order"]]
+    assert len(budgets) == 2
+    assert len({id(b._statement) for b in budgets}) == 1
+    assert len(guards) == 1 and len(guards[0].debited) == 2
+
+
+async def test_a_called_agents_tool_call_at_work_is_stopped_when_the_start_passes(
+    desk, model, data, monkeypatch
+):
+    """The real turn, its model asking a statement that never ends: the lookup is stopped."""
+    from provisa.api.mcp import mcp_tools
+    from tests.unit.test_agents_chat_page import SALES
+
+    stopped: list[bool] = []
+
+    async def run_sql(*_: Any, **__: Any) -> Any:
+        try:
+            await asyncio.sleep(30)
+        finally:
+            stopped.append(True)
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    model.script([SALES], "done")
+    began = time.monotonic()
+    with _As(), request_deadline.within(1.0), pytest.raises(ApiError) as failed:
+        await _call(desk)
+    assert failed.value.code == "agents.call_failed"
+    for _ in range(50):  # the lookup's own loop hears its cancel
+        if stopped:
+            break
+        await asyncio.sleep(0.1)
+    assert stopped == [True]
+    assert time.monotonic() - began < 15
+
+
+@pytest.mark.parametrize(
+    "view_sql",
+    [
+        "SELECT sales_desk('q') AS answer",
+        "SELECT s.* FROM t, LATERAL sales_desk('q') AS s",
+        "SELECT * FROM Sales_Desk('q')",
+        "SELECT * FROM provisa.sales_desk('q')",
+    ],
+)
+async def test_a_view_calling_an_agent_in_any_form_is_refused(desk, view_sql):
+    from provisa.core.repositories.integrity import ViewCallsAgent, refuse_view_calling_agent
+
+    async with desk.db.acquire() as conn:
+        with pytest.raises(ViewCallsAgent):
+            await refuse_view_calling_agent(conn, "v", view_sql)
