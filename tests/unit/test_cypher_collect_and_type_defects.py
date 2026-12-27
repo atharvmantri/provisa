@@ -71,12 +71,17 @@ def test_a_list_collected_after_an_ordering_with_holds_every_node(server, ask):
 
 @_PROTOCOLS
 def test_type_of_an_untyped_hop_filters_it_to_that_type(server, ask):
-    typed = ask(server, "MATCH (t:Trips)-[r:LINKED]->(o:Orders) RETURN r ORDER BY r.id")
+    def held(query: str) -> list[Any]:
+        # The relationship itself: an untyped hop's ends carry no _id (another matter).
+        edges = [row["r"] for row in ask(server, query)]
+        return [
+            (r["identity"], r["type"], r["properties"]) if isinstance(r, dict) else r[1]
+            for r in edges
+        ]
+
+    typed = held("MATCH (t:Trips)-[r:LINKED]->(o:Orders) RETURN r ORDER BY r.id")
     assert len(typed) == 3
-    assert (
-        ask(server, "MATCH (t:Trips)-[r]->(o) WHERE type(r) = 'LINKED' RETURN r ORDER BY r.id")
-        == typed
-    )
+    assert held("MATCH (t:Trips)-[r]->(o) WHERE type(r) = 'LINKED' RETURN r ORDER BY r.id") == typed
 
 
 @_PROTOCOLS
