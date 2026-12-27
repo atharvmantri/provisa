@@ -93,7 +93,6 @@ def deterministic(agent: Mapping[str, Any], commands: Mapping[str, Mapping[str, 
     (REQ-2479): its plan is fixed, every command it calls is declared deterministic among
     ``commands`` (the registered commands by name), and every query declares the order of its
     rows. It is never declared: it follows from the steps."""
-    import sqlglot
     from pydantic import TypeAdapter
 
     from provisa.agents.plan import CommandStep, PlanStep, QueryStep, is_fixed
@@ -107,9 +106,37 @@ def deterministic(agent: Mapping[str, Any], commands: Mapping[str, Mapping[str, 
             command = commands.get(step.command)
             if command is None or declared(command)["deterministic"] is not True:
                 return False
-        if isinstance(step, QueryStep):
-            if sqlglot.parse_one(step.sql, read="postgres").args.get("order") is None:
-                return False
+        if isinstance(step, QueryStep) and not _query_deterministic(step.sql, commands):
+            return False
+    return True
+
+
+def _query_deterministic(sql: str, commands: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether ``sql`` gives the same rows in the same order over the same data: it declares their
+    order, reads no clock and draws nothing at random, and calls only functions and commands
+    declared deterministic (a call Provisa does not know, it cannot say of)."""
+    import sqlglot
+    from sqlglot import exp
+
+    from provisa.agents.plan import DIALECT
+    from provisa.core.command_hints import declared
+
+    varies = (
+        exp.Rand,
+        exp.Uuid,
+        exp.CurrentTimestamp,
+        exp.CurrentDate,
+        exp.CurrentTime,
+        exp.CurrentDatetime,
+        exp.Localtimestamp,
+    )
+    tree = sqlglot.parse_one(sql, read=DIALECT)
+    if tree.args.get("order") is None or tree.find(*varies) is not None:
+        return False
+    for call in tree.find_all(exp.Anonymous):
+        command = commands.get(call.name)
+        if command is None or declared(command)["deterministic"] is not True:
+            return False
     return True
 
 
@@ -300,7 +327,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
         # admin route is open to it (polly_person.person_of), as for any caller with none.
         request=None,
         domains=sorted(scope),
-        agent=CalledTurn(served, asked=asked),
+        agent=CalledTurn(served, asked={QUESTION: question, **asked}),
         budget=shared_budget(),
     )
     token = _AT_WORK.set((*at_work, name))

@@ -460,7 +460,7 @@ async def fix_plan(request: Request, name: str, body: FixPlanBody) -> dict:
         plan = fixed(held, body.messages, asked, ANSWER_NOW_PREFIX)
     except PlanNotFixed as exc:
         raise ApiError(422, "agents.plan_not_fixed", str(exc), reason=str(exc)) from exc
-    return {"plan": [step.model_dump() for step in plan]}
+    return {"plan": [step.model_dump() for step in plan.steps], "notes": plan.notes}
 
 
 @router.delete("/agent-definitions/{name}")

@@ -1210,7 +1210,8 @@
       "in_use": "No se eliminó: {{reason}}",
       "call_refused": "El agente {{name}}: {{reason}}",
       "call_failed": "El agente {{name}} no dio respuesta: {{reason}}",
-      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas"
+      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas",
+      "plan_not_fixed": "El plan no se puede fijar: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

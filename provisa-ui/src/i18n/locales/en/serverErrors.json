@@ -1210,7 +1210,8 @@
       "in_use": "Not deleted: {{reason}}",
       "call_refused": "The agent {{name}}: {{reason}}",
       "call_failed": "The agent {{name}} gave no answer: {{reason}}",
-      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column"
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

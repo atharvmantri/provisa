@@ -1210,7 +1210,8 @@
       "in_use": "削除されませんでした: {{reason}}",
       "call_refused": "エージェント {{name}}: {{reason}}",
       "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
-      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください"
+      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください",
+      "plan_not_fixed": "プランを固定できません: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

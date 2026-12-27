@@ -38,7 +38,10 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
+import sqlglot
 from pydantic import BaseModel, ConfigDict, Field
+from sqlglot import exp
+from sqlglot.errors import ParseError
 
 from provisa.agents.contract import QUESTION, AgentContract, AgentSetting
 
@@ -85,6 +88,10 @@ class QueryStep(_Strict):
     does: Literal["query"]
     sql: str = Field(min_length=1)
     params: list[Given] = Field(default_factory=list)
+    #: The rows it returns at most, and from which, as the run it was fixed from asked for them;
+    #: None for as many as a call returns (``mcp.max_rows``).
+    limit: Given = None
+    offset: Given = None
     #: The result of the contract it gives; None for a step another one reads.
     gives: str | None = None
 
@@ -126,7 +133,7 @@ def is_fixed(plan: Sequence[PlanStep]) -> bool:
 
 def _given(step: PlanStep) -> Iterable[Given]:
     if isinstance(step, QueryStep):
-        return step.params
+        return [*step.params, step.limit, step.offset]
     if isinstance(step, CommandStep):
         return step.arguments.values()
     return ()
@@ -182,12 +189,38 @@ def _step_refusal(
                 f"the step {step.name!r} takes a value of {value.step!r}, which is not a step "
                 "before it"
             )
+    if isinstance(step, QueryStep):
+        refusal = _statement_refusal(step)
+        if refusal is not None:
+            return refusal
     if isinstance(step, CommandStep) and step.command not in used:
         return f"the step {step.name!r} calls {step.command!r}, a command the agent does not use"
     if isinstance(step, TextStep):
         unknown = [n for n in ASKED.findall(step.text) if n not in asked]
         if unknown:
             return f"the step {step.name!r} writes ${{{unknown[0]}}}, which the agent does not ask"
+    return None
+
+
+#: The dialect a step's statement is written in, as the chat's are (``api.mcp.sql_quoting``).
+DIALECT = "postgres"
+
+
+def _statement_refusal(step: QueryStep) -> str | None:
+    """Why the statement of ``step`` cannot run with its params, or None."""
+    try:
+        tree = sqlglot.parse_one(step.sql, read=DIALECT)
+    except ParseError as exc:
+        return f"the statement of the step {step.name!r} does not parse: {exc}"
+    named = {p.name for p in tree.find_all(exp.Parameter)}
+    if not all(n.isdigit() for n in named):
+        return f"the statement of the step {step.name!r} names its parameters $1, $2..."
+    numbers = sorted(int(n) for n in named)
+    if numbers != list(range(1, len(step.params) + 1)):
+        taken = ", ".join(f"${n}" for n in numbers) or "no parameter"
+        return (
+            f"the statement of the step {step.name!r} takes {taken} and is given {len(step.params)}"
+        )
     return None
 
 

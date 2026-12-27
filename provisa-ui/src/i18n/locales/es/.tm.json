@@ -8789,6 +8789,7 @@
   "es/serverErrors.json::serverErrors.agents.call_failed": "The agent {{name}} gave no answer: {{reason}}",
   "es/serverErrors.json::serverErrors.agents.call_refused": "The agent {{name}}: {{reason}}",
   "es/serverErrors.json::serverErrors.agents.called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
+  "es/serverErrors.json::serverErrors.agents.plan_not_fixed": "The plan cannot be fixed: {{reason}}",
   "es/serverErrors.json::serverErrors.agents.change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
   "es/serverErrors.json::serverErrors.agents.database_unavailable": "The control plane is not reachable",
   "es/serverErrors.json::serverErrors.agents.in_use": "Not deleted: {{reason}}",

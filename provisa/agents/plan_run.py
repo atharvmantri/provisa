@@ -22,14 +22,18 @@ chart drawn, a cut result refused to a caller. Nothing here is a second engine.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import functools
 import json
 from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Any
 
 from provisa.agents.chat_page import _STEP, AgentTurn
+from provisa.agents.contract import QUESTION
 from provisa.agents.plan import (
     CommandStep,
+    ModelStep,
     PlanStep,
     QueryStep,
     TextStep,
@@ -53,6 +57,10 @@ def _call(
         given: dict[str, Any] = {"sql": step.sql}
         if step.params:
             given["params"] = [resolved(v, asked, settings, returned) for v in step.params]
+        for paged in ("limit", "offset"):
+            value = resolved(getattr(step, paged), asked, settings, returned)
+            if value is not None:
+                given[paged] = value
     else:
         given = {
             "name": step.command,
@@ -65,7 +73,7 @@ def _call(
 
 def _conditions(turn: AgentTurn, asked: Mapping[str, Any]) -> str:
     """What the results show, with the values they were made for."""
-    said = ", ".join(f"{k} {v}" for k, v in asked.items())
+    said = ", ".join(f"{k} {v}" for k, v in asked.items() if k != QUESTION)
     return f"{turn.name}: {said}" if said else turn.name
 
 
@@ -79,7 +87,7 @@ async def run(
     with_queries: bool,
     nudge: str,
 ) -> AsyncGenerator[dict]:
-    """Run ``plan`` for the ``asked`` values, yielding the events of a chat turn: each step's
+    """Run ``plan`` for the ``asked`` values, the question among them, yielding the events of a chat turn: each step's
     ``tool_use`` and ``tool_result``, then ``results``, then ``done``. ``run_calls`` runs calls
     with ``execute`` as the chat runs them (``polly_lookups.run``). A step that fails ends the run
     with an error naming it, and no results."""
@@ -89,11 +97,11 @@ async def run(
     returned: dict[str, Mapping[str, Any]] = {}
     texts: dict[str, str] = {}
     for at, step in enumerate(plan, 1):
-        if isinstance(step, TextStep):
-            texts[step.gives] = text_of(step, asked)
-            continue
-        assert isinstance(step, QueryStep | CommandStep)  # a fixed plan has no model step
+        assert not isinstance(step, ModelStep)  # a fixed plan has none
         try:
+            if isinstance(step, TextStep):
+                texts[step.gives] = text_of(step, asked)
+                continue
             call = _call(at, step, asked, settings, returned)
         except LookupError as exc:
             yield {"type": "error", "error": f"The step {step.name!r} of the plan: {exc}"}
@@ -134,7 +142,10 @@ async def run(
         "results": given,
     }
     try:
-        version = turn.updated(arguments, convo, nudge, with_queries=with_queries)
+        # On a thread, as a call of update_results is made: a chart is drawn by a process of its own.
+        version = await asyncio.to_thread(
+            functools.partial(turn.updated, with_queries=with_queries), arguments, convo, nudge
+        )
     except ValueError as exc:
         yield {"type": "error", "error": f"The plan's results: {exc}"}
         yield {"type": "done"}

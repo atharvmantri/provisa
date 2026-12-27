@@ -1210,7 +1210,8 @@
       "in_use": "Niet verwijderd: {{reason}}",
       "call_refused": "De agent {{name}}: {{reason}}",
       "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
-      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom"
+      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom",
+      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

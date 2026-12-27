@@ -287,10 +287,16 @@ class AgentTurn:
     def layout(self) -> list[LayoutBlock]:
         return [LayoutBlock.model_validate(b) for b in self.served.agent["layout"]]
 
+    def _plan(self) -> list[PlanStep]:
+        return TypeAdapter(list[PlanStep]).validate_python(self.served.agent["plan"])
+
+    def _plan_fixed(self) -> bool:
+        return is_fixed(self._plan())
+
     def fixed_plan(self) -> list[PlanStep] | None:
         """The steps it runs for the values of its ask, when its plan is fixed and it was started
         with them; None when the model answers (REQ-2479)."""
-        steps = TypeAdapter(list[PlanStep]).validate_python(self.served.agent["plan"])
+        steps = self._plan()
         return steps if self.asked is not None and is_fixed(steps) else None
 
     def keeps_results(self) -> bool:
@@ -403,6 +409,13 @@ class AgentTurn:
         agent = self.served.agent
         if agent["purpose"]:
             told.append(f"Your purpose: {agent['purpose']}")
+        if self.asked is None and self._plan_fixed():
+            told.append(
+                "YOUR PLAN IS FIXED: a start with the values of your ask runs its steps, and no "
+                "model decides them. This message is outside that plan. Answer it as you would "
+                "otherwise, and begin your answer by saying, in a few words of the person's "
+                "language, that it is outside your plan. Nothing you do changes the plan."
+            )
         if self.keeps_results():
             told.append(self._told_of_results(agent["update_when"]))
         return "\n\n".join(told)

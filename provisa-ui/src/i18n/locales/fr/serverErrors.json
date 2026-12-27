@@ -1210,7 +1210,8 @@
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
-      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne"
+      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

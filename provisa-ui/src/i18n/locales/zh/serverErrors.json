@@ -1210,7 +1210,8 @@
       "in_use": "未删除：{{reason}}",
       "call_refused": "代理 {{name}}：{{reason}}",
       "call_failed": "代理 {{name}} 没有给出答案：{{reason}}",
-      "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列"
+      "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列",
+      "plan_not_fixed": "无法固定计划：{{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

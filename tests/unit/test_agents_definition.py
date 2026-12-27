@@ -944,6 +944,7 @@ async def test_fixing_the_plan_shows_the_steps_of_a_run_and_keeps_nothing(org):
         },
         {"name": "summary", "does": "text", "text": "In ${region}.", "gives": "summary"},
     ]
+    assert shown["notes"] == []
     held = await _held(org)
     assert held is not None and held["plan"] == [{"name": "answer", "does": "model"}]
     with pytest.raises(ApiError) as refused:

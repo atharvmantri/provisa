@@ -108,7 +108,9 @@ async def _reasoned_then_fixed(desk_, model_, runs_) -> list:
     async with desk_.db.acquire() as conn:
         stored = await agent_repo.get(conn, "sales_desk")
     assert stored is not None
-    plan = plan_fix.fixed(stored, runs_[-1], {"region": "north"}, chat_mod.ANSWER_NOW_PREFIX)
+    fixed = plan_fix.fixed(stored, runs_[-1], {"region": "north"}, chat_mod.ANSWER_NOW_PREFIX)
+    assert fixed.notes == []
+    plan = fixed.steps
     dumped = [step.model_dump() for step in plan]
     Agent.model_validate({**stored, "plan": dumped})  # it is a plan the agent can have
     await desk_.store(plan=dumped)
@@ -286,7 +288,9 @@ def test_a_command_argument_that_is_a_value_of_the_ask_becomes_it():
         results={"sales": 1, "drivers": 2, "summary": "Fine."},
     )
     stored = _agent([{"name": "answer", "does": "model"}], commands=["of_sales"]).model_dump()
-    [sales, *_] = plan_fix.fixed(stored, convo, {"region": "north"}, chat_mod.ANSWER_NOW_PREFIX)
+    [sales, *_] = plan_fix.fixed(
+        stored, convo, {"region": "north"}, chat_mod.ANSWER_NOW_PREFIX
+    ).steps
     assert sales == CommandStep(
         name="sales",
         does="command",
@@ -348,3 +352,138 @@ def test_it_is_deterministic_when_its_steps_are(plan, hints, deterministic):
 def test_it_never_declares_whether_it_is_deterministic():
     with pytest.raises(ValidationError, match="follows from its plan"):
         _agent([_ROWS, _DRIVERS, _TEXT], hints={"deterministic": True})
+
+
+# -- what a fixed plan keeps of a run --------------------------------------------------------------
+
+
+def _fix(convo: list[dict], asked: dict, **over: Any) -> plan_fix.PlanFixed:
+    stored = _agent([{"name": "answer", "does": "model"}], **over).model_dump()
+    return plan_fix.fixed(stored, convo, asked, chat_mod.ANSWER_NOW_PREFIX)
+
+
+def test_a_statement_that_cannot_run_with_its_params_is_refused():
+    for step, why in (
+        ({**_ROWS, "sql": "SELECT FROM WHERE ("}, "does not parse"),
+        ({**_ROWS, "sql": "SELECT 1 WHERE a = $1"}, r"takes \$1 and is given 0"),
+        ({**_ROWS, "params": ["x"]}, "takes no parameter and is given 1"),
+    ):
+        with pytest.raises(ValidationError, match=why):
+            _agent([step, _DRIVERS, _TEXT])
+
+
+def test_the_page_a_run_asked_for_is_kept_and_names_keep_their_case():
+    convo = _run(
+        ("run_sql", {"sql": "SELECT myCmd(a) FROM t ORDER BY 1", "limit": 5}, _ROWS_RETURNED),
+        ("run_sql", {"sql": "SELECT 2"}, _ROWS_RETURNED),
+        results={"sales": 1, "drivers": 2, "summary": "Fine."},
+    )
+    [sales, *_] = _fix(convo, {"region": "north"}).steps
+    assert isinstance(sales, QueryStep)
+    assert (sales.sql, sales.params, sales.limit) == ("SELECT myCmd(a) FROM t ORDER BY 1", [], 5)
+
+
+def test_a_number_that_names_a_column_or_a_row_is_no_value_of_the_ask():
+    convo = _run(
+        ("run_sql", {"sql": "SELECT a, b FROM t WHERE n = 1 ORDER BY 1"}, _ROWS_RETURNED),
+        ("run_sql", {"sql": "SELECT 2"}, _ROWS_RETURNED),
+        results={"sales": 1, "drivers": 2, "summary": "Top 1: {{sales.1.total}} {{sales[n=1].t}}."},
+    )
+    contract = {**ASKED, "ask": [{"name": "top", "type": "number"}]}
+    sales, _, summary = _fix(convo, {"top": 1}, contract=contract).steps
+    assert isinstance(sales, QueryStep) and isinstance(summary, TextStep)
+    assert sales.sql == "SELECT a, b FROM t WHERE n = $1 ORDER BY 1"
+    assert summary.text == "Top ${top}: {{sales.1.total}} {{sales[n=${top}].t}}."
+
+
+def test_a_value_an_earlier_step_returned_is_named_for_the_author():
+    convo = _run(
+        ("run_sql", {"sql": "SELECT 9"}, _ROWS_RETURNED),
+        ("run_sql", {"sql": "SELECT total FROM t WHERE region = 'north'"}, _ROWS_RETURNED),
+        ("run_sql", {"sql": "SELECT 2"}, _ROWS_RETURNED),
+        results={"sales": 2, "drivers": 3, "summary": "Fine."},
+    )
+    fixed = _fix(convo, {"region": "south"})
+    assert fixed.notes == [
+        "the step 'sales' keeps the literal \"north\" as written, which step 1 (run_sql) returned: "
+        "take it from that step if it should follow it",
+        "no step uses the value 'region' of the ask: the run wrote it nowhere the plan could find "
+        "it, so every run gives the same results whatever it is",
+    ]
+
+
+def test_a_list_given_to_a_command_is_named_and_not_fixed():
+    convo = _run(
+        ("call_command", {"name": "of_sales", "arguments": {"regions": ["n"]}}, _ROWS_RETURNED),
+        ("run_sql", {"sql": "SELECT 2"}, _ROWS_RETURNED),
+        results={"sales": 1, "drivers": 2, "summary": "Fine."},
+    )
+    with pytest.raises(plan_fix.PlanNotFixed, match="'regions' is a list or an object"):
+        _fix(convo, {}, commands=["of_sales"])
+
+
+# -- a run of the plan -----------------------------------------------------------------------------
+
+_BY_REGION = {
+    "name": "sales",
+    "does": "query",
+    "sql": "SELECT region, total FROM sales.orders WHERE region = $1 AND note <> $2",
+    "params": [{"ask": "region"}, {"ask": "question"}],
+    "gives": "sales",
+}
+
+
+async def test_a_step_is_given_the_question_and_a_text_a_value_left_out_is_an_error(desk, data):
+    contract = {**ASKED, "ask": [*ASKED["ask"], {"name": "since", "type": "date"}]}
+    text = {**_TEXT, "text": "Since ${since}."}
+    await desk.store(contract=contract, plan=[_BY_REGION, _DRIVERS, _TEXT])
+    with _As():
+        await _call(desk, region="south")
+    assert data[0].params == ["south", "How are sales?"]
+    from provisa.api.errors import ApiError
+
+    await desk.store(contract=contract, plan=[_BY_REGION, _DRIVERS, text])
+    with _As(), pytest.raises(ApiError, match=r"writes \$\{since\}, which was not given"):
+        await _call(desk, region="south")
+
+
+async def test_in_chat_a_message_with_the_values_of_its_ask_runs_the_plan(data):
+    from provisa.agents.chat_page import AgentTurn
+    from provisa.agents.mcp_address import ServedAgent
+    from tests.unit.test_agents_chat_page import _say
+
+    fixed = [{**_BY_REGION, "params": [{"ask": "region"}, "x"]}, _DRIVERS, _TEXT]
+    agent = Agent.model_validate(
+        {
+            "name": "sales_desk",
+            "domain_id": "sales",
+            "roles": ["analyst"],
+            "contract": ASKED,
+            "chat_page": True,
+            "plan": fixed,
+        }
+    ).model_dump()
+    asked = {"question": "And the south?", "region": "south"}
+    events = await _say(AgentTurn(ServedAgent(agent, ("sales",), (), {}), asked=asked))
+    steps = [(e["type"], e["name"]) for e in events if e["type"] in ("tool_use", "tool_result")]
+    assert steps == [("tool_use", "run_sql"), ("tool_result", "run_sql")] * 2
+    [results] = [e["version"] for e in events if e["type"] == "results"]
+    assert results["results"]["sales"]["value"] == [{"region": "south", "total": 3400000}]
+    assert results["shows"] == "sales_desk: region south"
+    # A message without them is the chat's: the model answers it, saying it is outside the plan.
+    told = AgentTurn(ServedAgent(agent, ("sales",), (), {})).instructions("Rules.")
+    assert "This message is outside that plan" in told
+
+
+def test_a_query_that_reads_a_clock_or_an_unknown_call_is_not_deterministic():
+    from provisa.agents.as_command import command_of
+    from provisa.core import command_hints
+
+    for sql in ("SELECT now() ORDER BY 1", "SELECT random() ORDER BY 1", "SELECT f(1) ORDER BY 1"):
+        step = {**_ORDERED, "sql": sql}
+        stored = _agent([step, {**_DRIVERS, "sql": "SELECT 2 ORDER BY 1"}, _TEXT]).model_dump()
+        assert command_hints.declared(command_of(stored, {}))["deterministic"] is False
+    step = {**_ORDERED, "sql": "SELECT f(1) ORDER BY 1"}
+    stored = _agent([step, {**_DRIVERS, "sql": "SELECT 2 ORDER BY 1"}, _TEXT]).model_dump()
+    declared_f = {"f": {"name": "f", "hints": {"deterministic": True}}}
+    assert command_hints.declared(command_of(stored, declared_f))["deterministic"] is True
