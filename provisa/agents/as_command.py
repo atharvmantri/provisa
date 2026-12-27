@@ -180,7 +180,7 @@ def _as_declared(type_: str, value: Any) -> Any:
     return value
 
 
-def _asked(
+def asked_of(
     contract: AgentContract, name: str, given: Mapping[str, Any], domains: Iterable[str]
 ) -> dict[str, Any]:
     """The values of the contract's ask that ``given`` carries, each checked against it."""
@@ -246,7 +246,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     question = args.get(QUESTION)
     if not isinstance(question, str) or not question.strip():
         raise _refused(name, f"it needs a {QUESTION!r}")
-    asked = _asked(contract, name, args, served.domains)
+    asked = asked_of(contract, name, args, served.domains)
     own = {}
     for setting in settings:
         value = _as_declared(setting.type, args.get(setting.name))
@@ -269,7 +269,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
         # admin route is open to it (polly_person.person_of), as for any caller with none.
         request=None,
         domains=sorted(scope),
-        agent=CalledTurn(served),
+        agent=CalledTurn(served, asked=asked),
         budget=shared_budget(),
     )
     token = _AT_WORK.set((*at_work, name))

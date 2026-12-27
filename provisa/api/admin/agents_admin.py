@@ -147,6 +147,16 @@ class AgentBody(BaseModel):
     plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
 
 
+class FixPlanBody(BaseModel):
+    """A run of the agent that answered: its conversation, and the values of the ask it was
+    started with (REQ-2479)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[dict[str, Any]] = Field(min_length=1)
+    asked: dict[str, Any] = Field(default_factory=dict)
+
+
 class SettingValuesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -426,6 +436,30 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
         "page": parts.page(name, {}),
         "contract": describe(parts.contract, parts.settings, domains, {}, {}),
     }
+
+
+@router.post("/agent-definitions/{name}/plan")
+async def fix_plan(request: Request, name: str, body: FixPlanBody) -> dict:
+    """Fix the plan (REQ-2479): the steps of the run ``body`` gives, as the agent's plan, for its
+    author to read, edit and save as any change of the agent. Nothing is kept here."""
+    from provisa.agents.as_command import asked_of
+    from provisa.agents.plan_fix import PlanNotFixed, fixed
+    from provisa.api.mcp.chat import ANSWER_NOW_PREFIX
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    async with _db().acquire() as conn:
+        held = await agent_repo.get(conn, name)
+    if held is None:
+        raise _not_found(name)
+    require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+    domains = [held["domain_id"], *held["other_domains"]]
+    asked = asked_of(contract_of(held), name, body.asked, domains)
+    try:
+        plan = fixed(held, body.messages, asked, ANSWER_NOW_PREFIX)
+    except PlanNotFixed as exc:
+        raise ApiError(422, "agents.plan_not_fixed", str(exc), reason=str(exc)) from exc
+    return {"plan": [step.model_dump() for step in plan]}
 
 
 @router.delete("/agent-definitions/{name}")

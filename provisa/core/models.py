@@ -2410,7 +2410,7 @@ class Agent(BaseModel):  # REQ-2465
             or layout_refusal(self.layout, contract, self.settings)
             or sources_refusal(self.layout)
             or views_refusal(self.views)
-            or plan_refusal(self.plan)
+            or plan_refusal(self.plan, contract, self.settings, self.commands)
         )
         if refusal is not None:
             raise ValueError(f"agent {self.name!r}: {refusal}")
