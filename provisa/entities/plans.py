@@ -184,6 +184,7 @@ def _grounding(
             key_column=looked_up["key_column"],
             column_name=looked_up["column_name"],
         ),
+        formula=row["formula"],
     )
 
 

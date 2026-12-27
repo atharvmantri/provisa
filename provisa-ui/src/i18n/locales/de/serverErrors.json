@@ -24,7 +24,8 @@
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
       "embedding_library_missing": "Das Embedding-Modell {{model}} verwendet den Anbieter {{provider}}, der das Extra {{extra}} benötigt (das Modul {{module}} ist nicht installiert): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vektormodell {{model}}: {{field}} muss eine ganze Zahl größer als null sein",
-      "library_setting_invalid": "library.pdf_structure_by_model ist true oder false"
+      "library_setting_invalid": "library.pdf_structure_by_model ist true oder false",
+      "vector_model_price_invalid": "Vektormodell {{model}}: price_per_million_tokens muss eine Zahl größer oder gleich null sein"
     },
     "ai": {
       "key_required": "{{vendor}} hat keinen Schlüssel. Legen Sie einen unter Admin, KI-Modelle fest.",
@@ -216,7 +217,8 @@
       "defined_table_value_type_unreadable": "Redis-Werte vom Typ {{value_type}} können auf dieser Engine nicht gelesen werden, hash und string schon.",
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
-      "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert."
+      "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",

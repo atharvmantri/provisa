@@ -1120,6 +1120,8 @@ async def register_table(
                     raise TableSaveRefused(
                         await column_drop_refusal(info, _conn, _drop, confirmable=False)
                     )
+                except table_repo.ColumnReadByComputed as _read:  # REQ-2378
+                    raise TableSaveRefused(MutationResult(success=False, message=str(_read)))
                 try:  # REQ-2438: registering it again under another name breaks no metric
                     await _compiled.require(_conn)
                 except MetricNotCompiled as _broken:

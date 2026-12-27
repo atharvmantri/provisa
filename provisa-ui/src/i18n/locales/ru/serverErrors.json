@@ -24,7 +24,8 @@
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
       "embedding_library_missing": "Модель эмбеддингов {{model}} использует провайдер {{provider}}, которому нужен дополнительный пакет {{extra}} (модуль {{module}} не установлен): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля",
-      "library_setting_invalid": "library.pdf_structure_by_model принимает значение true или false"
+      "library_setting_invalid": "library.pdf_structure_by_model принимает значение true или false",
+      "vector_model_price_invalid": "Векторная модель {{model}}: price_per_million_tokens должно быть числом не меньше нуля"
     },
     "ai": {
       "key_required": "У {{vendor}} нет ключа. Задайте его в разделе Администрирование, Модели ИИ.",
@@ -216,7 +217,8 @@
       "defined_table_value_type_unreadable": "Этот движок не может читать значения Redis типа {{value_type}}; hash и string может.",
       "defined_table_range_invalid": "Диапазон времени {{range}} не является числом, за которым следует s, m, h или d, например 1h.",
       "defined_table_engine_reads_live": "Этот движок читает {{source_type}} через собственный коннектор, в котором нет заданных таблиц. Выберите таблицу из списка.",
-      "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована."
+      "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Запрос к модели завершился ошибкой: {{reason}}",

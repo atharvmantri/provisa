@@ -874,16 +874,22 @@ async def _run_table_selection(
 ) -> set[str]:
     from provisa.llm.client import ProvisaLLMClient
 
-    table_list = ", ".join(
-        f"{sql_domain_fn(nm.domain_id)}.{nm.table_name}" for nm in user_nodes.values()
-    )
+    def _listed(nm) -> str:
+        # REQ-603: a table that requires a parameter answers only for a value the question gives.
+        required = [p.name for p in nm.parameters if p.required]
+        name = f"{sql_domain_fn(nm.domain_id)}.{nm.table_name}"
+        return f"{name} (requires {' and '.join(required)})" if required else name
+
+    table_list = ", ".join(_listed(nm) for nm in user_nodes.values())
     _table_selector = ProvisaLLMClient("table_selection", config=config, api_keys=api_keys)
     pass1_text = await _table_selector.complete(
         prompt=f"Tables: {table_list}\n\nQuestion: {question}",
         system=(
             "You are a table selector. Given a natural-language question and a list of available tables, "
             "reply with ONLY a comma-separated list of the table names (without domain prefix) that are "
-            "needed to answer the question. No explanation. No punctuation other than commas."
+            "needed to answer the question. A table marked (requires ...) returns rows only for a "
+            "value of each parameter it names: choose it only when the question states that value. "
+            "No explanation. No punctuation other than commas."
         ),
         # Room for the names of every table of a large schema (about 4 tokens a name).
         max_tokens=1024,

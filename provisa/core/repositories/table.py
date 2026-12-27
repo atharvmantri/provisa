@@ -70,6 +70,7 @@ from provisa.core.schema_org import (
     roles,
     sources,
     table_columns,
+    tag_assignments,
 )
 from provisa.core.repositories.mask_lists import refuse_unreachable_masks
 from provisa.security.masking import refuse_non_text_constant
@@ -427,6 +428,10 @@ class TableDeleteRefused(Exception):
         self.lead = f"Table {name!r} is still referred to by"
         named = ", ".join(f"{d.ref.kind} {d.ref.id}" for d in dependents)
         super().__init__(f"Table {name!r} is still referred to by: {named}")
+
+
+class ColumnReadByComputed(ValueError):
+    """A column computed columns of its table read (REQ-2378): it is not dropped under them."""
 
 
 class ColumnDropRefused(ValueError):
@@ -1003,15 +1008,16 @@ async def _upsert(
         _update_columns.append("withdrawn")
     # REQ-2141 (FIRST REGISTRATION TAGS): whether this save creates the table, read before the
     # table row is written. Only that registration applies the model's tags; a sync never does.
-    _first_registration = (
+    _registered_before = (
         await conn.execute_core(
-            select(registered_tables.c.id).where(
+            select(registered_tables.c.id, registered_tables.c.computed_columns).where(
                 registered_tables.c.source_id == table.source_id,
                 registered_tables.c.schema_name == table.schema_name,
                 registered_tables.c.table_name == table.table_name,
             )
         )
-    ).first() is None
+    ).first()
+    _first_registration = _registered_before is None
     table_id = await conn.upsert_returning(
         registered_tables,
         values,
@@ -1337,6 +1343,21 @@ async def _upsert(
                 source_tags=(_offered or SuppliedTags()).recorded_with(_removed),
             )
         )
+    if _registered_before is not None:
+        # REQ-2378: a computed column is its definition alone, so one this save no longer defines
+        # is gone (nothing of it is kept retired) and its tags, which are its parts, go with it.
+        _undefined = {c["name"] for c in _registered_before.computed_columns} - {
+            *(c.name for c in table.computed_columns),
+            *_listed,
+        }
+        if _undefined:
+            await conn.execute_core(
+                _delete(tag_assignments).where(
+                    tag_assignments.c.table_id == table_id,
+                    tag_assignments.c.object_type == "column",
+                    tag_assignments.c.column_name.in_(sorted(_undefined)),
+                )
+            )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
     # every registration source gets it and none can forget it. Native-filter pseudo-columns
@@ -1353,7 +1374,9 @@ async def _upsert(
             (c.name, getattr(c, "alias", None) or c.name)
             for c in table.columns
             if getattr(c, "native_filter_type", None) is None and not c.name.startswith("_nf_")
-        ],
+        ]
+        # REQ-2378: a computed column is grounded as any column is, by its name.
+        + [(c.name, c.name) for c in table.computed_columns],
         # REQ-1591: the domain this upsert writes, which tells same-named terms apart.
         domain=domain_id,
         # REQ-2141 (amended 2026-12-08): a view's business name drops its registered view_ prefix.
@@ -2025,12 +2048,26 @@ async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
 ) -> None:
     """Take column ``column_name`` out of the registration of table ``table_id`` (named
     ``table_name`` in a refusal). Refused (:class:`ColumnDropRefused`), naming them, while other
-    objects refer to the column; nothing is changed then."""
+    objects refer to the column, or (:class:`ColumnReadByComputed`) while a computed column reads
+    it; nothing is changed then."""
     assessment = await assess(
         conn, Change(ObjectRef("table", table_id), drops_columns=(column_name,))
     )
     if not assessment.passes(None):
         raise ColumnDropRefused(table_name, assessment)
+    from provisa.compiler.computed_expand import inputs
+    from provisa.core.repositories.computed_column import computed_reads
+
+    reading = [
+        name
+        for (_, name), read in (await computed_reads(conn, {table_id})).items()
+        if column_name in inputs(read.expression)
+    ]
+    if reading:  # REQ-2378: as a save dropping it is refused
+        raise ColumnReadByComputed(
+            f"table {table_name!r}: column {column_name!r} is read by computed column(s) "
+            f"{', '.join(reading)}"
+        )
     await conn.execute_core(
         _delete(table_columns).where(
             table_columns.c.table_id == table_id, table_columns.c.column_name == column_name
