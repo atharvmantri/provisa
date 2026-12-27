@@ -169,6 +169,20 @@ def test_a_rollback_switches_back_only_once_the_old_coordinator_answers_on_the_d
     assert order == sorted(order), calls
 
 
+@pytest.mark.parametrize(
+    "step, sandbox",
+    [("release_cutover", '"$new_s"'), ("release_rollback", '"$old_s"')],
+)
+def test_the_sandbox_vm_is_started_only_once_its_coordinator_answers(step, sandbox):
+    """521, after the cutover: the new sandbox VM started before its coordinator answered, so its
+    tier was unhealthy at the stack's start, compose gave up and provisa.service failed; the walk's
+    systemctl start then stopped the release with the live demos down."""
+    body = _function(step)
+    start = f"gce_zonal instances start {sandbox}"
+    assert body.count(start) == 1, body
+    assert body.index("verify_api") < body.index(start) < body.index("front_door_switch"), body
+
+
 # ---- the arm, run with its steps stood in for ----
 
 _VERIFIES = (
