@@ -15,6 +15,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentImage, AgentResultValue, ChatArtifact, ResultsVersion } from "./format.js";
 import type { AgentChatLabels } from "./labels.js";
+import { TemplateView } from "./TemplateView.js";
 import type { ChatMsg, ChatPlan } from "./useConversation.js";
 
 type SaveFile = (link: string) => Promise<void>;
@@ -148,6 +149,16 @@ function Artifact({
       return <SavedFile file={artifact} labels={labels} onSave={onSave} />;
     case "image":
       return <Picture image={artifact} />;
+    case "template":
+      return (
+        <TemplateView
+          artifact={artifact}
+          title={`${labels.commandResult}: ${artifact.name}`}
+          // The application's page says its language; the chat has none of its own.
+          locale={document.documentElement.lang}
+          className="provisa-chat-template"
+        />
+      );
   }
 }
 

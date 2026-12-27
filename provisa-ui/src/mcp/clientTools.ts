@@ -165,7 +165,7 @@ async function prepareChange(
 }
 
 async function send(path: string, init: RequestInit): Promise<ClientToolResult> {
-  return answered(await fetch(path, init));
+  return answered(path, await fetch(path, init));
 }
 
 export async function executeClientTool(

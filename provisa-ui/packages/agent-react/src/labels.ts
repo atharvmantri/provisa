@@ -46,6 +46,7 @@ export interface AgentChatLabels {
   rows: string;
   download: string;
   graph: string;
+  commandResult: string;
   planSteps: string;
   pending: string;
   running: string;
@@ -91,6 +92,7 @@ export const DEFAULT_LABELS: AgentChatLabels = {
   rows: "rows",
   download: "Download",
   graph: "A graph",
+  commandResult: "Command result",
   planSteps: "Steps",
   pending: "not started",
   running: "running",

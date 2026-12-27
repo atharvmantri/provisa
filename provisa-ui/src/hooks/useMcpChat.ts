@@ -48,6 +48,7 @@ export type {
   ClientToolRefusal,
   MadeDetail,
   ResultsVersion,
+  TemplateArtifact,
   ToolEvent,
   ToolRows,
 } from "../../packages/agent-react/src/index";

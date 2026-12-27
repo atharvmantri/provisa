@@ -22,9 +22,20 @@ export const CONFIRMED_COMMAND_PATH = "/admin/mcp/call-command";
 /** Where an improvement request the person confirmed is sent. */
 export const IMPROVEMENT_PATH = "/admin/improvement-requests";
 
+/** A command's result in the command's own template (REQ-2466): the page it is served in, and the
+ *  rows it is given. */
+export interface TemplateArtifact {
+  kind: "template";
+  /** The template's file name. */
+  name: string;
+  html: string;
+  rows: Record<string, unknown>[];
+}
+
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  an image a command returned (REQ-2478), a result run_sql delivered as a file, or a file
- *  offer_download handed back (REQ-2114). Shown in the reply, never sent back to the model. */
+ *  an image a command returned (REQ-2478), a result run_sql delivered as a file, a file
+ *  offer_download handed back (REQ-2114), or a command's result in its template (REQ-2466). Shown
+ *  in the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
   | {
@@ -35,7 +46,8 @@ export type ChatArtifact =
       content_type: string | null;
     }
   | ({ kind: "image" } & AgentImage)
-  | { kind: "download"; filename: string; content_type: string; size: number; data: string };
+  | { kind: "download"; filename: string; content_type: string; size: number; data: string }
+  | TemplateArtifact;
 
 /** An image a command or an agent returned: its content in base64, and its caption. */
 export interface AgentImage {

@@ -511,11 +511,14 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
           if (result.success && p.confirmation) {
             result = { ...result, message: `${result.message}. ${p.confirmation}` };
           }
+          // REQ-2466: a confirmed command's result in its template is shown, not sent back.
+          const { artifact, ...answer } = result;
+          if (artifact !== undefined) turn.artifact(artifact);
           markToolResolved(p.id, !result.success);
           clientResults.push({
             type: "tool_result",
             tool_use_id: p.id,
-            content: JSON.stringify(result),
+            content: JSON.stringify(answer),
             is_error: !result.success,
           });
         }

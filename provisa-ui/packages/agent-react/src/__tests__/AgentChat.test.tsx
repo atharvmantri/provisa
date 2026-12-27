@@ -15,7 +15,13 @@ import { useState } from "react";
 import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentChat, useAgentChat, type AgentChatOptions, type ChatEvent } from "../index.js";
+import {
+  AgentChat,
+  useAgentChat,
+  type AgentChatOptions,
+  type ChatEvent,
+  type TemplateArtifact,
+} from "../index.js";
 
 const URL_OF = "https://data.example.com";
 const OFFER = {
@@ -38,6 +44,8 @@ let people: Record<string, string>;
 /** What each message to the chat is answered, in turn. */
 let answers: ChatEvent[][];
 let offer: () => Response;
+/** What a confirmed command is answered. */
+let commanded: unknown;
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -52,6 +60,7 @@ beforeEach(() => {
   people = { t1: "ada" };
   answers = [];
   offer = () => json(OFFER);
+  commanded = { ok: true };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     init.signal?.throwIfAborted();
     expect(url.startsWith(`${URL_OF}/`)).toBe(true);
@@ -68,6 +77,7 @@ beforeEach(() => {
     if (person === undefined) return json({ detail: "expired" }, 401);
     if (path === "/auth/me") return json({ user_id: person });
     if (path === "/admin/agents/sales_desk") return offer();
+    if (path === "/admin/mcp/call-command") return json(commanded);
     if (path === "/admin/mcp/chat") {
       const events = answers.shift();
       if (events === undefined) throw new Error("the chat was asked once too often");
@@ -165,6 +175,42 @@ describe("the same agent", () => {
   });
 });
 
+/** REQ-2466: a command's result in the command's own template. */
+const TEMPLATE: TemplateArtifact = {
+  kind: "template",
+  name: "change_map.html",
+  html: "<p>map</p>",
+  rows: [{ initiative: "Billing", severity: 3 }],
+};
+
+describe("a command's result in its template (REQ-2466)", () => {
+  it("is drawn in a frame that may only run scripts, and given the rows alone", async () => {
+    answers = [[{ type: "artifact", ...TEMPLATE }, { type: "text", text: "The map." }, { type: "done" }]];
+    render(<AgentChat {...options()} />);
+    await ask("Show the map");
+    const frame = (await screen.findByTestId("chat-command-result")) as HTMLIFrameElement;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("srcdoc")).toBe(TEMPLATE.html);
+    expect(frame.title).toBe("Command result: change_map.html");
+    const page = frame.contentWindow!;
+    const post = vi.spyOn(page, "postMessage").mockImplementation(() => undefined);
+    const says = (source: Window, data: object) =>
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", { source, data }));
+      });
+    says(page, { jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
+    expect(post.mock.lastCall![0]).toMatchObject({ id: 1, result: { hostCapabilities: {} } });
+    says(page, { jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    expect(post.mock.lastCall![0]).toMatchObject({
+      method: "ui/notifications/tool-result",
+      params: { structuredContent: { rows: TEMPLATE.rows } },
+    });
+    says(page, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_sql" } });
+    says(window, { jsonrpc: "2.0", id: 3, method: "ui/initialize", params: {} });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+});
+
 const pausing = (name: string, input: Record<string, unknown>): ChatEvent[] => [
   {
     type: "awaiting_client_tools",
@@ -202,6 +248,23 @@ describe("what it asks of the person", () => {
     expect(made.body).toEqual(command.body);
     expect(made.headers.Authorization).toBe("Bearer t1");
     expect(told().success).toBe(true);
+  });
+
+  it("shows a confirmed command's template, and tells the model its rows alone", async () => {
+    commanded = { rows: TEMPLATE.rows, artifact: TEMPLATE };
+    answers = [pausing("admin_request", command), said("Shown.")];
+    render(<AgentChat {...options()} />);
+    await ask("Map it");
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Shown.");
+    const frame = screen.getByTestId("chat-command-result");
+    expect(frame.getAttribute("srcdoc")).toBe(TEMPLATE.html);
+    const answer = told();
+    expect(answer.success).toBe(true);
+    expect(answer).not.toHaveProperty("artifact");
+    expect(answer.message).toContain("Billing");
+    expect(answer.message).not.toContain("<p>map</p>");
   });
 
   it("sends nothing when it is cancelled", async () => {

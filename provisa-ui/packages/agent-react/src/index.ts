@@ -21,6 +21,7 @@ export {
   type OfferedAgent,
 } from "./useAgentChat.js";
 export { DEFAULT_LABELS, type AgentChatLabels } from "./labels.js";
+export { TemplateView, type TemplateViewProps } from "./TemplateView.js";
 export type { GetToken, ProvisaAddress } from "./transport.js";
 export * from "./format.js";
 export * from "./useConversation.js";

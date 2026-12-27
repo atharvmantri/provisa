@@ -11,7 +11,7 @@
 // What the model asks of the browser, wherever the chat is drawn: to put a question to the person,
 // and to send a change they confirmed.
 
-import { CONFIRMED_COMMAND_PATH, IMPROVEMENT_PATH } from "./format.js";
+import { CONFIRMED_COMMAND_PATH, IMPROVEMENT_PATH, type ChatArtifact } from "./format.js";
 
 /** REQ-1810: what present_choice asks for and what it resolves with. */
 export type ChoiceMode = "single" | "multi" | "yes_no";
@@ -39,6 +39,9 @@ export interface ClientToolResult {
   // REQ-1810: present_choice's actual answer, read by the model from the tool_result content —
   // every other client tool leaves this unset.
   selected?: ChoiceAnswer;
+  // REQ-2466: a confirmed command's result in its template, shown in the chat and never sent to
+  // the model.
+  artifact?: ChatArtifact;
 }
 
 /** How much of a route's answer goes back to the model. */
@@ -89,13 +92,18 @@ export async function askChoice(
   return { success: true, message: "Answered.", selected };
 }
 
-/** What a request the browser sent was answered, as the model is told it. */
-export async function answered(res: Response): Promise<ClientToolResult> {
+/** What the request the browser sent to `path` was answered, as the model is told it. A confirmed
+ *  command's template (REQ-2466) is taken out for the chat to show. */
+export async function answered(path: string, res: Response): Promise<ClientToolResult> {
   const text = await res.text();
-  return {
+  const told = (said: string) => ({
     success: res.ok,
-    message: `${res.status} ${res.statusText}\n${text.slice(0, ANSWER_LIMIT)}`,
-  };
+    message: `${res.status} ${res.statusText}\n${said.slice(0, ANSWER_LIMIT)}`,
+  });
+  if (path !== CONFIRMED_COMMAND_PATH || !res.ok) return told(text);
+  const { artifact, ...answer } = JSON.parse(text) as { artifact?: ChatArtifact };
+  // One with no template is answered as the server wrote it.
+  return artifact === undefined ? told(text) : { ...told(JSON.stringify(answer)), artifact };
 }
 
 /** The titles a change is confirmed under. */
@@ -142,6 +150,7 @@ export async function runAgentTool(
   });
   if (!ok) return { success: false, message: "Cancelled by the user." };
   return answered(
+    path,
     await ctx.request(path, {
       method,
       headers: { "Content-Type": "application/json" },
