@@ -30,7 +30,7 @@ from provisa.core.models import Source, SourceType
 from provisa.federation import replica_converge, replica_routing, replica_state
 from provisa.federation.engine import UnreachableSource, build_engine
 from provisa.federation.replica_address import replica_table_name
-from provisa.federation.replica_routing import _Registry, reads_in_place
+from provisa.federation.replica_routing import _Registry
 
 pytestmark = pytest.mark.unit
 
@@ -180,10 +180,18 @@ async def test_a_regions_seed_drops_its_replica_of_a_table_read_live_the_same_wa
 
 def test_a_table_is_read_in_place_only_where_the_engine_reaches_its_source():
     sources = _sources()
-    assert reads_in_place(sources["pg"], _reg(1, _LIVE), _ENGINE, promoted=False) is True
-    assert reads_in_place(sources["api"], _reg(2, _REPLICATED), _ENGINE, promoted=False) is False
+    assert (
+        replica_routing.reads_in_place(sources["pg"], _reg(1, _LIVE), _ENGINE, promoted=False)
+        is True
+    )
+    assert (
+        replica_routing.reads_in_place(
+            sources["api"], _reg(2, _REPLICATED), _ENGINE, promoted=False
+        )
+        is False
+    )
     floored = {**_reg(1, _LIVE), "replicate": 0}
-    assert reads_in_place(sources["pg"], floored, _ENGINE, promoted=False) is False
+    assert replica_routing.reads_in_place(sources["pg"], floored, _ENGINE, promoted=False) is False
 
 
 def test_a_source_the_engine_cannot_reach_is_refused_not_taken_for_read_live(monkeypatch):
@@ -192,4 +200,4 @@ def test_a_source_the_engine_cannot_reach_is_refused_not_taken_for_read_live(mon
 
     monkeypatch.setattr("provisa.federation.strategy.federate", _unreachable)
     with pytest.raises(UnreachableSource):
-        reads_in_place(_sources()["pg"], _reg(1, _LIVE), _ENGINE, promoted=False)
+        replica_routing.reads_in_place(_sources()["pg"], _reg(1, _LIVE), _ENGINE, promoted=False)
