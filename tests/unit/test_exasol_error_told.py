@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
-from provisa.core.pg_error import postgres_error
+from provisa.core.pg_error import postgres_error, raised_text
 from provisa.pgwire.server import _sqlstate_of
 from provisa.security.source_errors import _words_of, told
 from provisa.transpiler.bind_style import BoundStatement
@@ -38,9 +38,9 @@ _READS = BoundStatement(
 _CAST = "data exception - invalid character value for cast; Value: 'hidden' in cast of expression"
 
 
-def _chains(code: str, text: str) -> list[Exception]:
+def _chains(code: str, text: str, query: str = "SELECT 1") -> list[Exception]:
     """The error under SQLAlchemy's, and the websocket driver's alone (a raw DBAPI cursor's)."""
-    wrapped = _exasol_chain(code, text)
+    wrapped = _exasol_chain(code, text, query)
     return [wrapped, getattr(wrapped, "orig")]
 
 
@@ -63,13 +63,33 @@ def test_a_statement_of_its_own_values_is_told_exasol_s_code_and_text(shape, cod
 
 @pytest.mark.parametrize("shape", [0, 1])
 @pytest.mark.parametrize(
-    ("code", "text", "sqlstate"),
+    ("code", "text", "sqlstate", "words"),
     [
-        ("22012", "data exception - division by zero", "22012"),
-        ("22018", _CAST, "22018"),
+        ("22012", "data exception - division by zero", "22012", "division by zero"),
+        ("22018", _CAST, "22018", _words_of("22018")),
     ],
 )
-def test_a_statement_over_rows_is_told_exasol_s_code_by_its_condition(shape, code, text, sqlstate):
+def test_a_statement_over_rows_is_told_exasol_s_code_by_its_condition(
+    shape, code, text, sqlstate, words
+):
     err = told(_chains(code, text)[shape], _READS)
-    assert (_sqlstate_of(err), str(err)) == (sqlstate, _words_of(sqlstate))
+    assert (_sqlstate_of(err), str(err)) == (sqlstate, words)
     assert "hidden" not in f"{err}{err!r}{err.args}"
+
+
+@pytest.mark.parametrize("shape", [0, 1])
+def test_a_mark_in_the_statement_exasol_repeats_is_not_read(shape):
+    """pyexasol's verbose text repeats the statement, whose marks a form wrote and did not raise:
+    Exasol's own code is told."""
+    query = (
+        f"SELECT CASE WHEN a = 0 THEN '{raised_text('22003', 'input is out of range')}' END FROM t"
+    )
+    err = told(_chains("22012", "data exception - division by zero", query)[shape], _READS)
+    assert (_sqlstate_of(err), str(err)) == ("22012", "division by zero")
+
+
+@pytest.mark.parametrize("shape", [0, 1])
+def test_a_mark_exasol_raised_is_read(shape):
+    raised = raised_text("22003", "input is out of range")
+    err = told(_chains("22002", f"VM error: {raised}")[shape], _READS)
+    assert (_sqlstate_of(err), str(err)) == ("22003", "input is out of range")
