@@ -1162,8 +1162,8 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         ) => {
             str_text(v, out)
         }
-        (Bv::Line | Bv::Circle, true) => shape_binary(&s(v)?, 3, out),
-        (Bv::Lseg | Bv::Box, true) => shape_binary(&s(v)?, 4, out),
+        (Bv::Line | Bv::Circle, true) => shape_binary(&s(v)?, 3, bv, out),
+        (Bv::Lseg | Bv::Box, true) => shape_binary(&s(v)?, 4, bv, out),
         (Bv::Path, true) => {
             let t = s(v)?;
             let values = floats(&t)?;
@@ -1368,7 +1368,7 @@ fn date_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
 
 /// date_send of date_out's text: days from 2000-01-01, an infinity as the int32 bound.
 fn date_send_of_text(t: &str, out: &mut Vec<u8>) -> R<()> {
-    let st = parse_stamp(t)?;
+    let st = parse_stamp(t, "date")?;
     if st.has_time {
         return Err(EncErr::Value("invalid input syntax for type date".into()));
     }
@@ -1382,7 +1382,7 @@ fn date_send_of_text(t: &str, out: &mut Vec<u8>) -> R<()> {
 /// timestamp_send of timestamp_out's text: microseconds from 2000-01-01, a timestamptz's in UTC
 /// (its text always carries its offset), an infinity as the int64 bound.
 fn timestamp_send_of_text(bv: Bv, t: &str, out: &mut Vec<u8>) -> R<()> {
-    let st = parse_stamp(t)?;
+    let st = parse_stamp(t, if bv == Bv::TimestampTz { "timestamp with time zone" } else { "timestamp" })?;
     if st.inf != 0 {
         out.extend_from_slice(&(if st.inf > 0 { i64::MAX } else { i64::MIN }).to_be_bytes());
         return Ok(());
@@ -1460,7 +1460,8 @@ fn hex_upper(n: i128) -> String {
 
 /// int(s, 16): whitespace around it, a sign, an optional 0x, underscores between digits.
 fn int_hex(s: &str) -> R<i128> {
-    let bad = || EncErr::Value("invalid literal for int() with base 16".into());
+    // REQ-2087: a pg_lsn's halves are its only hex; the message never holds the text
+    let bad = || EncErr::Value("invalid input syntax for type pg_lsn".into());
     let t = s.trim_matches(crate::is_py_space);
     let (neg, body) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -1592,10 +1593,10 @@ fn floats(t: &str) -> R<Vec<f64>> {
     Ok(values)
 }
 
-fn shape_binary(t: &str, count: usize, out: &mut Vec<u8>) -> R<()> {
+fn shape_binary(t: &str, count: usize, shape: Bv, out: &mut Vec<u8>) -> R<()> {
     let values = floats(t)?;
     if values.len() != count {
-        return Err(EncErr::Value(format!("expected {count} numbers")));
+        return Err(EncErr::Value(format!("expected {count} numbers in a {}", format!("{shape:?}").to_lowercase())));
     }
     for x in values {
         out.extend_from_slice(&x.to_be_bytes());
@@ -1903,8 +1904,9 @@ struct Stamp {
     inf: i32,
 }
 
-fn parse_stamp(t: &str) -> R<Stamp> {
-    let bad = || EncErr::Value("Invalid isoformat string".into());
+/// `what`: the type the text is read as, which its refusal names; never the text (REQ-2087).
+fn parse_stamp(t: &str, what: &str) -> R<Stamp> {
+    let bad = || EncErr::Value(format!("invalid input syntax for type {what}"));
     match t {
         "infinity" => {
             return Ok(Stamp {
@@ -2036,9 +2038,9 @@ fn bound_binary(bv: Bv, b: &str, out: &mut Vec<u8>) -> R<()> {
         Bv::Int8Range => pack_int(pyval::int_of_str(b)?, 8, true, out),
         Bv::NumRange => numeric_send(&pyval::dec_of_str(b)?, out),
         Bv::DateRange => {
-            let st = parse_stamp(b)?;
+            let st = parse_stamp(b, "date")?;
             if st.has_time {
-                return Err(EncErr::Value("Invalid isoformat string".into()));
+                return Err(EncErr::Value("invalid input syntax for type date".into()));
             }
             let v = match st.inf {
                 0 => i32::try_from(st.days).map_err(|_| EncErr::Value("date out of range".into()))?,
@@ -2049,7 +2051,7 @@ fn bound_binary(bv: Bv, b: &str, out: &mut Vec<u8>) -> R<()> {
             Ok(())
         }
         Bv::TsRange | Bv::TstzRange => {
-            let st = parse_stamp(b)?;
+            let st = parse_stamp(b, if bv == Bv::TstzRange { "timestamp with time zone" } else { "timestamp" })?;
             let v = match st.inf {
                 0 => {
                     if bv == Bv::TstzRange && st.offset.is_none() {
@@ -2121,7 +2123,7 @@ fn multirange_binary(range: Bv, t: &str, out: &mut Vec<u8>) -> R<()> {
 /// time.fromisoformat of a timetz's text (its offset given minutes when it has none): the clock
 /// and the offset.
 fn timetz_of_str(t: &str) -> R<(i64, Option<i32>)> {
-    let st = parse_stamp(&format!("2000-01-01 {t}"))?;
+    let st = parse_stamp(&format!("2000-01-01 {t}"), "time with time zone")?;
     let off = st.offset;
     // the clock on 2000-01-01, day 0: up to timetz_in's 24:00:00, the end of the day
     let local = st.micros + off.unwrap_or(0) as i64 * 1_000_000;

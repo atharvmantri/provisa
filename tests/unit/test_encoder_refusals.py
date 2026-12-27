@@ -32,6 +32,8 @@ from provisa._encoders import json as json_encoders
 from provisa._encoders import pgwire as pgwire_encoder
 from provisa.executor import json_encoders as je
 from provisa.executor.serialize import integer_value
+from provisa.grpc.server import _nodes_field
+from provisa.pgwire.server import _null_alone
 from tests.unit.grpc_encoder.python_ref import bound_service, rows_encode, rust_encode
 from tests.unit.json_encoder.cases import C
 
@@ -57,6 +59,19 @@ def _odata(values: pa.Array, edm: str) -> bytes:
     )
 
 
+def _expanded(
+    ids: list, lines: list[str], *, collection: bool, page: int, fields: tuple = ("id",)
+) -> bytes:
+    """An Order read with its ``lines`` expanded from the JSON text a subquery wrote."""
+    batch = pa.record_batch({"id": pa.array(ids), "lines": pa.array(lines)})
+    target = ("Line", {"n": "Edm.Int32"}, ["n"], [])
+    plan = ("lines", collection, page, ["id"], "", target)
+    entity = ("Order", {"id": "Edm.Int32"}, list(fields), [plan])
+    return je.odata(
+        [batch], ["id", "lines"], entity, context="c", count=None, page=10, next_link="", root="r"
+    )
+
+
 def _rest(batches: Any, column: Any) -> Any:  # noqa: ANN401 — Arrow batches or a row result's rows
     return je.rest(batches, [column])
 
@@ -78,6 +93,11 @@ def _grpc_arrow(column: str, values: pa.Array, masks: list | None = None) -> Cal
     return lambda: rust_encode(
         _wire(), "Orders", [pa.RecordBatch.from_arrays([values], names=[column])], masks=masks
     )
+
+
+def _grpc_nodes(node: dict) -> bytes:
+    wire = _wire()
+    return _nodes_field(wire.OrdersGroupByRow, wire.Orders, [node])
 
 
 def _pg(
@@ -161,6 +181,27 @@ REFUSALS = [
         lambda: _odata(pa.array([7731.5]), "Edm.Binary"),
         ("'v'", "Edm.Binary"),
     ),
+    # ---- JSON: OData's expansions, and a key in a nextLink
+    Refusal(
+        "odata-expansion-not-a-list",
+        lambda: _expanded([1], ['{"n": 7731}'], collection=True, page=5),
+        ("'lines'", "Line"),
+    ),
+    Refusal(
+        "odata-expansion-not-a-mapping",
+        lambda: _expanded([1], ["[7731]"], collection=False, page=0),
+        ("'lines'", "Line"),
+    ),
+    Refusal(
+        "odata-expansion-row-not-a-mapping",
+        lambda: _expanded([1], ["[7731]"], collection=True, page=5),
+        ("'lines'", "Line"),
+    ),
+    Refusal(
+        "odata-next-link-key",
+        lambda: _expanded(["zq7731"], ['[{"n": 1}, {"n": 2}]'], collection=True, page=1, fields=()),
+        ("'id'", "Edm.Int32"),
+    ),
     # ---- gRPC
     Refusal("grpc-int-text", _grpc_row("id", "zq7731"), ('"id"', "int64")),
     Refusal("grpc-int-underscore", _grpc_row("id", "7731_"), ('"id"', "int64")),
@@ -203,13 +244,19 @@ REFUSALS = [
         ('"payload"', "string"),
         (r"dbff",),
     ),
+    Refusal("grpc-node-int-text", lambda: _grpc_nodes({"id": "zq7731"}), ('"id"', "int64")),
+    Refusal(
+        "grpc-node-timestamp-text",
+        lambda: _grpc_nodes({"created": "zq7731"}),
+        ('"created"', "Timestamp"),
+    ),
     # ---- pgwire
-    Refusal("pg-uuid-hex", _pg("zq773100000000000000000000000000", "UUID"), ()),
+    Refusal("pg-uuid-hex", _pg("zq773100000000000000000000000000", "UUID"), ("UUID",)),
     Refusal("pg-array-text", _pg("{zq7731}", "MONEYARRAY"), ("MONEY",)),
     Refusal("pg-array-int-element", _pg("{zq7731}", "INTEGERARRAY"), ("int",)),
     Refusal("pg-array-float-element", _pg("{zq7731}", "FLOATARRAY"), ("float",)),
-    Refusal("pg-decimal-text", _pg("zq7731", "DECIMAL"), ()),
-    Refusal("pg-date-text", _pg("zq7731", "DATE"), ()),
+    Refusal("pg-decimal-text", _pg("zq7731", "DECIMAL"), ("type numeric",)),
+    Refusal("pg-date-text", _pg("zq7731", "DATE"), ("type date",)),
     Refusal(
         "pg-date-with-time", _pg("2024-01-02 10:07:31", "DATE"), ("date",), (r"7731", r"10:07:31")
     ),
@@ -220,30 +267,35 @@ REFUSALS = [
         (r"7731", r"10:07:31"),
     ),
     Refusal("pg-time-text", _pg("zq7731", "TIME"), ("time",)),
-    Refusal("pg-timetz-text", _pg("zq7731", "TIMETZ"), ()),
+    Refusal("pg-timetz-text", _pg("zq7731", "TIMETZ"), ("type time with time zone",)),
     Refusal(
         "pg-timetz-past-a-day",
         _pg("24:07:31+00", "TIMETZ"),
         ("time with time zone",),
         (r"24:07:31",),
     ),
-    Refusal("pg-shape-count", _pg("zq7731", "CIRCLE"), ()),
+    Refusal("pg-shape-count", _pg("zq7731", "CIRCLE"), ("circle",)),
     Refusal("pg-bit-text", _pg("01zq7731", "BIT"), ("bit",)),
     Refusal("pg-address-text", _pg("zq7731", "INET"), ("IPv4",)),
     Refusal("pg-network-host-bits", _pg("10.7.7.31/8", "CIDR"), ("host bits",), (r"10\.7\.7\.31",)),
     Refusal("pg-range-text", _pg("zq7731", "INT4RANGE"), ("range",)),
     Refusal("pg-range-int-bound", _pg("[zq7731,5)", "INT4RANGE"), ("int",)),
-    Refusal("pg-range-numeric-bound", _pg("[2.5zq7731,5)", "NUMRANGE"), ()),
+    Refusal("pg-range-numeric-bound", _pg("[2.5zq7731,5)", "NUMRANGE"), ("type numeric",)),
     Refusal(
         "pg-range-date-bound-with-time",
         _pg("[2024-01-02 10:07:31,2024-02-01)", "DATERANGE"),
-        (),
+        ("type date",),
         (r"7731", r"10:07:31"),
     ),
     Refusal("pg-tsvector-text", _pg("zq7731", "TSVECTOR"), ("tsvector",)),
+    Refusal("pg-tsquery-text", _pg("& zq7731", "TSQUERY"), ("tsquery",)),
+    Refusal("pg-lsn-text", _pg("zq/7731", "PG_LSN"), ("pg_lsn",)),
     Refusal("pg-xid-text", _pg("zq7731", "XID"), ("int",)),
     Refusal("pg-coerce-int", _pg("zq7731", "INTEGER", 0, [["int"]]), ("int",)),
     Refusal("pg-coerce-float", _pg("zq7731", "FLOAT", 0, [["float"]]), ("float",)),
+    Refusal("pg-coerce-decimal", _pg("zq7731", "DECIMAL", 0, [["decimal"]]), ("type numeric",)),
+    Refusal("pg-coerce-no-type", _pg(7731, "TEXT", 0, [["null_alone"]]), ("int",)),
+    Refusal("pg-server-no-type", lambda: _null_alone(7731), ("int",)),
     Refusal("pg-coerce-interval", _pg("zq7731", "INTERVAL", 0, [["interval_text"]]), ("interval",)),
     Refusal("pg-coerce-clock", _pg("zq7731", "TIME", 0, [["clock_text"]]), ("time",)),
     Refusal("pg-coerce-json", _pg("zq7731", "JSONB", 0, [["jsonb_out"]]), ("JSON",)),

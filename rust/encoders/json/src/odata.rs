@@ -67,11 +67,12 @@ impl Edm {
     }
 }
 
-/// A property's refusal as it is told: the property and its Edm type ahead of what was refused,
-/// in words that never hold the value, for the message reaches a client and the log (REQ-2087).
-fn named(field: &str, edm: Edm) -> impl Fn(Error) -> Error + '_ {
+/// A property's refusal as it is told: the property and its type (an Edm type, or the entity an
+/// expansion holds) ahead of what was refused, in words that never hold the value, for the message
+/// reaches a client and the log (REQ-2087).
+fn named<'a>(field: &'a str, of_type: &'a str) -> impl Fn(Error) -> Error + 'a {
     move |e| match e {
-        Error::Value(m) => Error::Value(format!("field '{field}' ({}): {m}", edm.name())),
+        Error::Value(m) => Error::Value(format!("field '{field}' ({of_type}): {m}")),
         other => other,
     }
 }
@@ -959,11 +960,11 @@ impl Writer<'_> {
             let edm = edm.ok_or_else(|| Error::Value(format!("KeyError: '{name}'")))?;
             let v = get(values, name)?;
             key(out, name.as_bytes())?;
-            write_edm(out, v, edm, depth).map_err(named(name, edm))?;
+            write_edm(out, v, edm, depth).map_err(named(name, edm.name()))?;
         }
         for plan in &e.plans {
             let mut b = Vec::new();
-            let link = self.expanded(&mut b, values, e, plan, depth)?;
+            let link = self.expanded(&mut b, values, e, plan, depth).map_err(named(&plan.name, &plan.target.name))?;
             key(out, plan.name.as_bytes())?;
             out.extend_from_slice(&b);
             if let Some(l) = link {
@@ -1028,12 +1029,12 @@ impl Writer<'_> {
         for name in &e.fields {
             let edm = *e.types.get(name).ok_or_else(|| Error::Value(format!("KeyError: '{name}'")))?;
             let mut b = Vec::new();
-            write_edm(&mut b, get(values, name)?, edm, depth).map_err(named(name, edm))?;
+            write_edm(&mut b, get(values, name)?, edm, depth).map_err(named(name, edm.name()))?;
             set(name.as_bytes().to_vec(), b);
         }
         for plan in &e.plans {
             let mut b = Vec::new();
-            let link = self.expanded(&mut b, values, e, plan, depth)?;
+            let link = self.expanded(&mut b, values, e, plan, depth).map_err(named(&plan.name, &plan.target.name))?;
             set(plan.name.as_bytes().to_vec(), b);
             if let Some(l) = link {
                 let mut lb = Vec::new();
@@ -1076,7 +1077,7 @@ impl Writer<'_> {
                 address.push_str(k);
                 address.push('=');
             }
-            key_literal(&mut address, get(values, k)?, edm).map_err(named(k, edm))?;
+            key_literal(&mut address, get(values, k)?, edm).map_err(named(k, edm.name()))?;
         }
         address.push(')');
         Ok(format!("{}/{}/{}{}", self.root, quote(&address), plan.name, plan.link_query))

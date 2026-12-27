@@ -1377,7 +1377,7 @@ pub fn float_of_str(s: &str) -> R<f64> {
 
 /// Decimal(s) of a str.
 pub fn dec_of_str(s: &str) -> R<Dec> {
-    let bad = || EncErr::Value("[<class 'decimal.ConversionSyntax'>]".into());
+    let bad = || EncErr::Value("invalid input syntax for type numeric".into());
     let trimmed: String = s.trim_matches(is_py_space).to_string();
     let mut t = String::with_capacity(trimmed.len());
     for c in trimmed.chars() {
