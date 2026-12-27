@@ -79,12 +79,19 @@ pub fn body<'a>(query_string: Option<&'a str>, sent: &[(&str, &str)], body: &'a 
             (only_query(string.as_bytes())?, false)
         }
         None => {
-            let kind = once(sent, "content-type")??;
-            let kind = kind.split(';').next().unwrap_or_default().trim_matches([' ', '\t']).to_ascii_lowercase();
+            let sent_kind = once(sent, "content-type")??;
+            let first = sent_kind.split(';').next().unwrap_or_default().trim_matches([' ', '\t']);
+            let kind = first.to_ascii_lowercase();
             match kind.as_str() {
                 "application/sparql-query" => (Cow::Borrowed(std::str::from_utf8(body).ok()?), false),
-                // Python reads a byte past ASCII in a form as Latin-1.
-                "application/x-www-form-urlencoded" if body.is_ascii() => (only_query(body)?, true),
+                // Python reads a byte past ASCII in a form as Latin-1. Starlette reads the form's
+                // fields only where python_multipart.parse_options_header names the type: past a
+                // ';' that function keeps the type's case, so only the exact name is read there.
+                "application/x-www-form-urlencoded"
+                    if body.is_ascii() && (!sent_kind.contains(';') || first == kind) =>
+                {
+                    (only_query(body)?, true)
+                }
                 _ => return None,
             }
         }

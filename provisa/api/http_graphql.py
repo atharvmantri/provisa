@@ -42,6 +42,7 @@ deadline, as a PostgreSQL read waits for its connection."""
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import contextlib
 import contextvars
@@ -532,12 +533,16 @@ class _Serving:
         with self._lock:
             held = [o for o in self._glossaries if o in self._orgs and len(self._orgs[o])]
         versions: dict[str, Any] = {}
+        # The reads answer within one interval, or are unread: a read that hangs would hold the
+        # tend loop, and with it the end of every kept read (docs/arch/compiled-operations.md).
+        deadline = asyncio.get_running_loop().time() + kept_reads.TEND_S
         for org_id in held:
             try:
-                # A kept read is of an org's production environment (kept_reads.check_org).
-                with serving(org_id, PROD):
-                    async with state.model_db.acquire() as conn:
-                        versions[org_id] = await glossary_version(conn)
+                async with asyncio.timeout_at(deadline):
+                    # A kept read is of an org's production environment (kept_reads.check_org).
+                    with serving(org_id, PROD):
+                        async with state.model_db.acquire() as conn:
+                            versions[org_id] = await glossary_version(conn)
             except Exception:
                 # Unknown is not unchanged: nothing is served until the control plane answers,
                 # and Python's own read of the version decides each SPARQL request.
