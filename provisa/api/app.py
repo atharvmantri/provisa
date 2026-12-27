@@ -5773,6 +5773,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     reopen_background()
     refresh_gate.reopen()
+    source_watch.reopen()  # REQ-1914: a build after the stop above started no watch
     reset_current_org(_boot_org_token)
 
 
