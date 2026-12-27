@@ -54,6 +54,11 @@ export const patternsOf = (query: string): string => outside(codeOf(query), "[{"
 const clause = (words: string): RegExp =>
   new RegExp(String.raw`(?<![.:|$\w]|\b(?:STARTS|ENDS)\s+)(?:${words})\b`, "gi");
 
+/** Whether ``query`` may change what it reads, so that a part of it repeated would do so twice. A
+ * procedure (CALL) may. */
+export const mayWrite = (query: string): boolean =>
+  clause("CREATE|MERGE|SET|DELETE|REMOVE|FOREACH|CALL").test(clausesOf(query));
+
 /** ``query``'s UNION branches and the words joining them; one branch for a query with none. */
 export function branchesOf(query: string): { branches: string[]; joins: string[] } {
   const branches: string[] = [];
@@ -84,8 +89,14 @@ export function lastReturn(query: string): { before: string; own: string; paging
   };
 }
 
+/** The LIMIT of ``paging`` (a ``lastReturn``'s), without its ORDER BY and SKIP; "" for none. */
+export function limitOf(paging: string): string {
+  const at = clausesOf(paging).search(clause("LIMIT"));
+  return at < 0 ? "" : paging.slice(at).trim();
+}
+
 /** The items of a projection, its DISTINCT left off. */
-function itemsOf(own: string): string[] {
+export function itemsOf(own: string): string[] {
   const clauses = clausesOf(own);
   const items: string[] = [];
   let from = /^DISTINCT\s/i.exec(own)?.[0].length ?? 0;

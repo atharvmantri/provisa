@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook '{{name}}' nicht gefunden",
       "written_table_not_registered": "'{{table}}' ist keine registrierte Tabelle der Quelle '{{source_id}}'",
       "function_exists": "Die Funktion '{{name}}' existiert bereits",
+      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
       "webhook_exists": "Der Webhook '{{name}}' existiert bereits",
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
@@ -224,7 +225,8 @@
     },
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
-      "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich."
+      "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich.",
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken."
     },
     "front_door": {
       "coordinator_waking": "Die Umgebung startet. Sie ist in etwa fünf Minuten bereit.",
@@ -622,7 +624,8 @@
       "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
-      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus"
+      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -748,7 +751,8 @@
       "undefined_variable_properties": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestions}}? Jede ist an ein Label mit einer Eigenschaft {{variable}} gebunden.",
       "non_finite_number": "Die Antwort enthält eine Zahl, die JSON nicht darstellen kann: {{column}} ist {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat und toBoolean für einen Wert, der sich möglicherweise nicht umwandeln lässt, erfordern auf dieser Engine PostgreSQL 16 oder neuer.",
-      "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}"
+      "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",
+      "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht."
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",
@@ -1185,11 +1189,18 @@
     "agents": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite"
+      "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
+      "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
+      "name_taken": "Nicht gespeichert: {{reason}}",
+      "in_use": "Nicht gelöscht: {{reason}}",
+      "call_refused": "Der Agent {{name}}: {{reason}}",
+      "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",
+      "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",
@@ -1208,6 +1219,17 @@
     },
     "nl": {
       "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
+    },
+    "dashboard": {
+      "unknown_period": "Es gibt keinen Zeitraum {{period}}: Wählen Sie 24h, 7d oder 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Wählen Sie, was mit mindestens einem Namen geschehen soll: hinzufügen, zum Alias machen, behalten oder ablehnen.",
+      "entity_not_listed": "{{type}} wird nicht gegen die Entität {{entity}} aufgelöst.",
+      "entity_closed": "Die Entität {{entity}} ist geschlossen: Nur ihre maßgeblichen Quellen fügen ihr Zeilen hinzu.",
+      "name_never_matches": "{{name}} kann nie mit der Entität {{entity}} übereinstimmen: Ihre Namensregeln oder ausgeschlossenen Namen verhindern es.",
+      "alias_of_no_row": "{{name}} ist keine eigene Zeile in {{entity}}, daher kann kein Name ein Alias davon sein.",
+      "alias_of_other_type": "Nur ein Name von {{entity}} kann ein Alias einer ihrer Zeilen sein."
     }
   }
 }

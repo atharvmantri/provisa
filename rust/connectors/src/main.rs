@@ -12,6 +12,8 @@ mod body;
 #[cfg(unix)]
 mod document;
 #[cfg(unix)]
+mod druid;
+#[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
 mod host;
@@ -29,6 +31,8 @@ mod rows;
 mod secret;
 #[cfg(unix)]
 mod served;
+#[cfg(unix)]
+mod trino;
 #[cfg(unix)]
 mod unicode;
 #[cfg(unix)]

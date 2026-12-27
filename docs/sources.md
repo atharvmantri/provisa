@@ -26,7 +26,7 @@ Every query ends up running through the federation engine, which is what lets an
 
 ## All Sources
 
-Provisa registers **85** source types, the ones the Sources form offers. The tables below cover all 85; the index is the count.
+Provisa registers **86** source types, the ones the Sources form offers. The tables below cover all 86; the index is the count.
 
 | # | Group | Source types |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa registers **85** source types, the ones the Sources form offers. The tab
 | 52–56 | [File-based](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observability & other](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [Enterprise SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–79 | [API sources](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
-| 80 | [GovData](#govdata) | `govdata` |
-| 81–82 | [Data quality checkers](#data-quality-checkers) | `soda`, `great_expectations` |
-| 83 | [Data profiler](#data-profiler) | `data_profiler` |
-| 84 | [Kaggle datasets](#kaggle-datasets) | Kaggle (staged via Sources form; registers as a `files` source; see [Kaggle datasets](#kaggle-datasets)) |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia (registers as a `files` source that crawls the named pages; see [Wikipedia](#wikipedia)) |
+| 68–80 | [API sources](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker (see [Looker](#looker)), SAP |
+| 81 | [GovData](#govdata) | `govdata` |
+| 82–83 | [Data quality checkers](#data-quality-checkers) | `soda`, `great_expectations` |
+| 84 | [Data profiler](#data-profiler) | `data_profiler` |
+| 85 | [Kaggle datasets](#kaggle-datasets) | Kaggle (staged via Sources form; registers as a `files` source; see [Kaggle datasets](#kaggle-datasets)) |
+| 86 | [Wikipedia](#wikipedia) | Wikipedia (registers as a `files` source that crawls the named pages; see [Wikipedia](#wikipedia)) |
 
 Reference for every source type Provisa supports. "Direct driver" means single-source queries execute against the source natively (sub-100ms). "Connector Name" is the federated connector used when the source participates in multi-source JOINs.
 
@@ -1120,6 +1120,23 @@ WHERE t.columns @> jsonb_build_array(
 The same pattern finds owners that differ between the catalog and your domains, and tables certified in one and missing from the other.
 
 Until a brand exists for another catalog, you can add it as a plain OpenAPI source with its own base URL and specification URL.
+
+#### Looker {: #looker }
+
+Looker is a branded source carried by `openapi`. It appears in the Sources form as Looker, under Enterprise. You read what Looker holds about your data: its LookML models and explores, with their fields and joins, and its looks and dashboards.
+
+| Setting | Value |
+|---|---|
+| Base URL | The address of your Looker instance, such as `https://example.cloud.looker.com`, with no trailing slash |
+| API called at | `<base URL>/api/4.0` |
+| Credential | An API key pair: the client id and client secret of a Looker user |
+| Credential checked with | `GET /api/4.0/user` |
+
+Provisa exchanges the key pair for an access token at `<base URL>/api/4.0/login` and sends that token with each call. The specification is the one Looker publishes for API 4.0. It ships with Provisa and is not fetched when you add the source.
+
+Adding the source registers no tables. As with any OpenAPI source, each `GET` operation is a table on offer and each other operation is a command on offer, and you register the ones you want.
+
+Looker answers with what the key pair's user may see. To read the SQL behind an explore's fields, give that user a role with the `see_lookml` permission on the model.
 
 #### Exclusions on a specification-built source
 

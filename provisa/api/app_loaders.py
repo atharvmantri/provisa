@@ -1838,8 +1838,8 @@ async def _load_kept(conn: Any) -> None:  # REQ-1942
     from provisa.api.app import state
     from provisa.core.env_changes import conform, log_name, logged
     from provisa.core.environments import PROD, org_schema
-    from provisa.core.ir_types import to_ir
     from provisa.core.request_context import require_current_org
+    from provisa.pgwire.kept_mutations import log_types
 
     runtime = state._active_runtime()
     if runtime.env == PROD:
@@ -1854,22 +1854,28 @@ async def _load_kept(conn: Any) -> None:  # REQ-1942
         kept: dict[int, tuple[tuple[str, ...], list[str]]] = {}
         for table_id in sorted(tables):
             rows = (
-                await conn.execute_core(
-                    select(
-                        _table_columns_t.c.column_name,
-                        _table_columns_t.c.data_type,
-                        _table_columns_t.c.is_primary_key,
+                (
+                    await conn.execute_core(
+                        select(
+                            _table_columns_t.c.column_name,
+                            _table_columns_t.c.data_type,
+                            _table_columns_t.c.is_primary_key,
+                            _table_columns_t.c.native_type,
+                            _table_columns_t.c.embedding,
+                        )
+                        .where(_table_columns_t.c.table_id == table_id)
+                        .order_by(_table_columns_t.c.id)
                     )
-                    .where(_table_columns_t.c.table_id == table_id)
-                    .order_by(_table_columns_t.c.id)
                 )
-            ).fetchall()
-            key = [r[0] for r in rows if r[2]]
+                .mappings()
+                .fetchall()
+            )
+            key = [r["column_name"] for r in rows if r["is_primary_key"]]
             if not key:
                 raise RuntimeError(
                     f"table {table_id} has kept mutations but no primary key to apply them by"
                 )
-            await conform(logs, schema, table_id, [(r[0], to_ir(r[1])) for r in rows])
+            await conform(logs, schema, table_id, log_types(rows, runtime.tenant_db, state))
             kept[table_id] = (("provisa_admin", schema, log_name(table_id)), key)
     runtime.kept = kept
 
@@ -1970,6 +1976,7 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "arguments": _json_list(r["arguments"]),
             "visible_to": _json_list(r["visible_to"]),
             "language_bindings": _json_dict(r["language_bindings"]),  # REQ-2168
+            "hints": _json_dict(r["hints"]),  # REQ-2478
         }
         for r in fn_rows
     ]
@@ -2001,6 +2008,11 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
         if f["impl_kind"] == COLUMN_TRANSFORM
     }
     tracked_functions = [f for f in tracked_functions if f["impl_kind"] != COLUMN_TRANSFORM]
+    # REQ-2478: an agent is a command, and saving one is all the registering there is.
+    from provisa.agents.as_command import command_of
+    from provisa.core.repositories import agent as _agent_repo
+
+    tracked_functions += [command_of(a) for a in await _agent_repo.list_all(conn)]
     # REQ-2001: a statement command's contract, derived again at every build; one whose statement
     # no longer resolves against the model carries why (contract.broken), and a call is refused.
     from provisa.compiler.statement_contract import derive as _derive_contract
@@ -2022,6 +2034,7 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "arguments": _json_list(r["arguments"]),
             "inline_return_type": _json_list(r["inline_return_type"]),
             "visible_to": _json_list(r["visible_to"]),
+            "hints": _json_dict(r["hints"]),  # REQ-2478
         }
         for r in wh_rows
     ]

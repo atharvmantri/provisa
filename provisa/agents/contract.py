@@ -58,17 +58,29 @@ from pydantic import (
     model_validator,
 )
 
+#: The columns of the one row an image is, its content in base64.
+IMAGE_COLUMNS = ("media_type", "content", "caption")
+
 ValueType = Literal["text", "number", "boolean", "date", "choice", "choices", "domains"]
-ResultType = Literal["rows", "estimates", "text"]
+ResultType = Literal["rows", "estimates", "text", "image"]
 Width = Literal["whole", "half", "third"]
 #: How a person sees the one conversation: its results as they stand now, or all of it.
 View = Literal["results", "chat"]
 
 #: The value every start takes; no further value may be called this.
 QUESTION = "question"
+#: What a call of the agent as a command (``agents.as_command``) names the wanted result by; no
+#: value a call passes may be called this either.
+RESULT = "result"
 
 #: The languages an answer's queries are written in (``provisa.nl.job.NlTarget``).
 QUERY_LANGUAGES = ("cypher", "graphql", "sql", "grpc", "jsonapi", "openapi")
+
+#: The settings of these names are the query generator's own (``search_commands``): whether it
+#: follows the model's definitions strictly, and the languages it writes a query in. Provisa keeps
+#: them itself, whatever the agent's model says, so each has one type.
+STRICT, LANGUAGES = "strict", "languages"
+GENERATOR_SETTINGS: dict[str, ValueType] = {STRICT: "boolean", LANGUAGES: "choices"}
 
 
 def value_refusal(
@@ -183,12 +195,48 @@ class AskValue(_TypedValue):
     required: bool = False
 
 
+class ChartOf(_Declared):
+    """A chart Provisa draws from a result of rows of the same answer, as the chart widget draws
+    it: no model is called, so picture and rows agree (REQ-2478)."""
+
+    result: str
+    kind: Literal["bar"] = "bar"
+    # The columns of the result: what each bar is of, and how long it is.
+    category: str = Field(min_length=1)
+    measure: str = Field(min_length=1)
+
+
+class ImageSource(_Declared):
+    """Where an image comes from: a chart of a result, or a command the agent uses."""
+
+    chart: ChartOf | None = None
+    command: str | None = None
+
+    @model_validator(mode="after")
+    def _is_one_of_them(self) -> "ImageSource":
+        if (self.chart is None) == (not self.command):
+            raise ValueError("an image comes from a chart of a result or from a command: name one")
+        return self
+
+
 class AgentResult(_Named):
     """A named typed value the agent returns and keeps current. How it is drawn is the layout's."""
 
     type: ResultType
     # What it holds and what should change it, in plain words: what the agent judges by.
     description: str = ""
+    # Of an image, where it comes from.
+    source: ImageSource | None = None
+
+    @model_validator(mode="after")
+    def _an_image_has_a_source(self) -> "AgentResult":
+        if (self.type == "image") != (self.source is not None):
+            raise ValueError(
+                f"the image {self.name!r} says where it comes from"
+                if self.type == "image"
+                else f"the result {self.name!r} is no image and has no source"
+            )
+        return self
 
 
 class Estimate(_Named):
@@ -255,6 +303,8 @@ def _of(result_type: ResultType) -> Parameter:
 
 
 _EXPANDED = _shown("expanded", False)
+#: Drawn at the foot of the question box, where the page has one, and not in a row of its own.
+_IN_BOX = _shown("in_box", False)
 
 WIDGETS: tuple[Widget, ...] = (
     Widget(
@@ -266,8 +316,9 @@ WIDGETS: tuple[Widget, ...] = (
     Widget(
         name="guidance",
         group="ask",
-        shows="text for the person asking",
-        parameters=(Parameter(name="text", type="text", required=True),),
+        shows="text for the person asking; with none given, how to put a question well",
+        # folded: a link that opens it.
+        parameters=(Parameter(name="text", type="text", default=""), _shown("folded", False)),
     ),
     Widget(
         name="question_box",
@@ -285,13 +336,20 @@ WIDGETS: tuple[Widget, ...] = (
             ),
         ),
     ),
-    Widget(name="domains", group="ask", shows="the domains the question is asked within"),
-    Widget(name="role", group="ask", shows="the role the question is asked as"),
+    Widget(
+        name="domains",
+        group="ask",
+        shows="the domains the question is asked within",
+        parameters=(_IN_BOX,),
+    ),
+    Widget(
+        name="role", group="ask", shows="the role the question is asked as", parameters=(_IN_BOX,)
+    ),
     Widget(
         name="setting",
         group="ask",
         shows="one of the agent's settings",
-        parameters=(Parameter(name="setting", type="setting", required=True),),
+        parameters=(Parameter(name="setting", type="setting", required=True), _IN_BOX),
     ),
     Widget(
         name="answer_heading",
@@ -301,7 +359,19 @@ WIDGETS: tuple[Widget, ...] = (
     ),
     Widget(name="text", group="answer", shows="a text", parameters=(_of("text"),)),
     Widget(name="table", group="answer", shows="rows as a table", parameters=(_of("rows"),)),
-    Widget(name="chart", group="answer", shows="rows as a chart", parameters=(_of("rows"),)),
+    Widget(
+        name="chart",
+        group="answer",
+        shows="rows as a chart, or, with a switch between the two, as a table where a chart does "
+        "not suit them",
+        parameters=(_of("rows"), _shown("table_switch", False)),
+    ),
+    Widget(
+        name="image",
+        group="answer",
+        shows="an image, with its caption",
+        parameters=(_of("image"),),
+    ),
     Widget(
         name="estimates",
         group="answer",
@@ -375,23 +445,55 @@ class AgentContract(_Declared):
     @model_validator(mode="after")
     def _names_each_once(self) -> "AgentContract":
         for what, names in (
-            ("value", [QUESTION, *(v.name for v in self.ask)]),
+            ("value", [QUESTION, RESULT, *(v.name for v in self.ask)]),
             ("result", [r.name for r in self.results]),
         ):
             if twice := named_twice(names):
                 raise ValueError(f"the contract declares the {what} {twice} more than once")
         return self
 
+    @model_validator(mode="after")
+    def _charts_are_of_its_rows(self) -> "AgentContract":
+        rows = {r.name for r in self.results if r.type == "rows"}
+        for result in self.images():
+            assert result.source is not None  # an image has one
+            chart = result.source.chart
+            if chart is not None and chart.result not in rows:
+                raise ValueError(
+                    f"the image {result.name!r} is a chart of {chart.result!r}, which is no result "
+                    "of rows of the contract"
+                )
+        return self
+
+    def images(self) -> list[AgentResult]:
+        return [r for r in self.results if r.type == "image"]
+
+
+def images_refusal(contract: AgentContract, commands: Iterable[str]) -> str | None:
+    """Why an agent that uses ``commands`` cannot have the images of ``contract``, or None."""
+    used = set(commands)
+    for result in contract.images():
+        command = result.source.command if result.source else None
+        if command and command not in used:
+            return f"the image {result.name!r} comes from the command {command!r}, which it does not use"
+    return None
+
 
 def settings_refusal(settings: Sequence[AgentSetting], contract: AgentContract) -> str | None:
     """Why ``settings`` cannot be those of an agent with ``contract``, or None when they can."""
     if twice := named_twice([s.name for s in settings]):
         return f"the setting {twice} is declared more than once"
-    asked = {QUESTION, *(v.name for v in contract.ask)}
+    asked = {QUESTION, RESULT, *(v.name for v in contract.ask)}
     both = [s.name for s in settings if s.setter == "person" and s.name in asked]
     if both:
         # Each is an argument of a call, and a call has one argument of a name.
         return f"the setting {both[0]} has the name of a value the agent asks for"
+    for setting in settings:
+        type_ = GENERATOR_SETTINGS.get(setting.name)
+        if type_ is not None and setting.type != type_:
+            return f"the setting {setting.name} is the query generator's and is a {type_}"
+        if setting.name == LANGUAGES and not set(setting.options) <= set(QUERY_LANGUAGES):
+            return f"the setting {LANGUAGES} is made of {', '.join(QUERY_LANGUAGES)}"
     return None
 
 
@@ -495,9 +597,31 @@ def _rows_named(rows: list[dict[str, Any]], path: str) -> tuple[Any, str]:
     else:
         found, column = [], ""
     if not found or column not in found[0]:
-        raise LookupError("which is no row and column of it; rows are counted from 0")
+        columns = f", and its columns are {', '.join(rows[0])}" if rows else ""
+        raise LookupError(f"which is no row and column of it; rows are counted from 0{columns}")
     words = re.findall(r"%|[A-Z]?[a-z]+|[A-Z]+", column)
     return found[0][column], words[-1] if words else ""
+
+
+def _image_made(value: Any) -> dict[str, str]:
+    refusal = "takes an image: its media type, its content in base64 and a caption in words"
+    if not isinstance(value, Mapping) or value.keys() != set(IMAGE_COLUMNS):
+        raise ValueError(refusal)
+    if any(not isinstance(v, str) for v in value.values()):
+        raise ValueError(refusal)
+    if not value["media_type"].startswith("image/"):
+        raise ValueError(f"{refusal}; {value['media_type']!r} is no type of image")
+    return {column: value[column] for column in IMAGE_COLUMNS}
+
+
+def image_of(rows: Any) -> dict[str, str] | None:
+    """The image ``rows`` are, one row of :data:`IMAGE_COLUMNS`, or None when they are none."""
+    if not isinstance(rows, list) or len(rows) != 1:
+        return None
+    try:
+        return _image_made(rows[0])
+    except ValueError:  # any other row of any other command
+        return None
 
 
 def _estimates_made(value: Any) -> list[dict[str, Any]]:
@@ -526,20 +650,23 @@ def _estimates_named(estimates: list[dict[str, Any]], path: str) -> tuple[Any, s
 @dataclass(frozen=True)
 class ResultKind:
     """What a type of result is: the widget a plain page draws it with; ``made``, its value checked
-    (ValueError says what it takes); and ``named``, the value a text names by a path in it, with its
-    unit (LookupError when there is none), or None for a type no text names a value of."""
+    (ValueError says what it takes); ``named``, the value a text names by a path in it, with its
+    unit (LookupError when there is none), or None for a type no text names a value of; and
+    ``paths``, how such a path is written."""
 
     widget: str
     made: Callable[[Any], Any]
     named: Callable[[Any, str], tuple[Any, str]] | None = None
+    paths: tuple[str, ...] = ()
 
 
 #: Every type of result, in one place. A further one is an entry here and in :data:`ResultType`,
 #: and the widget that draws it.
 RESULT_KINDS: dict[ResultType, ResultKind] = {
-    "rows": ResultKind("table", _rows_made, _rows_named),
-    "estimates": ResultKind("estimates", _estimates_made, _estimates_named),
+    "rows": ResultKind("table", _rows_made, _rows_named, ("[column=value].column", ".0.column")),
+    "estimates": ResultKind("estimates", _estimates_made, _estimates_named, (".estimate",)),
     "text": ResultKind("text", _text_made),
+    "image": ResultKind("image", _image_made),
 }
 
 #: How a text names the value it writes: ``{{result.estimate}}``, ``{{result.estimate.low}}``,
@@ -678,7 +805,7 @@ def answer_made(contract: AgentContract, given: Mapping[str, Any]) -> dict[str, 
         units = {e["unit"] for n, t in declared.items() if t == "estimates" for e in made[n]}
         for name, type_ in declared.items():
             if type_ == "text":
-                _refuse_unnamed_figures(name, made[name], units)
+                _refuse_unnamed_figures(name, made[name], units, ways_to_name(contract))
         answer_filled(contract, made)  # every reference is to a value that is there
     return made
 
@@ -701,8 +828,21 @@ def _has_prose(contract: AgentContract) -> bool:
     return any(RESULT_KINDS[r.type].named is not None for r in contract.returned())
 
 
-def _refuse_unnamed_figures(name: str, text: str, units: Iterable[str]) -> None:
-    """``units`` are those of the answer's estimates: a number before one of them is an amount."""
+def ways_to_name(contract: AgentContract) -> list[str]:
+    """How a text of ``contract`` writes a value of each of its results, by the result's own name:
+    ``{{answer.0.column}}``. Empty for one whose results are all text."""
+    return [
+        f"{{{{{r.name}{path}}}}}"
+        for r in contract.returned()
+        for path in RESULT_KINDS[r.type].paths
+    ]
+
+
+def _refuse_unnamed_figures(
+    name: str, text: str, units: Iterable[str], ways: Sequence[str]
+) -> None:
+    """``units`` are those of the answer's estimates: a number before one of them is an amount.
+    ``ways`` is what the refusal says to write (:func:`ways_to_name`)."""
     # A reference leaves a mark, so that what follows it does not read as the start of a line.
     written = _REFERENCE.sub("\0", text)
     if "{{" in written:
@@ -723,10 +863,9 @@ def _refuse_unnamed_figures(name: str, text: str, units: Iterable[str]) -> None:
     if unnamed:
         raise AnswerRefused(
             f"the text {name!r} writes {', '.join(unnamed)} without naming the result it comes "
-            "from; write each of these as {{result.estimate}}, {{result[column=value].column}} "
-            "or, for the row at a place whatever it is, {{result.0.column}}. It is rounded for "
-            "reading; to choose how, add a form, as in {{result.estimate|millions}}: "
-            f"{', '.join(FORMS)}. Years, dates and the numbers of a list are written as they are"
+            f"from; write each of these as {' or '.join(ways)}, a row counted from 0 and column and "
+            "value its own. It is rounded for reading; to choose how, add a form, as in "
+            f"{ways[0].removesuffix('}}')}|millions}}}}: {', '.join(FORMS)}. Years, dates and the numbers of a list are written as they are"
         )
 
 
@@ -744,7 +883,10 @@ def _named_value(
     named = RESULT_KINDS[types[result]].named if result in types else None
     try:
         if named is None:
-            raise LookupError("which is no result a text can name a value of")
+            nameable = [n for n, t in types.items() if RESULT_KINDS[t].named is not None]
+            raise LookupError(
+                f"which is no result a text can name a value of; those are {', '.join(nameable)}"
+            )
         return _written(*named(answer[result], path), asked.strip() if has_form else None)
     except LookupError as exc:
         raise AnswerRefused(f"the text {text!r} names {reference!r}, {exc.args[0]}") from exc
@@ -776,16 +918,24 @@ def setting_refusal(
 
 
 def values_in_force(
-    settings: Sequence[AgentSetting], domains: list[str], kept: Mapping[str, Any]
+    settings: Sequence[AgentSetting],
+    domains: list[str],
+    kept: Mapping[str, Any],
+    fixed: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Each setting's value for the person who kept ``kept``: their own where they may set it, else
     its default.
 
     A value kept before the agent was changed is theirs only while the setting still takes it
     (REQ-2465: only what an agent declares is asked for), and a list of domains is what of it they
-    are still offered: a setting narrows and never widens."""
+    are still offered: a setting narrows and never widens.
+
+    ``fixed`` are the values their role leaves no choice of, whoever sets the setting."""
     values: dict[str, Any] = {}
     for setting in settings:
+        if setting.name in fixed:
+            values[setting.name] = fixed[setting.name]
+            continue
         default = list(domains) if setting.type == "domains" else setting.default
         value = kept.get(setting.name)
         if setting.type == "domains" and isinstance(value, list):
@@ -807,13 +957,14 @@ def describe(
     settings: Sequence[AgentSetting],
     domains: list[str],
     kept: Mapping[str, Any],
+    fixed: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The contract as a caller reads it, for a person offered ``domains`` of the agent who keeps
     ``kept`` as their own setting values: what a call takes and the results it returns, and nothing
     of how they are drawn. The question and the results are named whether or not the agent declares
     them. A setting the person may change is an optional argument, whose default is the value in
     force for them."""
-    values = values_in_force(settings, domains, kept)
+    values = values_in_force(settings, domains, kept, fixed)
     return {
         "ask": [
             AskValue(name=QUESTION, type="text", required=True).model_dump(),
@@ -830,12 +981,20 @@ def describe(
                 if s.setter == "person"
             ),
         ],
-        "results": [r.model_dump() for r in contract.returned()],
+        # Where an image comes from is the definer's: a caller is given the image.
+        "results": [r.model_dump(exclude={"source"}) for r in contract.returned()],
     }
 
 
+def is_headless(agent: Mapping[str, Any]) -> bool:
+    """Whether the stored ``agent`` has results and lays none of them out (REQ-2478): it has no
+    page, and is called as a command or by another agent."""
+    return bool(contract_of(agent).results) and not agent["layout"]
+
+
 def _plain_layout(contract: AgentContract, settings: Sequence[AgentSetting]) -> list[LayoutBlock]:
-    """The page of an agent that lays out none, drawn from its contract and settings."""
+    """The page of an agent that lays out none, drawn from its contract and settings; and what the
+    form starts a layout with."""
     return [
         *(
             LayoutBlock(widget="setting", parameters={"setting": s.name})
@@ -858,12 +1017,17 @@ def describe_page(
     views: Sequence[View],
     domains: list[str],
     kept: Mapping[str, Any],
+    fixed: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The agent's page as whatever draws it reads it, for the person of :func:`describe`: each
-    setting with its value, and the blocks, each with every parameter of its widget."""
-    values = values_in_force(settings, domains, kept)
+    setting with its value and whether that is ``fixed``, and the blocks, each with every parameter
+    of its widget."""
+    values = values_in_force(settings, domains, kept, fixed)
     return {
-        "settings": [{**_typed(s, domains), "value": values[s.name]} for s in settings],
+        "settings": [
+            {**_typed(s, domains), "value": values[s.name], "fixed": s.name in fixed}
+            for s in settings
+        ],
         "page": "own" if layout else "plain",
         "views": views_offered(contract, layout, views),
         "layout": [

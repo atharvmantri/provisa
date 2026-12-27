@@ -61,11 +61,13 @@ from provisa.entities.sql_tree import (
     eq,
     func,
     gt,
+    in_list,
     is_not_null,
     is_null,
     join,
     like,
     lit,
+    not_,
     null_of,
     num,
     or_all,
@@ -83,6 +85,7 @@ __all__ = [
     "REFUSALS",
     "REFUSED_ROLE",
     "SPACE_PREFIX",
+    "UNKNOWN_ENTITY",
     "Crosswalk",
     "MappedTable",
     "NamedSet",
@@ -104,6 +107,7 @@ COLUMNS: tuple[str, ...] = ("entity", "master_id", "source", "table", "columns",
 REFUSED_ROLE = "crosswalk_refused"
 
 #: Why a crosswalk row is not applied (the refusal's ``key_space``).
+UNKNOWN_ENTITY = "unknown_entity"
 NO_MASTER_ID = "no_master_id"
 UNKNOWN_TABLE = "unknown_table"
 UNKNOWN_COLUMNS = "unknown_columns"
@@ -112,6 +116,7 @@ UNKNOWN_KEY = "unknown_key"
 SEVERAL_ROWS = "several_rows"
 DISAGREE = "mdms_disagree"
 REFUSALS: tuple[str, ...] = (
+    UNKNOWN_ENTITY,
     NO_MASTER_ID,
     UNKNOWN_TABLE,
     UNKNOWN_COLUMNS,
@@ -160,13 +165,19 @@ class MappedTable:
 class Crosswalk:
     """A table or view marked as an MDM mapping, as one entity's build reads it: its domain,
     registered name and table node, the registered name of each of :data:`COLUMNS` in that order,
-    and the tables feeding the entity."""
+    and the tables feeding the entity.
+
+    ``entities`` (REQ-2281, a row naming no entity): the name of every entity in service, given to
+    the build of one of them alone (``plans.load_plans``: the first by name), which lists each row
+    naming none of them (:data:`UNKNOWN_ENTITY`); None for every other build, so each such row is
+    listed once."""
 
     domain_id: str
     table_name: str
     table_ref: exp.Table
     columns: tuple[str, ...]
     tables: tuple[MappedTable, ...]
+    entities: tuple[str, ...] | None = None
 
     @property
     def space(self) -> str:
@@ -212,6 +223,13 @@ def _text(crosswalk: Crosswalk, name: str, alias: str = "x") -> exp.Expr:
 
 def _of(entity: Entity, crosswalk: Crosswalk) -> exp.Expr:
     return eq(_text(crosswalk, "entity"), lit(entity.name))
+
+
+def _of_none(crosswalk: Crosswalk, entities: Sequence[str]) -> exp.Expr:
+    """A crosswalk row (``x``) naming none of ``entities``: its entity empty, null or another
+    name, the exact complement of :func:`_of` over them."""
+    written = _text(crosswalk, "entity")
+    return paren(or_all([is_null(written), not_(in_list(written.copy(), entities))]))
 
 
 def input_select(crosswalk: Crosswalk, columns: Iterable[tuple[str, str]]) -> exp.Select:
@@ -565,8 +583,10 @@ def _observation(
     key_space: exp.Expr,
     raw_value: exp.Expr,
     canonical: exp.Expr,
+    norm_value: exp.Expr | None = None,
 ) -> list[exp.Expr]:
-    """An observation row's columns, in the observation table's order (``build.OBS_COLUMNS``)."""
+    """An observation row's columns, in the observation table's order (``build.OBS_COLUMNS``):
+    ``norm_value`` is ``raw_value`` unless given (a refusal's is the entity its row names)."""
     master = crosswalk.column("master_id")
     return [
         aliased(lit(entity.name), "entity"),
@@ -577,7 +597,7 @@ def _observation(
         aliased(lit(role), "role"),
         aliased(key_space, "key_space"),
         aliased(raw_value, "raw_value"),
-        aliased(raw_value.copy(), "norm_value"),
+        aliased(raw_value.copy() if norm_value is None else norm_value, "norm_value"),
         aliased(null_of("TIMESTAMP"), "seen_at"),
         aliased(canonical, "canonical"),
         aliased(null_of("DOUBLE PRECISION"), "score"),
@@ -636,16 +656,51 @@ def refusal_key(
     return func("md5", concat(pieces))
 
 
+def _unknown_entity(crosswalk: Crosswalk, entities: Sequence[str]) -> exp.Select:
+    """Each crosswalk row naming none of ``entities`` (:func:`_of_none`), as :func:`_outcomes`
+    gives a row that is not applied, with the entity it names (``written``)."""
+    return query(
+        [
+            aliased(_text(crosswalk, "master_id"), "master_id"),
+            aliased(_record(crosswalk), "record"),
+            aliased(null_of("TEXT"), "row_key"),
+            aliased(lit(UNKNOWN_ENTITY), "reason"),
+            aliased(_text(crosswalk, "entity"), "written"),
+        ],
+        table_as(crosswalk.table_ref, "x"),
+        where=_of_none(crosswalk, entities),
+    )
+
+
 def refused_observations(
     entity: Entity, crosswalks: "Iterable[ResolvedCrosswalk]", domain_id: str
 ) -> list[exp.Select]:
     """Domain ``domain_id``'s refusals: each row of a crosswalk table of the domain that is not
-    applied, with why, what it names (``raw_value``) and its master id (``canonical``)."""
+    applied, with why, what it names (``raw_value``), its master id (``canonical``) and the entity
+    it names (``norm_value``): ``entity``'s rows, and (REQ-2281) where its build lists them
+    (:attr:`Crosswalk.entities`) each row naming no entity in service."""
     out: list[exp.Select] = []
     for r in crosswalks:
-        if r.crosswalk.domain_id != domain_id or not r.sets:
+        if r.crosswalk.domain_id != domain_id:
             continue
-        outcomes = union_all([_outcomes(entity, r.crosswalk, named) for named in r.sets])
+        parts: list[exp.Query] = [
+            query(
+                [
+                    col("master_id", "u"),
+                    col("record", "u"),
+                    col("row_key", "u"),
+                    col("reason", "u"),
+                    aliased(lit(entity.name), "written"),
+                ],
+                derived(_outcomes(entity, r.crosswalk, named), "u"),
+            )
+            for named in r.sets
+        ]
+        if r.crosswalk.entities is not None:
+            parts.append(_unknown_entity(r.crosswalk, r.crosswalk.entities))
+        if not parts:
+            continue
+        outcomes = union_all(parts)
         out.append(
             query(
                 _observation(
@@ -655,13 +710,14 @@ def refused_observations(
                         entity,
                         r.crosswalk.table_name,
                         col("reason", "o"),
-                        [col("master_id", "o"), col("record", "o")],
+                        [col("master_id", "o"), col("record", "o"), col("written", "o")],
                     ),
                     source_table=r.crosswalk.table_name,
                     role=REFUSED_ROLE,
                     key_space=col("reason", "o"),
                     raw_value=col("record", "o"),
                     canonical=col("master_id", "o"),
+                    norm_value=col("written", "o"),
                 ),
                 derived(outcomes, "o"),
                 where=is_not_null(col("reason", "o")),

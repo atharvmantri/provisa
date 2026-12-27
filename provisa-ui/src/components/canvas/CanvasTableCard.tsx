@@ -125,7 +125,6 @@ export function CanvasTableCard({
     document.addEventListener("mouseup", onUp);
   };
 
-  const name = label === undefined ? ct.tableName : label;
   const names = tbl.columns.map((c) => c.columnName);
   const chosen = selection ? names.filter((n) => selection.selected.has(n)).length : 0;
   const all: "on" | "off" | "some" = chosen === 0 ? "off" : chosen === names.length ? "on" : "some";
@@ -172,11 +171,11 @@ export function CanvasTableCard({
           c="inherit"
           fz="0.78rem"
           fw={600}
-          title={name}
+          title={label === undefined ? ct.tableName : label}
           data-testid="canvas-table-card-name"
           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
         >
-          {name}
+          {label === undefined ? ct.tableName : label}
         </Text>
         {alias !== undefined && (
           <Text

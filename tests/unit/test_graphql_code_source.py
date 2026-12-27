@@ -261,7 +261,8 @@ def prepared(tmp_path, monkeypatch, remote):
 
 def _code_table(manifest, name: str) -> dict:
     columns = [
-        {**c, "column_name": c["name"]} for c in declared_columns(manifest, manifest.export(name))
+        {**c, "column_name": c["name"], "embedding": False}
+        for c in declared_columns(manifest, manifest.export(name))
     ]
     return {"table_name": name, "source_id": "gql-src", "columns": columns, "arguments": None}
 
