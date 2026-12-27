@@ -31,10 +31,9 @@ reads it (qdrant_client's QdrantRemote): its scheme, its host, its port (6333 wh
 none) and its path as the REST prefix. A reference in the host (``${env:...}``) is resolved here,
 in the server, when the code is written, as an OpenAPI source's address is: the worker is given
 PATH only. Its API key (the source's password) is a reference, declared as the code's secret and
-read at each call; a source with none sends none. A key given as a value is never written where
-the code is: it is refused by name (codesource.credentials) at a save where an engine attaches the
-source, and a source saved with one before is logged unavailable by the schema build, its tables
-kept on the driver's reads. A held org's source (security.sandbox_egress.held) is checked at each connection at the address
+read at each call; a source with none sends none. A key given as a value is the source's as it is
+today and is never written where the code is: none of such a source's tables is served by this
+code, each logged by the schema build and kept on the driver's reads. A held org's source (security.sandbox_egress.held) is checked at each connection at the address
 its check resolved, which the worker does not do: its tables keep the driver's reads too.
 
 THE TABLES. Each collection table is the code's function of its name, reading the collection of
@@ -132,10 +131,14 @@ def connection(
 ) -> tuple[dict, dict[str, str]]:
     """Where the source is reached and with what key, as the code holds it (the host resolved, the
     key the declared secret it is read from), and the ``secrets`` its mapping declares for the key.
-    Refused by name (:class:`~provisa.codesource.bundle.BundleRefused`): a source naming no host, a
-    host that is not the instance's URL, and a key given as a value. ``port`` and ``username`` are
-    not the source's: its URL names its port, and its key is all it is read with."""
+    Refused by name (:class:`~provisa.codesource.bundle.BundleRefused`): a source naming no host,
+    and a host that is not the instance's URL, as the driver refuses them. ``port`` and
+    ``username`` are not the source's: its URL names its port, and its key is all it is read with.
+    A key given as a value is the source's as it is today (REQ-2491 (5)) and is never written where
+    the code is: the code holds none, and :func:`configuration` serves none of the source's
+    tables."""
     from provisa.codesource.credentials import held_as_reference
+    from provisa.codesource.services import is_reference
     from provisa.core.secrets import resolve_secrets
 
     del port, username
@@ -146,7 +149,7 @@ def connection(
             source_id,
         )
     url = rest_url(source_id, resolve_secrets(host))
-    if not password:
+    if not password or not is_reference(password):
         return {"url": url, "api_key": None}, {}
     auth, secrets = held_as_reference(
         {"type": "api_key", "key": password}, "key", f"the Qdrant source {source_id}"
@@ -267,11 +270,20 @@ def configuration(
 ) -> tuple[dict, dict[str, str], dict[str, str]]:
     """The code's configuration from the source's ``sources`` row and its registered tables, the
     ``secrets`` its mapping declares, and the tables it does not serve, each with why
-    (:func:`tables_of`). Refused by name as :func:`connection` refuses."""
-    reached, secrets = connection(
-        source_id, row["host"], row["port"], row["username"], row["password_ref"]
-    )
+    (:func:`tables_of`). Refused by name as :func:`connection` refuses. A source whose key is
+    given as a value has none of its tables served: each keeps the driver's reads, with the key
+    as given (REQ-2491 (5), credentials as today)."""
+    from provisa.codesource.services import is_reference
+
+    password = row["password_ref"]
+    reached, secrets = connection(source_id, row["host"], row["port"], row["username"], password)
     served, refused = tables_of(source_id, tables)
+    if password and not is_reference(password):
+        why = (
+            "its source's API key is given as a value, which is never written where code is: "
+            "it is read through the source's driver"
+        )
+        return {**reached, "tables": {}}, secrets, {**dict.fromkeys(served, why), **refused}
     return {**reached, "tables": served}, secrets, refused
 
 

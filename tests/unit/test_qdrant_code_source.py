@@ -86,11 +86,12 @@ def test_a_host_that_is_not_the_instances_url_is_refused_by_name(host):
     assert refused.value.code == "qdrant_host_not_url"
 
 
-def test_a_key_given_as_a_value_is_refused_and_a_reference_is_declared():
-    with pytest.raises(BundleRefused) as refused:
-        qc.connection("vec", "http://q", None, None, "plain-key")
-    assert refused.value.code == "credential_not_reference"
-    assert "plain-key" not in str(refused.value)
+def test_a_key_given_as_a_value_serves_no_table_and_a_reference_is_declared():
+    reached, secrets = qc.connection("vec", "http://q", None, None, "plain-key")
+    assert reached == {"url": "http://q:6333", "api_key": None} and secrets == {}
+    config, _, refused = qc.configuration("vec", {**ROW, "password_ref": "plain-key"}, [TABLE])
+    assert config["tables"] == {} and list(refused) == ["docs"]
+    assert "plain-key" not in str(config) + str(refused)
     reached, secrets = qc.connection("vec", "http://q", None, None, "${secret:qdrant}")
     assert reached == {"url": "http://q:6333", "api_key": {"$secret": "credential"}}
     assert secrets == {"credential": "${secret:qdrant}"}
