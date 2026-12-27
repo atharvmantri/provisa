@@ -18,7 +18,11 @@ mod host;
 #[cfg(unix)]
 mod http;
 #[cfg(unix)]
+mod iso;
+#[cfg(unix)]
 mod key;
+#[cfg(unix)]
+mod neo4j;
 #[cfg(unix)]
 mod openapi;
 #[cfg(unix)]

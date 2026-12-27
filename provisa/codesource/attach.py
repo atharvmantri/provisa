@@ -316,11 +316,16 @@ async def _prepare_dev(state: Any) -> None:
     from provisa.core.request_context import require_current_org
     from provisa.federation.codehost_connectors import DevSource
 
+    from provisa.codesource.languages import served_by_code
+
     rows = getattr(state, "runtime_sources", None) or {}
     dev = {
         sid: row
         for sid, row in rows.items()
-        if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
+        if row.get("type") in ATTACHED_CODE_TYPES
+        and mode_of(row.get("mapping") or {}) != BUILT
+        # REQ-2491 (4): a Neo4j source that does not ask to be read live has no code.
+        and served_by_code(row["type"], row["federation_hints"])
     }
     attaching = _attaching(state, dev, built=False)
     await _restore_unattached(state, dev, attaching)
@@ -421,13 +426,18 @@ async def _prepared_dev_source(
     code written first where it is a built-in whose code is not (:func:`_prepare_dev`), and
     generated again where this server's is not the recorded one (:func:`_restore_builtin`)."""
     from provisa.codesource.builtin import is_builtin, written
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.languages import BUILTIN_TYPES, LIVE_BY_CHOICE_TYPES
     from provisa.codesource.source import prepare as prepare_code
 
     source_type, mapping = row["type"], row["mapping"]
+    recorded = mapping.get("content_hash")
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
         or (is_builtin(source_type, mapping) and not written(org_id, source_id))
+        # REQ-2491: a Neo4j source's code is its registered tables, which a registration since
+        # the last build may have changed: written again at each build from the control plane's
+        # rows, every server writing the same, and recorded when it differs.
+        or source_type in LIVE_BY_CHOICE_TYPES
     ):
         # REQ-2267: config-declared built-in source not yet saved through the admin path,
         # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
@@ -448,7 +458,9 @@ async def _prepared_dev_source(
             reached=reached_of(source_type, row),
         )
         model_db = getattr(state, "model_db", None)
-        if model_db is not None:
+        if model_db is not None and (
+            source_type not in LIVE_BY_CHOICE_TYPES or mapping.get("content_hash") != recorded
+        ):
             from sqlalchemy import update as _sa_update
 
             from provisa.core.schema_org import sources as _sources_t

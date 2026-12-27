@@ -670,7 +670,14 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _in("password", secret=True, note="the API key"),
         _hint("prefer_grpc", note="'true' or 'false'"),
     ),
-    "neo4j": (_HOST, _PORT, _in("database"), _USER, _PASSWORD),
+    "neo4j": (
+        _HOST,
+        _PORT,
+        _in("database"),
+        _USER,
+        _PASSWORD,
+        _hint("reach", note="'scan' reads it live through its built-in code; left out, a copy"),
+    ),
     "sparql": (
         _in("host", required=True, note="the endpoint URL"),
         _hint("default_graph_uri"),

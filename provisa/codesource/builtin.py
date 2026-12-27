@@ -85,27 +85,45 @@ def _provisa_environment() -> dict[str, str]:
 class Reached:
     """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
     Trino source's coordinator, catalog (``database``) and user, its password the reference the
-    row holds (``password_ref``), never its value."""
+    row holds (``password_ref``), never its value. REQ-2491: a Neo4j source's host, port and
+    database, and its federation hints, which say whether it is read live
+    (``languages.served_by_code``)."""
 
     host: str
     port: int
     database: str
     username: str
     password: str
+    federation_hints: dict | None = None
 
     @classmethod
     def of_row(cls, row: dict) -> Reached:
         """Of a ``sources`` row (provisa/core/repositories/source.py)."""
-        return cls(row["host"], row["port"], row["database"], row["username"], row["password_ref"])
+        return cls(
+            row["host"],
+            row["port"],
+            row["database"],
+            row["username"],
+            row["password_ref"],
+            row["federation_hints"],
+        )
 
     @classmethod
     def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
-        return cls(source.host, source.port, source.database, source.username, source.password)
+        return cls(
+            source.host,
+            source.port,
+            source.database,
+            source.username,
+            source.password,
+            source.federation_hints,
+        )
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``.
-REACHED_TYPES = frozenset({"trino"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: a Neo4j source's
+#: host, port and database.
+REACHED_TYPES = frozenset({"trino", "neo4j"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -226,10 +244,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
     Python host."""
     module = module_of(source_type)
-    if source_type == "trino":  # REQ-2486
-        trino = module.TrinoCode.load(directory)
-        manifest = trino.manifest()
-        return manifest, trino.host_command(directory, manifest)
+    if source_type in ("trino", "neo4j"):  # REQ-2486, REQ-2491
+        code = (module.TrinoCode if source_type == "trino" else module.Neo4jCode).load(directory)
+        manifest = code.manifest()
+        return manifest, code.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -427,6 +445,21 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+async def _neo4j_code(
+    directory: Path, source_id: str, reached: Reached | None, base_url: str | None
+) -> dict:
+    """REQ-2491: a Neo4j source's code, its tables its registered ones as the control plane holds
+    them; its declared secrets."""
+    from provisa.neo4j.code_source import declared_secrets, write_code, written_configuration
+
+    if reached is None:
+        raise ValueError("a Neo4j source's code is written from its host, port and database")
+    config = await written_configuration(source_id, reached, base_url)
+    secrets = declared_secrets(source_id, config["auth"])  # a literal refused before any write
+    write_code(directory, source_id, config)
+    return secrets
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -443,6 +476,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "neo4j":
+            secrets = await _neo4j_code(directory, source_id, reached, base_url)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none

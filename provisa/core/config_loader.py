@@ -599,13 +599,18 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
             return Reached.of_source(src)
         return None
 
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.languages import BUILTIN_TYPES, LIVE_BY_CHOICE_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
 
     declared = [
         src
         for src in config.written.sources
-        if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
+        if src.type.value in BUILTIN_TYPES
+        and mode_of(src.mapping) != BUILT
+        # REQ-2491: a Neo4j source's code is its registered tables, which this apply has not
+        # written yet: the schema build writes its code from them (attach._prepared_dev_source),
+        # and one that does not ask to be read live has none.
+        and src.type.value not in LIVE_BY_CHOICE_TYPES
     ]
     if not declared:
         return {}
