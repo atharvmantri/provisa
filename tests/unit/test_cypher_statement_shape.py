@@ -339,11 +339,14 @@ async def test_an_instant_or_a_uuid_stays_in_the_text(pipe, send, where, values)
         "o.placed = '2024-01-0{}'",
         "o.placed <= '2024-01-0{} 10:00:00'",
         "o.stamp > '2024-01-01 1{}:00:00'",
+        "o.stamp <= '2024-01-0{}T00:00:00.5'",
         "o.stamp < '2024-01-01 1{}:00:00+05'",
         "o.instant >= '2024-01-01 0{}:00:00+05'",
         "o.instant >= '2024-01-01 0{}:00:00'",
         "o.ref = '550e8400-e29b-41d4-a716-44665544000{}'",
         "o.placed IN ['2024-01-0{}', '2024-01-03']",
+        # A property map's: the whole statement.
+        "MATCH (o:Orders {{stamp: '2024-01-0{} 00:00:00'}}) RETURN o.id",
     ],
 )
 async def test_a_moment_s_rows_are_its_text_s(pipe, where):
@@ -359,7 +362,10 @@ async def test_a_moment_s_rows_are_its_text_s(pipe, where):
         except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
             return type(refused).__name__
 
-    texts = [f"MATCH (o:Orders) WHERE {where.format(v)} RETURN o.id" for v in (1, 2, 3, 4, 1)]
+    statement = (
+        where if where.startswith("MATCH") else f"MATCH (o:Orders) WHERE {where} RETURN o.id"
+    )
+    texts = [statement.format(v) for v in (1, 2, 3, 4, 1)]
     for text in texts:
         await _bolt(pipe, text, {})
     by_shape = [answered(sql, params) for sql, params in pipe.governed]
@@ -381,3 +387,26 @@ async def test_a_table_of_an_untyped_source_fails_the_request(pipe, send):
     for value in (2, 3):
         with pytest.raises(UntypedSource, match=r"99 \(source 'gone'\)"):
             await send(pipe, _QUERY.format(value), {})
+
+
+@SURFACES
+@pytest.mark.parametrize(
+    "cypher",
+    [
+        "MATCH (o:Orders {{stamp: '2024-01-0{} 10:00:00'}}) RETURN o.id",
+        "MATCH (o:Orders {{stamp: '2024-01-0{0} 10:00:00'}}) WHERE o.stamp > '2024-01-0{0} 09:00:00'"
+        " RETURN o.id",
+    ],
+)
+async def test_a_zone_less_date_time_in_a_property_map_shares_one_plan(pipe, send, cypher):
+    """REQ-409, REQ-1877: a property map's date and time with no offset is written as the same
+    TIMESTAMP cast as a WHERE's, so it is bound as a timestamp in one plan beside it."""
+    for value in (1, 2, 3):
+        await send(pipe, cypher.format(value), {})
+    assert pipe.translate.call_count == 2
+    bound = [list(params or ()) for _sql, params in pipe.governed[1:]]
+    assert all(type(value) is datetime.datetime for values in bound for value in values)
+    assert [values[0] for values in bound] == [
+        datetime.datetime(2024, 1, 2, 10),
+        datetime.datetime(2024, 1, 3, 10),
+    ]
