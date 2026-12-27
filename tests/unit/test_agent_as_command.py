@@ -464,8 +464,10 @@ async def test_one_with_results_and_no_layout_is_not_among_those_to_open(desk):
     from tests.unit.test_agents_entitlement_kind import _request
 
     async def _opened() -> list[str]:
+        """The organization's agents offered; the one Provisa ships is test_agents_ask_your_data.py's."""
         request = _request(_identity("alice", "viewer"))
-        return [a["name"] for a in (await agents_admin.list_agents(request))["agents"]]
+        offers = (await agents_admin.list_agents(request))["agents"]
+        return [a["name"] for a in offers if not a["shipped"]]
 
     laid_out = [{"widget": "table", "width": "full", "parameters": {"result": "sales"}}]
     with _As():
