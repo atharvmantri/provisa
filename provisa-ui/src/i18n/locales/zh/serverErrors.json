@@ -623,7 +623,8 @@
       "log_path_refused": "数据源 {{source}} 的日志：{{reason}}",
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
-      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志"
+      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
+      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -749,7 +750,8 @@
       "undefined_variable_properties": "{{clause}} 读取了 {{variable}}，但语句中没有任何部分绑定它：变量由 MATCH 模式、WITH、UNWIND 或 CALL 绑定。此处已绑定：{{bound}}。 您是指 {{suggestions}} 吗？它们各自绑定到具有属性 {{variable}} 的标签。",
       "non_finite_number": "答案包含 JSON 无法表示的数字：{{column}} 为 {{value}}。",
       "try_cast_needs_postgres_16": "对可能无法转换的值使用 toInteger、toFloat 和 toBoolean，需要此引擎上的 PostgreSQL 16 或更高版本。",
-      "relationship_unread": "有一项关系无法读取，因此不显示其边：{{statement}}：{{reason}}"
+      "relationship_unread": "有一项关系无法读取，因此不显示其边：{{statement}}：{{reason}}",
+      "_modelPartKept": "此语句在失败前写入的模型数据已保留；它在图会话中写入的内容已撤销。"
     },
     "requests": {
       "approver_outside_domains": "你批准关系的权限未覆盖此请求涉及的任何域（{{domains}}）",
@@ -1217,6 +1219,14 @@
     },
     "dashboard": {
       "unknown_period": "不存在时间段 {{period}}：请选择 24h、7d 或 30d。"
+    },
+    "entity_text": {
+      "bad_decision": "请选择如何处理至少一个名称：添加、设为别名、保留或拒绝。",
+      "entity_not_listed": "{{type}} 不与实体 {{entity}} 进行解析匹配。",
+      "entity_closed": "实体 {{entity}} 已关闭：只有其权威数据源可以向其中添加行。",
+      "name_never_matches": "{{name}} 永远无法匹配实体 {{entity}}：其名称规则或排除的名称不允许。",
+      "alias_of_no_row": "{{name}} 不是 {{entity}} 中的独立行，因此任何名称都不能作为它的别名。",
+      "alias_of_other_type": "只有 {{entity}} 的名称才能作为其某一行的别名。"
     }
   }
 }

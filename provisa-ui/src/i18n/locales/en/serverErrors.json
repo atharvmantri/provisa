@@ -623,7 +623,8 @@
       "log_path_refused": "The log of source {{source}}: {{reason}}",
       "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
-      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -749,7 +750,8 @@
       "undefined_variable_properties": "{{clause}} reads {{variable}}, which nothing in the statement binds: a variable is bound by a MATCH pattern, WITH, UNWIND or CALL. Bound here: {{bound}}. Did you mean {{suggestions}}? Each is bound to a label with a property {{variable}}.",
       "non_finite_number": "The answer holds a number JSON cannot carry: {{column}} is {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat and toBoolean of a value that may not convert need PostgreSQL 16 or later on this engine.",
-      "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}"
+      "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}",
+      "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone."
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",
@@ -1217,6 +1219,14 @@
     },
     "dashboard": {
       "unknown_period": "There is no period {{period}}: choose 24h, 7d or 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Choose what to do with at least one name: add it, make it an alias, keep it or reject it.",
+      "entity_not_listed": "{{type}} does not resolve against entity {{entity}}.",
+      "entity_closed": "Entity {{entity}} is closed: only its authoritative sources add rows to it.",
+      "name_never_matches": "{{name}} can never match entity {{entity}}: its name rules or its excluded names rule it out.",
+      "alias_of_no_row": "{{name}} is not a row of its own in {{entity}}, so no name can be an alias of it.",
+      "alias_of_other_type": "Only a name of {{entity}} can be an alias of one of its rows."
     }
   }
 }

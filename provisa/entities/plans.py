@@ -18,7 +18,7 @@ its active exclusions, and the entities whose terms are broader than its own."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from provisa.entities import store
@@ -33,7 +33,13 @@ from provisa.entities.crosswalk_store import (
 )
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType, MentionSource
 from provisa.entities.model import ATTRIBUTE_ROLE, Entity, EntityRefused
-from provisa.entities.text.found import approved_values, untold_values
+from provisa.entities.text.found import (
+    approved_values,
+    name_aliases,
+    names_given,
+    untold_values,
+    was_decided,
+)
 
 if TYPE_CHECKING:
     from sqlglot import exp
@@ -110,7 +116,8 @@ class EntityPlan:
     exclusions: list[Exclusion]
     #: REQ-2281 (amended 2026-12-01): the entities whose terms this entity's term is a kind of.
     broader: tuple[str, ...] = field(default=())
-    #: REQ-2282: a built-in text entity's approved names, (normalized, display), each resolved
+    #: REQ-2282: a built-in text entity's approved names, and (amended 2026-12-26) the names found
+    #: in text made rows of a table-based entity: (normalized, display), each resolved
     #: as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
     #: REQ-2281 (amended 2026-12-14): the normalized found names whose text was not recorded.
@@ -315,6 +322,16 @@ async def _listed_tables(
     return tuple(out)
 
 
+async def _given_names(conn: "Connection", entity: Entity) -> tuple[tuple[str, str], ...]:
+    """The names found in text ``entity`` was given (``found.names_given``), folded by its own name
+    rules; one its rules leave nothing of is no name."""
+    folded = [
+        (await store.normalize_value(conn, entity.name_rules, display), display)
+        for display in await names_given(conn, entity.name)
+    ]
+    return tuple((norm, display) for norm, display in folded if norm is not None)
+
+
 async def load_plans(
     conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> list[EntityPlan]:
@@ -370,13 +387,15 @@ async def load_plans(
         crosswalks, crosswalked = await crosswalks_of(
             marked, mine, mapped, table_node, everyone if name == everyone[0] else None
         )
+        entity = await store.entity_for_build(conn, name)
         plans.append(
             EntityPlan(
                 row["term_id"],
-                await store.entity_for_build(conn, name),
+                entity,
                 grounded,
                 exclusions,
                 broader,
+                await _given_names(conn, entity),
                 listed=await _listed_tables(conn, row, table_node, rules),
                 looked_up=_looked_up_tables(mine),
                 checks=await _attribute_checks(conn, mine, table_node),
@@ -391,15 +410,18 @@ async def load_plans(
 async def builtin_plans(conn: "Connection") -> list[EntityPlan]:
     """REQ-2282 (amended 2026-12-02): each built-in text entity holding an approved name, as a
     build reads it: no groundings, its approved names its only observations, merged by the
-    normal build into one hub row per normalized name."""
+    normal build into one hub row per normalized name, a name that is an alias of another into
+    that one's (amended 2026-12-26). One whose names were all decided otherwise is built with none,
+    so its hub keeps none."""
     from provisa.entities.text.builtin import TYPES
 
     plans: list[EntityPlan] = []
     for t in TYPES:
         names = tuple(await approved_values(conn, t.entity))
-        if names:
+        if names or await was_decided(conn, t.entity):
             untold = await untold_values(conn, t.entity)
-            plans.append(EntityPlan(t.term_id, t.as_entity(), [], [], (), names, untold))
+            entity = replace(t.as_entity(), aliases=await name_aliases(conn, t.entity))
+            plans.append(EntityPlan(t.term_id, entity, [], [], (), names, untold))
     return plans
 
 
