@@ -436,13 +436,14 @@ _BY_REGION = {
 async def test_a_step_is_given_the_question_and_a_text_a_value_left_out_is_an_error(desk, data):
     contract = {**ASKED, "ask": [*ASKED["ask"], {"name": "since", "type": "date"}]}
     text = {**_TEXT, "text": "Since ${since}."}
-    await desk.store(contract=contract, plan=[_BY_REGION, _DRIVERS, _TEXT])
+    drivers = {**_DRIVERS, "sql": DRIVERS[1]["sql"]}
+    await desk.store(contract=contract, plan=[_BY_REGION, drivers, _TEXT])
     with _As():
         await _call(desk, region="south")
     assert data[0].params == ["south", "How are sales?"]
     from provisa.api.errors import ApiError
 
-    await desk.store(contract=contract, plan=[_BY_REGION, _DRIVERS, text])
+    await desk.store(contract=contract, plan=[_BY_REGION, drivers, text])
     with _As(), pytest.raises(ApiError, match=r"writes \$\{since\}, which was not given"):
         await _call(desk, region="south")
 
@@ -452,7 +453,8 @@ async def test_in_chat_a_message_with_the_values_of_its_ask_runs_the_plan(data):
     from provisa.agents.mcp_address import ServedAgent
     from tests.unit.test_agents_chat_page import _say
 
-    fixed = [{**_BY_REGION, "params": [{"ask": "region"}, "x"]}, _DRIVERS, _TEXT]
+    drivers = {**_DRIVERS, "sql": DRIVERS[1]["sql"]}
+    fixed = [{**_BY_REGION, "params": [{"ask": "region"}, "x"]}, drivers, _TEXT]
     agent = Agent.model_validate(
         {
             "name": "sales_desk",

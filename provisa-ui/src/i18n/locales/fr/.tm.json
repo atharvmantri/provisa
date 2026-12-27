@@ -9089,6 +9089,7 @@
   "fr/serverErrors.json::serverErrors.discovery.target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}.",
   "fr/serverErrors.json::serverErrors.discovery.unknown_source_type": "Unknown source type: {{type}}",
   "fr/serverErrors.json::serverErrors.discovery.vendor_unknown": "{{vendor}} lists no models here; enter the model name.",
+  "fr/serverErrors.json::serverErrors.discovery.bi_refused": "{{reason}}",
   "fr/serverErrors.json::serverErrors.domain.steward_not_eligible": "{{steward}} holds no role with the domain_steward capability, so cannot be named a steward of domain {{domain}}. Grant them such a role first.",
   "fr/serverErrors.json::serverErrors.domain.steward_role_not_eligible": "Role {{role}} does not hold the domain_steward capability, so cannot be named a steward of domain {{domain}}. Give the role that capability first.",
   "fr/serverErrors.json::serverErrors.domain.stewards_change_refused": "Only an org admin or a current steward of domain {{domain}} may change its stewards.",

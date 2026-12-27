@@ -165,9 +165,10 @@ class _Fixing:
         parts = _REFERENCE_PARTS.split(text)
         for at, part in enumerate(parts):
             if at % 2:
-                parts[at] = _SELECTOR.sub(
+                within = _SELECTOR.sub(
                     lambda m: f"[{m[1]}={self._standing(m[2], whole=True)}]", part
                 )
+                parts[at] = f"{{{{{within}}}}}"
             else:
                 parts[at] = self._standing(part, whole=False)
         return TextStep(name=name, does="text", text="".join(parts), gives=name)

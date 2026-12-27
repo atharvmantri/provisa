@@ -940,6 +940,8 @@ async def test_fixing_the_plan_shows_the_steps_of_a_run_and_keeps_nothing(org):
             "does": "query",
             "sql": "SELECT total FROM orders WHERE region = $1",
             "params": [{"ask": "region"}],
+            "limit": None,
+            "offset": None,
             "gives": "sales",
         },
         {"name": "summary", "does": "text", "text": "In ${region}.", "gives": "summary"},
