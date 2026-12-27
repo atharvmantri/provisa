@@ -325,6 +325,51 @@ async def _require(conn: "Connection", name: str) -> dict:
     return entity
 
 
+async def row_name(conn: "Connection", name: str, value: str) -> str | None:
+    """``value`` as entity ``name`` would hold it as a row's name; None where its name rules leave
+    nothing of it or it is a negative alias, so no row can have it."""
+    entity = await entity_for_build(conn, name)
+    norm = await normalize_value(conn, entity.name_rules, value)
+    return None if norm in entity.negative_aliases else norm
+
+
+async def add_value_sources(
+    conn: "Connection", name: str, ref: str, columns: Iterable[tuple[int, str]]
+) -> None:
+    """REQ-2281 (WHO SEES AN ENTITY'S VALUES): record ``columns`` (table id, column) as what
+    entity ``name``'s values of source ``ref`` were read from, before it holds one."""
+    held = (await _require(conn, name))["value_sources"]
+    new = [
+        {"ref": ref, "table_id": table_id, "column_name": column}
+        for table_id, column in sorted(set(columns))
+    ]
+    added = [r for r in new if r not in held]
+    if added:
+        await conn.execute_core(
+            update(entities).where(entities.c.name == name).values(value_sources=[*held, *added])
+        )
+
+
+async def refuse_chained(conn: "Connection", items: list[dict[str, str]]) -> None:
+    """Refuse a decision that leaves a canonical name it picked an alias itself: ``items`` each
+    name an ``entity``, an ``alias`` and its ``canonical`` name, already written."""
+    for name in sorted({i["entity"] for i in items}):
+        entity = await entity_for_build(conn, name)
+        for i in items:
+            if i["entity"] != name:
+                continue
+            canonical = await normalize_value(conn, entity.name_rules, i["canonical"])
+            if canonical in entity.aliases:
+                raise EntityRefused(
+                    f"{i['canonical']!r} is itself an alias of entity {name!r}, so it can not be "
+                    f"the canonical name of {i['alias']!r}",
+                    "entity.canonical_is_alias",
+                    entity=name,
+                    canonical=i["canonical"],
+                    alias=i["alias"],
+                )
+
+
 async def record_value_sources(conn: "Connection", name: str, held: Iterable[str]) -> None:
     """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): add every column entity
     ``name`` reads values from now to those its builds have read from (``value_sources``), so a
@@ -360,7 +405,7 @@ async def record_value_sources(conn: "Connection", name: str, held: Iterable[str
         entity,
         await entity_sources(conn, name),
         tables,
-        (),  # only a built-in text entity holds found names (plans.load_plans), recorded above
+        (),  # the texts its names found in text came from were recorded as they were given to it
     )
     recorded = [
         {"ref": ref, "table_id": table_id, "column_name": column}
