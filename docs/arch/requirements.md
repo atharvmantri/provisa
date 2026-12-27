@@ -29929,3 +29929,13 @@ Maintainer 2026-12-27 (relates to [REQ-2502](#REQ-2502)): large binary values in
 **Code:** —
 
 **Tests:** —
+
+### REQ-2504 · UI {#REQ-2504}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-27 (relates to [REQ-316](#REQ-316), [REQ-599](#REQ-599), [REQ-1724](#REQ-1724), [REQ-1986](#REQ-1986)): the input for a parameter is tailored to the type of input; a parameter with a fixed set of values is a pick list, not free text. Seen on the graph page, where PetByStatus asks for status as text although the pet store's spec allows available, pending and sold. (Claude, the detail the maintainer accepted:) (1) WHAT THE SOURCE STATES IS KEPT: registering a table with parameters stores, for each parameter, its allowed values, whether it takes several, its default and its description, where an OpenAPI, GraphQL or gRPC source states them. Today only the name, the type and whether it is required are kept. A table registered already gets them when it is next refreshed from its source. (2) THE INPUT FOLLOWS THE PARAMETER: allowed values are a pick list, or a multi-select where the parameter takes several; a boolean is Yes, No or Not set; a number is a number input; a date or a timestamp is a date or date and time input; anything else is text. (3) WHAT BLANK MEANS IS SAID: a required parameter is marked and the dialog does not run without it; the description is shown as help; and where the source states a default, the input says so, such as Blank uses available. (4) THE STEWARD MAY STATE THE VALUES, in the table's parameter settings, for a parameter whose source gives no list. (5) ONE DIALOG: the graph page's dialog and the one table preview and profiling use become one, built on the typed input the agent pages have. (6) Polly and MCP clients are given each parameter's allowed values, default and description with the table.
+
+**Code:** —
+
+**Tests:** —

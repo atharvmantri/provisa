@@ -101134,3 +101134,53 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1908
   - REQ-2502
   notes: Built after REQ-2502.
+- id: REQ-2504
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: UI
+  feature: explorers-query-pages
+  priority: SHOULD
+  type: behavioral
+  value: A person filling in a table's parameters picks from the values the source allows instead of guessing them.
+  description: 'Maintainer 2026-12-27 (relates to REQ-316, REQ-599, REQ-1724, REQ-1986): the input for a parameter is tailored to the type of input; a parameter with a fixed set of values is a pick list, not free text. Seen on the graph page, where PetByStatus asks for status as text although the pet store''s spec allows available, pending and sold. (Claude, the detail the maintainer accepted:) (1) WHAT THE SOURCE STATES IS KEPT: registering a table with parameters stores, for each parameter, its allowed values, whether it takes several, its default and its description, where an OpenAPI, GraphQL or gRPC source states them. Today only the name, the type and whether it is required are kept. A table registered already gets them when it is next refreshed from its source. (2) THE INPUT FOLLOWS THE PARAMETER: allowed values are a pick list, or a multi-select where the parameter takes several; a boolean is Yes, No or Not set; a number is a number input; a date or a timestamp is a date or date and time input; anything else is text. (3) WHAT BLANK MEANS IS SAID: a required parameter is marked and the dialog does not run without it; the description is shown as help; and where the source states a default, the input says so, such as Blank uses available. (4) THE STEWARD MAY STATE THE VALUES, in the table''s parameter settings, for a parameter whose source gives no list. (5) ONE DIALOG: the graph page''s dialog and the one table preview and profiling use become one, built on the typed input the agent pages have. (6) Polly and MCP clients are given each parameter''s allowed values, default and description with the table.'
+  scenario: 'Given the pet store''s OpenAPI spec, whose findPetsByStatus takes status, one of available, pending and sold, by default available
+
+
+    When a person clicks PetByStatus on the graph page
+
+
+    Then status is a pick list of available, pending and sold, and says that blank uses available
+
+
+    And choosing sold runs the query with sold
+
+
+    Given the same table''s preview
+
+
+    Then the same dialog asks for status
+
+
+    Given a table with a required integer parameter
+
+
+    Then the dialog shows a number input marked required and does not run while it is empty
+
+
+    Given a parameter whose source gives no list, for which the steward stated two values
+
+
+    Then the dialog offers those two in a pick list
+
+
+    Given an MCP client that describes PetByStatus
+
+
+    Then it is told the three values and the default'
+  related_reqs:
+  - REQ-316
+  - REQ-599
+  - REQ-1724
+  - REQ-1986
+  - REQ-2465
