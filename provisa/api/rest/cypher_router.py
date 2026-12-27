@@ -541,6 +541,10 @@ async def recorded_refusal(  # REQ-074, REQ-1386
     refusal = access_violations(semantic, surface, view)
     if refusal is not None:
         state, role_id, statement = view.state, view.role_id, view.statement
+        # The statement as it was refused, in the server's log: what the client is told names
+        # the tables alone, and the SQL is what a refusal is diagnosed from (REQ-074). A warning,
+        # the level a server's log keeps when nothing configures it.
+        log.warning("refused for role %s: %s", role_id, semantic.sql(dialect="postgres"))
         governance = role_governance(state, surface, role_id, statement)
         await write_denial(statement, role_id, semantic, governance, state, language="cypher")
     return refusal
