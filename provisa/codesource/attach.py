@@ -69,6 +69,18 @@ def _connector(state: Any, source_type: str) -> Any:
     return found if isinstance(found, CodeHost) else None
 
 
+def reads_natively(state: Any, source_type: str) -> bool:
+    """REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in place with
+    a connector of its own, which wins over its built-in code source: the source is saved, applied
+    and built with no code written (REQ-2491: Druid on Trino). Only a type some engine has such a
+    connector for (builtin.NATIVE_READ_TYPES) is asked of the engine."""
+    from provisa.codesource.builtin import NATIVE_READ_TYPES
+
+    if source_type not in NATIVE_READ_TYPES:
+        return False
+    return state.federation_engine.engine.reads_natively(source_type)
+
+
 def engine_attaches(state: Any, source_type: str) -> bool:
     """Whether the bound engine attaches a code source of ``source_type``: it has an attach
     connector for the type (its probe found what the attach needs)."""
@@ -404,6 +416,7 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
         if is_builtin(row["type"], row.get("mapping"))
         and row["type"] not in TABLE_WRITTEN_TYPES
         and not (row["type"] in attached_types and sid in with_tables)
+        and not reads_natively(state, row["type"])  # REQ-2486: no code serves it here
     }
     if not unattached:
         return

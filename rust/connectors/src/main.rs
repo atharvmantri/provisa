@@ -14,6 +14,10 @@ mod cosmosdb;
 #[cfg(unix)]
 mod document;
 #[cfg(unix)]
+mod druid;
+#[cfg(unix)]
+mod elasticsearch;
+#[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
 mod host;

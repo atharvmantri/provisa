@@ -1532,9 +1532,13 @@ class TranslatorExprContext:
             return _anon("map_keys", args[0])
         if var is None and name in ("labels", "type") and len(args) == 1:
             held = "" if element is None else element.name
-            known = self._t._element_vars.get(held) == ("rel" if name == "type" else "node")
+            t = self._t
+            known = t._element_vars.get(held) == ("rel" if name == "type" else "node")
+            # One a WITH or a CALL { } carries as its value, of the one kind.
             if name == "type":
-                known = known or held in self._t._value_rels
+                known = known or held in t._value_rels or held in t._all_rels_rel_vars
+            else:
+                known = known or (held in t._all_rels_node_vars and held not in t._of_any_kind)
             return self._element_fn(name, args[0], known=known)
         if var is None and name in _ELEMENT_PARTS and len(args) == 1:
             return self._element_part(name, args[0])
@@ -1744,13 +1748,12 @@ class TranslatorExprContext:
         a list holds or a WITH carries: its JSON object, read for that part (a path's ``nodes``
         and ``edges``, a relationship's ``startNode`` and ``endNode``), as the assembler reads
         it. Of null, null."""
-        if name == "length":
-            return _anon("json_array_length", element, exp.Literal.string("$.edges"))
-        key, many = _ELEMENT_PARTS[name]
+        key, many = ("$.edges", True) if name == "length" else _ELEMENT_PARTS[name]
         part = _anon("JSON_EXTRACT", element, exp.Literal.string(key))
         if not many:
             return part
-        return exp.Cast(this=part, to=exp.DataType.build("JSON[]", dialect="postgres"))
+        items = exp.Cast(this=part, to=exp.DataType.build("JSON[]", dialect="postgres"))
+        return _anon("cardinality", items) if name == "length" else items
 
     def _in_session(self, catalog: str) -> bool:
         """Whether a relation of ``catalog`` is a graph session's (REQ-2176)."""
@@ -2150,6 +2153,10 @@ class TranslatorExprContext:
         if name in t._union_columns:
             # A node of a union of labels' rows: its graph identity, "Label|key", the union's __id.
             return UNION_NODE, [_col("__id", alias)]
+        if nm is None and name in t._all_rels_node_vars:
+            # A node held as its value: its graph identity too, the value's id.
+            identity = graph_identity(t, name)
+            return None if identity is None else (UNION_NODE, [identity])
         if nm is None:
             return None
         # A node a session's label names is that label's, held as its type's or not (held_part).

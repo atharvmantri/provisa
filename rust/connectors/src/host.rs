@@ -328,26 +328,14 @@ async fn answer(
             Some(Value::Map(keys)) => Some(keys),
             _ => None,
         };
-        if let (Source::Trino(trino), Some(schema), true) = (source, &schema, source.is_table(name))
-        {
-            // REQ-2486: each page of a Trino read is sent as it comes, never read whole first.
-            let mut pages = trino.pages(name, context, schema.clone(), &asked).await?;
-            while let Some(batch) = pages.recv().await {
-                let batch = batch?;
-                credit
-                    .acquire()
-                    .await
-                    .expect("a call's credit is never closed")
-                    .forget();
-                let _ = frames.send(rows_frame(call.id, &batch)?).await;
-            }
-            continue;
-        }
-        if let (Source::Cosmos(cosmos), Some(schema), true) =
-            (source, &schema, source.is_table(name))
-        {
-            // REQ-2491: each page of a Cosmos DB read is sent as it comes, never read whole first.
-            let mut pages = cosmos.pages(name, context, schema.clone(), &asked).await?;
+        let paged = match (&schema, source.is_table(name)) {
+            (Some(schema), true) => source.pages(name, context, schema.clone(), &asked).await,
+            _ => None,
+        };
+        if let Some(pages) = paged {
+            // REQ-2486, REQ-2487, REQ-2491: each page of a Trino, Cosmos DB, Elasticsearch or Druid
+            // read is sent as it comes, never read whole first.
+            let mut pages = pages?;
             while let Some(batch) = pages.recv().await {
                 let batch = batch?;
                 credit

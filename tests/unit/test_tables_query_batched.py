@@ -120,7 +120,7 @@ async def _plane(control_plane: Any, monkeypatch: pytest.MonkeyPatch, count: int
                     for col in columns
                 ],
             )
-            rows.append({**row, "columns": columns})
+            rows.append({**row, "columns": columns, "computed_columns": []})
             if i % 11:
                 metas[f"sales__t{i}"] = TableMeta(
                     table_id=i,

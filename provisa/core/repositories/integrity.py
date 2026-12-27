@@ -235,6 +235,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("tracked_functions", "source_id", "source", "command", "name"),
     _part("tag_assignments", "source_id", "source"),
     _part("provisa_sources", "source_id", "source"),
+    _part("bi_proposals", "source_id", "source"),  # REQ-2495: a BI source's proposals
     _part("dbt_manifests", "source_id", "source"),  # REQ-2228: a source's manifest goes with it
     _part("dbt_node_runs", "source_id", "source"),  # REQ-858: and what its runs last built
     # REQ-1923: where a mail source's replicas were read to goes with the source.
@@ -368,6 +369,7 @@ REFERENCES: tuple[Reference, ...] = (
     # them first. A name is one command, whichever registry holds it (REQ-1385).
     _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
     _dep("agents", "commands", "webhook", "agent", "name", match=Match.MEMBER),
+    _dep("agents", "commands", "agent", "agent", "name", match=Match.MEMBER),  # REQ-2478
     # --- to a data product ---------------------------------------------------------------------
     # REQ-1634: a product's member tables and commands block it; a membership row is a part of its
     # member, and goes with it.
@@ -419,6 +421,10 @@ REFERENCES: tuple[Reference, ...] = (
     _part("tag_assignments", "metric_name", "metric"),
     _part("tag_assignments", "agent_name", "agent"),  # REQ-2465
     _part("agent_setting_values", "agent_name", "agent"),  # REQ-2465
+    # REQ-2478: what its calls took says nothing of the next command of the name.
+    _part("command_usage", "command", "agent"),
+    _part("command_usage", "command", "command"),
+    _part("command_usage", "command", "webhook"),
     # REQ-2185 (GRAPH RETRIEVAL): a term's embedding goes with the term.
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),
