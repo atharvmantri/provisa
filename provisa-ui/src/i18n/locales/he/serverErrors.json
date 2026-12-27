@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "{{count}} פריטים עדיין מפנים אל {{env}}. יש להסיר או לשנות כל אחד מהם ואז למחוק שוב.",
-      "owner_not_member": "{{user}} יצר את הסביבה {{env}} אך אינו חבר ב-{{org}}; פעולה בה כבעלים מחייבת חברות."
+      "owner_not_member": "{{user}} יצר את הסביבה {{env}} אך אינו חבר ב-{{org}}; פעולה בה כבעלים מחייבת חברות.",
+      "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}} ואינו יכול לפעול על {{env}}."
     },
     "front_door": {
       "coordinator_waking": "הסביבה מופעלת. היא תהיה מוכנה בעוד כחמש דקות.",
@@ -503,7 +504,6 @@
       "view_deployed": "התצוגה (View) '{{view}}' נפרסה אל '{{source}}' בסכמה '{{schema}}'",
       "view_spans_sources": "התצוגה (View) משתרעת על פני מספר מקורות: {{sources}}",
       "view_relationships_unapproved": "התצוגה (View) '{{view}}' מצטרפת דרך קשרים שעדיין לא אושרו ({{relationships}}); אשרו אותם ואז בצעו את הבקשה הזו שוב",
-      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}",
       "webhook_approved": "ה-Webhook '{{webhook}}' אושר",
       "webhook_name_required": "webhook_name נדרש עבור טריגר webhook",
       "mask_unreachable": "הגדרת מסכה שלא ניתן להגיע אליה: {{entries}}",
@@ -623,7 +623,8 @@
       "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
-      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -1190,7 +1191,8 @@
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט"
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "name_taken": "השם {{name}} תפוס על ידי סוכן ש-Provisa מספקת. בחרו שם אחר."
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
@@ -1209,6 +1211,9 @@
     },
     "nl": {
       "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
+    },
+    "dashboard": {
+      "unknown_period": "אין תקופה {{period}}: בחרו 24h, 7d או 30d."
     }
   }
 }

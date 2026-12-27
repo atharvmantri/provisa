@@ -24,6 +24,7 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import datetime, timezone
+from itertools import batched
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, insert, select, update
@@ -732,13 +733,18 @@ async def erased_accounts(
     from provisa.core.schema_admin import erased_accounts as erased
 
     by_tombstone = {tombstone_id(user_id): user_id for user_id in user_ids}
+    found: dict[str, datetime] = {}
     async with admin_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(erased.c.tombstone, erased.c.erased_at).where(
-                erased.c.tombstone.in_(by_tombstone)
+        # A statement takes no more than 65,535 values.
+        for some in batched(by_tombstone, 10_000):
+            result = await conn.execute_core(
+                select(erased.c.tombstone, erased.c.erased_at).where(erased.c.tombstone.in_(some))
             )
-        )
-        return {by_tombstone[tombstone]: at for tombstone, at in result.fetchall()}
+            found.update({by_tombstone[tombstone]: at for tombstone, at in result.fetchall()})
+    return found
+
+
+_TOMBSTONE = "deleted-user-"
 
 
 def tombstone_id(user_id: str) -> str:  # REQ-1312
@@ -751,7 +757,12 @@ def tombstone_id(user_id: str) -> str:  # REQ-1312
     query_audit_log's no_update_audit rule (provisa/audit/query_log.py) computes this same token
     in SQL: the one UPDATE it lets through is a user_id going to its tombstone. Change both.
     """
-    return "deleted-user-" + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
+    return _TOMBSTONE + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
+
+
+def is_tombstone(user_id: str) -> bool:  # REQ-1312
+    """Whether ``user_id`` is a removed account's :func:`tombstone_id`, not a person's id."""
+    return user_id.startswith(_TOMBSTONE)
 
 
 def notify_org_ready(org_id: str, user_id: str) -> None:  # REQ-1266
