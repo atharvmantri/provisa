@@ -66,6 +66,9 @@ _LABEL_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _REGEX_SPECIAL = frozenset("\\.+*?()|[]{}^$")
 #: Any one character, a newline too.
 _ANY = "(?s:.)"
+#: The most text a read's matchers are sent as: a longer one (a long IN list) is left to the
+#: engine, so the call stays within what a server takes in a URL.
+_MATCHERS_MOST = 8192
 #: The bounds on the timestamp a read narrows its range by.
 _LOWER = frozenset({"gt", "gte", "eq"})
 _UPPER = frozenset({"lt", "lte", "eq"})
@@ -419,7 +422,7 @@ def compiled_read(config: dict, export: str, context: dict | None, now: float) -
         column, op, value = given["column"], given["op"], decode(given["value"])
         if column in labels:
             found = _matcher(column, op, value)
-            if found is not None:
+            if found is not None and len(",".join([*matchers, found])) <= _MATCHERS_MOST:
                 matchers.append(found)
         elif column == TIMESTAMP:
             at = _epoch(value)

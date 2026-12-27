@@ -181,3 +181,13 @@ def test_the_read_context_carries_its_compiled_call(tmp_path):
     assert float(given["range_read"]["end"]) == pytest.approx(
         datetime.now(UTC).timestamp(), abs=timedelta(minutes=1).total_seconds()
     )
+
+
+def test_a_matcher_too_long_for_a_url_is_left_to_the_engine():
+    many = [f"job-{n:05d}" for n in range(2000)]
+    call = _read(
+        "up",
+        {"column": "instance", "op": "eq", "value": "a"},
+        {"column": "job", "op": "in", "value": many},
+    )
+    assert call["query"] == 'up{instance="a"}'

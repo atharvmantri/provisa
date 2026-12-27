@@ -129,8 +129,7 @@ def _config(source, prometheus_url: str) -> dict:
                 "id": "ops_prom",
                 "type": "prometheus",
                 "host": prometheus_url,
-                # Read on every query: no landing TTL (REQ-2267's attach rule).
-                "cache_ttl": 0,
+                # No landing TTL is given: a Prometheus source is live by default (REQ-2491 (4)).
             },
         ],
         "tables": [
