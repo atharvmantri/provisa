@@ -175,12 +175,12 @@ def _config(mongo: _Mongo, source) -> dict:
                 ],
             },
             {
-                # No row_materialize: on this engine it is refused (see the last test).
+                # No row_materialize: on this engine it is refused (see the last test). No
+                # landing TTL: a code table with one lands (REQ-2267), this one is read live.
                 "source_id": "rl-mongo",
                 "domain_id": "docs",
                 "schema": _DB,
                 "table": _TABLE,
-                "cache_ttl": 300,
                 "columns": [
                     {
                         "name": "order_id",
@@ -340,8 +340,9 @@ def test_row_materialize_on_the_collection_is_refused_by_name(server):
     mutation = (
         f'mutation {{ registerTable(input: {{ sourceId: "rl-mongo", domainId: "docs", '
         f'schemaName: "{_DB}", tableName: "{_TABLE}", rowMaterialize: true, cacheTtl: 300, '
-        f'columns: [{{ name: "order_id", visibleTo: ["{_ROLE}"], isPrimaryKey: true }}, '
-        f'{{ name: "status", visibleTo: ["{_ROLE}"] }}] }}) {{ success message code }} }}'
+        f'columns: [{{ name: "order_id", dataType: "integer", visibleTo: ["{_ROLE}"], '
+        f"isPrimaryKey: true }}, "
+        f'{{ name: "status", dataType: "varchar", visibleTo: ["{_ROLE}"] }}] }}) {{ success message code }} }}'
     )
     resp = httpx.post(
         f"{server.base_url}/admin/graphql", json={"query": mutation}, headers=_HEADERS, timeout=60

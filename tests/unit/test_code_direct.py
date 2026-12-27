@@ -92,6 +92,29 @@ def test_in_is_a_list():
 
 
 @pytest.mark.parametrize(
+    "where, values",
+    [
+        # An IN list as postgres_fdw sends it (REQ-2489): array text cast to an array type.
+        ("((id = ANY ('{3,4}'::integer[])))", [3, 4]),
+        ("((region = ANY ('{EU,\"U K\",NULL}'::text[])))", ["EU", "U K"]),
+        ("id = ANY (ARRAY[3, 4])", [3, 4]),
+    ],
+)
+def test_equal_to_any_of_an_array_is_a_list(where, values):
+    sql = f"SELECT id FROM s.scores WHERE {where} LIMIT 2"
+    context = residual.read_context(_tree(sql, "postgres"), "scores", COLUMNS)
+    column = "region" if "region" in where else "id"
+    assert context["filters"] == [{"column": column, "op": "in", "value": values}]
+    assert context["limit"] == 2  # the list keeps exactly the statement's rows
+
+
+def test_a_limit_cast_to_a_number_type_is_given():
+    """postgres_fdw writes its pushed LIMIT as a bigint constant, ``LIMIT 1::bigint``."""
+    sql = "SELECT id FROM s.scores LIMIT 1::bigint"
+    assert residual.read_context(_tree(sql, "postgres"), "scores", COLUMNS)["limit"] == 1
+
+
+@pytest.mark.parametrize(
     "where",
     ["region = 'EU' OR score >= 0.5", "NOT (region = 'EU')", "upper(region) = 'EU'", "score >= id"],
 )

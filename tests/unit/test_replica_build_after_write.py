@@ -78,6 +78,7 @@ def _state(*, attaches: bool, floored: frozenset[int] = frozenset()) -> SimpleNa
         federation_engine=SimpleNamespace(attaches=attaches),
         tenant_db=SimpleNamespace(acquire=_acquire),
         replica_routes=SimpleNamespace(floored=floored),
+        tables=[{"id": 1, "host_attached": False}, {"id": 2, "host_attached": False}],
     )
 
 
@@ -86,6 +87,21 @@ def _attach_rule(monkeypatch):
     monkeypatch.setattr(
         "provisa.federation.strategy.engine_attaches", lambda engine, _type: engine.attaches
     )
+    # A code table's attach (codesource.attach.attached): its host or sidecar read live.
+    monkeypatch.setattr(
+        "provisa.codesource.attach.attached", lambda _state, row: row["host_attached"]
+    )
+
+
+async def test_a_code_table_the_engine_attaches_has_no_replica_to_rebuild(written):
+    """REQ-2489: the engine's reach of the type lands it (no connector of its own), but it
+    attaches the source's code host: the table is read live, and a change at its source -- a
+    MongoDB change stream on the PostgreSQL engine -- asks for no build."""
+    asked, kicked = written
+    state = _state(attaches=False)
+    state.tables[0]["host_attached"] = True
+    await replica_builds.request_if_replicated(state, 1, "shop", replica_state.REASON_REFRESH)
+    assert asked == [] and kicked == []
 
 
 async def test_a_table_read_from_its_replica_asks_for_a_build_on_a_write(written):

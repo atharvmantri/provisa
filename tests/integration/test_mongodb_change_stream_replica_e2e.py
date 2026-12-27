@@ -4,21 +4,24 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""E2E: every change in MongoDB reaches the very next read on the pg engine, with no replica
-(REQ-1861 as amended for MongoDB on PostgreSQL by REQ-2489).
+"""E2E: MongoDB change streams on the pg engine (REQ-1861, as REQ-2489 and REQ-2267 make it).
 
-The pg engine reads MongoDB live through its built-in code source, so a MongoDB table keeps no
-whole-table replica for its change stream to refresh. A table whose change signal is ``native``
-is still accepted, and its cache TTL is an hour, so nothing but a live read can answer a change
-at once: an insert, an update and a delete made in MongoDB are each in the very next read
-through Provisa, and the engine's store never holds a copy of the collection.
+The pg engine reaches MongoDB through its built-in code source, which it attaches. A code table
+is read live unless it declares a landing TTL above 0 (REQ-2267, REQ-1907: one rule for every
+code source), so each table here has a change signal of ``native`` and:
+
+- with no landing TTL, it is read live: an insert, an update and a delete made in MongoDB are
+  each in the very next read, and its change stream lands no copy in the engine's store;
+- with a TTL of an hour, it is landed, and its replica is not rebuilt on the TTL: the change
+  stream says it changed. Each change reaches a read within seconds, so nothing but the change
+  stream can have asked for the rebuild.
 
 Everything here is the ``test`` instance: an engine this module starts on this host (its FDWs
-reach the code source beside the server), a single-node MongoDB replica set (the change signal
-asks for one) on a leased port, and an isolated server with its own control plane; all removed
+reach the code source beside the server), a single-node MongoDB replica set (change streams need
+one) on a leased port, and an isolated server with its own control plane; all removed
 afterwards."""
 
-# Requirements: REQ-1861, REQ-2489
+# Requirements: REQ-1861, REQ-2489, REQ-2267
 
 from __future__ import annotations
 
@@ -33,10 +36,16 @@ import yaml
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "org_admin"
-_TABLE = "cs_orders"
+#: Landed (a TTL of an hour), its replica refreshed by its change stream.
+_LANDED = "cs_orders"
+#: Read live (no landing TTL).
+_LIVE = "cs_live_orders"
 _DOCS = [{"order_id": 1, "status": "open"}, {"order_id": 2, "status": "closed"}]
-# How long a change stream's rebuild would take to land a copy: the listener's debounce (at most
-# its 5 s max delay), one build, one swap.
+# How long a change may take to reach a read of the landed table: the listener's debounce, one
+# build, one swap.
+_WITHIN_SECONDS = 60
+# How long a change stream's build would take to land a copy of the live table: the listener's
+# debounce (at most its 5 s max delay), one build, one swap.
 _BUILD_WINDOW_SECONDS = 30
 
 
@@ -66,7 +75,9 @@ class _Mongo:
             deadline = time.monotonic() + 120
             while True:
                 try:
-                    client["cs"][_TABLE].insert_many([dict(d) for d in _DOCS])
+                    for table in (_LANDED, _LIVE):
+                        client["cs"][table].delete_many({})
+                        client["cs"][table].insert_many([dict(d) for d in _DOCS])
                     break
                 except pymongo.errors.PyMongoError:  # no primary elected yet
                     if time.monotonic() > deadline:
@@ -105,6 +116,26 @@ def engine():
         pg.stop()
 
 
+def _table(name: str, **settings) -> dict:
+    return {
+        "source_id": "cs-mongo",
+        "domain_id": "docs",
+        "schema": "cs",
+        "table": name,
+        "change_signal": "native",
+        **settings,
+        "columns": [
+            {
+                "name": "order_id",
+                "data_type": "integer",
+                "is_primary_key": True,
+                "visible_to": [_ROLE],
+            },
+            {"name": "status", "data_type": "varchar", "visible_to": [_ROLE]},
+        ],
+    }
+
+
 @pytest.fixture(scope="module")
 def server(mongo, engine, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
@@ -133,24 +164,9 @@ def server(mongo, engine, tmp_path_factory):
             }
         ],
         "tables": [
-            {
-                "source_id": "cs-mongo",
-                "domain_id": "docs",
-                "schema": "cs",
-                "table": _TABLE,
-                # Accepted, but no TTL rebuild can answer a change within this test.
-                "change_signal": "native",
-                "cache_ttl": 3600,
-                "columns": [
-                    {
-                        "name": "order_id",
-                        "data_type": "integer",
-                        "is_primary_key": True,
-                        "visible_to": [_ROLE],
-                    },
-                    {"name": "status", "data_type": "varchar", "visible_to": [_ROLE]},
-                ],
-            }
+            # The change feed is what refreshes it; no TTL rebuild can within this test.
+            _table(_LANDED, cache_ttl=3600),
+            _table(_LIVE),
         ],
     }
     path = tmp_path_factory.mktemp("change_stream_mongo") / "config.yaml"
@@ -170,10 +186,10 @@ def server(mongo, engine, tmp_path_factory):
         srv.stop_process()
 
 
-def _rows(server) -> list[dict]:
+def _rows(server, table: str) -> list[dict]:
     resp = httpx.post(
         f"{server.base_url}/data/sql",
-        json={"sql": f"SELECT order_id, status FROM {_TABLE} ORDER BY 1"},
+        json={"sql": f"SELECT order_id, status FROM {table} ORDER BY 1"},
         headers={"X-Provisa-Role": _ROLE},
         timeout=server.request_timeout + 30,
     )
@@ -181,44 +197,82 @@ def _rows(server) -> list[dict]:
     return resp.json()["data"]["sql"]
 
 
-def _copies(engine) -> list[tuple[str, str]]:
-    """Every ordinary table in the engine's store whose name holds the collection's: a replica
-    would be one. The live attach's foreign table is not an ordinary table."""
+def _eventually(server, expected: list[dict]) -> float:
+    """Seconds until a read of the landed table through Provisa returns ``expected``; fails after
+    the bound with what the last read returned."""
+    started = time.monotonic()
+    seen: list[dict] = []
+    while time.monotonic() - started < _WITHIN_SECONDS:
+        seen = _rows(server, _LANDED)
+        if seen == expected:
+            return time.monotonic() - started
+        time.sleep(1)
+    raise AssertionError(f"after {_WITHIN_SECONDS}s the read still returns {seen}")
+
+
+def _copies(engine, table: str) -> list[tuple[str, str]]:
+    """Every ordinary table in the engine's store whose name holds ``table``'s: a replica would be
+    one. The live attach's foreign table is not an ordinary table."""
     import psycopg
 
     with psycopg.connect(engine.dsn(), autocommit=True) as conn:
         return conn.execute(
             "SELECT table_schema, table_name FROM information_schema.tables "
             "WHERE table_type = 'BASE TABLE' AND table_name LIKE %s",
-            (f"%{_TABLE}%",),
+            (f"%{table}%",),
         ).fetchall()
 
 
-def test_each_change_in_mongodb_reaches_the_very_next_read_with_no_replica(mongo, engine, server):
-    assert _rows(server) == _DOCS  # the first read, live: no build to wait for
+def test_each_change_in_mongodb_reaches_the_replica_without_a_ttl(mongo, server):
+    assert _eventually(server, _DOCS) < _WITHIN_SECONDS  # the first build
 
     with mongo.client() as client:
-        client["cs"][_TABLE].insert_one({"order_id": 3, "status": "open"})
-    assert _rows(server) == [*_DOCS, {"order_id": 3, "status": "open"}]
+        client["cs"][_LANDED].insert_one({"order_id": 3, "status": "open"})
+    _eventually(server, [*_DOCS, {"order_id": 3, "status": "open"}])
 
     with mongo.client() as client:
-        client["cs"][_TABLE].update_one({"order_id": 1}, {"$set": {"status": "shipped"}})
-    assert _rows(server) == [
+        client["cs"][_LANDED].update_one({"order_id": 1}, {"$set": {"status": "shipped"}})
+    _eventually(
+        server,
+        [
+            {"order_id": 1, "status": "shipped"},
+            {"order_id": 2, "status": "closed"},
+            {"order_id": 3, "status": "open"},
+        ],
+    )
+
+    with mongo.client() as client:
+        client["cs"][_LANDED].delete_one({"order_id": 2})
+    _eventually(server, [{"order_id": 1, "status": "shipped"}, {"order_id": 3, "status": "open"}])
+
+
+def test_each_change_in_mongodb_reaches_the_very_next_live_read_with_no_replica(
+    mongo, engine, server
+):
+    assert _rows(server, _LIVE) == _DOCS  # the first read, live: no build to wait for
+
+    with mongo.client() as client:
+        client["cs"][_LIVE].insert_one({"order_id": 3, "status": "open"})
+    assert _rows(server, _LIVE) == [*_DOCS, {"order_id": 3, "status": "open"}]
+
+    with mongo.client() as client:
+        client["cs"][_LIVE].update_one({"order_id": 1}, {"$set": {"status": "shipped"}})
+    assert _rows(server, _LIVE) == [
         {"order_id": 1, "status": "shipped"},
         {"order_id": 2, "status": "closed"},
         {"order_id": 3, "status": "open"},
     ]
 
     with mongo.client() as client:
-        client["cs"][_TABLE].delete_one({"order_id": 2})
-    assert _rows(server) == [
+        client["cs"][_LIVE].delete_one({"order_id": 2})
+    assert _rows(server, _LIVE) == [
         {"order_id": 1, "status": "shipped"},
         {"order_id": 3, "status": "open"},
     ]
 
-    # The change signal keeps no copy of the collection in the engine's store, before or after
-    # the window in which its listener's rebuild would have landed one.
+    # Its change stream keeps no copy of the collection in the engine's store, before or after
+    # the window in which a build it asked for would have landed one.
     deadline = time.monotonic() + _BUILD_WINDOW_SECONDS
     while time.monotonic() < deadline:
-        assert _copies(engine) == []
+        assert _copies(engine, _LIVE) == []
         time.sleep(1)
