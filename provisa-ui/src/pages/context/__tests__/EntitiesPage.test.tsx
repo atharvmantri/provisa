@@ -90,9 +90,12 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
 vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 // REQ-2450: the Records tab's own parts are RecordView.test's.
-vi.mock("../../../api/entityRecord", () => ({
-  fetchRecordCounts: async () => ({ built: true, records: 3, source_rows: 5, review: null }),
-}));
+const recordApi = vi.hoisted(() => ({ fetchRecordCounts: vi.fn() }));
+vi.mock("../../../api/entityRecord", () => recordApi);
+const COUNTS = { built: true, records: 3, source_rows: 5, review: null };
+beforeEach(() => {
+  recordApi.fetchRecordCounts.mockReset().mockResolvedValue(COUNTS);
+});
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -1013,6 +1016,23 @@ describe("EntitiesPage", () => {
     openParty();
     await userEvent.click(await screen.findByTestId("entity-refresh-party"));
     expect(api.refreshEntity).toHaveBeenCalledWith("party");
+  });
+
+  it("shows the records of an entity its first refresh built", async () => {
+    const unbuilt = { ...SCAN, state: "never" as const, refreshed_at: null, built_at: null };
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), scan: unbuilt });
+    recordApi.fetchRecordCounts.mockResolvedValue({ ...COUNTS, built: false });
+    api.refreshEntity.mockImplementation(async () => {
+      api.fetchEntity.mockResolvedValue(detail(true));
+      recordApi.fetchRecordCounts.mockResolvedValue(COUNTS);
+      return { name: "party", schema_rebuilt: true, scan: SCAN };
+    });
+    openParty("records");
+    expect(await screen.findByTestId("entity-records-not-built")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("entity-refresh-party"));
+    expect(await screen.findByTestId("entity-records-counts")).toHaveTextContent("5");
+    expect(screen.queryByTestId("entity-records-not-built")).toBeNull();
   });
 
   it("shows the server's refusal of an entity in its panel", async () => {

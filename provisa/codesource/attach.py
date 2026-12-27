@@ -403,16 +403,19 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
     """Bring this server's folder to the recorded code of each built-in source of ``dev`` that
     nothing attaches: one with no registered table yet, or on an engine that attaches no code
     source. Such a source is still discovered, registered from and called by this server."""
-    from provisa.codesource.builtin import is_builtin
+    from provisa.codesource.builtin import TABLE_WRITTEN_TYPES, is_builtin
     from provisa.codesource.source import context_for
     from provisa.core.org_files import OrgFolderUnavailable
 
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
+    # REQ-2491: a Cosmos DB source's code serves only an engine's attach, written from its tables
+    # at the build that attaches it: one nothing attaches is read by its Python reader.
     unattached = {
         sid: row
         for sid, row in dev.items()
         if is_builtin(row["type"], row.get("mapping"))
+        and row["type"] not in TABLE_WRITTEN_TYPES
         and not (row["type"] in attached_types and sid in with_tables)
         and not reads_natively(state, row["type"])  # REQ-2486: no code serves it here
     }
@@ -434,11 +437,24 @@ async def _prepared_dev_source(
     """The dev-mode source ``source_id`` (its ``row`` of ``state.runtime_sources``) prepared, its
     code written first where it is a built-in whose code is not (:func:`_prepare_dev`), and
     generated again where this server's is not the recorded one (:func:`_restore_builtin`)."""
-    from provisa.codesource.builtin import is_builtin, written
+    from provisa.codesource.builtin import (
+        TABLE_WRITTEN_TYPES,
+        is_builtin,
+        write_from_tables,
+        written,
+    )
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.source import prepare as prepare_code
 
     source_type, mapping = row["type"], row["mapping"]
+    if source_type in TABLE_WRITTEN_TYPES:
+        # REQ-2491: its code is written from its row and its registered tables at each build
+        # where an engine attaches it, so a table registered or changed since is served. Its
+        # record is held in the registry's row (``mapping``, which the attach reads), never
+        # written to the model: every server writes the same code from the same rows, and a
+        # write would be the source's change (REQ-1914), refusing the attach it serves.
+        write_from_tables(source_id, source_type, mapping, row, state.tables, ctx)
+        return await prepare_code(source_id, source_type, mapping, ctx)
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
         or (is_builtin(source_type, mapping) and not written(org_id, source_id))
