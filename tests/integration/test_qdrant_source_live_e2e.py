@@ -153,6 +153,9 @@ def server(request, recorder, tmp_path_factory):
                 "domain_id": "kb",
                 "schema": "default",
                 "table": "docs",
+                # A part the driver reads is inlined into its statement (a TTL of 0, REQ-1986),
+                # never landed in the engine's cache schema.
+                "cache_ttl": 0,
                 "columns": [
                     _col("id", "bigint", path="@id", is_primary_key=True),
                     _col("title", "varchar"),
