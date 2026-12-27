@@ -218,7 +218,10 @@
       "defined_table_range_invalid": "時間範圍 {{range}} 不是數字後接 s、m、h 或 d 的形式,例如 1h。",
       "defined_table_engine_reads_live": "此引擎透過自己的連接器讀取 {{source_type}},不支援已定義的表格。請從清單中選擇表格。",
       "defined_table_registered": "此資料來源的表格 {{table}} 已註冊。",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "請選擇至少一個系統所對應的資料表。",
+      "mdm_rule_stale": "提出此建議後，資料表或其實體已變更：{{what}} 現已不存在。請重新執行探索。",
+      "mdm_sql_refused": "無法讀取 SQL：{{reason}}"
     },
     "llm": {
       "request_failed": "對模型的請求失敗：{{reason}}",

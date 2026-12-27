@@ -218,7 +218,10 @@
       "defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
       "defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
       "defined_table_registered": "Table {{table}} of this source is already registered.",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Choose the table at least one system maps to.",
+      "mdm_rule_stale": "The table or its entity changed since this was suggested: {{what}} is not there now. Run discovery again.",
+      "mdm_sql_refused": "The SQL cannot be read: {{reason}}"
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",

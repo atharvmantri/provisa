@@ -9,8 +9,7 @@
     "running": "In esecuzione…",
     "noResults": "Nessun risultato.",
     "writeSqlPrompt": "Scrivere SQL e fare clic su Campiona per eseguire.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "Copia i risultati come TSV",
+    "downloadCsv": "Scarica CSV",
     "copied": "Copiato",
     "copy": "Copia",
     "rowCount_one": "{{count}} riga",
@@ -24,12 +23,10 @@
     "pageIndicator": "Pagina {{page}} / {{total}}",
     "filterPlaceholder": "Filtra righe…",
     "groupByCol": "Raggruppa per {{label}}",
-    "sortByCol": "Ordina per {{label}}",
     "ungroupLevel": "Rimuovi raggruppamento livello {{level}}",
     "resizeColumn": "Ridimensiona colonna",
     "nullValue": "null",
     "profileEmpty": "Campionare una query per profilare le colonne del risultato.",
-    "downloadJson": "↓ JSON",
     "colColumn": "Colonna",
     "colNulls": "Null",
     "colNullsTitle": "Righe con valore NULL",
@@ -82,8 +79,7 @@
     "statsCacheHit": "hit di cache",
     "pageNumber": "Pagina {{page}}",
     "rowsPerPage": "Righe per pagina",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Scarica come cartella di lavoro Excel, con numeri come numeri, istanti come date e un foglio di provenienza",
+    "downloadXlsx": "Scarica XLSX",
     "clearFilters": "Cancella filtri",
     "clearFiltersTitle": "Cancella tutti i filtri di colonna",
     "sheetData": "Dati",
@@ -106,6 +102,8 @@
     "provTypeText": "Testo",
     "statementTab": "Risultato {{n}} · {{name}}",
     "statementTabUnnamed": "Risultato {{n}}",
-    "statementFailed": "non riuscito"
+    "statementFailed": "non riuscito",
+    "commands": "Comandi dei risultati",
+    "sortByCol": "Ordina per {{label}}"
   }
 }

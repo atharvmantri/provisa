@@ -218,7 +218,10 @@
       "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
       "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
       "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "少なくとも 1 つのシステムが対応するテーブルを選択してください。",
+      "mdm_rule_stale": "この提案の後にテーブルまたはそのエンティティが変更されました: {{what}} は現在ありません。検出を再実行してください。",
+      "mdm_sql_refused": "SQL を読み取れません: {{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",

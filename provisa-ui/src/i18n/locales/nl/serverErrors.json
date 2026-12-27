@@ -218,7 +218,10 @@
       "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
       "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
       "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Kies de tabel waaraan ten minste één systeem wordt gekoppeld.",
+      "mdm_rule_stale": "De tabel of de entiteit is gewijzigd sinds dit voorstel: {{what}} is er niet meer. Voer de detectie opnieuw uit.",
+      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",

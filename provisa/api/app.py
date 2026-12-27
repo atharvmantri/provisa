@@ -5348,6 +5348,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.core.connection_loop import reopen_background
 
     reopen_background()
+    from provisa.core import source_watch as _source_watch
+
+    _source_watch.reopen()  # REQ-1914: likewise the watching of sources such a shutdown stopped
     # REQ-1316: an engine an earlier lifespan in this process closed refuses work until a lifespan
     # opens it (NativeEngineBackend.open). The shared engine outlives each app; so may an org's.
     for _oid in state.org_registry.all_org_ids():
@@ -5781,6 +5784,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     reopen_background()
     refresh_gate.reopen()
+    source_watch.reopen()  # REQ-1914: a build after the stop above started no watch
     reset_current_org(_boot_org_token)
 
 

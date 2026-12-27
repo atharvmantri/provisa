@@ -218,7 +218,10 @@
       "defined_table_range_invalid": "La plage de temps {{range}} n'est pas un nombre suivi de s, m, h ou d, par exemple 1h.",
       "defined_table_engine_reads_live": "Ce moteur lit {{source_type}} avec son propre connecteur, qui n'a pas de tables définies. Choisissez la table dans la liste.",
       "defined_table_registered": "La table {{table}} de cette source est déjà enregistrée.",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Choisissez la table à laquelle correspond au moins un système.",
+      "mdm_rule_stale": "La table ou son entité a changé depuis cette suggestion : {{what}} n'y est plus. Relancez la découverte.",
+      "mdm_sql_refused": "Le SQL est illisible : {{reason}}"
     },
     "llm": {
       "request_failed": "La requête au modèle a échoué : {{reason}}",
