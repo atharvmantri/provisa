@@ -328,10 +328,18 @@ async fn answer(
             Some(Value::Map(keys)) => Some(keys),
             _ => None,
         };
-        if let (Source::Trino(trino), Some(schema), true) = (source, &schema, source.is_table(name))
-        {
+        let paged = match (source, &schema, source.is_table(name)) {
             // REQ-2486: each page of a Trino read is sent as it comes, never read whole first.
-            let mut pages = trino.pages(name, context, schema.clone(), &asked).await?;
+            (Source::Trino(trino), Some(schema), true) => {
+                Some(trino.pages(name, context, schema.clone(), &asked).await?)
+            }
+            // REQ-2491: a Pinot read's rows are sent a batch at a time as the broker answers.
+            (Source::Pinot(pinot), Some(schema), true) => {
+                Some(pinot.pages(name, context, schema.clone()).await?)
+            }
+            _ => None,
+        };
+        if let Some(mut pages) = paged {
             while let Some(batch) = pages.recv().await {
                 let batch = batch?;
                 credit

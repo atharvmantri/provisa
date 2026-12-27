@@ -110,6 +110,9 @@ BUILTIN_TYPES: dict[str, str] = {
     "odata": "provisa.odata_source.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2491: an Apache Pinot cluster, read live through Provisa's Rust worker where the engine
+    # has no Pinot connector of its own (REQ-2486, amended 2026-12-26).
+    "pinot": "provisa.pinot.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach

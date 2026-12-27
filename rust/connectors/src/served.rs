@@ -1,5 +1,5 @@
-// The source a worker serves: an OpenAPI source's or a remote GraphQL source's, as the type of the
-// operations it is given names it.
+// The source a worker serves: an OpenAPI, remote GraphQL, Trino or Pinot source's, as the type
+// of the operations it is given names it.
 
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use arrow::datatypes::Schema;
 use crate::document::Document;
 use crate::graphql;
 use crate::openapi::{self, Read};
+use crate::pinot;
 use crate::python::Raised;
 use crate::secret::Asked;
 use crate::trino;
@@ -18,6 +19,8 @@ pub enum Source {
     Graphql(graphql::Source),
     /// REQ-2486: its table reads are paged to the caller as they come (host.rs).
     Trino(trino::Source),
+    /// REQ-2491: its table reads are sent to the caller as the broker answers them (host.rs).
+    Pinot(pinot::Source),
 }
 
 impl Source {
@@ -26,6 +29,7 @@ impl Source {
         match value.get("type").and_then(Value::as_str) {
             Some("graphql_remote") => graphql::Source::read(value).map(Self::Graphql),
             Some("trino") => trino::Source::read(value).map(Self::Trino),
+            Some("pinot") => pinot::Source::read(value).map(Self::Pinot),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
             }
@@ -37,6 +41,7 @@ impl Source {
             Self::OpenApi(source) => source.is_table(name),
             Self::Graphql(source) => source.is_table(name),
             Self::Trino(source) => source.is_table(name),
+            Self::Pinot(source) => source.is_table(name),
         }
     }
 
@@ -44,7 +49,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.is_command(name),
             Self::Graphql(source) => source.is_command(name),
-            Self::Trino(_) => false,
+            Self::Trino(_) | Self::Pinot(_) => false,
         }
     }
 
@@ -70,8 +75,9 @@ impl Source {
                     .table(name, inputs, keys, context, schema, asked)
                     .await
             }
-            // A Trino table's rows are paged to the caller (host.rs), never read whole here.
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            // A Trino or Pinot table's rows are sent to the caller as they come (host.rs), never
+            // read whole here.
+            Self::Trino(_) | Self::Pinot(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -85,7 +91,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.query(name, given, schema, asked).await,
             Self::Graphql(source) => source.query(name, given, schema, asked).await,
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Pinot(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -98,7 +104,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.command(name, given, asked).await,
             Self::Graphql(source) => source.command(name, given, asked).await,
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Pinot(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -111,7 +117,7 @@ impl Source {
         asked: &Asked,
     ) -> Result<Read, Raised> {
         match self {
-            Self::OpenApi(_) | Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::OpenApi(_) | Self::Trino(_) | Self::Pinot(_) => Err(Self::served_by_pages(name)),
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
         }
     }

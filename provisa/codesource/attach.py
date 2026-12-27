@@ -386,6 +386,16 @@ async def _restore_builtin(source_id: str, row: dict, ctx: Any, graphql_remote_c
     )
 
 
+def read_natively(state: Any, source_type: str) -> bool:
+    """REQ-2486 (amended 2026-12-26): whether the bound engine reads sources of the built-in
+    ``source_type`` in place with a connector of its own (Trino's Pinot connector). Such a source
+    is no code source on that engine: it writes no built-in code, and its save or apply reaches
+    nothing of the source's."""
+    from provisa.federation.strategy import engine_attaches as engine_reads_in_place
+
+    return engine_reads_in_place(state.federation_engine, source_type)
+
+
 async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
     """Bring this server's folder to the recorded code of each built-in source of ``dev`` that
     nothing attaches: one with no registered table yet, or on an engine that attaches no code

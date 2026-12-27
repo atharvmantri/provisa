@@ -362,7 +362,7 @@ fn refused(value: &Value, to: &str) -> Raised {
 }
 
 /// Micros since the epoch of Trino's `YYYY-MM-DD HH:MM:SS[.fraction]`, a UTC wall time.
-fn micros(written: &str) -> Option<i64> {
+pub(crate) fn micros(written: &str) -> Option<i64> {
     let (whole, fraction) = written.split_once('.').unwrap_or((written, ""));
     let stamp = NaiveDateTime::parse_from_str(whole, "%Y-%m-%d %H:%M:%S").ok()?;
     if !fraction.bytes().all(|b| b.is_ascii_digit()) {

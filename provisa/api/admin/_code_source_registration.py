@@ -69,6 +69,10 @@ async def record_code(
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
     if source_type in BUILTIN_TYPES:
+        from provisa.codesource.attach import read_natively
+
+        if read_natively(state, source_type):
+            return None  # REQ-2486: the engine's own connector reads it; it has no code here
         return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None

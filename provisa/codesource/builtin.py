@@ -51,7 +51,7 @@ import logging
 import os
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -85,27 +85,43 @@ def _provisa_environment() -> dict[str, str]:
 class Reached:
     """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
     Trino source's coordinator, catalog (``database``) and user, its password the reference the
-    row holds (``password_ref``), never its value."""
+    row holds (``password_ref``), never its value. REQ-2491: its federation ``hints`` (a Pinot
+    source's broker address)."""
 
     host: str
     port: int
     database: str
     username: str
     password: str
+    hints: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def of_row(cls, row: dict) -> Reached:
         """Of a ``sources`` row (provisa/core/repositories/source.py)."""
-        return cls(row["host"], row["port"], row["database"], row["username"], row["password_ref"])
+        return cls(
+            row["host"],
+            row["port"],
+            row["database"],
+            row["username"],
+            row["password_ref"],
+            dict(row["federation_hints"]),
+        )
 
     @classmethod
     def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
-        return cls(source.host, source.port, source.database, source.username, source.password)
+        return cls(
+            source.host,
+            source.port,
+            source.database,
+            source.username,
+            source.password,
+            dict(source.federation_hints),
+        )
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``.
-REACHED_TYPES = frozenset({"trino"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: Pinot's, likewise.
+REACHED_TYPES = frozenset({"trino", "pinot"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -230,6 +246,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         trino = module.TrinoCode.load(directory)
         manifest = trino.manifest()
         return manifest, trino.host_command(directory, manifest)
+    if source_type == "pinot":  # REQ-2491
+        pinot = module.PinotCode.load(directory)
+        manifest = pinot.manifest()
+        return manifest, pinot.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -427,6 +447,19 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+async def _pinot_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2491: a Pinot source's code, its tables read from its controller; its declared
+    secrets (none)."""
+    from provisa.pinot.code_source import configuration, connection, declared_secrets, discover
+    from provisa.pinot.code_source import write_code as write_pinot
+
+    if reached is None:
+        raise ValueError("a Pinot source's code is written from its host, port and hints")
+    conn = connection(reached.host, reached.port, reached.hints)
+    write_pinot(directory, configuration(conn, await discover(conn)))
+    return declared_secrets()
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -443,6 +476,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "pinot":
+            secrets = await _pinot_code(directory, reached)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none

@@ -249,7 +249,6 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
         make_kafka_loader,
         make_mongodb_loader,
         make_openapi_loader,
-        make_pinot_loader,
         make_prometheus_loader,
         make_redis_loader,
         make_rss_loader,
@@ -334,7 +333,8 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
     if not engine_attaches(bare_engine, "prometheus"):  # REQ-1689
         loaders["prometheus"] = make_prometheus_loader()
     if not engine_attaches(bare_engine, "pinot"):  # REQ-1730
-        loaders["pinot"] = make_pinot_loader()
+        # REQ-2491: a Pinot table is replicated whole through its built-in code, as it is read.
+        loaders["pinot"] = make_code_loader()
     if not engine_attaches(bare_engine, "druid"):  # REQ-1730
         loaders["druid"] = make_druid_loader()
     if not engine_attaches(bare_engine, "hive_s3"):  # REQ-1730
