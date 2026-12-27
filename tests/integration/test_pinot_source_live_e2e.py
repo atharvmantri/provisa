@@ -77,24 +77,48 @@ def _config() -> dict:
     }
 
 
+def _segments_online() -> bool:
+    """Whether every segment of the sample table the controller assigns is ONLINE on its server:
+    its external view is its ideal state (QuickStart loads the segments one by one, and a count
+    taken while it does is of the segments loaded so far)."""
+    controller = f"http://127.0.0.1:{_CONTROLLER_PORT}/tables/{_TABLE}"
+    try:
+        ideal = httpx.get(f"{controller}/idealstate", timeout=10).json().get("OFFLINE") or {}
+        seen = httpx.get(f"{controller}/externalview", timeout=10).json().get("OFFLINE") or {}
+    except (httpx.HTTPError, ValueError):
+        return False
+    return bool(ideal) and ideal == seen
+
+
+def _count() -> int | None:
+    """The broker's count of the sample table's rows; None while it cannot answer one."""
+    response = httpx.post(
+        f"{_BROKER}/query/sql", json={"sql": f"SELECT COUNT(*) FROM {_TABLE}"}, timeout=60
+    )
+    if response.status_code != 200:
+        return None
+    body = response.json()
+    if body.get("exceptions") or "resultTable" not in body:
+        return None
+    return body["resultTable"]["rows"][0][0]
+
+
 @pytest.fixture(autouse=True)
 def _pinot_answers():
-    """Each test's Pinot container answers queries of the sample table: the controller lists it,
-    then the broker routes a query to it (it answers ``TableDoesNotExistError`` until its
-    segments are loaded)."""
+    """Each test's Pinot container answers for the whole sample table: the controller lists it,
+    every one of its segments is online, and the broker counts the same rows twice running (it
+    answers ``TableDoesNotExistError`` until it routes the table)."""
     _wait_for_pinot_table()
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + 300
+    last: int | None = None
     while True:
-        response = httpx.post(
-            f"{_BROKER}/query/sql", json={"sql": f"SELECT COUNT(*) FROM {_TABLE}"}, timeout=60
-        )
-        body = response.json() if response.status_code == 200 else {}
-        rows = (body.get("resultTable") or {}).get("rows") or [[0]]
-        if not body.get("exceptions") and rows[0][0] > 0:
+        counted = _count() if _segments_online() else None
+        if counted and counted == last:
             return
+        last = counted
         if time.monotonic() > deadline:
-            raise RuntimeError(f"the Pinot broker never answered for {_TABLE!r}: {response.text}")
-        time.sleep(3)
+            raise RuntimeError(f"the Pinot sample table {_TABLE!r} never finished loading")
+        time.sleep(5)
 
 
 @pytest.fixture(scope="module")
