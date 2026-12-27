@@ -1426,7 +1426,8 @@ class Resolution:
                 "role": lit(REFUSED_ROLE),
                 "key_space": lit(DISAGREE),
                 "raw_value": c("k.canonical"),
-                "norm_value": c("k.canonical"),
+                # The entity the refused row names (crosswalk.refused_observations).
+                "norm_value": lit(self.entity.name),
                 "canonical": c("k.norm_value"),
             }
             out.append(

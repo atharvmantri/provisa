@@ -98,7 +98,9 @@
     "crosswalkTitle": "Linhas do crosswalk de MDM não aplicadas",
     "crosswalkCount": "Linhas não aplicadas",
     "crosswalkRow": "{{entity}} em {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "Nenhuma entidade em {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "Não nomeia nenhuma entidade em serviço (ID mestre {{master}})",
       "no_master_id": "Sem ID mestre",
       "unknown_table": "Nenhuma tabela com esse nome alimenta a entidade (ID mestre {{master}})",
       "unknown_columns": "A tabela não tem essas colunas (ID mestre {{master}})",
