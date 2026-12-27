@@ -460,6 +460,18 @@ def _no_calls(group: _Group, what: str) -> None:
         )
 
 
+def _unbound(alternative: _Group) -> _Group:
+    """An OPTIONAL's alternative as the pattern a solution it did not extend has no match of: its
+    BINDs bind nothing a NOT EXISTS keeps, so they are dropped, unless its FILTERs read them."""
+    bound = {var for var, _ in alternative.binds}
+    if any(bound & _expr_vars(f) for f in alternative.filters):
+        raise SparqlRefused(
+            "An OPTIONAL holding a UNION whose FILTER reads a variable a BIND of it binds is "
+            "not supported"
+        )
+    return dataclasses.replace(alternative, binds=[], asked=True)
+
+
 def _pattern_vars(group: _Group) -> set[str]:
     return {str(t) for triple in group.triples for t in triple if _is_var(t)} | group.columns()
 
@@ -563,15 +575,21 @@ def _alternatives(p: CompValue, names: Iterator[int]) -> list[_Group]:
         return groups
     if name == "LeftJoin":
         optional = _alternatives(p.p2, names)
-        if len(optional) != 1:
-            raise SparqlRefused("An OPTIONAL holding a UNION is not supported")
-        _no_calls(optional[0], "OPTIONAL")
-        if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter":
-            optional[0].filters.append(p.expr)
+        for o in optional:
+            _no_calls(o, "OPTIONAL")
+            if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter":
+                o.filters.append(p.expr)
         groups = _alternatives(p.p1, names)
-        for g in groups:
-            g.optionals.append(optional[0])
-        return groups
+        if len(optional) == 1:
+            for g in groups:
+                g.optionals.append(optional[0])
+            return groups
+        # An OPTIONAL holding a UNION (SPARQL 18.5, LeftJoin): each solution extended by each
+        # alternative it joins, and alone where it joins none of them.
+        return [
+            *(g.joined(o) for g in groups for o in optional),
+            *(dataclasses.replace(g, absent=[*g.absent, *map(_unbound, optional)]) for g in groups),
+        ]
     if name == "Graph":
         # REQ-2135 (amended 2026-11-23): a GRAPH pattern reads a session graph's objects alone.
         if not isinstance(p.term, URIRef):

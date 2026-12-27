@@ -391,22 +391,84 @@ def test_a_bounded_walk_is_a_nested_optional_path_and_a_link_of_several_types_a_
     step = "(rel:KIND_OF|^rel:KIND_OF|rel:RELATED_TO|^rel:RELATED_TO)"
     assert f"?t ({step}/({step}/{step}?)?)? ?a ." in sparql
     assert "PREFIX terms: <" in sparql  # a PREFIX name starts with a letter, though _terms does not
-    assert sparql.count("UNION") == 2  # KIND_OF, RELATED_TO, and neither
+    # One OPTIONAL holding a UNION of KIND_OF and RELATED_TO; the statement written once.
+    assert sparql.count("UNION") == 1
+    assert sparql.count("OPTIONAL {\n") == 1 and sparql.count(f"?t ({step}") == 1
     assert "BIND(rel:KIND_OF AS ?r)" in sparql and "BIND(rel:RELATED_TO AS ?r)" in sparql
-    assert sparql.count("FILTER NOT EXISTS") == 2
+    assert "FILTER NOT EXISTS" not in sparql
+
+
+def test_an_optional_link_of_several_types_writes_the_statement_once():
+    """A term graph's walk, every layer on: its OPTIONAL link of several types is one OPTIONAL
+    holding a branch per type, so the walk, the meta elements' OPTIONALs and the link's own
+    walk are each written once, whatever the number of types. Written once per type, and again in
+    a NOT EXISTS per type, the demo's ten link types made the query the term graph opens as SPARQL
+    (release 523's e2e) about 50 KB, which the endpoint did not answer within its deadline."""
+    walk = next(w for w in _WALKS["walks"] if w["name"] == "Hops 1 from one root, every layer")
+    sparql = _export(walk["cypher"])
+    step = "(rel:KIND_OF|^rel:KIND_OF|rel:RELATED_TO|^rel:RELATED_TO)"
+    assert sparql.count(f"?t {step}? ?a .") == 1
+    assert sparql.count(f"?u {step}? ?b .") == 1
+    assert sparql.count("?a rel:REFERENCED_BY ?c .") == 1
+    assert sparql.count("?a rel:IN_DOMAIN ?d .") == 1
+    assert sparql.count("?a rel:KIND_OF ?b .") == 1 and sparql.count("?a rel:RELATED_TO ?b .") == 1
+    assert "FILTER NOT EXISTS" not in sparql
+
+
+def test_an_optional_holding_a_union_answers_each_branch_and_none(con):
+    """The SPARQL front end reads an OPTIONAL holding a UNION (SPARQL 18.5, LeftJoin): a solution
+    extended by each branch it joins, and alone where it joins none -- term 8, with no link, keeps
+    its row with ?r and ?b unbound."""
+    lm = _model()
+    vocab = build_vocabulary(lm, BASE, _TYPES, Grounding())
+    sparql = (
+        "PREFIX rel: <https://data.example.com/vocab/rel/>\n"
+        "PREFIX ontology: <https://data.example.com/vocab/ontology/>\n"
+        "PREFIX terms: <https://data.example.com/vocab/ontology/_terms#>\n"
+        "SELECT DISTINCT ?a ?r ?b WHERE {\n"
+        "  ?a a ontology:_terms . ?a terms:id ?a_id .\n"
+        "  OPTIONAL {\n"
+        "    { ?b a ontology:_terms . ?a rel:KIND_OF ?b . BIND(rel:KIND_OF AS ?r) }\n"
+        "    UNION { ?b a ontology:_terms . ?a rel:RELATED_TO ?b . BIND(rel:RELATED_TO AS ?r) }\n"
+        "  }\n"
+        "  FILTER(?a_id IN (1, 8))\n"
+        "}"
+    )
+    compiled = compile_sparql(sparql, vocab, lm)
+    got = sorted(
+        (tuple(_sparql_value(r[k]) for k in ("a", "r", "b")) for r in _rows(con, compiled.ast, lm)),
+        key=repr,
+    )
+    expected = sorted(
+        (
+            tuple(_cypher_value(r[k]) for k in ("a", "r", "b"))
+            for r in _rows(
+                con,
+                parse_cypher(
+                    "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 8] "
+                    "OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) "
+                    "RETURN DISTINCT a, r, b"
+                ),
+                lm,
+            )
+        ),
+        key=repr,
+    )
+    assert got == expected
+    assert ("term:8", None, None) in got
 
 
 def test_a_link_of_no_type_is_a_branch_per_type_between_its_ends():
     """``[r]`` from a term to a term is each type the vocabulary has from terms to terms -- the
-    term links, not the hops to the meta elements -- and the branch where none matched."""
+    term links, not the hops to the meta elements -- each a branch of the OPTIONAL's UNION."""
     sparql = _export(
         "MATCH (a:Ontology:Terms {id: 1}) OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) "
         "RETURN DISTINCT a, r, b"
     )
     assert _GRAPH["links"] == ["KIND_OF", "RELATED_TO"]
-    assert sparql.count("UNION") == 2  # KIND_OF, RELATED_TO, and neither
+    assert sparql.count("UNION") == 1  # KIND_OF, RELATED_TO: one OPTIONAL holding a UNION
     assert "BIND(rel:KIND_OF AS ?r)" in sparql and "BIND(rel:RELATED_TO AS ?r)" in sparql
-    assert sparql.count("FILTER NOT EXISTS") == 2
+    assert "FILTER NOT EXISTS" not in sparql
     assert "REFERENCED_BY" not in sparql and "IN_DOMAIN" not in sparql
 
 
@@ -416,7 +478,7 @@ def test_not_type_in_drops_the_types_it_names_from_the_branches():
         "WHERE NOT type(r) IN ['KIND_OF'] AND b.id IN [1, 2] RETURN DISTINCT a, r, b"
     )
     assert "KIND_OF" not in sparql
-    assert sparql.count("UNION") == 1  # RELATED_TO, and not it
+    assert "UNION" not in sparql  # RELATED_TO alone, in the OPTIONAL
     assert "BIND(rel:RELATED_TO AS ?r)" in sparql
     assert "type(" not in sparql
 
