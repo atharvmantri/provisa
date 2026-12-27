@@ -91,6 +91,11 @@
         "tip": "Polly can work out this question with you, step by step.",
         "request": "Help me get an answer to: {{question}}"
       }
-    }
+    },
+    "retry": "Retry",
+    "editResend": "Edit and resend",
+    "openInEditor": "Open in {{language}} editor",
+    "openQuery": "Open a query in its editor",
+    "insertAtCursor": "Insert at cursor"
   }
 }

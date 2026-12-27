@@ -624,7 +624,8 @@
       "log_path_refused": "Le journal de la source {{source}} : {{reason}}",
       "log_not_attached": "Le journal n'a pas été rattaché à la source {{source}} : {{reason}}",
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
-      "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source"
+      "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
+      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -750,7 +751,8 @@
       "undefined_variable_properties": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestions}} ? Chacune est liée à un libellé ayant une propriété {{variable}}.",
       "non_finite_number": "La réponse contient un nombre que JSON ne peut pas représenter : {{column}} vaut {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat et toBoolean d'une valeur qui peut ne pas se convertir nécessitent PostgreSQL 16 ou ultérieur sur ce moteur.",
-      "relationship_unread": "Une relation n’a pas pu être lue, ses arêtes ne sont donc pas affichées : {{statement}} : {{reason}}"
+      "relationship_unread": "Une relation n’a pas pu être lue, ses arêtes ne sont donc pas affichées : {{statement}} : {{reason}}",
+      "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé."
     },
     "requests": {
       "approver_outside_domains": "Votre droit d'approuver des relations n'atteint aucun domaine concerné par cette demande ({{domains}})",
@@ -1214,6 +1216,14 @@
     },
     "dashboard": {
       "unknown_period": "La période {{period}} n'existe pas : choisissez 24h, 7d ou 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Choisissez que faire d'au moins un nom : l'ajouter, en faire un alias, le conserver ou le rejeter.",
+      "entity_not_listed": "{{type}} n'est pas résolu avec l'entité {{entity}}.",
+      "entity_closed": "L'entité {{entity}} est fermée : seules ses sources de référence y ajoutent des lignes.",
+      "name_never_matches": "{{name}} ne peut jamais correspondre à l'entité {{entity}} : ses règles de nom ou ses noms exclus l'interdisent.",
+      "alias_of_no_row": "{{name}} n'est pas une ligne à part entière de {{entity}} ; aucun nom ne peut donc en être un alias.",
+      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes."
     }
   }
 }
