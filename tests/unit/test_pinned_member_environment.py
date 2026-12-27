@@ -70,11 +70,20 @@ def http(monkeypatch, serve_deployment_org):
         monkeypatch.setattr(state.org_registry, "_runtimes", dict(state.org_registry._runtimes))
         for org in ("root", "acme"):
             for env, area in _AREA.items():
-                rt = OrgRuntime(org_id=org, env=env)
-                state.org_registry._runtimes[runtime_key(org, env)] = rt
-                rt.user_attributes = {_USER: {"area": area if org == "acme" else "ROOT-ORG"}}
-                rt.roles = _ROLES
-                rt.settings_overrides = {"derived_roles": _DECLARED[env]}
+                # The deployment's own runtime is the one served as "root" or "acme" here
+                # (serve_deployment_org): given the org's values, and put back at teardown,
+                # never replaced, so the tests after this one keep the deployment's stores.
+                key = runtime_key(org, env)
+                rt = state.org_registry._runtimes.get(key)
+                if rt is None:
+                    rt = OrgRuntime(org_id=org, env=env)
+                    monkeypatch.setitem(state.org_registry._runtimes, key, rt)
+                for name, value in (
+                    ("user_attributes", {_USER: {"area": area if org == "acme" else "ROOT-ORG"}}),
+                    ("roles", _ROLES),
+                    ("settings_overrides", {"derived_roles": _DECLARED[env]}),
+                ):
+                    monkeypatch.setattr(rt, name, value)
         monkeypatch.setattr(mw, "_loaded_roles", lambda: _ROLES)
         monkeypatch.setattr(mw, "_platform_roles", lambda: _ROLES)
         monkeypatch.setattr(mw, "_org_roles", AsyncMock(return_value=_ROLES))
