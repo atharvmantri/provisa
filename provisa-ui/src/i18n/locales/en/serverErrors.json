@@ -1192,7 +1192,8 @@
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
       "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
-      "no_chat_page": "The agent {{name}} has no chat page"
+      "no_chat_page": "The agent {{name}} has no chat page",
+      "name_taken": "The name {{name}} is taken by an agent Provisa ships. Choose another name."
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

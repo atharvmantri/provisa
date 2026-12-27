@@ -248,7 +248,6 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "editSqlCanvas",
     "nlToSql",
     "executeQuery",
-    "submitNlQuery",
     "fetchNlExamples",
     "importOssie", // proposals; each accepted one is registered by its own mutation
     "checkMasks",
