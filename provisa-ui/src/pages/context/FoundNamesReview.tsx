@@ -21,11 +21,20 @@ import {
 import type { HubRow } from "../../api/entityInstances";
 import { RowPicker } from "../../components/entities/RowPicker";
 import { DataMultiSelect, Select } from "../../components/Select";
+import { FilterInput } from "../../components/admin/FilterInput";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { CountStrip } from "../../components/list/CountStrip";
+import { EmptyState } from "../../components/list/EmptyState";
+import { undoNarrowingAction } from "../../components/list/emptyStateAction";
+import { FilterLine } from "../../components/list/FilterLine";
+import { filterNarrowing } from "../../components/list/leftOut";
+import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
+import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { ListRow } from "../../components/list/ListTable";
 import { PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { useListSelection } from "../../components/list/listSelection";
+import { matchesQuery } from "../../lib/searchItems";
 import { notifySuccess } from "../../lib/notifySuccess";
 
 const STATES = ["waiting", "added", "rejected"] as const;
@@ -38,6 +47,8 @@ const keyOf = (n: FoundName) => JSON.stringify([n.entity, n.norm_value]);
 
 /** The type a built-in text entity gathers (text_person: person). */
 const typeOf = (n: FoundName) => n.entity.replace(/^text_/, "");
+
+const percentOf = (n: FoundName) => `${Math.round(n.confidence * 100)}%`;
 
 const DOCS = "ontology/#text-scanning";
 
@@ -171,7 +182,7 @@ function DecisionForm({
  * selected to entities, makes them aliases, keeps them as their type or rejects them; a name
  * already decided can be decided again.
  */
-export function FoundNamesReview() {
+export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
   const { t } = useTranslation();
   const [found, setFound] = useState<FoundNames | null>(null);
   const [problem, setProblem] = useState("");
@@ -188,45 +199,8 @@ export function FoundNamesReview() {
 
   const items = useMemo(() => found?.values ?? [], [found]);
   const position = useMemo(() => new Map(items.map((n, i) => [keyOf(n), i])), [items]);
-  const keys = useMemo(() => items.map(keyOf), [items]);
-  const selection = useListSelection(keys);
-  const selected = items.filter((n) => selection.selected.has(keyOf(n)));
-
-  /** Each decision with the names it is made of, one after another. */
-  const decide = async (decisions: [FoundName[], FoundNameDecision][]) => {
-    setBusy(true);
-    setProblem("");
-    try {
-      for (const [names, decision] of decisions)
-        await decideFoundNames(
-          names.map(({ entity, norm_value }) => ({ entity, norm_value })),
-          decision,
-        );
-      notifySuccess(t("entitiesPage.foundNames.decided", { count: selected.length }));
-      selection.clear();
-      setForm(null);
-    } catch (e) {
-      setProblem(e instanceof Error ? e.message : String(e));
-    } finally {
-      await load();
-      setBusy(false);
-    }
-  };
-
   const expectedOf = (n: FoundName) =>
     stateOf(n) === "waiting" ? (found?.choices[n.entity].expected ?? null) : null;
-  /** The selected names of each type with the decision suggested for them; null: not all have one. */
-  const suggestions = (): [FoundName[], FoundNameDecision][] | null => {
-    const out = new Map<string, [FoundName[], FoundNameDecision]>();
-    for (const n of selected) {
-      const expected = expectedOf(n);
-      if (expected === null) return null;
-      const held = out.get(n.entity);
-      if (held) held[0].push(n);
-      else out.set(n.entity, [[n], expected]);
-    }
-    return [...out.values()];
-  };
   const typeName = (n: FoundName) => t(`entityTextScan.type.${typeOf(n)}`);
   /** What a name is now, or what is suggested for it. */
   const resolvedOf = (n: FoundName): string => {
@@ -252,6 +226,71 @@ export function FoundNamesReview() {
     return t("entitiesPage.foundNames.suggested", {
       what: expected.decision === "add" ? expected.entities.join(", ") : typeName(n),
     });
+  };
+
+  /** Every text a name's row shows: the filter finds a row by any of them. */
+  const textsOf = (n: FoundName) => [
+    n.display_value,
+    t(`entityTextScan.type.${typeOf(n)}`),
+    t(`entitiesPage.foundNames.state.${stateOf(n)}`),
+    resolvedOf(n),
+    percentOf(n),
+    n.mentions.toLocaleString(),
+    ...n.examples,
+  ];
+  const [search, setSearch] = useUrlFilter("foundName");
+  const [status, setStatus] = useStatusFilter("foundStatus");
+  const searched = filterNarrowing<FoundName>(
+    t,
+    search.trim() !== "",
+    t("entitiesPage.foundNames.columnName"),
+    (n) => matchesQuery(textsOf(n), search),
+    () => setSearch(""),
+  );
+  const narrowed = statusNarrowing<FoundName>(t, status, stateOf, () => setStatus(""));
+  // The strip counts the names the search leaves; the list shows those of the status chosen too.
+  const counted = items.filter((n) => !searched?.hides(n));
+  const shown = counted.filter((n) => !narrowed?.hides(n));
+  const undo =
+    items.length > 0 && shown.length === 0
+      ? undoNarrowingAction(t, items, [searched, narrowed])
+      : null;
+  const keys = shown.map(keyOf);
+  const selection = useListSelection(keys);
+  const selected = shown.filter((n) => selection.selected.has(keyOf(n)));
+
+  /** Each decision with the names it is made of, one after another. */
+  const decide = async (decisions: [FoundName[], FoundNameDecision][]) => {
+    setBusy(true);
+    setProblem("");
+    try {
+      for (const [names, decision] of decisions)
+        await decideFoundNames(
+          names.map(({ entity, norm_value }) => ({ entity, norm_value })),
+          decision,
+        );
+      notifySuccess(t("entitiesPage.foundNames.decided", { count: selected.length }));
+      selection.clear();
+      setForm(null);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  };
+
+  /** The selected names of each type with the decision suggested for them; null: not all have one. */
+  const suggestions = (): [FoundName[], FoundNameDecision][] | null => {
+    const out = new Map<string, [FoundName[], FoundNameDecision]>();
+    for (const n of selected) {
+      const expected = expectedOf(n);
+      if (expected === null) return null;
+      const held = out.get(n.entity);
+      if (held) held[0].push(n);
+      else out.set(n.entity, [[n], expected]);
+    }
+    return [...out.values()];
   };
 
   const alert = problem && (
@@ -349,10 +388,35 @@ export function FoundNamesReview() {
                 onCancel={() => setForm(null)}
               />
             )}
+            <FilterLine
+              filter={
+                <FilterInput
+                  testId="found-names-filter"
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t("entitiesPage.foundNames.filterPlaceholder")}
+                />
+              }
+              counts={
+                <CountStrip
+                  items={counted}
+                  status={{
+                    of: stateOf,
+                    values: STATES.map((value) => ({
+                      value,
+                      label: t(`entitiesPage.foundNames.state.${value}`),
+                    })),
+                    active: status,
+                    onSelect: setStatus,
+                  }}
+                  testId="found-names-counts"
+                />
+              }
+            />
             <SortGroupTable
               testPrefix="found-names"
               testId="found-names-table"
-              rows={items}
+              rows={shown}
               selection={selection}
               initialSortCol="state"
               columns={[
@@ -404,8 +468,22 @@ export function FoundNamesReview() {
               ]}
               colSpan={7}
               rowKey={keyOf}
-              empty={t("entitiesPage.foundNames.empty")}
-              emptyTestId="found-names-empty"
+              empty={
+                <EmptyState
+                  message={
+                    undo === null
+                      ? t("entitiesPage.foundNames.empty")
+                      : t("entitiesPage.foundNames.noMatch")
+                  }
+                  action={
+                    undo === null
+                      ? { label: t("entitiesPage.tab.settings"), onClick: onSettings }
+                      : undo
+                  }
+                  testId="found-names-empty"
+                />
+              }
+              emptyTestId="found-names-empty-row"
               render={(n) => {
                 const key = keyOf(n);
                 const at = position.get(key);
@@ -417,7 +495,7 @@ export function FoundNamesReview() {
                       {t(`entitiesPage.foundNames.state.${stateOf(n)}`)}
                     </Table.Td>
                     <Table.Td data-testid={`found-names-resolved-${at}`}>{resolvedOf(n)}</Table.Td>
-                    <Table.Td>{`${Math.round(n.confidence * 100)}%`}</Table.Td>
+                    <Table.Td>{percentOf(n)}</Table.Td>
                     <Table.Td>{n.mentions.toLocaleString()}</Table.Td>
                     <Table.Td>{n.examples.join(", ")}</Table.Td>
                   </ListRow>

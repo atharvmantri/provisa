@@ -235,7 +235,9 @@
       "aliasNameLabel": "対応する名前",
       "aliasNameHelp": "このタイプで保持された名前。",
       "suggested": "提案: {{what}}",
-      "aliasTarget": "{{entity}} ({{name}} の別名)"
+      "aliasTarget": "{{entity}} ({{name}} の別名)",
+      "filterPlaceholder": "名前を絞り込む",
+      "noMatch": "絞り込みに一致する名前はありません。"
     },
     "definedTitle": "定義箇所",
     "newTitle": "新しいエンティティ",

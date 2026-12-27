@@ -235,7 +235,9 @@
       "aliasNameLabel": "Обозначает",
       "aliasNameHelp": "Имя, оставленное в этом типе.",
       "suggested": "Предложение: {{what}}",
-      "aliasTarget": "{{entity}} (псевдоним для {{name}})"
+      "aliasTarget": "{{entity}} (псевдоним для {{name}})",
+      "filterPlaceholder": "Фильтр имён",
+      "noMatch": "Ни одно найденное имя не соответствует фильтру."
     },
     "definedTitle": "Определено в",
     "newTitle": "Новая сущность",

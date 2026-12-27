@@ -235,7 +235,9 @@
       "aliasNameLabel": "Staat voor",
       "aliasNameHelp": "Een naam die als dit type is behouden.",
       "suggested": "Voorstel: {{what}}",
-      "aliasTarget": "{{entity}} (alias van {{name}})"
+      "aliasTarget": "{{entity}} (alias van {{name}})",
+      "filterPlaceholder": "Namen filteren",
+      "noMatch": "Geen gevonden naam voldoet aan het filter."
     },
     "definedTitle": "Gedefinieerd in",
     "newTitle": "Nieuwe entiteit",

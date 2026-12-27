@@ -235,7 +235,9 @@
       "aliasNameLabel": "Representa",
       "aliasNameHelp": "Um nome mantido como este tipo.",
       "suggested": "Sugestão: {{what}}",
-      "aliasTarget": "{{entity}} (alias de {{name}})"
+      "aliasTarget": "{{entity}} (alias de {{name}})",
+      "filterPlaceholder": "Filtrar nomes",
+      "noMatch": "Nenhum nome encontrado corresponde ao filtro."
     },
     "definedTitle": "Definido em",
     "newTitle": "Nova entidade",

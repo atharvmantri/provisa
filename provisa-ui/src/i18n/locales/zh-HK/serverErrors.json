@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "仍有 {{count}} 項引用 {{env}}。請移除或更改每一項，然後再次刪除。",
-      "owner_not_member": "{{user}} 建立了環境 {{env}}，但不是 {{org}} 的成員；以擁有者身分在其中操作需要成員資格。"
+      "owner_not_member": "{{user}} 建立了環境 {{env}}，但不是 {{org}} 的成員；以擁有者身分在其中操作需要成員資格。",
+      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的，不能對 {{env}} 執行操作。"
     },
     "front_door": {
       "coordinator_waking": "環境正在啟動，大約五分鐘後便會準備就緒。",
@@ -1189,7 +1190,8 @@
       "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
       "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
       "setting_refused": "設定 {{setting}} 未儲存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 沒有聊天頁面"
+      "no_chat_page": "代理 {{name}} 沒有聊天頁面",
+      "name_taken": "名稱 {{name}} 已被 Provisa 內建的代理使用。請選擇其他名稱。"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",
@@ -1216,6 +1218,9 @@
       "name_never_matches": "{{name}} 永遠無法配對實體 {{entity}}：其名稱規則或排除的名稱不允許。",
       "alias_of_no_row": "{{name}} 不是 {{entity}} 中的獨立列，因此任何名稱都不能作為它的別名。",
       "alias_of_other_type": "只有 {{entity}} 的名稱才能作為其中一列的別名。"
+    },
+    "dashboard": {
+      "unknown_period": "沒有時段 {{period}}：請選擇 24h、7d 或 30d。"
     }
   }
 }

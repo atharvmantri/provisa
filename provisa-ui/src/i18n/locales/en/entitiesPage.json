@@ -235,7 +235,9 @@
       "aliasNameLabel": "Stands for",
       "aliasNameHelp": "A name kept as this type.",
       "suggested": "Suggested: {{what}}",
-      "aliasTarget": "{{entity}} (alias of {{name}})"
+      "aliasTarget": "{{entity}} (alias of {{name}})",
+      "filterPlaceholder": "Filter names",
+      "noMatch": "No found name matches the filter."
     },
     "definedTitle": "Defined in",
     "newTitle": "New entity",

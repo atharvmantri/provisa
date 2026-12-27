@@ -11,11 +11,12 @@
 /**
  * REQ-1586, REQ-2135: the query a pill dropped onto a graph frame expands into.
  *
- * The dropped label joins along the one path the shared path finder (dropPath.ts) gives, within the
- * selected domains, from one of the labels the query holds: at one hop, every relationship type
- * joining the two labels is its own hop, since one junction table backs several types at once (its
+ * The dropped label joins along the paths the shared path finder (dropPath.ts) gives, within the
+ * selected domains, from the labels the query holds. At one hop, every relationship type joining it
+ * to a label is its own hop, since one junction table backs several types at once (its
  * discriminator column names each edge) and answering with the first type found would draw one kind
- * of edge and hide the rest. A query whose nodes have no label is first given its labels from the
+ * of edge and hide the rest. Each label it joins is a UNION ALL part of its own, the query's rows
+ * and paging whole in each, so the links of one never multiply or cut those of another. A query whose nodes have no label is first given its labels from the
  * schema (cypherEndpoints.ts), one MATCH per label pair, unioned; the path then joins each branch,
  * every branch returning the same columns.
  *
@@ -42,6 +43,7 @@ import {
   branchesOf,
   labelEndpoints,
   lastReturn,
+  mayWrite,
   patternsOf,
 } from "../components/graph/cypherEndpoints";
 
@@ -57,6 +59,14 @@ export interface DropExpansion {
 /** A drop that changes nothing, and why. */
 export interface DropRefused {
   refused: DropNotice;
+}
+
+/** One UNION part a drop writes: a branch of the query, and the paths it adds from one variable. */
+interface DropPart {
+  branch: string;
+  /** The word before it; none before the first. */
+  join: string | undefined;
+  from: { anchor: string; paths: SchemaStep<SchemaRel>[][] } | null;
 }
 
 /** The refusal of a drop no path within reach joins, by name. */
@@ -157,7 +167,7 @@ export function buildDropExpansion(
     }
   }
 
-  // Each branch's path from the labels it holds, anchored on the first variable of its start.
+  // Each branch's paths from the labels it holds, each anchored on the first variable of its start.
   const routes = branches.map((branch) => {
     const written = variablesByLabel(branch);
     const { vars, several } = variablesRead(written, scope);
@@ -167,8 +177,11 @@ export function buildDropExpansion(
   const held = [...new Set(routes.flatMap((r) => [...r.written.keys()]))];
   if (held.length === 0) return { refused: { key: "graphFrame.cypherDropNoLabel" } };
   const joined = routes.flatMap(({ vars, found }) =>
-    "paths" in found
-      ? [{ anchor: (vars.get(found.start) as string[])[0], paths: found.paths }]
+    "starts" in found
+      ? found.starts.map(({ start, paths }) => ({
+          anchor: (vars.get(start) as string[])[0],
+          paths,
+        }))
       : [],
   );
   if (joined.length === 0) {
@@ -181,10 +194,25 @@ export function buildDropExpansion(
     return noPath(compoundLabel, held, hops.length > 0 ? Math.min(...hops) : null);
   }
 
-  // One free (rel, target) variable pair per step of each path, the same names in every branch so
-  // the branches return the same columns: a slot is a path's step counted from its end (the dropped
-  // label is the same column in every branch), named on the first branch that has it. Each path gets its own OPTIONAL MATCH: a single-hop pattern resolves one relationship
-  // mapping, so alternation is not a spelling the translator accepts.
+  // A part per start of each branch, joined as the query joins its own branches (Cypher takes no
+  // UNION beside UNION ALL). A branch that may write is never repeated: it takes its first start.
+  const between = joins[0] ?? "UNION ALL";
+  const parts = branches.flatMap((branch, b): DropPart[] => {
+    const { vars, found } = routes[b];
+    if (!("starts" in found)) return [{ branch, join: joins[b - 1], from: null }];
+    const starts = mayWrite(branch) ? found.starts.slice(0, 1) : found.starts;
+    return starts.map(({ start, paths }, s) => ({
+      branch,
+      join: s === 0 ? joins[b - 1] : between,
+      from: { anchor: (vars.get(start) as string[])[0], paths },
+    }));
+  });
+
+  // One free (rel, target) variable pair per step of each path, the same names in every part so
+  // the parts return the same columns: a slot is a path's step counted from its end (the dropped
+  // label is the same column in every part), named on the first part that has it. Each path gets
+  // its own OPTIONAL MATCH: a single-hop pattern resolves one relationship mapping, so alternation
+  // is not a spelling the translator accepts.
   const trimmed = query.trim();
   const taken = (v: string) =>
     branches.some((b) => b.includes(`[${v}`) || b.includes(` ${v}`) || b.includes(`(${v}`)) ||
@@ -216,10 +244,10 @@ export function buildDropExpansion(
     slots.set(key, slot);
     return slot;
   };
-  const written = routes.map(({ vars, found }) => {
-    if (!("paths" in found)) return null;
-    const anchor = (vars.get(found.start) as string[])[0];
-    const lines = found.paths.map((steps: SchemaStep<SchemaRel>[], p) => {
+  const written = parts.map(({ from }) => {
+    if (from === null) return null;
+    const { anchor, paths } = from;
+    const lines = paths.map((steps: SchemaStep<SchemaRel>[], p) => {
       const chain = steps
         .map((s, i) => {
           const { relVar, targetVar } = slotOf(p, i - steps.length, s.to);
@@ -232,13 +260,13 @@ export function buildDropExpansion(
       return `OPTIONAL MATCH (${anchor})${chain}`;
     });
     const keys = new Set(
-      found.paths.flatMap((steps, p) => steps.map((_, i) => `${p}.${i - steps.length}`)),
+      paths.flatMap((steps, p) => steps.map((_, i) => `${p}.${i - steps.length}`)),
     );
     return { anchor, keys, lines };
   });
   const order = [...slots.entries()];
-  const rewritten = branches.map((branch, b) => {
-    const w = written[b];
+  const rewritten = parts.map(({ branch }, i) => {
+    const w = written[i];
     const extra = order
       .map(([key, { relVar, targetVar }]) =>
         w?.keys.has(key)
@@ -252,7 +280,7 @@ export function buildDropExpansion(
   });
   const lastSteps = new Set(joined.flatMap(({ paths }) => paths.map((_, p) => `${p}.-1`)));
   return {
-    query: rewritten.reduce((q, branch, i) => `${q}\n${joins[i - 1]}\n${branch}`),
+    query: rewritten.reduce((q, branch, i) => `${q}\n${parts[i].join}\n${branch}`),
     targetVars: order.filter(([key]) => lastSteps.has(key)).map(([, s]) => s.targetVar),
     notices,
   };

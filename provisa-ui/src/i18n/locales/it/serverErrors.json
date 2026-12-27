@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "{{env}} è ancora riferito da {{count}} elemento/i. Rimuovi o modifica ciascuno, poi elimina di nuovo.",
-      "owner_not_member": "{{user}} ha creato l'ambiente {{env}} ma non è membro di {{org}}; agire al suo interno come proprietario richiede l'appartenenza."
+      "owner_not_member": "{{user}} ha creato l'ambiente {{env}} ma non è membro di {{org}}; agire al suo interno come proprietario richiede l'appartenenza.",
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}} e non può agire su {{env}}."
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
@@ -1189,7 +1190,8 @@
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
-      "no_chat_page": "L'agente {{name}} non ha una pagina di chat"
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
+      "name_taken": "Il nome {{name}} appartiene già a un agente fornito con Provisa. Scegli un altro nome."
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",
@@ -1216,6 +1218,9 @@
       "name_never_matches": "{{name}} non può mai corrispondere all'entità {{entity}}: lo impediscono le sue regole sui nomi o i nomi esclusi.",
       "alias_of_no_row": "{{name}} non è una riga a sé di {{entity}}, quindi nessun nome può esserne un alias.",
       "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe."
+    },
+    "dashboard": {
+      "unknown_period": "Il periodo {{period}} non esiste: scegli 24h, 7d o 30d."
     }
   }
 }

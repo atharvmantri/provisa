@@ -235,7 +235,9 @@
       "aliasNameLabel": "किसके लिए",
       "aliasNameHelp": "इस प्रकार में रखा गया नाम।",
       "suggested": "सुझाव: {{what}}",
-      "aliasTarget": "{{entity}} ({{name}} का उपनाम)"
+      "aliasTarget": "{{entity}} ({{name}} का उपनाम)",
+      "filterPlaceholder": "नाम फ़िल्टर करें",
+      "noMatch": "मिला हुआ कोई नाम फ़िल्टर से मेल नहीं खाता।"
     },
     "definedTitle": "इसमें परिभाषित",
     "newTitle": "नई एंटिटी",

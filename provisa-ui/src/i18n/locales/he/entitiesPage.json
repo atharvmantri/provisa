@@ -235,7 +235,9 @@
       "aliasNameLabel": "מייצג את",
       "aliasNameHelp": "שם שהושאר בסוג זה.",
       "suggested": "הצעה: {{what}}",
-      "aliasTarget": "{{entity}} (כינוי של {{name}})"
+      "aliasTarget": "{{entity}} (כינוי של {{name}})",
+      "filterPlaceholder": "סינון שמות",
+      "noMatch": "אין שם שנמצא התואם את הסינון."
     },
     "definedTitle": "מוגדר ב",
     "newTitle": "ישות חדשה",

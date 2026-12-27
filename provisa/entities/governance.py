@@ -68,7 +68,7 @@ from typing import TYPE_CHECKING, Any
 from sqlglot import exp
 
 from provisa.compiler.rls import all_of, any_of
-from provisa.entities.served import HUB, LINKS, VALUES
+from provisa.entities.served import EDGES, HUB, LINKS, VALUES, served_ids
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
 
 if TYPE_CHECKING:
@@ -182,23 +182,25 @@ def link_inputs(
 ) -> list[LinkInput]:
     """The inputs of each served link table: every ``declared`` grounding
     (``groundings.entity_sources`` rows) of a domain whose link view ``link_ids`` names (its
-    registered id, by domain), once. ``behind``: the tables behind each view
-    (:func:`views_behind`)."""
+    registered id, by domain), once, and each column a suggested identity relationship of its
+    table joins by (``suggested``), whose scored candidates are links drawn from that column.
+    ``behind``: the tables behind each view (:func:`views_behind`)."""
     seen: dict[tuple[int, str], LinkInput] = {}
     for c in declared:
         if c["domain_id"] not in link_ids:
             continue
-        seen.setdefault(
-            (c["table_id"], c["column_name"]),
-            LinkInput(
-                link_ids[c["domain_id"]],
-                c["table_id"],
-                c["domain_id"],
-                c["table_name"],
-                c["column_name"],
-                behind.get(c["table_id"], frozenset()),  # a table that is no view has none
-            ),
-        )
+        for column in (c["column_name"], *(s[0] for s in c["suggested"])):
+            seen.setdefault(
+                (c["table_id"], column),
+                LinkInput(
+                    link_ids[c["domain_id"]],
+                    c["table_id"],
+                    c["domain_id"],
+                    c["table_name"],
+                    column,
+                    behind.get(c["table_id"], frozenset()),  # a table that is no view has none
+                ),
+            )
     return list(seen.values())
 
 
@@ -893,11 +895,18 @@ def _semi_join(inp: Any, rule: exp.Expr) -> exp.Expr:
     return exp.In(this=exp.column(inp.read_column), query=exp.Subquery(this=rows))
 
 
+def _from_an_input(inputs: list[Any]) -> exp.Expr:
+    """A row drawn from one of ``inputs``: a row whose source no longer feeds the table (a retired
+    entity's, a column no longer grounded) is no input's, and is served to nobody."""
+    refs = sorted({inp.source_ref for inp in inputs})
+    return exp.In(this=exp.column(_SOURCE), expressions=[exp.Literal.string(r) for r in refs])
+
+
 def _role_rule(
     inputs: list[Any], tables: Mapping[int, dict], rules: Mapping[Any, exp.Expr], role: dict
-) -> exp.Expr | None:
+) -> exp.Expr:
     role_id = role["id"]
-    terms: list[exp.Expr | None] = []
+    terms: list[exp.Expr | None] = [_from_an_input(inputs)]
     for inp in inputs:
         # A row rule on a table behind a view input cannot be applied to the view's values, nor
         # can a column of one the role is not served be told from the rest.
@@ -912,17 +921,24 @@ def _role_rule(
         rule = rules.get((role_id, inp.table_id))
         if rule is not None:
             terms.append(any_of([_not_from(inp), _semi_join(inp, rule)]))
-    return all_of(terms)
+    rule = all_of(terms)
+    assert rule is not None  # the first term is always there
+    return rule
 
 
 def with_link_rules(
     resolved: list[dict], tables: Iterable[dict], inputs: Iterable[Any], roles: list[dict]
 ) -> list[dict]:
-    """``resolved`` (``row_filters.resolve_rules_by_right``'s rows) with each link table's rules
-    derived from its ``inputs`` for every role of ``roles`` (each with its ``id`` and flattened
-    ``domain_access``), in place of any resolved for it. ``tables`` are the build's tables, their
-    column grants folded."""
-    by_link: dict[int, list[Any]] = {}
+    """``resolved`` (``row_filters.resolve_rules_by_right``'s rows) with each link and edge
+    table's rules derived from its ``inputs`` for every role of ``roles`` (each with its ``id`` and
+    flattened ``domain_access``), in place of any resolved for it. ``tables`` are the build's
+    tables, their column grants folded. A row is served only as far as the role reads the input
+    it was drawn from: a row no input is the source of, and every row of a link or edge table with
+    no input left, is served to nobody."""
+    tables = list(tables)
+    by_link: dict[int, list[Any]] = {
+        i: [] for (kind, _), i in served_ids(tables).items() if kind in (LINKS, EDGES)
+    }
     for inp in inputs:
         by_link.setdefault(inp.link_table_id, []).append(inp)
     out = [r for r in resolved if r.get("table_id") not in by_link]
@@ -934,9 +950,7 @@ def with_link_rules(
     served = {t["id"]: t for t in tables}
     for link_id, link_inputs_ in by_link.items():
         for role in roles:
-            rule = _role_rule(link_inputs_, served, reads, role)
-            if rule is None:
-                continue
+            rule = _role_rule(link_inputs_, served, reads, role) if link_inputs_ else exp.false()
             out.append(
                 {
                     "id": None,

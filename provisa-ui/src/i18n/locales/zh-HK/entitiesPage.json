@@ -235,7 +235,9 @@
       "aliasNameLabel": "代表",
       "aliasNameHelp": "保留為此類型的名稱。",
       "suggested": "建議：{{what}}",
-      "aliasTarget": "{{entity}}（{{name}} 的別名）"
+      "aliasTarget": "{{entity}}（{{name}} 的別名）",
+      "filterPlaceholder": "篩選名稱",
+      "noMatch": "沒有符合篩選條件的名稱。"
     },
     "definedTitle": "定義於",
     "newTitle": "新增實體",
