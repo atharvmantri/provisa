@@ -106,6 +106,7 @@ beforeEach(() => {
       name: "heading",
       group: "page",
       shows: "a heading",
+      drawn_from: [],
       parameters: [
         {
           name: "text",
@@ -117,11 +118,12 @@ beforeEach(() => {
         },
       ],
     },
-    { name: "domains", group: "ask", shows: "the domains", parameters: [] },
+    { name: "domains", group: "ask", shows: "the domains", parameters: [], drawn_from: [] },
     {
       name: "text",
       group: "answer",
       shows: "a text",
+      drawn_from: [],
       parameters: [
         {
           name: "result",
@@ -133,7 +135,7 @@ beforeEach(() => {
         },
       ],
     },
-    { name: "question_box", group: "ask", shows: "the question", parameters: [] },
+    { name: "question_box", group: "ask", shows: "the question", parameters: [], drawn_from: [] },
   ]);
 });
 

@@ -594,7 +594,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486: where a source of a reached type (Trino) is reached; None for another."""
+        """REQ-2486, REQ-2487: where a source of a reached type (Trino, Elasticsearch) is
+        reached; None for another."""
         if source_type in REACHED_TYPES:
             return Reached.of_source(src)
         return None
@@ -2120,15 +2121,6 @@ async def _load_after_tables(  # REQ-1919
         await function_repo.upsert_webhook(conn, wh)
         await cr_repo.ensure_executed(conn, "webhook", wh.name, "config")
 
-    # 9.5 Agents (REQ-2465), once the domains, roles and commands they name exist, and their tags.
-    from provisa.core.repositories import agent as agent_repo
-
-    for agent in config.agents:
-        await agent_repo.upsert(conn, agent, beside=config.agents)
-    for ta in config.tag_assignments:
-        if ta.object_type == "agent":
-            await tag_repo.assign(conn, ta)
-
     # 9a. Row rules and write grants (REQ-1676), judged once all they may name is registered.
     await _check_row_predicates(conn, config)
 
@@ -2186,6 +2178,16 @@ async def _load_after_tables(  # REQ-1919
     # term and term edge is in place, and before the settle, so a ref a grounding moves leaves its
     # derived term to it.
     await _declare_entities(conn, config)
+
+    # 10.95 Agents (REQ-2465), once the domains, roles and commands they name exist, and the views,
+    # metrics and entities their pages draw; then their tags.
+    from provisa.core.repositories import agent as agent_repo
+
+    for agent in config.agents:
+        await agent_repo.upsert(conn, agent, beside=config.agents)
+    for ta in config.tag_assignments:
+        if ta.object_type == "agent":
+            await tag_repo.assign(conn, ta)
 
     # 11. Glossary settle (REQ-1387): purged/replaced tables cascaded their term refs away
     # before the upserts above could relink them; runs LAST so a rename that re-registers the
