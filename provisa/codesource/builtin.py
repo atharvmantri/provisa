@@ -8,8 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL or OData
-(REQ-2192, amended 2026-11-29) source whose code is Provisa's own.
+"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
+(REQ-2192, amended 2026-11-29), Trino (REQ-2486) or gRPC (REQ-2491) source whose code is
+Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
@@ -92,26 +93,45 @@ class Reached:
     database: str
     username: str
     password: str
+    #: REQ-2491: the row's ``federation_hints`` (a gRPC source's namespace, TLS and import paths).
+    federation_hints: dict
 
     @classmethod
     def of_row(cls, row: dict) -> Reached:
         """Of a ``sources`` row (provisa/core/repositories/source.py)."""
-        return cls(row["host"], row["port"], row["database"], row["username"], row["password_ref"])
+        return cls(
+            row["host"],
+            row["port"],
+            row["database"],
+            row["username"],
+            row["password_ref"],
+            row["federation_hints"],
+        )
 
     @classmethod
     def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
-        return cls(source.host, source.port, source.database, source.username, source.password)
+        return cls(
+            source.host,
+            source.port,
+            source.database,
+            source.username,
+            source.password,
+            dict(source.federation_hints),
+        )
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
 #: port, database and user), not from a spec or endpoint ``path``.
 REACHED_TYPES = frozenset({"trino"})
+#: REQ-2491: the built-in types whose code is written from their ``path`` and from where they are
+#: reached (a gRPC source's .proto, its ``host:port`` and its federation hints).
+ADDRESSED_TYPES = frozenset({"grpc_remote"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path``."""
-    if source_type in REACHED_TYPES:
+    whose code is written from its ``path`` alone."""
+    if source_type in REACHED_TYPES | ADDRESSED_TYPES:
         return Reached.of_row(row)
     return None
 
@@ -230,6 +250,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         trino = module.TrinoCode.load(directory)
         manifest = trino.manifest()
         return manifest, trino.host_command(directory, manifest)
+    if source_type == "grpc_remote":  # REQ-2491
+        grpc = module.GrpcCode.load(directory)
+        manifest = grpc.manifest()
+        return manifest, grpc.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -427,6 +451,25 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+def _grpc_code(directory: Path, path: str, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a gRPC source's code, from its .proto (``path``), its address and federation
+    hints (``reached``) and its method overrides (the mapping's); its declared secrets."""
+    from provisa.grpc_remote.code_source import (
+        METHOD_OVERRIDES,
+        Service,
+        configuration,
+        declared_secrets,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a gRPC source's code is written from its host and federation hints")
+    service = Service.of(reached.host, path, reached.federation_hints)
+    overrides = mapping.get(METHOD_OVERRIDES, {})  # a source saved with none overrides no method
+    write_code(directory, configuration(service, overrides))
+    return declared_secrets()
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -443,6 +486,9 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "grpc_remote":
+            assert path is not None  # write refuses a source of a path type that names none
+            secrets = _grpc_code(directory, path, mapping, reached)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none
@@ -496,7 +542,9 @@ async def write(
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is"}.get(source_type, "endpoint is"),
+            + {"openapi": "spec is", "odata": "service is", "grpc_remote": ".proto is"}.get(
+                source_type, "endpoint is"
+            ),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)

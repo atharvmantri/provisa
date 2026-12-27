@@ -14,6 +14,8 @@ mod document;
 #[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
+mod grpc;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod http;
