@@ -223,7 +223,9 @@
       "approved": "Goedgekeurde namen: {{count}}.",
       "rejected": "Afgewezen namen: {{count}}.",
       "empty": "Geen namen gevonden in tekst.",
-      "hidden": "Namen gevonden in tekst die u niet mag lezen: {{count}}."
+      "hidden": "Namen gevonden in tekst die u niet mag lezen: {{count}}.",
+      "filterPlaceholder": "Namen filteren",
+      "noMatch": "Geen gevonden naam voldoet aan het filter."
     },
     "definedTitle": "Gedefinieerd in",
     "newTitle": "Nieuwe entiteit",
