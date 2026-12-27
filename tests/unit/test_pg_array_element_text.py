@@ -122,6 +122,6 @@ def test_a_postgis_array_is_read_as_its_elements_wkt(native: str) -> None:
     """REQ-1867: each element in its WKT, as the scalar column of its type is read. The embedded
     server has no PostGIS: tests/integration/test_postgis_arrays_e2e.py reads the values."""
     read = _read(native)
-    assert 'UNNEST("r"."v") WITH ORDINALITY' in read and "ST_ASTEXT(x)" in read.upper()
+    assert 'UNNEST("r"."v") WITH ORDINALITY' in read and "ST_ASTEXT(x)" in read
     assert "TEXT[]" not in read
     assert "TEXT[]" not in _read("inet[]")

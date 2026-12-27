@@ -234,7 +234,9 @@ SUBTYPES: dict[str, Subtype] = {
     "polygon": _shape("polygon", 604),
     "circle": _shape("circle", 718),
     # PostGIS's planar and geodetic types, in WKT without the SRID (ST_AsText's text,
-    # ``POINT(1.5 2)``): the SRID is the column's own, declared with its type. REQ-1867: the same
+    # ``POINT(1.5 2)``). The SRID is in no served value: a column declared with one
+    # (``geometry(Point,4326)``) has it in its type, and a value of a column declared with none
+    # does not carry it, as a landed one never did. REQ-1867: the same
     # text wherever the value is read -- live (``read_form``, PostgreSQL's own text of it being hex
     # EWKB), landed in a replica (``landing_form``), as an array's element and inside a JSON object
     # (``transpiler.native_json``, ``transpiler.json_member``). PostGIS has no fixed type OID (the

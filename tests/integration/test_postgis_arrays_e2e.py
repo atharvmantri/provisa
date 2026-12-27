@@ -147,6 +147,8 @@ def _config(port: int, replicate: int) -> dict:
                 "username": "provisa",
                 "password": "provisa",
                 "replicate": replicate,
+                # A replica's refresh clock (REQ-1907): the rows here never change.
+                "cache_ttl": 3600,
             }
         ],
         "tables": [
