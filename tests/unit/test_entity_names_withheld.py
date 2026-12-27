@@ -98,6 +98,7 @@ def _table(tid: int, domain: str, name: str, columns: tuple[str, ...], readers=t
         "columns": [
             {"column_name": c, "visible_to": list(readers), "data_type": "varchar"} for c in columns
         ],
+        "computed_columns": [],
     }
 
 

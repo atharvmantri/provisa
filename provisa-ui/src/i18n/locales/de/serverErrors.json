@@ -24,7 +24,8 @@
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
       "embedding_library_missing": "Das Embedding-Modell {{model}} verwendet den Anbieter {{provider}}, der das Extra {{extra}} benötigt (das Modul {{module}} ist nicht installiert): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vektormodell {{model}}: {{field}} muss eine ganze Zahl größer als null sein",
-      "library_setting_invalid": "library.pdf_structure_by_model ist true oder false"
+      "library_setting_invalid": "library.pdf_structure_by_model ist true oder false",
+      "vector_model_price_invalid": "Vektormodell {{model}}: price_per_million_tokens muss eine Zahl größer oder gleich null sein"
     },
     "ai": {
       "key_required": "{{vendor}} hat keinen Schlüssel. Legen Sie einen unter Admin, KI-Modelle fest.",
@@ -219,7 +220,8 @@
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
       "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
       "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
-      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}"
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",

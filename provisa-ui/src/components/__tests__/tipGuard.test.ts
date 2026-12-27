@@ -103,7 +103,7 @@ const TIPS_INSIDE_TRIGGERS: Readonly<Record<string, number>> = {
   "components/MermaidDiagram.tsx": 1, // the plan diagram's download (J1260 render harness, plan.cjs)
   "pages/tables/DerivedTagFilter.tsx": 1, // the lists' derived tag filter (tables-history.test.tsx clicks it open)
   "components/EmojiPicker.tsx": 1, // Polly's emoji picker (EmojiPickerReplies.test.tsx clicks it open)
-  // an answer's several-query Open and Insert menus (ChatAnswerActions.test.tsx clicks both open)
+  // an answer's queries, when it holds several (ChatAnswerActions.test.tsx clicks both menus open)
   "components/ChatAnswerActions.tsx": 1,
 };
 

@@ -180,6 +180,9 @@ class SourceType(str, Enum):
     # REQ-2192: a generic OData service (V4), reached from its URI as a built-in code source
     # (provisa/odata_source); its tables are read with filters and paging.
     odata = "odata"
+    # REQ-2495: Power BI's metadata (workspaces, semantic models, reports, dashboards, activity),
+    # read through its REST, admin scanner and Fabric APIs as a built-in code source.
+    powerbi = "powerbi"
     # REQ-2228: a dbt project: its manifest offers its models as tables and everything dbt can run
     # as commands; the rows are read through the warehouse source the manifest names.
     dbt = "dbt"
@@ -4453,6 +4456,9 @@ class VectorModelConfig(BaseModel):  # REQ-500
     batch_tokens: int | None = Field(default=None, ge=1)
     # REQ-2282: how many embedding requests run at a time.
     concurrent_requests: int = Field(default=4, ge=1)
+    # REQ-2282 (ESTIMATE): what the model's service charges, in USD a million input tokens; None:
+    # no price is set and the registration form shows no cost.
+    price_per_million_tokens: float | None = Field(default=None, ge=0)
 
 
 class AiEndpointConfig(BaseModel):  # REQ-1790

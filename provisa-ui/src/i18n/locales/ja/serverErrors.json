@@ -24,7 +24,8 @@
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
       "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。",
       "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります",
-      "library_setting_invalid": "library.pdf_structure_by_model は true または false です"
+      "library_setting_invalid": "library.pdf_structure_by_model は true または false です",
+      "vector_model_price_invalid": "ベクトルモデル {{model}}: price_per_million_tokens は 0 以上の数値である必要があります"
     },
     "ai": {
       "key_required": "{{vendor}} にキーがありません。管理 > AIモデルで設定してください。",
@@ -219,7 +220,8 @@
       "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。",
       "mdm_no_rule": "少なくとも 1 つのシステムが対応するテーブルを選択してください。",
       "mdm_rule_stale": "この提案の後にテーブルまたはそのエンティティが変更されました: {{what}} は現在ありません。検出を再実行してください。",
-      "mdm_sql_refused": "SQL を読み取れません: {{reason}}"
+      "mdm_sql_refused": "SQL を読み取れません: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",

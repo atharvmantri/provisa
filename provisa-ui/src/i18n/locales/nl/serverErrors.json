@@ -24,7 +24,8 @@
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
       "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn",
-      "library_setting_invalid": "library.pdf_structure_by_model is true of false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true of false",
+      "vector_model_price_invalid": "Vectormodel {{model}}: price_per_million_tokens moet een getal van nul of hoger zijn"
     },
     "ai": {
       "key_required": "{{vendor}} heeft geen sleutel. Stel er een in onder Beheer, AI-modellen.",
@@ -219,7 +220,8 @@
       "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
       "mdm_no_rule": "Kies de tabel waaraan ten minste één systeem wordt gekoppeld.",
       "mdm_rule_stale": "De tabel of de entiteit is gewijzigd sinds dit voorstel: {{what}} is er niet meer. Voer de detectie opnieuw uit.",
-      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}"
+      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
