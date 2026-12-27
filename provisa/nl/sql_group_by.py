@@ -66,12 +66,52 @@ GROUP_BY_GUIDANCE = (
 )
 
 
+_NAMED_AGGREGATES = ("json_agg", "jsonb_agg", "array_agg", "string_agg")
+
+
+def _is_aggregate(node) -> bool:
+    """An aggregate call: a function sqlglot knows as one, one it reads as a plain call named
+    json_agg/jsonb_agg/array_agg/string_agg, or either under ``FILTER (WHERE ...)``."""
+    import sqlglot.expressions as exp
+
+    if isinstance(node, exp.Filter):
+        return _is_aggregate(node.this)
+    if isinstance(node, exp.AggFunc):
+        return True
+    return isinstance(node, exp.Anonymous) and node.this.lower() in _NAMED_AGGREGATES
+
+
+def _ungrouped_column(node, group_keys: set[str]):
+    """The first column (or scalar subquery) ``node`` reads outside an aggregate that is not a
+    GROUP BY key, or None.
+
+    A GROUP BY key or an aggregate (``COALESCE(json_agg(...), '[]')`` aggregates the group's rows,
+    its fallback a literal) ends the walk; a scalar subquery is read raw, as it always was.
+    """
+    import sqlglot.expressions as exp
+
+    if node.sql(dialect="postgres") in group_keys or _is_aggregate(node):
+        return None
+    if isinstance(node, (exp.Column, exp.Subquery)):
+        return node
+    children = list(node.iter_expressions())
+    if isinstance(node, exp.Window) and _is_aggregate(node.this):
+        # A window's function runs over the grouped rows: what it reads is read raw.
+        children = list(node.this.iter_expressions()) + children[1:]
+    for child in children:
+        found = _ungrouped_column(child, group_keys)
+        if found is not None:
+            return found
+    return None
+
+
 def check_group_by_semantics(stmt) -> str | None:  # REQ-464
     """Return an error message if a SELECT's raw column list disagrees with its GROUP BY.
 
-    Every raw (non-aggregated) projection must be exactly one of the GROUP BY
-    expressions; anything else silently becomes an extra grouping key and
-    fragments the aggregate result.
+    Every column a projection reads outside an aggregate must be one of the GROUP BY
+    expressions; anything else silently becomes an extra grouping key and fragments the
+    aggregate result. A projection built over aggregates (``COALESCE(json_agg(...), ...)``,
+    ``COUNT(*) FILTER (WHERE ...)``, ``SUM(a) / COUNT(*)``) reads its rows only through them.
     """
     import sqlglot.expressions as exp
 
@@ -82,20 +122,16 @@ def check_group_by_semantics(stmt) -> str | None:  # REQ-464
         group_keys = {g.sql(dialect="postgres") for g in group.expressions}
         for projection in select.expressions:
             target = projection.this if isinstance(projection, exp.Alias) else projection
-            if isinstance(target, exp.AggFunc):
+            if isinstance(target, exp.Star):
                 continue
-            if isinstance(target, exp.Anonymous) and target.this.lower() in (
-                "json_agg",
-                "array_agg",
-                "string_agg",
-            ):
+            column = _ungrouped_column(target, group_keys)
+            if column is None:
                 continue
-            if isinstance(target, (exp.Literal, exp.Star)):
-                continue
-            if target.sql(dialect="postgres") in group_keys:
-                continue
+            named = target.sql(dialect="postgres")
+            within = column.sql(dialect="postgres")
+            read = f"'{named}'" if named == within else f"'{within}' (in '{named}')"
             return (
-                f"GROUP BY error: column '{target.sql(dialect='postgres')}' is selected raw "
+                f"GROUP BY error: column {read} is selected raw "
                 "but is not one of the GROUP BY columns and is not wrapped in an aggregate "
                 "function (COUNT/SUM/AVG/MIN/MAX) or json_agg/array_agg/string_agg. Either "
                 "add it to GROUP BY (if it's a grouping dimension) or aggregate it — do not "

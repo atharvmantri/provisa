@@ -974,9 +974,9 @@ async def _generate_graphql_sql_from_nl(
         # REQ-913: the group-by checks read the compiled semantic tree, never its rendered text.
         sql = check_sql_tree(compiled["semantic_tree"])
         if not sql.valid:
-            return CompileResult(
-                valid=False, error=f"The query compiled to invalid SQL: {sql.error}"
-            )
+            # The model wrote GraphQL and never sees this SQL: the correction names the GraphQL
+            # to change, with the SQL check's own words after it (REQ-355).
+            return CompileResult(valid=False, error=_graphql_correction(query, sql.error))
         if check is not None:
             for target, statement, own in (
                 ("graphql", query, None),
@@ -1003,6 +1003,30 @@ async def _generate_graphql_sql_from_nl(
 
     compiled = compiled_for[valid_query]
     return valid_query, compiled["semantic_sql"], compiled.get("compiled_cypher"), None
+
+
+def _graphql_correction(query: str, sql_error: str | None) -> str:  # REQ-355, REQ-464
+    """The correction for a GraphQL query whose compiled SQL fails its check, in GraphQL terms:
+    the root field the query wrote and what in it to change, then the SQL check's own error."""
+    from graphql import FieldNode, OperationDefinitionNode
+    from graphql import parse as gql_parse
+
+    operation = next(
+        d for d in gql_parse(query).definitions if isinstance(d, OperationDefinitionNode)
+    )
+    root = next(
+        s for s in operation.selection_set.selections if isinstance(s, FieldNode)
+    ).name.value
+    shape = (
+        " A group-by groups only by its root type's own columns, named in by: [...]; to group by "
+        "a related type's column, root the query at that type's own group-by field."
+        if root.endswith(("_group_by", "GroupBy"))
+        else ""
+    )
+    return (
+        f"The GraphQL root field {root} compiles to SQL this engine refuses: rewrite the GraphQL "
+        f"(no SQL is written by you).{shape} The compiled SQL failed with: {sql_error}"
+    )
 
 
 def _question_paths(
