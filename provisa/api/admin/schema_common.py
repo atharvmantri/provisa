@@ -1282,6 +1282,8 @@ async def _sync_view_mv(
         expose_in_sdl=False,
         status=held.status if held is not None else MVStatus.STALE,
         through=held.through if held is not None else None,
+        read_sources=held.read_sources if held is not None else frozenset(),  # REQ-1914
+        sources_at=held.sources_at if held is not None else None,
         # What the rows stored are of, whatever the view is now: a build of it keeps none of them.
         built=existing.built if existing is not None else None,
         recorded=existing.recorded if existing is not None else None,

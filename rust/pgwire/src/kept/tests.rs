@@ -196,6 +196,27 @@ fn a_cell_that_cannot_be_read_is_refused() {
 }
 
 #[test]
+fn a_cell_refused_is_named_by_its_type_never_its_text() {
+    // REQ-2087: the message reaches the client and the log
+    for (read, text, said) in [
+        (Read::Bool, "zq7731", "invalid input syntax for type boolean"),
+        (Read::Int, "zq7731", "invalid input syntax for type integer"),
+        (Read::Float4, "zq7731", "invalid input syntax for type real"),
+        (Read::Float8, "zq7731", "invalid input syntax for type double precision"),
+        (Read::Bytea, "zq7731", "invalid input syntax for type bytea in hex"),
+        (Read::Bytea, "\\xzq773", "invalid input syntax for type bytea"),
+        (Read::Bytea, "\\xzq7731", "invalid input syntax for type bytea"),
+        (Read::Interval, "zq7731", "invalid input syntax for type interval"),
+        (Read::Char, "zq7731", "invalid input syntax for type \"char\""),
+    ] {
+        match read_text(read, text.as_bytes()) {
+            Err(EncErr::Value(m)) => assert_eq!(m, said, "{read:?} of {text:?}"),
+            other => panic!("{read:?} of {text:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn bool_from_text() {
     let arrow: ArrayRef = Arc::new(BooleanArray::from(vec![Some(true), Some(false), None]));
     same(16, &[Some("t"), Some("f"), None], &[be([1]), be([0]), None], Some(("BOOL", arrow)));
