@@ -110,3 +110,60 @@ def test_trino_source_is_attached_through_the_code_host(build):
     engine = getattr(engine_module, build)()
     assert "trino" in engine.code_host_types
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
+
+
+def _neo4j(reach: str | None) -> SimpleNamespace:
+    source = _source("neo4j")
+    source.federation_hints = {} if reach is None else {"reach": reach}
+    return source
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_neo4j_source_asking_to_be_read_live_is_attached_through_its_code(build):
+    """REQ-2491 (4): no engine reads Neo4j in place with a connector of its own, so a source that
+    asks to be read live (``reach: scan``) is attached through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "neo4j" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_neo4j("scan")), CodeHost)
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_neo4j_source_left_as_it_is_is_a_refreshed_copy(build):
+    """REQ-2491 (4): a refreshed copy stays the default, read by the API caller and landed."""
+    engine = getattr(engine_module, build)()
+    assert not isinstance(engine.connector_for_source(_neo4j(None)), CodeHost)
+    assert not engine.asks_in_place(_neo4j(None))
+    assert engine.asks_in_place(_neo4j("scan"))
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_neo4j_is_no_type_the_engine_reads_live_by_default(build):
+    """REQ-2491 (4): its code host is one source's opt-in reach, not the type's: the type is
+    landed (its copy), never listed among the types every source of which is read live."""
+    from provisa.federation.engine import _code_host_reach
+
+    live, dev_only, _ = _code_host_reach(getattr(engine_module, build)())
+    assert "neo4j" not in live and "neo4j" not in dev_only
+
+
+def test_a_native_neo4j_connector_would_win_over_the_code_host(monkeypatch):
+    """REQ-2486 (amended 2026-12-26): were an engine to read Neo4j in place with a connector of
+    its own, the code host the code host types add for it would be dropped and the native one
+    would be the type's reach."""
+    native = trino_connectors.TrinoElasticsearchConnector()
+    native.source_type = "neo4j"  # type: ignore[misc]
+    original = trino_connectors.build_trino_connectors
+
+    def with_native():
+        built = [c for c in original() if c.source_type != "neo4j"]
+        built.append(trino_connectors.TrinoCodeHostConnector("neo4j"))
+        built.append(native)
+        from provisa.federation.codehost_connectors import natives_win
+
+        return natives_win(built)
+
+    monkeypatch.setattr(trino_connectors, "build_trino_connectors", with_native)
+    engine = engine_module.build_trino_engine()
+    assert "neo4j" not in engine.code_host_types
+    assert engine.connector_for("neo4j") is native
+    assert engine.connector_for_source(_neo4j(None)) is native

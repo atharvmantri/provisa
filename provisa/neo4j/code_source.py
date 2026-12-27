@@ -34,8 +34,9 @@ engine keeps, and the limit only when every filter and the whole order were push
 
 - a filter on an integer or number column, any comparison, on the value as the API caller's
   flattener coerces it (``toInteger``, ``toFloat``, as ``int`` and ``float`` do);
-- a filter on a text column, eq, ne and in only: Neo4j orders text by code point, an engine by its
-  collation;
+- a filter on a text column, eq, ne and in only (Neo4j orders text by code point, an engine by its
+  collation), applied only to a value that is text in Neo4j: a date, which Neo4j's HTTP API
+  answers as text, or any other value the flattener reads as its ``str()``, is kept;
 - an order key of an integer or number column, where its nulls go where Neo4j puts them (last
   ascending, first descending). Nothing else is pushed.
 
@@ -341,7 +342,13 @@ def _pushed(column: str, kind: ApiColumnType, op: str, value: Any, name: str) ->
     term = _name(column)
     if kind in _NUMERIC:
         term = f"{_NUMERIC[kind]}({term})"
-    return f"{term} IN ${name}" if op == "in" else f"{term} {_COMPARED[op]} ${name}"
+    compared = f"{term} IN ${name}" if op == "in" else f"{term} {_COMPARED[op]} ${name}"
+    if kind in _NUMERIC:
+        return compared
+    # A text column's value is compared only where it is text in Neo4j too: anything else (a date,
+    # a number, a list) the flattener reads as its str() is kept for the statement to compare. A
+    # comparison of text with another kind is null in Cypher, as is one with null.
+    return f"({compared} OR ({term} >= '') IS NULL)"
 
 
 def compiled_read(config: dict, export: str, context: dict | None) -> tuple[str, dict[str, Any]]:
