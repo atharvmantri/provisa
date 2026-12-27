@@ -69,8 +69,14 @@ def routed(monkeypatch):
         ran.append(physical)
         return SimpleNamespace(rows=_duckdb_rows(physical.copy()), column_names=["key"])
 
+    async def _uncapped(plan, _state):
+        # The step here is the governed statement itself, not a routed plan: no org's caps are
+        # bound to it (the key read's caps: test_row_rules_read_now).
+        return plan
+
     monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
     monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
+    monkeypatch.setattr(_pipeline, "_capped", _uncapped)
     return ran
 
 
@@ -90,7 +96,7 @@ async def _keys(column: str) -> list:
         # The step as routed: the governed statement's, of the tables the read is of.
         return _pipeline._step(governed, key, parsed=key.copy(), memo={}, table_ids=table_ids)
 
-    read = _pipeline._key_reader(governed.table_ids, governed.gov_ctx, step)
+    read = _pipeline._key_reader(governed.table_ids, governed.gov_ctx, app_mod.state, step)
     return await materialization._join_keys(join, governed.ctx, read)
 
 
