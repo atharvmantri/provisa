@@ -30,7 +30,7 @@ import { CrosswalkRefusalsCard } from "../CrosswalkRefusalsCard";
 
 const RECORD = 'crm.accounts ["id"] [1007]';
 const row = (reason: string, master: string | null) => ({
-  entity: "party",
+  entity: "party" as string | null,
   domain_id: "mdm",
   table_name: "party_crosswalk",
   reason,
@@ -71,6 +71,28 @@ describe("CrosswalkRefusalsCard", () => {
       "1 more you cannot read",
     );
     expect(api.fetchCrosswalkRefusals).toHaveBeenLastCalledWith(null);
+  });
+
+  it("names a row naming no entity in service by what it wrote, or as naming none", async () => {
+    api.fetchCrosswalkRefusals.mockResolvedValue({
+      refusals: [
+        { ...row("unknown_entity", "M-1"), entity: "parti" },
+        { ...row("unknown_entity", "M-2"), entity: null },
+        { ...row("unknown_entity", "M-3"), entity: "" },
+      ],
+      hidden_count: 0,
+    });
+    render(<CrosswalkRefusalsCard />);
+    expect(await screen.findByTestId("health-crosswalk-total")).toHaveTextContent("3");
+    const texts = screen
+      .getAllByTestId(/^health-crosswalk-row-/)
+      .map((element) => element.textContent);
+    const why = (master: string) => `Names no entity in service (master id ${master})`;
+    expect(texts).toEqual([
+      `parti in mdm: party_crosswalk, ${RECORD}${why("M-1")}`,
+      `No entity in mdm: party_crosswalk, ${RECORD}${why("M-2")}`,
+      `No entity in mdm: party_crosswalk, ${RECORD}${why("M-3")}`,
+    ]);
   });
 
   it("shows the server's refusal in words", async () => {
