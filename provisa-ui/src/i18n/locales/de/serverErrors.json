@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
-      "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich."
+      "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich.",
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken."
     },
     "front_door": {
       "coordinator_waking": "Die Umgebung startet. Sie ist in etwa fünf Minuten bereit.",
@@ -1190,7 +1191,8 @@
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite"
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "name_taken": "Der Name {{name}} gehört bereits einem Agenten, den Provisa mitliefert. Wählen Sie einen anderen Namen."
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",
@@ -1209,6 +1211,9 @@
     },
     "nl": {
       "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
+    },
+    "dashboard": {
+      "unknown_period": "Es gibt keinen Zeitraum {{period}}: Wählen Sie 24h, 7d oder 30d."
     }
   }
 }

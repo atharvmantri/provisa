@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entitäten",
       "aliases": "Alias-Prüfung",
+      "names": "Gefundene Namen",
       "settings": "Einstellungen"
     },
     "viewErd": "ERD anzeigen",
@@ -201,6 +202,30 @@
         "column": "{{column}} (Alias zweier Namen)",
         "mention": "Gescannter Text"
       }
+    },
+    "foundNames": {
+      "title": "Im Text gefundene Namen",
+      "help": "Die Namen, die das statistische Modell in gescanntem Text gefunden hat. Ein Typ auf Prüfen schickt jeden neuen Namen hierher, wo er wartet. Ein Typ auf Hinzufügen fügt seine Namen sofort hinzu; auch sie sind aufgeführt, damit Sie einen falschen ablehnen können. Ein genehmigter Name ist eine Zeile seiner Textentität, und der nächste Scan verknüpft seine Erwähnungen. Ein abgelehnter Name wird nicht erneut hinzugefügt.",
+      "stewardsOnly": "Über die im Text gefundenen Namen entscheiden die Stewards der Domäne Entitäten.",
+      "columnName": "Name",
+      "columnType": "Typ",
+      "columnState": "Status",
+      "columnConfidence": "Konfidenz",
+      "columnMentions": "Erwähnungen",
+      "columnExamples": "Gefunden als",
+      "state": {
+        "waiting": "Wartet",
+        "added": "Hinzugefügt",
+        "rejected": "Abgelehnt"
+      },
+      "approve": "Genehmigen ({{count}})",
+      "reject": "Ablehnen ({{count}})",
+      "approved": "Genehmigte Namen: {{count}}.",
+      "rejected": "Abgelehnte Namen: {{count}}.",
+      "empty": "Keine Namen im Text gefunden.",
+      "hidden": "Namen aus Texten, die Sie nicht lesen dürfen: {{count}}.",
+      "filterPlaceholder": "Namen filtern",
+      "noMatch": "Kein gefundener Name entspricht dem Filter."
     },
     "definedTitle": "Definiert in",
     "newTitle": "Neue Entität",

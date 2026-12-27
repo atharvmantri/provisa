@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entities",
       "aliases": "Alias review",
+      "names": "Found names",
       "settings": "Settings"
     },
     "viewErd": "View ERD",
@@ -201,6 +202,30 @@
         "column": "{{column}} (alias of two names)",
         "mention": "Scanned text"
       }
+    },
+    "foundNames": {
+      "title": "Names found in text",
+      "help": "The names the statistical model found in scanned text. A type set to Review sends each new name here to wait. A type set to Add adds its names at once, and they are listed too, so you can reject one that is wrong. An approved name is a row of its text entity, and the next scan links its mentions. A rejected name is not added again.",
+      "stewardsOnly": "Stewards of the Entities domain decide the names found in text.",
+      "columnName": "Name",
+      "columnType": "Type",
+      "columnState": "Status",
+      "columnConfidence": "Confidence",
+      "columnMentions": "Mentions",
+      "columnExamples": "Found as",
+      "state": {
+        "waiting": "Waiting",
+        "added": "Added",
+        "rejected": "Rejected"
+      },
+      "approve": "Approve ({{count}})",
+      "reject": "Reject ({{count}})",
+      "approved": "Names approved: {{count}}.",
+      "rejected": "Names rejected: {{count}}.",
+      "empty": "No names found in text.",
+      "hidden": "Names found in text you cannot read: {{count}}.",
+      "filterPlaceholder": "Filter names",
+      "noMatch": "No found name matches the filter."
     },
     "definedTitle": "Defined in",
     "newTitle": "New entity",

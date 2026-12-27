@@ -106,6 +106,7 @@
     "tab": {
       "entities": "實體",
       "aliases": "別名審核",
+      "names": "發現的名稱",
       "settings": "設定"
     },
     "viewErd": "檢視 ERD",
@@ -201,6 +202,30 @@
         "column": "{{column}}（兩個名稱的別名）",
         "mention": "掃描的文字"
       }
+    },
+    "foundNames": {
+      "title": "文字中發現的名稱",
+      "help": "統計模型在已掃描文字中發現的名稱。設為「審核」的類型會將每個新名稱送到此處等待。設為「加入」的類型會立即加入其名稱，這些名稱亦會列出，讓您拒絕錯誤的名稱。已批准的名稱是其文字實體的一列，下次掃描會連結其提及。已拒絕的名稱不會再次加入。",
+      "stewardsOnly": "文字中發現的名稱由實體領域的資料管理員決定。",
+      "columnName": "名稱",
+      "columnType": "類型",
+      "columnState": "狀態",
+      "columnConfidence": "信心度",
+      "columnMentions": "提及次數",
+      "columnExamples": "發現形式",
+      "state": {
+        "waiting": "等待中",
+        "added": "已加入",
+        "rejected": "已拒絕"
+      },
+      "approve": "批准（{{count}}）",
+      "reject": "拒絕（{{count}}）",
+      "approved": "已批准名稱：{{count}}。",
+      "rejected": "已拒絕名稱：{{count}}。",
+      "empty": "文字中未發現名稱。",
+      "hidden": "在您無權閱讀的文字中發現的名稱：{{count}}。",
+      "filterPlaceholder": "篩選名稱",
+      "noMatch": "沒有符合篩選條件的名稱。"
     },
     "definedTitle": "定義於",
     "newTitle": "新增實體",

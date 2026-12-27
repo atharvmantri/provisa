@@ -224,7 +224,8 @@
     },
     "environments": {
       "in_use": "Naar {{env}} wordt nog verwezen door {{count}} item(s). Verwijder of wijzig elk daarvan en verwijder daarna opnieuw.",
-      "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist."
+      "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist.",
+      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}} en kan niet op {{env}} handelen."
     },
     "front_door": {
       "coordinator_waking": "De omgeving start op. Hij is over ongeveer vijf minuten klaar.",
@@ -1190,7 +1191,8 @@
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "name_taken": "De naam {{name}} is al van een agent die Provisa meelevert. Kies een andere naam."
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",
@@ -1209,6 +1211,9 @@
     },
     "nl": {
       "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
+    },
+    "dashboard": {
+      "unknown_period": "Er is geen periode {{period}}: kies 24h, 7d of 30d."
     }
   }
 }

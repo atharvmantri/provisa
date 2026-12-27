@@ -213,6 +213,7 @@ async def entity_relationships(
         naming_rules=naming_rules,
         ids=ids,
         tables={t["id"]: t for t in tables},
+        adopted=adopted,
     )
     return rels, entities, declared, declarations
 

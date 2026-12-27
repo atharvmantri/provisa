@@ -36,7 +36,6 @@ EXPLORE_PAGES: frozenset[str] = frozenset(
         "/graph",
         "/sparql",
         "/sql",
-        "/nl",
         "/grpc",
         "/jsonapi",
         "/odata",
@@ -129,13 +128,7 @@ PAGES: dict[str, PollyPage] = {
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
-    "/nl": PollyPage(
-        "Ask your data (Natural Language): type the question into nl-question-input and press "
-        "nl-submit-button with actions, or press an nl-example, which sends itself. The answer "
-        "comes first (nl-answer), as a chart or a table; under it one tab per language "
-        "(nl-tab-sql, -graphql, -cypher, -grpc, -jsonapi, -openapi) says whether its query is "
-        "generating, ready or not available, and the open one has nl-open-button-<language>"
-    ),
+    "/nl": PollyPage("the old address of Ask your data: it opens /agents/ask_your_data"),
     "/grpc": PollyPage(
         "gRPC explorer",
         "state.grpcMethod, state.grpcBody",
@@ -188,11 +181,15 @@ PAGES: dict[str, PollyPage] = {
     "/metrics": PollyPage("governed metrics", tags=True),
     "/agents": PollyPage(
         "the agents the person may use, each with its purpose, its domain, its chat and its "
-        "address for MCP clients; the first is the general chat, /explore. An agent is defined on "
-        "/commands"
+        "address for MCP clients; the first is Ask your data, /agents/ask_your_data. An agent is "
+        "defined on /commands"
     ),
     "/agents/:name": PollyPage(
-        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat"
+        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat. "
+        "/agents/ask_your_data is Ask your data: type a question into agent-question and press "
+        "agent-ask with actions; the answer comes with its rows and how it was answered, and to a "
+        "holder of query_development its query in each language (agent-query-tab-sql, -graphql, "
+        "-cypher, -grpc, -jsonapi, -openapi), the open one with agent-open-<language>"
     ),
     "/data-products": PollyPage(
         "data products",
@@ -482,6 +479,16 @@ PAGES: dict[str, PollyPage] = {
         "never suggested again. entity-alias-review-hidden counts the names seen only in domains "
         "the reader cannot read, entity-alias-review-readonly says the stewards decide them, and "
         "entity-alias-review-problem shows a refusal. "
+        "The Found names tab (entities-tab-names, found-names) lists the names the statistical "
+        "model found in scanned text, those waiting first: the list found-names-table "
+        "(found-names-empty when there is none), one row found-names-item-<n> with the name, its "
+        "type, its status found-names-state-<n> (waiting, added or rejected), confidence, mentions "
+        "and spellings. A type set to review sends its new names there to wait. A steward of the "
+        "Entities domain selects rows, which shows found-names-bulk: found-names-approve makes "
+        "each a row of its text entity, linked by the next scan, and found-names-reject keeps each "
+        "from being added. found-names-hidden counts the names found in text the reader cannot "
+        "read, found-names-readonly says the stewards decide them, and found-names-problem shows "
+        "a refusal. "
         "The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
         "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
@@ -492,7 +499,7 @@ PAGES: dict[str, PollyPage] = {
         "place and product add by default) and the optional table-based entity it also resolves "
         "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
         "text-scan-save for the org's administrators",
-        "query parameters: tab=<entities, aliases or settings>, entity=<name> (its panel), "
+        "query parameters: tab=<entities, aliases, names or settings>, entity=<name> (its panel), "
         "section=<records, overview, sources, matching or references> (the panel's tab), "
         "record=<hub key> (the record open on the Records tab), search=<text>, "
         "view=erd (the ERD in the list's place), erdView=<tables or entities>, "

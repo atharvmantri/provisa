@@ -106,6 +106,7 @@
     "tab": {
       "entities": "エンティティ",
       "aliases": "別名レビュー",
+      "names": "検出された名前",
       "settings": "設定"
     },
     "viewErd": "ERDを表示",
@@ -201,6 +202,30 @@
         "column": "{{column}} (2 つの名前の別名)",
         "mention": "スキャンしたテキスト"
       }
+    },
+    "foundNames": {
+      "title": "テキストから検出された名前",
+      "help": "スキャンしたテキストから統計モデルが検出した名前です。「レビュー」に設定したタイプの新しい名前は、ここで待機します。「追加」に設定したタイプの名前はすぐに追加され、誤ったものを却下できるように一覧にも表示されます。承認した名前はテキストエンティティの行になり、次回のスキャンで言及がリンクされます。却下した名前が再び追加されることはありません。",
+      "stewardsOnly": "テキストから検出された名前はエンティティドメインのスチュワードが決定します。",
+      "columnName": "名前",
+      "columnType": "タイプ",
+      "columnState": "ステータス",
+      "columnConfidence": "信頼度",
+      "columnMentions": "言及数",
+      "columnExamples": "検出時の表記",
+      "state": {
+        "waiting": "待機中",
+        "added": "追加済み",
+        "rejected": "却下済み"
+      },
+      "approve": "承認 ({{count}})",
+      "reject": "却下 ({{count}})",
+      "approved": "承認した名前: {{count}}",
+      "rejected": "却下した名前: {{count}}",
+      "empty": "テキストから検出された名前はありません。",
+      "hidden": "閲覧できないテキストで検出された名前: {{count}}",
+      "filterPlaceholder": "名前を絞り込む",
+      "noMatch": "絞り込みに一致する名前はありません。"
     },
     "definedTitle": "定義箇所",
     "newTitle": "新しいエンティティ",

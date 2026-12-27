@@ -80,6 +80,8 @@ def _types_named(tree: exp.Expr) -> Iterator[tuple[exp.Expr, _Named]]:
                 yield call, _by_parts(_parts(call))
         elif node.this == exp.DataType.Type.ARRAY:
             continue  # its element is a type of its own
+        elif isinstance(node, exp.IntervalSpan):
+            continue  # an interval's fields (``interval day to hour``), held as a DataType; no type
         elif isinstance(kind := node.args.get("kind"), exp.Expr):
             yield node, _by_parts(_parts(kind))
         else:

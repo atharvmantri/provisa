@@ -106,6 +106,7 @@
     "tab": {
       "entities": "实体",
       "aliases": "别名审核",
+      "names": "发现的名称",
       "settings": "设置"
     },
     "viewErd": "查看 ERD",
@@ -201,6 +202,30 @@
         "column": "{{column}}（两个名称的别名）",
         "mention": "扫描的文本"
       }
+    },
+    "foundNames": {
+      "title": "文本中发现的名称",
+      "help": "统计模型在已扫描文本中发现的名称。设为“审核”的类型会将每个新名称送到此处等待。设为“添加”的类型会立即添加其名称，这些名称也会列出，以便您拒绝错误的名称。已批准的名称是其文本实体的一行，下次扫描会关联其提及。已拒绝的名称不会再次添加。",
+      "stewardsOnly": "文本中发现的名称由实体域的数据管理员决定。",
+      "columnName": "名称",
+      "columnType": "类型",
+      "columnState": "状态",
+      "columnConfidence": "置信度",
+      "columnMentions": "提及次数",
+      "columnExamples": "发现形式",
+      "state": {
+        "waiting": "等待中",
+        "added": "已添加",
+        "rejected": "已拒绝"
+      },
+      "approve": "批准（{{count}}）",
+      "reject": "拒绝（{{count}}）",
+      "approved": "已批准名称：{{count}}。",
+      "rejected": "已拒绝名称：{{count}}。",
+      "empty": "文本中未发现名称。",
+      "hidden": "在您无权阅读的文本中发现的名称：{{count}}。",
+      "filterPlaceholder": "筛选名称",
+      "noMatch": "没有符合筛选条件的名称。"
     },
     "definedTitle": "定义于",
     "newTitle": "新建实体",

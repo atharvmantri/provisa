@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entidades",
       "aliases": "Revisión de alias",
+      "names": "Nombres encontrados",
       "settings": "Configuración"
     },
     "viewErd": "Ver ERD",
@@ -201,6 +202,30 @@
         "column": "{{column}} (alias de dos nombres)",
         "mention": "Texto analizado"
       }
+    },
+    "foundNames": {
+      "title": "Nombres encontrados en el texto",
+      "help": "Los nombres que el modelo estadístico encontró en el texto analizado. Un tipo en Revisar envía aquí cada nombre nuevo para que espere. Un tipo en Añadir añade sus nombres de inmediato, y también se muestran para que pueda rechazar uno incorrecto. Un nombre aprobado es una fila de su entidad de texto, y el siguiente análisis enlaza sus menciones. Un nombre rechazado no se vuelve a añadir.",
+      "stewardsOnly": "Los administradores de datos del dominio Entidades deciden los nombres encontrados en el texto.",
+      "columnName": "Nombre",
+      "columnType": "Tipo",
+      "columnState": "Estado",
+      "columnConfidence": "Confianza",
+      "columnMentions": "Menciones",
+      "columnExamples": "Encontrado como",
+      "state": {
+        "waiting": "En espera",
+        "added": "Añadido",
+        "rejected": "Rechazado"
+      },
+      "approve": "Aprobar ({{count}})",
+      "reject": "Rechazar ({{count}})",
+      "approved": "Nombres aprobados: {{count}}.",
+      "rejected": "Nombres rechazados: {{count}}.",
+      "empty": "No se encontraron nombres en el texto.",
+      "hidden": "Nombres encontrados en textos que no puede leer: {{count}}.",
+      "filterPlaceholder": "Filtrar nombres",
+      "noMatch": "Ningún nombre encontrado coincide con el filtro."
     },
     "definedTitle": "Definido en",
     "newTitle": "Nueva entidad",

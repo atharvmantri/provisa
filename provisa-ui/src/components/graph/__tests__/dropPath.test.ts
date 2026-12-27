@@ -53,7 +53,9 @@ const SELECTED = scope(ALL, ["PetStore", "Shelter"]);
 
 /** The labels each path walks, start first. */
 const walks = (found: ReturnType<typeof dropPath>) =>
-  "paths" in found ? found.paths.map((p) => [p[0].from, ...p.map((s) => s.to)]) : found;
+  "starts" in found
+    ? found.starts.flatMap(({ paths }) => paths.map((p) => [p[0].from, ...p.map((s) => s.to)]))
+    : found;
 
 describe("dropPath: within the selected domains", () => {
   const META_WAY = [e(USERS, REGISTERED), e(EMPLOYEES, REGISTERED)];
@@ -102,7 +104,7 @@ describe("dropPath: within the selected domains", () => {
   });
 });
 
-describe("dropPath: one path", () => {
+describe("dropPath: every link one hop away, else one path", () => {
   it("takes one of several as-short paths", () => {
     const rels = [e(USERS, INQUIRIES), e(USERS, PETS), e(INQUIRIES, EMPLOYEES), e(PETS, EMPLOYEES)];
     const found = dropPath(rels, [USERS], [EMPLOYEES], new Set(), SELECTED);
@@ -112,21 +114,19 @@ describe("dropPath: one path", () => {
   it("starts from one of the held labels, not from each", () => {
     const rels = [e(USERS, ASSIGNMENTS), e(INQUIRIES, ASSIGNMENTS), e(ASSIGNMENTS, EMPLOYEES)];
     const found = dropPath(rels, [USERS, INQUIRIES], [EMPLOYEES], new Set(), SELECTED);
-    expect(found).toMatchObject({ start: USERS });
+    expect(found).toMatchObject({ starts: [{ start: USERS }] });
     expect(walks(found)).toEqual([[USERS, ASSIGNMENTS, EMPLOYEES]]);
   });
 
-  it("keeps each relationship of a one-hop path, all between the same two labels", () => {
+  it("keeps each one-hop relationship, by the held label it starts from", () => {
     const rels = [
       e(USERS, EMPLOYEES, "KNOWS"),
       e(USERS, EMPLOYEES, "HIRED"),
       e(INQUIRIES, EMPLOYEES, "ASKED"),
     ];
     const found = dropPath(rels, [USERS, INQUIRIES], [EMPLOYEES], new Set(), SELECTED);
-    expect("paths" in found && found.paths.map((p) => p.map((s) => s.edge.join))).toEqual([
-      ["KNOWS"],
-      ["HIRED"],
-    ]);
+    const joins = "starts" in found && found.starts.map((s) => s.paths.map(([p]) => p.edge.join));
+    expect(joins).toEqual([["KNOWS", "HIRED"], ["ASKED"]]);
   });
 
   it("never goes through a parameterized label", () => {

@@ -45,7 +45,7 @@ import json
 import logging
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -97,6 +97,9 @@ class GraphSession:
     # dropped, by name: its row before that, None where there was none.
     found: tuple[bool, bool, list[tuple[str, dict[str, str]]]] = (False, False, [])
     projections: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    # Whether it is this worker's copy of the row, read under no lock (graph_session_cache): a
+    # write on another worker may have moved past it (read_statement).
+    from_copy: bool = False
 
 
 # The graph session the statements of the current context belong to.
@@ -512,7 +515,7 @@ async def _read_in(state: Any, user_id: str, held: cache.Held) -> AsyncGenerator
                 update(rows).where(rows.c.user_id == user_id).values(used_at=now)
             )
         cache.of(state.tenant_db).renewed(_key(state, user_id), held, now)
-    session = GraphSession(user_id, _session_of(user_id, held), exclusive=False)
+    session = GraphSession(user_id, _session_of(user_id, held), exclusive=False, from_copy=True)
     before = _held(session.session)
     token = _bound.set(session)
     temp = temp_tables.bind(session.session)
@@ -556,6 +559,51 @@ async def session_for(
     with sessions.writing(_key(state, user_id)) if writes else nullcontext():
         async with _locked(state, user_id, claims, fingerprint, writes) as session:
             yield session
+
+
+async def read_statement[T](
+    state: Any,
+    user_id: str,
+    claims: list[str],
+    statement: Callable[[GraphSession], Awaitable[T]],
+    failed: Callable[[T], bool] = lambda _answer: False,
+) -> T:  # REQ-2176
+    """``statement``, one with no write clause, run in the principal's graph session; ``failed``
+    says whether an answer is a failure it answers rather than raises.
+
+    REQ-2176 (amended 2026-11-23, sessions cached per worker) lets this worker's copy lag a write
+    another worker made until its notification arrives; a write in that moment may have dropped
+    what the copy names (a clear drops the session's schema). So a statement that fails bound in a
+    copy is bound again under the row's shared lock, which reads the row as it is now: when the
+    row has moved past the copy, the copy is dropped and the statement runs once more there,
+    where it cannot lag again; when it has not, the statement's own failure is its answer. A
+    statement bound in no copy, or within a statement already bound, runs once."""
+    if _bound.get() is not None:
+        async with session_for(state, user_id, claims, writes=False) as outer:
+            return await statement(outer)
+    # The copy's failure: what it raised, or the answer it failed in.
+    raised: Exception | None = None
+    refused: tuple[T] | None = None
+    async with session_for(state, user_id, claims, writes=False) as held:
+        copied = held.session.generation
+        try:
+            answer = await statement(held)
+        except Exception as exc:  # noqa: BLE001 — raised below unless the copy had moved
+            if not held.from_copy:
+                raise
+            raised = exc
+        else:
+            if not held.from_copy or not failed(answer):
+                return answer
+            refused = (answer,)
+    async with _locked(state, user_id, claims, rights(state, claims), False) as again:
+        if again.session.generation != copied:
+            cache.of(state.tenant_db).invalidate(_key(state, user_id))
+            return await statement(again)
+    if raised is not None:
+        raise raised
+    assert refused is not None
+    return refused[0]
 
 
 @asynccontextmanager
