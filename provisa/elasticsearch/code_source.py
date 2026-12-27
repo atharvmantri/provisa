@@ -775,8 +775,8 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
         size = max(1, min(stop_at, PAGE))
     sources = [c["path"] for c in read if not c["dated"]]
     search: dict = {
+        # No track_total_hits: Elasticsearch refuses one turned off in a scroll.
         "size": size,
-        "track_total_hits": False,
         "_source": sources if sources else False,
         "sort": [*sort, "_doc"],
         "query": {"bool": {"filter": queries}} if queries else {"match_all": {}},
