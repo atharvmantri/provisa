@@ -187,11 +187,16 @@ class Shop:
 
         def stream_orders(request: Any, context: grpc.ServicerContext) -> Any:
             self.requests.append(("StreamOrders", request))
-            yield from self._of(list(request.ids))
-            if request.page_size == HOLD:
-                while context.is_active():
-                    threading.Event().wait(0.02)
-                self.left.set()
+            try:
+                yield from self._of(list(request.ids))
+                if request.page_size == HOLD:
+                    while context.is_active():
+                        threading.Event().wait(0.02)
+            finally:
+                # A held stream ends only when its caller leaves: the cancel reached the service
+                # while it waited, or between two messages (grpcio then closes the generator).
+                if request.page_size == HOLD and not context.is_active():
+                    self.left.set()
 
         def find_missing(request: Any, context: grpc.ServicerContext) -> Any:
             self.requests.append(("FindMissing", request))
