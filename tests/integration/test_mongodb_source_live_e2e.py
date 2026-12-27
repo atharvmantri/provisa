@@ -19,7 +19,8 @@ regions with the orders, filtering on a region's label:
 - the join is answered, the regions read live: a region added to MongoDB afterwards is in the
   very next answer, with no copy refreshed in between;
 - MongoDB is sent only the documents the filter keeps: the find the server ran for the read (its
-  profiler's record) names the filter, and projects only the fields the read asks for."""
+  profiler's record) names the filter, projects only the fields the read asks for, and returns
+  only the documents kept -- of a label, and of an ObjectId read as its hex."""
 
 # Requirements: REQ-2489
 
@@ -82,15 +83,18 @@ class _Mongo:
         subprocess.run(["docker", "rm", "-f", self._name], capture_output=True)
 
 
-def _regions(mongo: _Mongo, *rows: tuple[str, str]) -> None:
-    """The regions collection made afresh holding ``rows`` (region, label). ``note`` is a field
-    no read here asks for."""
+def _regions(mongo: _Mongo, *rows: tuple[str, str]) -> list:
+    """The regions collection made afresh holding ``rows`` (region, label) and a region with no
+    label, each keyed by its ObjectId; the ObjectIds of ``rows``. ``note`` is a field no read
+    here asks for."""
     with mongo.client() as client:
         regions = client[_DB]["regions"]
         regions.delete_many({})
-        regions.insert_many(
+        regions.insert_one({"region": "south", "note": "unread"})
+        added = regions.insert_many(
             [{"region": r, "naming": {"label": label}, "note": "unread"} for r, label in rows]
         )
+        return list(added.inserted_ids)
 
 
 @pytest.fixture(scope="module")
@@ -105,9 +109,10 @@ def mongo():
 
 
 @pytest.fixture
-def east_and_west(mongo):
-    """Each test starts from the regions east and west, whatever a test before it added."""
-    _regions(mongo, ("east", "East"), ("west", "West"))
+def east_and_west(mongo) -> list:
+    """Each test starts from the regions east and west (their ObjectIds), and south with no
+    label, whatever a test before it added."""
+    return _regions(mongo, ("east", "East"), ("west", "West"))
 
 
 def _config(mongo: _Mongo, source) -> dict:
@@ -142,8 +147,6 @@ def _config(mongo: _Mongo, source) -> dict:
                 "type": "mongodb",
                 "host": "127.0.0.1",
                 "port": mongo.port,
-                # Read on every query: no landing TTL (REQ-2267's attach rule).
-                "cache_ttl": 0,
             },
         ],
         "tables": [
@@ -160,6 +163,7 @@ def _config(mongo: _Mongo, source) -> dict:
                 "schema": _DB,
                 "table": "regions",
                 "columns": [
+                    col("doc_key", "varchar", path="_id"),
                     col("region", "varchar"),
                     col("label", "varchar", path="naming.label"),
                     col("note", "varchar"),
@@ -230,7 +234,8 @@ _JOIN = (
 
 
 def _finds_on_regions(mongo: _Mongo, since_ms: int) -> list[dict]:
-    """The find commands the server ran on the regions collection since ``since_ms``."""
+    """The finds the server ran on the regions collection since ``since_ms``: each its command
+    and the documents it returned (its profiler record's ``nreturned``)."""
     from datetime import datetime, timezone
 
     since = datetime.fromtimestamp(since_ms / 1000, tz=timezone.utc)
@@ -238,7 +243,7 @@ def _finds_on_regions(mongo: _Mongo, since_ms: int) -> list[dict]:
         profiled = client[_DB]["system.profile"].find(
             {"ns": f"{_DB}.regions", "op": "query", "ts": {"$gte": since}}
         )
-        return [p["command"] for p in profiled]
+        return [{**p["command"], "nreturned": p["nreturned"]} for p in profiled]
 
 
 def test_mongodb_is_sent_only_the_documents_the_filter_keeps(server, mongo, east_and_west):
@@ -248,10 +253,21 @@ def test_mongodb_is_sent_only_the_documents_the_filter_keeps(server, mongo, east
     assert finds, "the read reached MongoDB"
     filters = [str(f.get("filter")) for f in finds]
     # The filter, sent to MongoDB at the label's document path.
-    assert any("'naming.label': 'East'" in f for f in filters), filters
+    assert any("'naming.label': {'$in': ['East']}" in f for f in filters), filters
     # Only the fields the read asks for are projected: never the note.
     assert all("note" not in (f.get("projection") or {}) for f in finds), finds
     assert all(f.get("projection") for f in finds), finds
+    # Of the three regions, MongoDB returned only east's: neither west nor south (no label).
+    assert [f["nreturned"] for f in finds] == [1], finds
+
+
+def test_mongodb_is_sent_only_the_document_of_an_object_id(server, mongo, east_and_west):
+    east = str(east_and_west[0])
+    started = int(time.time() * 1000) - 1000
+    rows = _sql(server, f"SELECT region FROM regions WHERE doc_key = '{east}'")
+    assert rows == [{"region": "east"}]
+    finds = _finds_on_regions(mongo, started)
+    assert [f["nreturned"] for f in finds] == [1], finds
 
 
 def test_mongodb_rows_are_read_live_with_no_copy(server, mongo, east_and_west):

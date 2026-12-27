@@ -39,10 +39,12 @@ and its sort and limit where they are exact. The engine applies its statement to
 function returns in any case (codehost.residual.read_context), so a filter here may keep more
 documents than the statement does, never fewer:
 
-- a text column's comparison also keeps each document whose value is not a string or is an array
-  (rendered as text by the worker, compared by the engine), since MongoDB compares a value only
-  with values of its own type; a range comparison of text is not sent at all (MongoDB compares
-  strings by their bytes, the engine by its collation);
+- a text column's comparison keeps each document whose value the worker writes as text the
+  engine may keep -- the string, the ObjectId of its hex, the boolean of its word, a number it
+  names, a document, an array or a time -- since MongoDB compares a value only with values of its
+  own type; a range comparison of text is not sent at all (MongoDB compares strings by their
+  bytes, the engine by its collation), nor is any comparison of a json column;
+- a value of no form of its column's type is compared by the engine, never sent;
 - a timestamp, at MongoDB's millisecond precision, is compared at the millisecond that keeps
   exactly the documents the statement keeps; a date column's day is a range of its UTC day.
 
@@ -130,6 +132,14 @@ def connection(
             source_id,
         )
     secrets: dict[str, str] = {}
+    if not is_reference(host) and "${" in host:
+        raise _refused(
+            "mongodb_host_reference_embedded",
+            f"source {source_id!r}: its host holds a reference to the vault or the environment "
+            "inside it; give the whole host or connection string as one reference "
+            "(${secret:NAME}, ${env:NAME})",
+            source_id,
+        )
     if not is_reference(host) and host.startswith(_URI_SCHEMES):
         if port:
             raise _refused(
@@ -179,7 +189,10 @@ _JSONS = frozenset({"json", "jsonb"})
 def decoding(data_type: str) -> str:
     """How the worker reads a value of a column registered as ``data_type``: refused by name for
     a type a document value is read as by no rule here."""
-    base = re.split(r"[(\[]", data_type.strip().lower(), maxsplit=1)[0].strip()
+    written = data_type.strip().lower()
+    if written.endswith("]") or written.startswith("array"):
+        raise ConfigRefused(f"a MongoDB column of type {data_type!r} has no live read")
+    base = re.split(r"[(]", written, maxsplit=1)[0].strip()
     for named, kind in (
         (_INTEGERS, "integer"),
         (_FLOATS, "double"),
@@ -221,49 +234,58 @@ def _column_path(column: dict) -> str:
     return path if path else column["column_name"]
 
 
-def tables_of(source_id: str, tables: list[dict]) -> dict[str, dict]:
+def _column_refusal(table: dict) -> str | None:
+    """Why a table's columns cannot be read live, by name; None when each can."""
+    for column in table["columns"]:
+        try:
+            decoding(column["type"])
+        except ConfigRefused as refused:
+            return f"{table['table_name']}.{column['name']}: {refused}"
+    return None
+
+
+def tables_of(source_id: str, tables: list[dict]) -> tuple[dict[str, dict], dict[str, str]]:
     """The collection tables of ``tables`` (registered-table rows, ``state.tables``) of the
-    source, by table name: each its database, collection and columns. Two schemas registering a
-    table of one name are refused by name: a function is named by its table alone."""
+    source the code serves, by table name: each its database, collection and columns; and the
+    tables it cannot serve, each with why, by name. One such table leaves the others served: a
+    table registered in two databases under one name (a function is named by its table alone),
+    and a table with a column whose type has no live read."""
     found: dict[str, dict] = {}
-    twice: set[str] = set()
+    refused: dict[str, str] = {}
     for table in tables:
         if table["source_id"] != source_id or not _is_collection_table(table):
             continue
         name = table["table_name"]
-        if name in found:
-            twice.add(name)
+        if name in found or name in refused:
+            found.pop(name, None)
+            refused[name] = (
+                f"{name} is registered in more than one database of the MongoDB source "
+                f"{source_id!r}: a table is named once in its source"
+            )
             continue
-        found[name] = {
-            "database": table["schema_name"],
-            "collection": name,
-            "columns": [
-                {"name": c["column_name"], "path": _column_path(c), "type": c["data_type"]}
-                for c in table["columns"]
-            ],
-        }
-    if twice:
-        raise ConfigRefused(
-            f"the MongoDB source {source_id!r} registers "
-            + ", ".join(sorted(twice))
-            + " in more than one database: a table is named once in its source"
-        )
-    for name, table in found.items():
-        for column in table["columns"]:
-            try:
-                decoding(column["type"])
-            except ConfigRefused as refused:
-                raise ConfigRefused(f"{name}.{column['name']}: {refused}") from None
-    return dict(sorted(found.items()))
+        columns = [
+            {"name": c["column_name"], "path": _column_path(c), "type": c["data_type"]}
+            for c in table["columns"]
+        ]
+        why = _column_refusal({"table_name": name, "columns": columns})
+        if why is not None:
+            refused[name] = why
+            continue
+        found[name] = {"database": table["schema_name"], "collection": name, "columns": columns}
+    return dict(sorted(found.items())), dict(sorted(refused.items()))
 
 
-def configuration(source_id: str, row: dict, tables: list[dict]) -> tuple[dict, dict[str, str]]:
-    """The code's configuration from the source's ``sources`` row and its registered tables, and
-    the ``secrets`` its mapping declares."""
+def configuration(
+    source_id: str, row: dict, tables: list[dict]
+) -> tuple[dict, dict[str, str], dict[str, str]]:
+    """The code's configuration from the source's ``sources`` row and its registered tables, the
+    ``secrets`` its mapping declares, and the tables it does not serve, each with why
+    (:func:`tables_of`)."""
     reached, secrets = connection(
         source_id, row["host"], row["port"], row["username"], row["password_ref"]
     )
-    return {**reached, "tables": tables_of(source_id, tables)}, secrets
+    served, refused = tables_of(source_id, tables)
+    return {**reached, "tables": served}, secrets, refused
 
 
 def _checked(config: dict) -> dict:
@@ -438,6 +460,15 @@ def _scalar(value: Any, kind: str, export: str, column: str) -> Any:
         raise _no_value(value, kind, export, column) from failed
 
 
+def _has_form(value: Any, kind: str) -> bool:
+    """Whether ``value`` has a form of the column type ``kind`` (:func:`_scalar` takes it)."""
+    try:
+        _scalar(value, kind, "", "")
+    except ReadRefused:
+        return False
+    return True
+
+
 def _bson(value: Any, kind: str) -> Any:
     """A scalar of ``kind`` in MongoDB's canonical Extended JSON."""
     if kind == "integer":
@@ -479,23 +510,79 @@ class _Condition:
     exact: bool
 
 
-def _text_condition(path: str, op: str, value: Any, export: str, column: str) -> _Condition | None:
-    """A text column's filter: its comparison, or a value that is no string or is an array (the
-    engine compares those as the worker renders them). A range is not sent (None)."""
-    if op in _RANGES:
+#: The BSON types whose text the worker writes (mongo.rs, ``text``) other than as a string, an
+#: ObjectId's hex, a number's or a boolean's text: an equality on text keeps their documents for
+#: the engine to compare.
+_RENDERED = [
+    "object",
+    "array",
+    "binData",
+    "date",
+    "regex",
+    "dbPointer",
+    "javascript",
+    "symbol",
+    "timestamp",
+    "minKey",
+    "maxKey",
+]
+#: Every type but a string's and null's: a pattern keeps their documents for the engine.
+_NOT_STRING = [*_RENDERED, "objectId", "bool", "double", "int", "long", "decimal"]
+_HEX_ID = re.compile(r"[0-9a-f]{24}")
+_INTEGER_TEXT = re.compile(r"-?(0|[1-9][0-9]*)")
+#: A decimal of at most 34 digits, a Decimal128's.
+_DECIMAL_TEXT = re.compile(r"-?(?=[0-9.]{1,35}$)[0-9]*\.?[0-9]+")
+
+
+def _exact_texts(text: str) -> list:
+    """The values whose text the worker writes as exactly ``text``, of the types whose equality
+    MongoDB keeps to their own: the string, the ObjectId of its hex, the boolean of its word."""
+    found: list = [text]
+    if _HEX_ID.fullmatch(text):
+        found.append({"$oid": text})
+    if text in ("true", "false"):
+        found.append(text == "true")
+    return found
+
+
+def _numbers_of(text: str) -> list:
+    """The numbers a value written as ``text`` may be: MongoDB compares numbers of every type
+    with each other, so each keeps the documents whose number has another text too."""
+    found: list = []
+    if _INTEGER_TEXT.fullmatch(text) and -(2**63) <= int(text) < 2**63:
+        found.append({"$numberLong": text})
+    try:
+        number = float(text)
+    except ValueError:
+        return found
+    if number == number and abs(number) != float("inf"):
+        found.append({"$numberDouble": repr(number)})
+        if _DECIMAL_TEXT.fullmatch(text):
+            # A decimal of more digits than a double holds is its own number.
+            found.append({"$numberDecimal": text})
+    return found
+
+
+def _text_condition(path: str, op: str, value: Any) -> _Condition | None:
+    """A text column's filter, keeping each document whose value the worker writes as text the
+    engine may keep: a string, an ObjectId, a boolean or a number the text names, or a value
+    written as Extended JSON or as a time. A range is not sent (None): MongoDB compares strings by
+    their bytes, the engine by its collation."""
+    values = value if op == "in" else [value]
+    if any(not isinstance(v, str) for v in values) or op in _RANGES:
         return None
-    if op == "eq":
-        compared: dict = {path: _scalar(value, "text", export, column)}
-    elif op == "ne":
-        compared = {path: {"$nin": [_scalar(value, "text", export, column), None]}}
-    elif op == "in":
-        compared = {path: {"$in": [_scalar(v, "text", export, column) for v in value]}}
-    elif op == "like":
+    if op in ("eq", "in"):
+        kept = [k for v in values for k in [*_exact_texts(v), *_numbers_of(v)]]
+        compared: dict = {path: {"$in": kept}}
+        return _Condition({"$or": [compared, {path: {"$type": _RENDERED}}]}, exact=False)
+    if op == "ne":
+        # A number's text is not the text compared: its document is kept for the engine.
+        compared = {path: {"$nin": [*_exact_texts(value), None]}}
+        return _Condition({"$or": [compared, {path: {"$type": "array"}}]}, exact=False)
+    if op == "like":
         compared = {path: {"$regex": like_regex(value), "$options": "s"}}
-    else:
-        raise ReadRefused(f"{export}: a filter's operator {op!r} has no MongoDB form")
-    others = [{path: {"$not": {"$type": "string"}}}, {path: {"$type": "array"}}]
-    return _Condition({"$or": [compared, *others]}, exact=False)
+        return _Condition({"$or": [compared, {path: {"$type": _NOT_STRING}}]}, exact=False)
+    return None
 
 
 def _timestamp_condition(path: str, op: str, value: Any, export: str, column: str) -> _Condition:
@@ -570,14 +657,21 @@ def _condition(export: str, column: dict, given: dict) -> _Condition | None:
     value = decode(given["value"])
     if value is None or (isinstance(value, list) and None in value):
         return None  # a comparison with null keeps no row: the engine's statement says so
-    if kind in ("text", "json"):
-        return _text_condition(path, op, value, export, column["name"])
+    if op not in (*_RANGES, "eq", "ne", "in", "like"):
+        raise ReadRefused(f"{export}: a filter's operator {op!r} has no MongoDB form")
+    if kind == "json":
+        return None  # the worker writes a json value as Extended JSON: the engine compares it
+    if kind == "text":
+        return _text_condition(path, op, value)
+    values = value if op == "in" else [value]
+    if op == "like" or not all(_has_form(v, kind) for v in values):
+        # A pattern matches text alone, and a value of no form of the column's type (2.5 for an
+        # integer column) is compared by the engine: nothing is sent for either.
+        return None
     if kind == "timestamp":
         found = _timestamp_condition(path, op, value, export, column["name"])
     elif kind == "date":
         found = _day_condition(path, op, value, export, column["name"])
-    elif op == "like":
-        return None  # a pattern matches text alone; the engine compares the value's text
     else:
         found = _Condition(_typed_condition(path, kind, op, value, export, column["name"]), True)
     # A dotted path reaches into arrays of documents, which the worker reads as no value.
@@ -638,7 +732,8 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     # The limit, and the order it needs, only where the documents found are the statement's.
     sent_sort: list[list] = []
     sent_limit: int | None = None
-    if exact and sort is not None and context["limit"] is not None:
+    # MongoDB reads a limit of 0 as none: the engine keeps no row of it in any case.
+    if exact and sort is not None and context["limit"] is not None and context["limit"] > 0:
         sent_sort, sent_limit = sort, int(context["limit"])
     if not sent:
         query: dict = {}
@@ -697,9 +792,6 @@ class MongoCode:
 
 def serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
     """The MongoDB type's ``serves_as_table`` hook (codesource.attach.code_serves_as_table): a
-    collection table is served by the code as a table; a pipeline table (REQ-1980) stays the
-    native read it is."""
-    return any(
-        t["source_id"] == source_id and t["table_name"] == table_name and _is_collection_table(t)
-        for t in state.tables
-    )
+    collection table the code serves (:func:`tables_of`) is attached as a table; a pipeline table
+    (REQ-1980) stays the native read it is."""
+    return table_name in tables_of(source_id, state.tables)[0]

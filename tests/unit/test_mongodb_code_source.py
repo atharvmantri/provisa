@@ -53,7 +53,7 @@ def _table(name: str = "orders", schema: str = "shop", **given) -> dict:
 
 
 def _config() -> dict:
-    config, _ = cs.configuration("docs", _row(), [_table()])
+    config, _, _ = cs.configuration("docs", _row(), [_table()])
     return config
 
 
@@ -149,7 +149,7 @@ def test_each_collection_table_is_a_function_its_columns_at_their_paths():
 
 def test_a_pipeline_table_stays_the_native_read():
     pipeline = _table("big_orders", query_template='[{"$match": {"total": {"$gt": 100}}}]')
-    config, _ = cs.configuration("docs", _row(), [_table(), pipeline])
+    config, _, _ = cs.configuration("docs", _row(), [_table(), pipeline])
     assert list(config["tables"]) == ["orders"]
     state = SimpleNamespace(tables=[_table(), pipeline])
     assert cs.serves_as_table(state, "docs", "orders")
@@ -157,19 +157,33 @@ def test_a_pipeline_table_stays_the_native_read():
 
 
 def test_another_sources_tables_are_not_its_own():
-    config, _ = cs.configuration("docs", _row(), [_table(), _table(source_id="other")])
+    config, _, _ = cs.configuration("docs", _row(), [_table(), _table(source_id="other")])
     assert list(config["tables"]) == ["orders"]
 
 
-def test_a_table_name_in_two_databases_is_refused_by_name():
-    with pytest.raises(cs.ConfigRefused, match="orders"):
-        cs.configuration("docs", _row(), [_table(schema="a"), _table(schema="b")])
+def test_a_table_name_in_two_databases_is_not_served_and_leaves_the_others():
+    tables = [_table(schema="a"), _table(schema="b"), _table("items")]
+    config, _, unserved = cs.configuration("docs", _row(), tables)
+    assert list(config["tables"]) == ["items"]
+    assert list(unserved) == ["orders"]
+    assert "more than one database" in unserved["orders"]
+    state = SimpleNamespace(tables=tables)
+    assert not cs.serves_as_table(state, "docs", "orders")
+    assert cs.serves_as_table(state, "docs", "items")
 
 
-def test_a_column_type_with_no_live_read_is_refused_by_name():
-    table = _table(columns=[{"column_name": "blob", "data_type": "bytea", "path": None}])
-    with pytest.raises(cs.ConfigRefused, match=r"orders\.blob"):
-        cs.configuration("docs", _row(), [table])
+@pytest.mark.parametrize("data_type", ["bytea", "integer[]", "array(varchar)"])
+def test_a_table_with_a_column_of_no_live_read_is_not_served_and_leaves_the_others(data_type):
+    broken = _table(columns=[{"column_name": "blob", "data_type": data_type, "path": None}])
+    config, _, unserved = cs.configuration("docs", _row(), [broken, _table("items")])
+    assert list(config["tables"]) == ["items"]
+    assert "orders.blob" in unserved["orders"]
+
+
+def test_a_host_holding_a_reference_inside_it_is_refused_by_name():
+    with pytest.raises(BundleRefused) as refused:
+        cs.connection("docs", "mongodb://${env:MONGO_HOST}/", None, None, None)
+    assert refused.value.code == "codesource.mongodb_host_reference_embedded"
 
 
 def test_the_code_is_the_same_bytes_from_the_same_row_and_tables(tmp_path):
@@ -194,7 +208,7 @@ def test_the_manifest_declares_each_table_typed_as_registered():
 
 
 def test_the_operations_name_secrets_never_values():
-    config, _ = cs.configuration(
+    config, _, _ = cs.configuration(
         "docs", _row(username="reader", password_ref="${secret:PW}"), [_table()]
     )
     ops = cs.operations(config)
@@ -246,18 +260,83 @@ def test_a_ne_keeps_no_null_or_missing_value():
 
 
 def test_a_text_comparison_keeps_values_mongodb_does_not_compare_and_sends_no_limit():
-    """A text column holding a number, an ObjectId or an array is rendered as text by the worker
-    and compared by the engine: the find keeps it, so the limit is the engine's."""
+    """A text column holding a number, a document or a time is written as text by the worker and
+    compared by the engine: the find keeps it, so the limit is the engine's. A null and a missing
+    field are kept by no equality."""
     find = _find(filters=[{"column": "status", "op": "eq", "value": "open"}], limit=5)
     assert find["filter"] == {
-        "$or": [
-            {"status": "open"},
-            {"status": {"$not": {"$type": "string"}}},
-            {"status": {"$type": "array"}},
-        ]
+        "$or": [{"status": {"$in": ["open"]}}, {"status": {"$type": cs._RENDERED}}]
     }
     assert find["limit"] is None
     assert find["sort"] == []
+
+
+def test_an_object_id_compared_as_its_hex_is_kept():
+    """``_id`` read as text is an ObjectId's hex: the find keeps that ObjectId and that string,
+    and no other document."""
+    hex_id = "64b7f0c2a1b2c3d4e5f60718"
+    find = _find(filters=[{"column": "doc_key", "op": "eq", "value": hex_id}])
+    assert find["filter"]["$or"][0] == {"_id": {"$in": [hex_id, {"$oid": hex_id}]}}
+
+
+def test_a_text_naming_a_number_keeps_the_numbers_it_may_be():
+    find = _find(filters=[{"column": "status", "op": "in", "value": ["5", "true"]}])
+    assert find["filter"]["$or"][0] == {
+        "status": {
+            "$in": [
+                "5",
+                {"$numberLong": "5"},
+                {"$numberDouble": "5.0"},
+                {"$numberDecimal": "5"},
+                "true",
+                True,
+            ]
+        }
+    }
+
+
+def test_a_text_ne_keeps_every_document_of_another_value_but_null():
+    hex_id = "64b7f0c2a1b2c3d4e5f60718"
+    find = _find(filters=[{"column": "doc_key", "op": "ne", "value": hex_id}])
+    assert find["filter"] == {
+        "$or": [
+            {"_id": {"$nin": [hex_id, {"$oid": hex_id}, None]}},
+            {"_id": {"$type": "array"}},
+        ]
+    }
+
+
+def test_a_pattern_keeps_values_of_every_type_but_null():
+    find = _find(filters=[{"column": "status", "op": "like", "value": "op%"}])
+    assert find["filter"]["$or"][1] == {"status": {"$type": cs._NOT_STRING}}
+    assert "null" not in cs._NOT_STRING
+    assert "string" not in cs._NOT_STRING
+
+
+def test_a_json_column_is_compared_by_the_engine():
+    config = _config()
+    config["tables"]["orders"]["columns"].append({"name": "doc", "path": "doc", "type": "json"})
+    context = _context(filters=[{"column": "doc", "op": "eq", "value": "{}"}], limit=3)
+    find = cs.compiled_read(config, "orders", context)
+    assert find["filter"] == {}
+    assert find["limit"] is None
+
+
+def test_a_value_of_no_form_of_its_columns_type_is_compared_by_the_engine():
+    """``order_id > 2.5`` is a statement on an integer column: MongoDB is sent none of it."""
+    find = _find(filters=[{"column": "order_id", "op": "gt", "value": 2.5}], limit=3)
+    assert find["filter"] == {}
+    assert find["limit"] is None
+    text = _find(filters=[{"column": "order_id", "op": "in", "value": [1, "five"]}])
+    assert text["filter"] == {}
+
+
+def test_a_limit_of_zero_is_not_sent():
+    """MongoDB reads a limit of 0 as none."""
+    find = _find(
+        order_by=[{"column": "order_id", "descending": True, "nulls_first": False}], limit=0
+    )
+    assert find["limit"] is None
 
 
 def test_a_text_range_is_left_to_the_engine():
@@ -362,9 +441,9 @@ def test_an_unknown_column_is_refused_by_name():
         _find(columns=["nope"])
 
 
-def test_a_value_of_no_columns_type_is_refused_by_name():
-    with pytest.raises(cs.ReadRefused, match="order_id"):
-        _find(filters=[{"column": "order_id", "op": "eq", "value": "five"}])
+def test_an_operator_of_no_mongodb_form_is_refused_by_name():
+    with pytest.raises(cs.ReadRefused, match="between"):
+        _find(filters=[{"column": "order_id", "op": "between", "value": [1, 2]}])
 
 
 def test_the_worker_is_given_the_find_as_json():

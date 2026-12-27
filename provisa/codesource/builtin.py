@@ -124,8 +124,9 @@ def written_at_save(source_type: str) -> bool:
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path``."""
-    if source_type in REACHED_TYPES:
+    whose code is written from its ``path``. A MongoDB source's (REQ-2489) is checked at its
+    save where an engine attaches it."""
+    if source_type in REACHED_TYPES or source_type in TABLE_WRITTEN_TYPES:
         return Reached.of_row(row)
     return None
 
@@ -539,8 +540,9 @@ def write_from_tables(
     ``sources`` ``row`` and its registered ``tables`` (``state.tables`` rows), and recorded in
     ``mapping`` (in place) as :func:`write` records a save's. The source's folder takes the code
     in one step per file, only where it holds other code (processes sharing the folder may write
-    it at once, with the same bytes). Whether ``mapping`` changed. Refused by name
-    (:class:`BundleRefused`) when the code cannot be written from them."""
+    it at once, with the same bytes). Each table the code does not serve is logged by name.
+    Whether ``mapping`` changed. Refused by name (:class:`BundleRefused`) when the code cannot be
+    written from them."""
     from provisa.codesource.bundle import content_hash
     from provisa.core.org_files import mkdtemp
 
@@ -548,7 +550,7 @@ def write_from_tables(
     staging = Path(mkdtemp("builtin-code-", ctx.org_id))
     try:
         try:
-            config, secrets = module.configuration(source_id, row, tables)
+            config, secrets, unserved = module.configuration(source_id, row, tables)
             module.write_code(staging, config)
         except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
             named = _refused(refused, source_id)
@@ -561,6 +563,9 @@ def write_from_tables(
             _replace_files(directory, staging)
     finally:
         shutil.rmtree(staging)
+    for table, why in unserved.items():
+        # One table the code cannot serve leaves the others served; it is not attached.
+        log.warning("source %r: table %r is not read live: %s", source_id, table, why)
     recorded = {"code": {"kind": BUILTIN_KIND}, "secrets": secrets, "content_hash": generated}
     changed = any(mapping.get(key) != value for key, value in recorded.items())
     mapping.update(recorded)

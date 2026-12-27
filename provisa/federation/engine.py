@@ -1015,9 +1015,10 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
             # support (empty "Wrappers: quals" on any join-derived predicate); a live perf-bench
             # federated join over it at 1M-row scale did not return in 6+ minutes, and the
             # maintainer decided not to carry the connector at all rather than accept that
-            # failure mode. row_materialize (make_mongodb_keyed_loader, REQ-1865) is the only
-            # mongodb reach for the pg engine now — see connector_duckdb.py's git history for
-            # the removed class if it needs to be reconsidered.
+            # failure mode. The pg engine reads mongodb live through its built-in code source
+            # (REQ-2489: the PgCodeHostConnector of ATTACHED_CODE_TYPES above) — see
+            # connector_duckdb.py's git history for the removed class if it needs to be
+            # reconsidered.
             SqliteFdwConnector(),  # sqlite (system libsqlite3)
             MysqlFdwConnector(),  # mysql (needs a bundled client lib; probe-gated)
             TdsFdwConnector(),  # sqlserver via tds_fdw (bundled freetds; probe-gated)

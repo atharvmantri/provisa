@@ -224,10 +224,16 @@ impl Source {
                      and ports; leave the port empty",
                 ));
             }
-            // The connection string carries its own topology and TLS options.
-            ClientOptions::parse(&reached.address)
+            // The connection string carries its own topology, TLS and authentication options
+            // (authSource, its database): the user is written into it, as pymongo reads a string
+            // given a username beside it (provisa/mongodb/fetch.py).
+            let mut options = ClientOptions::parse(with_user(&reached.address, reached))
                 .await
-                .map_err(failed)?
+                .map_err(failed)?;
+            if let Some(credential) = options.credential.as_mut() {
+                credential.password.clone_from(&reached.password);
+            }
+            return Ok(self.named(options));
         } else {
             // A host and port are reached as given, never as the server names itself (the
             // native reader's directConnection, provisa/mongodb/fetch.py).
@@ -251,9 +257,14 @@ impl Source {
             credential.password.clone_from(&reached.password);
             options.credential = Some(credential);
         }
+        Ok(self.named(options))
+    }
+
+    /// `options` naming this source's application, choosing its server within the read's time.
+    fn named(&self, mut options: ClientOptions) -> ClientOptions {
         options.app_name = Some(self.app_name.clone());
         options.server_selection_timeout = Some(SELECTION);
-        Ok(options)
+        options
     }
 
     /// The client every call reads with, made again when what it was made with has changed.
@@ -637,6 +648,31 @@ fn batch(
         .map_err(|e| Raised::new("ArrowInvalid", e.to_string()))
 }
 
+/// A connection string (`address`, which starts with one of [`SCHEMES`]) with the source's
+/// username written into it, percent-encoded, its password left to the credential: as given where
+/// the source names no username. A string naming a user of its own is refused at its save
+/// (provisa/mongodb/code_source.py).
+fn with_user(address: &str, reached: &Reached) -> String {
+    match (&reached.username, address.split_once("://")) {
+        (Some(username), Some((scheme, rest))) => {
+            format!("{scheme}://{}@{rest}", percent_encoded(username))
+        }
+        _ => address.to_owned(),
+    }
+}
+
+/// `text` with each byte but an unreserved one (RFC 3986) percent-encoded.
+fn percent_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,5 +816,23 @@ mod tests {
         assert!(matches!(source.password, Some(Given::Secret(ref n)) if n == "credential"));
         assert_eq!(source.port, None);
         assert_eq!(source.tables[0].columns[0].path, path("customer.tier"));
+    }
+
+    #[tokio::test]
+    async fn a_connection_string_keeps_its_auth_source_beside_the_username() {
+        let reached = Reached {
+            address: "mongodb://db.local:27017/shop?authSource=admin".into(),
+            username: Some("re ader@x".into()),
+            password: Some("p@ss".into()),
+        };
+        let written = with_user(&reached.address, &reached);
+        assert_eq!(
+            written,
+            "mongodb://re%20ader%40x@db.local:27017/shop?authSource=admin"
+        );
+        let options = ClientOptions::parse(written).await.unwrap();
+        let credential = options.credential.unwrap();
+        assert_eq!(credential.username.as_deref(), Some("re ader@x"));
+        assert_eq!(credential.source.as_deref(), Some("admin"));
     }
 }

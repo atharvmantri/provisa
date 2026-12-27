@@ -437,10 +437,11 @@ async def _prepared_dev_source(
     source_type, mapping = row["type"], row["mapping"]
     if source_type in TABLE_WRITTEN_TYPES:
         # REQ-2489: its code is written from its row and its registered tables at each build
-        # where an engine attaches it, so a table registered or changed since is served; the
-        # model records it only when it changed.
-        if write_from_tables(source_id, source_type, mapping, row, state.tables, ctx):
-            await _record_mapping(state, source_id, mapping)
+        # where an engine attaches it, so a table registered or changed since is served. Its
+        # record is held in the registry's row (``mapping``, which the attach reads), never
+        # written to the model: every server writes the same code from the same rows, and a
+        # write would be the source's change (REQ-1914), refusing the attach it serves.
+        write_from_tables(source_id, source_type, mapping, row, state.tables, ctx)
         return await prepare_code(source_id, source_type, mapping, ctx)
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
