@@ -154,6 +154,10 @@ class _Conn:
         rows = self._pool.rows_by_table.get(table, [])
         if table == "user_role_assignments":  # a grant with no end, where a test names none
             rows = [{"expires_at": None, **row} for row in rows]
+        if _selects_only_the_pin(stmt):
+            # REQ-1596: the membership's environment pin, read by its column; a row that names
+            # none is a membership confined to no environment.
+            rows = [{"env_name": row.get("env_name")} for row in rows]
         return _Result(rows)
 
     async def read_alone(self, stmt):
@@ -169,6 +173,11 @@ class _Conn:
             "REQ-1290: the middleware must never claim the platform-admin slot — claiming is an "
             "explicit POST /auth/claim-bootstrap from the first-login page"
         )
+
+
+def _selects_only_the_pin(stmt) -> bool:
+    """Whether ``stmt`` reads only a membership's environment pin (env_routing._membership_pin)."""
+    return [c.name for c in stmt.selected_columns] == ["env_name"]
 
 
 class _Pool:
@@ -854,7 +863,9 @@ def test_person_scoped_identity_naming_no_org_is_not_given_one_by_lone_membershi
 
 def test_single_tenant_request_names_no_org_and_none_is_looked_up():
     """REQ-1235: a single-tenant deployment has no org to name. No request needs one, a named one
-    changes nothing, and memberships are never read."""
+    changes nothing, and no membership is read to choose one. The one membership read it makes is
+    the environment pin (REQ-1596, amended 2026-12-15: the pin holds on a single-tenant deployment
+    too)."""
 
     class _NoMembershipReads(_Pool):
         def acquire(self):
@@ -865,7 +876,7 @@ def test_single_tenant_request_names_no_org_and_none_is_looked_up():
                     source = stmt.get_final_froms()[0]
                     while isinstance(source, Join):
                         source = source.left
-                    assert source.name != "user_org_memberships", (
+                    assert source.name != "user_org_memberships" or _selects_only_the_pin(stmt), (
                         "a single-tenant deployment looked up org memberships"
                     )
                     return await super().execute_core(stmt)
