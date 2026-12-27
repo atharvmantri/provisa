@@ -127,8 +127,6 @@ reasons:
       for the last statement, ple'
   failed-did-not-raise-unicodeencodeerror:
     defect: 'Failed: DID NOT RAISE UnicodeEncodeError'
-  failed-did-not-raise-databaseerror:
-    defect: 'Failed: DID NOT RAISE DatabaseError'
   psycopg-errors-undefinedcolumn-binder-error-no-f:
     defect: 'psycopg.errors.UndefinedColumn: Binder Error: No function matches the given name and argument
       types ''…''. You might need '
@@ -367,8 +365,6 @@ reasons:
       -> UUID)'
   valueerror-bytes-is-not-a-n-char-string:
     defect: 'ValueError: bytes is not a N-char string'
-  exceptiongroup-multiple-unraisable-exception-warnings:
-    defect: 'ExceptionGroup: multiple unraisable exception warnings (N sub-exceptions)'
 expected:
   tests.crdb.test_no_crdb::test_tpc_on_pg_connection: failed-on-setup-with
   tests.pool.test_pool::test_configure: assertionerror-assert
@@ -429,7 +425,6 @@ expected:
   tests.pq.test_pgconn::test_reset: assertionerror-assert-n-connstatus-bad-n
   tests.pq.test_pgconn::test_reset_async: assertionerror-assert-n-connstatus-bad-n
   tests.pq.test_pgconn::test_trace: assert-query-i-f-n
-  tests.pq.test_pgconn::test_weakref: exceptiongroup-multiple-unraisable-exception-warnings
   tests.pq.test_pgresult::test_fsize: assert-n-n-2
   tests.pq.test_pgresult::test_ftable_and_col: assertionerror-b-error-drop-table-is-not-availab
   tests.pq.test_pipeline::test_pipeline_abort: assertionerror-assert-n-execstatus-command-ok-n
@@ -902,9 +897,6 @@ expected:
   tests.test_cursor_common::test_executemany[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany[asyncio-RawCursor]: failed-on-setup-with
-  tests.test_cursor_common::test_executemany_badquery[asyncio-ClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_badquery[asyncio-Cursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_badquery[asyncio-RawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common::test_executemany_name[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-RawCursor]: failed-on-setup-with
@@ -984,9 +976,6 @@ expected:
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncRawCursor]: failed-on-setup-with
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncRawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncRawCursor]: failed-on-setup-with

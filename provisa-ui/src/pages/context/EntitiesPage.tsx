@@ -185,7 +185,7 @@ function EntitiesTabs() {
         />
       )}
       {tab === "aliases" && <EntityAliasReview />}
-      {tab === "names" && <FoundNamesReview />}
+      {tab === "names" && <FoundNamesReview onSettings={() => setTab("settings")} />}
       {tab === "settings" && (
         // The setting takes its natural height and the page scrolls (.page-aux), as an open
         // form does: inside the sticky-head page it was clipped past the window's bottom.

@@ -10,6 +10,7 @@
 
 // REQ-2465: the agents a person may use, each with its page, and the definitions their owners edit.
 
+import type { CommandHints, KnownHints } from "./actions";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -18,7 +19,7 @@ export type AgentValueType =
   "text" | "number" | "boolean" | "date" | "choice" | "choices" | "domains";
 export type AgentValue = string | number | boolean | string[] | null;
 export type AgentView = "results" | "chat";
-export type AgentResultType = "rows" | "estimates" | "text";
+export type AgentResultType = "rows" | "estimates" | "text" | "image";
 export type BlockWidth = "whole" | "half" | "third";
 
 /** An agent as a person who may use it is offered it. */
@@ -32,6 +33,8 @@ export interface AgentOffer {
   suggestedQuestions: string[];
   chatPage: boolean;
   uri: string;
+  /** The agent Provisa ships, whose name and purpose are said in the reader's language. */
+  shipped: boolean;
 }
 
 interface TypedValue {
@@ -50,10 +53,18 @@ export interface AgentSetting extends TypedValue {
   setter: "definer" | "person";
 }
 
+/** Where an image comes from (REQ-2478): a chart of a result of rows, or a command the agent uses. */
+export interface AgentImageSource {
+  chart?: { result: string; category: string; measure: string } | null;
+  command?: string | null;
+}
+
 export interface AgentResultDeclared {
   name: string;
   type: AgentResultType;
   description: string;
+  /** Of an image alone. */
+  source?: AgentImageSource | null;
 }
 
 export interface AgentBlock {
@@ -64,7 +75,11 @@ export interface AgentBlock {
 
 /** What an agent's page is drawn from. */
 export interface AgentPageLayout {
-  settings: (AgentSetting & { value: AgentValue })[];
+  settings: (AgentSetting & {
+    value: AgentValue;
+    /** The person's role leaves no choice of it, whoever sets it. */
+    fixed: boolean;
+  })[];
   /** Laid out by its owners, or the plain page drawn from its contract. */
   page: "own" | "plain";
   /** The views it offers, the one it opens in first. */
@@ -104,6 +119,15 @@ export interface AgentDefinition {
   views: AgentView[];
   /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
   plan?: { name: string; does: string }[];
+  /** What its author declares of it as a command (REQ-2478). */
+  hints: CommandHints;
+  /** What the server knows of it from its calls; an agent not saved yet has none. */
+  known?: KnownHints;
+}
+
+/** Whether the agent has a page people open: one with results and no layout has none (REQ-2478). */
+export function hasPage(agent: Pick<AgentDefinition, "chatPage" | "contract" | "layout">): boolean {
+  return agent.chatPage && !((agent.contract?.results.length ?? 0) > 0 && !agent.layout.length);
 }
 
 export interface WidgetParameter {
@@ -169,6 +193,27 @@ export function furtherValues(page: AgentPageLayout, contract: AgentContract): A
   return contract.ask.filter((v) => !drawn.has(v.name));
 }
 
+/** What a save of the person's own values sends, `name` set to `value`: a setting at its default is
+ *  left out, so that it follows the agent when that changes, and so is a choice of no domain, which
+ *  is a choice of all of them, as it is in the navbar. */
+export function ownValues(
+  { settings }: AgentPageLayout,
+  name: string,
+  value: AgentValue,
+): Record<string, AgentValue> {
+  const values = settings
+    .filter((s) => s.setter === "person" && !s.fixed)
+    .map((s) => ({ ...s, value: s.name === name ? value : s.value }));
+  const same = (a: AgentValue, b: AgentValue) =>
+    JSON.stringify(Array.isArray(a) ? [...a].sort() : a) ===
+    JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
+  const none = (s: { type: AgentValueType; value: AgentValue }) =>
+    s.type === "domains" && Array.isArray(s.value) && s.value.length === 0;
+  return Object.fromEntries(
+    values.filter((s) => !same(s.value, s.default) && !none(s)).map((s) => [s.name, s.value]),
+  );
+}
+
 /** Keep the caller's own setting values, all of them; answered with the page they give. */
 export function saveAgentSettings(
   name: string,
@@ -189,7 +234,13 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   const body: Partial<AgentDefinition> = { ...agent };
   delete body.name;
   delete body.uri;
+  delete body.known;
   return body as Omit<AgentDefinition, "name" | "uri">;
+}
+
+/** One agent's definition: the shipped one's too, which an organization copies. */
+export function fetchAgentDefinition(name: string): Promise<AgentDefinition> {
+  return call("Agent", `agent-definitions/${at(name)}`);
 }
 
 export function saveAgentDefinition(agent: AgentDefinition): Promise<AgentDefinition> {

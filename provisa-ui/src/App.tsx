@@ -155,7 +155,6 @@ const TeamPage = lazyPage(() => import("./pages/TeamPage").then((m) => ({ defaul
 const SchemaExplorer = lazyPage(() =>
   import("./pages/SchemaExplorer").then((m) => ({ default: m.SchemaExplorer })),
 );
-const NlPage = lazyPage(() => import("./pages/NlPage").then((m) => ({ default: m.NlPage })));
 const GrpcPage = lazyPage(() => import("./pages/GrpcPage").then((m) => ({ default: m.GrpcPage })));
 const JsonApiPage = lazyPage(() =>
   import("./pages/JsonApiPage").then((m) => ({ default: m.JsonApiPage })),
@@ -527,16 +526,10 @@ function App() {
                                             </CapabilityGate>
                                           }
                                         />
+                                        {/* REQ-2465: Ask your data is an agent; its old address leads to it. */}
                                         <Route
                                           path="/nl"
-                                          element={
-                                            <CapabilityGate
-                                              capability="query_development"
-                                              fallback={<NotAuthorized />}
-                                            >
-                                              <NlPage />
-                                            </CapabilityGate>
-                                          }
+                                          element={<Navigate to="/agents/ask_your_data" replace />}
                                         />
                                         <Route
                                           path="/grpc"
