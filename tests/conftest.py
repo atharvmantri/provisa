@@ -24,6 +24,7 @@ import trino
 
 from provisa.compiler import naming as _naming
 from tests import store_credentials, workflow_log, workflow_log_plugin
+from tests.fd_probe import pytest_runtest_protocol, pytest_sessionfinish, pytest_testnodedown  # noqa: F401 -- TEMPORARY probe
 from tests.env_creds import credential_values, key_file_secrets, load_provider_creds
 from tests.itest_stack import (
     COMPOSE_ARGS,
