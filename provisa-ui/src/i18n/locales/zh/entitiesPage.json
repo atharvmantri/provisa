@@ -223,7 +223,9 @@
       "approved": "已批准名称：{{count}}。",
       "rejected": "已拒绝名称：{{count}}。",
       "empty": "文本中未发现名称。",
-      "hidden": "在您无权阅读的文本中发现的名称：{{count}}。"
+      "hidden": "在您无权阅读的文本中发现的名称：{{count}}。",
+      "filterPlaceholder": "筛选名称",
+      "noMatch": "没有符合筛选条件的名称。"
     },
     "definedTitle": "定义于",
     "newTitle": "新建实体",

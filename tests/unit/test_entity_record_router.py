@@ -390,6 +390,8 @@ async def _opened(monkeypatch, control_plane, more=None) -> Any:
             declared,
             await crosswalk_store.mapped_tables(conn, declared, node),
             node,
+            # The only entity in service lists the rows naming none (plans.load_plans).
+            (entity["name"],),
         )
         con = _build(built, declared, walks)
         await _hold_keys(conn, con)

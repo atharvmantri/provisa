@@ -196,6 +196,13 @@ def saves_in_flight(plane: ModelPlane) -> list["concurrent.futures.Future[None]"
         return list(_saves.get(plane, ()))
 
 
+def saving() -> bool:
+    """Whether a save of this process has written a model plane, any plane, and not finished its
+    commit (REQ-1914)."""
+    with _saves_guard:
+        return bool(_saves)
+
+
 async def until_committed(saves: list["concurrent.futures.Future[None]"]) -> None:
     """Wait for ``saves`` (from :func:`saves_in_flight`) to finish committing. Cancelling the wait
     leaves the saves as they are: ``asyncio.wait`` does not cancel what it waits for."""
