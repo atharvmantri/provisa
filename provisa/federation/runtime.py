@@ -1145,7 +1145,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
-            with source_errors(of_a_role=True):
+            # The role's statement, as the backend writes it inside its own CTAS: an error of it
+            # is told by what it wrote.
+            with source_errors(self.bound(physical, values), of_a_role=True):
                 result = self._backend.ctas_redirect(self._state, physical, output_format, values)
         return answer(result, authorization)
 

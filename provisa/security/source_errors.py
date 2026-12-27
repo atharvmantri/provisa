@@ -1016,7 +1016,7 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     under = _wrapped(exc)
     if under is not None:
         return _made_around(exc, _told_alone(under, names))
-    marked = _marked(exc, names.statement)
+    marked = _marked(exc, names)
     if marked is not None:
         if _of_a_form(marked) is None:
             # Under the mark with an SQLSTATE no form of Provisa's raises: a statement wrote it,
@@ -1056,24 +1056,34 @@ def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
     return raised if raised is not None and raised.sqlstate in STATES else None
 
 
-def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError | None:
+def _marked(exc: Exception, names: _Names) -> PostgresError | None:
     """What a form of Provisa's raised under its mark in ``exc``, read only where Provisa wrote
     the mark: directly after the fixed words its engine's own raise opens the message with
     (:data:`_OPENED_BY_ITS_RAISE`), of a statement that raises no value through it
-    (:func:`_raises_a_value`); or where the statement sent
+    (:func:`_raises_a_value`) and, on Trino and ClickHouse, writes the mark with that SQLSTATE
+    (every form of Provisa's there writes it in the statement; on DuckDB a macro or a function of
+    Provisa's writes it in its body); or where the statement sent
     writes the mark with that SQLSTATE (PostgreSQL's provisa_raise, whose RAISE can be a source's
     function's of a value; a cast's refusal; MySQL's echo of an expression), the mark then where
-    the engine quotes a value. A mark in a source's words anywhere else is a value's."""
+    the engine quotes a value. A statement not known is honoured only when it is not a role's:
+    Provisa's own. A mark in a source's words anywhere else is a value's."""
     text = _text(exc)
     raised = raised_in(text)
     if raised is None:
         return None
+    statement = names.statement
     if _raised_by_its_engine(exc, text):
         raises_with = _raises_with(exc)
         opened = _OPENED_BY_ITS_RAISE[raises_with].match(text)
         if opened is None or not text.startswith(MARK, opened.end()):
             return None
-        if statement is not None and _raises_a_value(statement, raises_with):
+        if statement is None:
+            return None if names.of_a_role else raised
+        if _raises_a_value(statement, raises_with):
+            return None
+        if raises_with != _RAISED_WITH["duckdb"] and not _writes_the_mark(
+            statement, raised.sqlstate
+        ):
             return None
         return raised
     return raised if _writes_the_mark(statement, raised.sqlstate) else None
@@ -1156,7 +1166,7 @@ def _told_read(exc: DatabasePostgresError, names: _Names) -> Exception:
     (``duckdb_arrow.answered_batches``): where the mark is not one Provisa wrote, as the engine's
     own error of the message is told."""
     cause = exc.__cause__
-    if isinstance(cause, OSError) and _marked(cause, names.statement) is None:
+    if isinstance(cause, OSError) and _marked(cause, names) is None:
         from provisa.codehost.duckdb_sql import engine_error
 
         return _told_alone(engine_error(cause), names)
