@@ -5764,7 +5764,6 @@
   "it/nlPage.json::nlPage.howSentNoRows": "No row data",
   "it/nlPage.json::nlPage.howSentPassages_one": "{{count}} passage of the reference library",
   "it/nlPage.json::nlPage.howSentPassages_other": "{{count}} passages of the reference library",
-  "it/nlPage.json::nlPage.howSentRows_many": "{{count}} rows of the answer, which the agent read to describe them",
   "it/nlPage.json::nlPage.howSentRows_one": "{{count}} row of the answer, which the agent read to describe it",
   "it/nlPage.json::nlPage.howSentRows_other": "{{count}} rows of the answer, which the agent read to describe them",
   "it/nlPage.json::nlPage.howSentRunError": "An earlier attempt failed as it ran. Its error can quote a value from your data.",
