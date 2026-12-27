@@ -167,8 +167,11 @@ async def impute_relationships(
     (:func:`imputed_reads`)."""
     from provisa.api.rest import cypher_session
 
-    async with cypher_session.statement(request, ""):
-        return await _imputed(request, body)
+    def failed(answer: JSONResponse) -> bool:
+        # A relationship not read is said in its answer (REQ-392), not raised.
+        return answer.status_code != 200 or bool(loads(bytes(answer.body))["unread"])
+
+    return await cypher_session.read(request, lambda _held: _imputed(request, body), failed)
 
 
 async def _imputed(request: Request, body: ImputeRequest) -> JSONResponse:
