@@ -623,7 +623,8 @@
       "log_path_refused": "Il log dell'origine {{source}}: {{reason}}",
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
-      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine"
+      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
+      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -749,7 +750,8 @@
       "undefined_variable_properties": "{{clause}} legge {{variable}}, che nulla nell'istruzione vincola: una variabile è vincolata da un pattern MATCH, WITH, UNWIND o CALL. Vincolate qui: {{bound}}. Intendevi {{suggestions}}? Ciascuna è vincolata a un'etichetta con una proprietà {{variable}}.",
       "non_finite_number": "La risposta contiene un numero che JSON non può rappresentare: {{column}} vale {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean di un valore che potrebbe non convertirsi richiedono PostgreSQL 16 o successivo su questo motore.",
-      "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}"
+      "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}",
+      "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato."
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",
@@ -1214,6 +1216,14 @@
     },
     "dashboard": {
       "unknown_period": "Il periodo {{period}} non esiste: scegli 24h, 7d o 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Scegliere cosa fare di almeno un nome: aggiungerlo, renderlo un alias, mantenerlo o rifiutarlo.",
+      "entity_not_listed": "{{type}} non viene risolto rispetto all'entità {{entity}}.",
+      "entity_closed": "L'entità {{entity}} è chiusa: solo le sue fonti autorevoli vi aggiungono righe.",
+      "name_never_matches": "{{name}} non può mai corrispondere all'entità {{entity}}: lo impediscono le sue regole sui nomi o i nomi esclusi.",
+      "alias_of_no_row": "{{name}} non è una riga a sé di {{entity}}, quindi nessun nome può esserne un alias.",
+      "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe."
     }
   }
 }

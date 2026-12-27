@@ -30,6 +30,7 @@ export {
   MAX_ATTACHMENT_BYTES,
   artifactFromEvent,
   fileToBase64,
+  lastAskedIndex,
   withToolEnded,
 } from "../../packages/agent-react/src/index";
 export type {

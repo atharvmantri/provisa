@@ -623,7 +623,8 @@
       "log_path_refused": "ソース {{source}} のログ: {{reason}}",
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
-      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -749,7 +750,8 @@
       "undefined_variable_properties": "{{clause}} が読む {{variable}} は文中のどこでもバインドされていません: 変数は MATCH パターン、WITH、UNWIND、CALL でバインドされます。ここでバインドされている変数: {{bound}}。 {{suggestions}} のことですか? いずれもプロパティ {{variable}} を持つラベルにバインドされています。",
       "non_finite_number": "回答に JSON で表せない数値が含まれています: {{column}} は {{value}} です。",
       "try_cast_needs_postgres_16": "変換できない可能性のある値の toInteger、toFloat、toBoolean には、このエンジンで PostgreSQL 16 以降が必要です。",
-      "relationship_unread": "リレーションシップを読み取れなかったため、そのエッジは表示されません: {{statement}}: {{reason}}"
+      "relationship_unread": "リレーションシップを読み取れなかったため、そのエッジは表示されません: {{statement}}: {{reason}}",
+      "_modelPartKept": "このステートメントが失敗する前に書き込んだモデルデータは保持されます。グラフセッションに書き込んだ内容は元に戻されました。"
     },
     "requests": {
       "approver_outside_domains": "リレーションシップを承認するあなたの権限は、このリクエストが関わるドメイン ({{domains}}) のいずれにも及びません",
@@ -1214,6 +1216,14 @@
     },
     "dashboard": {
       "unknown_period": "期間 {{period}} はありません。24h、7d、30d のいずれかを選んでください。"
+    },
+    "entity_text": {
+      "bad_decision": "少なくとも1つの名前について、追加、別名にする、保持、却下のいずれかを選択してください。",
+      "entity_not_listed": "{{type}} はエンティティ {{entity}} に対して解決されません。",
+      "entity_closed": "エンティティ {{entity}} は閉じています。行を追加できるのは信頼できるソースだけです。",
+      "name_never_matches": "{{name}} はエンティティ {{entity}} に一致することがありません。名前ルールまたは除外された名前によるものです。",
+      "alias_of_no_row": "{{name}} は {{entity}} の独立した行ではないため、その別名にすることはできません。",
+      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。"
     }
   }
 }

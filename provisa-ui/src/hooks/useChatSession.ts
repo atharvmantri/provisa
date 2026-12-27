@@ -22,7 +22,7 @@ import { useQueue } from "../../packages/agent-react/src/index";
 import type { ClientToolResult } from "../mcp/clientTools";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 import { refreshMvCommand } from "../mcp/refreshMvCommand";
-import { useMcpChat, type ChatAgent, type ChatMsg } from "./useMcpChat";
+import { lastAskedIndex, useMcpChat, type ChatAgent, type ChatMsg } from "./useMcpChat";
 import { usePromptHistory } from "./usePromptHistory";
 
 /** Every chat a page draws with ChatConversation. */
@@ -117,10 +117,41 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
     agent,
     begun,
   );
-  const { say, stop, stops, queue, editing, setEditing, saveEdit, sendQueued, unqueue } = useQueue(
-    chat,
-    promptHistory.record,
-  );
+  const { busy, send, messages } = chat;
+  const queued = useQueue(chat, promptHistory.record);
+  const { stop, stops, queue, editing, setEditing, saveEdit, sendQueued, unqueue } = queued;
+
+  // REQ-2433, EDIT AND RESEND: the person's last question, put back in the prompt box; sending it
+  // replaces that exchange. It holds only while that is still their last question and the box is
+  // not emptied (endEdit): a turn since, or Clear, ends it.
+  const lastAsked = lastAskedIndex(messages);
+  const [replacing, setReplacing] = useState<ChatMsg | null>(null);
+  const replacement = replacing !== null && messages[lastAsked] === replacing ? replacing : null;
+  /** REQ-2433, EDIT AND RESEND: put the person's last question back in the prompt box. */
+  const editLast = () => {
+    if (busy || lastAsked === -1) return;
+    setDraft(messages[lastAsked].text);
+    setReplacing(messages[lastAsked]);
+  };
+  /** REQ-2433, RETRY: ask the person's last question again. */
+  const retry = () => {
+    if (busy || lastAsked === -1) return;
+    void send(messages[lastAsked].text);
+  };
+
+  /** Say `raw` in the chat, or queue it (useQueue). REQ-2433: text put back by Edit and resend
+   *  replaces that question's exchange when it is sent at once. */
+  const say = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    setReplacing(null);
+    if (busy || replacement === null) {
+      queued.say(text);
+      return;
+    }
+    promptHistory.record(text);
+    void send(text, replacement);
+  };
 
   return {
     ...chat,
@@ -138,5 +169,13 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
     unqueue,
     filePrompt,
     resolveFile,
+    /** The index of the person's last question; -1 when there is none. */
+    lastAsked,
+    /** The question the prompt box's text will replace when sent (Edit and resend); null if none. */
+    replacing: replacement,
+    editLast,
+    /** The prompt box was emptied: its text no longer replaces the question put back in it. */
+    endEdit: () => setReplacing(null),
+    retry,
   };
 }

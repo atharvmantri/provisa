@@ -1687,6 +1687,8 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
     decided_at    TIMESTAMPTZ,
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
     text_recorded BOOLEAN NOT NULL DEFAULT FALSE,
+    alias_of      TEXT,
+    resolved_to   JSONB NOT NULL DEFAULT '[]',
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
     CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
@@ -1695,6 +1697,11 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
 -- is among its entity's text_entity_sources. A name found before texts were recorded came from a text
 -- not known, so it is shown to nobody until a scan finds it again.
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS text_recorded BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-2282 (amended 2026-12-26): what a steward made of the name. alias_of: another name of its
+-- own type, normalized, whose row it is. resolved_to: the table-based entities it was given to,
+-- each {"entity"} (a row of its own there) or {"entity", "alias", "canonical"} (a steward's alias).
+ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS alias_of TEXT;
+ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS resolved_to JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every text column a built-in text
 -- entity's found names were read from (each a scan found one in, and those scanned at each build),
