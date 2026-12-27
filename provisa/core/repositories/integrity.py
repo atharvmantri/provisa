@@ -57,6 +57,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
+from provisa.agents import contract as agent_layout
 from provisa.compiler.metric_dimensions import columns_by_name, table_names
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
@@ -78,6 +79,9 @@ class Match(Enum):
     MENTIONS = "mentions"  # the column holds SQL text that names the object
     MENTIONS_ANY = "mentions_any"  # SQL text that names the object by any of its names
     MASK_TO = "mask_to"  # the column holds a mask list (REQ-2059); an entry's ``to`` names it
+    # REQ-2465: the column holds an agent's layout; a block's source, a button's command, or the SQL
+    # of a query kept in a block names it (agents.contract.named, agents.contract.queries).
+    LAYOUT = "layout"
 
 
 @dataclass(frozen=True)
@@ -307,6 +311,8 @@ REFERENCES: tuple[Reference, ...] = (
     ),
     _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="name"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
+    # REQ-2465: a data widget of an agent's page draws the view, or a query kept in one reads it.
+    _dep("agents", "layout", "table", "agent", "name", match=Match.LAYOUT, by="names"),
     # A command or webhook that returns the table's rows names it as "schema.table".
     _dep("tracked_functions", "returns", "table", "command", "name", by="schema_table"),
     _dep("tracked_webhooks", "returns", "table", "webhook", "name", by="schema_table"),
@@ -339,6 +345,8 @@ REFERENCES: tuple[Reference, ...] = (
         path="metrics",
     ),
     _dep("registered_tables", "view_sql", "metric", "table", "id", match=Match.MENTIONS),
+    # REQ-2465: a data widget of an agent's page draws it, or a query kept in one reads it.
+    _dep("agents", "layout", "metric", "agent", "name", match=Match.LAYOUT),
     # --- to a materialized view ----------------------------------------------------------------
     _part("mv_build_state", "mv_id", "materialized_view"),
     _part("mv_refresh_log", "mv_id", "materialized_view"),
@@ -368,6 +376,9 @@ REFERENCES: tuple[Reference, ...] = (
     # them first. A name is one command, whichever registry holds it (REQ-1385).
     _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
     _dep("agents", "commands", "webhook", "agent", "name", match=Match.MEMBER),
+    # REQ-2465: a button of its page runs it.
+    _dep("agents", "layout", "command", "agent", "name", match=Match.LAYOUT),
+    _dep("agents", "layout", "webhook", "agent", "name", match=Match.LAYOUT),
     # --- to a data product ---------------------------------------------------------------------
     # REQ-1634: a product's member tables and commands block it; a membership row is a part of its
     # member, and goes with it.
@@ -567,10 +578,31 @@ def _matches(reference: Reference, value: Any, wanted: Any) -> bool:
         return wanted in members
     if reference.match is Match.MASK_TO:
         return any(wanted in (entry.get("to") or ()) for entry in value)
+    if reference.match is Match.LAYOUT:
+        return _in_layout(value, reference.to, wanted)
     relations, metric_names = names_in_sql(value)
     if reference.match is Match.MENTIONS_ANY:
         return bool(relations & wanted)
     return wanted in (metric_names if reference.to == "metric" else relations)
+
+
+def _in_layout(layout: list[Mapping[str, Any]], kind: str, wanted: Any) -> bool:
+    """Whether an agent's ``layout`` names ``wanted``, an object of ``kind`` (a table by any of
+    its ``names``): outright, or in the SQL of a query kept in a block (REQ-2465)."""
+    wants = set(wanted) if isinstance(wanted, set) else {wanted}
+    named = agent_layout.named(layout, kind)
+    if kind == "table":
+        # A view is named as SQL reads it, domain.view or view.
+        named = {n.rsplit(".", 1)[-1] for n in named}
+    if named & wants:
+        return True
+    if kind not in ("table", "metric"):
+        return False
+    for sql in agent_layout.queries(layout):
+        relations, metric_names = names_in_sql(sql)
+        if (metric_names if kind == "metric" else relations) & wants:
+            return True
+    return False
 
 
 async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
@@ -1043,6 +1075,19 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
                 await there.execute_core(
                     referring.update().where(column == old).values({column.name: new})
                 )
+                continue
+            if reference.match is Match.LAYOUT:
+                # REQ-2465: the name inside the layout, which no column holds alone.
+                pk = list(referring.primary_key.columns)
+                for found in (await there.execute_core(select(*pk, column))).fetchall():
+                    layout = found._mapping[column.name]
+                    moved = agent_layout.renamed(layout, kind, old, new)
+                    if moved != layout:
+                        await there.execute_core(
+                            referring.update()
+                            .where(*(c == found._mapping[c.name] for c in pk))
+                            .values({column.name: moved})
+                        )
                 continue
             assert reference.match is Match.MEMBER and reference.path is None, reference
             pk = list(referring.primary_key.columns)

@@ -30,6 +30,9 @@ What a person sees and sets of an agent they may use:
 * ``PUT /admin/agents/{name}/settings`` -- the caller's own values, all of them: a setting left out
   goes back to its default. Answered with the page.
 * ``GET /admin/agent-widgets`` -- the widgets a layout block may be, each with its parameters.
+* ``POST /admin/agents/{name}/widgets/{at}/rows`` -- the rows of the data widget at that place of
+  its page, read from the source it names with the page values given, as the caller
+  (``agents.widgets``). It asks for the entitlement alone: the page opens drawn without a model.
 
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 
@@ -37,6 +40,8 @@ What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 * ``GET    /admin/agent-definitions/{name}``
 * ``PUT    /admin/agent-definitions/{name}`` -- create the agent, or replace its definition.
 * ``DELETE /admin/agent-definitions/{name}``
+* ``POST   /admin/agent-definitions/{name}/pin`` -- put an answer of the conversation on its page,
+  as a data widget that reads the query the answer came from.
 
 An agent is offered to a signed-in person, since it acts for whoever starts it. An org's public
 visitor is refused as anyone not signed in is; a deployment with no sign-in answers its one caller.
@@ -52,13 +57,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
-from provisa.agents import ask_your_data
+from provisa.agents import ask_your_data, widgets
 from provisa.agents.contract import (
     LANGUAGES,
     STRICT,
@@ -66,10 +72,12 @@ from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
     LayoutBlock,
+    Source,
     View,
     contract_of,
     describe,
     describe_page,
+    plain_layout,
     setting_refusal,
     settings_of,
     values_in_force,
@@ -132,6 +140,23 @@ class SettingValuesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, Any]
+
+
+class WidgetRowsBody(BaseModel):
+    """The page values a data widget is read with; one left out has its filter's default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class PinBody(BaseModel):
+    """An answer pinned to an agent's page: the widget that draws it and the query it came from."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    widget: Literal["number", "chart", "table"]
+    sql: str = Field(min_length=1)
 
 
 def _db() -> Any:
@@ -539,6 +564,88 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
             }
             await agent_repo.keep_values(conn, name, person, values)
     return parts.page(values)
+
+
+@router.post("/agents/{name}/widgets/{at}/rows")
+async def widget_rows(request: Request, name: str, at: int, body: WidgetRowsBody) -> dict:
+    """The rows of the data widget at place ``at`` of the page the caller is offered, read from its
+    source with the page values given, by the rules of any other query and as the caller's role
+    (REQ-2465). One that is refused says so, in its place; the others are read apart from it."""
+    from provisa.api.app import state
+    from provisa.api.mcp import tools as mcp_tools
+
+    _agent_user(request)
+    async with _db().acquire() as conn:
+        parts = await _offered_parts(conn, request, name)
+    if not 0 <= at < len(parts.layout):
+        raise ApiError(
+            404, "agents.no_widget", f"The page of {name!r} has no block {at}", name=name, at=at
+        )
+    block = parts.layout[at]
+    source = widgets.source_of(block)
+    if source is None or source.kind == "entity":
+        raise ApiError(
+            422,
+            "agents.no_source",
+            f"Block {at} of the page of {name!r} reads no rows of a source of its own",
+            name=name,
+            at=at,
+        )
+    try:
+        values = widgets.values_in_force(parts.layout, body.values)
+    except ValueError as exc:
+        raise ApiError(422, "agents.value_refused", str(exc), reason=str(exc)) from exc
+    ran = widgets.statement(block, values)
+    try:
+        read = await mcp_tools.run_sql(
+            state, acting_role_of_request(request), ran.sql, params=ran.params
+        )
+    except (PermissionError, ValueError) as exc:
+        raise ApiError(403, "agents.widget_refused", str(exc), reason=str(exc)) from exc
+    # REQ-2469: the statement run is shown to a holder of query_development alone.
+    shown = has_capability_request(request, Capability.QUERY_DEVELOPMENT.value)
+    return {
+        "columns": read["columns"],
+        "rows": read["rows"],
+        "total_rows": read["total_rows"],
+        "truncated": read["truncated"],
+        # When its data is from: the read is made now, by the rules of any other query.
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "statement": ran.sql if shown else None,
+    }
+
+
+@router.post("/agent-definitions/{name}/pin")
+async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
+    """Put an answer of the conversation on the agent's page, for whoever may change the agent: a
+    data widget that reads the query the answer came from whenever the page opens (REQ-2465). An
+    agent with no layout of its own keeps its plain page, with the answer under it."""
+    from provisa.core.models import Agent
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    async with _db().acquire() as conn:
+        async with conn.transaction():
+            held = await agent_repo.get(conn, name)
+            if held is None:
+                raise _not_found(name)
+            require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+            laid_out = [LayoutBlock.model_validate(b) for b in held["layout"]]
+            layout = laid_out if laid_out else plain_layout(contract_of(held), settings_of(held))
+            pinned = LayoutBlock(
+                widget=body.widget,
+                parameters={"source": Source(kind="query", sql=body.sql).model_dump()},
+            )
+            try:
+                agent = Agent.model_validate(
+                    {**held, "layout": [b.model_dump() for b in [*layout, pinned]]}
+                )
+            except ValidationError as exc:
+                reason = "; ".join(str(e["msg"]) for e in exc.errors())
+                raise ApiError(422, "agents.invalid", reason, reason=reason) from exc
+            await agent_repo.upsert(conn, agent)
+    await _serve_agents_as_stored()
+    return _answer(request, agent.model_dump())
 
 
 @router.get("/agent-widgets")
