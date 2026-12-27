@@ -824,23 +824,25 @@ def _short(read: _Read) -> bool:
     )
 
 
-#: What a parent's rows are counted under, in the read that counts them, and whether it has many.
+#: The table a parent's rows are counted in, and the read that says whether it has many, by name.
 _COUNTED = "_provisa_counted"
 _MANY = "_many"
-#: The fewest index entries a parent's count reads past. Asked for fewer, PostgreSQL may read the
-#: table in its own order instead, expecting a key it takes for a common one to be found at once,
-#: and so read all of it for a parent with none.
-_FEWEST_COUNTED = 100
+_HAS_MANY = "_provisa_has_many"
+#: How many more rows than its limit a parent may have and still have them all read and sorted: a
+#: parent with a few more than the limit would still walk most of the table.
+_MORE_SORTED = 100
 
 
 def _walked_unless_few(read: _Read, select: exp.Select) -> bool:
-    """Whether a list walked in its order (:func:`_walked_in_order`) whose key an index also
+    """Whether a list walked in its order (:func:`_walked_in_order`) whose key a B-tree also
     begins with is walked only for a parent with more rows than the list keeps (REQ-2404).
 
     PostgreSQL plans a list by the average key, and keeps one plan for every parent of a prepared
     statement: walking the order's index, it expects to stop at the limit soon, and for a parent
     with fewer rows than the limit it reads the whole table. Its rows are all the list keeps, read
-    by the key's index and sorted. An index that begins with the key and then the order's columns
+    by the key's index and sorted. That is done for the one parent ``select`` picks by its key
+    (:func:`_one_parent`), where a list is ordered by a key of its table, so the sort and the walk
+    put its rows in one order. An index that begins with the key and then the order's columns
     already walks a parent's own rows; a list with an offset, or beside another table, is left as
     it is."""
     if (
@@ -865,34 +867,58 @@ def _walked_unless_few(read: _Read, select: exp.Select) -> bool:
     ordered = _columns_table(read, [term.this for term in read.order])
     if found is None or ordered is None:
         return False
-    table, names = found
-    walked = (*names, *ordered[1])
+    table, (name,) = found
+    told = table.meta.get(_VALUES)
+    if told is None or not any(set(unique) <= set(ordered[1]) for unique in told.unique):
+        return False
+    kept = _kept_orders(table.meta.get(_INDEXES, ()))
+    if not any(index and index[0][0] == name and index[0][1] is not None for index in kept):
+        return False  # The count reads the key's index in its order: a B-tree's.
+    walked = (name, *ordered[1])
     return not any(index[: len(walked)] == walked for index in _index_columns(table))
 
 
 def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
     """``kept``, a parent's rows of ``read`` walked in its order to its limit, read so only where
-    the parent has many rows; otherwise every row the parent has, by the key's index, sorted and
-    cut to the limit (:func:`_walked_unless_few`). Which it is, PostgreSQL finds as each parent is
-    read, by counting the key's index entries past the limit (and past ``_FEWEST_COUNTED``): the
-    plan it keeps holds both reads and runs one. Each keeps the first rows in the read's order.
+    the parent has more rows than the limit and ``_MORE_SORTED``; otherwise every row the parent
+    has, by the key's index, sorted and cut to the limit (:func:`_walked_unless_few`). Which it
+    is, PostgreSQL finds as the parent is read, by counting the key's index entries past that
+    many: the plan it keeps holds both reads and runs one. Each keeps the first rows in the read's
+    order.
 
-    The parent's rows are read whole before they are sorted (``OFFSET 0``): read under the order
-    and its limit, PostgreSQL could walk the order's index again. The count is made once, beside
-    both reads (``OFFSET 0`` again: merged into each, it would be made twice)."""
-    (key, outer), *_ = read.keys
-    source = _source(read.rows)
-    target = source.alias_or_name
+    The count reads the table's own index entries, under no rule of the rows: either read answers
+    the same rows, so it chooses only how they are found. It reads them in the key's order from
+    the parent's value on, and asks whether the entry past that many is still the parent's: of
+    the keys from a value on, PostgreSQL expects many, so it walks the index and stops there,
+    whether or not the table's pages are known to be visible. Asked for the parent's key alone, it
+    may take the key for a rare one and gather all its entries first. The parent's rows are read whole
+    before they are sorted (``OFFSET 0``): read under the order and its limit, PostgreSQL could
+    walk the order's index again. The count is made once, beside both reads (``OFFSET 0`` again:
+    merged into each, it would be made twice)."""
+    (_, outer), *_ = read.keys
+    found = _key_table(read)
+    assert found is not None, "a read counted by its key reads its key's table"
+    table, (name,) = found
+    target = _source(read.rows).alias_or_name
     limit = kept.args["limit"].expression
-    probe = source.copy()
+    probe = table.copy()
     probe.set("alias", table_alias(_COUNTED))
-    past = exp.Greatest(this=limit.copy(), expressions=[exp.Literal.number(_FEWEST_COUNTED)])
+    key = col(name, _COUNTED)
+    past = exp.Add(this=limit.copy(), expression=exp.Literal.number(_MORE_SORTED))
+    # The key past that many entries of the index, from the parent's value on.
+    further = exp.Select(
+        expressions=[key.copy()],
+        from_=exp.From(this=probe),
+        where=exp.Where(this=exp.GTE(this=key.copy(), expression=outer.copy())),
+        order=exp.Order(expressions=[exp.Ordered(this=key.copy(), nulls_first=False)]),
+        offset=exp.Offset(expression=past),
+        limit=exp.Limit(expression=exp.Literal.number(1)),
+    )
     many = exp.Exists(
         this=exp.Select(
             expressions=[exp.Literal.number(1)],
-            from_=exp.From(this=probe),
-            where=exp.Where(this=exp.EQ(this=col(key.name, _COUNTED), expression=outer.copy())),
-            offset=exp.Offset(expression=past),
+            from_=exp.From(this=subquery(further, _COUNTED)),
+            where=exp.Where(this=exp.EQ(this=key.copy(), expression=outer.copy())),
         )
     )
 
@@ -904,7 +930,7 @@ def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
     counted = exp.Select(
         expressions=[as_(many, _MANY)], offset=exp.Offset(expression=exp.Literal.number(0))
     )
-    is_many = col(_MANY, _COUNTED)
+    is_many = col(_MANY, _HAS_MANY)
     walked = when(kept.copy(), is_many)
     whole = when(kept.copy(), exp.Not(this=is_many.copy()))
     whole.set("order", None)
@@ -924,7 +950,7 @@ def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
     )
     return exp.Select(
         expressions=[exp.Column(this=exp.Star(), table=ident(target))],
-        from_=exp.From(this=subquery(counted, _COUNTED)),
+        from_=exp.From(this=subquery(counted, _HAS_MANY)),
         joins=[exp.Join(this=lateral)],
     )
 
@@ -1289,7 +1315,10 @@ def _restate(
     counted = {
         join.this.alias
         for join, read in found
-        if join.this.alias in per_row and _walked_unless_few(read, select)
+        if not rows_as_objects
+        and one
+        and join.this.alias in per_row
+        and _walked_unless_few(read, select)
     }
     keyed = {
         join.this.alias

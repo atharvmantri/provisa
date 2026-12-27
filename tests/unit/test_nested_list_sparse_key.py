@@ -79,8 +79,11 @@ def skewed(embedded_postgres):
                 "UPDATE city.trips SET zone_id = %s WHERE id IN (%s, %s)",
                 (SPARSE, TRIPS // 3, TRIPS // 2),
             )
+            con.execute("ALTER TABLE city.zones ADD PRIMARY KEY (id)")
             con.execute("ALTER TABLE city.trips ADD PRIMARY KEY (id)")
             con.execute("CREATE INDEX trips_zone ON city.trips (zone_id)")
+            # Walked for a list ordered by fare, which is no key of the trips.
+            con.execute("CREATE INDEX trips_fare ON city.trips (fare)")
             con.execute("VACUUM ANALYZE city.trips")
             con.execute("ANALYZE city.zones")
 
@@ -161,18 +164,18 @@ def _kept_plan_reads(con, sent: str, by_zone: dict[int, list]) -> dict[int, int]
 
 
 # Limits the compiler writes in the statement (up to sql_selection.STATED_LIMIT), and one it binds.
-@pytest.mark.parametrize("rows", [True, False], ids=["rows", "json"])
 @pytest.mark.parametrize("limit", [1, 50, 1000, 5000])
-def test_a_sparse_parent_reads_its_own_rows_and_a_busy_one_still_walks(skewed, limit, rows):
+def test_a_sparse_parent_reads_its_own_rows_and_a_busy_one_still_walks(skewed, limit):
     con, told = skewed
     statements = {zone: _governed(_query(zone, limit), "open") for zone in (BUSY, SPARSE, EMPTY)}
-    sent = {zone: _sent(tree, told, rows=rows) for zone, (_, tree) in statements.items()}
+    sent = {zone: _sent(tree, told, rows=True) for zone, (_, tree) in statements.items()}
     # One statement for every zone: only its values differ.
     assert len(set(sent.values())) == 1, sent
     by_zone = {zone: root.params for zone, (root, _) in statements.items()}
     reads = _kept_plan_reads(con, sent[BUSY], by_zone)
     # The zone's own trips and the index entries counting them, never the table.
-    counted = max(limit, 100) + 1
+    # The count reads past the limit and a hundred more (nested_reads._MORE_SORTED).
+    counted = limit + 101
     assert reads[SPARSE] <= SPARSE_TRIPS + counted, reads
     assert reads[EMPTY] <= counted, reads
     # The busy zone's first trips are among the first ids: walked, it stops at its limit.
@@ -193,12 +196,14 @@ def test_the_rows_are_those_of_the_grouped_read(skewed, zone, limit):
         assert len(held["trips"]) == min(expected, limit)
 
 
+@pytest.mark.parametrize("role", ["open", "sampled"])
 @pytest.mark.parametrize("limit", [1, 50, 1000, 5000])
 @pytest.mark.parametrize("zone", [BUSY, SPARSE, EMPTY, 7])
-def test_the_rows_answered_are_those_walked(skewed, zone, limit):
-    """As rows, the statement answers the text of each row the walk alone answers."""
+def test_the_rows_answered_are_those_walked(skewed, zone, limit, role):
+    """As rows, the statement answers the text of each row the walk alone answers; ``sampled``
+    holds no limit of a list, so a bound limit is the only one."""
     con, told = skewed
-    root, tree = _governed(_query(zone, limit), "open")
+    root, tree = _governed(_query(zone, limit), role)
 
     def fetched(sent: str) -> list[tuple]:
         return psycopg.RawCursor(con).execute(sent, root.params).fetchall()
@@ -207,3 +212,23 @@ def test_the_rows_answered_are_those_walked(skewed, zone, limit):
     walked = _sent(tree, told, rows=True, zone_index=False)
     assert "_provisa_counted" in counted and "_provisa_counted" not in walked
     assert fetched(counted) == fetched(walked)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Ordered by no key of the trips: the sort could put two of one fare the other way.
+        "{ zones(where: {id: {eq: 25}}) { id trips(order_by: [{fare: asc}], limit: 5) { id } } }",
+        # Many parents: the count would be made for each.
+        "{ zones(where: {id: {lte: 25}}) { id trips(order_by: [{id: asc}], limit: 5) { id } } }",
+        # An offset: a page past the first is walked as it was.
+        "{ zones(where: {id: {eq: 25}}) { id"
+        " trips(order_by: [{id: asc}], limit: 5, offset: 5) { id } } }",
+    ],
+    ids=["order of no key", "many parents", "offset"],
+)
+def test_a_list_not_counted_is_walked_as_it_was(skewed, query):
+    _, told = skewed
+    _, tree = _governed(query, "open")
+    walked = _sent(tree, told, rows=True)
+    assert "LATERAL" in walked and "_provisa_counted" not in walked
