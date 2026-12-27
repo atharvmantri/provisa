@@ -361,18 +361,23 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
         for key, as_of in sorted(residency.past_freshness.items()):
             tell(old_copy_warning(key, as_of), plan.warnings)
     if residency.no_rows is not None:
-        # REQ-913: the plan's physical tree is the one its statement is written from at execute
-        # time; it is kept with the governed statement, so it is read as empty on a copy.
-        from provisa.transpiler.transpile import written
+        _answer_empty(plan, residency.no_rows)
 
-        tree = read_as_empty(plan.physical_tree.copy(), residency.no_rows)
-        text = written(tree.copy(), residency.no_rows.dialect)
-        if plan.engine_explain is not None:
-            from provisa.executor.explain import wrap_explain
 
-            text = wrap_explain(text, residency.no_rows.dialect, analyze=plan.engine_explain)
-        plan.physical_tree, plan.physical_sql = tree, text
-        plan.no_rows_yet = True
+def _answer_empty(plan: Any, no_rows: NoRows) -> None:
+    """``plan``'s statement, run reading what ``no_rows`` names as empty (REQ-2224)."""
+    # REQ-913: the plan's physical tree is the one its statement is written from at execute
+    # time; it is kept with the governed statement, so it is read as empty on a copy.
+    from provisa.transpiler.transpile import written
+
+    tree = read_as_empty(plan.physical_tree.copy(), no_rows)
+    text = written(tree.copy(), no_rows.dialect)
+    if plan.engine_explain is not None:
+        from provisa.executor.explain import wrap_explain
+
+        text = wrap_explain(text, no_rows.dialect, analyze=plan.engine_explain)
+    plan.physical_tree, plan.physical_sql = tree, text
+    plan.no_rows_yet = True
 
 
 async def make_resident(state: Any, plan: Any, *, from_source: bool = False) -> None:
@@ -400,7 +405,10 @@ async def note_stored_views(state: Any, plan: Any) -> None:
     """REQ-1920: when the build of each stored view of this region ``plan`` reads completed, put on
     it. Read from the region's record on every such read, not from this process's registry: any
     worker of the region may have built the view since this one did. A view each process builds
-    for itself (``consistency: distributed``) has no such record: its own build is read."""
+    for itself (``consistency: distributed``) has no such record: its own build is read.
+
+    REQ-2224: one never built, whose own setting is to answer no rows, is read as empty. REQ-860:
+    the rebuild of each that is out of date is started, and not waited for."""
     if not plan.stored_views:
         return
     mvs = []
@@ -409,12 +417,20 @@ async def note_stored_views(state: Any, plan: Any) -> None:
         if mv is None:
             raise ViewAgeUnknown(mv_id)  # removed since the statement was planned
         mvs.append(mv)
+    from provisa.mv.view_rebuild import no_rows_yet, rebuild_stale
+
     completed = await builds_completed(state, mvs)
+    undated = [mv for mv in mvs if mv.id not in completed]
+    empty = await no_rows_yet(state, undated) if undated else {}
     for mv in mvs:
         at = completed.get(mv.id)
-        if at is None:
+        if at is not None:
+            plan.views_read[mv.name] = at
+        elif mv.stored_table().name not in empty:
             raise ViewAgeUnknown(mv.name)
-        plan.views_read[mv.name] = at
+    if empty:
+        _answer_empty(plan, NoRows(state.federation_engine.dialect, empty))
+    rebuild_stale(state, mvs)
 
 
 async def builds_completed(state: Any, mvs: list[Any]) -> dict[str, datetime]:

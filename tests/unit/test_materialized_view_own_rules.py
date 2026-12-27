@@ -12,12 +12,15 @@
 and row rules. What it is built from is not its readers' to be judged by, and it is read from its
 stored rows whatever their age. A plain view stores nothing, so its inputs' rules hold."""
 
-# Requirements: REQ-086, REQ-1922, REQ-2253
+# Requirements: REQ-086, REQ-1922, REQ-2224, REQ-2253
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from provisa.core.models import READ_WAIT_NO_ROWS
 from provisa.mv.models import MVStatus
 from provisa.security import selected_domains
 from provisa.security.masking import MaskingRule, MaskType
@@ -172,6 +175,35 @@ async def test_one_never_built_says_so(model, monkeypatch):  # noqa: F811
     monkeypatch.setattr(view_rebuild, "settle", unrecorded)
     with pytest.raises(view_rebuild.ViewNotBuilt, match="has not been built yet"):
         await model.sql("analyst", _READ)
+
+
+@pytest.mark.parametrize("read_wait", [READ_WAIT_NO_ROWS, None, 30])
+async def test_one_never_built_is_let_through_only_to_answer_no_rows(
+    model,  # noqa: F811
+    monkeypatch,
+    read_wait,
+):
+    """REQ-2224: its own setting, as any table's; the read then finds no rows (note_stored_views)."""
+    from provisa.mv import view_rebuild
+    from provisa.pgwire import _pipeline
+
+    mv = _publish(model, monkeypatch)
+    mv.settled = mv.built = mv.recorded = None
+
+    async def unrecorded(_state, mvs):
+        return list(mvs)
+
+    async def tables(_state):
+        return [SimpleNamespace(schema_name="sales", table_name="customer", read_wait=read_wait)]
+
+    monkeypatch.setattr(view_rebuild, "settle", unrecorded)
+    monkeypatch.setattr("provisa.federation.registry_view.registered_tables", tables)
+    if read_wait == READ_WAIT_NO_ROWS:
+        plan = await _pipeline._govern_and_route(_READ, "analyst")
+        assert plan.stored_views == (mv.id,)
+    else:
+        with pytest.raises(view_rebuild.ViewNotBuilt):
+            await _pipeline._govern_and_route(_READ, "analyst")
 
 
 async def test_nothing_of_a_plain_view_is_answered_as_stored(model):  # noqa: F811

@@ -214,7 +214,10 @@ async def test_rows_nothing_says_the_definition_of_are_refused(
     mv = _store_alone(readers, monkeypatch, "sales.customer", CUSTOMER_SQL, "stored")
     mv.status, mv.settled = MVStatus.STALE, None  # as a view just registered
     _model_built(readers)
-    await _refused(readers, "sql", "customer")
+    with pytest.raises(ReadRefused, match="'customer' has not been built yet") as refused:
+        await _read(readers, "sql", "analyst", "customer")
+    assert refused.value.code == "data.view_not_built"
+    assert refused.value.params == {"view": "customer"}
 
 
 # --- the rebuild ----------------------------------------------------------------------------------
