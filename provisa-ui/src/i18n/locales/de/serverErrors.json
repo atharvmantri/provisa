@@ -624,7 +624,8 @@
       "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
-      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus"
+      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -750,7 +751,8 @@
       "undefined_variable_properties": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestions}}? Jede ist an ein Label mit einer Eigenschaft {{variable}} gebunden.",
       "non_finite_number": "Die Antwort enthält eine Zahl, die JSON nicht darstellen kann: {{column}} ist {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat und toBoolean für einen Wert, der sich möglicherweise nicht umwandeln lässt, erfordern auf dieser Engine PostgreSQL 16 oder neuer.",
-      "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}"
+      "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",
+      "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht."
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",
@@ -1214,6 +1216,14 @@
     },
     "dashboard": {
       "unknown_period": "Es gibt keinen Zeitraum {{period}}: Wählen Sie 24h, 7d oder 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Wählen Sie, was mit mindestens einem Namen geschehen soll: hinzufügen, zum Alias machen, behalten oder ablehnen.",
+      "entity_not_listed": "{{type}} wird nicht gegen die Entität {{entity}} aufgelöst.",
+      "entity_closed": "Die Entität {{entity}} ist geschlossen: Nur ihre maßgeblichen Quellen fügen ihr Zeilen hinzu.",
+      "name_never_matches": "{{name}} kann nie mit der Entität {{entity}} übereinstimmen: Ihre Namensregeln oder ausgeschlossenen Namen verhindern es.",
+      "alias_of_no_row": "{{name}} ist keine eigene Zeile in {{entity}}, daher kann kein Name ein Alias davon sein.",
+      "alias_of_other_type": "Nur ein Name von {{entity}} kann ein Alias einer ihrer Zeilen sein."
     }
   }
 }

@@ -106,6 +106,11 @@
         "tip": "Polly puede resolver esta pregunta con usted, paso a paso.",
         "request": "Ayúdame a obtener una respuesta a: {{question}}"
       }
-    }
+    },
+    "retry": "Reintentar",
+    "editResend": "Editar y reenviar",
+    "openInEditor": "Abrir en el editor de {{language}}",
+    "openQuery": "Abrir una consulta en su editor",
+    "insertAtCursor": "Insertar en el cursor"
   }
 }
