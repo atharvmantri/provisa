@@ -27,12 +27,14 @@ import {
   Text,
   VisuallyHidden,
 } from "@mantine/core";
-import { Pencil, RefreshCw, RotateCcw } from "lucide-react";
+import { Pencil, RefreshCw, RotateCcw, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import {
+  fetchAgentPage,
+  fetchWidgetRows,
   ownValues,
   saveAgentSettings,
   type AgentOpened,
@@ -41,6 +43,15 @@ import {
   type AgentView,
 } from "../../api/agents";
 import type { McpChatStatus } from "../../api/mcpChat";
+import { AddToPage } from "../../components/agent-widgets/AddToPage";
+import {
+  answerQueries,
+  keptValues,
+  openingValues,
+  opensDrawn,
+  sameValues,
+  type PageValues,
+} from "../../components/agent-widgets/pageValues";
 import { ChatConversation } from "../../components/ChatConversation";
 import type { ChatAuthor } from "../../components/chatAuthor";
 import { ChatChoice, ChatDialogs } from "../../components/ChatRequests";
@@ -100,14 +111,26 @@ export function AgentOpen({
   const [changed, setChanged] = useState(NONE);
   const [domains, setDomains] = useState<string[] | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
+  // REQ-2465: the page values its filters set. It opens with their defaults, or with those of the
+  // results it last showed; a message changes them (update_results), and Reset puts back the opening.
+  const openValues = useMemo(() => openingValues(page.layout), [page.layout]);
+  const [values, setValues] = useState<PageValues>(() =>
+    keptValues(openValues, versionsOf(begun).at(-1)?.values),
+  );
 
   // What a request says is read as it is sent: a turn that updated the results and goes on after
   // the browser's part of it says what they show by then.
-  const sent = useRef({ version, domains });
+  const sent = useRef({ version, domains, values });
+  const setPageValues = (next: PageValues) => {
+    sent.current.values = next;
+    setValues(next);
+  };
   const show = (next: ResultsVersion | null, marks: ReadonlySet<string>) => {
     sent.current.version = next;
     setVersion(next);
     setChanged(marks);
+    // Putting results back puts back the page values they were made under.
+    if (next?.values) setPageValues(keptValues(openValues, next.values));
   };
   const agent: ChatAgent = {
     name: offer.name,
@@ -118,7 +141,9 @@ export function AgentOpen({
       sent.current.version = next;
       setVersion(next);
       setChanged((unseen) => new Set([...unseen, ...differs]));
+      if (next.values) setPageValues(keptValues(openValues, next.values));
     },
+    values: () => (Object.keys(openValues).length > 0 ? sent.current.values : undefined),
   };
   const session = useChatSession(agent, begun);
   const { messages, busy, error } = session;
@@ -136,7 +161,19 @@ export function AgentOpen({
   const startOver = () => {
     session.clear();
     show(null, NONE);
+    setPageValues(openValues);
   };
+  // Reset returns the results to the opening view and keeps the conversation (REQ-2465).
+  const drawnAtOpening = opensDrawn(page.layout);
+  const atOpening = version === null && sameValues(values, openValues);
+  const reset = () => {
+    show(null, NONE);
+    setPageValues(openValues);
+  };
+  const readRows = useCallback(
+    (at: number, asked: PageValues) => fetchWidgetRows(offer.name, at, asked),
+    [offer.name],
+  );
   // Asked beside the results, so what they last changed has been seen.
   const askHere = (question: string) => {
     setChanged(NONE);
@@ -213,13 +250,25 @@ export function AgentOpen({
     },
     conversation,
     suggestions,
+    values,
+    onValue: (name, value) => setPageValues({ ...sent.current.values, [name]: value }),
+    readRows,
   };
 
   /** An update of the results, a line of its own under the reply that made it: what it changed, the
    *  way to them, and the results as they were then. */
   function under(message: ChatMsg): ReactNode {
     const made = message.version;
-    if (made === undefined) return null;
+    // REQ-2465: whoever may change the agent puts a query the answer read on its page.
+    const add =
+      editTo !== null && !offer.shipped ? (
+        <AddToPage
+          agent={offer.name}
+          offered={answerQueries(message)}
+          onAdded={() => void fetchAgentPage(offer.name).then(onPage)}
+        />
+      ) : null;
+    if (made === undefined) return add;
     const current = made === version;
     return (
       <Stack gap="sm" mt="xs" data-testid="agent-update">
@@ -246,6 +295,7 @@ export function AgentOpen({
           blocks={resultBlocks(page.layout)}
           of={{ ...blocksOf, version: made, made: null, changed: NONE, held: true }}
         />
+        {add}
       </Stack>
     );
   }
@@ -315,6 +365,18 @@ export function AgentOpen({
                 ]}
                 data-testid="agent-view"
               />
+            )}
+            {drawnAtOpening && (
+              <Button
+                size="xs"
+                variant="default"
+                leftSection={<Undo2 size={14} aria-hidden />}
+                disabled={atOpening || busy}
+                onClick={reset}
+                data-testid="agent-reset"
+              >
+                {t("agents.reset")}
+              </Button>
             )}
             <Button
               size="xs"
