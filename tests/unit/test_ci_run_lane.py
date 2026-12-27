@@ -1424,7 +1424,7 @@ def test_a_targeted_run_longer_than_a_core_shard_is_dealt_into_shards_that_each_
     calls = _ran(runner, monkeypatch)
     assert runner.main(["core", "--shard", "2/3"]) == 0
     assert calls[0][3 : calls[0].index("-m", 3)] == parts[1]
-    with pytest.raises(ValueError, match="2 shards"):
+    with pytest.raises(ValueError, match="is 3 shards"):
         runner.targets("core", "1/2")
 
 
