@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -39,6 +40,23 @@ async def statement(request: Request, query: str) -> AsyncGenerator[GraphSession
     user_id, claims = graph_session.principal(state, request.state.identity)
     async with graph_session.session_for(state, user_id, claims, writes=writes_in(query)) as held:
         yield held
+
+
+async def settled(response: Response, state: Any) -> Response:
+    """A statement's answer, ``response``, given in ``state``, the app state it ran in. One
+    answered with an error failed: what it wrote in the graph session is undone."""
+    if response.status_code >= 400:
+        await graph_session.undo(state)
+    return response
+
+
+def model_part_said(response: Response) -> Response:
+    """``response``, the error of a statement that had written model data, saying that this stays
+    written and that what it wrote in the graph session does not."""
+    content = loads(bytes(response.body))
+    content["detail"] = f"{content['detail']} {graph_session.MODEL_PART_KEPT}"
+    content["model_part_kept"] = True
+    return JSONResponse(content=content, status_code=response.status_code)
 
 
 async def read[T](
