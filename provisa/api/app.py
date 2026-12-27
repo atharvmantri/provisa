@@ -4764,6 +4764,13 @@ async def _rebuild_schemas_impl(
     from provisa.mv.view_rebuild import settle_recorded
 
     await settle_recorded(state)
+    # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it, and
+    # each dev-mode source's code and credential (REQ-2267). Before the model is in force: a read
+    # it governs is answered by the code and account it names (REQ-1914), while the model before
+    # refuses a source whose connection has moved.
+    from provisa.codesource.attach import prepare as _prepare_code_hosts
+
+    await _prepare_code_hosts(state)
     # Read before the lock is taken: just after a settings change it is a read of the store.
     _longest_request_s = longest_request_timeout()
     _shield = request_deadline.shielded()
@@ -4788,11 +4795,6 @@ async def _rebuild_schemas_impl(
     from provisa.api.graph_session import sweep as _sweep_graph_sessions
 
     await _sweep_graph_sessions(state, _datetime.now(_UTC))
-
-    # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it.
-    from provisa.codesource.attach import prepare as _prepare_code_hosts
-
-    await _prepare_code_hosts(state)
 
     # REQ-1921: no reader is answered from a table or view that has been withdrawn since the last
     # build: its cached responses go. Entries are kept by place, not by table, so the place is

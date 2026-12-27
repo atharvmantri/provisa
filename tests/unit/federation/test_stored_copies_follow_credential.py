@@ -203,3 +203,88 @@ def test_the_fleet_record_tells_a_view_built_before_its_source_moved():
     assert (
         legacy.version == hashlib.sha256(repr(("sales.top", "SELECT 1", "t")).encode()).hexdigest()
     )
+
+
+# --- code sources named before the model is in force ----------------------------------------------
+
+
+def _password(reference: str):
+    async def _write(conn) -> None:
+        from sqlalchemy import update
+
+        from provisa.core.schema_org import sources
+
+        await conn.execute_core(
+            update(sources).where(sources.c.id == "crm").values(password_ref=reference)
+        )
+
+    return _write
+
+
+def _read_of_the_source(state) -> str:
+    """Whether a request governed by the model in force now, on a thread of its own, may read the
+    source ``crm``: ``read``, or ``refused`` while its connection is newer than that model."""
+    import contextvars
+    import threading
+
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.api.org_runtime import sources_of
+    from provisa.core.request_context import set_current_env, set_current_org
+
+    env = state._active_runtime().env
+    done: list[str] = []
+
+    def _run() -> None:
+        set_current_org("default")
+        set_current_env(None if env == "prod" else env)
+        try:
+            sources_of(state).refuse_source("crm")
+            done.append("read")
+        except SourceBeingRebuilt:
+            done.append("refused")
+
+    thread = threading.Thread(target=contextvars.Context().run, args=(_run,))
+    thread.start()
+    thread.join(60)
+    assert done, "the request did not end"
+    return done[0]
+
+
+@pytest.fixture
+def rebuilt(control_plane, monkeypatch):
+    """The process's state over a control plane of this test's own, its prod environment bound, as
+    the real rebuild runs it (test_rebuild_beside_the_model.py)."""
+    from types import SimpleNamespace
+
+    from tests.unit.test_rebuild_beside_the_model import state as beside
+
+    held = beside.__wrapped__(SimpleNamespace(param="prod"), control_plane, monkeypatch)
+    yield next(held)
+    next(held, None)
+
+
+async def test_no_read_of_a_source_with_another_credential_is_answered_before_its_code_is_named(
+    rebuilt, monkeypatch
+) -> None:
+    """A code source's attach is of the code and credential the last schema build named
+    (``codesource.attach.prepare``). A read the new model governs before the build names them would
+    be answered as the account before, and kept as the new model's: the build names them before
+    its model is in force, while the model before refuses the source."""
+    from provisa.codesource import attach
+    from tests.unit.test_rebuild_beside_the_model import _build
+
+    state = rebuilt
+    monkeypatch.setenv("CRM_A", "a")
+    monkeypatch.setenv("CRM_B", "b")
+    await _build(state, masked=False, then=_password("${env:CRM_A}"))
+    named = attach.prepare
+    seen: list[str] = []
+
+    async def _prepare(state) -> None:
+        seen.append(_read_of_the_source(state))
+        await named(state)
+
+    monkeypatch.setattr(attach, "prepare", _prepare)
+    await _build(state, masked=False, then=_password("${env:CRM_B}"))
+    assert seen == ["refused"]
+    assert _read_of_the_source(state) == "read"
