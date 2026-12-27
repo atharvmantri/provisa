@@ -72,8 +72,12 @@ def _wkt(ewkt: str) -> str:
     return ewkt.split(";", 1)[1]
 
 
+#: A text array beside them, read the same ways: what any array of text is answered as.
+_TAGS = ["a", "b", None]
+
+
 def _columns() -> dict[str, str]:
-    out = {"id": "integer"}
+    out = {"id": "integer", "tags_all": "text[]"}
     for name, kind in _ARRAYS.items():
         out |= {f"{name}_a": kind, f"{name}_b": kind, f"{name}_all": f"{kind}[]"}
     return out
@@ -84,6 +88,8 @@ def _seed(conn: psycopg.Connection) -> None:
     ddl = ", ".join(f"{name} {kind}" for name, kind in _columns().items())
     conn.execute(f"CREATE TABLE places ({ddl}, PRIMARY KEY (id))")  # pyright: ignore
     conn.execute("INSERT INTO places (id) VALUES (1), (2), (3)")
+    conn.execute("UPDATE places SET tags_all = ARRAY['a', 'b', NULL] WHERE id = 1")
+    conn.execute("UPDATE places SET tags_all = '{}' WHERE id = 2")
     for name, kind in _ARRAYS.items():
         conn.execute(  # pyright: ignore
             f"UPDATE places SET {name}_a = '{_A}', {name}_b = '{_B[name]}', "  # pyright: ignore
@@ -278,6 +284,12 @@ _READS: dict[str, Callable[[Any, list[str]], list[tuple]]] = {
     "sql over http": _over_http_sql,
     "pgwire": _over_pgwire,
 }
+
+
+@pytest.mark.parametrize("surface", list(_READS))
+def test_a_text_array_is_a_list(server, surface: str) -> None:
+    arrays = [row[0] for row in _READS[surface](server, ["tags_all"])]
+    assert arrays == [_TAGS, [], None]
 
 
 @pytest.mark.parametrize("column", list(_ARRAYS))
