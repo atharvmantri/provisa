@@ -11,13 +11,18 @@
 """REQ-1965, REQ-2171: each element of a PostGIS ``geometry[]`` or ``geography[]`` column is served as
 the scalar column of its type is, over GraphQL, SQL over HTTP and pgwire.
 
+REQ-1867: a value reads the same wherever it is read. A PostGIS value is its WKT without its SRID
+(``ST_AsText``), the SRID being the column's own: read live or from a replica, at the top level or
+inside a relationship, as a scalar or as an array's element.
+
 psycopg ships no number for either type, so it has no reader of their arrays and hands over
 PostgreSQL's one text of the array (``{0101...:0101...}``, PostGIS's delimiter a colon). Each table
 row holds an array beside scalar columns of the very same values, so every answer is held to what
 the same request answers for the scalar.
 
 The ``test`` instance: a PostGIS container this module starts on a leased port and removes, and an
-isolated server on DuckDB."""
+isolated server on DuckDB for each way a table is read: live (``replicate: -1``) and from its
+replica (``replicate: 0``)."""
 
 # Requirements: REQ-1965, REQ-2171
 
@@ -58,6 +63,13 @@ _B = {
     "geog": "SRID=4326;LINESTRING(0 0,1 1)",
     "spot": "SRID=4326;POINT(-3 4)",
 }
+#: How each table is read, by its ``replicate``.
+_MODES = {"live": -1, "replica": 0}
+
+
+def _wkt(ewkt: str) -> str:
+    """The value as it is served: its WKT, the SRID left to the column."""
+    return ewkt.split(";", 1)[1]
 
 
 def _columns() -> dict[str, str]:
@@ -113,7 +125,7 @@ def postgis():
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
-def _config(port: int) -> dict:
+def _config(port: int, replicate: int) -> dict:
     return {
         "federation_engine": "duckdb",
         "auth": {
@@ -134,7 +146,7 @@ def _config(port: int) -> dict:
                 "database": "shapes",
                 "username": "provisa",
                 "password": "provisa",
-                "replicate": -1,
+                "replicate": replicate,
             }
         ],
         "tables": [
@@ -168,15 +180,16 @@ def _config(port: int) -> dict:
     }
 
 
-@pytest.fixture(scope="module")
-def server(postgis, tmp_path_factory):
+@pytest.fixture(scope="module", params=list(_MODES))
+def server(request, postgis, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
-    work = tmp_path_factory.mktemp("postgis_arrays")
+    mode = request.param
+    work = tmp_path_factory.mktemp(f"postgis_arrays_{mode}")
     path = work / "config.yaml"
-    path.write_text(yaml.safe_dump(_config(postgis)))
+    path.write_text(yaml.safe_dump(_config(postgis, _MODES[mode])))
     srv = IsolatedServer(
-        "postgis_arrays",
+        f"postgis_arrays_{mode}",
         engine="duckdb",
         config=str(path),
         control_plane="own",
@@ -185,9 +198,27 @@ def server(postgis, tmp_path_factory):
     )
     try:
         srv.start(timeout=240)
+        _wait_until_answered(srv)
         yield srv
     finally:
         srv.stop_process()
+
+
+def _wait_until_answered(server) -> None:
+    """Until a replica's first build lands, a read waits on it or is answered that it is building."""
+    deadline = time.monotonic() + 180
+    while True:
+        resp = httpx.post(
+            f"{server.base_url}/data/sql",
+            json={"sql": "SELECT id FROM places ORDER BY id"},
+            headers={"X-Provisa-Role": _ROLE},
+            timeout=server.request_timeout + 30,
+        )
+        if resp.status_code == 200:
+            return
+        assert resp.status_code in (503, 504), resp.text
+        assert time.monotonic() < deadline, f"{resp.text}\n{server.dump_stderr_debug()[-6000:]}"
+        time.sleep(1)
 
 
 def _post(server, path: str, body: dict) -> dict:
@@ -249,6 +280,14 @@ _READS: dict[str, Callable[[Any, list[str]], list[tuple]]] = {
 
 @pytest.mark.parametrize("column", list(_ARRAYS))
 @pytest.mark.parametrize("surface", list(_READS))
+def test_a_scalar_is_served_as_its_wkt(server, surface: str, column: str) -> None:
+    # The same text live and from a replica, at the top level and nested (REQ-1867).
+    (first, second), *_ = _READS[surface](server, [f"{column}_a", f"{column}_b"])
+    assert (first, second) == (_wkt(_A), _wkt(_B[column]))
+
+
+@pytest.mark.parametrize("column", list(_ARRAYS))
+@pytest.mark.parametrize("surface", list(_READS))
 def test_each_element_is_served_as_the_scalar_is(server, surface: str, column: str) -> None:
     # A nested value reads as the same column does at the top level (REQ-1867).
     scalars = _over_graphql if surface == "graphql nested" else _READS[surface]
@@ -256,6 +295,7 @@ def test_each_element_is_served_as_the_scalar_is(server, surface: str, column: s
     assert isinstance(first, str) and isinstance(second, str) and first != second
     arrays = [row[0] for row in _READS[surface](server, [f"{column}_all"])]
     assert arrays == [[first, second, None], [], None]
+    assert (first, second) == (_wkt(_A), _wkt(_B[column]))
 
 
 @pytest.mark.parametrize("column", list(_ARRAYS))
@@ -279,5 +319,5 @@ def test_each_element_lands_as_the_scalar_does(postgis, column: str) -> None:
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
         rows = conn.execute(f"SELECT {read} FROM places ORDER BY id").fetchall()  # pyright: ignore
     first, second = rows[0][f"{column}_a"], rows[0][f"{column}_b"]
-    assert first == "POINT(1.5 2)" and second
+    assert (first, second) == (_wkt(_A), _wkt(_B[column]))
     assert [row[f"{column}_all"] for row in rows] == [[first, second, None], [], None]
