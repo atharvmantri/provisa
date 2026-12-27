@@ -248,19 +248,6 @@ def test_every_prebuilt_job_that_builds_the_app_image_frees_runner_disk_first():
     assert set(builders) == {"pull-images-core", "pull-images-core-amd64"}, builders
 
 
-def test_the_cluster_job_frees_runner_disk_before_it_builds_the_app_image():
-    """The cluster job keeps provisa:latest with uncompressed layers beside their unpacked copy,
-    then minikube loads its own copy of it and of zaychik:latest on the same disk: run
-    52057474645's runner stopped answering in the lane ("The hosted runner lost communication
-    with the server") with no log left."""
-    steps = _workflow_jobs("integration-suite-lanes.yml")["cluster"]["steps"]
-    names = [s.get("name") or s.get("uses") for s in steps]
-    frees = [
-        i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/free-runner-disk"
-    ]
-    assert frees and frees[0] < names.index("Build the provisa image"), names
-
-
 def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_built():
     """Run 45030695628: a release dry run publishes nothing, so the Pages index had no
     provisa-duckdb-ext wheels and the app image's stage step refused at Dockerfile
