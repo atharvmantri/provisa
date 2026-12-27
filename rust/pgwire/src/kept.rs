@@ -343,7 +343,8 @@ fn utf8(bytes: &[u8]) -> Result<&str, EncErr> {
 /// The value of a cell's text, as `convert` writes it in binary.
 fn read_text(read: Read, bytes: &[u8]) -> Result<PyVal, EncErr> {
     let text = utf8(bytes)?;
-    let bad = |what: &str| EncErr::Value(format!("invalid input syntax for type {what}: \"{text}\""));
+    // REQ-2087: the message reaches the client and the log, so it never holds the value
+    let bad = |what: &str| EncErr::Value(format!("invalid input syntax for type {what}"));
     Ok(match read {
         Read::Text => PyVal::Str(text.into()),
         Read::Bool => match text {

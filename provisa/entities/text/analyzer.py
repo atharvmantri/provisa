@@ -86,5 +86,11 @@ class Analyzer:
             return Scanned(tuple(dedupe(mentions)))
         assert self._detector is not None  # checked at construction
         detected = [d for d in self._detector.detect(text) if free(d.span)]
-        outcome = handle(detected, used, self._lookup)
+        outcome = handle(
+            detected,
+            used,
+            self._lookup,
+            self._settings.handling_of,
+            self._settings.given_to,
+        )
         return Scanned(tuple(dedupe([*mentions, *outcome.mentions])), tuple(outcome.proposals))

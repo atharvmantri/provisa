@@ -35,8 +35,8 @@ export interface TextScanType {
   /** The model's labels it gathers (place: GPE, LOC and FAC). */
   labels: string[];
   handling: TextScanHandling;
-  /** The table-based entity a mention also resolves against; null: none. */
-  resolve_against: string | null;
+  /** The table-based entities a mention also resolves against, in the order they are offered. */
+  resolve_against: string[];
 }
 
 export interface TextScanSettings {
@@ -81,10 +81,34 @@ export interface FoundName {
   examples: string[];
   approved: boolean;
   rejected: boolean;
+  /** The name of its own type (normalized) it is an alias of. */
+  alias_of: string | null;
+  /** The table-based entities it was given to: a row of its own there, or an alias of `canonical`. */
+  resolved_to: { entity: string; canonical?: string }[];
+}
+
+/**
+ * REQ-2282 (amended 2026-12-26): what a steward makes of found names (provisa/entities/text/
+ * decisions.py): rows of their type, none, rows of each of `entities`, or aliases of `canonical`, a
+ * name of `entity`.
+ */
+export type FoundNameDecision =
+  | { decision: "keep" | "reject" }
+  | { decision: "add"; entities: string[] }
+  | { decision: "alias"; entity: string; canonical: string };
+
+/** What a name of one type may be given to. */
+export interface FoundNameChoices {
+  /** The entities its type resolves against, in order; only an open one takes a new row. */
+  against: { entity: string; open: boolean }[];
+  /** The decision a waiting name is expected to get; null where there is no settled answer. */
+  expected: FoundNameDecision | null;
 }
 
 export interface FoundNames {
   can_decide: boolean;
+  /** By text entity; a steward's only. */
+  choices: Record<string, FoundNameChoices>;
   /** Names found in texts the reader may not read whole. */
   hidden_count: number;
   values: FoundName[];
@@ -106,7 +130,7 @@ export const fetchTextScanSettings = () =>
   call<TextScanSettings>("fetchTextScanSettings", "/admin/entity-text/settings");
 
 export const saveTextScanSettings = (body: {
-  types: { type: string; handling: TextScanHandling; resolve_against: string | null }[];
+  types: { type: string; handling: TextScanHandling; resolve_against: string[] }[];
   placement: TextScanPlacement;
   budget: number;
 }) =>
@@ -132,14 +156,14 @@ export const scanTextNow = () =>
 export const fetchFoundNames = () =>
   call<FoundNames>("fetchFoundNames", "/admin/entity-text/found-values");
 
-/** Approve each name, making it a row of its text entity, or reject it. */
+/** Decide each name, all of them or, where one is refused, none. */
 export const decideFoundNames = (
   items: { entity: string; norm_value: string }[],
-  approve: boolean,
+  decision: FoundNameDecision,
 ) =>
   changesTables(
     call<{ decided: number }>("decideFoundNames", "/admin/entity-text/found-values/decide", {
       method: "POST",
-      body: JSON.stringify({ items, approve }),
+      body: JSON.stringify({ items, ...decision }),
     }),
   );
