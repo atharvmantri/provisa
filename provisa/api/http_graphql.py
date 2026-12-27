@@ -532,7 +532,10 @@ class _Serving:
 
     async def _look(self, state: Any) -> None:
         """End every kept read when the licence notice, or the operator's debug-trace windows as
-        another process wrote them, are not what they were."""
+        another process wrote them, are not what they were, or when the glossary of an org whose
+        SPARQL reads are kept is not what they were planned under. The first look has nothing to
+        compare the notice and the windows with; a glossary it reads is compared with the version
+        each kept read was planned under (``glossary_holds``), so a change before it ends them."""
         from provisa.api.middleware.response_headers import request_headers
         from provisa.core import trace_scope
 
@@ -550,10 +553,10 @@ class _Serving:
                 windows = "unread"
         glossaries = await self._glossaries_moved(state)
         seen = ([request_headers(state, path) for path in _PATHS], windows)
-        if glossaries or seen != self._unannounced:
-            self._unannounced = seen
-            if not first:
-                model_epochs.moved()
+        moved = glossaries or (not first and seen != self._unannounced)
+        self._unannounced = seen
+        if moved:
+            model_epochs.moved()
 
 
 def _parts(headers: list[tuple[bytes, bytes]]) -> _Parts:

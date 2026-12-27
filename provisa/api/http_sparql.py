@@ -134,7 +134,12 @@ class ObservedSparql(ObservedStatement):
             if role_id is None:
                 raise kept_reads.Pythons("it was answered for no role")
 
-            if not serving_for(self).glossary_holds(require_current_org(), glossary_read()):
+            # Only a read check_org admits names the version its reads are planned under: another
+            # environment's glossary is its own schema's (keep_answered checks the org again).
+            kept_reads.check_deployment(state)
+            org_id = require_current_org()
+            kept_reads.check_org(state, org_id, state.roles[role_id], role_id)
+            if not serving_for(self).glossary_holds(org_id, glossary_read()):
                 raise kept_reads.Pythons("the glossary has changed since it was planned")
 
             async def kept(role: dict[str, Any]) -> Read:
