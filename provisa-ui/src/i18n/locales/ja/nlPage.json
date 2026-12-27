@@ -25,7 +25,6 @@
     "chartOf": "{{category}} 別の {{measure}}",
     "chartMeasure": "数値",
     "chartCategory": "基準",
-    "chartNeeds": "グラフなし: キーではない数値列と、その基準となる別の列が必要です",
     "routeDirect": "直接",
     "routeEngine": "フェデレーション",
     "routeCache": "キャッシュ",

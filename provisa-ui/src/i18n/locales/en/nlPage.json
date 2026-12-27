@@ -25,7 +25,6 @@
     "chartOf": "{{measure}} by {{category}}",
     "chartMeasure": "Number",
     "chartCategory": "By",
-    "chartNeeds": "No chart: it needs a numeric column that is not a key, and another column to draw it by",
     "routeDirect": "direct",
     "routeEngine": "federated",
     "routeCache": "cached",

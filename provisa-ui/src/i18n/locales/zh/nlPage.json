@@ -25,7 +25,6 @@
     "chartOf": "按 {{category}} 的 {{measure}}",
     "chartMeasure": "数值",
     "chartCategory": "依据",
-    "chartNeeds": "无图表：需要一个非键的数值列，以及另一个作为依据的列",
     "routeDirect": "直接",
     "routeEngine": "联邦",
     "routeCache": "缓存",

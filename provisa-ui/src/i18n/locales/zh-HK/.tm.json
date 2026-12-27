@@ -489,7 +489,6 @@
   "zh-HK/agents.json::agents.addSkill": "Add a skill",
   "zh-HK/agents.json::agents.addTableToPage": "Add {{result}} to the page as a table",
   "zh-HK/agents.json::agents.addedToPage": "Added to the page.",
-  "zh-HK/agents.json::agents.all": "All agents",
   "zh-HK/agents.json::agents.anyValue": "Any",
   "zh-HK/agents.json::agents.ask": "Ask",
   "zh-HK/agents.json::agents.askValues": "Values asked with the question",
@@ -5940,7 +5939,6 @@
   "zh-HK/nlPage.json::nlPage.chart": "Chart",
   "zh-HK/nlPage.json::nlPage.chartCategory": "By",
   "zh-HK/nlPage.json::nlPage.chartMeasure": "Number",
-  "zh-HK/nlPage.json::nlPage.chartNeeds": "No chart: it needs a numeric column that is not a key, and another column to draw it by",
   "zh-HK/nlPage.json::nlPage.chartOf": "{{measure}} by {{category}}",
   "zh-HK/nlPage.json::nlPage.copyQuery": "Copy the {{label}} query",
   "zh-HK/nlPage.json::nlPage.guideDesc": "Ask in your own words. Your question is matched to your model's tables, fields, relationships and business terms. Answers come only from your data, not general knowledge.",
@@ -13634,5 +13632,6 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/agents.json::agents.shippedNote": "Provisa ships this agent as an example, so it cannot be changed. Duplicate it to make your own."
 }
