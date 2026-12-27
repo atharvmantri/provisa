@@ -17,13 +17,15 @@
       "webhook_exists": "Webhook「{{name}}」はすでに存在します",
       "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
-      "system_command_not_found": "'{{name}}' はシステムコマンドではありません"
+      "system_command_not_found": "'{{name}}' はシステムコマンドではありません",
+      "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
       "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。",
       "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります",
-      "library_setting_invalid": "library.pdf_structure_by_model は true または false です"
+      "library_setting_invalid": "library.pdf_structure_by_model は true または false です",
+      "vector_model_price_invalid": "ベクトルモデル {{model}}: price_per_million_tokens は 0 以上の数値である必要があります"
     },
     "ai": {
       "key_required": "{{vendor}} にキーがありません。管理 > AIモデルで設定してください。",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "このエンジンでは {{value_type}} 型の Redis の値を読み取れません。hash と string は読み取れます。",
       "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
       "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
-      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。"
+      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",
@@ -224,7 +227,8 @@
     },
     "environments": {
       "in_use": "{{env}} はまだ {{count}} 件から参照されています。それぞれを削除または変更してから、もう一度削除してください。",
-      "owner_not_member": "{{user}} は環境 {{env}} を作成しましたが、{{org}} のメンバーではありません。所有者としてこの環境で操作するにはメンバーシップが必要です。"
+      "owner_not_member": "{{user}} は環境 {{env}} を作成しましたが、{{org}} のメンバーではありません。所有者としてこの環境で操作するにはメンバーシップが必要です。",
+      "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたもので、{{env}} を操作することはできません。"
     },
     "front_door": {
       "coordinator_waking": "環境を起動しています。約 5 分で準備が整います。",
@@ -622,7 +626,8 @@
       "log_path_refused": "ソース {{source}} のログ: {{reason}}",
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
-      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -748,7 +753,8 @@
       "undefined_variable_properties": "{{clause}} が読む {{variable}} は文中のどこでもバインドされていません: 変数は MATCH パターン、WITH、UNWIND、CALL でバインドされます。ここでバインドされている変数: {{bound}}。 {{suggestions}} のことですか? いずれもプロパティ {{variable}} を持つラベルにバインドされています。",
       "non_finite_number": "回答に JSON で表せない数値が含まれています: {{column}} は {{value}} です。",
       "try_cast_needs_postgres_16": "変換できない可能性のある値の toInteger、toFloat、toBoolean には、このエンジンで PostgreSQL 16 以降が必要です。",
-      "relationship_unread": "リレーションシップを読み取れなかったため、そのエッジは表示されません: {{statement}}: {{reason}}"
+      "relationship_unread": "リレーションシップを読み取れなかったため、そのエッジは表示されません: {{statement}}: {{reason}}",
+      "_modelPartKept": "このステートメントが失敗する前に書き込んだモデルデータは保持されます。グラフセッションに書き込んだ内容は元に戻されました。"
     },
     "requests": {
       "approver_outside_domains": "リレーションシップを承認するあなたの権限は、このリクエストが関わるドメイン ({{domains}}) のいずれにも及びません",
@@ -1189,7 +1195,18 @@
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
-      "no_chat_page": "エージェント {{name}} にはチャットページがありません"
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
+      "name_taken": "保存されませんでした: {{reason}}",
+      "no_widget": "{{name}} のページにブロック {{at}} はありません",
+      "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
+      "value_refused": "ページの値が拒否されました: {{reason}}",
+      "widget_refused": "このウィジェットのデータは拒否されました: {{reason}}",
+      "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
+      "uses_itself": "保存されませんでした。エージェントが自分自身を使用することになります: {{circle}}",
+      "in_use": "削除されませんでした: {{reason}}",
+      "call_refused": "エージェント {{name}}: {{reason}}",
+      "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
+      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",
@@ -1208,6 +1225,17 @@
     },
     "nl": {
       "examples_not_written": "言語モデルが質問例を作成できませんでした"
+    },
+    "dashboard": {
+      "unknown_period": "期間 {{period}} はありません。24h、7d、30d のいずれかを選んでください。"
+    },
+    "entity_text": {
+      "bad_decision": "少なくとも1つの名前について、追加、別名にする、保持、却下のいずれかを選択してください。",
+      "entity_not_listed": "{{type}} はエンティティ {{entity}} に対して解決されません。",
+      "entity_closed": "エンティティ {{entity}} は閉じています。行を追加できるのは信頼できるソースだけです。",
+      "name_never_matches": "{{name}} はエンティティ {{entity}} に一致することがありません。名前ルールまたは除外された名前によるものです。",
+      "alias_of_no_row": "{{name}} は {{entity}} の独立した行ではないため、その別名にすることはできません。",
+      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。"
     }
   }
 }

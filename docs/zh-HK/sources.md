@@ -26,7 +26,7 @@
 
 ## 所有數據來源 {: #all-sources }
 
-Provisa 註冊了 **85** 種數據來源類型，即 Sources 表單所提供的類型。下方表格涵蓋全部 85 種；索引即為計數。
+Provisa 註冊了 **87** 種數據來源類型，即 Sources 表單所提供的類型。下方表格涵蓋全部 87 種；索引即為計數。
 
 | # | 群組 | 數據來源類型 |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa 註冊了 **85** 種數據來源類型，即 Sources 表單所提供的�
 | 52–56 | [檔案式](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [可觀測性與其他](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [企業 SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–79 | [API 數據來源](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
-| 80 | [GovData](#govdata) | `govdata` |
-| 81–82 | [數據品質檢查器](#data-quality-checkers) | `soda`, `great_expectations` |
-| 83 | [數據剖析器](#data-profiler) | `data_profiler` |
-| 84 | [Kaggle 數據集](#kaggle-datasets) | Kaggle（經 Sources 表單暫存；註冊為 `files` 數據來源；見 [Kaggle 數據集](#kaggle-datasets)） |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia（註冊為爬取所指定頁面的 `files` 數據來源；見 [Wikipedia](#wikipedia)） |
+| 68–81 | [API 數據來源](#api-sources) | `openapi`, `odata`, `powerbi`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker, SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [數據品質檢查器](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [數據剖析器](#data-profiler) | `data_profiler` |
+| 86 | [Kaggle 數據集](#kaggle-datasets) | Kaggle（經 Sources 表單暫存；註冊為 `files` 數據來源；見 [Kaggle 數據集](#kaggle-datasets)） |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia（註冊為爬取所指定頁面的 `files` 數據來源；見 [Wikipedia](#wikipedia)） |
 
 Provisa 支援的每一種數據來源類型的參照。「直接驅動程式」指單一來源查詢原生地針對該數據來源執行（低於 100 毫秒）。「連接器名稱」是該數據來源參與多來源 JOIN 時所用的聯邦連接器。
 

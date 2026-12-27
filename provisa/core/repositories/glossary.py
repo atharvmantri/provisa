@@ -82,6 +82,7 @@ from provisa.compiler.naming import model_column_name, model_table_name
 from provisa.compiler.sql_types import is_text_type, key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
+from provisa.core.repositories.computed_column import computed_names
 from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.reference_library.domain_tables import owned_kind
@@ -716,6 +717,9 @@ async def _class_targets(
             )
         )
     ).fetchall()
+    named: list[tuple[str, str]] = [(r.column_name, r.alias or r.column_name) for r in rows]
+    # REQ-2378: a computed column is grounded as any column is, by its name.
+    named += [(name, name) for name in await computed_names(conn, table_id)]
     for col, (concept, class_id) in (
         await _undeclared_references(conn, table_id, rows, out, assume)
     ).items():
@@ -723,17 +727,17 @@ async def _class_targets(
         things.setdefault(concept, class_id)
     if own is not None:
         things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
-    for r in rows:
-        if r.column_name in out:
+    for column, business in named:
+        if column in out:
             continue
-        wanted = normalize_term(r.alias or r.column_name, table_context=context)
+        wanted = normalize_term(business, table_context=context)
         thing = things.get(wanted)
-        if thing is None and r.column_name in soft:
+        if thing is None and column in soft:
             thing = await _class_named(conn, wanted, table.domain_id)
             if thing is None:
                 thing = own
         if thing is not None:
-            out[r.column_name] = thing
+            out[column] = thing
     return out
 
 
@@ -1099,6 +1103,7 @@ async def rehome_keys(
         # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column's ref is its source's.
         targets = await _held_targets(conn, table_id)
         soft = await _soft_identifiers(conn, table_id)
+        computed = await computed_names(conn, table_id)  # REQ-2378: stored on the table's row
         rows = (
             await conn.execute_core(
                 select(
@@ -1111,13 +1116,17 @@ async def rehome_keys(
                     registered_tables.c.view_sql,
                     registered_tables.c.domain_id,
                 )
-                .join(
+                .outerjoin(
                     table_columns,
                     (table_columns.c.table_id == glossary_term_refs.c.table_id)
                     & (table_columns.c.column_name == glossary_term_refs.c.column_name),
                 )
                 .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
-                .where(glossary_term_refs.c.table_id == table_id)
+                .where(
+                    glossary_term_refs.c.table_id == table_id,
+                    table_columns.c.id.is_not(None)
+                    | glossary_term_refs.c.column_name.in_(computed),
+                )
             )
         ).fetchall()
         for r in rows:
@@ -1356,6 +1365,15 @@ async def _sync_refs(
         await _settle_terms(conn, orphaned, domains_before=domains_before)
 
 
+async def lacks_computed_ref(conn: "Connection", table_id: int) -> bool:
+    """Whether a computed column of the table (REQ-2378) has no ref: one of a table no save has
+    synced since its computed columns are grounded, or of a table whose sync gives it none."""
+    held = await conn.execute_core(
+        select(glossary_term_refs.c.column_name).where(glossary_term_refs.c.table_id == table_id)
+    )
+    return not set(await computed_names(conn, table_id)) <= {r.column_name for r in held.fetchall()}
+
+
 async def resync_table_refs(conn: "Connection", table_id: int) -> None:
     """Reconcile the table's refs from its stored columns, as its registration does -- for a
     change to the table's ontology exclusion (REQ-1387), which moves no column -- then resync
@@ -1414,7 +1432,10 @@ async def _resync_refs(conn: "Connection", table_id: int) -> None:
     await _sync_refs(
         conn,
         table_id,
-        [(c.column_name, c.alias or c.column_name) for c in stored],
+        [
+            *((c.column_name, c.alias or c.column_name) for c in stored),
+            *((name, name) for name in await computed_names(conn, table_id)),  # REQ-2378
+        ],
         domain=row.domain_id,
         table_context=_business(row),
     )
@@ -4804,6 +4825,8 @@ async def get_term_by_ref(conn: "Connection", table_id: int, column_name: str) -
 async def column_queried_as(conn: "Connection", table_id: int, name: str) -> str | None:
     """The physical column a consumer queries as ``name``: the one whose SQL alias is ``name``, or,
     unaliased, whose column name is (REQ-2158, amended 2026-11-25). None when no column is."""
+    if name in await computed_names(conn, table_id):  # REQ-2378: read by its own name
+        return name
     unaliased = table_columns.c.alias.is_(None) | (table_columns.c.alias == "")
     return (
         await conn.execute_core(

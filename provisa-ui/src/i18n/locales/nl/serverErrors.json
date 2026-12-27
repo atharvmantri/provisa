@@ -17,13 +17,15 @@
       "webhook_exists": "Webhook '{{name}}' bestaat al",
       "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
-      "system_command_not_found": "'{{name}}' is geen systeemopdracht"
+      "system_command_not_found": "'{{name}}' is geen systeemopdracht",
+      "agent_exists": "Een agent, ook een commando, heet '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
       "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn",
-      "library_setting_invalid": "library.pdf_structure_by_model is true of false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true of false",
+      "vector_model_price_invalid": "Vectormodel {{model}}: price_per_million_tokens moet een getal van nul of hoger zijn"
     },
     "ai": {
       "key_required": "{{vendor}} heeft geen sleutel. Stel er een in onder Beheer, AI-modellen.",
@@ -215,7 +217,8 @@
       "defined_table_value_type_unreadable": "Deze engine kan geen Redis-waarden van het type {{value_type}} lezen; hash en string wel.",
       "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
       "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
-      "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd."
+      "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
@@ -224,7 +227,8 @@
     },
     "environments": {
       "in_use": "Naar {{env}} wordt nog verwezen door {{count}} item(s). Verwijder of wijzig elk daarvan en verwijder daarna opnieuw.",
-      "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist."
+      "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist.",
+      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}} en kan niet op {{env}} handelen."
     },
     "front_door": {
       "coordinator_waking": "De omgeving start op. Hij is over ongeveer vijf minuten klaar.",
@@ -622,7 +626,8 @@
       "log_path_refused": "Het logboek van bron {{source}}: {{reason}}",
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
-      "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit"
+      "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -748,7 +753,8 @@
       "undefined_variable_properties": "{{clause}} leest {{variable}}, die nergens in de opdracht wordt gebonden: een variabele wordt gebonden door een MATCH-patroon, WITH, UNWIND of CALL. Hier gebonden: {{bound}}. Bedoelde u {{suggestions}}? Elk is gebonden aan een label met een eigenschap {{variable}}.",
       "non_finite_number": "Het antwoord bevat een getal dat JSON niet kan weergeven: {{column}} is {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat en toBoolean van een waarde die mogelijk niet converteert, vereisen PostgreSQL 16 of later op deze engine.",
-      "relationship_unread": "Een relatie kon niet worden gelezen, dus de randen ervan worden niet getoond: {{statement}}: {{reason}}"
+      "relationship_unread": "Een relatie kon niet worden gelezen, dus de randen ervan worden niet getoond: {{statement}}: {{reason}}",
+      "_modelPartKept": "De modelgegevens die deze instructie vóór de fout heeft geschreven, blijven behouden; wat ze in de grafsessie heeft geschreven, is ongedaan gemaakt."
     },
     "requests": {
       "approver_outside_domains": "Uw recht om relaties goed te keuren reikt niet tot een domein dat dit verzoek raakt ({{domains}})",
@@ -1189,7 +1195,18 @@
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "name_taken": "Niet opgeslagen: {{reason}}",
+      "no_widget": "De pagina van {{name}} heeft geen blok {{at}}",
+      "no_source": "Blok {{at}} van de pagina van {{name}} leest geen rijen uit een eigen bron",
+      "value_refused": "Een paginawaarde is geweigerd: {{reason}}",
+      "widget_refused": "De gegevens van deze widget zijn geweigerd: {{reason}}",
+      "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
+      "uses_itself": "Niet opgeslagen: de agent zou zichzelf gebruiken: {{circle}}",
+      "in_use": "Niet verwijderd: {{reason}}",
+      "call_refused": "De agent {{name}}: {{reason}}",
+      "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
+      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",
@@ -1208,6 +1225,17 @@
     },
     "nl": {
       "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
+    },
+    "dashboard": {
+      "unknown_period": "Er is geen periode {{period}}: kies 24h, 7d of 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Kies wat er met ten minste één naam moet gebeuren: toevoegen, tot alias maken, behouden of afwijzen.",
+      "entity_not_listed": "{{type}} wordt niet herleid tot entiteit {{entity}}.",
+      "entity_closed": "Entiteit {{entity}} is gesloten: alleen de gezaghebbende bronnen voegen er rijen aan toe.",
+      "name_never_matches": "{{name}} kan nooit overeenkomen met entiteit {{entity}}: de naamregels of uitgesloten namen verhinderen dat.",
+      "alias_of_no_row": "{{name}} is geen eigen rij van {{entity}}, dus geen enkele naam kan er een alias van zijn.",
+      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn."
     }
   }
 }

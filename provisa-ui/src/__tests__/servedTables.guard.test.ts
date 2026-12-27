@@ -37,6 +37,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveAgentDefinition",
     "previewAgentPage",
     "deleteAgentDefinition",
+    // A data widget's rows, read (REQ-2465); an answer put on an agent's page.
+    "fetchWidgetRows",
+    "addAnswerToPage",
   ],
   // The access reviews.
   "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
@@ -245,7 +248,6 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "editSqlCanvas",
     "nlToSql",
     "executeQuery",
-    "submitNlQuery",
     "fetchNlExamples",
     "importOssie", // proposals; each accepted one is registered by its own mutation
     "checkMasks",
