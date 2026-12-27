@@ -121,6 +121,14 @@ async def _built(state: Any, kind: str) -> set[str]:
     return out
 
 
+async def hub_built(state: Any, entity: str) -> bool:
+    """Whether ``entity``'s hub stands built: it does not between the entity's definition and its
+    first build, when a read of the hub has no rows to answer from."""
+    from provisa.entities.served import HUB
+
+    return entity in await _built(state, HUB)
+
+
 def _readable(allowed: frozenset[str] | None, domain_id: str) -> bool:
     return allowed is None or domain_id in allowed
 
