@@ -51,6 +51,7 @@ from provisa.traces.collector import REDACTED, render
 from provisa.traces.settings import PushOptions, TracesSettings
 from tests.helpers import RendersTrees
 from tests.integration.isolated_server import IsolatedServer
+from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
 
@@ -131,7 +132,8 @@ def lane(tmp_path_factory):
     network = f"{tag}-net"
     minio, o2p, otelcol = f"{tag}-minio", f"{tag}-writer", f"{tag}-collector"
     config_dir = tmp_path_factory.mktemp("traces-collector")
-    token_a, token_b = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    token_a = masked(secrets.token_urlsafe(32))
+    token_b = masked(secrets.token_urlsafe(32))
     a = _settings("orders", token_a, _A_GRPC, _A_HTTP, **_A_OPTIONS)
     b = _settings("billing", token_b, _B_GRPC, _B_HTTP)
     _write_config(config_dir, [a, b])
