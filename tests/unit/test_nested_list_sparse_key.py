@@ -150,10 +150,11 @@ def test_a_sparse_parent_reads_its_own_rows_and_a_busy_one_still_walks(skewed, l
     by_zone = {zone: root.params for zone, (root, _) in statements.items()}
     reads = _kept_plan_reads(con, sent[BUSY], by_zone)
     # The zone's own trips and the index entries counting them, never the table.
-    assert reads[SPARSE] <= SPARSE_TRIPS + 2 * (limit + 1), reads
-    assert reads[EMPTY] <= 2 * (limit + 1), reads
+    counted = 2 * (max(limit, 100) + 1)
+    assert reads[SPARSE] <= SPARSE_TRIPS + counted, reads
+    assert reads[EMPTY] <= counted, reads
     # The busy zone's first trips are among the first ids: walked, it stops at its limit.
-    assert reads[BUSY] <= 4 * limit + 50, reads
+    assert reads[BUSY] <= 4 * limit + 50 + counted, reads
 
 
 @pytest.mark.parametrize("limit", [1, 50, 1000, 5000])

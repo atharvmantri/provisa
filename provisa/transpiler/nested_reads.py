@@ -526,6 +526,11 @@ def _is_plain(join: exp.Join) -> bool:
     return bool(join.meta.get(_PLAIN))
 
 
+def _is_nested(join: exp.Join) -> bool:
+    """Whether ``join`` brings a read nested in a read's rows, not a table beside them."""
+    return isinstance(join.this, exp.Lateral) or _joined_keys(join) is not None or _is_plain(join)
+
+
 def _conditions(read: _Read) -> list[exp.Expr]:
     """What a row of ``read`` is of a parent by: the keys equal, and the read's own filter."""
     where: list[exp.Expr] = [
@@ -555,18 +560,20 @@ def _order_carried(order: list[exp.Expr], target: str) -> tuple[list[exp.Expr], 
 
 
 def _lateral(
-    read: _Read, alias: str, *, as_objects: bool, packed: _Packed | None = None
+    read: _Read,
+    alias: str,
+    *,
+    as_objects: bool,
+    packed: _Packed | None = None,
+    counted: bool = False,
 ) -> exp.Join:
     """``read`` stated per row of its parent; ``packed`` what its rows hold, where it answers
-    rows."""
+    rows; ``counted``: its rows are walked in its order only where the parent has more than it
+    keeps (:func:`_walked_unless_few`)."""
     rows = read.rows
     source = _source(rows)
     joins = [j.copy() for j in rows.args.get("joins") or []]
-    nested = [
-        j
-        for j in joins
-        if isinstance(j.this, exp.Lateral) or _joined_keys(j) is not None or _is_plain(j)
-    ]
+    nested = [j for j in joins if _is_nested(j)]
     beside = [j for j in joins if not any(j is n for n in nested)]
     where = _conditions(read)
 
@@ -608,7 +615,9 @@ def _lateral(
         target = source.alias_or_name
         star = exp.Column(this=exp.Star(), table=ident(target))
         carried, over = _order_carried(read.order, target)
-        kept = chosen(exp.Select(expressions=[star, *carried]))
+        kept: exp.Query = chosen(exp.Select(expressions=[star, *carried]))
+        if counted:
+            kept = _walked_or_all(kept, read)
         held = exp.Select(
             expressions=values, from_=exp.From(this=subquery(kept, target)), joins=nested or None
         )
@@ -806,6 +815,97 @@ def _short(read: _Read) -> bool:
             and int(limit.this) <= STATED_LIMIT
         )
         for limit in read.limits
+    )
+
+
+#: What a parent's rows are counted under, in the read that counts them.
+_COUNTED = "_provisa_counted"
+#: The fewest index entries a parent's count reads past. Asked for fewer, PostgreSQL may read the
+#: table in its own order instead, expecting a key it takes for a common one to be found at once,
+#: and so read all of it for a parent with none.
+_FEWEST_COUNTED = 100
+
+
+def _walked_unless_few(read: _Read, select: exp.Select) -> bool:
+    """Whether a list walked in its order (:func:`_walked_in_order`) whose key an index also
+    begins with is walked only for a parent with more rows than the list keeps (REQ-2404).
+
+    PostgreSQL plans a list by the average key, and keeps one plan for every parent of a prepared
+    statement: walking the order's index, it expects to stop at the limit soon, and for a parent
+    with fewer rows than the limit it reads the whole table. Its rows are all the list keeps, read
+    by the key's index and sorted. An index that begins with the key and then the order's columns
+    already walks a parent's own rows; a list with an offset, or beside another table, is left as
+    it is."""
+    if (
+        read.to_one
+        or read.offset is not None
+        or read.distinct
+        or not read.limits
+        or len(read.keys) != 1
+        or any(not _is_nested(j) for j in read.rows.args.get("joins") or [])
+    ):
+        return False
+    key, outer = read.keys[0]
+    if not (
+        isinstance(key, exp.Column)
+        and isinstance(outer, exp.Column)
+        and key.table == _source(read.rows).alias_or_name
+    ):
+        return False
+    if not (_by_key(read, select) and _walked_in_order(read)):
+        return False
+    found = _key_table(read)
+    ordered = _columns_table(read, [term.this for term in read.order])
+    if found is None or ordered is None:
+        return False
+    table, names = found
+    walked = (*names, *ordered[1])
+    return not any(index[: len(walked)] == walked for index in _index_columns(table))
+
+
+def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
+    """``kept``, a parent's rows of ``read`` walked in its order to its limit, read so only where
+    the parent has many rows; otherwise every row the parent has, by the key's index, sorted and
+    cut to the limit (:func:`_walked_unless_few`). Which it is, PostgreSQL finds as each parent is
+    read, by counting the key's index entries past the limit (and past ``_FEWEST_COUNTED``): the
+    plan it keeps holds both reads and runs one. Each keeps the first rows in the read's order.
+
+    The parent's rows are read whole before they are sorted (``OFFSET 0``): read under the order
+    and its limit, PostgreSQL could walk the order's index again."""
+    (key, outer), *_ = read.keys
+    source = _source(read.rows)
+    target = source.alias_or_name
+    limit = kept.args["limit"].expression
+    probe = source.copy()
+    probe.set("alias", table_alias(_COUNTED))
+    past = exp.Greatest(this=limit.copy(), expressions=[exp.Literal.number(_FEWEST_COUNTED)])
+    many = exp.Exists(
+        this=exp.Select(
+            expressions=[exp.Literal.number(1)],
+            from_=exp.From(this=probe),
+            where=exp.Where(this=exp.EQ(this=col(key.name, _COUNTED), expression=outer.copy())),
+            offset=exp.Offset(expression=past),
+        )
+    )
+
+    def when(select: exp.Select, condition: exp.Expr) -> exp.Select:
+        held = select.args["where"].this
+        select.set("where", exp.Where(this=all_of([held, condition])))
+        return select
+
+    walked = when(kept.copy(), many)
+    whole = when(kept.copy(), exp.Not(this=many.copy()))
+    whole.set("order", None)
+    whole.set("limit", None)
+    whole.set("offset", exp.Offset(expression=exp.Literal.number(0)))
+    every = exp.Select(
+        expressions=[exp.Column(this=exp.Star(), table=ident(target))],
+        from_=exp.From(this=subquery(whole, target)),
+        order=kept.args["order"].copy(),
+        limit=kept.args["limit"].copy(),
+    )
+    return exp.Union(
+        this=exp.Subquery(this=walked), expression=exp.Subquery(this=every), distinct=False
     )
 
 
@@ -1166,6 +1266,11 @@ def _restate(
         for join, read in found
         if _by_index(read, select) or (one and _below_by_index(read))
     }
+    counted = {
+        join.this.alias
+        for join, read in found
+        if join.this.alias in per_row and _walked_unless_few(read, select)
+    }
     keyed = {
         join.this.alias
         for join, read in found
@@ -1223,7 +1328,13 @@ def _restate(
                 stated += plain
                 _read_where_joined(select, alias, read, packed[alias])
                 continue
-            join = _lateral(read, alias, as_objects=rows_as_objects, packed=packed.get(alias))
+            join = _lateral(
+                read,
+                alias,
+                as_objects=rows_as_objects,
+                packed=packed.get(alias),
+                counted=alias in counted,
+            )
         elif alias in shapes:
             _grouped_rows(join.this.this, reads[alias], packed[alias])
         stated.append(join)
