@@ -108,6 +108,26 @@ describe("FoundNamesReview", () => {
     expect(screen.getByTestId("found-names-bulk")).toBeInTheDocument();
   });
 
+  it("counts the names by state above the list, and a state chosen narrows it (REQ-2277 rule 12)", async () => {
+    render(<FoundNamesReview />);
+    const counts = await screen.findByTestId("found-names-counts");
+    expect(within(counts).getByTestId("found-names-counts-total")).toHaveTextContent("3");
+    expect(within(counts).getByTestId("found-names-counts-waiting")).toHaveTextContent("1");
+    await userEvent.click(within(counts).getByText("Rejected"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^found-names-state-/).map((c) => c.textContent)).toEqual([
+        "Rejected",
+      ]),
+    );
+  });
+
+  it("the filter box narrows the list to the names it matches", async () => {
+    render(<FoundNamesReview />);
+    await userEvent.type(await screen.findByTestId("found-names-filter"), "lovelace");
+    await waitFor(() => expect(screen.queryByTestId("found-names-item-0")).toBeNull());
+    expect(screen.getByTestId("found-names-item-2")).toHaveTextContent("Ada Lovelace");
+  });
+
   it("tells a reader who is no steward that stewards decide", async () => {
     api.fetchFoundNames.mockResolvedValue({ can_decide: false, hidden_count: 3, values: [] });
     render(<FoundNamesReview />);

@@ -225,7 +225,8 @@
     },
     "environments": {
       "in_use": "{{env}} sigue siendo referido por {{count}} elemento(s). Quite o cambie cada uno y vuelva a eliminarlo.",
-      "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro."
+      "owner_not_member": "{{user}} creó el entorno {{env}}, pero no es miembro de {{org}}; actuar en él como su propietario requiere ser miembro.",
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}} y no puede actuar sobre {{env}}."
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
@@ -1210,6 +1211,9 @@
     },
     "nl": {
       "examples_not_written": "El modelo de lenguaje no escribió preguntas de ejemplo"
+    },
+    "dashboard": {
+      "unknown_period": "No existe el periodo {{period}}: elija 24h, 7d o 30d."
     }
   }
 }
