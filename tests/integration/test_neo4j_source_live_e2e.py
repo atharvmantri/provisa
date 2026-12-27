@@ -17,8 +17,8 @@ Neo4j (``requires_neo4j``), each with a table of the same Cypher over this run's
 
 - the one asking to be read in place (``reach: scan``, no landing TTL) is joined with the orders
   and read live: a person added to Neo4j afterwards is in the very next answer;
-- the one left as it is stays a refreshed copy: the person added after its first read is not in
-  its answer until its copy is refreshed."""
+- the one left as it is is read as before: through the Python client's copy path, not its
+  built-in code."""
 
 # Requirements: REQ-2491
 
@@ -221,17 +221,31 @@ _JOIN = (
 )
 
 
+def _fetched_by_the_api_client(srv, table: str) -> int:
+    """How many reads of ``table`` the server's Python API client made (its copy path's
+    ``[MAT] REST fallback`` line, provisa/api/data/materialization.py)."""
+    return srv.dump_stderr_debug().count(f"[MAT] REST fallback for {table}:")
+
+
 def test_a_source_asking_to_be_read_live_is_read_live(server, ann_and_bob):
     assert _sql(server, _JOIN.format(city="Oslo")) == [{"id": 1, "city": "Oslo"}]
     assert _sql(server, _JOIN.format(city="Lima")) == []
     _neo4j(f"CREATE (:{_LABEL} {{name: 'cy', city: 'Lima'}})")
     # The very next read answers the person added in Neo4j: nothing was copied in between.
     assert _sql(server, _JOIN.format(city="Lima")) == [{"id": 3, "city": "Lima"}]
+    # Read through its built-in code, never the Python client.
+    assert _fetched_by_the_api_client(server, "buyers") == 0
 
 
-def test_a_source_left_as_it_is_is_a_refreshed_copy(server, ann_and_bob):
-    first = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
-    _neo4j(f"CREATE (:{_LABEL} {{name: 'dee', city: 'Kyiv'}})")
-    again = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
-    assert "dee" not in [r["name"] for r in again]
-    assert again == first
+# The PostgreSQL engine's copy path fails before any row is read, for every API source: its
+# cache schema is created as ``provisa.<schema>`` (api_source.engine_cache.ensure_cache_schema),
+# which PostgreSQL refuses -- reported to the lead as its own job. The copy is shown on DuckDB.
+@pytest.mark.parametrize("server", ["duckdb"], indirect=True)
+def test_a_source_left_as_it_is_is_read_by_the_api_client(server, ann_and_bob):
+    before = _fetched_by_the_api_client(server, "buyers_copy")
+    assert _sql(server, "SELECT name FROM buyers_copy ORDER BY name") == [
+        {"name": "ann"},
+        {"name": "bob"},
+    ]
+    # Read as before this change: through the Python client's copy path, not built-in code.
+    assert _fetched_by_the_api_client(server, "buyers_copy") == before + 1

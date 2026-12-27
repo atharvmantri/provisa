@@ -92,7 +92,7 @@ def worker(tmp_path, graph):
     def start(query: str, typed: list[tuple[str, ApiColumnType]]):
         served = Served(url=_base())
         tables = {"people": nc.table_of(_endpoint(query, typed))}
-        started.append(Read(tmp_path / f"code{len(started)}", served, tables))
+        started.append(Read(tmp_path / f"code{len(started)}", served, tables, database="neo4j"))
         return started[-1]
 
     yield start

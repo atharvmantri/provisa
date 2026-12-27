@@ -116,11 +116,16 @@ class Read:
     """A Neo4j source's code started in the Rust worker against ``served``."""
 
     def __init__(
-        self, directory: Path, served: Served, tables: dict, auth: dict | None = None
+        self,
+        directory: Path,
+        served: Served,
+        tables: dict,
+        auth: dict | None = None,
+        database: str = DATABASE,
     ) -> None:
         config = {
             "source_id": SOURCE,
-            "url": f"{served.url}/db/{DATABASE}/tx/commit",
+            "url": f"{served.url}/db/{database}/tx/commit",
             "auth": auth,
             "tables": tables,
         }
