@@ -133,6 +133,7 @@ from provisa.gql.translator_rel import _RelJoinMixin
 from provisa.gql.translator_union import (
     CarriedUnion,
     _UnionMixin,
+    arm_place,
     each_value_once,
     holds_session_nodes,
     of_one_type,
@@ -2170,10 +2171,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             name = f"{self._stage_prefix}{len(stages)}"
             queries: list[tuple[_Translator, exp.Select | exp.Union]] = []
             for t, rows in readings:
-                queries.append((t, t._with_query(clause, rows)))
-                # Its rows of one type are its rows unless it skips or limits them.
+                # Its rows of one type are its rows unless it skips or limits them. Read before its
+                # query, whose WHERE reads the names the WITH gives.
                 limited = clause.skip is not None or clause.limit is not None
                 carried_unions = {} if limited else t._carried_unions_of(clause.items, name)
+                queries.append((t, t._with_query(clause, rows)))
                 t._update_var_table_for_with(clause.items, name)
                 t._carried_unions = carried_unions
             for t, _rows in readings:
@@ -2218,16 +2220,36 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             name = typed_stage_name(stage, picks)
             if name in names:
                 return name
-            drawn = {cu.drawn: nm for cu, nm in picks.values() if cu.drawn is not None}
+            drawn = {
+                cu.drawn: (nm, self._lm.apart_from(nm, list(cu.arms[: arm_place(cu.arms, nm)])))
+                for cu, nm in picks.values()
+                if cu.drawn is not None
+            }
             earlier: dict[str, dict[str, tuple[CarriedUnion, NodeMapping]]] = {}
             for cu, nm in picks.values():
                 if cu.earlier is not None:
                     key, held = cu.earlier
                     earlier.setdefault(held.stage, {})[key] = (held, nm)
-            carried = {held: define(held, p) for held, p in earlier.items()}
+            carried = {held: read_as(held, p) for held, p in earlier.items()}
             names.add(name)
             defined.setdefault(stage, []).append((name, of_one_type(stages[stage], drawn, carried)))
             return name
+
+        def read_as(
+            stage: str, picks: "dict[str, tuple[CarriedUnion, NodeMapping]]"
+        ) -> "Callable[[str], str | None]":
+            """What a reading reads in place of the WITH ``stage``'s rows it reads as ``read`` (the
+            WITH's rows, or its rows of one type), where each node of ``picks`` is of its type:
+            its rows of those types and of those ``read`` holds; None where ``read`` holds one of
+            them as another type, which that reading reads no row of."""
+
+            def read(held: str) -> str | None:
+                own = {} if held == stage else self._typed_stages[held][1]
+                if any(key in own and own[key][1] is not nm for key, (_cu, nm) in picks.items()):
+                    return None
+                return define(stage, {**own, **picks})
+
+            return read
 
         for stage, picks in self._typed_stages.values():
             define(stage, picks)
@@ -2249,9 +2271,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if bare in self._cte_sources:
                 held = self._carried_unions.get(bare)
                 if held is not None:
-                    carried[key] = CarriedUnion(name, held.arms, None, (bare, held))
+                    carried[key] = CarriedUnion(name, len(carried), held.arms, None, (bare, held))
             elif bare in self._domain_nodes and bare in self._union_arms:
-                carried[key] = CarriedUnion(name, tuple(self._union_arms[bare]), bare, None)
+                arms = tuple(sorted(self._union_arms[bare], key=is_session_node))
+                carried[key] = CarriedUnion(name, len(carried), arms, bare, None)
         return carried
 
     def translate(self) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
