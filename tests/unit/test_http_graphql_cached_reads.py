@@ -802,7 +802,17 @@ def federated(postgres, store):  # noqa: F811
                     "role_id": "masked",
                     "filter": "id < 2",
                 }
-                for table in ("orders", "trips", "zones", "hubs", "shipments", "docks", "yards")
+                # REQ-1922: the stored view's own too, as its sources' row rules are not its readers'.
+                for table in (
+                    "orders",
+                    "trips",
+                    "zones",
+                    "hubs",
+                    "shipments",
+                    "docks",
+                    "yards",
+                    "view_carried",
+                )
             ],
         ) as boot:
             _stored_view_built(boot)
