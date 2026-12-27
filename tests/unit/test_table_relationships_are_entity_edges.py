@@ -141,16 +141,19 @@ async def built(demo) -> SimpleNamespace:
 
     hubs = {n: stored(hub_table(n)) for n in ("pet", "vet", "customer")}
     domains = {d.domain_id for d in edge_plan.declared}
-    edges = " UNION ALL ".join(f"SELECT * FROM {stored(edge_table(d))}" for d in sorted(domains))
-    return SimpleNamespace(con=con, hubs=hubs, edges=f"({edges})", rows=rows, store=store)
+    by_domain = {d: stored(edge_table(d)) for d in sorted(domains)}
+    edges = " UNION ALL ".join(f"SELECT * FROM {t}" for t in by_domain.values())
+    return SimpleNamespace(
+        con=con, hubs=hubs, edges=f"({edges})", by_domain=by_domain, rows=rows, store=store
+    )
 
 
-def _named(built: Any, type_name: str, a: str, b: str, where: str = "TRUE") -> list[tuple]:
+def _named(built: Any, type_name: str, a: str, b: str, edges: str | None = None) -> list[tuple]:
     return built.con.execute(
-        f"SELECT f.display_name, t.display_name FROM {built.edges} e "
+        f"SELECT f.display_name, t.display_name FROM {edges or built.edges} e "
         f"JOIN {built.hubs[a]} f ON f.hub_key = e.from_key "
         f"JOIN {built.hubs[b]} t ON t.hub_key = e.to_key "
-        f"WHERE e.type = '{type_name}' AND ({where})"
+        f"WHERE e.type = '{type_name}'"
     ).fetchall()
 
 
@@ -227,9 +230,16 @@ async def test_a_role_that_cannot_read_the_junction_table_sees_none_of_its_edges
         ("nurse", ("ASKED_ABOUT", "customer", "pet"), ("TREATED_BY", "pet", "vet")),
         ("clerk", ("TREATED_BY", "pet", "vet"), ("ASKED_ABOUT", "customer", "pet")),
     ):
-        rule = " AND ".join(r["filter_expr"].sql() for r in rules if r["role_id"] == role)
-        assert _named(built, *hidden, where=rule) == []
-        assert _named(built, *shown, where=rule) == _named(built, *shown)
+        # Each domain's edge table read under its own rule for the role.
+        held = {
+            r["table_id"]: r["filter_expr"].sql("duckdb") for r in rules if r["role_id"] == role
+        }
+        read = " UNION ALL ".join(
+            f"SELECT * FROM {t} WHERE {held.get(ids[d], 'TRUE')}"
+            for d, t in built.by_domain.items()
+        )
+        assert _named(built, *hidden, f"({read})") == []
+        assert sorted(_named(built, *shown, f"({read})")) == sorted(_named(built, *shown))
         # And the map draws it no such line.
         reader = SimpleNamespace(column=lambda t, c, role=role: names[t] != unread[role])
         drawn = {r["edge_type"] for r in readable(reader, built.rows)}  # type: ignore[arg-type]
