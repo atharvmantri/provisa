@@ -160,6 +160,7 @@ def catalog_scope(info: Any) -> CatalogScope:
     )
     from provisa.api.app import state
     from provisa.api.flight.catalog import role_visibility
+    from provisa.security.column_rules import computed_served
     from provisa.security.rights import acting_claims, capabilities_for_claims
     from provisa.security.selected_domains import narrowed
 
@@ -195,8 +196,11 @@ def catalog_scope(info: Any) -> CatalogScope:
         reach = allowed_domains_request(request)
     visible = role_visibility(state, role) if role else {}
     for table in state.tables:
-        if table["id"] in visible:
-            visible[table["id"]] |= _computed_served(table, visible[table["id"]])
+        if role and table["id"] in visible:
+            withheld = {
+                c["name"] for c in table["computed_columns"] if not computed_served(c, role)
+            }
+            visible[table["id"]] |= _computed_served(table, visible[table["id"]]) - withheld
     scope = CatalogScope(
         whole=False,
         reach=reach,

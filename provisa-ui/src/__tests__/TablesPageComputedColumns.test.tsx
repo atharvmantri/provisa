@@ -82,6 +82,7 @@ const FULL_NAME = {
   name: "full_name",
   expression: "first_name || ' ' || last_name",
   dataType: "varchar",
+  piiTerm: null,
 };
 
 function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
@@ -187,12 +188,33 @@ const SOURCES = [
     description: "",
   },
 ];
+const TAGS = [
+  {
+    id: "pii",
+    description: "Personal data",
+    appliesTo: ["column"],
+    isSystem: true,
+    derived: false,
+    reasonPolicy: "optional",
+    expiresPolicy: "optional",
+    paramPolicy: "none",
+    paramValues: [],
+    requiresCitation: false,
+    required: false,
+    allowedDomains: [],
+    citations: [],
+  },
+];
 const DOMAINS = { domains: [{ id: "sales", description: "" }], loading: false, refetch: REFETCH };
 
 vi.mock("../hooks/useRegionQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useRegionQueries")>()),
   useRegionChoices: () => ({ regions: [], connected: null }),
   useSetTableRegion: () => vi.fn(),
+}));
+vi.mock("../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../hooks/useTagQueries")>()),
+  useTags: () => ({ tags: TAGS, loading: false, refetch: REFETCH }),
 }));
 vi.mock("../hooks/useAdminOpsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminOpsQueries")>()),
@@ -257,6 +279,15 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     expect(within(row).getByTestId("tag-picker-toggle")).toBeInTheDocument();
   });
 
+  it("show pii carried through their term, as its own columns do", async () => {
+    TABLES.tables = [people({ computedColumns: [{ ...FULL_NAME, piiTerm: "Person name" }] })];
+    render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
+    const row = await screen.findByTestId("computed-column-full_name");
+    expect(within(row).getByTestId("tag-pill-pii")).toBeInTheDocument();
+    const own = screen.getByTestId("table-read-column-first_name");
+    expect(within(own).queryByTestId("tag-pill-pii")).toBeNull();
+  });
+
   it("show the type derived from their expression under Type and keys", async () => {
     render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
     await screen.findByTestId("computed-column-full_name");
@@ -291,7 +322,12 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
   });
 
   it("edits and removes one, and Save sends what is left", async () => {
-    const initials = { name: "initials", expression: "left(first_name, 1)", dataType: "text" };
+    const initials = {
+      name: "initials",
+      expression: "left(first_name, 1)",
+      dataType: "text",
+      piiTerm: null,
+    };
     TABLES.tables = [people({ computedColumns: [FULL_NAME, initials] })];
     updateTable.mockResolvedValue({ success: true, message: "" });
     await openEditor();

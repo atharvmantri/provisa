@@ -443,6 +443,7 @@ class ComputedColumnType:  # REQ-2378
     # The type of its value, derived from its expression and the columns it reads; null where
     # they do not tell it.
     data_type: str | None
+    pii_term: str | None  # REQ-2145: the term it carries pii through, as a stored column's
 
 
 @strawberry.type

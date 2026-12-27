@@ -86,8 +86,8 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         tableName: "pets",
         draft: false,
         computedColumns: [
-          { name: "full_name", expression: "maker || name", dataType: null },
-          { name: "label", expression: "upper(name)", dataType: null },
+          { name: "full_name", expression: "maker || name", dataType: null, piiTerm: null },
+          { name: "label", expression: "upper(name)", dataType: null, piiTerm: null },
         ],
         columns: [
           { columnName: "id", isPrimaryKey: true },

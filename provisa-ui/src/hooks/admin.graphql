@@ -399,6 +399,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       name
       expression
       dataType
+      piiTerm
     }
   }
 }
@@ -564,6 +565,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
       name
       expression
       dataType
+      piiTerm
     }
   }
 }

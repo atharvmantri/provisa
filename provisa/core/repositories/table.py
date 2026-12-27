@@ -2048,6 +2048,19 @@ async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
     )
     if not assessment.passes(None):
         raise ColumnDropRefused(table_name, assessment)
+    from provisa.compiler.computed_expand import inputs
+    from provisa.core.repositories.computed_column import computed_reads
+
+    reading = [
+        name
+        for (_, name), read in (await computed_reads(conn, {table_id})).items()
+        if column_name in inputs(read.expression)
+    ]
+    if reading:  # REQ-2378: as a save dropping it is refused
+        raise ValueError(
+            f"table {table_name!r}: column {column_name!r} is read by computed column(s) "
+            f"{', '.join(reading)}"
+        )
     await conn.execute_core(
         _delete(table_columns).where(
             table_columns.c.table_id == table_id, table_columns.c.column_name == column_name

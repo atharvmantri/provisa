@@ -71,6 +71,28 @@ def inputs(expression: exp.Expr) -> list[str]:
     return seen
 
 
+def made_from(table_name: str, computed: Sequence[Mapping[str, Any]]) -> dict[str, set[str]]:
+    """Each of ``computed`` of table ``table_name``, by name, with every other of them its value is
+    computed from, at any depth."""
+    named = {
+        c["name"]: {
+            column.name
+            for column in parsed(table_name, c["name"], c["expression"]).find_all(exp.Column)
+        }
+        for c in computed
+    }
+    out: dict[str, set[str]] = {}
+    for name in named:
+        reached: set[str] = set()
+        ahead = [name]
+        while ahead:
+            found = {n for n in named[ahead.pop()] if n in named} - reached
+            reached |= found
+            ahead += found
+        out[name] = reached
+    return out
+
+
 def type_of(expression: exp.Expr, types: Mapping[str, str | None]) -> str | None:
     """The type of ``expression`` (an expansion), as PostgreSQL names it, from its inputs' types
     (``types``: each column of the table to its registered type); None where they do not tell it."""

@@ -562,7 +562,10 @@ async def _fetch_table_with_columns(
         unique_constraints=unique_constraints,  # REQ-1093
         computed_columns=[
             ComputedColumnType(
-                name=c["name"], expression=c["expression"], data_type=computed_types[c["name"]]
+                name=c["name"],
+                expression=c["expression"],
+                data_type=computed_types[c["name"]],
+                pii_term=_pii.get(c["name"]),
             )
             for c in row["computed_columns"]
         ],  # REQ-2378

@@ -1365,6 +1365,15 @@ async def _sync_refs(
         await _settle_terms(conn, orphaned, domains_before=domains_before)
 
 
+async def lacks_computed_ref(conn: "Connection", table_id: int) -> bool:
+    """Whether a computed column of the table (REQ-2378) has no ref: one of a table no save has
+    synced since its computed columns are grounded, or of a table whose sync gives it none."""
+    held = await conn.execute_core(
+        select(glossary_term_refs.c.column_name).where(glossary_term_refs.c.table_id == table_id)
+    )
+    return not set(await computed_names(conn, table_id)) <= {r.column_name for r in held.fetchall()}
+
+
 async def resync_table_refs(conn: "Connection", table_id: int) -> None:
     """Reconcile the table's refs from its stored columns, as its registration does -- for a
     change to the table's ontology exclusion (REQ-1387), which moves no column -- then resync

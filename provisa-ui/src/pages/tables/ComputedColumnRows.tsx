@@ -82,6 +82,7 @@ export function ComputedColumnRows({
                   tableId={tagged.tableId}
                   columnName={c.name}
                   readOnly={tagged.readOnly}
+                  piiTerm={c.piiTerm}
                 />
               )}
             </Table.Td>
@@ -151,7 +152,9 @@ export function ComputedColumnEditor({
       {editing !== null && (
         <ComputedColumnDialog
           initial={
-            editing === "new" ? { name: "", expression: "", dataType: null } : computed[editing]
+            editing === "new"
+              ? { name: "", expression: "", dataType: null, piiTerm: null }
+              : computed[editing]
           }
           onClose={() => setEditing(null)}
           onApply={(column) => {
@@ -221,6 +224,7 @@ function ComputedColumnDialog({
                   name: name.trim(),
                   expression: expression.trim(),
                   dataType: expression.trim() === initial.expression ? initial.dataType : null,
+                  piiTerm: name.trim() === initial.name ? initial.piiTerm : null,
                 })
               }
               data-testid="computed-column-apply"

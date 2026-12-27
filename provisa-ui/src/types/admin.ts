@@ -480,6 +480,8 @@ export interface ComputedColumn {
   /** The type of its value, as the server derives it from the saved expression; null where the
    * expression does not tell it, and for one not saved yet. */
   dataType: string | null;
+  /** REQ-2145: the term it carries pii through; null when it carries none, or is tagged itself. */
+  piiTerm: string | null;
 }
 
 export interface LiveOutputConfig {

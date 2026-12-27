@@ -21,7 +21,7 @@ import types
 import duckdb
 import pytest
 import sqlglot
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 import provisa.api.app as appmod
 from provisa.compiler.computed_expand import expanded, type_of, types_of
@@ -31,10 +31,12 @@ from provisa.core.models import Column, ComputedColumn, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.repositories.computed_column import computed_reads
-from provisa.core.schema_org import registered_tables, tag_assignments
+from provisa.core.schema_org import glossary_term_refs, registered_tables, tag_assignments
 from provisa.entities import groundings, store
 from provisa.entities.build import observation_select
 from provisa.entities.governance import (
+    held_inputs,
+    held_whole,
     link_inputs,
     reads_whole,
     views_behind,
@@ -43,6 +45,7 @@ from provisa.entities.governance import (
 )
 from provisa.entities.plans import load_plans
 from provisa.entities.model import EntityRefused
+from provisa.entities.served import HUB
 from provisa.security.masking import MaskingRule, MaskType, mask_expression
 from tests.unit import test_entities_store as entities
 from tests.unit import test_glossary_class_grounding as classes
@@ -125,6 +128,36 @@ async def test_another_class_claims_a_tagged_computed_column(control_plane, monk
         await _save(db, FULL_NAME)
         async with db.acquire() as conn:
             assert await classes._term_of(conn, "employees", "full_name") == "pet"
+
+
+@pytest.mark.asyncio
+async def test_tagging_one_saved_before_it_was_grounded_grounds_it(control_plane, monkeypatch):
+    """Its table's last save made no ref for it: the tag does, and it is claimed at once."""
+    serve_every_column(monkeypatch)
+    async with classes._visits(control_plane, monkeypatch) as (db, ids):
+        table_id = await _save(db, BADGE)
+        async with db.acquire() as conn:
+            await conn.execute_core(
+                delete(glossary_term_refs).where(
+                    glossary_term_refs.c.table_id == table_id,
+                    glossary_term_refs.c.column_name == "badge",
+                )
+            )
+            await classes._tag_identifier(conn, table_id, "badge")
+            assert await classes._term_of(conn, "employees", "badge") == "employee"
+        await classes._move(table_id, "badge", ids["pet"])
+        async with db.acquire() as conn:
+            assert await classes._term_of(conn, "employees", "badge") == "pet"
+
+
+@pytest.mark.asyncio
+async def test_a_column_one_reads_is_not_dropped(control_plane, monkeypatch):
+    serve_every_column(monkeypatch)
+    async with classes._surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        table_id = await _save(db, FULL_NAME)
+        async with db.acquire() as conn:
+            with pytest.raises(ValueError, match="read by computed column.*full_name"):
+                await table_repo.drop_column(conn, table_id, "last_name", "employees")
 
 
 @pytest.mark.asyncio
@@ -330,3 +363,50 @@ def test_it_is_read_whole_by_a_role_reading_whole_what_it_reads():
     assert reads_whole(_STAFF, {"full_name"}, gov)
     gov.masking_rules = {(_STAFF, "last_name"): ("rule", "varchar")}
     assert not reads_whole(_STAFF, {"full_name"}, gov)
+    gov.masking_rules = {(_STAFF, "full_name"): ("rule", "varchar")}  # a rule on it (REQ-2278)
+    assert not reads_whole(_STAFF, {"full_name"}, gov)
+    gov.masking_rules, gov.computed_withheld = {}, frozenset({(_STAFF, "full_name")})
+    assert not reads_whole(_STAFF, {"full_name"}, gov)
+
+
+def test_a_mask_or_a_hide_on_it_holds_in_its_links():
+    tables = [_staff_table(["a", "b"])]
+    inputs = link_inputs(_DECLARED, {"crm": _LINK}, views_behind(tables, {}))
+    dots = MaskingRule(mask_type=MaskType.regex, pattern=".", replace="x")
+    masks = with_link_masks({(_STAFF, "a"): {"full_name": (dots, "varchar")}}, inputs)
+    assert "raw_value" in masks[(_LINK, "a")]
+    tables[0]["computed_columns"][0]["visible_to"] = ["a"]
+    assert {r["role_id"] for r in with_link_rules([], tables, inputs, _ROLES)} == {"b"}
+
+
+_HUB_ID = 60
+
+
+@pytest.mark.parametrize(
+    ("last_name_to", "full_name_to", "masks", "whole"),
+    [
+        (["a", "b"], None, {}, {"a", "b"}),
+        (["a"], None, {}, {"a"}),
+        (["a", "b"], ["a"], {}, {"a"}),
+        (["a", "b"], None, {(_STAFF, "b"): {"last_name": ("rule", "varchar")}}, {"a"}),
+        (["a", "b"], None, {(_STAFF, "b"): {"full_name": ("rule", "varchar")}}, {"a"}),
+    ],
+    ids=["served", "input hidden", "hidden", "input masked", "masked"],
+)
+def test_its_golden_records_name_is_shown_to_a_role_reading_it_whole(
+    last_name_to, full_name_to, masks, whole
+):
+    staff = _staff_table(last_name_to)
+    if full_name_to is not None:
+        staff["computed_columns"][0]["visible_to"] = full_name_to
+    hub = {
+        "id": _HUB_ID, "source_id": "__derived__", "domain_id": "entities", "table_name": "staffer",
+        "view_sql": None, "computed_columns": [],
+        "columns": [{"column_name": "display_name", "visible_to": []}],
+    }  # fmt: skip
+    declared = [{**_DECLARED[0], "entity": "staffer", "role": "name", "lookup": None}]
+    entity = {"name": "staffer", "alias_lists": [], "value_sources": []}
+    tables = [staff, hub]
+    inputs = held_inputs([entity], declared, [], [], {(HUB, "staffer"): _HUB_ID}, tables, {})
+    read = held_whole([], tables, inputs, _ROLES, masks)
+    assert {role for role, table_id in read if table_id == _HUB_ID} == whole

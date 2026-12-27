@@ -223,7 +223,7 @@ describe("a saved table's column editor", () => {
       <Editor
         computed={names
           .slice(0, 60)
-          .map((n) => ({ name: `x${n}`, expression: "1", dataType: null }))}
+          .map((n) => ({ name: `x${n}`, expression: "1", dataType: null, piiTerm: null }))}
       />,
     );
     expect(rowsOf("computed-column-x")).toBe(0);
