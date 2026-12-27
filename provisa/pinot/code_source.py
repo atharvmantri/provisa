@@ -25,13 +25,16 @@ the Python client reads them (``provisa.pinot.fetch``).
 THE READS. A read's filters, order, limit and columns (its read context, REQ-2100) are compiled by
 :func:`compiled_read` into a Pinot SQL statement, a SQLGlot tree (REQ-913) written as Pinot's SQL
 is (Trino's dialect: double-quoted names, standard strings), which the worker POSTs to the broker's
-``/query/sql``. Every filter is in the statement's WHERE but a LIKE whose pattern holds an escape,
-which Pinot's LIKE does not read as PostgreSQL's does: such a filter is applied after the read
-(codehost.residual applies every part of the statement again), and the read's limit is then not
-sent, so no row the filter keeps is cut. Pinot answers ten rows to a statement with no LIMIT, so
-a read with no limit is sent the Python client's ceiling (:data:`MAX_ROWS`). Pinot answers no null
-unless a query asks for null handling, which neither the Python client nor this asks, so an
-order's null placement is not sent.
+``/query/sql``. Every filter is in the statement's WHERE but one whose value has no exact Pinot
+literal (a timestamp finer than Pinot's millisecond, a value of another type than its column's)
+and a LIKE whose pattern holds an escape, which Pinot's LIKE does not read as PostgreSQL's does.
+Such a filter is applied after the read (codehost.residual applies every part of the statement
+again). The read's limit is sent only when the statement keeps exactly the rows the filters keep:
+never with a filter left out, nor with a LIKE, whose matching in Pinot is not PostgreSQL's in every
+case; a limit sent then could cut rows the filters keep. Pinot answers ten rows to a statement with
+no LIMIT, so a read with no limit is sent the Python client's ceiling (:data:`MAX_ROWS`). Pinot
+answers no null unless a query asks for null handling, which neither the Python client nor this
+asks, so an order's null placement is not sent.
 """
 
 # Requirements: REQ-2491, REQ-2267, REQ-2486, REQ-913
@@ -245,38 +248,60 @@ class ReadRefused(ValueError):
     """A read context the Pinot statement cannot be compiled from: named, never read whole."""
 
 
-def _literal(value: Any) -> exp.Expr:
-    """``value`` as a Pinot literal: a timestamp as its UTC wall time, to the millisecond Pinot
-    keeps."""
-    from provisa.codesource.worker import decode
-
-    value = decode(value)
-    if value is None:
-        return exp.Null()
-    if isinstance(value, bool):
-        return exp.Boolean(this=value)
+def _wall_time(value: Any) -> str | None:
+    """A timestamp filter's ``value`` as Pinot's literal of it, its UTC wall time
+    ``YYYY-MM-DD HH:MM:SS.fff``; None where Pinot's millisecond holds no exact form of it (a
+    value finer than a millisecond, or text that is no timestamp)."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
     if isinstance(value, datetime):
         if value.tzinfo is not None:
             value = value.astimezone(timezone.utc).replace(tzinfo=None)
-        return exp.Literal.string(value.isoformat(sep=" ", timespec="milliseconds"))
+        if value.microsecond % 1000:
+            return None
+        return value.isoformat(sep=" ", timespec="milliseconds")
     if isinstance(value, date):
-        return exp.Literal.string(value.isoformat())
-    if isinstance(value, (int, float, Decimal)):
+        return f"{value.isoformat()} 00:00:00.000"
+    return None
+
+
+def _literal(value: Any, data_type: str) -> exp.Expr | None:
+    """``value`` as a Pinot literal compared with a column of ``data_type``; None where it has no
+    exact one (the filter is then applied after the read)."""
+    from provisa.codesource.worker import decode
+
+    value = decode(value)
+    kind = decoding(data_type)
+    if kind == "timestamp":
+        wall = _wall_time(value)
+        return None if wall is None else exp.Literal.string(wall)
+    if kind == "boolean" and isinstance(value, bool):
+        return exp.Boolean(this=value)
+    numeric = isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+    if kind in ("integer", "double") and numeric:
         return exp.Literal.number(str(value))
-    if isinstance(value, str):
+    if kind == "text" and isinstance(value, str):
         return exp.Literal.string(value)
-    raise ReadRefused(f"a filter's value {value!r} has no Pinot form")
+    return None
 
 
-def _condition(export: str, given: dict) -> exp.Expr | None:
-    """The filter ``given`` as a condition of the statement; None where it is applied after the
-    read (a LIKE whose pattern holds an escape)."""
+def _condition(export: str, given: dict, data_type: str) -> exp.Expr | None:
+    """The filter ``given`` on a column of ``data_type`` as a condition of the statement; None
+    where it is applied after the read (a value with no exact Pinot literal, a LIKE whose
+    pattern holds an escape)."""
     name = exp.column(given["column"], quoted=True)
     op = given["op"]
     if op in _COMPARED:
-        return _COMPARED[op](this=name, expression=_literal(given["value"]))
+        literal = _literal(given["value"], data_type)
+        return None if literal is None else _COMPARED[op](this=name, expression=literal)
     if op == "in":
-        return exp.In(this=name, expressions=[_literal(v) for v in given["value"]])
+        literals = [_literal(v, data_type) for v in given["value"]]
+        if any(lit is None for lit in literals):
+            return None
+        return exp.In(this=name, expressions=literals)
     if op == "like":
         pattern = given["value"]
         if "\\" in pattern:
@@ -306,19 +331,23 @@ def compiled_read(config: dict, export: str, context: dict | None) -> str:
     tree = exp.select(*(exp.column(n, quoted=True) for n in read)).from_(
         exp.Table(this=exp.to_identifier(export, quoted=True))
     )
-    whole = True  # every filter is in the statement
+    types = {c["name"]: c["type"] for c in table["columns"]}
+    # Whether the statement's rows are exactly those the read's filters keep, so its limit may be
+    # sent: no filter is left to be applied after the read, and none is a LIKE, whose matching in
+    # Pinot is not PostgreSQL's in every case.
+    exact = True
     for given in context["filters"]:
-        condition = _condition(export, given)
-        if condition is None:
-            whole = False
-            continue
-        tree = tree.where(condition)
+        condition = _condition(export, given, types[given["column"]])
+        if condition is None or given["op"] == "like":
+            exact = False
+        if condition is not None:
+            tree = tree.where(condition)
     for key in context["order_by"]:
         tree = tree.order_by(
             exp.Ordered(this=exp.column(key["column"], quoted=True), desc=bool(key["descending"]))
         )
     limit = context["limit"]
-    if limit is None or not whole:
+    if limit is None or not exact:
         limit = MAX_ROWS
     return tree.limit(int(limit)).sql(DIALECT)
 

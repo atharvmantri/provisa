@@ -108,7 +108,6 @@ def test_a_count_reads_the_tables_first_column():
         ("lte", 2.5, '"Delay" <= 2.5'),
         ("eq", True, '"Cancelled" = TRUE'),
         ("in", ["AA", "O'Hare"], "\"Carrier\" IN ('AA', 'O''Hare')"),
-        ("like", "A%", "\"Carrier\" LIKE 'A%'"),
     ],
 )
 def test_each_filter_is_sent_in_the_where(op, value, sql):
@@ -117,12 +116,60 @@ def test_each_filter_is_sent_in_the_where(op, value, sql):
     assert read == f'SELECT "Carrier", "FlightNum" FROM "flights" WHERE {sql} LIMIT 7'
 
 
-def test_a_timestamp_is_sent_as_its_utc_wall_time_to_the_millisecond():
-    at = datetime(2024, 1, 2, 8, 4, 5, 678901, tzinfo=timezone.utc)
-    read = _read(filters=[{"column": "Departed", "op": "gte", "value": at}])
-    assert "\"Departed\" >= '2024-01-02 08:04:05.678'" in read
-    day = _read(filters=[{"column": "Departed", "op": "lt", "value": date(2024, 1, 3)}])
-    assert "\"Departed\" < '2024-01-03'" in day
+def test_a_like_is_sent_without_the_limit():
+    """Pinot's LIKE is not PostgreSQL's in every case: the rows it keeps are filtered again after
+    the read, and a limit sent with it could cut rows the LIKE keeps."""
+    read = _read(filters=[{"column": "Carrier", "op": "like", "value": "A%"}], limit=7)
+    assert read == (
+        f'SELECT "Carrier", "FlightNum" FROM "flights" WHERE "Carrier" LIKE \'A%\' '
+        f"LIMIT {pc.MAX_ROWS}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("op", "value", "sql"),
+    [
+        (
+            "gte",
+            datetime(2024, 1, 2, 8, 4, 5, 678000, tzinfo=timezone.utc),
+            "\"Departed\" >= '2024-01-02 08:04:05.678'",
+        ),
+        ("lt", datetime(2024, 1, 2, 3, 4, 5), "\"Departed\" < '2024-01-02 03:04:05.000'"),
+        ("lt", date(2024, 1, 3), "\"Departed\" < '2024-01-03 00:00:00.000'"),
+        ("ne", "2024-01-02T03:04:05.5", "\"Departed\" <> '2024-01-02 03:04:05.500'"),
+    ],
+)
+def test_a_timestamp_is_sent_as_its_utc_wall_time_to_the_millisecond(op, value, sql):
+    read = _read(filters=[{"column": "Departed", "op": op, "value": value}], limit=4)
+    assert read == f'SELECT "Carrier", "FlightNum" FROM "flights" WHERE {sql} LIMIT 4'
+
+
+@pytest.mark.parametrize(
+    ("column", "op", "value"),
+    [
+        # Finer than Pinot's millisecond: `<` at the millisecond would drop a row at .678.
+        ("Departed", "lt", datetime(2024, 1, 2, 8, 4, 5, 678901, tzinfo=timezone.utc)),
+        ("Departed", "ne", datetime(2024, 1, 2, 8, 4, 5, 678901)),
+        ("Departed", "eq", "next tuesday"),
+        ("FlightNum", "eq", "5"),
+        ("Carrier", "in", ["AA", 3]),
+        ("Carrier", "eq", None),
+    ],
+)
+def test_a_value_with_no_exact_pinot_literal_is_filtered_after_the_read(column, op, value):
+    """The filter is left to the statement applied after the read, and the read's limit is not
+    sent with the other filters, so no row the filters keep is cut."""
+    read = _read(
+        filters=[
+            {"column": column, "op": op, "value": value},
+            {"column": "Carrier", "op": "ne", "value": "ZZ"},
+        ],
+        limit=4,
+    )
+    assert read == (
+        f'SELECT "Carrier", "FlightNum" FROM "flights" WHERE "Carrier" <> \'ZZ\' '
+        f"LIMIT {pc.MAX_ROWS}"
+    )
 
 
 def test_every_filter_and_the_order_are_sent():
