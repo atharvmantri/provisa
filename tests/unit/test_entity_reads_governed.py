@@ -963,6 +963,9 @@ async def _folding() -> list:
         read.append(sql)
         return []
 
+    async def built(_state, _kind) -> set[str]:
+        return {"party"}
+
     weighed: list[list[str]] = []
 
     async def name_weights(_name, _domains, names):
@@ -971,6 +974,7 @@ async def _folding() -> list:
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(_entity_rows, "_governed", governed)
+        patched.setattr(entity_tools, "_built", built)
         await _entity_rows.find_rows(appmod.state.model_db, "party", "ober", "entity_steward")
         searched = read.copy()
         await _entity_rows.find_rows(appmod.state.model_db, "party", "nobody", "entity_steward")
