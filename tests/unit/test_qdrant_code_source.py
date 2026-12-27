@@ -83,7 +83,7 @@ def test_the_url_is_the_one_qdrants_client_reaches(host, url):
 def test_a_host_that_is_not_the_instances_url_is_refused_by_name(host):
     with pytest.raises(BundleRefused) as refused:
         qc.connection("vec", host, None, None, None)
-    assert refused.value.code == "qdrant_host_not_url"
+    assert refused.value.code == "codesource.qdrant_host_not_url"
 
 
 def test_a_key_given_as_a_value_serves_no_table_and_a_reference_is_declared():

@@ -315,15 +315,17 @@ async def test_the_worker_reads_what_the_python_driver_reads(read, points, filte
 
 
 async def test_a_limit_is_sent_where_every_filter_was(read, points):
-    expected = await _driver_rows(["id", "title"], "\"lang\" = 'fr'", limit=300)
+    # 300 points are ok: the limit, not the filter, ends the read, on its second page.
+    expected = await _driver_rows(["id", "title"], '"ok" = TRUE', limit=290)
     with rest(points) as served:
         rows = read(served).rows(
             columns=["id", "title"],
-            filters=[{"column": "lang", "op": "eq", "value": "fr"}],
-            limit=300,
+            filters=[{"column": "ok", "op": "eq", "value": True}],
+            limit=290,
         )
+    assert len(expected) == 290
     assert _projected(rows, ["id", "title"]) == expected
-    assert [b["limit"] for _, _, b in served.requests] == [256, 44]
+    assert [b["limit"] for _, _, b in served.requests] == [256, 34]
     # Only the fields read are asked for, and no vector.
     assert all(b["with_payload"] == ["title"] for _, _, b in served.requests)
     assert all(b["with_vector"] is False for _, _, b in served.requests)
