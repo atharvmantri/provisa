@@ -447,43 +447,40 @@ def test_a_request_field_the_message_does_not_have_is_left_out(shop):
     assert sent[0][1].colour == 2 and sent[0][1].inner.big == 4
 
 
-def test_a_filter_on_a_fetched_key_is_sent_as_the_fetch(shop):
-    served_shop, config, queries, pb2, directory = shop
-    served = Served(directory, config)
-    try:
-        context = {"filters": [{"column": "id", "op": "in", "value": [3, 1]}]}
-        rows = served.table("Shop__GetOrder", context)
-    finally:
-        served.stop()
-    ((method, request),) = served_shop.requests
-    assert method == "ListOrders" and list(request.ids) == [3, 1] and request.page_size == 2
-    fetch = queries["GetOrder"].by_keys["id"]
-
-    async def run() -> list[dict]:
-        async with grpc.aio.insecure_channel(config["server_address"]) as channel:
-            return await execute_by_keys(channel, pb2, fetch, [3, 1])
-
-    answered = asyncio.run(run())
-    matched = by_keys.rows_by_key([3, 1], answered, "id")
-    expected = [r for v in [3, 1] for r in matched[v]]
-    expected = sorted(expected, key=lambda r: [3, 1].index(r["id"]))
-    _same_rows(
-        sorted(rows, key=lambda r: [3, 1].index(r["id"])),
-        _typed(expected, config["tables"]["Shop__GetOrder"]),
+def test_a_filter_on_a_key_column_reads_the_method_as_python_does(shop):
+    """A fetch asks for a page of as many rows as keys, which holds every row only where the key
+    is unique: a filtered read calls the table's own method, and the engine filters its rows."""
+    worker, python, sent, expected_sent = _both(
+        shop,
+        "Shop__StreamOrders",
+        "StreamOrders",
+        {"filters": [{"column": "id", "op": "in", "value": [3, 1]}]},
     )
+    _same_rows(worker, python)
+    assert sent == expected_sent
+    assert [m for m, _ in sent] == ["StreamOrders"]
 
 
-def test_a_loader_answers_each_key_its_rows_in_one_fetch(shop):
+def test_a_loader_answers_each_key_its_rows_in_one_fetch_as_python_does(shop):
     served_shop, config, queries, pb2, directory = shop
     served = Served(directory, config)
     try:
         found = served.loaded("Shop__GetOrder", {"h1": {"id": 1}, "h3": {"id": 3}, "h9": {"id": 9}})
     finally:
         served.stop()
-    assert [m for m, _ in served_shop.requests] == ["ListOrders"]
-    assert [r["id"] for r in found["h1"]] == [1]
-    assert [r["id"] for r in found["h3"]] == [3]
-    assert found["h9"] == []
+    ((method, request),) = served_shop.requests
+    assert method == "ListOrders" and list(request.ids) == [1, 3, 9] and request.page_size == 3
+    fetch = queries["GetOrder"].by_keys["id"]
+
+    async def run() -> list[dict]:
+        async with grpc.aio.insecure_channel(config["server_address"]) as channel:
+            return await execute_by_keys(channel, pb2, fetch, [1, 3, 9])
+
+    matched = by_keys.rows_by_key([1, 3, 9], asyncio.run(run()), "id")
+    table = config["tables"]["Shop__GetOrder"]
+    for key, value in (("h1", 1), ("h3", 3), ("h9", 9)):
+        _same_rows(found[key], _typed(matched[value], table))
+    assert [r["id"] for r in found["h3"]] == [3] and found["h9"] == []
 
 
 def test_a_limited_stream_is_left_once_it_has_answered_the_limit(shop):
@@ -491,10 +488,11 @@ def test_a_limited_stream_is_left_once_it_has_answered_the_limit(shop):
     served = Served(directory, config)
     try:
         rows = served.table("Shop__StreamOrders", {"limit": 2}, page_size=HOLD)
+        # Asked while the worker still runs: its stopping would close the call too.
+        assert served_shop.left.wait(10), "the service was told its stream was left"
     finally:
         served.stop()
     assert [r["id"] for r in rows] == [1, 2]
-    assert served_shop.left.wait(10), "the service was told its stream was left"
 
 
 def test_a_stream_read_with_a_filter_reads_every_message(shop):

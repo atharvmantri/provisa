@@ -1528,8 +1528,8 @@ impl Source {
     }
 
     /// The rows of a read of table `name`, each batch sent as its messages come: a join's `keys`
-    /// fetched a batch at a time, a read filtered on a key column the proto fetches rows by sent
-    /// as that fetch, any other read the table's method with `inputs` as its request.
+    /// fetched a batch at a time (by_keys, as the Python loader fetches them), any other read the
+    /// table's method with `inputs` as its request.
     pub async fn pages(
         &self,
         name: &str,
@@ -1546,16 +1546,12 @@ impl Source {
             .clone();
         let plan = match keys {
             Some(keys) => self.keyed(name, &table, keys)?,
-            None => match filtered(&table, context, &inputs)? {
-                Some((column, values)) => Plan::Keys {
-                    column,
-                    wanted: Vec::new(),
-                    values,
-                },
-                None => Plan::Method {
-                    inputs,
-                    limit: limited(&table, context),
-                },
+            // A filter on a key column is not sent as a fetch: a fetch asks for a page of as
+            // many rows as keys, which holds every row only where the key is unique. The method is
+            // called as the Python client calls it, and the engine filters what it answers.
+            None => Plan::Method {
+                inputs,
+                limit: limited(&table, context),
             },
         };
         let read = Reading {
@@ -1648,45 +1644,6 @@ fn wire_key(value: &Value) -> Result<Option<Key>, Raised> {
     }
 }
 
-/// The key values a read's filters hold its rows to -- the first `eq` or `in` on a column the
-/// proto fetches rows by -- when the read gives its method no input: a fetch's request is the
-/// keys alone.
-fn filtered(
-    table: &Table,
-    context: &Value<'static>,
-    inputs: &Map<'static>,
-) -> Result<Option<(String, Vec<Value<'static>>)>, Raised> {
-    if inputs.iter().any(|(_, v)| !matches!(v, Value::Null)) {
-        return Ok(None);
-    }
-    let Some(Value::List(filters)) = context.get("filters") else {
-        return Ok(None);
-    };
-    for filter in filters {
-        let Some(column) = filter.get("column").and_then(Value::as_str) else {
-            continue;
-        };
-        if !table.fetches.iter().any(|(c, _)| c == column) {
-            continue;
-        }
-        let value = filter.get("value").cloned().unwrap_or(Value::Null);
-        let values = match (filter.get("op").and_then(Value::as_str), value) {
-            (Some("eq"), value) => vec![value],
-            (Some("in"), Value::List(values)) => values,
-            _ => continue,
-        };
-        let mut seen = HashSet::new();
-        let mut kept = Vec::new();
-        for value in values {
-            let known = wire_key(&value)?;
-            if known.is_none() || seen.insert(known) {
-                kept.push(value);
-            }
-        }
-        return Ok(Some((column.to_owned(), kept)));
-    }
-    Ok(None)
-}
 
 /// The rows a stream is ended after: a read's limit, where it has no filter and no order, so its
 /// first rows are the ones the statement keeps.
@@ -1850,14 +1807,7 @@ impl Reading {
                 let Some(found) = wire_key(&held)? else { continue };
                 let Some(asked_value) = asked.get(&found) else { continue };
                 value::set(&mut row, Cow::Owned(column.as_bytes().to_vec()), asked_value.clone());
-                if wanted.is_empty() {
-                    pending.push((row, None));
-                } else {
-                    matched.entry(found).or_default().push(row);
-                }
-            }
-            if !self.flush(&mut pending, sent).await? {
-                return Ok(());
+                matched.entry(found).or_default().push(row);
             }
         }
         for (hashed, found) in wanted {
