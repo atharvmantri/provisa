@@ -1,0 +1,247 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 2e7a9b14-6d3f-4c81-a5e0-8f12c4b97d36
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A Redis source as a built-in code source (REQ-2489): its tables (declared, and recorded from the
+key prefixes it is registered from), each read compiled into a plan in Redis's own query form, its
+password held as a declared secret, and its code written only on an engine with no native Redis
+connector of its own."""
+
+# Requirements: REQ-2489, REQ-2486, REQ-2234
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.codesource.bundle import BundleRefused
+from provisa.redis import code_source as rc
+
+pytestmark = pytest.mark.unit
+
+DECLARED = {
+    "name": "status",
+    "key_pattern": "st:*",
+    "key_column": "id",
+    "value_type": "string",
+}
+
+
+def _context(**given) -> dict:
+    return {"filters": [], "order_by": [], "limit": None, "columns": ["key", "name"], **given}
+
+
+def _config(mapping: dict) -> dict:
+    return rc.configuration(rc.Server("redis.example", 6379, None), mapping)
+
+
+AGENTS = {rc.SERVED_TABLES: {"agent": [["key", "varchar"], ["name", "varchar"]]}}
+
+
+def test_tables_are_the_declared_and_the_recorded():
+    tables = rc.tables_of({"tables": [DECLARED], **AGENTS})
+    assert sorted(tables) == ["agent", "status"]
+    assert tables["status"]["columns"] == [
+        {"name": "id", "field": None, "decoding": "text"},
+        {"name": "value", "field": None, "decoding": "text"},
+    ]
+    assert tables["agent"]["key_pattern"] == "agent:*"
+    assert [c["name"] for c in tables["agent"]["columns"]] == ["key", "name"]
+
+
+def test_a_registered_prefix_table_is_recorded_once():
+    registered = [
+        {
+            "table_name": "agent",
+            "columns": [
+                {"column_name": "key", "data_type": "varchar", "native_filter_type": None},
+                {"column_name": "team", "data_type": "varchar", "native_filter_type": None},
+            ],
+        },
+        {"table_name": "status", "columns": []},  # declared: served from its declaration
+    ]
+    mapping = {"tables": [DECLARED], **AGENTS}
+    wanted = rc.served_tables(mapping, registered)
+    assert wanted == {"agent": [["key", "varchar"], ["name", "varchar"], ["team", "varchar"]]}
+    assert rc.served_tables({**mapping, rc.SERVED_TABLES: wanted}, registered) is None
+
+
+def test_an_odd_prefix_and_field_are_served():
+    config = _config({rc.SERVED_TABLES: {"user-sessions": [["key", "varchar"], ["a b", "text"]]}})
+    manifest = rc.RedisCode(config).manifest()
+    assert manifest.export("user-sessions") is not None
+
+
+def test_a_column_of_no_redis_type_is_refused_by_name():
+    with pytest.raises(rc.ConfigRefused, match="'blob'"):
+        _config({rc.SERVED_TABLES: {"agent": [["key", "varchar"], ["photo", "blob"]]}})
+
+
+def test_an_equality_on_the_key_names_the_keys():
+    plan = rc.compiled_read(
+        _config(AGENTS),
+        "agent",
+        _context(
+            filters=[
+                {"column": "key", "op": "in", "value": ["agent:2", "agent:1", "agent:2"]},
+                {"column": "key", "op": "eq", "value": "agent:2"},
+            ],
+            limit=5,
+        ),
+    )
+    assert plan["keys"] == ["agent:2"]
+    assert plan["columns"] == ["name"]
+    assert plan["limit"] == 5
+
+
+def test_a_like_on_the_key_narrows_the_match():
+    plan = rc.compiled_read(
+        _config(AGENTS),
+        "agent",
+        _context(filters=[{"column": "key", "op": "like", "value": "agent:1%"}]),
+    )
+    assert plan["keys"] is None
+    assert plan["match"] == "agent:1*"
+    assert plan["where"] == [{"column": "key", "op": "like", "values": ["agent:1%"]}]
+
+
+def test_a_like_is_globbed_with_redis_specials_escaped():
+    assert rc.like_glob("a*b_c%") == "a\\*b*c*"
+    assert rc.like_glob("50\\%[x]?") == "50%\\[x\\]\\?"
+
+
+def test_a_filter_redis_has_no_form_for_keeps_no_limit():
+    plan = rc.compiled_read(
+        _config(AGENTS),
+        "agent",
+        _context(filters=[{"column": "name", "op": "gt", "value": "B"}], limit=3),
+    )
+    assert plan["where"] == []
+    assert plan["limit"] is None
+    assert plan["match"] == "agent:*"
+
+
+def test_an_order_keeps_no_limit():
+    plan = rc.compiled_read(
+        _config(AGENTS),
+        "agent",
+        _context(order_by=[{"column": "name", "descending": False, "nulls_first": False}], limit=3),
+    )
+    assert plan["limit"] is None
+
+
+def test_a_typed_columns_filter_is_left_to_the_engine():
+    config = _config({rc.SERVED_TABLES: {"t": [["key", "varchar"], ["n", "integer"]]}})
+    plan = rc.compiled_read(
+        config,
+        "t",
+        _context(columns=["n"], filters=[{"column": "n", "op": "eq", "value": "5"}], limit=1),
+    )
+    assert plan["where"] == []
+    assert plan["limit"] is None
+
+
+def test_a_zset_table_is_refused_at_its_read():
+    config = _config(
+        {
+            "tables": [
+                {
+                    "name": "z",
+                    "key_pattern": "z:*",
+                    "key_column": "k",
+                    "value_type": "zset",
+                    "columns": [{"name": "m", "data_type": "VARCHAR"}],
+                }
+            ]
+        }
+    )
+    with pytest.raises(rc.ReadRefused, match="zset"):
+        rc.compiled_read(config, "z", _context(columns=["k"]))
+
+
+def test_the_password_is_held_as_its_declared_secret(tmp_path):
+    found = rc.Server("redis.example", 6379, "${secret:redis}")
+    assert rc.declared_secrets(found) == {"credential": "${secret:redis}"}
+    rc.write_code(tmp_path, rc.configuration(found, AGENTS))
+    assert rc.load_config(tmp_path)["password"] == {"$secret": "credential"}
+    assert rc.RedisCode.load(tmp_path).operations()["password"] == {"$secret": "credential"}
+
+
+def test_a_literal_password_is_refused():
+    with pytest.raises(BundleRefused, match="reference"):
+        rc.declared_secrets(rc.Server("redis.example", 6379, "plain"))
+
+
+def test_a_source_names_its_host_and_port():
+    with pytest.raises(rc.ConfigRefused, match="host"):
+        rc.server(None, 6379, None)
+    assert rc.server("redis.example", 6380, "").password is None
+
+
+@pytest.mark.parametrize(
+    ("build", "written"),
+    [("build_trino_engine", False), ("build_duckdb_engine", True), ("build_pg_engine", True)],
+)
+def test_the_code_is_written_only_where_no_native_connector_reads_redis(build, written):
+    from provisa.codesource.builtin import written_here
+    from provisa.federation import engine as engine_module
+
+    state = SimpleNamespace(
+        federation_engine=SimpleNamespace(engine=getattr(engine_module, build)())
+    )
+    assert written_here(state, "redis") is written
+    assert written_here(state, "openapi") is True  # a land reach is no native connector
+
+
+def _source(source_type: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=f"{source_type}-src",
+        type=SimpleNamespace(value=source_type),
+        federation_hints={},
+        mapping={"code": {"kind": "builtin"}},
+    )
+
+
+def test_trino_keeps_its_redis_connector():
+    from provisa.federation import engine as engine_module
+    from provisa.federation import trino_connectors
+
+    engine = engine_module.build_trino_engine()
+    assert "redis" not in engine.code_host_types
+    chosen = engine.connector_for_source(_source("redis"))
+    assert isinstance(chosen, trino_connectors.TrinoRedisConnector)
+
+
+@pytest.mark.parametrize("build", ["build_duckdb_engine", "build_pg_engine"])
+def test_redis_is_attached_through_the_code_host_where_no_native_connector_is(build):
+    from provisa.federation import engine as engine_module
+    from provisa.federation.codehost_connectors import CodeHost
+
+    engine = getattr(engine_module, build)()
+    assert "redis" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_source("redis")), CodeHost)
+
+
+def test_a_save_on_an_engine_reading_redis_natively_writes_no_code(monkeypatch):
+    """On Trino a Redis source is saved as it is: nothing is written, and Redis is not reached
+    (its host here resolves nowhere)."""
+    import asyncio
+
+    from provisa.api.admin._code_source_registration import record_code
+    from provisa.codesource import builtin
+
+    monkeypatch.setattr(builtin, "read_natively", lambda state, source_type: True)
+    mapping: dict = {}
+    reached = builtin.Reached("redis", 6379, "", "", "plain-password")
+    assert (
+        asyncio.run(record_code("r", "redis", mapping, None, base_url=None, reached=reached))
+        is None
+    )
+    assert mapping == {}

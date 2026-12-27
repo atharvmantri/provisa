@@ -4,11 +4,14 @@
 use std::sync::Arc;
 
 use arrow::datatypes::Schema;
+use arrow::record_batch::RecordBatch;
+use tokio::sync::mpsc;
 
 use crate::document::Document;
 use crate::graphql;
 use crate::openapi::{self, Read};
 use crate::python::Raised;
+use crate::redis;
 use crate::secret::Asked;
 use crate::trino;
 use crate::value::{Map, Value};
@@ -18,6 +21,8 @@ pub enum Source {
     Graphql(graphql::Source),
     /// REQ-2486: its table reads are paged to the caller as they come (host.rs).
     Trino(trino::Source),
+    /// REQ-2489: its table reads are sent a SCAN page at a time as they come (host.rs).
+    Redis(redis::Source),
 }
 
 impl Source {
@@ -26,6 +31,7 @@ impl Source {
         match value.get("type").and_then(Value::as_str) {
             Some("graphql_remote") => graphql::Source::read(value).map(Self::Graphql),
             Some("trino") => trino::Source::read(value).map(Self::Trino),
+            Some("redis") => redis::Source::read(value).map(Self::Redis),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
             }
@@ -37,6 +43,7 @@ impl Source {
             Self::OpenApi(source) => source.is_table(name),
             Self::Graphql(source) => source.is_table(name),
             Self::Trino(source) => source.is_table(name),
+            Self::Redis(source) => source.is_table(name),
         }
     }
 
@@ -44,7 +51,23 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.is_command(name),
             Self::Graphql(source) => source.is_command(name),
-            Self::Trino(_) => false,
+            Self::Trino(_) | Self::Redis(_) => false,
+        }
+    }
+
+    /// REQ-2486, REQ-2489: the batches of a table read a source sends as they come (a Trino
+    /// source's pages, a Redis source's SCAN pages); None for a source whose reads are whole.
+    pub async fn pages(
+        &self,
+        name: &str,
+        context: &Value<'static>,
+        schema: Arc<Schema>,
+        asked: &Asked,
+    ) -> Option<Result<mpsc::Receiver<Result<RecordBatch, Raised>>, Raised>> {
+        match self {
+            Self::Trino(source) => Some(source.pages(name, context, schema, asked).await),
+            Self::Redis(source) => Some(source.pages(name, context, schema, asked).await),
+            Self::OpenApi(_) | Self::Graphql(_) => None,
         }
     }
 
@@ -71,7 +94,7 @@ impl Source {
                     .await
             }
             // A Trino table's rows are paged to the caller (host.rs), never read whole here.
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Redis(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -85,7 +108,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.query(name, given, schema, asked).await,
             Self::Graphql(source) => source.query(name, given, schema, asked).await,
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Redis(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -98,7 +121,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.command(name, given, asked).await,
             Self::Graphql(source) => source.command(name, given, asked).await,
-            Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Redis(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -111,7 +134,7 @@ impl Source {
         asked: &Asked,
     ) -> Result<Read, Raised> {
         match self {
-            Self::OpenApi(_) | Self::Trino(_) => Err(Self::served_by_pages(name)),
+            Self::OpenApi(_) | Self::Trino(_) | Self::Redis(_) => Err(Self::served_by_pages(name)),
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
         }
     }

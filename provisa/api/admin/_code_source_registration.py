@@ -64,11 +64,13 @@ async def record_code(
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
     from provisa.codesource.bundle import BundleRefused
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.builtin import written_here
     from provisa.codesource.source import CODE_SOURCE_TYPES, context_for, forget, prepare
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
-    if source_type in BUILTIN_TYPES:
+    # REQ-2489: a built-in type the bound engine reads with a native connector of its own (Redis
+    # on Trino) is saved as it is, no code written for it.
+    if written_here(state, source_type):
         return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None

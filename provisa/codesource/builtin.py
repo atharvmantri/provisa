@@ -104,8 +104,8 @@ class Reached:
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``.
-REACHED_TYPES = frozenset({"trino"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2489: Redis.
+REACHED_TYPES = frozenset({"trino", "redis"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -114,6 +114,19 @@ def reached_of(source_type: str, row: dict) -> Reached | None:
     if source_type in REACHED_TYPES:
         return Reached.of_row(row)
     return None
+
+
+def read_natively(state: Any, source_type: str) -> bool:
+    """REQ-2489, REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in
+    place with a native connector of its own (Trino's Redis connector): a source of such a type is
+    no built-in code source on it, and its code is never written."""
+    return state.federation_engine.engine.reads_natively(source_type)
+
+
+def written_here(state: Any, source_type: str) -> bool:
+    """Whether a source of ``source_type`` is saved as a built-in code source on the bound engine:
+    a built-in type the engine reads with no native in-place connector of its own."""
+    return source_type in BUILTIN_TYPES and not read_natively(state, source_type)
 
 
 def is_builtin(source_type: str, mapping: dict | None) -> bool:
@@ -230,6 +243,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         trino = module.TrinoCode.load(directory)
         manifest = trino.manifest()
         return manifest, trino.host_command(directory, manifest)
+    if source_type == "redis":  # REQ-2489
+        redis = module.RedisCode.load(directory)
+        manifest = redis.manifest()
+        return manifest, redis.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -427,6 +444,19 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+def _redis_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2489: a Redis source's code, its tables the ones its mapping declares and records
+    (redis.code_source.tables_of); its declared secrets. Nothing is read from Redis."""
+    from provisa.redis.code_source import configuration, declared_secrets, server, write_code
+
+    if reached is None:
+        raise ValueError("a Redis source's code is written from its host and port")
+    found = server(reached.host, reached.port, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before anything is written
+    write_code(directory, configuration(found, mapping))
+    return secrets
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -443,6 +473,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "redis":
+            secrets = _redis_code(directory, mapping, reached)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none

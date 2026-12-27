@@ -437,6 +437,15 @@ class FederationEngine:  # REQ-840
             )
         return connector
 
+    def reads_natively(self, source_type: str) -> bool:
+        """REQ-2489, REQ-2486 (amended 2026-12-26): whether this engine reads ``source_type`` in
+        place with a native connector of its own (Trino's Redis connector), which wins over the
+        type's built-in code source; a land reach (FETCH) reads nothing in place."""
+        from provisa.federation.codehost_connectors import CodeHost
+
+        found = self.connectors.get(source_type)
+        return found is not None and not isinstance(found, CodeHost) and found.reads_in_place
+
     @property
     def code_host_types(self) -> frozenset[str]:
         """REQ-2100: the code source types whose built hosts this engine attaches; REQ-2267: the

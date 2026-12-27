@@ -610,6 +610,11 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     if not declared:
         return {}
     from provisa.api.app import state
+    from provisa.codesource.builtin import read_natively
+
+    # REQ-2489: a built-in type the bound engine reads with a native connector of its own (Redis
+    # on Trino) has no code written for it.
+    declared = [src for src in declared if not read_natively(state, src.type.value)]
     from provisa.codesource.source import context_for, forget
 
     ctx = await context_for(state)

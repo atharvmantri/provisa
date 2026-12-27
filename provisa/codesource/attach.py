@@ -414,6 +414,22 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
             log.exception("source %r: its built-in code could not be brought to its record", sid)
 
 
+def _records_registered(state: Any, source_id: str, source_type: str, mapping: dict) -> bool:
+    """REQ-2489: whether the Redis source ``source_id`` has a table registered from a key prefix
+    that its code does not serve yet; when it has, the tables to serve are recorded in
+    ``mapping`` (in place), its code to be written again from it."""
+    if source_type != "redis":
+        return False
+    from provisa.redis.code_source import SERVED_TABLES, served_tables
+
+    registered = [t for t in state.tables if t["source_id"] == source_id]
+    wanted = served_tables(mapping, registered)
+    if wanted is None:
+        return False
+    mapping[SERVED_TABLES] = wanted
+    return True
+
+
 async def _prepared_dev_source(
     state: Any, org_id: str, source_id: str, row: dict, ctx: Any, graphql_remote_config: Any
 ) -> Any:  # a provisa.codesource.source.Prepared
@@ -425,9 +441,11 @@ async def _prepared_dev_source(
     from provisa.codesource.source import prepare as prepare_code
 
     source_type, mapping = row["type"], row["mapping"]
+    registered_anew = _records_registered(state, source_id, source_type, mapping)  # REQ-2489
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
         or (is_builtin(source_type, mapping) and not written(org_id, source_id))
+        or registered_anew
     ):
         # REQ-2267: config-declared built-in source not yet saved through the admin path,
         # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
