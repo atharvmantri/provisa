@@ -134,7 +134,7 @@ async def sql_client(monkeypatch):
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {"pg": "postgresql"}
     app_mod.state.source_dialects = {"pg": "postgres"}
-    tables = [
+    app_mod.state.tables = [
         {
             "id": 1,
             "source_id": "pg",
@@ -154,8 +154,6 @@ async def sql_client(monkeypatch):
             ],
         }
     ]
-    # Undone after the test, so no later one reads its table (monkeypatch).
-    monkeypatch.setattr(app_mod.state, "tables", tables, raising=False)
     app_mod.state.source_pools = handed(MagicMock())
     # REQ-913: the pg source's driver binds as psycopg does.
     app_mod.state.source_pools.bind_style = lambda _source_id: PYFORMAT
@@ -181,6 +179,7 @@ async def sql_client(monkeypatch):
     app_mod.state.roles = {}
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {}
+    app_mod.state.tables = []
     app_mod.state.source_dialects = {}
     app_mod.state.source_pools = SourcePool()
 

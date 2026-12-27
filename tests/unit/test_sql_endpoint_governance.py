@@ -138,7 +138,7 @@ async def sql_client(monkeypatch):
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {"pg": "postgresql"}
     app_mod.state.source_dialects = {"pg": "postgres"}
-    tables = [
+    app_mod.state.tables = [
         {
             "id": 1,
             "source_id": "pg",
@@ -150,8 +150,6 @@ async def sql_client(monkeypatch):
             ],
         }
     ]
-    # Undone after the test, so no later one reads its table (monkeypatch).
-    monkeypatch.setattr(app_mod.state, "tables", tables, raising=False)
     # The source's driver binds as PostgreSQL's: a DIRECT statement is written in its bind style.
     app_mod.state.source_pools = handed(MagicMock())
     app_mod.state.source_pools.bind_style.return_value = style_of("postgresql")
@@ -176,6 +174,7 @@ async def sql_client(monkeypatch):
     app_mod.state.roles = {}
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {}
+    app_mod.state.tables = []
     app_mod.state.source_dialects = {}
     app_mod.state.schema_build_cache = _prev_schema_build_cache
     app_mod.state.source_pools = SourcePool()
