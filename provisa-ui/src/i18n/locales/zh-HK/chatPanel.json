@@ -115,6 +115,11 @@
         "tip": "Polly 可以和你一起逐步解決這個問題。",
         "request": "幫我得到這個問題的答案：{{question}}"
       }
-    }
+    },
+    "retry": "重試",
+    "editResend": "編輯並重新傳送",
+    "openInEditor": "在 {{language}} 編輯器中開啟",
+    "openQuery": "在其編輯器中開啟查詢",
+    "insertAtCursor": "在游標處插入"
   }
 }

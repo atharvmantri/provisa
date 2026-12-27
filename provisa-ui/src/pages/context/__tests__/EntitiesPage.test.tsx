@@ -66,7 +66,15 @@ const textApi = vi.hoisted(() => ({
     can_scan: false,
   })),
   fetchTextScanSettings: vi.fn(async () => ({
-    types: [{ type: "ORG", entity: null, handling: "ignore" }],
+    types: [
+      {
+        type: "organization",
+        entity: "text_organization",
+        labels: ["ORG"],
+        handling: "ignore",
+        resolve_against: [],
+      },
+    ],
     placement: "server",
     budget: 200,
     entities: ["party"],

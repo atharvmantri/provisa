@@ -54,6 +54,7 @@ import type { Source } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { cdcTransportApplicable, sourceChangeSignals } from "../liveCapability";
 import {
+  BACKEND_TYPE,
   BRAND_CARRIER,
   brandSetupDefaults,
   CATEGORIES,
@@ -381,7 +382,8 @@ export function SourcesPage() {
       : emptySourceForm(),
   );
   // Whether the server says a source of this kind states its Cache TTL itself (REQ-1907).
-  const cacheTtlRequired = useCacheTtlRequired(form.type);
+  // Asked of the type the picker's entry registers as (REQ-2492).
+  const cacheTtlRequired = useCacheTtlRequired(BACKEND_TYPE[form.type]);
   // REQ-824: source-level CDC transport (Debezium), entered once per source
   const [cdc, setCdc] = useState<CdcState>({ ...EMPTY_CDC });
   const [authType, setAuthType] = useState("none");

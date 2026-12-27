@@ -61,6 +61,7 @@ export function ChatConversation({
   under,
   stepsInline = false,
   onLeave,
+  answerActions = false,
 }: {
   session: ChatSession;
   /** The messages shown: the last of them, where only what was just said is; else all. */
@@ -86,6 +87,8 @@ export function ChatConversation({
   stepsInline?: boolean;
   /** Told before the chat sends the person to another page. */
   onLeave?: () => void;
+  /** REQ-2433: its answers offer Retry, Edit and resend, and their queries' editors (Polly's). */
+  answerActions?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -117,6 +120,10 @@ export function ChatConversation({
     saveEdit,
     sendQueued,
     unqueue,
+    lastAsked,
+    retry,
+    editLast,
+    endEdit,
   } = session;
 
   // REQ-2114: a file the person attaches is read into this browser session and sent with every
@@ -225,6 +232,18 @@ export function ChatConversation({
     setDraft(text);
   };
 
+  // REQ-2433, EDIT AND RESEND: the question goes back in the prompt box, which takes focus with the
+  // caret at its end.
+  const editLastQuestion = () => {
+    const text = session.messages[lastAsked].text;
+    if (draft === text) {
+      const box = textareaRef.current!;
+      box.focus();
+      box.setSelectionRange(text.length, text.length);
+    } else caretAfterInsert.current = text.length;
+    editLast();
+  };
+
   // REQ-1821: the tool-call log has a max height (it can grow long over a multi-step turn), so it
   // needs to auto-scroll to the newest entry the same way the message list would, rather than
   // leaving new badges to appear below the visible area.
@@ -323,6 +342,7 @@ export function ChatConversation({
           me={me}
           answeredBy={answeredBy}
           under={under}
+          actions={answerActions ? { lastAsked, retry, editLast: editLastQuestion } : undefined}
           steps={stepsInline}
         />
         {messages.length > 0 && offeredBlock}
@@ -430,7 +450,10 @@ export function ChatConversation({
         value={draft}
         onChange={(e) => {
           if (draft === "" && showFollowUps) setFollowUpsHiddenFor(lastMessage);
-          setDraft(e.currentTarget.value);
+          const value = e.currentTarget.value;
+          setDraft(value);
+          // REQ-2433: emptied, the box no longer holds the question put back by Edit and resend.
+          if (value.trim() === "") endEdit();
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {

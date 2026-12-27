@@ -86,6 +86,7 @@ from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
+from provisa.nl.sql_group_by import PIVOT_GUIDANCE
 from provisa.core.org_secrets import (
     NO_KEY,
     AiKeyRequired,
@@ -1626,6 +1627,11 @@ _GUIDANCE = (
     "search_reference_library, answer from the passages it returns and cite each one you use by "
     "its path (document > part > chapter > section), with its page when it has one, and only "
     "those you use. "
+    # REQ-2433: the reader opens a query shown in an answer in its editor, or inserts it there. A
+    # section of its own, naming no tool, so every reader's guidance keeps it (REQ-2246).
+    + CUT
+    + "Show every query you write in a code block tagged with its language (```sql, ```graphql, "
+    "```cypher or ```sparql). "
     # REQ-2467: a wrong or missing answer, fixed at its source.
     + CUT
     + improvement_tools.GUIDANCE
@@ -1943,7 +1949,9 @@ _GUIDANCE = (
     "Ask your data does and hands back a ready query per surface. Only fall back to the per-table lookups "
     "below for a plain single-table browse with no aggregation.\n"
     "- SQL: your existing schema/table/column names (from list_tables/describe_table) ARE the "
-    "real SQL-plane names already — no extra lookup needed. Give a query a name when the surface "
+    "real SQL-plane names already — no extra lookup needed. "
+    + PIVOT_GUIDANCE
+    + " Give a query a name when the surface "
     "supports it (GraphQL: `query Name { ... }` instead of an anonymous `{ ... }`) — good practice, "
     "and it makes the request traceable in logs.\n"
     "- GraphQL: call graphql_field_names for the table first (its SQL-plane name is usually "

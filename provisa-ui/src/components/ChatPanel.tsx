@@ -294,6 +294,7 @@ export function ChatPanel() {
           offered={offered}
           onOfferDone={() => setOffered(null)}
           onLeave={closePolly}
+          answerActions
         />
         <ChatChoice session={session} />
       </Box>

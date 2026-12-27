@@ -18,6 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { SourceLoadManagementPanel } from "../SourceLoadManagementPanel";
 import type { SourceFormState } from "../SourceFormFields";
 import { forgetSourceKinds } from "../sourceKind";
+import { BACKEND_TYPE } from "../constants";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -454,6 +455,49 @@ describe("for a kind the server says is PUSH", () => {
     expect(await screen.findByTestId("source-reach-label")).toHaveTextContent(
       "Pull (a copy Provisa refreshes)",
     );
+    asked.mockRestore();
+  });
+});
+
+// REQ-2492: the form holds the picker's entry -- a brand (stripe), an alias (grpc), Kaggle -- while
+// the server knows each fact of the type that entry registers as (run 52038142177: the Stripe and
+// gRPC forms showed no reach, asked by the entry's own name).
+describe("for a picker entry registered as another type", () => {
+  beforeEach(() => forgetSourceKinds());
+  const ENTRIES = Object.entries(BACKEND_TYPE).filter(([entry, type]) => entry !== type);
+
+  it("names such entries: brands, aliases and Kaggle", () => {
+    expect(Object.fromEntries(ENTRIES)).toMatchObject({
+      stripe: "openapi",
+      grpc: "grpc_remote",
+      kaggle: "files",
+    });
+  });
+
+  it.each(ENTRIES)("asks the server of %s as %s and shows its reach", async (entry, type) => {
+    const asked = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const kind = decodeURIComponent(String(url).split("/admin/source-kinds/")[1]);
+      // The server's reach is of registered types only: an entry's own name has none.
+      return new Response(
+        JSON.stringify({
+          cache_ttl_required: false,
+          sentinel_path: true,
+          tables_land: true,
+          live_only: false,
+          push_cadence: null,
+          ...(kind === type ? { reach: "pull" } : {}),
+        }),
+      );
+    });
+    renderInForm(
+      <SourceLoadManagementPanel form={{ ...FORM, type: entry }} setForm={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("source-reach-label")).toHaveTextContent(
+      "Pull (a copy Provisa refreshes)",
+    );
+    expect(asked.mock.calls.map(([url]) => String(url))).toEqual([
+      `/admin/source-kinds/${encodeURIComponent(type)}`,
+    ]);
     asked.mockRestore();
   });
 });
