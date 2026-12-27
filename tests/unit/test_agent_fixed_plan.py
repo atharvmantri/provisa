@@ -144,9 +144,10 @@ async def test_a_fixed_plan_runs_its_steps_with_other_values_and_no_model(
     assert len(model.calls()) == asked_model  # no model was called
     assert first == again == [{"region": "south", "total": 3400000}]
     assert summary == [{"text": "The south leads with 3.4 million."}]
+    # Each statement runs as the chat runs one, its identifiers quoted, its $1 bound apart.
     assert [(d.sql, d.params) for d in data[:2]] == [
-        ("SELECT region, total FROM sales.orders WHERE region = $1", ["south"]),
-        (DRIVERS[1]["sql"], None),
+        ('SELECT "region", "total" FROM "sales"."orders" WHERE "region" = $1', ["south"]),
+        ('SELECT "name", "value", "unit" FROM "sales"."drivers"', None),
     ]
     # Chat shows each step, as it shows one the model took.
     steps = [(e["type"], e["name"]) for e in shown[-1] if e["type"] in ("tool_use", "tool_result")]
