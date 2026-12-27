@@ -771,7 +771,9 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source_type", ["elasticsearch", "redis", "cassandra", "prometheus"])
+# REQ-2491: prometheus is read live through its built-in code source on DuckDB, so it is no longer
+# among the types the engine lands: test_a_prometheus_source_read_live_needs_no_landing_clock.
+@pytest.mark.parametrize("source_type", ["elasticsearch", "redis", "cassandra"])
 @pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
 async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
     control_plane, monkeypatch, source_type, signal
@@ -795,6 +797,24 @@ async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
                 await landing_ttl_refusal(conn, "s", source=_s(signal, 300), table=_t(None, None))
                 is None
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
+async def test_a_prometheus_source_read_live_needs_no_landing_clock(
+    control_plane, monkeypatch, signal
+):
+    """REQ-2491: the DuckDB engine reads a Prometheus source live through its built-in Rust code
+    source, so its ttl / ttl_probe tables land only where the operator's settings say so, and are
+    saved without a landing clock otherwise."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
+    async with _db(control_plane, source_type="prometheus", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            assert await landing_ttl_refusal(conn, "s", table=_t(signal, None)) is None
 
 
 @pytest.mark.asyncio

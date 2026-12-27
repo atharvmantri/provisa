@@ -353,8 +353,9 @@ def test_a_timestamp_bound_narrows_the_range_on_the_python_clients_grid(read, bo
     worker_params = served.requests[0][1]
     python_params = served.requests[1][1]
     assert worker_params["step"] == python_params["step"]
-    assert float(worker_params["start"][0]) >= float(python_params["start"][0])
-    assert float(worker_params["end"][0]) <= float(python_params["end"][0])
+    # Within the Python client's range, as Prometheus reads both (to the millisecond).
+    assert _instant(worker_params["start"][0]) >= _instant(python_params["start"][0])
+    assert _instant(worker_params["end"][0]) <= _instant(python_params["end"][0])
 
 
 def test_bounds_no_point_of_the_range_is_within_make_no_call(read):
