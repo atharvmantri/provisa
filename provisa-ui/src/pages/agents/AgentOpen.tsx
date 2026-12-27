@@ -59,6 +59,7 @@ import { MarkdownLink } from "../../components/DocsLink";
 import { RelativeTime } from "../../components/RelativeTime";
 import { RoutePageHelp } from "../../components/RoutePageHelp";
 import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
+import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
 import {
@@ -176,6 +177,8 @@ export function AgentOpen({
   // Asked beside the results, so what they last changed has been seen.
   const askHere = (question: string) => {
     setChanged(NONE);
+    // REQ-2432: on Ask, a similar question asked again this session offers a Polly hint.
+    if (offer.shipped) askedInPlainEnglish(question);
     session.say(question);
   };
   const setSetting = async (name: string, value: AgentValue) => {

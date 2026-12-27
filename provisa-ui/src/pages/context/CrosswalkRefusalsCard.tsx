@@ -14,6 +14,10 @@ import { fetchCrosswalkRefusals } from "../../api/entities";
 import { Body, CountLine, HealthCard } from "./HealthCard";
 import { useViewRead } from "./healthReads";
 
+/** REQ-2281: a row whose entity is empty names none (its reason is unknown_entity). */
+const rowLabel = (entity: string | null) =>
+  entity ? "contextHealth.crosswalkRow" : "contextHealth.crosswalkRowNoEntity";
+
 /** REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): each row of a table marked as an MDM
  * mapping that is not applied, with its table, the record it names, why and its master id, listed
  * when in a domain the viewer reaches and read whole; the rest counted. */
@@ -33,7 +37,7 @@ export function CrosswalkRefusalsCard() {
             {refusals.map((row, i) => (
               <Stack key={i} gap={0} data-testid={`health-crosswalk-row-${i}`}>
                 <Text size="sm" fw={500}>
-                  {t("contextHealth.crosswalkRow", {
+                  {t(rowLabel(row.entity), {
                     entity: row.entity,
                     domain: row.domain_id,
                     table: row.table_name,
