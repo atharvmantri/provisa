@@ -123,6 +123,7 @@ def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
         "contract": _CONTRACT,
         "other_domains": [d for d in domains if d != DOMAIN],
         "commands": [],
+        "hints": {},
         "instructions": _INSTRUCTIONS,
         "skills": [],
         "settings": _SETTINGS,
