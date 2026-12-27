@@ -2661,11 +2661,18 @@
           "name": "password",
           "at": "input",
           "secret": true
+        },
+        {
+          "name": "reach",
+          "at": "federationHintsJson",
+          "note": "'scan' reads it live through its built-in code; left out, a copy"
         }
       ],
       "note": "",
       "mapping_json": [],
-      "federation_hints": [],
+      "federation_hints": [
+        "reach"
+      ],
       "setup_flow": true
     },
     {
