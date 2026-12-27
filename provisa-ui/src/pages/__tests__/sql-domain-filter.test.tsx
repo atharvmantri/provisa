@@ -41,7 +41,7 @@ vi.mock("@uiw/react-codemirror", () => ({
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
 vi.mock("@codemirror/view", () => ({
-  EditorView: { lineWrapping: [], decorations: { of: () => [] } },
+  EditorView: { lineWrapping: [], decorations: { of: () => [] }, domEventHandlers: () => [] },
 }));
 
 // Only "sales" is checked — REQ-1723's regression is whether "ops-fact"/"ops-dim"/"ops-metric"

@@ -42,7 +42,7 @@ vi.mock("@uiw/react-codemirror", () => ({
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
 vi.mock("@codemirror/view", () => ({
-  EditorView: { lineWrapping: [], decorations: { of: () => [] } },
+  EditorView: { lineWrapping: [], decorations: { of: () => [] }, domEventHandlers: () => [] },
 }));
 
 // The navbar narrowed to "sales": the selection both NL entry points must send.
