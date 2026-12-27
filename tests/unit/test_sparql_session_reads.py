@@ -173,6 +173,17 @@ def test_an_edge_between_session_nodes_is_walked(monkeypatch):
     assert select(s, "SELECT ?x WHERE { ?x ex:knows ex:b }") == [{"x": URIRef(f"{EX}a")}]
 
 
+def test_a_filter_exists_over_a_session_edge_reads_the_session_relation(monkeypatch):
+    """FILTER EXISTS and FILTER NOT EXISTS of an edge between session nodes read the session's
+    relation inside the subquery, as the pattern outside it does (REQ-2135, REQ-2176)."""
+    s = _session(monkeypatch)
+    update(s, 'INSERT DATA { ex:a ex:knows ex:b ; ex:name "A" . ex:b ex:name "B" }')
+    kept = select(s, "SELECT ?n WHERE { ?x ex:name ?n FILTER EXISTS { ?x ex:knows ?y } }")
+    assert kept == [{"n": _s("A")}]
+    removed = select(s, "SELECT ?n WHERE { ?x ex:name ?n FILTER NOT EXISTS { ?x ex:knows ?y } }")
+    assert removed == [{"n": _s("B")}]
+
+
 def test_an_edge_to_a_model_row_reads_the_row_and_the_model_still_reads(monkeypatch):
     s = _session(monkeypatch)
     update(s, f"INSERT DATA {{ ex:a ex:likes <{P}/1> }}")
