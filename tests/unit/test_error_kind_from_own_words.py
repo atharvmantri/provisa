@@ -332,17 +332,19 @@ _ITS_RAISE = [
 
 
 def _statements(raises_with: str) -> list[BoundStatement | None]:
-    """A statement of Provisa's own, not known; one that writes the mark in its engine's raise; one
-    that calls a macro or a function of Provisa's, whose body writes it."""
+    """A statement of Provisa's own, not known; one that writes the mark in its engine's raise; on
+    DuckDB, one that calls a macro or a function of Provisa's, whose body writes it (every form of
+    Provisa's on Trino and ClickHouse writes it in the statement)."""
     message = f"'{MARK} {_IN_STATES}: ' || note || '{END}'"
     written = f"SELECT {raises_with}({message}) FROM t"
     if raises_with == "throwIf":
         written = f"SELECT throwIf(1, '{MARK} {_IN_STATES}: hello{END}') FROM t"
-    return [
-        None,
-        BoundStatement(written, (), None),
-        BoundStatement("SELECT pg_read_file(note) FROM t", (), None, of_a_role=True),
-    ]
+    statements: list[BoundStatement | None] = [None, BoundStatement(written, (), None)]
+    if raises_with == "error":
+        statements.append(
+            BoundStatement("SELECT pg_read_file(note) FROM t", (), None, of_a_role=True)
+        )
+    return statements
 
 
 @pytest.mark.parametrize(("raised", "raises_with"), _ITS_RAISE)
@@ -616,3 +618,97 @@ def test_duckdbs_duplicate_key_at_commit_is_a_unique_violation(key):
     assert str(told(raised)) == (
         "TransactionContext Error: Failed to commit: duplicate key value violates a unique constraint"
     )
+
+
+# -- a role's statement, not passed or not writing the mark ---------------------------------------
+
+#: Each engine's own raise of a value, as a role's statement can call it.
+_RAISES_A_VALUE = ["duckdb error", "trino fail", "clickhouse throwIf"]
+
+
+def _told_to_a_role(raised: Exception, statement: BoundStatement | None) -> tuple[Any, ...]:
+    err = told(raised, statement, of_a_role=True)
+    return getattr(err, "sqlstate", None), str(err)
+
+
+@pytest.mark.parametrize("engine", _RAISES_A_VALUE)
+def test_a_marked_value_of_a_role_with_no_statement_is_told_by_its_condition(engine):
+    """A role's query run with no statement passed: a value's mark chooses nothing."""
+    raised = _RAISED[engine]
+    marked = _told_to_a_role(raised(_marked(_IN_STATES)), None)
+    assert marked == _told_to_a_role(raised("abc"), None)
+    assert marked[0] != _IN_STATES and "hello" not in marked[1]
+
+
+@pytest.mark.parametrize("engine", ["trino fail", "clickhouse throwIf"])
+def test_a_marked_value_a_sources_view_raises_is_told_by_its_condition(engine):
+    """Trino and ClickHouse: every form of Provisa's writes its mark in the statement, so a raise
+    of a statement that writes none (a source's view's) is not Provisa's."""
+    statement = BoundStatement("SELECT e FROM vw", (), None, of_a_role=True)
+    raised = _RAISED[engine]
+    assert _told_as(raised(_marked(_IN_STATES)), statement) == _told_as(raised("abc"), statement)
+
+
+@pytest.mark.parametrize("engine", ["trino fail", "clickhouse throwIf"])
+def test_a_mark_with_another_sqlstate_than_the_statement_writes_is_not_honoured(engine):
+    other = sorted(STATES)[1]
+    written = f"SELECT f('{MARK} {other}: hello{END}') FROM t"
+    statement = BoundStatement(written, (), None, of_a_role=True)
+    raised = _RAISED[engine]
+    assert _told_as(raised(_marked(_IN_STATES)), statement) == _told_as(raised("abc"), statement)
+
+
+class _RaisingBackend:
+    """Stands in for DuckDB's backend: writes the statement as DuckDB's does, and raises
+    ``raised`` running it."""
+
+    def __init__(self, real: Any, raised: Exception) -> None:
+        self._real, self._raised = real, raised
+
+    def bound_physical(self, physical, values, *, wrap=None):
+        return self._real.bound_physical(physical, values, wrap=wrap)
+
+    def ctas_redirect(self, state, physical, output_format, values):
+        del state, physical, output_format, values
+        raise self._raised
+
+
+def _ctas_told(sql: str, raised: Exception) -> Exception:
+    import types
+
+    from provisa.api.org_runtime import OrgRuntime, SourcesRead
+    from provisa.federation.engine import build_duckdb_engine
+    from provisa.federation.execution_auth import GovernedPlanAuth
+    from provisa.federation.runtime import EngineRuntime
+    from provisa.pgwire._pipeline import _mint_stamp
+
+    runtime = OrgRuntime(org_id="default")
+    runtime.source_versions_now = {"crm": 3}
+    auth = GovernedPlanAuth(
+        _mint_stamp(), sources_read=SourcesRead(runtime, 5), sources=frozenset({"crm"})
+    )
+    engine = EngineRuntime(build_duckdb_engine(), types.SimpleNamespace())
+    engine._backend = _RaisingBackend(engine._backend, raised)  # noqa: SLF001
+    with pytest.raises(Exception) as caught:
+        engine.ctas_redirect(
+            sqlglot.parse_one(sql, read="duckdb"), "parquet", (), authorization=auth
+        )
+    return caught.value
+
+
+def test_a_marked_value_a_roles_redirected_query_raises_is_told_by_its_condition():
+    raised = _RAISED["duckdb error"]
+    sql = "SELECT error(note) FROM t"
+    marked = _ctas_told(sql, raised(_marked(_IN_STATES)))
+    plain = _ctas_told(sql, raised("abc"))
+    assert (getattr(marked, "sqlstate", None), str(marked)) == (
+        getattr(plain, "sqlstate", None),
+        str(plain),
+    )
+
+
+def test_the_mark_a_roles_redirected_query_writes_is_honoured():
+    """ctas_redirect tells an error by the statement it ran: a form's mark in it is Provisa's."""
+    sql = f"SELECT error('{MARK} {_IN_STATES}: ' || note || '{END}') FROM t"
+    err = _ctas_told(sql, _RAISED["duckdb error"](_marked(_IN_STATES)))
+    assert getattr(err, "sqlstate", None) == _IN_STATES
