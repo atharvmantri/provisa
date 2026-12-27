@@ -23,6 +23,9 @@ export interface OtherHostUse {
   name: string;
   saved_for: string[];
   used_for: string[];
+  /** Sent only when the secret goes to the code it was saved for with these settings changed
+   *  (`secret_hosts.settings_changed`): the two destinations then read alike. */
+  changed?: string[];
 }
 
 /** REQ-2457: the source whose code a destination is (a code source's secrets go to its code, not
@@ -32,17 +35,17 @@ export function codeSourceOf(destination: string): string | null {
   return found ? found[1] : null;
 }
 
-/** Each destination as the person reads it: a host as written, a code source's code in words. */
+/** Each destination as the person reads it, once: a host as written, a code source's code in
+ *  words (a secret given the same source's code twice, as its code changed, names it once). */
 export function shownDestinations(
   destinations: string[],
   codeOf: (source: string) => string,
 ): string {
-  return destinations
-    .map((d) => {
-      const source = codeSourceOf(d);
-      return source === null ? d : codeOf(source);
-    })
-    .join(", ");
+  const shown = destinations.map((d) => {
+    const source = codeSourceOf(d);
+    return source === null ? d : codeOf(source);
+  });
+  return [...new Set(shown)].join(", ");
 }
 
 type Asker = (uses: OtherHostUse[]) => Promise<boolean>;

@@ -61,13 +61,14 @@ export function SecretHostConfirm() {
           const saved = shownDestinations(use.saved_for, codeOf) || t("chatCredentials.nothingYet");
           const used = shownDestinations(use.used_for, codeOf);
           const toCode = use.used_for.some((d) => codeSourceOf(d) !== null);
+          const key = use.changed
+            ? "chatCredentials.otherHostSettings"
+            : toCode
+              ? "chatCredentials.otherHostCode"
+              : "chatCredentials.otherHost";
           return (
             <Text size="sm" key={use.name} style={WRAP} data-testid="secret-host-confirm-use">
-              {t(toCode ? "chatCredentials.otherHostCode" : "chatCredentials.otherHost", {
-                name: use.name,
-                saved,
-                used,
-              })}
+              {t(key, { name: use.name, saved, used, changed: use.changed?.join(", ") })}
             </Text>
           );
         })}

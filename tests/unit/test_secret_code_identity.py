@@ -137,6 +137,52 @@ async def test_an_update_that_changes_only_a_setting_asks_again(admin):  # noqa:
     assert refused is not None and refused.code == "secrets.other_host"
 
 
+async def _updated(monkeypatch, info, before: dict, after: dict):
+    """An updateSource of source ``rates`` from ``before`` to ``after``, as its code was pinned."""
+
+    async def _nothing_beside(_conn, _source_id):
+        return {}
+
+    monkeypatch.setattr(sh, "api_settings", _nothing_beside)
+    stored = {"id": "rates", "type": "python", "mapping": before, "base_url": None}
+    given = _given("rates", after)
+    return await sh.source_refusal(info, given, stored=stored, conn=object(), pinned=after)
+
+
+async def test_an_update_that_changes_only_settings_names_them(admin, monkeypatch):  # noqa: F811
+    """The question about it names the code once and says which settings changed (review 4 F6):
+    otherwise it reads "saved for the code of source rates, given to the code of source rates"."""
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    before = {**_git("1" * 64), "settings": {"endpoint": "https://a.example", "region": "eu"}}
+    await _yes("rates", before)
+    after = {**_git("1" * 64), "settings": {"endpoint": "https://b.example", "zone": "z1"}}
+    refused = await _updated(monkeypatch, _info(), before, after)
+    [use] = _asked(refused)
+    assert use["changed"] == ["endpoint", "region", "zone"]
+    assert "endpoint, region, zone" in refused.message
+    agreed = _info(*[("PG", host) for host in use["used_for"]])
+    assert await _updated(monkeypatch, agreed, before, after) is None
+
+
+async def test_an_update_that_changes_its_code_names_no_setting(admin, monkeypatch):  # noqa: F811
+    """Its code moved as well: naming only the settings would say less than changed."""
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    before = {**_git("1" * 64), "settings": {"endpoint": "https://a.example"}}
+    await _yes("rates", before)
+    after = {**_git("2" * 64), "settings": {"endpoint": "https://b.example"}}
+    [use] = _asked(await _updated(monkeypatch, _info(), before, after))
+    assert "changed" not in use
+
+
+async def test_an_update_of_code_not_agreed_to_names_no_setting(admin, monkeypatch):  # noqa: F811
+    """The secret was never given the code as it stood: what changed since is no answer."""
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    before = {**_git("1" * 64), "settings": {"endpoint": "https://a.example"}}
+    after = {**_git("1" * 64), "settings": {"endpoint": "https://b.example"}}
+    [use] = _asked(await _updated(monkeypatch, _info(), before, after))
+    assert "changed" not in use
+
+
 async def test_a_changed_code_directory_asks_again(admin, tmp_path):  # noqa: F811
     await _put(admin, value=VALUE, hosts=[A], replace=False)
     (tmp_path / "main.py").write_text("x = 1\n")

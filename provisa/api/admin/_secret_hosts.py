@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
@@ -41,6 +42,7 @@ from provisa.core.secret_hosts import (
     Use,
     config_uses,
     names_in,
+    settings_changed,
     source_service,
     used_elsewhere,
 )
@@ -173,12 +175,39 @@ async def source_refusal(
         )
     if not uses:
         return None
+    if stored is not None:
+        uses = await asyncio.to_thread(_with_settings_changed, uses, input.id, stored, row, service)
     return MutationResult(
         success=False,
         message=_said(uses),
         code=CODE,
         params={"source": input.id, "uses": [u.as_dict() for u in uses]},
     )
+
+
+def _with_settings_changed(
+    uses: list[OtherHost],
+    source_id: str,
+    stored: Mapping[str, Any],
+    row: Mapping[str, Any],
+    service: str,
+) -> list[OtherHost]:
+    """``uses``, each that gives a secret to the code it was saved for with only settings changed
+    naming them (``secret_hosts.settings_changed``): the two destinations read alike. Reads a code
+    directory: call it off the event loop."""
+    kind = str(row["type"])
+    if not asks_once_pinned(kind):
+        return uses
+    # The code as it stood, read as it was asked about: one whose directory is refused now is no
+    # destination a secret was saved for.
+    before = asked_source_service(source_id, stored)
+    asked = [use for use in uses if before in use.saved_for and use.used_for == (service,)]
+    if not asked:
+        return uses
+    changed = settings_changed(
+        kind, with_code_hash(kind, stored["mapping"]), with_code_hash(kind, row["mapping"])
+    )
+    return [replace(use, changed=changed) if use in asked else use for use in uses]
 
 
 def with_code_hash(source_type: str, mapping: Any) -> Any:

@@ -142,9 +142,10 @@ describe("useMcpChat tool strip", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        requestCredentials: vi.fn(),
       }),
     );
-  const sent = (sql: string, id: string) => ({ type: "tool_use", id, name: "run_sql", input: { sql } });
+  const sent =(sql: string, id: string) => ({ type: "tool_use", id, name: "run_sql", input: { sql } });
   const ended = (id: string, is_error: boolean) => ({
     type: "tool_result",
     id,

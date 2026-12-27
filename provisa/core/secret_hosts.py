@@ -250,6 +250,28 @@ def code_of(source_type: str, source_id: str, mapping: Any) -> CodeOf | None:
     return CodeOf(f"code:{source_id}@{hashlib.sha256(written.encode()).hexdigest()}")
 
 
+def settings_changed(source_type: str, before: Any, after: Any) -> tuple[str, ...]:
+    """The settings of a code source that differ between mappings ``before`` and ``after`` (their
+    code's content hash in each), when nothing else of its code differs; none otherwise, a changed
+    code included. A setting added or removed differs."""
+    from provisa.codesource.languages import LANGUAGES
+
+    if source_type not in LANGUAGES:
+        return ()
+    if not isinstance(before, Mapping) or not isinstance(after, Mapping):
+        return ()
+
+    def code(held: Mapping[str, Any]) -> dict[str, Any]:
+        return {str(k): v for k, v in held.items() if k not in _NOT_THE_CODE | {"settings"}}
+
+    # A mapping without settings has none.
+    was, now = before.get("settings", {}), after.get("settings", {})
+    if code(before) != code(after) or not isinstance(was, Mapping) or not isinstance(now, Mapping):
+        return ()
+    gone = object()
+    return tuple(sorted(k for k in {*was, *now} if was.get(k, gone) != now.get(k, gone)))
+
+
 class CodeUnread(str):
     """A code source whose code directory was refused, as the refusal says: where its secrets go
     cannot be told (:class:`UnreadableCode`)."""
@@ -318,25 +340,32 @@ class OtherHost:
     reference: str
     saved_for: tuple[str, ...]
     used_for: tuple[str, ...]
+    #: The settings that changed, when ``used_for`` is the code the secret was saved for with only
+    #: them changed (:func:`settings_changed`): the two destinations then read alike.
+    changed: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        said = {
             "name": self.name,
             "saved_for": list(self.saved_for),
             "used_for": list(self.used_for),
         }
+        return {**said, "changed": list(self.changed)} if self.changed else said
 
     def pairs(self) -> set[tuple[str, str]]:
         return {(self.name, host) for host in self.used_for}
 
     def saved(self) -> str:
-        return ", ".join(map(shown, self.saved_for)) or "nothing yet"
+        return ", ".join(dict.fromkeys(map(shown, self.saved_for))) or "nothing yet"
 
     def said(self) -> str:
-        return (
-            f"{self.reference} was saved for {self.saved()}; this would give it to "
-            f"{', '.join(map(shown, self.used_for))}."
-        )
+        used = ", ".join(dict.fromkeys(map(shown, self.used_for)))
+        if self.changed:
+            return (
+                f"{self.reference} was saved for {used} before its settings "
+                f"{', '.join(self.changed)} changed; this would give it to that code as it is now."
+            )
+        return f"{self.reference} was saved for {self.saved()}; this would give it to {used}."
 
 
 class HeldElsewhere(ValueError):

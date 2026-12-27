@@ -13393,5 +13393,6 @@
   "es/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "es/yourData.json::yourData.rest": "REST",
   "es/yourData.json::yourData.sql": "SQL",
-  "es/yourData.json::yourData.title": "Your data"
+  "es/yourData.json::yourData.title": "Your data",
+  "es/chatCredentials.json::chatCredentials.otherHostSettings": "The secret {{name}} was saved for {{used}} before its settings {{changed}} changed. Saving this gives its value to that code as it is now, which can send it wherever its code chooses."
 }

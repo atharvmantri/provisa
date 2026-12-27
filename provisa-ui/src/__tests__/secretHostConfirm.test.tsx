@@ -198,4 +198,57 @@ describe("a code source", () => {
     expect((await answer).status).toBe(200);
     expect(header(1)).toBe(encodeURIComponent(JSON.stringify([["PG", code]])));
   });
+
+  it("whose settings alone changed names its code once and the settings that changed", async () => {
+    // Review 4 F6: the code it was saved for and the code it goes to differ only by settings.
+    const before = `code:rates@${"1".repeat(64)}`;
+    const older = `code:rates@${"2".repeat(64)}`;
+    answers = [
+      {
+        status: 409,
+        body: {
+          code: "secrets.other_host",
+          params: {
+            uses: [
+              {
+                name: "PG",
+                saved_for: [before, older],
+                used_for: [code],
+                changed: ["endpoint", "region"],
+              },
+            ],
+          },
+        },
+      },
+      { status: 200, body: { ok: true } },
+    ];
+    render(<SecretHostConfirm />);
+    const answer = fetch("/admin/dbt/register", { method: "POST", body: "{}" });
+    const use = await screen.findByTestId("secret-host-confirm-use");
+    const text = use.textContent ?? "";
+    expect(text.split("the code of source rates itself")).toHaveLength(2);
+    expect(use).toHaveTextContent("endpoint, region");
+    expect(use).toHaveTextContent("wherever its code chooses");
+    fireEvent.click(screen.getByTestId("secret-host-confirm-yes"));
+    expect((await answer).status).toBe(200);
+    expect(header(1)).toBe(encodeURIComponent(JSON.stringify([["PG", code]])));
+  });
+
+  it("saved for its code more than once names that code once", async () => {
+    const before = `code:rates@${"1".repeat(64)}`;
+    const older = `code:rates@${"2".repeat(64)}`;
+    answers = [
+      {
+        status: 409,
+        body: {
+          code: "secrets.other_host",
+          params: { uses: [{ name: "PG", saved_for: [before, older], used_for: ["x.example"] }] },
+        },
+      },
+    ];
+    render(<SecretHostConfirm />);
+    void fetch("/admin/dbt/register", { method: "POST", body: "{}" });
+    const use = await screen.findByTestId("secret-host-confirm-use");
+    expect((use.textContent ?? "").split("the code of source rates itself")).toHaveLength(2);
+  });
 });
