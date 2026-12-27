@@ -131,6 +131,17 @@ def _config(engine: str, source) -> dict:
                 ],
             },
         ],
+        "relationships": [
+            {
+                "id": "orders-regions",
+                "source_table_id": "orders",
+                "target_table_id": _TABLE,
+                "source_column": "region",
+                "target_column": "region",
+                "cardinality": "many-to-one",
+                "graphql_alias": "placed_in",
+            }
+        ],
     }
 
 
