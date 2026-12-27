@@ -164,6 +164,9 @@ def stack():
                         "PROVISA_ENGINE_URL": store.dsn(),
                         "PROVISA_REQUEST_TIMEOUT": "300",
                         "PROVISA_SOURCE_INDEXES_MINUTES": _MINUTES,
+                        # As many request threads as the pool has connections: a step whose read
+                        # is not kept, or no longer is (an epoch moved), holds the pool too.
+                        "PROVISA_REQUEST_THREADS": str(_POOL),
                         "PROVISA_AUDIT_QUERY_LOG": "false",
                     },
                 )
