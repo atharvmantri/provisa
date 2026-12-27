@@ -278,6 +278,27 @@ def test_the_rows_stopped_at_are_cut_from_a_page(read):
     assert [r["review_id"] for r in rows] == ["r0", "r1"]
 
 
+def test_a_hit_read_through_a_list_is_not_counted_towards_the_limit(read):
+    """A list holding the value meets the term query, but is read as its JSON text, which the
+    residual statement drops: the scroll reads on to the next page for the row asked for."""
+    with cluster() as served:
+        served.pages = [
+            (200, _page([_hit({"review_id": ["r1", "x"]}), _hit({"review_id": ["r1"]})])),
+            (200, _page([_hit({"review_id": "r1"}), _hit({"review_id": "r1"})])),
+        ]
+        rows = [
+            r
+            for batch in read(served).rows(
+                columns=["review_id", "author_name"],
+                filters=[{"column": "review_id", "op": "eq", "value": "r1"}],
+                limit=1,
+            )
+            for r in batch
+        ]
+    assert [r["review_id"] for r in rows] == ['["r1", "x"]', '["r1"]', "r1"]
+    assert [m for m, *_ in served.requests if m == "POST"] == ["POST", "POST"]
+
+
 def test_the_password_is_read_from_its_declared_secret(read):
     with cluster() as served:
         served.pages = [(200, _page([]))]

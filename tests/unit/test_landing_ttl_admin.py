@@ -546,7 +546,9 @@ def test_source_lands_leaves_a_non_code_kind_to_the_kind_rule(monkeypatch):
 
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     assert source_lands("postgresql", {}) is False
-    assert source_lands("elasticsearch", {}) is True
+    assert source_lands("cassandra", {}) is True
+    # A built-in code source DuckDB attaches through its code host is read live (REQ-2487).
+    assert source_lands("elasticsearch", {}) is False
     assert source_lands("ingest", {}) is False
 
 
@@ -586,8 +588,10 @@ async def test_the_form_is_told_whether_a_kinds_tables_land(monkeypatch):
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     # DuckDB attaches postgresql and reads it in place; it has no connector for these.
     assert (await kinds.source_kind(None, "postgresql"))["tables_land"] is False
-    for kind in ("elasticsearch", "redis", "microsoft_365"):
+    for kind in ("cassandra", "redis", "microsoft_365"):
         assert (await kinds.source_kind(None, kind))["tables_land"] is True, kind
+    # Elasticsearch is a built-in code source DuckDB attaches live (REQ-2487).
+    assert (await kinds.source_kind(None, "elasticsearch"))["tables_land"] is False
     # A kind that owns no replica is read where it is written.
     assert (await kinds.source_kind(None, "ingest"))["tables_land"] is False
 
@@ -771,7 +775,8 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source_type", ["elasticsearch", "redis", "cassandra", "prometheus"])
+# Elasticsearch is read live through its built-in code source on DuckDB (REQ-2487): no clock.
+@pytest.mark.parametrize("source_type", ["redis", "cassandra", "prometheus"])
 @pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
 async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
     control_plane, monkeypatch, source_type, signal

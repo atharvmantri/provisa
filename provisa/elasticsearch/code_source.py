@@ -40,6 +40,17 @@ only the rows the statement asks for; the limit is sent only when every filter a
 sent exactly, so a wider query never cuts a row the statement keeps. A filter no query of the
 field's index can keep every row of (a field under a ``nested`` object, one not indexed) is not
 sent: the read is the whole index, as the residual then filters it.
+
+ARRAYS. A mapping never says whether a field holds a list. A document's list is read as its JSON
+text (a text column) or as null (a path through a list of objects), while the index holds each of
+its values, which every query on the field is met by. So a filter on text is sent only where no
+text read from a list (its JSON, starting ``[``) can meet it: no inequality, no equality with a
+value starting ``[``, a range or LIKE only where no text starting ``[`` meets it. The rows a limit
+stops at count only the hits whose filtered and ordered fields are read as the index holds them
+(``plain``, each field's path through no list); the worker reads on past the rest. A text order
+(a list's JSON is ordered by its ``[``, the index by its least or greatest value) or a number's or
+date's with its nulls first (a value read null from a list of objects is first in the statement,
+not in the index) is sent, but never the limit with it.
 """
 
 # Requirements: REQ-2487, REQ-2267, REQ-250, REQ-251, REQ-252
@@ -534,12 +545,38 @@ def _present_but(path: str, query: dict) -> dict:
     return {"bool": {"filter": [{"exists": {"field": path}}], "must_not": [query]}}
 
 
+#: What the JSON text of a list read as text starts with.
+_LISTED = "["
+
+
+def _listed_text_meets(op: str, value: str) -> bool:
+    """Whether some text starting ``[`` (a list read as its JSON) meets ``op`` ``value``, text
+    compared by its bytes (codehost.residual pins it to byte order)."""
+    if op in ("gt", "gte"):
+        return value == "" or value[0] <= _LISTED
+    if op in ("lt", "lte"):
+        return value == "" or value[0] >= _LISTED
+    if op == "like":
+        # Met only by text starting with the pattern's first character, where that is a literal.
+        first = value[1:2] if value.startswith("\\") else value[:1]
+        if value[:1] in ("%", "_", ""):
+            return True
+        return first == _LISTED
+    return True
+
+
 def _keyword(path: str, op: str, value: Any, ignore_above: int | None) -> Sent | None:
     """A filter on a field indexed as written. A value longer than its ``ignore_above`` is not
-    indexed: an equality with one is not sent, and no range, LIKE or inequality is sent exactly."""
+    indexed: an equality with one is not sent, nor any range or LIKE. A value starting ``[`` may be
+    a list's JSON text, which the index holds no term of: no equality with one is sent. No
+    inequality is sent: a list holding the value is read as text that is not the value."""
 
     def fits(v: Any) -> bool:
-        return isinstance(v, str) and (ignore_above is None or len(v) <= ignore_above)
+        return (
+            isinstance(v, str)
+            and not v.startswith(_LISTED)
+            and (ignore_above is None or len(v) <= ignore_above)
+        )
 
     if op == "eq":
         return Sent({"term": {path: value}}, True) if fits(value) else None
@@ -548,17 +585,11 @@ def _keyword(path: str, op: str, value: Any, ignore_above: int | None) -> Sent |
         if not all(fits(v) for v in values):
             return None
         return Sent({"terms": {path: values}} if values else _NONE, True)
-    if not isinstance(value, str):
+    if not isinstance(value, str) or ignore_above is not None:
         return None
-    if op == "ne":
-        if ignore_above is not None:
-            return Sent({"exists": {"field": path}}, False)
-        return Sent(_present_but(path, {"term": {path: value}}), True)
-    if ignore_above is not None:
-        return None
-    if op in _RANGES:
+    if op in _RANGES and not _listed_text_meets(op, value):
         return Sent({"range": {path: {op: value}}}, True)
-    if op == "like":
+    if op == "like" and not _listed_text_meets(op, value):
         return Sent({"wildcard": {path: {"value": wildcard_of(value)}}}, True)
     return None
 
@@ -578,9 +609,11 @@ def _text(path: str, facts: dict, op: str, value: Any) -> Sent | None:
             return sent
     if not facts["match"]:
         return None  # searched with another analyzer than it is indexed with: none is sure
-    if op == "eq" and isinstance(value, str):
+    if op == "eq" and isinstance(value, str) and not value.startswith(_LISTED):
         return Sent(_match(path, value), False)
-    if op == "in" and all(isinstance(v, str) for v in value if v is not None):
+    if op == "in" and all(
+        isinstance(v, str) and not v.startswith(_LISTED) for v in value if v is not None
+    ):
         values = [v for v in value if v is not None]
         if not values:
             return Sent(_NONE, True)
@@ -712,27 +745,29 @@ def sent_filter(column: dict, op: str, value: Any) -> Sent | None:
     return _date(path, kind, op, value)
 
 
-def _sort_field(column: dict) -> str | None:
-    """The field a column is sorted by in the index, ordered as its value is; None for one no
-    field of the index orders exactly."""
+def _sort_field(column: dict) -> tuple[str, bool] | None:
+    """The field a column is sorted by in the index, ordered as its value is, and whether its
+    order is the statement's for every value read (a text's is not: a list read as its JSON text
+    is ordered by its ``[``); None for a column no field of the index orders."""
     facts = column["facts"]
     if facts is None:
         return None
     kind = facts["kind"]
     if kind == "keyword" and facts["ignore_above"] is None:
-        return column["path"]
+        return column["path"], False
     if kind == "text" and "keyword" in facts and facts["ignore_above"] is None:
-        return f"{column['path']}.{facts['keyword']}"
+        return f"{column['path']}.{facts['keyword']}", False
     if kind in ("number", "boolean", "date", "date_nanos"):
-        return column["path"]
+        return column["path"], True
     return None
 
 
 def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     """REQ-2487 (2): the search reading ``export``'s rows as ``context`` (its read context)
     asks: its index's ``_search`` path, the request (the fields of its columns, a query keeping
-    every row each filter keeps, its order), and the number of rows it stops at: the limit, sent
-    only where every filter and the order were sent exactly (None: every page is read)."""
+    every row each filter keeps, its order), the number of rows it stops at: the limit, sent
+    only where every filter and the order were sent exactly (None: every page is read), and the
+    document paths a hit counted towards it reads through no list (``plain``)."""
     if context is None or any(k not in context for k in CONTEXT_KEYS):
         raise ReadRefused(
             f"{export}: an Elasticsearch table is read with its read context, not {context!r}"
@@ -759,10 +794,14 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
         exact = exact and sent.exact
     sort: list = []
     for key in context["order_by"]:
-        field = _sort_field(by_name[key["column"]])
-        if field is None:
+        sorted_by = _sort_field(by_name[key["column"]])
+        if sorted_by is None:
             sort, exact = [], False
             break
+        field, ordered = sorted_by
+        # A value read null from a list of objects is first in the statement's order, not the
+        # index's: a limit is sent only with the nulls last.
+        exact = exact and ordered and not key["nulls_first"]
         order = {
             "order": "desc" if key["descending"] else "asc",
             "missing": "_first" if key["nulls_first"] else "_last",
@@ -773,6 +812,11 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
     if exact and context["limit"] is not None:
         stop_at = int(context["limit"])
         size = max(1, min(stop_at, PAGE))
+    # A hit counts towards the limit where each field filtered or ordered by is read as the
+    # index holds it: from the document through no list (a date is read from the hit's fields,
+    # as the index matched it).
+    keyed = [f["column"] for f in context["filters"]] + [k["column"] for k in context["order_by"]]
+    plain = sorted({by_name[n]["path"] for n in keyed if not by_name[n]["dated"]})
     sources = [c["path"] for c in read if not c["dated"]]
     search: dict = {
         # No track_total_hits: Elasticsearch refuses one turned off in a scroll.
@@ -788,6 +832,7 @@ def compiled_read(config: dict, export: str, context: dict | None) -> dict:
         "path": f"/{quote(table['index'], safe='*,')}/_search",
         "search": json.dumps(search, sort_keys=True),
         "stop_at": stop_at,
+        "plain": plain,
     }
 
 

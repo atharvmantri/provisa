@@ -169,6 +169,18 @@ impl Source {
                 )))
             }
         };
+        let plain = match context.get("plain") {
+            Some(Value::List(paths)) => paths
+                .iter()
+                .map(|p| p.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>(),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            Raised::value(format!(
+                "{name}: an Elasticsearch read is given the paths a hit it counts reads plainly"
+            ))
+        })?;
         let columns = schema
             .fields()
             .iter()
@@ -189,6 +201,7 @@ impl Source {
             schema,
             columns,
             stop_at,
+            plain,
             id: None,
         };
         let start = Url::parse(&format!("{}{path}?scroll={KEEPALIVE}", self.server))?;
@@ -224,6 +237,10 @@ struct Scroll {
     schema: Arc<Schema>,
     columns: Vec<Column>,
     stop_at: Option<usize>,
+    /// The document paths a hit counted towards `stop_at` reads through no list
+    /// (code_source.compiled_read): a hit reading one through a list may be dropped by the
+    /// residual statement, so the scroll reads on past it.
+    plain: Vec<String>,
     id: Option<String>,
 }
 
@@ -287,7 +304,19 @@ impl Scroll {
                 return;
             }
             let wanted = match self.stop_at {
-                Some(stop) => hits.len().min(stop - read),
+                Some(stop) => {
+                    let mut wanted = hits.len();
+                    for (at, hit) in hits.iter().enumerate() {
+                        if self.plain.iter().all(|path| plain(hit, path)) {
+                            read += 1;
+                            if read >= stop {
+                                wanted = at + 1;
+                                break;
+                            }
+                        }
+                    }
+                    wanted
+                }
                 None => hits.len(),
             };
             for rows in hits[..wanted].chunks(BATCH) {
@@ -297,7 +326,6 @@ impl Scroll {
                     return; // the call is gone, or this page failed: the scroll is cleared
                 }
             }
-            read += wanted;
             if self.stop_at.is_some_and(|stop| read >= stop) {
                 return;
             }
@@ -399,6 +427,24 @@ fn pluck<'v>(source: &'v Value<'static>, path: &str) -> &'v Value<'static> {
         }
     }
     at
+}
+
+/// Whether the dot path `path` of `hit`'s document reaches its value through no list, the value
+/// itself no list: read as the index holds it. A missing field is plain (null, as indexed).
+fn plain(hit: &Value<'static>, path: &str) -> bool {
+    let Some(mut at) = hit.get("_source") else {
+        return true;
+    };
+    for part in path.split('.') {
+        match at {
+            Value::List(_) => return false,
+            _ => match at.get(part) {
+                Some(inner) => at = inner,
+                None => return true,
+            },
+        }
+    }
+    !matches!(at, Value::List(_))
 }
 
 fn refused(value: &Value, to: &str) -> Raised {
@@ -593,5 +639,19 @@ mod tests {
         assert!(matches!(pluck(&doc, "a.b"), Value::Int(1)));
         assert!(matches!(pluck(&doc, "c.d"), Value::Null));
         assert!(matches!(pluck(&doc, "x"), Value::Null));
+    }
+
+    #[test]
+    fn a_hit_is_plain_where_its_path_crosses_no_list() {
+        let hit = value::parse(
+            br#"{"_source": {"a": {"b": 1}, "c": [{"d": 2}], "t": ["x", "y"], "e": []}}"#,
+        )
+        .unwrap()
+        .owned();
+        assert!(plain(&hit, "a.b"));
+        assert!(plain(&hit, "missing.path"));
+        assert!(!plain(&hit, "c.d"));
+        assert!(!plain(&hit, "t"));
+        assert!(!plain(&hit, "e"));
     }
 }

@@ -216,6 +216,10 @@ def test_an_exact_filter_and_limit_reach_elasticsearch():
     assert _query(search) == [{"term": {"review_id": "r1"}}]
     assert compiled["stop_at"] == 5 and search["size"] == 5
     assert search["_source"] == ["review_id"]
+    # A hit counts towards the limit where the field filtered by is read through no list.
+    assert compiled["plain"] == ["review_id"]
+    # Elasticsearch refuses track_total_hits turned off in a scroll.
+    assert "track_total_hits" not in search
 
 
 def test_only_the_columns_read_are_asked_for_and_a_date_from_its_fields():
@@ -271,15 +275,46 @@ def test_numbers_booleans_and_ranges_are_sent_exactly():
 
 
 def test_an_inequality_keeps_documents_holding_another_value():
-    _, search = _read(filters=[("review_id", "ne", "r1")])
+    _, search = _read(filters=[("rating", "ne", 3)])
     assert _query(search) == [
         {
             "bool": {
-                "filter": [{"exists": {"field": "review_id"}}],
-                "must_not": [{"term": {"review_id": "r1"}}],
+                "filter": [{"exists": {"field": "rating"}}],
+                "must_not": [{"term": {"rating": 3}}],
             }
         }
     ]
+
+
+def test_no_text_filter_a_list_read_as_its_json_text_meets_is_sent():
+    """tags ["a", "b"] is read as the text '["a", "b"]', which the index holds no term of."""
+    not_sent = [
+        ("review_id", "ne", "a"),  # '["a", "b"]' <> 'a' holds; must_not term a would drop it
+        ("review_id", "eq", '["a", "b"]'),
+        ("review_id", "in", ["r1", '["a", "b"]']),
+        ("review_id", "lt", "b"),  # '[' sorts before 'b'
+        ("review_id", "gte", "A"),  # and after 'A'
+        ("review_id", "like", "%a%b%"),
+        ("review_id", "like", "_x"),
+        ("review_id", "like", "[%"),
+        ("text", "eq", '["the battery dies"]'),
+        ("email", "eq", '["A@x.io"]'),
+        ("sku", "ne", "short"),  # a value past ignore_above holds no term either
+    ]
+    for column, op, value in not_sent:
+        compiled, search = _read(filters=[(column, op, value)], limit=1)
+        assert search["query"] == {"match_all": {}}, (column, op, value)
+        assert compiled["stop_at"] is None
+    sent = [
+        ("review_id", "gt", "a", {"range": {"review_id": {"gt": "a"}}}),
+        ("review_id", "lte", "Z", {"range": {"review_id": {"lte": "Z"}}}),
+        ("review_id", "like", "r%", {"wildcard": {"review_id": {"value": "r*"}}}),
+        ("review_id", "like", "\\%x%", {"wildcard": {"review_id": {"value": "%x*"}}}),
+    ]
+    for column, op, value, query in sent:
+        compiled, search = _read(filters=[(column, op, value)], limit=1)
+        assert _query(search) == [query], (column, op, value)
+        assert compiled["stop_at"] == 1
 
 
 def test_a_rounded_number_a_nested_field_and_an_unindexed_field_are_not_sent():
@@ -335,15 +370,26 @@ def test_the_order_is_sent_with_its_nulls_and_the_limit_after_it():
     # sent, nor the limit.
     compiled, search = _read(order_by=[("rating", True, False), ("title", False, True)], limit=4)
     assert compiled["stop_at"] is None and search["sort"] == ["_doc"]
-    compiled, search = _read(
-        order_by=[("rating", True, False), ("review_id", False, True)], limit=4
-    )
+    compiled, search = _read(order_by=[("rating", True, False), ("at", False, False)], limit=4)
     assert search["sort"] == [
         {"rating": {"order": "desc", "missing": "_last"}},
-        {"review_id": {"order": "asc", "missing": "_first"}},
+        {"at": {"order": "asc", "missing": "_last"}},
         "_doc",
     ]
     assert compiled["stop_at"] == 4
+    # rating is read from the document; at from the hit's fields.
+    assert compiled["plain"] == ["rating"]
+
+
+def test_a_text_order_or_one_with_its_nulls_first_is_sent_without_the_limit():
+    # A list read as its JSON text is ordered by its '[', the index orders it by a value.
+    compiled, search = _read(order_by=[("review_id", False, False)], limit=4)
+    assert search["sort"] == [{"review_id": {"order": "asc", "missing": "_last"}}, "_doc"]
+    assert compiled["stop_at"] is None
+    # A value read null from a list of objects is first in the statement, not in the index.
+    compiled, search = _read(order_by=[("rating", False, True)], limit=4)
+    assert search["sort"] == [{"rating": {"order": "asc", "missing": "_first"}}, "_doc"]
+    assert compiled["stop_at"] is None
 
 
 def test_a_read_of_a_column_the_table_lacks_is_refused_by_name():
