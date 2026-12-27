@@ -172,14 +172,18 @@ def test_firebird_attaches_where_it_is_staged(tmp_path, monkeypatch):
 # --- not staged, landable: a replica ------------------------------------------------------------
 
 
-def test_an_unstaged_extension_makes_a_landable_source_a_replica(tmp_path, monkeypatch):
+def test_an_unstaged_extension_leaves_mongodb_its_code_source(tmp_path, monkeypatch):
     from provisa.federation.strategy import Strategy, federate
 
     _staged(tmp_path, monkeypatch, _WINDOWS)  # no mongo on Windows
     engine = build_engine("duckdb")
     assert engine.unreachable_reason("mongodb") is None
     assert not engine.connectors["mongodb"].reads_in_place
-    assert federate(_source("mongodb"), engine) is Strategy.MATERIALIZED
+    # REQ-2489: with no mongo extension staged, the engine has no native in-place connector for
+    # mongodb, so its built-in code source is its reach (REQ-2486 as amended 2026-12-26): read
+    # live, never a replica.
+    assert "mongodb" in engine.code_host_types
+    assert federate(_source("mongodb"), engine) is Strategy.VIRTUAL
 
 
 def test_gsheets_has_no_build_for_this_duckdb_so_a_sheet_is_a_replica(tmp_path, monkeypatch):
