@@ -543,7 +543,57 @@ def test_a_replica_not_built_from_the_templates_model_is_refused(
     assert "purchases.neo4j.bought_together was not built from the template's model" in str(
         refused.value
     )
-    assert "columns, key or landing filter have changed" in str(refused.value)
+    assert "columns or landing filter have changed" in str(refused.value)
+
+
+@pytest.mark.parametrize("built", ["reviews"], indirect=True)
+def test_a_replica_whose_model_changed_and_that_still_answers_it_moves_with_its_source(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    """A column removed and a key changed ask for no rebuild, so its record is of the model before."""
+    from sqlalchemy import delete, update
+
+    from provisa.core.schema_org import registered_tables, table_columns
+    from provisa.federation.replica_converge import built_at_place, needs_build
+
+    changed = ("purchases", "neo4j", "bought_together")
+
+    async def _drop_a_column() -> None:
+        async with control_plane.org(built.org).acquire() as conn:
+            table_id = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(
+                        registered_tables.c.table_name == changed[2]
+                    )
+                )
+            ).scalar_one()
+            first = (
+                await conn.execute_core(
+                    select(table_columns.c.id).where(table_columns.c.table_id == table_id).limit(1)
+                )
+            ).scalar_one()
+            await conn.execute_core(delete(table_columns).where(table_columns.c.id == first))
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .values(is_primary_key=False)
+            )
+
+    landed_columns = asyncio.run(_definitions(control_plane, built.org))[changed][1]
+    landed = asyncio.run(_land(control_plane, built.org))
+    asyncio.run(_drop_a_column())
+    assert asyncio.run(_definitions(control_plane, built.org))[changed][0] != landed[changed]
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    recorded = asyncio.run(_recorded(second_plane, node.org))
+    wanted = asyncio.run(_definitions(second_plane, node.org))
+    now, (definition, columns) = recorded[changed][0], wanted[changed]
+    held = [[name, ir_type] for name, ir_type in landed_columns]
+    assert built_at_place(now) == built_at_place(definition) != built_at_place(landed[changed])
+    assert not needs_build(now, held, definition, columns)
+    # Its next refresh still finds it built from the model before, and copies it whole.
+    assert now != definition
 
 
 @pytest.mark.parametrize("built", ["affirmation"], indirect=True)

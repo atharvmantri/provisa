@@ -478,6 +478,12 @@ WIDGETS: tuple[Widget, ...] = (
 _WIDGETS = {w.name: w for w in WIDGETS}
 
 
+def draws_a_source(widget: str) -> bool:
+    """Whether a block of ``widget`` may draw a source of its own (:class:`Source`): its
+    ``source`` parameter is one, and not, as suggested_questions' is, a choice."""
+    return any(p.name == "source" and p.type == "source" for p in _WIDGETS[widget].parameters)
+
+
 class LayoutBlock(_Declared):
     """One block of an agent's page: a widget, its width in the row, and its parameters."""
 

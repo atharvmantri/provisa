@@ -41,7 +41,13 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from provisa.agents.contract import LayoutBlock, Source, page_values, value_refusal
+from provisa.agents.contract import (
+    LayoutBlock,
+    Source,
+    draws_a_source,
+    page_values,
+    value_refusal,
+)
 
 _DIALECT = "postgres"
 #: The column a metric's value is read as (``compiler.metric_expand``: ``metrics.<name>``).
@@ -59,6 +65,8 @@ class Statement:
 
 def source_of(block: LayoutBlock) -> Source | None:
     """The source ``block`` draws, or None for one that draws a result or no data."""
+    if not draws_a_source(block.widget):
+        return None
     held = block.parameters.get("source")
     return None if held is None else Source.model_validate(held)
 

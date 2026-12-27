@@ -317,7 +317,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="name"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
     # REQ-2465: a data widget of an agent's page draws the view, or a query kept in one reads it.
-    _dep("agents", "layout", "table", "agent", "name", match=Match.LAYOUT, by="names"),
+    _dep("agents", "layout", "table", "agent", "name", match=Match.LAYOUT, by="name"),
     # A command or webhook that returns the table's rows names it as "schema.table".
     _dep("tracked_functions", "returns", "table", "command", "name", by="schema_table"),
     _dep("tracked_webhooks", "returns", "table", "webhook", "name", by="schema_table"),
@@ -636,8 +636,11 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
 
 def _sought(reference: Reference, attributes: Mapping[str, Any]) -> Any:
     """What ``reference``'s column holds when it refers to the object of ``attributes``: with
-    ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438)."""
-    if reference.match is Match.MENTIONS_ANY:
+    ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438), and for a table an agent's
+    layout draws, any of the names SQL reads it by (REQ-2465)."""
+    if reference.match is Match.MENTIONS_ANY or (
+        reference.match is Match.LAYOUT and reference.to == "table"
+    ):
         return attributes["names"]
     return attributes[reference.by]
 
