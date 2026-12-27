@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import json
 from typing import Any
 
 import pytest
@@ -34,7 +35,7 @@ from provisa.core.config_loader import parse_config_dict, seed_config
 from provisa.core.database import Database
 from provisa.core.repositories import relationship as rel_repo
 from provisa.core.schema_org import relationships, sources
-from provisa.entities.crosswalk import REFUSALS, UNKNOWN_ENTITY
+from provisa.entities.crosswalk import REFUSALS
 from provisa.entities.crosswalk_store import Marked, crosswalks_of
 from provisa.entities.plans import EntityPlan
 from provisa.entities.runner import read_crosswalk_refusals
@@ -45,6 +46,9 @@ from tests.unit.test_entities_crosswalk import Built, _fill, _plan, customer
 con = test_entities_crosswalk.con
 
 # -- rows naming no entity -------------------------------------------------------------------------
+
+#: Why a row naming no entity in service is not applied (crosswalk.UNKNOWN_ENTITY).
+UNKNOWN_ENTITY = "unknown_entity"
 
 
 def _listing(plan: EntityPlan, *entities: str) -> EntityPlan:
@@ -76,7 +80,9 @@ _STRAYS = (
 
 
 def test_unknown_entity_is_the_first_reason():
-    assert REFUSALS[0] == UNKNOWN_ENTITY == "unknown_entity"
+    from provisa.entities import crosswalk
+
+    assert REFUSALS[0] == crosswalk.UNKNOWN_ENTITY == UNKNOWN_ENTITY
 
 
 def test_a_row_naming_no_entity_in_service_is_listed_with_the_entity_it_names(con):
@@ -242,3 +248,185 @@ async def test_a_name_neither_registered_nor_computed_is_still_refused(db: Datab
                 parse_config_dict(copy.deepcopy(_raw(_rel(target_column="record_md5")))), conn
             )
     assert await _stored(db) == {}
+
+
+# -- through load_plans: listed once, by the first entity in service -------------------------------
+
+#: A crosswalk naming ``company``, ``compny`` (misspelled) and nothing, each once.
+_CROSSWALK = " UNION ALL ".join(
+    f"SELECT {entity} AS entity, '{master}' AS master_id, 'crm' AS source, "
+    f'\'accounts\' AS "table", \'["id"]\' AS "columns", \'[1007]\' AS "keys" '
+    'FROM "mdm"."customer_xref" AS x WHERE x.system = \'salesforce\''
+    for entity, master in (("'company'", "M-1"), ("'compny'", "M-2"), ("''", "M-3"))
+)
+
+
+async def test_every_entitys_build_lists_a_row_naming_none_once(control_plane, monkeypatch):
+    """Two entities in service, each built: the rows naming neither are listed once, by the first
+    by name, and a row naming one of them is not listed."""
+    from provisa.core import secrets_providers
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.entities.plans import load_plans
+    from tests.unit import test_entity_resolution_doc as doc
+
+    @contextlib.asynccontextmanager
+    async def _unbound():
+        yield
+
+    async def table_ref(row: dict) -> sqlglot.exp.Table:
+        return sqlglot.exp.table_(row["table_name"], db="src")
+
+    monkeypatch.setattr(secrets_store, "bound_to_request_org", _unbound)
+    monkeypatch.setattr(secrets_providers, "_many_organisations", lambda: False)
+    config = doc._config(_CROSSWALK)
+    config["tables"].append(
+        {
+            "source_id": "crm",
+            "domain_id": "crm",
+            "schema": "public",
+            "table": "contacts",
+            "columns": [
+                {
+                    "name": "id",
+                    "data_type": "integer",
+                    "is_primary_key": True,
+                    "visible_to": ["org_admin"],
+                },
+                {"name": "person", "data_type": "varchar", "visible_to": ["org_admin"]},
+            ],  # fmt: skip
+        }
+    )
+    config["glossary_terms"].append(
+        {
+            "name": "person",
+            "definition": "A person we keep in touch with.",
+            "approve": True,
+            "domains": ["crm"],
+            "entity": {"groundings": [{"table": "contacts", "column": "person", "role": "name"}]},
+        }
+    )
+    async with control_plane.org().acquire() as conn:
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+        from provisa.core.config_loader import apply_config
+
+        await apply_config(parse_config_dict(config), conn)
+        plans = await load_plans(conn, table_ref)
+    assert [p.entity.name for p in plans] == ["company", "person"]
+    built = doc._Built()
+    built.con.execute("CREATE TABLE src.contacts (id INTEGER, person VARCHAR)")
+    built.con.execute("INSERT INTO src.contacts VALUES (1, 'Ada Lovelace')")
+    built.con.execute("CREATE VIEW crm.contacts AS SELECT * FROM src.contacts")
+    built.mark(_CROSSWALK)
+    from provisa.entities.runner import refresh_plan
+    from tests.helpers import KEYRING
+    from tests.unit.test_entities_runner import Signals
+
+    for plan in plans:
+        await refresh_plan(
+            plan,
+            built.store,
+            book=built.book,
+            now="2026-12-24 10:00:00",
+            signals=Signals(),
+            keys=KEYRING,
+        )
+    listed = [
+        (r["entity"], r["reason"], r["master_id"])
+        for name in ("company", "person")
+        for r in await read_crosswalk_refusals(built.store, name, ["mdm"])
+    ]
+    assert sorted(listed, key=lambda r: r[2]) == [
+        ("compny", "unknown_entity", "M-2"),
+        ("", "unknown_entity", "M-3"),
+    ]
+
+
+# -- a relationship on a computed column, followed -------------------------------------------------
+
+
+def _followed(relationship: dict, statement: str, *, cypher: bool = False) -> list[tuple]:
+    """``statement`` (GraphQL, or Cypher) over test_computed_columns_expand's people and orders
+    with ``relationship`` registered, compiled, governed and run on DuckDB."""
+    from provisa.compiler.parser import parse_query
+    from provisa.compiler.schema_gen import SchemaInput, generate_schema
+    from provisa.compiler.sql_gen import compile_query
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.translator import cypher_to_sql
+    from provisa.transpiler.transpile import transpile_to_duckdb
+    from tests.sql_text import apply_governance, lower_to_catalog_physical
+    from tests.unit import test_computed_columns_expand as cc
+
+    ctx, gov, con, tables = cc._model()
+    si = SchemaInput(
+        tables=tables,
+        relationships=[relationship],
+        column_types={
+            1: [
+                cc._column("id", "integer"),
+                cc._column("first_name", "varchar"),
+                cc._column("last_name", "varchar"),
+            ],
+            2: [
+                cc._column("id", "integer"),
+                cc._column("person_id", "integer"),
+                cc._column("buyer", "varchar"),
+            ],
+        },  # fmt: skip
+        naming_rules=[],
+        role=cc.ROLE,
+        domains=[{"id": "shop", "description": "Shop"}],
+    )
+    from provisa.compiler.context import build_context
+
+    ctx = build_context(si)
+    if cypher:
+        graph = CypherLabelMap.from_schema(ctx, ["shop"], all_tables=tables)
+        tree, _params, _ = cypher_to_sql(parse_cypher(statement, graph), graph, {})
+        semantic, params = make_semantic_sql(tree, ctx), []
+    else:
+        (compiled,) = compile_query(parse_query(generate_schema(si), statement, ctx=ctx), ctx)
+        semantic, params = compiled.sql, list(compiled.params)
+    governed = lower_to_catalog_physical(apply_governance(semantic, gov), ctx)
+    return con.execute(transpile_to_duckdb(governed, generated=False), params).fetchall()
+
+
+_TO_FULL_NAME = {
+    "id": 1,
+    "source_table_id": 2,
+    "target_table_id": 1,
+    "source_column": "buyer",
+    "target_column": "full_name",
+    "cardinality": "many-to-one",
+    "alias": "buyer_person",
+    "graphql_alias": "buyerPerson",
+}
+_FROM_FULL_NAME = {
+    "id": 2,
+    "source_table_id": 1,
+    "target_table_id": 2,
+    "source_column": "full_name",
+    "target_column": "buyer",
+    "cardinality": "one-to-many",
+    "alias": "bought",
+    "graphql_alias": "bought",
+}
+
+
+def test_graphql_follows_a_relationship_to_a_computed_column():
+    rows = _followed(_TO_FULL_NAME, "{ orders(order_by: [{id: asc}]) { id buyerPerson { id } } }")
+    assert rows == [(10, '{"id":1}'), (11, '{"id":2}'), (12, None)]
+
+
+def test_graphql_follows_a_relationship_from_a_computed_column():
+    rows = _followed(_FROM_FULL_NAME, "{ people(order_by: [{id: asc}]) { id bought { id } } }")
+    assert [(person, json.loads(bought)) for person, bought in rows] == [
+        (1, [{"id": 10}]),
+        (2, [{"id": 11}]),
+    ]
+
+
+def test_cypher_follows_a_relationship_to_a_computed_column():
+    hop = "MATCH (o:Orders)-[:buyer_person]->(p:People) RETURN o.id, p.id ORDER BY o.id"
+    assert _followed(_TO_FULL_NAME, hop, cypher=True) == [(10, 1), (11, 2)]

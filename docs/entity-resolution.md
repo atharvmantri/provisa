@@ -143,7 +143,7 @@ Write text keys with the characters themselves. Inside a string, only `\"`, `\\`
 
 ### Rows that are not applied
 
-Provisa never guesses. **Context Health** lists each of an entity's rows it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
+Provisa never guesses. **Context Health** lists each row it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
 
 | Reason | What to fix |
 | --- | --- |
@@ -227,7 +227,7 @@ SELECT v.country, v.vendor_no,
 FROM "erp"."vendors" AS v
 ```
 
-Then register a relationship from `customer_xref_hashed.record_hash` to `vendor_hashes.record_hash`, because Provisa joins tables only along [registered relationships](admin.md#relationship-editor). Instead of the view, you can add `record_hash` to `vendors` as a computed column with the same expression, and register the relationship to `vendors.record_hash`. The view you mark reads each key from `vendor_hashes`:
+Then register a relationship from `customer_xref_hashed.record_hash` to `vendor_hashes.record_hash`, because Provisa joins tables only along [registered relationships](admin.md#relationship-editor). The view you mark reads each key from `vendor_hashes`:
 
 ```sql
 SELECT 'company' AS entity, x.master_id,
