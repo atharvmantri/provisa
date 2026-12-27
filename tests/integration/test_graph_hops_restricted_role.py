@@ -294,6 +294,13 @@ _READS = [
         "MATCH (a:People) OPTIONAL MATCH (a)-[r:IS_BOSS]->(b:People) RETURN a, r, b",
         {_CLERK: {1, 2, 4}, _ALL: {1, 2, 3, 4}},
     ),
+    # A node of no label a WITH carries keeps the types it may be, each joined to its own
+    # relationships, as the hop with no WITH is.
+    ("MATCH (n) WITH n OPTIONAL MATCH (n)-[r]->(m) RETURN n, r, m", _EVERY),
+    ("MATCH (n) WITH n OPTIONAL MATCH (n)<-[r]-(m) RETURN n, r, m", _EVERY),
+    ("MATCH (n) WITH n OPTIONAL MATCH (n)-[r]-(m) RETURN n, r, m", _EVERY),
+    ("MATCH (n) WITH n MATCH (n)-[r]->(m) RETURN n, r, m", _IN_HOP),
+    ("MATCH (n) WITH n MATCH (n)<-[r]-(m) RETURN n, r, m", _IN_HOP),
     ("MATCH (a:People)-[r:IS_BOSS*1..3]->(b:People) RETURN a, r, b", _FROM_PEOPLE),
     ("MATCH p = (a:People)-[:IS_BOSS*1..3]->(b:People) RETURN p", _FROM_PEOPLE),
     ("MATCH p = (a:Parcels)-[:IS_OWNER*1..2]->(b:People) RETURN p", _FROM_PARCELS),

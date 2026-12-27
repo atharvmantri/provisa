@@ -217,3 +217,88 @@ def test_a_path_s_nodes_take_the_name_of_a_node_of_its_pattern(model):
     rows = model.answer("MATCH p = (n)-->(m) RETURN nodes(p) AS n, relationships(p) AS r")
     found = sorted([_key(x) for x in r["n"]] for r in rows)
     assert found == [["Parcels 1", "People 1"], ["People 2", "People 1"], ["People 3", "People 2"]]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (n) WITH n OPTIONAL MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH n OPTIONAL MATCH (n)<-[r]-(m) RETURN n, r, m",
+        "MATCH (n) WITH n OPTIONAL MATCH (n)-[r]-(m) RETURN n, r, m",
+        "MATCH (n) WITH n MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH n MATCH (n)<-[r]-(m) RETURN n, r, m",
+        "MATCH (n) WITH n AS x OPTIONAL MATCH (x)-[r]->(m) RETURN x, r, m",
+        "MATCH (n) WITH n WITH n OPTIONAL MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH n MATCH (m)-[r]->(n) RETURN n, r, m",
+        "MATCH (n) WITH n, count(*) AS c OPTIONAL MATCH (n)-[r]->(m) RETURN n, c, r, m",
+    ],
+)
+def test_a_hop_from_a_node_of_no_label_a_with_carries_is_not_refused(statement):
+    sql, refused = _judged(statement)
+    assert refused == []
+    assert "ssn" not in sql
+
+
+@pytest.mark.parametrize(
+    ("hop", "want"),
+    [("-[r]->", _OUT), ("<-[r]-", _IN), ("-[r]-", _EITHER)],
+    ids=["out", "in", "either"],
+)
+def test_a_node_a_with_carries_is_answered_once_per_match_or_once_with_nulls(model, hop, want):
+    rows = model.answer(f"MATCH (n) WITH n OPTIONAL MATCH (n){hop}(m) RETURN n, r, m")
+    found = [(_key(r["n"]), r["r"] and r["r"]["type"], _key(r["m"])) for r in rows]
+    assert sorted(found, key=str) == sorted(want, key=str)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (n) WITH n MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH n AS x MATCH (x)-[r]->(m) RETURN x AS n, r, m",
+        "MATCH (n) WITH n WITH n MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH DISTINCT n MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH n, n.id AS k WHERE k > 0 MATCH (n)-[r]->(m) RETURN n, r, m",
+        "MATCH (n) WITH n MATCH (m)<-[r]-(n) RETURN n, r, m",
+    ],
+)
+def test_a_match_after_a_with_keeps_the_carried_nodes_it_matches_alone(model, statement):
+    rows = model.answer(statement)
+    found = [(_key(r["n"]), r["r"]["type"], _key(r["m"])) for r in rows]
+    assert sorted(found) == sorted(t for t in _OUT if t[1])
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # Its rows of one type are not its rows: a limit would be taken once per type.
+        "MATCH (n) WITH n ORDER BY n.id LIMIT 2 OPTIONAL MATCH (n)-[r]->(m) RETURN n, m",
+        "MATCH (n) WITH n SKIP 1 MATCH (n)-[r]->(m) RETURN n, m",
+    ],
+)
+def test_a_hop_after_a_with_that_limits_its_rows_is_never_read_once_per_type(statement):
+    """A WITH that skips or limits its rows is not read as its rows of one type: the hop after
+    it is refused, never answered over a limit taken once per type."""
+    sql, refused = _judged(statement)
+    assert refused and all(r.startswith("V002") for r in refused), refused
+    assert "__key0" not in sql
+
+
+def test_a_node_a_with_groups_by_goes_on_from_each_of_its_rows(model):
+    rows = model.answer(
+        "MATCH (n) WITH n, count(*) AS c OPTIONAL MATCH (n)-[r]->(m) RETURN n, c, r, m"
+    )
+    found = [(_key(r["n"]), r["r"] and r["r"]["type"], _key(r["m"])) for r in rows]
+    assert sorted(found, key=str) == sorted(_OUT, key=str)
+    assert {r["c"] for r in rows} == {1}
+
+
+def test_a_hop_from_a_carried_node_is_counted_ordered_and_limited_over_every_type(model):
+    rows = model.answer(
+        "MATCH (n) WITH n OPTIONAL MATCH (n)<-[r]-(m) RETURN labels(n)[0] AS l, n.id AS id, "
+        "count(m) AS c ORDER BY c DESC, l, id LIMIT 3"
+    )
+    assert [(r["l"], r["id"], r["c"]) for r in rows] == [
+        ("People", 1, 2),
+        ("People", 2, 1),
+        ("Notes", 1, 0),
+    ]
