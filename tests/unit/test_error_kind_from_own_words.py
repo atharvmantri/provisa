@@ -712,3 +712,17 @@ def test_the_mark_a_roles_redirected_query_writes_is_honoured():
     sql = f"SELECT error('{MARK} {_IN_STATES}: ' || note || '{END}') FROM t"
     err = _ctas_told(sql, _RAISED["duckdb error"](_marked(_IN_STATES)))
     assert getattr(err, "sqlstate", None) == _IN_STATES
+
+
+def test_a_redirected_query_reading_no_table_tells_the_stores_error_as_before():
+    """The error of a redirect can be its results store's, not the statement's: a statement that
+    reads no table does not have it told as its own words."""
+    raised = duckdb.IOException(
+        "IO Error: Unable to connect to URL s3://zqsecret-bucket/results/q.parquet: 403 Forbidden"
+    )
+    said = _ctas_told("SELECT 1", raised)
+    alone = told(raised, None, of_a_role=True)
+    assert (getattr(said, "sqlstate", None), str(said)) == (
+        getattr(alone, "sqlstate", None),
+        str(alone),
+    )

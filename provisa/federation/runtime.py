@@ -1142,12 +1142,16 @@ class EngineRuntime:  # REQ-825, REQ-840
         (engine-specific). ``authorization``: the governed plan's whose result it writes
         (REQ-2302). ``physical``: the statement's physical tree (:meth:`physical_tree`),
         written around at execute time with ``values`` (``$1`` first) (REQ-913)."""
+        from provisa.transpiler.bind_style import BoundStatement
+
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
-            # The role's statement, as the backend writes it inside its own CTAS: an error of it
-            # is told by what it wrote.
-            with source_errors(self.bound(physical, values), of_a_role=True):
+            # The role's statement as the backend writes it inside its own CTAS: an error is told
+            # by the text it wrote. Its text alone, with no tree: the error can be the results
+            # store's, not the statement's, so the statement is never read as the whole of it.
+            written = self.bound(physical, values)
+            with source_errors(BoundStatement(written.text, (), None), of_a_role=True):
                 result = self._backend.ctas_redirect(self._state, physical, output_format, values)
         return answer(result, authorization)
 
