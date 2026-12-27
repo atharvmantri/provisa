@@ -324,8 +324,8 @@ def _map_key_types(
         if isinstance(value, ExprLiteral) and value.kind == "null":
             return given_maps.MapKey(None)
         kind = constructed_kind(value) or _literal_kind(value)
-        if kind is None:
-            return type_of(value)
+        if kind is None or kind in temporal.POINTS_IN_TIME:
+            return type_of(value)  # a time or date time with the zone it names
         return given_maps.MapKey(_KIND_TYPES[kind]) if kind in _KIND_TYPES else None
 
     kinds: dict[str, list[given_maps.MapKey | None]] = {}

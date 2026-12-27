@@ -890,7 +890,9 @@ class TranslatorExprContext:
             return MapKey("VARCHAR")
         kind = self.temporal_kind(expr)
         if kind in temporal.POINTS_IN_TIME:
-            return MapKey(temporal.SQL_TYPES[kind])
+            # The zone it names, which a node it is written to keeps (REQ-2173, REQ-2176), as a
+            # client's date time in a map keeps its own (given_maps.key_types).
+            return MapKey(temporal.SQL_TYPES[kind], zone=self.temporal_zone(expr))
         if isinstance(expr, Property) and isinstance(expr.obj, Variable):
             registered = self.property_type(exp.column(expr.obj.name), expr.name)
             if registered is not None and _MAP_VALUE_TYPE.fullmatch(registered.strip()):
