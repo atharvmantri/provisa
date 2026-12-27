@@ -1005,6 +1005,40 @@ async def _generate_graphql_sql_from_nl(
     return valid_query, compiled["semantic_sql"], compiled.get("compiled_cypher"), None
 
 
+async def select_question_tables(
+    app_state: Any,
+    role: str,
+    question: str,
+    scope: "frozenset[str] | None",
+    ctx: Any,
+    label_map: "CypherLabelMap",
+    question_context: Any,
+) -> set[str]:
+    """The tables (type names) ``question`` names, as the job's one table selection chooses them
+    from the role's tables within ``scope``, read with ``question_context`` (REQ-2473); empty when
+    the reply names none. ``label_map`` is the role's narrowed to ``scope``. A table read only by
+    its argument, selected beside tables a path connects, is left out (REQ-603,
+    ``joinable_selection``). /query/nl/examples holds each example to the same selection."""
+    from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.security.rights import require_role
+
+    _, nodes, table_types, _ = _collect_nl_user_tables(
+        ctx, require_role(app_state.roles, role)["domain_access"], scope
+    )
+    config, api_keys = await _resolve_llm_org_ctx(app_state)
+    selected = await _run_table_selection(
+        nodes,
+        # A table named otherwise than the question says is chosen by its term.
+        "\n\n".join(p for p in (question, format_context(question_context, "sql")) if p),
+        lambda d: domain_to_sql_name(d) if d else "default",
+        table_types,
+        config=config,
+        api_keys=api_keys,
+    )
+    return joinable_selection(label_map, selected)
+
+
 def _question_paths(
     surface: Any,
     role: str,
@@ -1169,36 +1203,18 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             scoped_label_map,
             {m.name for m in _metrics},
         )
-        from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
-        from provisa.compiler.naming import domain_to_sql_name
+        from provisa.api.data.endpoint_dev import _collect_nl_user_tables
 
         from provisa.security.rights import require_role
 
-        _all_tables, _u_nodes, _tbl_to_type, _ = _collect_nl_user_tables(
+        _all_tables, _u_nodes, _, _ = _collect_nl_user_tables(
             ctx, require_role(app_state.roles, role)["domain_access"], scope
         )
         sdl_tables = len({t.table_id for t in _all_tables})
 
-        def _sql_dom(d: str | None) -> str:
-            return domain_to_sql_name(d) if d else "default"
-
-        _shared_llm_config, _shared_llm_api_keys = await _resolve_llm_org_ctx(app_state)
         try:
-            # REQ-603: a table read only by its argument, selected beside tables a path connects,
-            # is left out before the path is found and the schema is chosen.
-            shared_selected_types = joinable_selection(
-                scoped_label_map,
-                await _run_table_selection(
-                    _u_nodes,
-                    # A table named otherwise than the question says is chosen by its term.
-                    "\n\n".join(
-                        p for p in (nl_query, format_context(question_context, "sql")) if p
-                    ),
-                    _sql_dom,
-                    _tbl_to_type,
-                    config=_shared_llm_config,
-                    api_keys=_shared_llm_api_keys,
-                ),
+            shared_selected_types = await select_question_tables(
+                app_state, role, nl_query, scope, ctx, scoped_label_map, question_context
             )
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Shared table-selection LLM call has
         # an unbounded failure taxonomy (auth, rate limit, network); a failure must become each
