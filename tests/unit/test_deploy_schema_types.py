@@ -39,7 +39,8 @@ from scripts.deploy_schema_types import (
     mismatch_query,
     psql_script,
     read_checks,
-    redone_at_start,
+    StartFixes,
+    start_fixes,
 )
 
 pytestmark = pytest.mark.unit
@@ -106,7 +107,7 @@ def test_the_script_runs_read_only():
     for verb in ("ALTER ", "DROP ", "CREATE ", "INSERT ", "UPDATE ", "DELETE "):
         assert verb not in query.upper(), verb
     # The check query writes nothing either: its statements are text it returns, in format().
-    checks = check_query([_A_CHECK], set())
+    checks = check_query([_A_CHECK], StartFixes(frozenset(), frozenset()))
     statements = re.sub(r"format\('(?:[^']|'')*'(?:\s*'(?:[^']|'')*')*", "", checks)
     for verb in ("ALTER ", "DROP ", "CREATE ", "INSERT ", "UPDATE ", "DELETE "):
         assert verb not in statements.upper(), verb
@@ -175,7 +176,7 @@ def _layout_checks(dsn: str) -> list[Check]:
 def _check_rows(dsn: str, expected: list[Check]) -> list[str]:
     """The check query's rows on ``dsn``, against ``expected``: the checks read before the test
     changed anything."""
-    return _mismatches(dsn, check_query(expected, redone_at_start(_SCHEMA_SQL)))
+    return _mismatches(dsn, check_query(expected, start_fixes(_SCHEMA_SQL)))
 
 
 def _run(dsn: str, *statements: str) -> None:
@@ -256,7 +257,7 @@ def test_a_missing_check_and_one_schema_sql_has_not_are_named_in_public_and_org_
 def test_what_the_start_puts_right_itself_is_not_named(control_plane):
     dsn = control_plane.pg.dsn(control_plane.name)
     expected = _layout_checks(dsn)
-    assert "relationships_cardinality_check" in redone_at_start(_SCHEMA_SQL)
+    assert "relationships_cardinality_check" in start_fixes(_SCHEMA_SQL).redone
     _run(
         dsn,
         # schema.sql drops and adds it again at every start.
@@ -265,5 +266,27 @@ def test_what_the_start_puts_right_itself_is_not_named(control_plane):
         " CHECK (cardinality IN ('many-to-one', 'one-to-many'))",
         # A column the table does not have yet comes with its check at the start.
         "ALTER TABLE public.orgs DROP COLUMN tier CASCADE",
+        # schema.sql adds it when it is missing (DO ... ADD CONSTRAINT ... duplicate_object).
+        "ALTER TABLE org_default.tags DROP CONSTRAINT tags_param_policy_check",
     )
     assert _check_rows(dsn, expected) == []
+
+
+def test_a_check_the_start_adds_only_when_missing_is_named_when_it_differs(control_plane):
+    dsn = control_plane.pg.dsn(control_plane.name)
+    expected = _layout_checks(dsn)
+    fixes = start_fixes(_SCHEMA_SQL)
+    assert "tags_param_policy_check" in fixes.added
+    assert "tags_param_policy_check" not in fixes.redone
+    _run(
+        dsn,
+        "ALTER TABLE org_default.tags DROP CONSTRAINT tags_param_policy_check",
+        "ALTER TABLE org_default.tags ADD CONSTRAINT tags_param_policy_check"
+        " CHECK (param_policy IN ('none'))",
+    )
+    rows = _check_rows(dsn, expected)
+    assert [_statement(row) for row in rows] == [
+        "ALTER TABLE org_default.tags DROP CONSTRAINT tags_param_policy_check,"
+        " ADD CONSTRAINT tags_param_policy_check"
+        " CHECK ((param_policy = ANY (ARRAY['none'::text, 'required'::text])));"
+    ], rows

@@ -512,8 +512,15 @@ def test_the_release_checks_the_old_control_dbs_schema_before_creating_the_slot(
     assert body.index("wake_and_hold") < check < body.index("release_create")
     found = re.search(r"^release_schema_check\(\) \{\n(.*?)^\}", _SCRIPT.read_text(), re.M | re.S)
     assert found is not None
-    assert 'NODE="$1" preflight_schema_types' in found.group(1)
-    assert "exit 1" in found.group(1)
+    body = found.group(1)
+    # Against the tag's schema.sql, which the new pair lays out, not the checkout's.
+    assert (
+        'git -C "$REPO" show "$RELEASE_TAG:provisa/core/schema.sql" > "$STAGE/release-schema.sql"'
+        in body
+    )
+    assert 'NODE="$1" preflight_schema_types "$STAGE/release-schema.sql"' in body
+    assert body.index("fetch_release_tag") < body.index("preflight_schema_types")
+    assert "exit 1" in body
 
 
 def test_the_runbook_says_how_the_secret_is_set_to_the_current_key():

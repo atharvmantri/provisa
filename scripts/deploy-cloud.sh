@@ -1861,11 +1861,13 @@ SCHEMA_CHECK_PREFIX="check mismatch: "
 # model_names.table_id was still INTEGER (schema.sql: BIGINT) with six views on it; on 2026-12-24
 # the live control DB's reference_citations_citer_kind_check had no 'term', so 521's demo-context
 # task failed. Each column is named with every view on it, each check with the exact statement
-# that brings it to schema.sql; the deploy changes no database itself.
+# that brings it to schema.sql; the deploy changes no database itself. $1 is the schema.sql the
+# deploy pushes: the checkout's, or a release tag's (release_schema_check). public's checks are the
+# platform registry's metadata of the checkout that runs this.
 preflight_schema_types() {
-  "$REPO/.venv/bin/python" "$REPO/scripts/deploy_schema_types.py" sql "$REPO/provisa/core/schema.sql" \
+  "$REPO/.venv/bin/python" "$REPO/scripts/deploy_schema_types.py" sql "$1" \
     > "$STAGE/schema_types.sql" \
-    || { echo "schema types: scripts/deploy_schema_types.py could not lay out schema.sql" >&2; return 1; }
+    || { echo "schema types: scripts/deploy_schema_types.py could not lay out $1" >&2; return 1; }
   local answer mismatches checks failed=""
   answer="$(run_sql "$STAGE/schema_types.sql" schema-types | tr -d '\r')" \
     || { echo "schema types: the control plane on $NODE did not answer the check" >&2; return 1; }
@@ -1887,10 +1889,14 @@ preflight_schema_types() {
 }
 
 # A release's schema check, on the coordinator $1 the release replaces, before anything is created:
-# its control DB is the one the new pair is copied from and then moved onto.
+# its control DB is the one the new pair is copied from and then moved onto, and the tag's
+# schema.sql is the one the new pair lays out (not the checkout's: 519's walk failed on main's demos).
 release_schema_check() {
-  NODE="$1" preflight_schema_types \
-    || { echo "release: refused before anything was created: the control DB on $1 is not schema.sql's (each named above)" >&2; exit 1; }
+  fetch_release_tag "$RELEASE_TAG" || exit 1
+  git -C "$REPO" show "$RELEASE_TAG:provisa/core/schema.sql" > "$STAGE/release-schema.sql" \
+    || { echo "release: cannot read provisa/core/schema.sql at $RELEASE_TAG" >&2; exit 1; }
+  NODE="$1" preflight_schema_types "$STAGE/release-schema.sql" \
+    || { echo "release: refused before anything was created: the control DB on $1 is not $RELEASE_TAG's schema.sql (each named above)" >&2; exit 1; }
 }
 
 # The one preflight: every check above the arm needs, all of them, then the refusal.
@@ -1909,7 +1915,7 @@ preflight_release() {
     esac
   fi
   case "$TARGET" in
-    api | all | patch | sandbox) preflight_schema_types || failed="$failed schema-types" ;;
+    api | all | patch | sandbox) preflight_schema_types "$REPO/provisa/core/schema.sql" || failed="$failed schema-types" ;;
   esac
   # REQ-918 (amended 2026-12-20): every node whose stack the arm recreates holds the recorded key.
   case "$TARGET" in

@@ -36,9 +36,12 @@ read from a layout, not from schema.sql's text, which PostgreSQL rewrites (IN be
 ...)): the product's own layout (init_registry_schema for public, init_schema over schema.sql for an
 org schema) is run on a throwaway embedded PostgreSQL, and each check pg_get_constraintdef gives
 there is what every org schema's and public's must be. Each difference is a row starting with
-CHECK_PREFIX that names it and the exact ALTER TABLE that brings it to schema.sql. Not reported:
-a check schema.sql drops and adds again at every start (DROP CONSTRAINT IF EXISTS, then ADD), and a
-missing check on a column the table does not have yet, which the start adds with its column.
+CHECK_PREFIX that names it and the exact ALTER TABLE that brings it to schema.sql. Not reported,
+in an org schema, what the start puts right itself: a check that differs which schema.sql drops and
+adds again (DROP CONSTRAINT IF EXISTS, then ADD), a missing one it adds (ADD CONSTRAINT), one it
+drops; nor, anywhere, a missing check on a column the table does not have yet, which the start adds
+with its column. public's checks are the platform registry's metadata (schema_admin.py) of the
+checkout that runs this.
 """
 
 from __future__ import annotations
@@ -314,36 +317,52 @@ def laid_out_checks(schema_sql: str) -> list[Check]:
         shutil.rmtree(datadir)
 
 
-_REDONE = re.compile(r"DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+(\w+)", re.I)
+_DROPPED = re.compile(r"DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+(\w+)", re.I)
+_ADDED = re.compile(r"ADD\s+CONSTRAINT\s+(\w+)", re.I)
 
 
-def redone_at_start(schema_sql: str) -> set[str]:
-    """The checks schema.sql drops and adds again at every start: whatever the live control DB
-    holds of them, the start makes them schema.sql's."""
-    return {
-        name
-        for name in _REDONE.findall(schema_sql)
-        if re.search(rf"ADD\s+CONSTRAINT\s+{name}\b", schema_sql, re.I)
-    }
+@dataclass(frozen=True)
+class StartFixes:
+    """What schema.sql does to an org schema's existing constraints at every start, by name:
+    ``dropped`` (DROP CONSTRAINT IF EXISTS), ``added`` (ADD CONSTRAINT, made when it is missing)
+    and ``redone`` (both: whatever the live control DB holds of it, the start makes it
+    schema.sql's)."""
+
+    dropped: frozenset[str]
+    added: frozenset[str]
+
+    @property
+    def redone(self) -> frozenset[str]:
+        return self.dropped & self.added
+
+
+def start_fixes(schema_sql: str) -> StartFixes:
+    """The constraints schema.sql drops or adds at every start (:class:`StartFixes`)."""
+    return StartFixes(
+        frozenset(_DROPPED.findall(schema_sql)), frozenset(_ADDED.findall(schema_sql))
+    )
+
+
+def _names(names: Iterable[str]) -> str:
+    return ", ".join(_literal(name) for name in sorted(names)) or "NULL"
 
 
 def _array(items: Iterable[str]) -> str:
     return "ARRAY[" + ", ".join(_literal(item) for item in items) + "]::text[]"
 
 
-def check_query(checks: list[Check], redone: set[str]) -> str:
+def check_query(checks: list[Check], fixes: StartFixes) -> str:
     """One SELECT, read-only: a row per check of public or an org schema that is not the layout's
     (``checks``) -- one that differs, one missing, one the layout has not -- each naming the exact
-    ALTER TABLE that brings it to schema.sql. ``redone``: the checks the start redoes itself."""
-    kept = [check for check in checks if not (check.scope == "org" and check.name in redone)]
-    if not kept:
+    ALTER TABLE that brings it to schema.sql. ``fixes``: what the start puts right in an org schema
+    itself, left out (a check it redoes that differs, one it adds that is missing, one it drops)."""
+    if not checks:
         raise SystemExit("the layout has no CHECK constraint to compare: it did not run")
     rows = ",\n    ".join(
         f"({_literal(c.scope)}, {_literal(c.table)}, {_literal(c.name)}, {_literal(c.definition)},"
         f" {_array(c.columns)})"
-        for c in kept
+        for c in checks
     )
-    skipped = ", ".join(_literal(name) for name in sorted(redone)) or "NULL"
     prefix = _literal(CHECK_PREFIX)
     return f"""WITH expected(scope, tbl, con, def, cols) AS (
   VALUES
@@ -369,6 +388,7 @@ SELECT {prefix} || format('%I.%I: %I is %s, schema.sql has %s; to bring it to sc
   FROM live l
   JOIN expected e ON e.scope = l.scope AND e.tbl = l.relname AND e.con = l.conname
  WHERE l.def <> e.def
+   AND NOT (l.scope = 'org' AND l.conname IN ({_names(fixes.redone)}))
 UNION ALL
 SELECT {prefix} || format('%I.%I: %I is missing, schema.sql has %s; to bring it to schema.sql: '
          'ALTER TABLE %I.%I ADD CONSTRAINT %I %s;',
@@ -376,6 +396,7 @@ SELECT {prefix} || format('%I.%I: %I is missing, schema.sql has %s; to bring it 
   FROM tables t
   JOIN expected e ON e.scope = t.scope AND e.tbl = t.relname
  WHERE NOT EXISTS (SELECT 1 FROM live l WHERE l.rel = t.rel AND l.conname = e.con)
+   AND NOT (t.scope = 'org' AND e.con IN ({_names(fixes.added)}))
    AND NOT EXISTS (
          SELECT 1 FROM unnest(e.cols) AS col(name)
           WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
@@ -389,7 +410,7 @@ SELECT {prefix} || format('%I.%I: %I is %s, schema.sql has no such check; '
  WHERE EXISTS (SELECT 1 FROM expected e WHERE e.scope = l.scope AND e.tbl = l.relname)
    AND NOT EXISTS (SELECT 1 FROM expected e
                     WHERE e.scope = l.scope AND e.tbl = l.relname AND e.con = l.conname)
-   AND NOT (l.scope = 'org' AND l.conname IN ({skipped}))
+   AND NOT (l.scope = 'org' AND l.conname IN ({_names(fixes.dropped)}))
  ORDER BY 1"""
 
 
@@ -404,7 +425,7 @@ def psql_script(schema_sql: str, checks: list[Check]) -> str:
         "\\pset format unaligned\n"
         "BEGIN TRANSACTION READ ONLY;\n"
         f"{mismatch_query(schema_sql)};\n"
-        f"{check_query(checks, redone_at_start(schema_sql))};\n"
+        f"{check_query(checks, start_fixes(schema_sql))};\n"
         "COMMIT;\n"
     )
 

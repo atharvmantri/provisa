@@ -699,7 +699,7 @@ def _schema_check(tmp_path: Path, answer: str) -> subprocess.CompletedProcess:
                     _assignment("SCHEMA_MISMATCH_PREFIX"),
                     _assignment("SCHEMA_CHECK_PREFIX"),
                     _function("preflight_schema_types"),
-                    "preflight_schema_types",
+                    f"preflight_schema_types {repo}/provisa/core/schema.sql",
                 ]
             ),
         ],
