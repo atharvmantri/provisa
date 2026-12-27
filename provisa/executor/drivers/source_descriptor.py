@@ -178,13 +178,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
     ),
     SourceDescriptor(
-        "trino",
-        None,
-        driver="provisa.executor.drivers.sqlalchemy_driver:trino_driver",
-        path_columns="extracted",
-        row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
-    ),
-    SourceDescriptor(
         "hiveserver2",
         "hive",
         driver="provisa.executor.drivers.hive:HiveDriver",

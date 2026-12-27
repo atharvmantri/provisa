@@ -31,7 +31,7 @@ def _block(**kw):
     # relies on to serialize `resp.content` for the awaiting_client_tools event (REQ-1795), and
     # to drop ParsedTextBlock's SDK-internal `parsed_output` field (REQ-1838/1839's regression fix)
     # via `exclude=getattr(b, "__api_exclude__", None)`.
-    def _dump(exclude=None):
+    def _dump(exclude=None, exclude_unset=False):  # every field given here is one that was set
         d = dict(kw)
         for field in exclude or ():
             d.pop(field, None)

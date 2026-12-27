@@ -77,7 +77,7 @@ describe("FoundNamesReview", () => {
   it("finds each name by every text its row shows", async () => {
     render(<FoundNamesReview onSettings={onSettings} />);
     await screen.findByTestId("found-names-item-0");
-    await expectFilterFindsEveryCell(screen.getByTestId("filter-input"), () =>
+    await expectFilterFindsEveryCell(screen.getByTestId("found-names-filter"), () =>
       screen.getByTestId("found-names-table"),
     );
   });
@@ -137,6 +137,26 @@ describe("FoundNamesReview", () => {
     await userEvent.click(screen.getByTestId("found-names-approve"));
     expect(await screen.findByTestId("found-names-problem")).toHaveTextContent("No found value");
     expect(screen.getByTestId("found-names-bulk")).toBeInTheDocument();
+  });
+
+  it("counts the names by state above the list, and a state chosen narrows it (REQ-2277 rule 12)", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    const counts = await screen.findByTestId("found-names-counts");
+    expect(within(counts).getByTestId("found-names-counts-total")).toHaveTextContent("3");
+    expect(within(counts).getByTestId("found-names-counts-waiting")).toHaveTextContent("1");
+    await userEvent.click(within(counts).getByText("Rejected"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^found-names-state-/).map((c) => c.textContent)).toEqual([
+        "Rejected",
+      ]),
+    );
+  });
+
+  it("the filter box narrows the list to the names it matches", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.type(await screen.findByTestId("found-names-filter"), "lovelace");
+    await waitFor(() => expect(screen.queryByTestId("found-names-item-0")).toBeNull());
+    expect(screen.getByTestId("found-names-item-2")).toHaveTextContent("Ada Lovelace");
   });
 
   it("tells a reader who is no steward that stewards decide", async () => {

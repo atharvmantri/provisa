@@ -27,6 +27,7 @@ import {
 import { lookupRelTypes } from "./graph-lines";
 import { Tip } from "../Tip";
 import { chipQueries } from "./sidebarQueries";
+import { EDGE_DRAG } from "./sparqlDrop";
 import { SplitHandle } from "../list/SplitHandle";
 import { getStored, setStored } from "../../lib/browserStorage";
 
@@ -753,6 +754,8 @@ export function Sidebar({
                                 type="button"
                                 className="graph-rel-badge"
                                 disabled={!typeQueries.get(type)}
+                                draggable
+                                onDragStart={(e) => e.dataTransfer.setData(EDGE_DRAG, type)}
                                 onClick={() => onRelClick(type)}
                                 onContextMenu={(e) => handleRelRightClick(e, type)}
                               >

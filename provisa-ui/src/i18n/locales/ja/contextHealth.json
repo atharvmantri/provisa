@@ -93,7 +93,9 @@
     "crosswalkTitle": "適用されなかった MDM クロスウォーク行",
     "crosswalkCount": "適用されなかった行",
     "crosswalkRow": "{{domain}} の {{entity}}: {{table}}、{{record}}",
+    "crosswalkRowNoEntity": "{{domain}} のエンティティなし: {{table}}、{{record}}",
     "crosswalkReason": {
+      "unknown_entity": "稼働中のどのエンティティも指していません (マスター ID {{master}})",
       "no_master_id": "マスター ID がありません",
       "unknown_table": "エンティティに供給する該当テーブルがありません (マスター ID {{master}})",
       "unknown_columns": "テーブルに該当する列がありません (マスター ID {{master}})",
