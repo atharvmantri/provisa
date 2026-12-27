@@ -645,6 +645,9 @@ class StoreWriter:
         # which is held for no call to a store: any thread can say what the log lacks.
         self._held_rows: list[AuditRecord] = []
         self._rows = threading.RLock()
+        # Held while the adapter's count moves from the queue to ``_drops``, and while it is read:
+        # not ``_rows``, which a drain holds while it waits.
+        self._moving = threading.Lock()
         # A write whose commit went unanswered, and what to do once it is known to have been made,
         # or not. Until then nothing else is written to the log.
         self._doubt: "tuple[Written, Callable[[], None], Callable[[], None]] | None" = None
@@ -812,10 +815,9 @@ class StoreWriter:
     def records_missing(self) -> int:
         """The records dropped that no gap entry holds yet, by this process, and what others left
         that could not be entered. What a compiled adapter dropped counts at once, before the
-        writer's next pass takes it from the queue (REQ-2410): the queue is read first, so a count
-        moved meanwhile is counted twice for that moment, never missed."""
-        adapter = self._queue.dropped
-        return adapter + self._drops.records_missing + self._left_missing
+        writer's next pass takes it from the queue (REQ-2410), and is read whole while it moves."""
+        with self._moving:
+            return self._queue.dropped + self._drops.records_missing + self._left_missing
 
     @contextlib.contextmanager
     def _store_call(self, *further: Any) -> "Iterator[None]":
@@ -971,7 +973,8 @@ class StoreWriter:
 
     def _count_dropped(self) -> None:
         """Count what a compiled adapter dropped since the last pass, which its queue holds."""
-        with self._rows:  # what is taken from the one is in the other when another thread looks
+        # What is taken from the one is in the other when another thread looks.
+        with self._rows, self._moving:
             for record, user_id, served, count, first, last in self._queue.take_dropped():
                 self._drops.add(
                     replace(record, user_id=user_id, status_code=200 if served else 500),
