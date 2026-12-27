@@ -350,7 +350,7 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
         relationship's properties beside it (as a WITH carries it)."""
         from provisa.gql.graph_rewriter import apply_graph_rewrites
         from provisa.gql.translator import _answered_names
-        from provisa.gql.translator_helpers import edge_properties_column
+        from provisa.gql.translator_helpers import edge_properties_column, edge_type_column
 
         built = apply_graph_rewrites(union, reader._graph_vars, self._lm)
         columns: list[exp.Expr] = []
@@ -365,6 +365,11 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
                 properties = exp.Anonymous(this="JSON_EXTRACT", expressions=[read.copy(), path])
                 beside = edge_properties_column(held.name)
                 columns.append(exp.alias_(properties, beside, quoted=True))
+                kind = exp.Anonymous(
+                    this="JSON_EXTRACT_SCALAR",
+                    expressions=[read.copy(), exp.Literal.string("$.type")],
+                )
+                columns.append(exp.alias_(kind, edge_type_column(held.name), quoted=True))
         return exp.select(*columns).from_(
             exp.alias_(exp.Subquery(this=built), alias="_parts", table=True)
         )

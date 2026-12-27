@@ -225,6 +225,9 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if kind == GraphVarKind.DURATION:  # REQ-2173
         from provisa.gql.temporal import Duration
 
+        if value[0] is None:
+            # A null interval's parts are each null: the duration is null (REQ-2173).
+            return None
         months, days, micros = (int(v) for v in value)
         return Duration(months, days, micros)
     if kind == GraphVarKind.DURATION_LIST:  # REQ-2173
