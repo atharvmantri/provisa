@@ -62,6 +62,7 @@ from provisa.api.mcp import (
     command_tools,
     result_templates,
     docs_tools,
+    edge_types,
     model_tool_specs,
     polly_files,
     polly_helpers,
@@ -797,9 +798,8 @@ _TOOLS: list[Any] = [
     {
         "name": "add_glossary_term_edge",
         "description": (
-            "Connect two ontology terms with a typed relationship (e.g. 'broader', "
-            "'narrower', 'synonym' — check list_glossary_terms/existing edges for the vocabulary "
-            "this org already uses before inventing a new rel_type). This is also the mechanism "
+            "Connect two ontology terms, term_id to to_term_id, with a typed relationship. "
+            "This is also the mechanism "
             "for finalizing a draft term without waiting for a column: connect it to an "
             "already-live term and it becomes live through that edge."
         ),
@@ -808,7 +808,7 @@ _TOOLS: list[Any] = [
             "properties": {
                 "term_id": {"type": "integer"},
                 "to_term_id": {"type": "integer"},
-                "rel_type": {"type": "string"},
+                "rel_type": edge_types.CHOICE,
             },
             "required": ["term_id", "to_term_id", "rel_type"],
         },
@@ -821,7 +821,7 @@ _TOOLS: list[Any] = [
             "properties": {
                 "term_id": {"type": "integer"},
                 "to_term_id": {"type": "integer"},
-                "rel_type": {"type": "string"},
+                "rel_type": edge_types.NAME,
             },
             "required": ["term_id", "to_term_id", "rel_type"],
         },
