@@ -68,9 +68,9 @@ def _rule_of(rules: list[dict], role: str) -> str | None:
 def test_the_inputs_are_each_served_link_tables_tagged_columns():
     declared = [
         {"entity": "party", "table_id": 7, "domain_id": "crm", "table_name": "customers",
-         "column_name": "email", "suggested": ()},
+         "column_name": "email", "formula": None, "suggested": ()},
         {"entity": "party", "table_id": 9, "domain_id": "billing", "table_name": "accounts",
-         "column_name": "email", "suggested": ()},
+         "column_name": "email", "formula": None, "suggested": ()},
     ]  # fmt: skip
     assert link_inputs(declared, {"crm": _LINK}, {}) == [
         LinkInput(_LINK, 7, "crm", "customers", "email")
@@ -288,6 +288,7 @@ def _tax_rules(tables: list[dict], roles: list[dict]) -> dict[str, str | None]:
             "domain_id": "sales",
             "table_name": "v",
             "column_name": "tax_id",
+            "formula": None,
             "suggested": (),
         },
     ]

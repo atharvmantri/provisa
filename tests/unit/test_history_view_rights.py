@@ -78,6 +78,7 @@ def _table(table_id: int, name: str, columns: list[str], **more: Any) -> dict:
         "domain_id": "sales",
         "schema_name": "sales",
         "table_name": name,
+        "computed_columns": [],
         "governance": "pre-approved",
         "write_ops": [],
         "write_returns_rows": False,
