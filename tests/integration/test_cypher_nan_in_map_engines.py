@@ -153,6 +153,7 @@ _REFUSED = {
     "infinity in a map": ("RETURN {a: 1.0 / 0, b: 'x'} AS m", "Infinity"),
     "negative infinity in a map": ("RETURN {a: -1.0 / 0} AS m", "-Infinity"),
     "nan in a map in a map": ("RETURN {a: {b: 0.0 / 0}, c: 1} AS m", "NaN"),
+    "infinity in a list in a map": ("RETURN {a: [1.5, 1.0 / 0]} AS m", "Infinity"),
     "nan in a list nested past its depth": ("RETURN [[[[[[[[[0.0 / 0]]]]]]]]] AS m", "NaN"),
     "nan in a map passed on": ("WITH {a: 0.0 / 0, b: 1} AS m RETURN m AS m", "NaN"),
 }
@@ -204,11 +205,14 @@ def test_bolt_answers_the_float_as_neo4j_does(server):
     ((m,),) = [
         tuple(r.values())
         for r in _bolt(
-            server, "RETURN {a: 0.0 / 0, b: 1, c: 1.0 / 0, d: -1.0 / 0, e: {f: 0.0 / 0}} AS m"
+            server,
+            "RETURN {a: 0.0 / 0, b: 1, c: 1.0 / 0, d: -1.0 / 0, e: {f: 0.0 / 0}, "
+            "g: [1.5, 0.0 / 0]} AS m",
         )
     ]
     assert isinstance(m["a"], float) and math.isnan(m["a"]), m
     assert m["b"] == 1, m
     assert m["c"] == math.inf and m["d"] == -math.inf, m
     assert isinstance(m["e"]["f"], float) and math.isnan(m["e"]["f"]), m
+    assert m["g"][0] == 1.5 and isinstance(m["g"][1], float) and math.isnan(m["g"][1]), m
     assert _bolt(server, _NOT_RETURNED) == [{"v": 1}]

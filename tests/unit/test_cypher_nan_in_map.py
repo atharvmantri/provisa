@@ -105,6 +105,14 @@ def test_a_list_nested_past_its_depth_holds_it_marked(terms):
     assert non_finite(_answered(terms, cypher), NumberTexts()) == ("l", "NaN")
 
 
+def test_a_list_of_floats_inside_a_map_holds_each_marked(terms):
+    cypher = "MATCH (t:GlossaryTerm) RETURN {a: [t.id * 1.5, 0.0 / 0, 1.0 / 0]} AS m"
+    ((m,),) = [tuple(r.values()) for r in _raw(terms, cypher)]
+    assert _decoded(m["a"]) == [1.5, {_MARK: "nan"}, {_MARK: "inf"}], m
+    ((m,),) = [tuple(r.values()) for r in _answered(terms, cypher)]
+    assert m["a"][0] == 1.5 and math.isnan(m["a"][1]) and m["a"][2] == math.inf, m
+
+
 def test_a_text_that_reads_nan_is_a_text(terms):
     cypher = "MATCH (t:GlossaryTerm) RETURN {a: t.name, b: 'Infinity'} AS m"
     assert _answered(terms, cypher) == [{"m": {"a": "NaN", "b": "Infinity"}}]

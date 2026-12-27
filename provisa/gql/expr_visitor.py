@@ -2002,6 +2002,15 @@ class ExprLowering:
         (given_maps), which the answer reads back as the float it is: DuckDB wrote it as a bare
         NaN, PostgreSQL and Trino as the text "NaN", which reads as a string. Cypher over HTTP
         then refuses a returned value holding it, and Bolt answers the float, as Neo4j does."""
+        if (
+            isinstance(value, ListLiteral)
+            and _literal_depth(value) <= _DEEPEST_NESTED
+            and not any(isinstance(i, Variable) for i in value.items)
+            and any(self._may_be_non_finite(i) for i in value.items)
+        ):
+            # A list of floats inside one: each item's JSON, so each such float is marked too.
+            items = [self._json_of(i) for i in value.items]
+            return _anon("to_json", exp.Array(value_constructor=False, expressions=items))
         lowered = self.lower(value)
         encoded = _anon("to_json", lowered)
         if not self._may_be_non_finite(value):
