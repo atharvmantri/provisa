@@ -1419,6 +1419,9 @@ text_entity_names = Table(
     Column("decided_at", DateTime(timezone=True)),
     Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("text_recorded", Boolean, nullable=False, server_default=false()),
+    # REQ-2282 (amended 2026-12-26): what a steward made of the name (schema.sql).
+    Column("alias_of", Text),
+    Column("resolved_to", JSON, nullable=False, server_default="[]"),
     Column("tenant_id", Uuid),
     CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
 )

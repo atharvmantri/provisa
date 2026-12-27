@@ -460,7 +460,8 @@ def held_inputs(
     listed = list(declared)
     scanned = list(texts)
     out: list[HeldInput] = []
-    # Only a built-in text entity holds found names (``plans.load_plans``).
+    # A built-in text entity's found names come from any text scanned; those a table-based entity
+    # was given, from the texts recorded with it (``text.decisions``).
     for e, found in [*((e, ()) for e in entities), *((e, scanned) for e in builtin)]:
         sources = entity_value_sources(e, listed, by_id, found)
         under = tuple(

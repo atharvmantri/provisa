@@ -12,6 +12,7 @@
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
+import { useEditorInsert } from "../lib/editorInsert";
 import { useBringDomains, useOutsideNames, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { useModelNames } from "../api/modelNames";
 import { sqlNames, type SqlRelation } from "../lib/queryNames/sql";
@@ -511,6 +512,8 @@ export function SqlPage() {
     });
     view.focus();
   }, []);
+  // REQ-2433: a query from Polly's answer is put in at this editor's cursor, and not run.
+  useEditorInsert("/sql", insertAtCursor);
 
   const toggleDomain = (d: string) =>
     setExpandedDomains((prev) => {
@@ -610,7 +613,14 @@ export function SqlPage() {
     if (payload.sql == null) return;
     const merged = mergeActive();
     // Handed SQL is machine-written: it arrives formatted, in a fresh tab.
-    const pretty = prettifySql(payload.sql);
+    let pretty = payload.sql;
+    try {
+      pretty = prettifySql(payload.sql);
+    } catch {
+      // By design, not a fallback (REQ-2433): SQL that does not parse (a statement from Polly's
+      // answer with a placeholder in it) cannot be formatted, so it opens exactly as written and
+      // the editor shows where it does not parse, as Prettify does.
+    }
     const tab = emptyTab(newTabId(), nextTabTitle(merged), pretty);
     setTabs([...merged, tab]);
     setActiveTabId(tab.id);
