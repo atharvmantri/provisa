@@ -356,3 +356,21 @@ def test_a_save_on_an_engine_reading_redis_natively_writes_no_code(monkeypatch):
         is None
     )
     assert mapping == {}
+
+
+def test_the_tables_a_config_registers_are_served_from_the_apply():
+    from provisa.core.config_loader import _record_config_tables
+
+    table = SimpleNamespace(
+        source_id="r",
+        table_name="regions",
+        columns=[
+            SimpleNamespace(name="key", data_type="varchar", native_filter_type=None),
+            SimpleNamespace(name="label", data_type="varchar", native_filter_type=None),
+            SimpleNamespace(name="later", data_type=None, native_filter_type=None),
+        ],
+    )
+    other = SimpleNamespace(source_id="pg", table_name="orders", columns=[])
+    mapping: dict = {}
+    _record_config_tables(SimpleNamespace(tables=[table, other]), "r", mapping)
+    assert mapping == {rc.SERVED_TABLES: {"regions": [["key", "varchar"], ["label", "varchar"]]}}

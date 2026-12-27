@@ -578,6 +578,34 @@ def _as_written(resolved: Any, raw: Any) -> Any:
     return resolved
 
 
+def _record_config_tables(config: ProvisaConfig, source_id: str, mapping: dict) -> None:
+    """REQ-2489: the tables the config registers on the Redis source ``source_id`` recorded in
+    its ``mapping`` (in place) for its code to serve from the apply, so the first schema build
+    finds its code serving them already. A column the config gives no type is recorded by that
+    build, from the type it registers the column with (codesource.attach._records_registered)."""
+    from provisa.redis.code_source import SERVED_TABLES, served_tables
+
+    registered = [
+        {
+            "table_name": table.table_name,
+            "columns": [
+                {
+                    "column_name": column.name,
+                    "data_type": column.data_type,
+                    "native_filter_type": column.native_filter_type,
+                }
+                for column in table.columns
+                if column.data_type is not None
+            ],
+        }
+        for table in config.tables
+        if table.source_id == source_id
+    ]
+    wanted = served_tables(mapping, registered)
+    if wanted is not None:
+        mapping[SERVED_TABLES] = wanted
+
+
 async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ-2267, REQ-1914
     """The mapping of each built-in source (OpenAPI, remote GraphQL, OData) the config declares,
     by source id, with its code written and recorded as a save of it records it
@@ -622,6 +650,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     recorded: dict[str, dict] = {}
     for src in declared:
         mapping = dict(src.mapping)
+        if src.type.value == "redis":
+            _record_config_tables(config, src.id, mapping)
         forget(src.id)  # whatever was prepared for the code an earlier apply or save wrote
         try:
             await seed_config_declared_builtin(
