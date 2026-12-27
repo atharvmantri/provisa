@@ -1223,13 +1223,25 @@ verify() {
 # API itself and only answers once the lifespan has completed, so it is the readiness gate.
 verify_api() {
   echo "== verifying API readiness"
-  for i in $(seq 1 90); do
+  await_health || { diagnose_containers; return 1; }
+}
+
+# How many 2 s tries await_health gives the API's /health. A release's first start against a copy
+# of the live control DB took 300 s (521, 2026-12-24); a restarted API spends ~115 s in engine-wake
+# alone.
+API_HEALTH_TRIES=300
+
+# The one wait for the API's /health to answer 200, through the private address while a release's
+# tunnel is open (site_curl): verify_api's and deploy-cloud.sh's ensure_coordinator's. Returns 1,
+# naming the last answer, when it never does.
+await_health() {
+  local i code
+  for i in $(seq 1 "$API_HEALTH_TRIES"); do
     code=$(site_curl -s -o /dev/null -w '%{http_code}' "$SITE/health") || code="unreachable"
     [ "$code" = "200" ] && { echo "$SITE/health -> 200 after $((i * 2))s"; return 0; }
     sleep 2
   done
-  echo "$SITE/health -> $code (never reached 200)" >&2
-  diagnose_containers
+  echo "$SITE/health -> $code (never reached 200 in $((API_HEALTH_TRIES * 2))s)" >&2
   return 1
 }
 
