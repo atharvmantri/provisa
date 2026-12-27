@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: fe8925b5-ba17-46a5-a9f7-a5adfe4421a2
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -88,3 +89,117 @@ def test_a_source_naming_no_secret_keeps_its_place():
     bare = _src(password="", mapping={}, api_place=None)
     identity = {name: _plain(getattr(bare, name, None)) for name in _SOURCE_IDENTITY}
     assert _place(bare) == hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+# --- materialized views ---------------------------------------------------------------------------
+
+
+def _moved(state, monkeypatch, **versions) -> None:
+    """The connections of the sources ``versions`` names are at those versions (REQ-1914), and the
+    model is built again."""
+    from provisa.api import app_rebuild
+
+    runtime = state._active_runtime()
+    monkeypatch.setattr(runtime, "source_versions_now", {**runtime.source_versions_now, **versions})
+    app_rebuild.lower_view_sql(state)
+
+
+@pytest.fixture
+def views(monkeypatch):
+    from tests.unit.test_stored_view_readers import model as readers_model
+
+    held = readers_model.__wrapped__(monkeypatch)
+    built = next(held)
+    state = built.state
+    monkeypatch.setattr(state, "runtime_sources", {"pg": {"id": "pg"}}, raising=False)
+    monkeypatch.setattr(state._active_runtime(), "source_versions_now", {"pg": 3, "other": 4})
+    yield built
+    next(held, None)
+
+
+def test_a_view_over_a_source_that_moved_is_stale(views, monkeypatch):
+    """A view read through another view from a source: once the source is pointed elsewhere, its
+    stored rows are another definition's, though no SQL changed."""
+    from provisa.api import app_rebuild
+    from provisa.mv.models import MVStatus
+    from tests.unit.test_stored_view_readers import _TOP_SQL
+
+    state = views.state
+    mv = views.store("sales.top", definition=_TOP_SQL)
+    app_rebuild.lower_view_sql(state)
+    assert mv.read_sources == frozenset({"pg"})
+    assert mv.status == MVStatus.FRESH and not mv.built_for_another
+    _moved(state, monkeypatch, pg=8)
+    assert mv.status == MVStatus.STALE and mv.built_for_another
+
+
+def test_a_view_is_not_stale_when_a_source_it_does_not_read_moves(views, monkeypatch):
+    from provisa.api import app_rebuild
+    from provisa.mv.models import MVStatus
+    from tests.unit.test_stored_view_readers import _TOP_SQL
+
+    state = views.state
+    mv = views.store("sales.top", definition=_TOP_SQL)
+    app_rebuild.lower_view_sql(state)
+    _moved(state, monkeypatch, other=9)
+    assert mv.status == MVStatus.FRESH and not mv.built_for_another
+
+
+def test_a_materialized_view_declared_on_its_own_is_stale_once_its_source_moved(views, monkeypatch):
+    """One that answers no view: its build records the versions it read, and the model built after
+    its source moved marks it for rebuild."""
+    from provisa.api import app_rebuild
+    from provisa.mv.models import MVDefinition, MVStatus
+    from provisa.mv.view_read import definition_read
+
+    state = views.state
+    sql = "SELECT id, name FROM sales.people"
+    mv = MVDefinition(
+        id="own",
+        source_tables=["people"],
+        target_catalog="pg",
+        target_schema="mv",
+        target_table="mv_own",
+        sql=sql,
+        semantic_sql=sql,
+    )
+    state.mv_registry.register(mv)
+    app_rebuild.lower_view_sql(state)
+    assert mv.read_sources == frozenset({"pg"})
+    assert state.mv_registry.mark_refreshed(mv.id, 1, built=definition_read(mv, state))
+    _moved(state, monkeypatch, pg=8)
+    assert mv.status == MVStatus.STALE and mv.built_for_another
+
+
+def test_a_build_started_before_its_source_moved_is_of_the_old_versions(views, monkeypatch):
+    """The versions a build records are those it started with: a source that moves while it runs
+    leaves its rows another definition's."""
+    from provisa.api import app_rebuild
+    from provisa.mv.models import MVStatus
+    from provisa.mv.view_read import definition_read
+    from tests.unit.test_stored_view_readers import _TOP_SQL
+
+    state = views.state
+    mv = views.store("sales.top", definition=_TOP_SQL)
+    app_rebuild.lower_view_sql(state)
+    started = definition_read(mv, state)
+    _moved(state, monkeypatch, pg=8)
+    assert not state.mv_registry.mark_refreshed(mv.id, 1, built=started)
+    assert mv.status == MVStatus.STALE
+
+
+def test_the_fleet_record_tells_a_view_built_before_its_source_moved():
+    """The version the region's record holds (``mv_build_state``) is of the sources' versions too,
+    so another worker, or this one restarted, takes rows built before the move for another
+    definition's; a definition stating none has the version it always had."""
+    import hashlib
+
+    from provisa.mv.models import Definition, sources_digest
+
+    before = Definition("sales.top", "SELECT 1", "t", sources_digest(frozenset({"pg"}), {"pg": 3}))
+    after = before._replace(sources=sources_digest(frozenset({"pg"}), {"pg": 8}))
+    assert before.version != after.version
+    legacy = Definition("sales.top", "SELECT 1", "t")
+    assert (
+        legacy.version == hashlib.sha256(repr(("sales.top", "SELECT 1", "t")).encode()).hexdigest()
+    )
