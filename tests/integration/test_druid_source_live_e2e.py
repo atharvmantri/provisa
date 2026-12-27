@@ -12,7 +12,8 @@
 
 The ``test`` instance: an isolated server on the DuckDB engine, which has no Druid connector of
 its own, beside the stack's Druid broker holding the widgets datasource
-(test_druid_source_e2e._seed_druid). A role reads the widgets:
+(test_druid_source_e2e._seed_druid). The broker is the test's own (the stack starts Druid for each
+test and removes it after), so one test reads it every way. A role reads the widgets:
 
 - a filtered read answers the rows the filter keeps, read from the broker;
 - an order by a column other than ``__time``, which a Druid scan does not sort by, with a limit,
@@ -75,12 +76,13 @@ def _config() -> dict:
     }
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
+@pytest.fixture
+def server(_heavy_db_service, tmp_path):
+    """The isolated server, started once this test's Druid holds the widgets."""
     from tests.integration.isolated_server import IsolatedServer
 
     _seed_druid()
-    path = tmp_path_factory.mktemp("druid_source_live") / "config.yaml"
+    path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(_config()))
     srv = IsolatedServer(
         "druid_source_live", engine="duckdb", config=str(path), control_plane="own"
@@ -103,19 +105,16 @@ def _sql(srv, sql: str) -> list[dict]:
     return response.json()["data"]["sql"]
 
 
-def test_a_filtered_read_answers_the_rows_the_filter_keeps(server):
-    rows = _sql(server, f"SELECT id, name FROM {_DATASOURCE} WHERE name = 'Widget B'")
-    assert rows == [{"id": "2", "name": "Widget B"}]
-
-
-def test_an_order_druid_does_not_sort_by_with_a_limit_answers_as_asked(server):
-    rows = _sql(server, f"SELECT id FROM {_DATASOURCE} ORDER BY id DESC LIMIT 2")
-    assert rows == [{"id": "3"}, {"id": "2"}]
-
-
-def test_every_row_answers_as_the_python_client_reads_it(server):
+def test_druid_is_read_live_through_its_code_source(server):
     from provisa.druid.fetch import DruidConnection, fetch_rows
 
+    # A filtered read answers the rows the filter keeps.
+    rows = _sql(server, f"SELECT id, name FROM {_DATASOURCE} WHERE name = 'Widget B'")
+    assert rows == [{"id": "2", "name": "Widget B"}]
+    # An order a Druid scan does not sort by, with a limit, answers as the statement asks.
+    rows = _sql(server, f"SELECT id FROM {_DATASOURCE} ORDER BY id DESC LIMIT 2")
+    assert rows == [{"id": "3"}, {"id": "2"}]
+    # Every row answers as the Python client reads it.
     python = fetch_rows(DruidConnection.build(_HOST, _PORT), _DATASOURCE, ["id", "name"])
     rows = _sql(server, f"SELECT id, name FROM {_DATASOURCE} ORDER BY id")
     assert rows == sorted(python, key=lambda r: r["id"])
