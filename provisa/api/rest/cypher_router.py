@@ -1647,6 +1647,7 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
     by its binding (action_exec.usable_commands, mcp/command_tools); GraphQL, gRPC (which takes the
     GraphQL binding, served as its ``grpc`` name), REST and JSON:API only the commands the role's
     GraphQL schema has a field for."""
+    from provisa.agents.as_command import withheld
     from provisa.api.command_fields import command_fields
     from provisa.api.mcp import command_tools
     from provisa.core.command_bindings import binding_name, offered_name
@@ -1663,6 +1664,8 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
         name = command["name"]
         # The registry also keys a command by its domain-prefixed name (app_loaders).
         if name in seen or not command.get("domain_id") or not command_reachable(command, role):
+            continue
+        if withheld(state, role_id, command):  # REQ-2478: an agent the person may not use
             continue
         seen.add(name)
         cf = fields.get(name)

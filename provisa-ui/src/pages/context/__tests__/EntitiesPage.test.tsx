@@ -90,9 +90,12 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
 vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 // REQ-2450: the Records tab's own parts are RecordView.test's.
-vi.mock("../../../api/entityRecord", () => ({
-  fetchRecordCounts: async () => ({ built: true, records: 3, source_rows: 5, review: null }),
-}));
+const recordApi = vi.hoisted(() => ({ fetchRecordCounts: vi.fn() }));
+vi.mock("../../../api/entityRecord", () => recordApi);
+const COUNTS = { built: true, records: 3, source_rows: 5, review: null };
+beforeEach(() => {
+  recordApi.fetchRecordCounts.mockReset().mockResolvedValue(COUNTS);
+});
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -333,9 +336,7 @@ describe("EntitiesPage", () => {
     await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
     const roles = within(panel).getByTestId("entity-groundings");
     await userEvent.click(within(roles).getByTestId("entity-not-a-source-toggle"));
-    expect(within(roles).getByTestId("entity-grounding-2.note").textContent).toContain(
-      "Not a source: withdrawn",
-    );
+    expect(within(roles).getByTestId("entity-grounding-2.note").textContent).toContain("Left out");
     expect(within(roles).getByTestId("entity-grounding-2.holder").textContent).toContain(
       "role unconfirmed",
     );
@@ -392,7 +393,7 @@ describe("EntitiesPage", () => {
     expect(shown()).toEqual(SOURCES);
     expect(within(panel).getByTestId("entity-referenced-by-3.customer_id")).toBeInTheDocument();
     const toggle = within(roles).getByTestId("entity-not-a-source-toggle");
-    expect(toggle.textContent).toContain("Not a source (2)");
+    expect(toggle.textContent).toContain("Not matched (2)");
     await userEvent.click(toggle);
     expect(shown()).toEqual([...SOURCES, "2.holder", "2.note"]);
   });
@@ -786,11 +787,11 @@ describe("EntitiesPage", () => {
       within(listbox as HTMLElement)
         .getAllByRole("option", { hidden: true })
         .map((o) => o.textContent),
-    ).toEqual(["Name", "Identifier", "Alias", "Undecided", "Not a source"]);
+    ).toEqual(["Name", "Identifier", "Alias", "Undecided", "Leave out"]);
     await user.click(
-      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
+      within(listbox as HTMLElement).getByRole("option", { name: "Leave out", hidden: true }),
     );
-    expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Not a source");
+    expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Leave out");
     await user.click(screen.getByTestId("entity-edit-submit"));
     await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
     expect(api.withdrawGroundingRole).toHaveBeenCalledTimes(1);
@@ -819,7 +820,7 @@ describe("EntitiesPage", () => {
     openParty();
     await user.click(await screen.findByTestId("entity-edit-party"));
     const role = await screen.findByTestId("entity-edit-role-3.contact");
-    expect(role).toHaveValue("Not a source");
+    expect(role).toHaveValue("Leave out");
     expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Undecided");
     await user.click(role);
     const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
@@ -828,7 +829,7 @@ describe("EntitiesPage", () => {
       within(listbox as HTMLElement)
         .getAllByRole("option", { hidden: true })
         .map((o) => o.textContent),
-    ).toEqual(["Name", "Identifier", "Alias", "Not a source"]);
+    ).toEqual(["Name", "Identifier", "Alias", "Leave out"]);
     await user.keyboard("{Escape}");
     await user.click(screen.getByTestId("entity-edit-submit"));
     await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
@@ -854,9 +855,9 @@ describe("EntitiesPage", () => {
       within(listbox as HTMLElement)
         .getAllByRole("option", { hidden: true })
         .map((o) => o.textContent),
-    ).toEqual(["Name", "Identifier", "Alias", "Not a source"]);
+    ).toEqual(["Name", "Identifier", "Alias", "Leave out"]);
     await user.click(
-      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
+      within(listbox as HTMLElement).getByRole("option", { name: "Leave out", hidden: true }),
     );
     await user.click(screen.getByTestId("entity-edit-submit"));
     await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
@@ -1013,6 +1014,23 @@ describe("EntitiesPage", () => {
     openParty();
     await userEvent.click(await screen.findByTestId("entity-refresh-party"));
     expect(api.refreshEntity).toHaveBeenCalledWith("party");
+  });
+
+  it("shows the records of an entity its first refresh built", async () => {
+    const unbuilt = { ...SCAN, state: "never" as const, refreshed_at: null, built_at: null };
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), scan: unbuilt });
+    recordApi.fetchRecordCounts.mockResolvedValue({ ...COUNTS, built: false });
+    api.refreshEntity.mockImplementation(async () => {
+      api.fetchEntity.mockResolvedValue(detail(true));
+      recordApi.fetchRecordCounts.mockResolvedValue(COUNTS);
+      return { name: "party", schema_rebuilt: true, scan: SCAN };
+    });
+    openParty("records");
+    expect(await screen.findByTestId("entity-records-not-built")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("entity-refresh-party"));
+    expect(await screen.findByTestId("entity-records-counts")).toHaveTextContent("5");
+    expect(screen.queryByTestId("entity-records-not-built")).toBeNull();
   });
 
   it("shows the server's refusal of an entity in its panel", async () => {

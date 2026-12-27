@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
+      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
       "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
-      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}",
-      "bi_refused": "{{reason}}"
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}"
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",
@@ -610,6 +610,7 @@
       "domain_stewards_saved": "Stewards der Domäne '{{domain}}' gespeichert",
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
       "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben.",
+      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
       "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
