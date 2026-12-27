@@ -281,7 +281,7 @@ async def test_a_junction_row_says_which_leg_failed(monkeypatch, tmp_path):
     _, rows = await _listed(world)
     (junction,) = [r for r in rows if r["via"] is not None]
     assert junction["check"] == "failed"
-    legs = {leg["via_column"]: leg for leg in junction["via"]["legs"]}
+    legs = {leg["via_column"]: leg for leg in junction["legs"]}
     assert (legs["return_line"]["check"], legs["return_line"]["column"]) == ("failed", "id")
     assert legs["return_line"]["table_id"] == 3
     assert (legs["order_no,line"]["check"], legs["order_no,line"]["column"]) == (
@@ -289,3 +289,4 @@ async def test_a_junction_row_says_which_leg_failed(monkeypatch, tmp_path):
         "no,line_no",
     )
     assert legs["order_no,line"]["key_match"] == 0.95
+    assert {r["legs"] is None for r in rows if r["via"] is None} == {True}

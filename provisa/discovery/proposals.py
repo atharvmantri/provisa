@@ -518,9 +518,9 @@ def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, An
             "table_id": int(row.via_table_id),
             "source_column": row.via_source_column,
             "target_column": row.via_target_column,
-            # Each leg's own result: which one failed a failed check.
-            "legs": _leg_views(row, legs),
         },
+        # A junction suggestion's legs, each with its own result: which one failed a failed check.
+        "legs": _leg_views(row, legs) if junction else None,
     }
 
 
