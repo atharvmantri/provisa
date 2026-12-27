@@ -233,9 +233,13 @@ SUBTYPES: dict[str, Subtype] = {
     "path": _shape("path", 602),
     "polygon": _shape("polygon", 604),
     "circle": _shape("circle", 718),
-    # PostGIS's planar and geodetic types, in WKT. PostGIS has no fixed type OID (the extension
-    # assigns one at install), so these are Provisa's own, in the private range pgwire's PostGIS
-    # surface declares them in.
+    # PostGIS's planar and geodetic types, in WKT without the SRID (ST_AsText's text,
+    # ``POINT(1.5 2)``): the SRID is the column's own, declared with its type. REQ-1867: the same
+    # text wherever the value is read -- live (``read_form``, PostgreSQL's own text of it being hex
+    # EWKB), landed in a replica (``landing_form``), as an array's element and inside a JSON object
+    # (``transpiler.native_json``, ``transpiler.json_member``). PostGIS has no fixed type OID (the
+    # extension assigns one at install), so these are Provisa's own, in the private range pgwire's
+    # PostGIS surface declares them in.
     "geometry": Subtype(
         "text",
         8310,
@@ -336,14 +340,15 @@ _READ_AS_TEXT: dict[str, str] = {
 }
 
 
+#: REQ-1867: the subtypes whose PostgreSQL text is not their own form: PostGIS's, whose output is
+#: hex EWKB and whose JSON is GeoJSON. Each is read on PostgreSQL in its WKT, as it lands.
+POSTGIS = frozenset({"geometry", "geography"})
+
+
 def _with_landing(name: str, sub: Subtype) -> Subtype:
     if sub.base == "json":
         return sub  # read as JSON by every reader
-    at_postgres = (
-        "ST_AsText({col})"
-        if name in ("geometry", "geography")
-        else f"CAST({{col}} AS {sub.base.upper()})"
-    )
+    at_postgres = "ST_AsText({col})" if name in POSTGIS else f"CAST({{col}} AS {sub.base.upper()})"
     return replace(sub, landing={"postgres": at_postgres, **_LANDING.get(name, {})})
 
 
@@ -370,8 +375,12 @@ def read_form(subtype: str, dialect: str) -> str | None:
     """The expression over ``{col}`` that reads a column of ``subtype`` as a value on ``dialect``:
     its PostgreSQL text, as it lands (REQ-2171, THE TYPES ARE A SUPERSET OF POSTGRESQL'S). None
     where the column is read as it is: PostgreSQL has every type, and what it sends is the form
-    itself, and a subtype on a base other than text is read as that base."""
-    if dialect == "postgres" or SUBTYPES[subtype].base != "text":
+    itself, and a subtype on a base other than text is read as that base. A PostGIS type is the
+    exception on PostgreSQL, which sends it as hex EWKB: it is read in its WKT, as it lands
+    (REQ-1867)."""
+    if SUBTYPES[subtype].base != "text":
+        return None
+    if dialect == "postgres" and subtype not in POSTGIS:
         return None
     return landing_form(subtype, dialect)
 
