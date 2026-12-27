@@ -36,9 +36,10 @@ binds; and one that is at work already is refused, naming the circle. A failure 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Coroutine, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import replace
 from datetime import date, datetime
@@ -72,6 +73,11 @@ _ARGUMENT_TYPES = {
 
 #: The agents at work in this call, the one that was started first.
 _AT_WORK: ContextVar[tuple[str, ...]] = ContextVar("provisa_agents_at_work", default=())
+
+#: The agent whose turn makes the call being served and the commands it names; None outside one.
+_NAMING: ContextVar[tuple[str, frozenset[str]] | None] = ContextVar(
+    "provisa_agent_naming", default=None
+)
 
 
 def is_agent(command: Mapping[str, Any]) -> bool:
@@ -142,6 +148,60 @@ def withheld(state: Any, role_id: str, command: Mapping[str, Any]) -> bool:
     from provisa.entitlements.runtime import bound_request, reaches_agent
 
     return bound_request() is None or not reaches_agent(state, role_id, command[AGENT])
+
+
+# -- what an agent's turn may call -----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def naming(agent: str, commands: Iterable[str]) -> Iterator[None]:
+    """The block is a call ``agent``'s turn makes: of a deployment's commands and agents it reaches
+    only the ``commands`` the agent names (REQ-2478)."""
+    token = _NAMING.set((agent, frozenset(commands)))
+    try:
+        yield
+    finally:
+        _NAMING.reset(token)
+
+
+@contextlib.contextmanager
+def as_itself() -> Iterator[None]:
+    """The block runs a command that was admitted: what it calls in turn is its own doing, not the
+    turn's that called it."""
+    token = _NAMING.set(None)
+    try:
+        yield
+    finally:
+        _NAMING.reset(token)
+
+
+def not_named(agent: str, commands: Collection[str], command: dict) -> str | None:
+    """Why ``agent``'s turn may not call ``command`` when it names ``commands``, or None when it
+    may. A command Provisa ships is held to the same rule (an agent names it like any other); the
+    catalog reads the turn's own tools make run as the turn's own (``chat._turns_own_tool``)."""
+    name = command["name"]
+    if name in commands:
+        return None
+    return f"the agent {agent!r} calls only the commands it names, and it does not name {name!r}"
+
+
+def refuse_unnamed(command: dict) -> None:
+    """Refuse ``command`` by name where the call is one an agent's turn makes and the agent does not
+    name it (:func:`naming`)."""
+    at = _NAMING.get()
+    if at is None:
+        return
+    why = not_named(*at, command)
+    if why is not None:
+        from provisa.api.errors import ApiError
+
+        raise ApiError(
+            403,
+            "agents.command_not_named",
+            f"Refused: {why}",
+            agent=at[0],
+            name=command["name"],
+        )
 
 
 # -- one call --------------------------------------------------------------------------------------
@@ -274,7 +334,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     )
     token = _AT_WORK.set((*at_work, name))
     try:
-        said, version = await _answer(name, turn)
+        said, version = await _within_the_start(name, _answer(name, turn))
     finally:
         _AT_WORK.reset(token)
     if not contract.results:
@@ -284,6 +344,25 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     if version is None:
         raise _failed(name, said or "it returned none of its results")
     return _rows(result, version["results"][result.name]["value"])
+
+
+async def _within_the_start[T](name: str, answer: Coroutine[Any, Any, T]) -> T:
+    """``answer``, ended when the deadline bound now passes: the start's, or what is left of it in
+    a call of the chain (REQ-2478). Its turn is closed then, which stops the tool calls it has at
+    work (``polly_lookups``). Work no request times runs as long as it takes."""
+    from provisa.core import request_deadline
+
+    dl = request_deadline.current()
+    if dl is None:
+        return await answer
+    timer: asyncio.Timeout | None = None  # set as the timer is entered
+    try:
+        async with request_deadline.timing_out(dl) as timer:
+            return await answer
+    except TimeoutError:
+        if timer is None or not timer.expired():
+            raise  # a timeout of its own, not the start's
+        raise _failed(name, str(dl.expired_error())) from None
 
 
 async def _answer(name: str, turn: Any) -> tuple[str, dict[str, Any] | None]:
