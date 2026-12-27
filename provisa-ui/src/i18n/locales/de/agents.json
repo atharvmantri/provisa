@@ -223,6 +223,18 @@
     "readsQuery": "Liest beim Öffnen der Seite seine Abfrage.",
     "queryNumber": "Abfrage {{n}}",
     "noColumn": "Seine Quelle liefert keine Spalte {{column}}.",
-    "valueNeeded": "Eine Abfrage dieser Seite liest diesen Wert: Geben Sie einen an."
+    "valueNeeded": "Eine Abfrage dieser Seite liest diesen Wert: Geben Sie einen an.",
+    "howImage": "{{result}}: ein Bild",
+    "roleLacks": "Die Rolle {{role}} ist für diesen Agenten berechtigt, aber nicht für {{agents}}, die er verwendet. Eine Person in dieser Rolle wird abgewiesen, sobald einer davon aufgerufen wird.",
+    "type_image": "Bild",
+    "imageFrom": "Woher es stammt",
+    "imageFromChart": "Ein Diagramm eines Ergebnisses",
+    "imageFromCommand": "Ein Befehl",
+    "imageResult": "Ergebnis für das Diagramm",
+    "image_category": "Spalte, die jeden Balken benennt",
+    "image_measure": "Spalte mit der Zahl",
+    "imageCommand": "Befehl",
+    "imageCommandHint": "Einer der Befehle des Agenten, der ein Bild zurückgibt.",
+    "widget_image": "Bild"
   }
 }

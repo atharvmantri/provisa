@@ -17,13 +17,15 @@
       "webhook_exists": "Le webhook « {{name}} » existe déjà",
       "mask_constant_not_text": "Un masque constant sur une colonne non textuelle est lu comme NULL ; seul NULL peut être enregistré : {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' est une commande système : sa définition ne peut pas être modifiée",
-      "system_command_not_found": "'{{name}}' n'est pas une commande système"
+      "system_command_not_found": "'{{name}}' n'est pas une commande système",
+      "agent_exists": "Un agent, qui est aussi une commande, s'appelle « {{name}} »"
     },
     "ai_models": {
       "vector_model_fields_required": "chaque entrée vector_models requiert id, provider et dimensions",
       "embedding_library_missing": "Le modèle d'embeddings {{model}} utilise le fournisseur {{provider}}, qui nécessite l'extra {{extra}} (le module {{module}} n'est pas installé) : pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modèle vectoriel {{model}} : {{field}} doit être un nombre entier supérieur à zéro",
-      "library_setting_invalid": "library.pdf_structure_by_model vaut true ou false"
+      "library_setting_invalid": "library.pdf_structure_by_model vaut true ou false",
+      "vector_model_price_invalid": "Modèle vectoriel {{model}} : price_per_million_tokens doit être un nombre supérieur ou égal à zéro"
     },
     "ai": {
       "key_required": "{{vendor}} n'a pas de clé. Définissez-en une dans Admin, Modèles IA.",
@@ -1193,11 +1195,17 @@
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
       "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
-      "name_taken": "Le nom {{name}} est déjà pris par un agent fourni avec Provisa. Choisissez un autre nom.",
+      "name_taken": "Non enregistré : {{reason}}",
       "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
       "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
       "value_refused": "Une valeur de la page a été refusée : {{reason}}",
-      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}"
+      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}",
+      "no_page": "L'agent {{name}} n'a pas de page : il est appelé comme une commande",
+      "uses_itself": "Non enregistré : l'agent s'utiliserait lui-même : {{circle}}",
+      "in_use": "Non supprimé : {{reason}}",
+      "call_refused": "L'agent {{name}} : {{reason}}",
+      "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
+      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

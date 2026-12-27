@@ -223,6 +223,18 @@
     "readsQuery": "Lee su consulta al abrirse la página.",
     "queryNumber": "consulta {{n}}",
     "noColumn": "Su fuente no da ninguna columna {{column}}.",
-    "valueNeeded": "Una consulta de esta página lee este valor: indica uno."
+    "valueNeeded": "Una consulta de esta página lee este valor: indica uno.",
+    "howImage": "{{result}}: una imagen",
+    "roleLacks": "El rol {{role}} tiene derecho a este agente y no a {{agents}}, que este utiliza. A una persona con ese rol se le deniega cuando se llama a uno de ellos.",
+    "type_image": "Imagen",
+    "imageFrom": "De dónde procede",
+    "imageFromChart": "Un gráfico de un resultado",
+    "imageFromCommand": "Un comando",
+    "imageResult": "Resultado que se representa",
+    "image_category": "Columna que nombra cada barra",
+    "image_measure": "Columna con el número",
+    "imageCommand": "Comando",
+    "imageCommandHint": "Uno de los comandos del agente, que devuelve una imagen.",
+    "widget_image": "Imagen"
   }
 }

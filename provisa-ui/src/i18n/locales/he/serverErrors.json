@@ -17,13 +17,15 @@
       "webhook_exists": "ה-webhook '{{name}}' כבר קיים",
       "mask_constant_not_text": "מסכה קבועה על עמודה שאינה טקסט נקראת כ-NULL; ניתן לשמור רק NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
-      "system_command_not_found": "'{{name}}' אינה פקודת מערכת"
+      "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
+      "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
       "embedding_library_missing": "מודל ההטמעה {{model}} משתמש בספק {{provider}}, שדורש את התוספת {{extra}} (המודול {{module}} אינו מותקן): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "מודל וקטורי {{model}}: {{field}} חייב להיות מספר שלם גדול מאפס",
-      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false"
+      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false",
+      "vector_model_price_invalid": "מודל וקטורי {{model}}: price_per_million_tokens חייב להיות מספר גדול מאפס או שווה לו"
     },
     "ai": {
       "key_required": "ל-{{vendor}} אין מפתח. הגדירו מפתח תחת ניהול, מודלי AI.",
@@ -1193,11 +1195,17 @@
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
       "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
-      "name_taken": "השם {{name}} תפוס על ידי סוכן ש-Provisa מספקת. בחרו שם אחר.",
+      "name_taken": "לא נשמר: {{reason}}",
       "no_widget": "לדף של {{name}} אין בלוק {{at}}",
       "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
       "value_refused": "ערך של הדף נדחה: {{reason}}",
-      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}"
+      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
+      "no_page": "לסוכן {{name}} אין דף: קוראים לו כפקודה",
+      "uses_itself": "לא נשמר: הסוכן היה משתמש בעצמו: {{circle}}",
+      "in_use": "לא נמחק: {{reason}}",
+      "call_refused": "הסוכן {{name}}: {{reason}}",
+      "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
+      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

@@ -223,6 +223,18 @@
     "readsQuery": "Reads its query when the page opens.",
     "queryNumber": "query {{n}}",
     "noColumn": "Its source gives no column {{column}}.",
-    "valueNeeded": "A query of this page reads this value: give one."
+    "valueNeeded": "A query of this page reads this value: give one.",
+    "howImage": "{{result}}: an image",
+    "roleLacks": "The role {{role}} is entitled to this agent and not to {{agents}}, which it uses. A person in that role is refused where it is called.",
+    "type_image": "Image",
+    "imageFrom": "Where it comes from",
+    "imageFromChart": "A chart of a result",
+    "imageFromCommand": "A command",
+    "imageResult": "Result to chart",
+    "image_category": "Column that names each bar",
+    "image_measure": "Column with the number",
+    "imageCommand": "Command",
+    "imageCommandHint": "One of the agent's commands, which returns an image.",
+    "widget_image": "Image"
   }
 }

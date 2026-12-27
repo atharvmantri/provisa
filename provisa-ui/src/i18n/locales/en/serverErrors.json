@@ -17,13 +17,15 @@
       "webhook_exists": "Webhook '{{name}}' already exists",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
-      "system_command_not_found": "'{{name}}' is not a system command"
+      "system_command_not_found": "'{{name}}' is not a system command",
+      "agent_exists": "An agent, a command too, is named '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
       "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero",
-      "library_setting_invalid": "library.pdf_structure_by_model is true or false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true or false",
+      "vector_model_price_invalid": "Vector model {{model}}: price_per_million_tokens must be a number at or above zero"
     },
     "ai": {
       "key_required": "{{vendor}} has no API key. Add one under Admin, AI Models.",
@@ -1189,7 +1191,7 @@
       "database_unavailable": "The control plane is not reachable",
       "not_found": "No agent named {{name}}",
       "no_chat_page": "The agent {{name}} has no chat page",
-      "name_taken": "The name {{name}} is taken by an agent Provisa ships. Choose another name.",
+      "name_taken": "Not saved: {{reason}}",
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
@@ -1197,7 +1199,13 @@
       "no_widget": "The page of {{name}} has no block {{at}}",
       "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
       "value_refused": "A page value was refused: {{reason}}",
-      "widget_refused": "The data of this widget was refused: {{reason}}"
+      "widget_refused": "The data of this widget was refused: {{reason}}",
+      "no_page": "The agent {{name}} has no page: it is called as a command",
+      "uses_itself": "Not saved: the agent would use itself: {{circle}}",
+      "in_use": "Not deleted: {{reason}}",
+      "call_refused": "The agent {{name}}: {{reason}}",
+      "call_failed": "The agent {{name}} gave no answer: {{reason}}",
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

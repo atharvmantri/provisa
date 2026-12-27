@@ -223,6 +223,18 @@
     "readsQuery": "頁面開啟時讀取其查詢。",
     "queryNumber": "查詢 {{n}}",
     "noColumn": "其數據源沒有欄 {{column}}。",
-    "valueNeeded": "此頁面的查詢會讀取此值：請提供一個值。"
+    "valueNeeded": "此頁面的查詢會讀取此值：請提供一個值。",
+    "howImage": "{{result}}：一張圖片",
+    "roleLacks": "角色 {{role}} 有權使用此代理，但無權使用它所用的 {{agents}}。呼叫其中任何一個時，該角色的人員會被拒絕。",
+    "type_image": "圖片",
+    "imageFrom": "來源",
+    "imageFromChart": "某個結果的圖表",
+    "imageFromCommand": "命令",
+    "imageResult": "用於圖表的結果",
+    "image_category": "為每個長條命名的欄",
+    "image_measure": "數值欄",
+    "imageCommand": "命令",
+    "imageCommandHint": "代理的命令之一，會傳回一張圖片。",
+    "widget_image": "圖片"
   }
 }

@@ -17,13 +17,15 @@
       "webhook_exists": "El webhook '{{name}}' ya existe",
       "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' es un comando del sistema: su definición no se puede editar",
-      "system_command_not_found": "'{{name}}' no es un comando del sistema"
+      "system_command_not_found": "'{{name}}' no es un comando del sistema",
+      "agent_exists": "Un agente, que también es un comando, se llama '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
       "embedding_library_missing": "El modelo de embeddings {{model}} usa el proveedor {{provider}}, que necesita el extra {{extra}} (el módulo {{module}} no está instalado): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modelo vectorial {{model}}: {{field}} debe ser un número entero mayor que cero",
-      "library_setting_invalid": "library.pdf_structure_by_model es true o false"
+      "library_setting_invalid": "library.pdf_structure_by_model es true o false",
+      "vector_model_price_invalid": "Modelo vectorial {{model}}: price_per_million_tokens debe ser un número mayor o igual que cero"
     },
     "ai": {
       "key_required": "{{vendor}} no tiene clave. Configure una en Administración, Modelos de IA.",
@@ -1193,11 +1195,17 @@
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
       "no_chat_page": "El agente {{name}} no tiene página de chat",
-      "name_taken": "El nombre {{name}} ya es de un agente que Provisa incluye. Elija otro nombre.",
+      "name_taken": "No se guardó: {{reason}}",
       "no_widget": "La página de {{name}} no tiene el bloque {{at}}",
       "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
       "value_refused": "Se rechazó un valor de la página: {{reason}}",
-      "widget_refused": "Se denegaron los datos de este widget: {{reason}}"
+      "widget_refused": "Se denegaron los datos de este widget: {{reason}}",
+      "no_page": "El agente {{name}} no tiene página: se llama como un comando",
+      "uses_itself": "No se guardó: el agente se usaría a sí mismo: {{circle}}",
+      "in_use": "No se eliminó: {{reason}}",
+      "call_refused": "El agente {{name}}: {{reason}}",
+      "call_failed": "El agente {{name}} no dio respuesta: {{reason}}",
+      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

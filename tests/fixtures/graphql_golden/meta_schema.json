@@ -2192,6 +2192,13 @@
        }
       },
       {
+       "name": "deterministic",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "domainId",
        "type": {
         "kind": "SCALAR",
@@ -2213,6 +2220,13 @@
        }
       },
       {
+       "name": "idempotent",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "kind",
        "type": {
         "kind": "SCALAR",
@@ -2227,6 +2241,13 @@
        }
       },
       {
+       "name": "reachesOutside",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "returnSchema",
        "type": {
         "kind": "SCALAR",
@@ -2238,6 +2259,13 @@
        "type": {
         "kind": "SCALAR",
         "name": "String"
+       }
+      },
+      {
+       "name": "reversible",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
        }
       },
       {
@@ -2798,6 +2826,13 @@
        }
       },
       {
+       "name": "deterministic",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "domainId",
        "type": {
         "kind": "SCALAR",
@@ -2809,6 +2844,13 @@
        "type": {
         "kind": "SCALAR",
         "name": "Int"
+       }
+      },
+      {
+       "name": "idempotent",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
        }
       },
       {
@@ -2840,10 +2882,24 @@
        }
       },
       {
+       "name": "reachesOutside",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "returns",
        "type": {
         "kind": "SCALAR",
         "name": "String"
+       }
+      },
+      {
+       "name": "reversible",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
        }
       },
       {

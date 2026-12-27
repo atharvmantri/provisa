@@ -29,13 +29,10 @@ import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   fetchAgentWidgets,
-  furtherValues,
-  previewAgentPage,
   type AgentAskValue,
   type AgentBlock,
   type AgentContract,
   type AgentDefinition,
-  type AgentPageLayout,
   type AgentSetting,
   type AgentSkill,
   type AgentValue,
@@ -59,22 +56,25 @@ import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import {
   DATA_PARAMETERS,
-  shownOnly,
   withParameter,
 } from "../../components/agent-widgets/pageValues";
 import { DataParameterField } from "../../components/agent-widgets/SourceFields";
 import { assignableDomainIds } from "../../lib/internalDomains";
-import { AgentBlocks, askedWithin, useSuggestions } from "./AgentBlocks";
+import { CommandHintFields } from "../commands/CommandHints";
+import type { RoleNode } from "../../components/restrictedToRoles";
+import { LiveView } from "./LiveView";
+import { useDrawnPage } from "./useDrawnPage";
 import { LANGUAGE_NAMES } from "./languages";
+import { ImageSourceFields } from "./ImageSourceFields";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
-  asSaved,
+  imageOf,
+  lackedByRoles,
   moved,
   newBlock,
   resultsFor,
   retyped,
-  sampleVersion,
   startValue,
 } from "./agentDraft";
 
@@ -82,6 +82,9 @@ export interface AgentFieldChoices {
   domains: string[];
   roles: string[];
   commands: string[];
+  /** The agents there are, which are among the commands, and the roles as they inherit. */
+  agents: AgentDefinition[];
+  roleNodes: readonly RoleNode[];
 }
 
 interface FieldsProps {
@@ -172,11 +175,21 @@ function DefinitionFields(props: FieldsProps) {
         <MultiSelect
           label={t("agents.commands")}
           placeholder=""
-          options={withChosen(choices.commands, agent.commands)}
+          options={withChosen(
+            choices.commands.filter((c) => c !== agent.name),
+            agent.commands,
+          )}
           value={agent.commands}
           onChange={(commands) => onChange({ commands })}
         />
       </FormField>
+      {lackedByRoles(agent, choices.agents, choices.roleNodes).map((lacks) => (
+        <FormField size="full" key={lacks.role}>
+          <Alert color="yellow" data-testid={`agent-role-lacks-${lacks.role}`}>
+            {t("agents.roleLacks", { role: lacks.role, agents: lacks.agents.join(", ") })}
+          </Alert>
+        </FormField>
+      ))}
       <FormChecks>
         <FormField size="short" help={t("agents.chatPageHelp")} docs="commands/">
           <Switch
@@ -187,6 +200,7 @@ function DefinitionFields(props: FieldsProps) {
           />
         </FormField>
       </FormChecks>
+      <CommandHintFields agent hints={agent.hints} onChange={(hints) => onChange({ hints })} />
       <FormField size="full">
         <Textarea
           label={t("agents.openingMessage")}
@@ -553,7 +567,8 @@ function ContractFields({ agent, onChange }: FieldsProps) {
                 put({
                   results: at(contract.results, i, {
                     ...r,
-                    type: type as (typeof RESULT_TYPES)[0],
+                    type: type as (typeof RESULT_TYPES)[number],
+                    source: type === "image" ? imageOf("chart", contract) : null,
                   }),
                 })
               }
@@ -574,6 +589,14 @@ function ContractFields({ agent, onChange }: FieldsProps) {
               }
             />
           </FormField>
+          {r.source && (
+            <ImageSourceFields
+              source={r.source}
+              contract={contract}
+              commands={agent.commands}
+              onChange={(source) => put({ results: at(contract.results, i, { ...r, source }) })}
+            />
+          )}
         </FieldGroup>
       ))}
       <Add
@@ -842,102 +865,6 @@ function LayoutBlockFields({
         />
       ))}
     </FieldGroup>
-  );
-}
-
-interface Drawn {
-  of: AgentDefinition;
-  page: AgentPageLayout;
-  contract: AgentContract;
-}
-
-/** The page `agent` would draw, asked of the server as the form changes; the last good one stands,
- *  with why, while the agent as typed is refused. */
-function useDrawnPage(agent: AgentDefinition): { drawn: Drawn | null; refused: string | null } {
-  const [drawn, setDrawn] = useState<Drawn | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
-  const text = JSON.stringify(asSaved(agent));
-  useEffect(() => {
-    let live = true;
-    const asked = setTimeout(() => {
-      const of = JSON.parse(text) as AgentDefinition;
-      previewAgentPage(of).then(
-        (made) => {
-          if (!live) return;
-          setDrawn({ of, ...made });
-          setRefused(null);
-        },
-        (e) => live && setRefused(e instanceof Error ? e.message : String(e)),
-      );
-    }, 300);
-    return () => {
-      live = false;
-      clearTimeout(asked);
-    };
-  }, [text]);
-  return { drawn, refused };
-}
-
-/** The blocks of the drawn page, with sample results and the questions it would start from. */
-function LivePage({ drawn }: { drawn: Drawn }) {
-  const { t } = useTranslation();
-  const offer = {
-    ...drawn.of,
-    domains: [drawn.of.domainId, ...drawn.of.otherDomains],
-    uri: "",
-    shipped: false,
-  };
-  const suggestions = useSuggestions(
-    offer,
-    drawn.page.layout,
-    askedWithin({ offer, page: drawn.page, domains: null }),
-  );
-  return (
-    <AgentBlocks
-      blocks={drawn.page.layout}
-      of={{
-        offer,
-        page: drawn.page,
-        ask: furtherValues(drawn.page, drawn.contract),
-        version: sampleVersion(drawn.contract, t("agents.sample")),
-        made: { question: t("agents.sampleQuestion"), plan: undefined },
-        changed: new Set(),
-        onSeen: () => {},
-        held: true,
-        onAsk: () => {},
-        onSetting: () => {},
-        domains: null,
-        onDomains: () => {},
-        conversation: () => (
-          <Text size="sm" c="dimmed" className="agent-live__chat">
-            {t("agents.conversationHere")}
-          </Text>
-        ),
-        suggestions,
-        ...shownOnly(drawn.page.layout),
-      }}
-    />
-  );
-}
-
-/** The page the layout makes, with sample results: a picture of it, nothing in it can be used. */
-function LiveView({ drawn, refused }: ReturnType<typeof useDrawnPage>) {
-  const { t } = useTranslation();
-  return (
-    <section className="agent-live" aria-label={t("agents.liveView")} data-testid="agent-live-view">
-      <Title order={5}>{t("agents.liveView")}</Title>
-      {refused !== null && (
-        <Alert color="yellow" data-testid="agent-live-refused">
-          {refused}
-        </Alert>
-      )}
-      {drawn !== null && (
-        <div inert>
-          {/* Its blocks start from their parameters, so a changed layout is drawn anew. */}
-          <LivePage key={JSON.stringify(drawn.page)} drawn={drawn} />
-        </div>
-      )}
-    </section>
   );
 }
 

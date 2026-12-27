@@ -223,6 +223,18 @@
     "readsQuery": "页面打开时读取其查询。",
     "queryNumber": "查询 {{n}}",
     "noColumn": "其数据源没有列 {{column}}。",
-    "valueNeeded": "此页面的查询会读取此值：请提供一个值。"
+    "valueNeeded": "此页面的查询会读取此值：请提供一个值。",
+    "howImage": "{{result}}：一张图片",
+    "roleLacks": "角色 {{role}} 有权使用此代理，但无权使用它所用的 {{agents}}。调用其中任何一个时，该角色的人员会被拒绝。",
+    "type_image": "图片",
+    "imageFrom": "来源",
+    "imageFromChart": "某个结果的图表",
+    "imageFromCommand": "命令",
+    "imageResult": "用于图表的结果",
+    "image_category": "为每个条形命名的列",
+    "image_measure": "数值列",
+    "imageCommand": "命令",
+    "imageCommandHint": "代理的命令之一，返回一张图片。",
+    "widget_image": "图片"
   }
 }

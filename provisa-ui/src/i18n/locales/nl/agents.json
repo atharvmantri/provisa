@@ -223,6 +223,18 @@
     "readsQuery": "Leest zijn query wanneer de pagina opent.",
     "queryNumber": "query {{n}}",
     "noColumn": "Zijn bron geeft geen kolom {{column}}.",
-    "valueNeeded": "Een query van deze pagina leest deze waarde: geef er een."
+    "valueNeeded": "Een query van deze pagina leest deze waarde: geef er een.",
+    "howImage": "{{result}}: een afbeelding",
+    "roleLacks": "De rol {{role}} heeft recht op deze agent en niet op {{agents}}, die hij gebruikt. Iemand met die rol wordt geweigerd zodra een daarvan wordt aangeroepen.",
+    "type_image": "Afbeelding",
+    "imageFrom": "Waar die vandaan komt",
+    "imageFromChart": "Een grafiek van een resultaat",
+    "imageFromCommand": "Een commando",
+    "imageResult": "Resultaat voor de grafiek",
+    "image_category": "Kolom die elke balk benoemt",
+    "image_measure": "Kolom met het getal",
+    "imageCommand": "Commando",
+    "imageCommandHint": "Een van de commando's van de agent, dat een afbeelding teruggeeft.",
+    "widget_image": "Afbeelding"
   }
 }

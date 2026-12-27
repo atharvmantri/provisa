@@ -50,7 +50,7 @@ export async function fileToBase64(file: Blob): Promise<string> {
 }
 
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
+ *  an image a command returned (REQ-2478), a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
  *  the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
@@ -61,6 +61,7 @@ export type ChatArtifact =
       expires_in: number | null;
       content_type: string | null;
     }
+  | ({ kind: "image" } & AgentImage)
   | { kind: "download"; filename: string; content_type: string; size: number; data: string };
 
 /** The artifact an `artifact` stream event carries: the event minus its `type` tag. Shared by every
@@ -98,7 +99,15 @@ export type AgentResultValue = {
   | { type: "rows"; value: Record<string, unknown>[]; columns: string[] }
   | { type: "estimates"; value: AgentEstimate[] }
   | { type: "text"; value: string }
+  | { type: "image"; value: AgentImage }
 );
+
+/** An image a command or an agent returned: its content in base64, and its caption. */
+export interface AgentImage {
+  media_type: string;
+  content: string;
+  caption: string;
+}
 
 export interface AgentEstimate {
   name: string;
@@ -278,6 +287,17 @@ interface AssistantTurn {
   tool: (tool: ToolEvent) => void;
 }
 
+/** A row answer's count summary, which the server sends with the end of a call that answered rows
+ *  (REQ-2434: a partial or sampled result offers Apply to all the data). */
+export interface ToolRows {
+  row_count: number;
+  total_rows: number;
+  /** Rows were left out of what the call answered. */
+  truncated: boolean;
+  /** Its statement samples, or its own LIMIT was filled; null when the statement did not parse. */
+  sampled: boolean | null;
+}
+
 export interface ToolEvent {
   /** The call's own id, which its end names (REQ-2470): two calls of one tool may run at once. */
   id: string;
@@ -285,13 +305,36 @@ export interface ToolEvent {
   input?: unknown;
   running?: boolean;
   error?: boolean;
+  /** Run by the browser, not the server (the server's `client` mark on its start). */
+  client?: boolean;
+  /** What a row answer gave, once it ended. */
+  rows?: ToolRows;
 }
 
-/** `tools` with the running call `id` ended. */
-export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+/** `tools` with the running call `id` ended, with the rows it answered when it answered rows. */
+export function withToolEnded(
+  tools: ToolEvent[],
+  id: string,
+  isError: boolean,
+  rows?: ToolRows,
+): ToolEvent[] {
   return tools.map((tool) =>
-    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+    tool.id === id && tool.running
+      ? { ...tool, running: false, error: isError, ...(rows && { rows }) }
+      : tool,
   );
+}
+
+/** The row summary a `tool_result` stream event carries; undefined for a call that answered no
+ *  rows (the server adds it to row answers alone). */
+function rowsOfEnd(ev: Partial<ToolRows>): ToolRows | undefined {
+  if (ev.truncated === undefined) return undefined;
+  return {
+    row_count: ev.row_count!,
+    total_rows: ev.total_rows!,
+    truncated: ev.truncated,
+    sampled: ev.sampled!,
+  };
 }
 
 export interface ChatError {
@@ -335,12 +378,12 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (id: string, isError: boolean) => {
-    setTools((prev) => withToolEnded(prev, id, isError));
+  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows) => {
+    setTools((prev) => withToolEnded(prev, id, isError, rows));
     setMessages((prev) => {
       const of = prev.find((m) => m.tools?.some((tool) => tool.id === id));
       // In place, as a reply streams in (beginAssistantTurn): its message is found by reference.
-      if (of) of.tools = withToolEnded(of.tools!, id, isError);
+      if (of) of.tools = withToolEnded(of.tools!, id, isError, rows);
       return [...prev];
     });
   };
@@ -412,11 +455,17 @@ export function useMcpChat(
           detailsRef.current.set(call, detail);
         } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use") {
-          const tool: ToolEvent = { id: ev.id, name: ev.name, input: ev.input, running: true };
+          const tool: ToolEvent = {
+            id: ev.id,
+            name: ev.name,
+            input: ev.input,
+            running: true,
+            client: ev.client === true,
+          };
           setTools((p) => [...p, tool]);
           turn.tool(tool);
         } else if (ev.type === "tool_result") {
-          markToolResolved(ev.id, ev.is_error);
+          markToolResolved(ev.id, ev.is_error, rowsOfEnd(ev));
           onServerToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
@@ -620,5 +669,16 @@ export function useMcpChat(
     },
     detach: (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     pushMessage: (msg: ChatMsg) => setMessages((prev) => [...prev, msg]),
+    /** REQ-2012: a question and its stored answer joined to the conversation, as an exchange no
+     *  request made: no call ran for it, so the last answer's calls and error are not its own. */
+    pushExchange: (question: string, answer: string) => {
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text: question, asked: true },
+        { role: "assistant", text: answer },
+      ]);
+      setTools([]);
+      setError(null);
+    },
   };
 }
