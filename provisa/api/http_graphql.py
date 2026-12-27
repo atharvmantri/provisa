@@ -479,8 +479,8 @@ class _Serving:
         control plane does, and kept reads come by the thousand a second: written while a save
         ran, they took the interpreter from its build and its commit at every read they made, and
         the save waited twice as long beside kept reads as beside Python's. They are written once
-        it ends, each with its request's own times. ``everything``: the adapter has stopped, and
-        nothing is held back."""
+        it ends: a span with its request's own times, a log line stamped as it is written, up to a
+        save late. ``everything``: the adapter has stopped, and nothing is held back."""
         from provisa.api.model_reload import model_changing
         from provisa.api.otel_setup import record_served
 

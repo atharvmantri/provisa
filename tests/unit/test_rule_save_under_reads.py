@@ -114,6 +114,20 @@ def test_a_save_in_flight_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
     assert model_reload.model_changing()
 
 
+def test_log_lines_wait_for_a_save_in_flight(serving, written, monkeypatch) -> None:
+    served, adapter = serving
+    lines, spans = written
+    plane = model_change.ModelPlane("rule-save-under-reads", "prod")
+    adapter.answered(400)
+    monkeypatch.setitem(model_change._saves, plane, {concurrent.futures.Future()})
+    served._settle(None)
+    assert lines.ports == [] and spans == []
+    monkeypatch.delitem(model_change._saves, plane)
+    served._settle(None)
+    assert lines.ports == [40000 + i for i in range(400)]
+    assert [span[1] for span in spans] == list(range(400))
+
+
 def test_a_build_of_any_runtime_is_seen() -> None:
     assert not model_reload.model_changing()
     lock = _held_lock("rule-save-under-reads/staging")
