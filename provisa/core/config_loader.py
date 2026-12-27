@@ -599,13 +599,16 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
             return Reached.of_source(src)
         return None
 
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.languages import BUILTIN_TYPES, served_by_code
     from provisa.codesource.remote_sources import BUILT, mode_of
 
     declared = [
         src
         for src in config.written.sources
-        if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
+        if src.type.value in BUILTIN_TYPES
+        and mode_of(src.mapping) != BUILT
+        # REQ-2491 (4): a SPARQL source that does not ask to be read live has no code.
+        and served_by_code(src.type.value, src.federation_hints)
     ]
     if not declared:
         return {}

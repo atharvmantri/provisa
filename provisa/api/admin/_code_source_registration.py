@@ -121,9 +121,16 @@ async def _record_builtin(
     from provisa.api.app import state
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.languages import BUILTIN_RECORDED, served_by_code
     from provisa.codesource.source import context_for, forget, prepare
 
     forget(source_id)  # whatever was prepared for an earlier save of it
+    if reached is not None and not served_by_code(source_type, reached.federation_hints):
+        # REQ-2491 (4): a SPARQL source that does not ask to be read live is a refreshed copy and
+        # has no code; one that asked before and no longer does keeps no record of its code.
+        for recorded in BUILTIN_RECORDED:
+            mapping.pop(recorded, None)
+        return None
     try:
         ctx = await context_for(state)
         await builtin.write(
