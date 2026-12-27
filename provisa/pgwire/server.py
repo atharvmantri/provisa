@@ -1449,7 +1449,8 @@ def _current_query_said(statement: ClientStatement, client_sql: str) -> ClientSt
 
 def _null_alone(value: Any) -> Any:  # REQ-2171
     """A column of no engine type holds NULL alone, which a coercer is not called with."""
-    raise TypeError(f"a value of no type the statement says: {value!r}")
+    # REQ-2087: named by its type, never the value, as the encoder's own coercer says it
+    raise TypeError(f"a value of no type the statement says: a {type(value).__name__}")
 
 
 #: What an engine calls a column of a bare NULL, which has no type of its own to compare: Trino's

@@ -1703,6 +1703,11 @@ def _names_write_clause(tokens: list[Token]) -> bool:
     return _write_word(tokens) is not None
 
 
+def _drops_index(tokens: list[Token]) -> bool:
+    words = [t.value.upper() for t in tokens]
+    return ("DROP", "INDEX") in zip(words, words[1:])
+
+
 def _calls_write_mode(tokens: list[Token]) -> bool:
     """Whether a CALL among ``tokens`` names a graph algorithm in its write mode
     (``gds.<algorithm>.write``, REQ-2448), which sets its result on the graph session's nodes."""
@@ -1732,9 +1737,10 @@ def has_write_clause(query: str) -> bool:
 
 def writes_in(query: str) -> bool:
     """Whether the statement writes, so its graph session is bound for it alone (REQ-2176): it
-    holds a write clause, or calls a graph algorithm in its write mode (REQ-2448)."""
+    holds a write clause, drops a session index, or calls a graph algorithm in its write mode
+    (REQ-2448)."""
     tokens, _ = _tokenize(_normalize_legacy_params(query))
-    return _names_write_clause(tokens) or _calls_write_mode(tokens)
+    return _names_write_clause(tokens) or _drops_index(tokens) or _calls_write_mode(tokens)
 
 
 def parse_cypher_statement(  # REQ-2176, REQ-2135
