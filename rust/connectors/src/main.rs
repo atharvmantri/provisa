@@ -22,6 +22,8 @@ mod key;
 #[cfg(unix)]
 mod openapi;
 #[cfg(unix)]
+mod prometheus;
+#[cfg(unix)]
 mod python;
 #[cfg(unix)]
 mod rows;

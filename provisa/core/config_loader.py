@@ -589,7 +589,11 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     A source whose code cannot be written now (its spec or endpoint unreachable) is logged by
     name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
     and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
-    from provisa.codesource.attach import graphql_remote_limits, seed_config_declared_builtin
+    from provisa.codesource.attach import (
+        engine_reads_natively,
+        graphql_remote_limits,
+        seed_config_declared_builtin,
+    )
     from provisa.codesource.builtin import Reached, REACHED_TYPES
     from provisa.codesource.bundle import BundleRefused
 
@@ -602,14 +606,19 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
 
-    declared = [
+    builtins = [
         src
         for src in config.written.sources
         if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
     ]
-    if not declared:
+    if not builtins:
         return {}
     from provisa.api.app import state
+
+    # REQ-2491: a type the engine reads with its own connector (Trino's prometheus) has no code.
+    declared = [src for src in builtins if not engine_reads_natively(state, src.type.value)]
+    if not declared:
+        return {}
     from provisa.codesource.source import context_for, forget
 
     ctx = await context_for(state)

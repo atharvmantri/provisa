@@ -69,6 +69,20 @@ def _connector(state: Any, source_type: str) -> Any:
     return found if isinstance(found, CodeHost) else None
 
 
+def engine_reads_natively(state: Any, source_type: str) -> bool:
+    """REQ-2491, REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in
+    place with a native connector of its own (Trino's prometheus connector), which wins over the
+    type's built-in code source: a source of it saved there has no code written, and none is read
+    from it. On an engine with no such connector the code host is its reach."""
+    from provisa.federation.codehost_connectors import CodeHost
+
+    engine = getattr(getattr(state, "federation_engine", None), "engine", None)
+    if engine is None:
+        return False
+    found = engine.connectors.get(source_type)
+    return found is not None and not isinstance(found, CodeHost) and found.reads_in_place
+
+
 def engine_attaches(state: Any, source_type: str) -> bool:
     """Whether the bound engine attaches a code source of ``source_type``: it has an attach
     connector for the type (its probe found what the attach needs)."""

@@ -104,8 +104,9 @@ class Reached:
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``.
-REACHED_TYPES = frozenset({"trino"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: a Prometheus source's
+#: server is its host (or ``mapping.url``), its bearer token its password.
+REACHED_TYPES = frozenset({"trino", "prometheus"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -230,6 +231,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         trino = module.TrinoCode.load(directory)
         manifest = trino.manifest()
         return manifest, trino.host_command(directory, manifest)
+    if source_type == "prometheus":  # REQ-2491
+        prometheus = module.PrometheusCode.load(directory)
+        manifest = prometheus.manifest()
+        return manifest, prometheus.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -427,6 +432,33 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+async def _prometheus_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a Prometheus source's code, its tables its server's metrics read with its token
+    (the reference's value, read now) and its mapping's declared tables; its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.prometheus.code_source import (
+        configuration,
+        declared_secrets,
+        discover,
+        server,
+        write_code,
+    )
+    from provisa.prometheus.source import endpoint_url
+
+    if reached is None:
+        raise ValueError("a Prometheus source's code is written from its host and port")
+    # The server's address as the Python client calls it: a reference in it resolved here, as an
+    # OpenAPI source's is (the worker is given PATH only).
+    url = await resolved_credential(endpoint_url(reached.host, reached.port, mapping))
+    found = server(url, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    token = None
+    if found.token is not None:
+        token = await resolved_credential(found.token)
+    write_code(directory, configuration(found, await discover(found, token, mapping)))
+    return secrets
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -443,6 +475,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "prometheus":
+            secrets = await _prometheus_code(directory, mapping, reached)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none

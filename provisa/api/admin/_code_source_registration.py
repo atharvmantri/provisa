@@ -121,9 +121,13 @@ async def _record_builtin(
     from provisa.api.app import state
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.attach import engine_reads_natively
     from provisa.codesource.source import context_for, forget, prepare
 
     forget(source_id)  # whatever was prepared for an earlier save of it
+    if engine_reads_natively(state, source_type):
+        # REQ-2491: the engine's own connector reads it (Trino's prometheus); no code is its reach.
+        return None
     try:
         ctx = await context_for(state)
         await builtin.write(
