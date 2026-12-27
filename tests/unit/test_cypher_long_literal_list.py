@@ -18,7 +18,6 @@ nodes, and it parses to the tree the grammar gives any list literal."""
 from __future__ import annotations
 
 import gc
-import math
 import time
 
 import pytest
@@ -99,18 +98,14 @@ def _replayed(n: int) -> str:
 
 
 def _parse_seconds(n: int) -> float:
-    """The least CPU time of three parses by this thread: the parser's work, not the wall clock,
-    which counts what other test workers on a shared runner take from it, nor a full collection
-    of the objects every earlier test in the process left alive, which is frozen out of it (the
-    proportion failed in Unit run 52073640475 at 33 times, the long parse paying for a collection
-    the short one did not)."""
+    """The CPU time this thread took to parse it. The wall clock also counts the other threads and
+    test workers that ran meanwhile. Each length is parsed once: a parsed text is kept, so a second
+    parse of it times the lookup. The caller freezes the objects earlier tests left alive, so no
+    full collection of them is counted (Unit run 52073640475)."""
     statement = _replayed(n)
-    least = math.inf
-    for _ in range(3):
-        start = time.thread_time()
-        parse_cypher_statement(statement)
-        least = min(least, time.thread_time() - start)
-    return least
+    start = time.thread_time()
+    parse_cypher_statement(statement)
+    return time.thread_time() - start
 
 
 def test_a_long_literal_list_parses_in_time_linear_in_its_length():

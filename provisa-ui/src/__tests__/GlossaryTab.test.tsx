@@ -91,6 +91,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "events",
         draft: false,
+        computedColumns: [],
         columns: [
           { columnName: "event_id", isPrimaryKey: true },
           { columnName: "churn_flag" },
@@ -102,6 +103,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "alerts",
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "event_ref" }, { columnName: "note" }],
       },
     ],
