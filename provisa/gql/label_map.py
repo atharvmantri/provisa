@@ -367,6 +367,10 @@ SESSION_REL_ID = "__rel_id"
 
 #: The catalog a graph session's relations are named in (provisa.ephemeral.read, REQ-2176).
 SESSION_CATALOG = "__session__"
+#: The graph session's relation of the labels it gives nodes, ``(node_id, label)`` by graph
+#: identity, beside its walk's (:class:`SessionWalk`): what labels() of a node held as its JSON
+#: value, which names its type alone, reads its tags from (REQ-2176).
+SESSION_LABELS_RELATION = "node_labels"
 #: The column of a graph session's node relation holding each node's identity in an answer, the
 #: same under whichever label it is read: a model node's ``Label|key``, a node the session created
 #: ``Label|id`` after the first of its labels in name order (``|id`` with none) (REQ-2176).

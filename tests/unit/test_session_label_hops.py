@@ -182,6 +182,22 @@ def test_both_ends_named_by_the_added_label(s):
     assert s.run(f"MATCH (a:Star)-[*1..2]->(b:Star) {read}") == [{"a": "Ann", "b": "Bo"}]
 
 
+@pytest.mark.parametrize(
+    "walk", ["(a:Star)-[x]->(b)", "(a:Person {id: 1})-[x]->(b)", "(a)-[x]->(b)", "(b)<-[x]-(a)"]
+)
+def test_labels_of_an_untyped_hops_ends_are_every_label_the_node_has(s, walk):
+    """REQ-2176: an end of a hop of no type is held as its JSON value, which names its type alone;
+    labels() of it is its type's and every tag the session gives it, at either end."""
+    s.run("MATCH (p:Person {id: 1}) SET p:Star")
+    rows = s.run(f"MATCH {walk} RETURN a.name AS a, labels(a) AS l, b.name AS b, labels(b) AS m")
+    held = {"Ann": ["Person", "Star"], "Bo": ["Person"], "Cy": ["Person"]}
+    pets = {"Rex": ["Pet"], "Mia": ["Pet"]}
+    assert rows
+    for r in rows:
+        assert sorted(r["l"]) == held[r["a"]], (walk, rows)
+        assert sorted(r["m"]) == {**held, **pets}[r["b"]], (walk, rows)
+
+
 @pytest.mark.parametrize("hop", ["-[x]->", "-[x]-", "-[x:HAS]->", "-[x:HAS]-"])
 @pytest.mark.parametrize("far", ["(g)", "(g:Hat)", "(g:Cap)"])
 @pytest.mark.parametrize("near", ["(z)", "(z:Man)", "(z:Star)"])

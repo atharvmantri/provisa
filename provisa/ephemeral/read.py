@@ -58,6 +58,7 @@ from provisa.gql.label_map import (
     OWN_KEY,
     PART_KEY,
     SESSION_CATALOG,
+    SESSION_LABELS_RELATION,
     NodesApart,
 )
 
@@ -642,6 +643,15 @@ def _walk_rows(session: TempSession) -> exp.Expression:
     ).from_(_session_table(store.RELS, "_r", session, store.fixed_columns(store.RELS)))
 
 
+def _label_rows(session: TempSession) -> exp.Expression:
+    """The rows of the session's labels relation (label_map.SESSION_LABELS_RELATION): each label
+    it gives a node, by the node's graph identity; none before it gives one (REQ-2176)."""
+    fixed = store.fixed_columns(store.NODE_LABELS)
+    return exp.select(_col(store.NODE_ID, "_ll"), _col("label", "_ll")).from_(
+        _session_table(store.NODE_LABELS, "_ll", session, fixed)
+    )
+
+
 def _rel_rows(rel_type: str, session: TempSession) -> exp.Expression:
     """The rows of a relationship type's session relation: each relationship's ends and its
     properties."""
@@ -862,6 +872,8 @@ def expand(sql: exp.Expression, overlaid: Any, model: Any, session: TempSession)
             name = cte(f"__session_node__{key}", body)
         elif table.name == WALK_RELATION:
             name = cte("__session_rels", _walk_rows(session))
+        elif table.name == SESSION_LABELS_RELATION:
+            name = cte("__session_labels", _label_rows(session))
         else:
             rel_type = types[table.name]
             name = cte(f"__session_rel__{rel_type}", _rel_rows(rel_type, session))
