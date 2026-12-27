@@ -37,6 +37,7 @@ import { CHAT_AVATAR_SIZE, ChatAvatar } from "./ChatAvatar";
 import type { ChatAuthor } from "./chatAuthor";
 import { MarkdownLink } from "./DocsLink";
 import { ChatPlan } from "./ChatPlan";
+import { ChatTools } from "./ChatTools";
 import { ChatWorkingMark } from "./ChatWorkingMark";
 import { CopySymbolButton } from "./CopyButton";
 import { HOVER_BAR_HOST, HOVER_BAR_ICON, HoverBar, HoverBarButton } from "./HoverBar";
@@ -61,6 +62,8 @@ type Props = {
   under?: (message: ChatMsg) => ReactNode;
   /** REQ-2433: the answer actions of Polly's panel; none in an agent's chat. */
   actions?: ChatMessageActions;
+  /** Whether each reply shows the tools it called, above what it says. */
+  steps?: boolean;
 };
 
 /** REQ-2433: what Retry and Edit and resend do, and where the reader's last question is. */
@@ -71,7 +74,7 @@ export interface ChatMessageActions {
   editLast: () => void;
 }
 
-export function ChatMessageList({ messages, busy, me, answeredBy, under, actions }: Props) {
+export function ChatMessageList({ messages, busy, me, answeredBy, under, actions, steps = false }: Props) {
   const { t } = useTranslation();
   const shown = messages
     .map((m, i) => ({ m, i, live: busy && i === messages.length - 1 }))
@@ -81,6 +84,7 @@ export function ChatMessageList({ messages, busy, me, answeredBy, under, actions
         (m.artifacts?.length ?? 0) > 0 ||
         m.plan !== undefined ||
         m.version !== undefined ||
+        (steps && (m.tools?.length ?? 0) > 0) ||
         live,
     );
   // The last answer: the last message of Polly's shown after the reader's last question (one answer
@@ -124,6 +128,11 @@ export function ChatMessageList({ messages, busy, me, answeredBy, under, actions
             <div aria-live="polite" data-testid="chat-plan-region">
               {m.plan && <ChatPlan plan={m.plan} />}
             </div>
+          )}
+          {steps && m.tools && (
+            <Box mb={6} data-testid="chat-steps">
+              <ChatTools tools={m.tools} live={live} />
+            </Box>
           )}
           {m.text ? (
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>

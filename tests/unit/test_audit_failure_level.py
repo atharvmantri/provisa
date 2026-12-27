@@ -618,9 +618,12 @@ def test_a_stores_thread_ends_when_it_has_nothing_to_do(guaranteed, lane, state,
     commit_start(_begin(state))
 
 
-def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
+def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state, monkeypatch):
     starts.hang = True
     ended: list[bool] = []
+    handed: list[bool] = []
+    hand = lane._hand  # noqa: SLF001
+    monkeypatch.setattr(lane, "_hand", lambda start: (hand(start), handed.append(True))[0])
 
     def ask() -> None:
         with pytest.raises(AuditUnavailable):
@@ -631,6 +634,7 @@ def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
     for thread in threads:
         thread.start()
     assert starts.entered.wait(2)
+    _until(lambda: len(handed) == 5)  # one that has not asked yet would find the lane closed
     lane.close(5.0)
     for thread in threads:
         thread.join(5)
@@ -657,7 +661,7 @@ def _kept(
     own = OwnFile(folder, db.search_path)
     own.save(
         [{**gap, "missing": missing}] if missing else [],
-        [denial(rec.row(None, None), None) for rec in denials],
+        [denial(rec.row(None, None), None, rec.logged_at) for rec in denials],
     )
     own.release()
     (path,) = folder.glob("*.json")
@@ -689,6 +693,7 @@ def _kept_writer(folder: Any, store: _Store, gaps: Any, served: Any, **given: An
         "gap_quiet_s": 0.05,
         "look_s": 0.02,
         "gap_files": _files(folder, served.get),
+        "control_plane": lambda: None,
         **given,
     }
     return AuditWriter(**options).start()
@@ -781,7 +786,9 @@ def test_what_a_stop_leaves_unwritten_is_kept_before_the_store_is_tried_again(tm
             raise ConnectionError("store unreachable")
 
     files = _files(tmp_path, lambda _schema: None)
-    writer = AuditWriter(retry_s=0.05, insert=insert, gap_files=files).start()
+    writer = AuditWriter(
+        retry_s=0.05, insert=insert, gap_files=files, control_plane=lambda: None
+    ).start()
     for record in (_record(0, db=db), denied, served):
         writer.enqueue(record)
     _until(lambda: at_try)

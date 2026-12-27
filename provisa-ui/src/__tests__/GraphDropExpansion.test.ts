@@ -95,6 +95,11 @@ describe("REQ-1586 buildDropExpansion", () => {
     });
   });
 
+  it("names its columns once where the query returns *", () => {
+    const out = expand("MATCH (t:GlossaryTerm) RETURN * LIMIT 5", "GlossaryTerm", [rt("PART_OF")]);
+    expect(out.query).toMatch(/OPTIONAL MATCH .*\nRETURN \*\nLIMIT 5$/);
+  });
+
   it("keeps an FK/PK edge under the type the server names it", () => {
     const out = expand("MATCH (t:GlossaryTerm) RETURN t", "GlossaryTerm", [rt("SEES_ALSO")]);
     expect(out.query).toContain(":SEES_ALSO]-");
