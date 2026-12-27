@@ -610,6 +610,7 @@
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",

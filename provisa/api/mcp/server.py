@@ -38,7 +38,7 @@ from typing import Any, Literal
 
 from provisa.agents import mcp_address
 from provisa.api import catalog_commands, data_change_commands, search_commands
-from provisa.api.mcp import entity_tools, sessions, tool_commands, tools
+from provisa.api.mcp import edge_types, entity_tools, sessions, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.env_routing import EnvironmentRefused
 from provisa.api.org_resolve import OrgResolutionError
@@ -1263,9 +1263,9 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def add_glossary_term_edge(
-        term_id: int, to_term_id: int, rel_type: str, role: str | None = None
+        term_id: int, to_term_id: int, rel_type: edge_types.EdgeType, role: str | None = None
     ) -> dict:
-        """Add a relationship edge between two glossary terms."""
+        """Add a relationship edge from term_id to to_term_id."""
         resolved = _role(role)
         return await tools.add_glossary_term_edge(
             state, resolved, _capability_request(resolved), term_id, to_term_id, rel_type
@@ -1273,7 +1273,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def remove_glossary_term_edge(
-        term_id: int, to_term_id: int, rel_type: str, role: str | None = None
+        term_id: int, to_term_id: int, rel_type: edge_types.EdgeTypeName, role: str | None = None
     ) -> dict:
         """Remove a relationship edge between two glossary terms."""
         resolved = _role(role)

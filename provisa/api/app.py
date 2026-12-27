@@ -1212,7 +1212,7 @@ class AppState:
         self._active_runtime().grpc_descriptor = value
 
     @property
-    def grpc_role_descriptors(self) -> dict[str, Any]:
+    def grpc_role_descriptors(self) -> dict[Any, Any]:
         """Each role's compiled service, of the bound organisation
         (OrgRuntime.grpc_role_descriptors)."""
         return self._active_runtime().grpc_role_descriptors

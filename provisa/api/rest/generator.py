@@ -606,14 +606,35 @@ _FILE_TYPES = (
 )
 
 
+# REQ-2478: an image a command returns is a row, which may come from source data, served from
+# the API's own origin: it never runs as a page there, and is never read as another type.
+_IMAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+}
+# The type of image that is markup and can carry script: given as a file, never shown in place.
+_MARKUP_IMAGE = "image/svg+xml"
+
+
+def _media_type(said: str) -> str:
+    """A media type as compared: its type alone, without parameters, in lower case."""
+    return said.partition(";")[0].strip().lower()
+
+
 def _command_answer(request: Request, rows: list[dict]) -> Response:
     """The rows of a command as JSON; those that are an image (REQ-2478) as the image itself, where
     the request's Accept names its type."""
     image = image_of(rows)
     if image is not None:
-        taken = {t.partition(";")[0].strip() for t in request.headers.get("accept", "").split(",")}
-        if taken & {image["media_type"], "image/*"}:
-            return Response(base64.b64decode(image["content"]), media_type=image["media_type"])
+        media_type = _media_type(image["media_type"])
+        taken = {_media_type(t) for t in request.headers.get("accept", "").split(",")}
+        if taken & {media_type, "image/*"}:
+            headers = dict(_IMAGE_HEADERS)
+            if media_type == _MARKUP_IMAGE:
+                headers["Content-Disposition"] = "attachment"
+            return Response(
+                base64.b64decode(image["content"]), media_type=image["media_type"], headers=headers
+            )
     return AppJSONResponse(content={"data": rows})
 
 
@@ -1057,8 +1078,13 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         surface = role_surface(state, role_id)
         if surface is None:
             raise HTTPException(status_code=400, detail=f"No schema available for role {role_id!r}")
-        # REQ-2168: the path names the command's REST command binding.
-        cf = command_at(surface.schema, domain_id, command_name, "rest")
+        from provisa.api.person_schema import served_schema
+
+        # REQ-2168: the path names the command's REST command binding. REQ-2478: of the schema as
+        # the person is served it.
+        cf = command_at(
+            served_schema(state, role_id, surface.schema), domain_id, command_name, "rest"
+        )
         if cf is None:
             # The executor's own answer, the same as for a command the role may not use.
             raise unknown_command(command_name)

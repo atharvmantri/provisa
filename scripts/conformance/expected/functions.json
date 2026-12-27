@@ -187,13 +187,13 @@
   "pg": {
    "total": 3319,
    "base": {
-    "passed": 2474,
-    "wrong_answer": 0,
+    "passed": 2473,
+    "wrong_answer": 1,
     "engine_error": 0,
     "refused_by_name": 0
    },
    "edge": {
-    "served": 2474,
+    "served": 2473,
     "wrong_answer": 0,
     "engine_error": 0,
     "documented_limit": 0
@@ -11097,6 +11097,7 @@
   {"case": "oracle::xml_in(cstring)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"xml_in\"(NULL::cstring) AS v", "said": "ERROR:  (oracledb.exceptions.DatabaseError) ORA-22849: Type CLOB is not supported for this function or operator.\nHelp: https://docs.oracle.com/error-help/db/ora-22849/\n[SQL: SELECT CAST(NULL AS CLOB) AS \"v\"]\n(Background on this error at: https://sqlalche.me/e/20/4xp6)", "sqlstate": "XX000", "job": "J1388b", "since": "2026-11-22"},
   {"case": "oracle::xml_out(xml)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"xml_out\"(NULL::xml) AS v", "said": "ERROR:  (oracledb.exceptions.DatabaseError) ORA-22849: Type CLOB is not supported for this function or operator.\nHelp: https://docs.oracle.com/error-help/db/ora-22849/\n[SQL: SELECT CAST(NULL AS CLOB) AS \"v\"]\n(Background on this error at: https://sqlalche.me/e/20/4xp6)", "sqlstate": "XX000", "job": "J1388b", "since": "2026-11-22"},
   {"case": "oracle::xmltext(text)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"xmltext\"(NULL::text) AS v", "said": "ERROR:  (oracledb.exceptions.DatabaseError) ORA-22849: Type CLOB is not supported for this function or operator.\nHelp: https://docs.oracle.com/error-help/db/ora-22849/\n[SQL: SELECT REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(CAST(NULL AS CLOB), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '\"', '&quot;'),…", "sqlstate": "XX000", "job": "J1388b", "since": "2026-11-22"},
+  {"case": "pg::domain_in(cstring, oid, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"domain_in\"('-1'::cstring, '16420'::oid, (-1)::integer) IS NULL AS v", "said": "refused: 23514 ERROR:  a value violates a check constraint, PostgreSQL 23514 ERROR:  value for domain conformance.fixture_domain violates check constraint \"fixture_domain_check\"", "job": "R523-943529-1", "since": "2026-12-27", "reason": "By design (REQ-2087, REQ-2152): the domain's name is withheld because the role's statement does not write it (_domain_named, de0195c0ca), so the refusal keeps its SQLSTATE 23514 and drops PostgreSQL's wording that names the domain."},
   {"case": "saphana::abs(bigint)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"abs\"(NULL::bigint) AS v", "said": "ERROR:  a cast to an integer type of a value that may have a fraction has no form on SAP HANA that gives PostgreSQL's answer", "sqlstate": "0A000", "job": "J1388b", "since": "2026-11-22"},
   {"case": "saphana::abs(double precision)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"abs\"('NaN'::double precision) AS v LIMIT 1001", "edge": "double precision special", "said": "ERROR:  (hdbcli.dbapi.ProgrammingError) (339, 'invalid number: SQL Error\\n')\n[SQL: SELECT ABS(CAST('NaN' AS DOUBLE)) AS \"v\" FROM \"DUMMY\" LIMIT 1001]\n(Background on this error at: https://sqlalche.me/e/20/f405)", "sqlstate": "XX000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "saphana::abs(integer)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"abs\"(NULL::integer) AS v", "said": "ERROR:  a cast to an integer type of a value that may have a fraction has no form on SAP HANA that gives PostgreSQL's answer", "sqlstate": "0A000", "job": "J1388b", "since": "2026-11-22"},

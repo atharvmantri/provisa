@@ -26,9 +26,10 @@ What it is kept under (:func:`slot`):
   rights and the governance settings as a :class:`~provisa.pgwire.governed_plan.ModelView` takes
   them, compared by identity and value on every lookup;
 - the number in force for everything else a plan is decided under (``core.model_epochs``): the
-  org runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables,
-  the replicas, the source pools and the debug-trace windows. Any change to one moves it, and no
-  plan kept before answers after;
+  org runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables
+  that answer every read (REQ-236: a read sent straight to its source is given no others), the
+  replicas, the source pools and the debug-trace windows. Any change to one moves it, and no plan
+  kept before answers after;
 - beside the plan, what is known of its source's tables (``core.source_indexes.turns``): a change
   of it ends the plans of that source and no other's (:class:`_At`).
 
