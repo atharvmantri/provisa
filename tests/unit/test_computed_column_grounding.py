@@ -156,7 +156,9 @@ async def test_a_column_one_reads_is_not_dropped(control_plane, monkeypatch):
     async with classes._surface(control_plane, monkeypatch) as (db, _ids, _notified):
         table_id = await _save(db, FULL_NAME)
         async with db.acquire() as conn:
-            with pytest.raises(ValueError, match="read by computed column.*full_name"):
+            with pytest.raises(
+                table_repo.ColumnReadByComputed, match="read by computed column.*full_name"
+            ):
                 await table_repo.drop_column(conn, table_id, "last_name", "employees")
 
 

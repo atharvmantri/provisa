@@ -275,6 +275,11 @@ _CHAINS = {"customer": ["customer"], "clerk": ["clerk"]}
 PARTIAL = {"type": "regex", "pattern": "^(.).*$", "replace": "$1**"}
 
 
+def _refusals(model, sql: str) -> list[str]:
+    ctx, gov, _con, tables = model
+    return [v.code for v in validate_sql(sql, ctx, gov, ROLE, tables)]
+
+
 def _ruled(action: str, mask: dict | None = None, also: tuple = ()):
     """The rules a pii rule for ``customer`` on full_name puts on people's computed columns, as the
     build evaluates them; ``also``: others it is on too, with a mask of their own."""
@@ -315,15 +320,11 @@ async def test_what_is_made_of_it_is_hidden_whole_whatever_its_own_mask(monkeypa
 
 @pytest.mark.asyncio
 async def test_a_masked_one_is_filtered_on_as_a_masked_column_is(monkeypatch):
-    def refused(model, sql: str) -> list[str]:
-        ctx, gov, _con, tables = model
-        return [v.code for v in validate_sql(sql, ctx, gov, ROLE, tables)]
-
     hidden = MaskingRule(mask_type=MaskType.constant, value="****")
     stored = _model({(1, "customer"): {"first_name": (hidden, "varchar")}})
-    on_stored = refused(stored, "SELECT id FROM shop.people WHERE first_name = 'Ada'")
+    on_stored = _refusals(stored, "SELECT id FROM shop.people WHERE first_name = 'Ada'")
     computed = _model(await _masks(monkeypatch, _ruled("mask")))
-    on_computed = refused(computed, "SELECT id FROM shop.people WHERE full_name = 'Ada Lovelace'")
+    on_computed = _refusals(computed, "SELECT id FROM shop.people WHERE full_name = 'Ada Lovelace'")
     assert on_computed == on_stored != []
 
 
@@ -344,6 +345,27 @@ def test_a_hide_rule_on_it_hides_it_and_what_is_made_of_it():
     for name in ("full_name", "shouted", "given"):
         with pytest.raises(PermissionError):
             apply_governance(f"SELECT {name} FROM shop.people", model[1])
+        assert _refusals(model, f"SELECT {name} FROM shop.people") == ["V003"]
+
+
+def test_hiding_one_leaves_the_others_served():
+    tables = copy.deepcopy(TABLES)
+    rule = ColumnRule(id=1, key=(TAG, "pii"), role_id="customer", action="hide", mask=None)
+    hide_ruled_tables(tables, {("column", 1, "shouted"): (rule,)}, _CHAINS)
+    model = _model(given=tables)
+    assert _refusals(model, "SELECT id, full_name, given FROM shop.people") == []
+    assert _run(model, "SELECT given FROM shop.people WHERE id = 1") == [("Ada",)]
+    assert _refusals(model, "SELECT shouted FROM shop.people") == ["V003"]
+    assert _refusals(model, "SELECT p.shouted FROM shop.people AS p") == ["V003"]
+
+
+def test_one_made_from_served_columns_is_read_beside_a_hidden_column():
+    tables = copy.deepcopy(TABLES)
+    tables[0]["computed_columns"].append({"name": "loud", "expression": "upper(first_name)"})
+    model = _model(hidden="last_name", given=tables)
+    assert _refusals(model, "SELECT loud, p.loud FROM shop.people AS p") == []
+    assert _run(model, "SELECT loud FROM shop.people WHERE id = 1") == [("ADA",)]
+    assert _refusals(model, "SELECT full_name FROM shop.people") == ["V003"]
 
 
 # --- pushed to the source, or computed by the engine ----------------------------------------------

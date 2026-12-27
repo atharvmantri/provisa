@@ -1318,6 +1318,19 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
 
                 visible = {c for c, ts in reads.columns.items() if any(t[0] != HIDDEN for t in ts)}
                 all_visible = len(visible) == len(cols)
+            if computed:
+                # REQ-2378: a computed column is judged by its name as a stored one is: one the
+                # role is not served narrows the table, and one it is served -- neither withheld
+                # nor made from a column it is not -- is among a narrowed table's columns. A role
+                # served no stored column of the table is served none of it.
+                made = {
+                    name
+                    for name, expression in gov.computed_columns[table_id]
+                    if (table_id, name) not in gov.computed_withheld
+                    and all(c.name in visible for c in expression.find_all(exp.Column))
+                }
+                all_visible = all_visible and len(made) == len(computed)
+                visible = visible | made if visible else visible
             gov.visible_columns[table_id] = None if all_visible else frozenset(visible)
 
         # per-table ceiling (REQ-005)

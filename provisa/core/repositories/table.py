@@ -429,6 +429,10 @@ class TableDeleteRefused(Exception):
         super().__init__(f"Table {name!r} is still referred to by: {named}")
 
 
+class ColumnReadByComputed(ValueError):
+    """A column computed columns of its table read (REQ-2378): it is not dropped under them."""
+
+
 class ColumnDropRefused(ValueError):
     """A save that would drop columns other objects refer to, which the consequences gate did not
     pass (REQ-1969): not feasible, or consequential and not confirmed -- ``assessment`` says which.
@@ -2042,7 +2046,8 @@ async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
 ) -> None:
     """Take column ``column_name`` out of the registration of table ``table_id`` (named
     ``table_name`` in a refusal). Refused (:class:`ColumnDropRefused`), naming them, while other
-    objects refer to the column; nothing is changed then."""
+    objects refer to the column, or (:class:`ColumnReadByComputed`) while a computed column reads
+    it; nothing is changed then."""
     assessment = await assess(
         conn, Change(ObjectRef("table", table_id), drops_columns=(column_name,))
     )
@@ -2057,7 +2062,7 @@ async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
         if column_name in inputs(read.expression)
     ]
     if reading:  # REQ-2378: as a save dropping it is refused
-        raise ValueError(
+        raise ColumnReadByComputed(
             f"table {table_name!r}: column {column_name!r} is read by computed column(s) "
             f"{', '.join(reading)}"
         )
