@@ -18,7 +18,7 @@ import { useTranslation } from "react-i18next";
 import { Checkbox, NumberInput, Text, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { SOURCE_PROBE_SOURCE_TYPES, sourceChangeSignals } from "../../liveCapability";
-import { CHANGE_SIGNAL_LABELS } from "./constants";
+import { BACKEND_TYPE, CHANGE_SIGNAL_LABELS } from "./constants";
 import { CollapsibleSection } from "../tables/CollapsibleSection";
 import { ReplicateSelect } from "../../components/admin/ReplicateSelect";
 import type { SourceFormFieldsProps, SourceFormState } from "./SourceFormFields";
@@ -53,7 +53,9 @@ export function SourceLoadManagementPanel({
 }) {
   const { t } = useTranslation();
   const isFixed = (key: keyof SourceFormState) => fixed?.has(key) === true;
-  const kind = useSourceKind(form.type);
+  // The form holds the picker's entry (a brand, "grpc"); the server's facts are of the type it
+  // registers as (REQ-2492), the picker's own reading of it.
+  const kind = useSourceKind(BACKEND_TYPE[form.type]);
   const kindLands = kind?.cache_ttl_required === true;
   // REQ-2492: a pushed kind is written by its own process and keeps no copy: no replica or
   // freshness setting is offered, and its cadence, where the server names one, takes their place.

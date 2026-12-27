@@ -759,14 +759,27 @@ def lower_view_sql(state: Any) -> None:
 
 def _restate_definitions(state: Any) -> None:
     """Each view's build holds its definition as this model gives it, down through every view it
-    reads (:func:`view_read.defined_through`): rows built from another are stale, though the view's
-    own SQL is as it was."""
-    from provisa.mv.models import MVStatus
-    from provisa.mv.view_read import defined_through, stored_view_sources
+    reads (:func:`view_read.defined_through`), and every build the versions of the sources it reads
+    (REQ-1914): rows built from another are stale, though the view's own SQL is as it was."""
+    from provisa.mv.models import MVStatus, sources_digest
+    from provisa.mv.view_read import restated, stored_view_sources
 
-    state._active_runtime().stored_inputs = stored_view_sources(state)
-    builds = [mv for mv in state.mv_registry.all() if mv.view is not None and mv.semantic_sql]
-    through = defined_through(builds, state)
+    runtime = state._active_runtime()
+    runtime.stored_inputs = stored_view_sources(state)
+    every = state.mv_registry.all()
+    through, sources = restated(every, state)
+    for mv in every:
+        stated = mv.sources_at
+        mv.read_sources = sources[mv.id]
+        mv.sources_at = sources_digest(mv.read_sources, runtime.source_versions_now)
+        if mv.view is not None and mv.semantic_sql:
+            continue  # a view's build: below, with its definition through the views it reads
+        # Read after it is set, as below. Rows this process did not build are not judged here.
+        moved = stated != mv.sources_at and mv.built is not None
+        if moved and mv.status == MVStatus.FRESH and mv.built != mv.definition:
+            mv.last_input_token = None
+            mv.status = MVStatus.STALE
+    builds = [mv for mv in every if mv.view is not None and mv.semantic_sql]
     for mv in builds:
         before, mv.through = mv.through, through[mv.view]
         if before is not None and before != mv.through:
