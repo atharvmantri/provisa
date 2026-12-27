@@ -631,3 +631,58 @@ def test_the_processors_time_a_kept_read_takes(server, accept, capsys):
                 f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
             )
     assert after[0] < before[0] / 5
+
+
+def _answered_sparql() -> Any:
+    """A SPARQL SELECT the Python pipeline answered by one statement."""
+    from types import SimpleNamespace
+
+    from provisa.api import http_graphql, http_sparql
+    from provisa.core import model_epochs
+
+    asked = http_graphql._Asked("/data/sparql", [], b"")
+    observed = http_sparql.ObservedSparql(
+        model_epochs.current(), model_epochs.sources_current(), asked, secured=False, records=[]
+    )
+    model = object()
+    observed.compiled = SimpleNamespace(form="SELECT", empty=False, empty_row=None, admitted=())
+    observed.read_over = SimpleNamespace(graph=model, model=model)
+    observed.answered(SimpleNamespace(role_id="analyst"), SimpleNamespace(cache_entry=None))
+    return observed
+
+
+@pytest.mark.parametrize("env", ["dev", "staging"])
+def test_a_read_of_another_environment_leaves_the_version_production_reads_are_planned_under(
+    monkeypatch, env
+):
+    """Another environment's glossary is its own schema's: a SPARQL read served by it is never
+    kept (kept_reads.check_org), and neither names the version the org's kept reads are planned
+    under nor ends them (REQ-2404)."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from provisa.api import http_graphql, http_sparql, kept_reads
+    from provisa.api.rest import sparql_router
+    from provisa.core import model_epochs
+    from provisa.core.request_context import serving
+
+    adapter = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
+    assert adapter.glossary_holds("acme", "production's")
+    monkeypatch.setattr(http_sparql, "serving_for", lambda _begun: adapter)
+    # Only the environment refuses it: the deployment is one a read may be kept under.
+    monkeypatch.setattr(kept_reads, "check_deployment", lambda _state: None)
+    monkeypatch.setattr(sparql_router, "glossary_read", lambda: f"{env}'s")
+    kept: list[object] = []
+
+    async def keep_answered(*args: Any, **kwargs: Any) -> None:
+        kept.append(args)
+
+    observed = _answered_sparql()
+    monkeypatch.setattr(observed, "keep_answered", keep_answered)
+    state = SimpleNamespace(roles={"analyst": {}}, admin_db=None)
+    before = model_epochs.current()
+    with serving("acme", env):
+        asyncio.run(observed.keep(SimpleNamespace(headers={}), state, "SELECT * {}", None))
+    assert kept == []
+    assert model_epochs.current() == before
+    assert adapter._glossaries == {"acme": "production's"}

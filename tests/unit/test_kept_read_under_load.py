@@ -186,3 +186,32 @@ def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeyp
     model_epochs.sources_moved("acme", {"sales-pg"})
     assert keep(observed) == 0
     assert keep(begun()) == 1
+
+
+def test_a_glossary_changed_before_the_first_look_ends_the_reads_kept_under_the_old(monkeypatch):
+    """A SPARQL read may be kept before the thread that tends the adapter first looks: a glossary
+    that has moved by then ends it, as it would at any later look (REQ-2404)."""
+    import asyncio
+    import contextlib
+
+    serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
+    monkeypatch.setattr(serving, "_orgs", {"acme": [object()]})  # a read of acme is kept
+    assert serving.glossary_holds("acme", "planned under")
+    monkeypatch.setattr(
+        "provisa.core.repositories.glossary_version.glossary_version",
+        lambda _conn: asyncio.sleep(0, "moved since"),
+    )
+    monkeypatch.setattr(
+        "provisa.api.middleware.response_headers.request_headers", lambda _state, _path: ()
+    )
+
+    @contextlib.asynccontextmanager
+    async def acquire():
+        yield None
+
+    state = SimpleNamespace(admin_db=None, model_db=SimpleNamespace(acquire=acquire))
+    assert serving._unannounced is None  # the first look
+    before = model_epochs.current()
+    asyncio.run(serving._look(state))
+    assert serving._glossaries == {"acme": "moved since"}  # read, not "unread"
+    assert model_epochs.current() != before

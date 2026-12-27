@@ -650,7 +650,7 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 | Request or read | Why |
 |---|---|
 | An update, export, CONSTRUCT and DESCRIBE | Not one read, or rdflib writes the graph, each triple once, in an order of its own |
-| A query string with anything but `query` (`domains`, `default-graph-uri`), a `POST` with a query string, `X-Provisa-Stats`, an `Accept` sent twice or one with parameters other than `q` | Another answer form, or a step Python owns |
+| A query string with anything but `query` (`domains`, `default-graph-uri`), a `POST` with a query string, `X-Provisa-Stats`, an `Accept` sent twice, or one Python's `negotiate` reads otherwise than the adapter (a `q` other than digits and a point, such as `q=1e0`; a byte outside printable ASCII). Other parameters, such as `level=1`, are ignored by both and the read is kept | Another answer form, or a step Python owns |
 | An `Accept` that names a form the endpoint does not write, or an ASK whose form differs from a SELECT's under the same `Accept` | Python refuses it, or writes the other form |
 | A query whose answer is in part no statement's (`compiled.empty`, an aggregate over no row), a `SERVICE` call, a session term | Not one statement's rows |
 | A literal rdflib rewrites, a date or time it cannot read, a language tag past 8 letters, an IRI N3 cannot hold in TSV | The writer is not certain to write it as rdflib does |
