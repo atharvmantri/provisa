@@ -17,6 +17,7 @@ import { useBringDomains, useOutsideNames, useSelectionNarrows } from "../hooks/
 import { useModelNames } from "../api/modelNames";
 import { sqlNames, type SqlRelation } from "../lib/queryNames/sql";
 import { outsideDomainsMarks } from "../components/explore/outsideDomainsMarks";
+import { closePendingCompletionOnBlur } from "../components/closePendingCompletionOnBlur";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
@@ -384,6 +385,7 @@ export function SqlPage() {
   const sqlExtensions = useMemo(
     () => [
       sqlLanguage,
+      closePendingCompletionOnBlur,
       outsideDomainsMarks(outside, (n) =>
         t("queryDomains.outside", { names: n.text, domain: n.domains.join(", ") }),
       ),
