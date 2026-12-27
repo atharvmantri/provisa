@@ -29,10 +29,16 @@ codehost.residual), so a part with no exact Druid form stays unsent and is appli
 sent loosened in a way that drops a row it keeps:
 
 - a filter is sent when its literal has a Druid form of its column's type (a timestamp to the
-  millisecond, Druid's precision; a number to a numeric column; text to a text column);
-- an order is sent when it is ``__time`` alone, the one order a Druid scan sorts by;
-- the limit is sent only with every filter and the order sent, so the broker keeps exactly the
-  rows the statement keeps.
+  millisecond, Druid's precision; a number to a BIGINT or DOUBLE column; text to a text column).
+  A FLOAT column's filter is not sent: Druid compares its 32-bit value, not the value the column
+  is read as. A text filter is sent as kept-or-many (``cond OR MV_LENGTH(col) > 1``): Druid matches
+  a multi-value dimension's row by any one of its values, where the statement compares the row's
+  whole value, so a row of more than one value is always answered and the statement keeps it or
+  not;
+- the limit is sent only with every filter sent exactly (no text filter), so the broker keeps
+  exactly the rows the statement keeps; the order with it only when it is ``__time`` alone, the one
+  order a Druid scan sorts by (a scan refuses any other), ``__time`` then read beside the columns.
+  An order without a limit is never sent: the statement orders the rows in any case.
 """
 
 # Requirements: REQ-2491, REQ-2486, REQ-2267, REQ-913, REQ-2100
@@ -159,6 +165,8 @@ def load_config(code_dir: Path) -> dict:
 
 _INTEGERS = frozenset({"tinyint", "smallint", "integer", "bigint"})
 _FLOATS = frozenset({"float", "real", "double", "decimal"})
+#: The types Druid holds as 32-bit floats: a filter on one is compared there as no literal is.
+_SINGLES = frozenset({"float", "real"})
 _TEXTS = frozenset({"varchar", "char"})
 _TIMES = frozenset({"timestamp", "date"})
 
@@ -314,11 +322,10 @@ def _literal(value: Any, kind: str) -> exp.Expr | None:
     return None
 
 
-def _condition(column: str, kind: str, given: dict) -> exp.Expr | None:
-    """A filter's Druid condition; None where it has no exact one (applied after, REQ-2100)."""
+def _compared(name: exp.Column, kind: str, given: dict) -> exp.Expr | None:
+    """A filter's Druid comparison; None where it has none of its literal (applied after)."""
     from provisa.codesource.worker import decode
 
-    name = exp.column(column, quoted=True)
     op, value = given["op"], decode(given["value"])
     if op in _COMPARED:
         if value is None:
@@ -339,13 +346,33 @@ def _condition(column: str, kind: str, given: dict) -> exp.Expr | None:
     return None
 
 
+def _condition(column: dict, given: dict) -> tuple[exp.Expr, bool] | None:
+    """A filter's Druid condition and whether it keeps exactly the rows the filter keeps; None
+    where it has none (applied after, REQ-2100)."""
+    if _base(column["type"]) in _SINGLES:
+        return None
+    kind = decoding(column["type"])
+    name = exp.column(column["name"], quoted=True)
+    found = _compared(name, kind, given)
+    if found is None:
+        return None
+    if kind != "dimension":
+        return found, True
+    # A multi-value dimension's row is matched by any one value: such a row is always answered.
+    many = exp.GT(
+        this=exp.Anonymous(this="MV_LENGTH", expressions=[name.copy()]),
+        expression=exp.Literal.number(1),
+    )
+    return exp.Paren(this=exp.Or(this=found, expression=many)), False
+
+
 def compiled_read(config: dict, export: str, context: dict | None) -> str:
     """REQ-2491 (3): the Druid statement reading ``export``'s rows as ``context`` (its read
     context) asks: its columns, each filter, order and limit with an exact Druid form."""
     if context is None or any(k not in context for k in CONTEXT_KEYS):
         raise ReadRefused(f"{export}: a Druid table is read with its read context, not {context!r}")
     table = config["tables"][export]
-    kinds = {c["name"]: decoding(c["type"]) for c in table["columns"]}
+    kinds = {c["name"]: c for c in table["columns"]}
     named = [
         *context["columns"],
         *(f["column"] for f in context["filters"]),
@@ -355,28 +382,35 @@ def compiled_read(config: dict, export: str, context: dict | None) -> str:
     if unknown:
         raise ReadRefused(f"{export} has no column {', '.join(unknown)}")
     # A read naming no column (a count of rows) reads the first: each row is one row of the count.
-    read = context["columns"] or [table["columns"][0]["name"]]
+    read = list(context["columns"]) or [table["columns"][0]["name"]]
+    exact = True
+    conditions: list[exp.Expr] = []
+    for given in context["filters"]:
+        found = _condition(kinds[given["column"]], given)
+        if found is None:
+            exact = False
+            continue
+        conditions.append(found[0])
+        exact = exact and found[1]
+    order = context["order_by"]
+    by_time = [k["column"] for k in order] == [TIME]
+    limit = context["limit"]
+    limited = exact and (not order or by_time)  # the limit sent keeps the statement's rows
+    if limit is not None and limited and by_time and TIME not in read:
+        read.append(TIME)  # a scan orders by a time it reads
     source = exp.Table(
         this=exp.to_identifier(table["table"], quoted=True),
         db=exp.to_identifier(SCHEMA, quoted=True),
     )
     tree = exp.select(*(exp.column(c, quoted=True) for c in read)).from_(source)
-    exact = True
-    for given in context["filters"]:
-        condition = _condition(given["column"], kinds[given["column"]], given)
-        if condition is None:
-            exact = False
-            continue
+    for condition in conditions:
         tree = tree.where(condition)
-    order = context["order_by"]
-    if [k["column"] for k in order] == [TIME]:
-        tree = tree.order_by(
-            exp.Ordered(this=exp.column(TIME, quoted=True), desc=bool(order[0]["descending"]))
-        )
-    elif order:
-        exact = False
-    if context["limit"] is not None and exact:
-        tree = tree.limit(int(context["limit"]))
+    if limit is not None and limited:
+        if by_time:
+            tree = tree.order_by(
+                exp.Ordered(this=exp.column(TIME, quoted=True), desc=bool(order[0]["descending"]))
+            )
+        tree = tree.limit(int(limit))
     return tree.sql("druid")
 
 

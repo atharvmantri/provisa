@@ -239,7 +239,7 @@ def test_every_column_answers_as_the_python_client_does(read):
     assert body["context"]["sqlTimeZone"] == "Etc/UTC"
 
 
-def test_a_keyed_read_sends_the_python_clients_statement_and_answers_its_rows(read):
+def test_a_keyed_read_answers_the_python_clients_rows(read):
     with broker() as served:
         served.rows = ROWS[:2]
         keys = [("1",), ("Wídget \u2603",)]
@@ -256,7 +256,14 @@ def test_a_keyed_read_sends_the_python_clients_statement_and_answers_its_rows(re
         )
     assert worker == _expected(python, ["id", "count"])
     worker_sent, python_sent = _sent(served)
-    assert worker_sent == python_sent
+    # The Python client's keyed statement, its text filter also answering every multi-value row.
+    assert python_sent == (
+        'SELECT "id", "count" FROM "druid"."widgets" WHERE "id" IN (\'1\', \'Wídget ☃\')'
+    )
+    assert worker_sent == (
+        'SELECT "id", "count" FROM "druid"."widgets" '
+        "WHERE (\"id\" IN ('1', 'Wídget ☃') OR MV_LENGTH(\"id\") > 1)"
+    )
 
 
 def test_no_rows_answer_no_rows(read):

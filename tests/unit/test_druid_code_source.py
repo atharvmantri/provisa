@@ -35,6 +35,7 @@ ROWS = [
     {"TABLE_NAME": "widgets", "COLUMN_NAME": "price", "DATA_TYPE": "DOUBLE"},
     {"TABLE_NAME": "widgets", "COLUMN_NAME": "sketch", "DATA_TYPE": "COMPLEX<hyperUnique>"},
     {"TABLE_NAME": "widgets", "COLUMN_NAME": "tags", "DATA_TYPE": "ARRAY<VARCHAR>"},
+    {"TABLE_NAME": "widgets", "COLUMN_NAME": "ratio", "DATA_TYPE": "FLOAT"},
     {"TABLE_NAME": "aardvarks", "COLUMN_NAME": "__time", "DATA_TYPE": "TIMESTAMP"},
 ]
 
@@ -74,6 +75,7 @@ def test_the_tables_are_each_datasource_its_columns_in_order():
         "price",
         "sketch",
         "tags",
+        "ratio",
     ]
     sent = sqlglot.parse_one(dc.columns_statement(), read="druid")
     assert sent.find(sqlglot.exp.Table).name == "COLUMNS"
@@ -106,23 +108,37 @@ def test_a_configuration_missing_a_field_is_refused_by_name(tmp_path):
         dc.write_code(tmp_path, {"server": "http://x:1"})
 
 
-def test_columns_filters_and_the_limit_are_sent():
-    sent = _read(
-        columns=["id", "count"],
-        filters=[_filter("id", "eq", "o'k"), _filter("count", "gte", 2)],
-        limit=5,
-    )
+def test_columns_number_filters_and_the_limit_are_sent():
+    sent = _read(columns=["id", "count"], filters=[_filter("count", "gte", 2)], limit=5)
+    assert sent == 'SELECT "id", "count" FROM "druid"."widgets" WHERE "count" >= 2 LIMIT 5'
+
+
+def test_a_text_filter_answers_every_multi_value_row_and_takes_the_limit_with_it():
+    """Druid matches a multi-value dimension's row by any one of its values; the statement
+    compares the row's whole value. A row of many values is answered for the statement to keep
+    or not, so the broker's rows are not exactly the statement's and the limit is not sent."""
+    sent = _read(filters=[_filter("id", "eq", "o'k"), _filter("count", "gte", 2)], limit=5)
     assert sent == (
-        'SELECT "id", "count" FROM "druid"."widgets" WHERE "id" = \'o\'\'k\' AND "count" >= 2 '
-        "LIMIT 5"
+        'SELECT "id" FROM "druid"."widgets" WHERE ("id" = \'o\'\'k\' OR MV_LENGTH("id") > 1) '
+        'AND "count" >= 2'
+    )
+    assert _read(filters=[_filter("id", "ne", "a")]) == (
+        'SELECT "id" FROM "druid"."widgets" WHERE ("id" <> \'a\' OR MV_LENGTH("id") > 1)'
     )
 
 
 def test_in_and_like_are_sent():
     sent = _read(filters=[_filter("id", "in", ["1", "2"]), _filter("id", "like", "W%")])
     assert sent == (
-        'SELECT "id" FROM "druid"."widgets" WHERE "id" IN (\'1\', \'2\') '
-        "AND \"id\" LIKE 'W%' ESCAPE '\\'"
+        'SELECT "id" FROM "druid"."widgets" WHERE ("id" IN (\'1\', \'2\') '
+        'OR MV_LENGTH("id") > 1) AND ("id" LIKE \'W%\' ESCAPE \'\\\' OR MV_LENGTH("id") > 1)'
+    )
+
+
+def test_a_float_columns_filter_is_applied_after():
+    """Druid compares a FLOAT column's 32-bit value, not the value it is read as."""
+    assert _read(filters=[_filter("ratio", "eq", 0.1)], limit=2) == (
+        'SELECT "id" FROM "druid"."widgets"'
     )
 
 
@@ -157,11 +173,16 @@ def test_a_literal_with_no_druid_form_of_its_column_is_applied_after():
         assert _read(filters=[given], limit=2) == 'SELECT "id" FROM "druid"."widgets"', given
 
 
-def test_only_an_order_by_time_is_sent():
+def test_only_an_order_by_time_with_its_limit_is_sent():
     by_time = [{"column": "__time", "descending": True, "nulls_first": False}]
     assert _read(order_by=by_time, limit=4) == (
-        'SELECT "id" FROM "druid"."widgets" ORDER BY "__time" DESC LIMIT 4'
+        'SELECT "id", "__time" FROM "druid"."widgets" ORDER BY "__time" DESC LIMIT 4'
     )
+    assert _read(columns=["__time"], order_by=by_time, limit=4) == (
+        'SELECT "__time" FROM "druid"."widgets" ORDER BY "__time" DESC LIMIT 4'
+    )
+    # With no limit, the statement orders the rows in any case.
+    assert _read(order_by=by_time) == 'SELECT "id" FROM "druid"."widgets"'
     by_id = [{"column": "id", "descending": False, "nulls_first": False}]
     assert _read(order_by=by_id, limit=4) == 'SELECT "id" FROM "druid"."widgets"'
 
