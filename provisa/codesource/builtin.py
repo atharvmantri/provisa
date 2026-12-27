@@ -104,13 +104,15 @@ class Reached:
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: a Druid broker.
-REACHED_TYPES = frozenset({"trino", "druid"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
+#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker.
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid"})
 
-#: REQ-2486 (amended 2026-12-26), REQ-2491: the built-in types an engine may read in place with a
-#: connector of its own (Trino's Druid connector), which wins over the built-in code where it
-#: exists: on such an engine a source of the type has no code written (attach.reads_natively).
-NATIVE_READ_TYPES = frozenset({"druid"})
+#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2491: the built-in types an engine may read in
+#: place with a connector of its own (Trino's Elasticsearch and Druid connectors), which wins over
+#: the built-in code where it exists: on such an engine a source of the type has no code written
+#: (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -235,6 +237,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         reached = (module.TrinoCode if source_type == "trino" else module.DruidCode).load(directory)
         manifest = reached.manifest()
         return manifest, reached.host_command(directory, manifest)
+    if source_type == "elasticsearch":  # REQ-2487
+        elastic = module.ElasticsearchCode.load(directory)
+        manifest = elastic.manifest()
+        return manifest, elastic.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -432,6 +438,30 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+async def _elasticsearch_code(directory: Path, reached: Reached | None, mapping: dict) -> dict:
+    """REQ-2487: an Elasticsearch source's code, its tables read from its index mappings with its
+    password (the reference's value, read now), its TLS and defined tables from its ``mapping``;
+    its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.elasticsearch.code_source import (
+        cluster,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("an Elasticsearch source's code is written from its host and port")
+    found = cluster(reached.host, reached.port, reached.username, reached.password, mapping)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password, mapping)))
+    return secrets
+
+
 async def _druid_code(directory: Path, reached: Reached | None) -> dict:
     """REQ-2491: a Druid source's code, its tables read from its broker's INFORMATION_SCHEMA; its
     declared secrets (none: Druid is read with no credential, as its Python client reads it)."""
@@ -466,6 +496,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "elasticsearch":
+            secrets = await _elasticsearch_code(directory, reached, mapping)
         elif source_type == "druid":
             secrets = await _druid_code(directory, reached)
         elif source_type == "openapi":

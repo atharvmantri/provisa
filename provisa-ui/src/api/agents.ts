@@ -132,7 +132,18 @@ export function hasPage(agent: Pick<AgentDefinition, "chatPage" | "contract" | "
 
 export interface WidgetParameter {
   name: string;
-  type: "text" | "boolean" | "choice" | "choices" | "setting" | "result";
+  type:
+    | "text"
+    | "boolean"
+    | "choice"
+    | "choices"
+    | "setting"
+    | "result"
+    | "source"
+    | "value"
+    | "filters"
+    | "list"
+    | "typed";
   required: boolean;
   default: unknown;
   options: string[];
@@ -142,9 +153,33 @@ export interface WidgetParameter {
 /** What a block of a layout can be. */
 export interface AgentWidget {
   name: string;
-  group: "page" | "ask" | "answer" | "conversation";
+  group: "page" | "ask" | "answer" | "conversation" | "data" | "action";
   shows: string;
   parameters: WidgetParameter[];
+  /** A data widget draws a result or a source of its own, exactly one of the two. */
+  drawn_from: string[];
+}
+
+/** What a data widget draws when it draws no result (provisa/agents/contract.py, Source): a view, a
+ *  metric or an entity by its name, or a query kept in the block, whose $1, $2... are bound to the
+ *  page values it lists. */
+export interface WidgetSource {
+  kind: "view" | "metric" | "query" | "entity";
+  name: string;
+  sql: string;
+  values: string[];
+  by: string[];
+}
+
+/** The rows a data widget read from its source, as its reader, and when. */
+export interface WidgetRows {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  total_rows: number;
+  truncated: boolean;
+  at: string;
+  /** The statement run; null for a reader who is shown no query (REQ-2469). */
+  statement: string | null;
 }
 
 async function call<T>(op: string, path: string, method = "GET", body?: unknown): Promise<T> {
@@ -265,4 +300,29 @@ export async function deleteAgentDefinition(name: string): Promise<void> {
 
 export async function fetchAgentWidgets(): Promise<AgentWidget[]> {
   return (await call<{ widgets: AgentWidget[] }>("Agent widgets", "agent-widgets")).widgets;
+}
+
+/** The rows of the data widget at `place` on the agent's page, read from its source with the page
+ *  `values` as the caller (REQ-2465). A refusal is thrown, in the server's words. */
+export function fetchWidgetRows(
+  name: string,
+  place: number,
+  values: Record<string, AgentValue>,
+): Promise<WidgetRows> {
+  return call("Agent widget", `agents/${at(name)}/widgets/${place}/rows`, "POST", { values });
+}
+
+/** Put an answer of the conversation on the agent's page as a data widget that reads the query it
+ *  came from whenever the page opens; for whoever may change the agent. */
+export function addAnswerToPage(
+  name: string,
+  widget: "number" | "chart" | "table",
+  sql: string,
+): Promise<AgentDefinition> {
+  return call("Agent", `agent-definitions/${at(name)}/pin`, "POST", { widget, sql });
+}
+
+/** The page of the agent `name` as the caller is offered it. */
+export function fetchAgentPage(name: string): Promise<AgentPageLayout> {
+  return call("Agent page", `agents/${at(name)}/page`);
 }
