@@ -230,6 +230,14 @@ def _held(watcher) -> int:
     ).fetchone()[0]
 
 
+def _activity(watcher) -> list[tuple]:
+    """What each connection to the source is doing, for a step that does not hold the pool."""
+    return watcher.execute(
+        "SELECT pid, application_name, state, wait_event_type, wait_event, left(query, 120)"
+        " FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+    ).fetchall()
+
+
 def _step_that_times_out(srv, pg) -> None:
     """64 clients on a table no read of which ends, until a scheduled read of the source's facts
     has had no connection for as long as it waits for one."""
@@ -246,7 +254,10 @@ def _step_that_times_out(srv, pg) -> None:
         try:
             full = time.monotonic() + 20
             while (held := _held(watcher)) < _POOL:
-                assert time.monotonic() < full, f"the step holds {held} of {_POOL} connections"
+                assert time.monotonic() < full, (
+                    f"the step holds {held} of {_POOL} connections: {_activity(watcher)}\n"
+                    f"{srv.dump_stderr_debug()[-8000:]}"
+                )
                 time.sleep(0.2)
             while _UNREAD not in srv.dump_stderr_debug():
                 assert time.monotonic() < deadline, srv.dump_stderr_debug()[-8000:]
