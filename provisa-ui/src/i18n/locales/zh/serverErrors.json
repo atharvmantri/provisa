@@ -1215,6 +1215,14 @@
     },
     "dashboard": {
       "unknown_period": "不存在时间段 {{period}}：请选择 24h、7d 或 30d。"
+    },
+    "entity_text": {
+      "bad_decision": "请选择如何处理至少一个名称：添加、设为别名、保留或拒绝。",
+      "entity_not_listed": "{{type}} 不与实体 {{entity}} 进行解析匹配。",
+      "entity_closed": "实体 {{entity}} 已关闭：只有其权威数据源可以向其中添加行。",
+      "name_never_matches": "{{name}} 永远无法匹配实体 {{entity}}：其名称规则或排除的名称不允许。",
+      "alias_of_no_row": "{{name}} 不是 {{entity}} 中的独立行，因此任何名称都不能作为它的别名。",
+      "alias_of_other_type": "只有 {{entity}} 的名称才能作为其某一行的别名。"
     }
   }
 }
