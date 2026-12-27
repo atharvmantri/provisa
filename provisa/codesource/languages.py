@@ -110,6 +110,10 @@ BUILTIN_TYPES: dict[str, str] = {
     "odata": "provisa.odata_source.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2491: Azure Cosmos DB for NoSQL, read live through Provisa's Rust worker; its code is
+    # written from the source's registered tables where an engine attaches it (codesource.attach),
+    # never at its save.
+    "cosmosdb": "provisa.cosmosdb.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach

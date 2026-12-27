@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """The Azure Cosmos DB source type (REQ-2251). A table with a query or parameters is read once
-per statement (REQ-1982)."""
+per statement (REQ-1982); a container table is read live through its built-in Rust code source
+where an engine attaches it (REQ-2491, cosmosdb.code_source)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2491
 from __future__ import annotations
 
 from typing import Any
@@ -25,6 +26,14 @@ def _read_once(table: dict, state: Any) -> bool:
     return bool(table.get("query_template")) or has_parameters(table)
 
 
+def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
+    """REQ-2491: a container table is served by the built-in code source as a table where an
+    engine attaches it; a query table, or one taking a parameter, stays the Python reader's."""
+    from provisa.cosmosdb.code_source import serves_as_table
+
+    return serves_as_table(state, source_id, table_name)
+
+
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "cosmosdb",
@@ -35,5 +44,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         materialize_only=True,
         path_columns="resolved",
         row_fetch_by_keys="provisa.cosmosdb.loader:make_cosmosdb_keyed_loader",
+        serves_as_table=_serves_as_table,
     ),
 )
