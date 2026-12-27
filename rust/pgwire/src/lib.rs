@@ -742,7 +742,7 @@ pub(crate) fn uuid_bytes(s: &str) -> R<[u8; 16]> {
     }
     let ascii: Vec<u8> = s.chars().map(int_ascii).collect();
     let v =
-        int_hex_128(&ascii).ok_or_else(|| EncErr::Value(format!("invalid literal for int() with base 16: {s:?}")))?;
+        int_hex_128(&ascii).ok_or_else(|| EncErr::Value("invalid literal for int() with base 16".into()))?;
     Ok(v.to_be_bytes())
 }
 
