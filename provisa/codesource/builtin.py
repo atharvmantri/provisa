@@ -9,8 +9,8 @@
 # permission from the copyright holder.
 
 """A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
-(REQ-2192, amended 2026-11-29), Trino (REQ-2486) or gRPC (REQ-2491) source whose code is
-Provisa's own.
+(REQ-2192, amended 2026-11-29), Trino (REQ-2486), gRPC (REQ-2491) or Power BI (REQ-2495) source
+whose code is Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
@@ -123,11 +123,16 @@ class Reached:
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``.
-REACHED_TYPES = frozenset({"trino"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: a Druid broker.
+REACHED_TYPES = frozenset({"trino", "druid"})
 #: REQ-2491: the built-in types whose code is written from their ``path`` and from where they are
 #: reached (a gRPC source's .proto, its ``host:port`` and its federation hints).
 ADDRESSED_TYPES = frozenset({"grpc_remote"})
+
+#: REQ-2486 (amended 2026-12-26), REQ-2491: the built-in types an engine may read in place with a
+#: connector of its own (Trino's Druid connector), which wins over the built-in code where it
+#: exists: on such an engine a source of the type has no code written (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"druid"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -248,10 +253,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
     Python host."""
     module = module_of(source_type)
-    if source_type == "trino":  # REQ-2486
-        trino = module.TrinoCode.load(directory)
-        manifest = trino.manifest()
-        return manifest, trino.host_command(directory, manifest)
+    if source_type in ("trino", "druid"):  # REQ-2486, REQ-2491
+        reached = (module.TrinoCode if source_type == "trino" else module.DruidCode).load(directory)
+        manifest = reached.manifest()
+        return manifest, reached.host_command(directory, manifest)
     if source_type == "grpc_remote":  # REQ-2491
         grpc = module.GrpcCode.load(directory)
         manifest = grpc.manifest()
@@ -472,6 +477,24 @@ def _grpc_code(directory: Path, path: str, mapping: dict, reached: Reached | Non
     return declared_secrets()
 
 
+async def _druid_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2491: a Druid source's code, its tables read from its broker's INFORMATION_SCHEMA; its
+    declared secrets (none: Druid is read with no credential, as its Python client reads it)."""
+    from provisa.druid.code_source import (
+        broker,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a Druid source's code is written from its broker's host and port")
+    found = broker(reached.host, reached.port)
+    write_code(directory, configuration(found, await discover(found)))
+    return declared_secrets(found)
+
+
 async def _generate(
     directory: Path,
     source_id: str,
@@ -491,6 +514,8 @@ async def _generate(
         elif source_type == "grpc_remote":
             assert path is not None  # write refuses a source of a path type that names none
             secrets = _grpc_code(directory, path, mapping, reached)
+        elif source_type == "druid":
+            secrets = await _druid_code(directory, reached)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none
@@ -506,6 +531,15 @@ async def _generate(
             mapping["capabilities"] = config["capabilities"]
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
             mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
+        elif source_type == "powerbi":
+            # REQ-2495: the Power BI source's configuration is the source as saved.
+            from provisa.powerbi.code_source import configuration
+            from provisa.powerbi.code_source import write_code as write_powerbi
+
+            assert path is not None  # write refuses a source of a path type that names none
+            config = configuration(source_id, path, mapping)
+            secrets = module_of(source_type).declared_secrets(source_id, mapping["auth"])
+            write_powerbi(directory, source_id, config)
         else:
             assert path is not None  # write refuses a source of a path type that names none
             config = await _graphql_config(source_id, path, mapping, limits)
@@ -544,9 +578,12 @@ async def write(
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is", "grpc_remote": ".proto is"}.get(
-                source_type, "endpoint is"
-            ),
+            + {
+                "openapi": "spec is",
+                "odata": "service is",
+                "grpc_remote": ".proto is",
+                "powerbi": "REST API is",
+            }.get(source_type, "endpoint is"),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)

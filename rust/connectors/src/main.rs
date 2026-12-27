@@ -12,6 +12,8 @@ mod body;
 #[cfg(unix)]
 mod document;
 #[cfg(unix)]
+mod druid;
+#[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
 mod grpc;

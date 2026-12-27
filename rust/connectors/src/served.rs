@@ -3,9 +3,12 @@
 
 use std::sync::Arc;
 
+use arrow::array::RecordBatch;
 use arrow::datatypes::Schema;
+use tokio::sync::mpsc;
 
 use crate::document::Document;
+use crate::druid;
 use crate::graphql;
 use crate::grpc;
 use crate::openapi::{self, Read};
@@ -21,7 +24,12 @@ pub enum Source {
     Trino(trino::Source),
     /// REQ-2491: its table reads are sent to the caller as their messages come (host.rs).
     Grpc(grpc::Source),
+    /// REQ-2491: its table reads are sent to the caller in batches as the broker answers.
+    Druid(druid::Source),
 }
+
+/// The batches of a table read sent as they come (host.rs).
+pub type Pages = mpsc::Receiver<Result<RecordBatch, Raised>>;
 
 impl Source {
     /// The source of the operations `value`: refused, with why, when they are not a source's.
@@ -30,6 +38,7 @@ impl Source {
             Some("graphql_remote") => graphql::Source::read(value).map(Self::Graphql),
             Some("trino") => trino::Source::read(value).map(Self::Trino),
             Some("grpc_remote") => grpc::Source::read(value).map(Self::Grpc),
+            Some("druid") => druid::Source::read(value).map(Self::Druid),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
             }
@@ -42,6 +51,30 @@ impl Source {
             Self::Graphql(source) => source.is_table(name),
             Self::Trino(source) => source.is_table(name),
             Self::Grpc(source) => source.is_table(name),
+            Self::Druid(source) => source.is_table(name),
+        }
+    }
+
+    /// The table `name`'s read as batches sent as they come, for a source whose reads are paged
+    /// to the caller (Trino's, Druid's, gRPC's); None for another, whose reads are its `table`'s.
+    pub async fn pages(
+        &self,
+        name: &str,
+        inputs: &Map<'static>,
+        keys: Option<&Map<'static>>,
+        context: &Value<'static>,
+        schema: Arc<Schema>,
+        asked: &Asked,
+    ) -> Option<Result<Pages, Raised>> {
+        match self {
+            Self::Trino(source) => Some(source.pages(name, context, schema, asked).await),
+            Self::Druid(source) => Some(source.pages(name, context, schema).await),
+            Self::Grpc(source) => Some(
+                source
+                    .pages(name, inputs.clone(), keys, context, schema, asked)
+                    .await,
+            ),
+            Self::OpenApi(_) | Self::Graphql(_) => None,
         }
     }
 
@@ -49,7 +82,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.is_command(name),
             Self::Graphql(source) => source.is_command(name),
-            Self::Trino(_) | Self::Grpc(_) => false,
+            Self::Trino(_) | Self::Druid(_) | Self::Grpc(_) => false,
         }
     }
 
@@ -75,8 +108,8 @@ impl Source {
                     .table(name, inputs, keys, context, schema, asked)
                     .await
             }
-            // A Trino table's rows are paged to the caller (host.rs), never read whole here.
-            Self::Trino(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
+            // A Trino, Druid or gRPC table's rows are paged to the caller (host.rs), never read here.
+            Self::Trino(_) | Self::Druid(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -90,7 +123,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.query(name, given, schema, asked).await,
             Self::Graphql(source) => source.query(name, given, schema, asked).await,
-            Self::Trino(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Druid(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -103,7 +136,7 @@ impl Source {
         match self {
             Self::OpenApi(source) => source.command(name, given, asked).await,
             Self::Graphql(source) => source.command(name, given, asked).await,
-            Self::Trino(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
+            Self::Trino(_) | Self::Druid(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -116,7 +149,9 @@ impl Source {
         asked: &Asked,
     ) -> Result<Read, Raised> {
         match self {
-            Self::OpenApi(_) | Self::Trino(_) | Self::Grpc(_) => Err(Self::served_by_pages(name)),
+            Self::OpenApi(_) | Self::Trino(_) | Self::Druid(_) | Self::Grpc(_) => {
+                Err(Self::served_by_pages(name))
+            }
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
         }
     }

@@ -328,26 +328,17 @@ async fn answer(
             Some(Value::Map(keys)) => Some(keys),
             _ => None,
         };
-        if let (Source::Trino(trino), Some(schema), true) = (source, &schema, source.is_table(name))
-        {
-            // REQ-2486: each page of a Trino read is sent as it comes, never read whole first.
-            let mut pages = trino.pages(name, context, schema.clone(), &asked).await?;
-            while let Some(batch) = pages.recv().await {
-                let batch = batch?;
-                credit
-                    .acquire()
+        let paged = match (&schema, source.is_table(name)) {
+            (Some(schema), true) => {
+                source
+                    .pages(name, &given, keys, context, schema.clone(), &asked)
                     .await
-                    .expect("a call's credit is never closed")
-                    .forget();
-                let _ = frames.send(rows_frame(call.id, &batch)?).await;
             }
-            continue;
-        }
-        if let (Source::Grpc(grpc), Some(schema), true) = (source, &schema, source.is_table(name)) {
-            // REQ-2491: a gRPC read's rows are sent as its messages come, never read whole first.
-            let mut pages = grpc
-                .pages(name, given, keys, context, schema.clone(), &asked)
-                .await?;
+            _ => None,
+        };
+        if let Some(pages) = paged {
+            // REQ-2486, REQ-2491: each page of a Trino, Druid or gRPC read is sent as it comes.
+            let mut pages = pages?;
             while let Some(batch) = pages.recv().await {
                 let batch = batch?;
                 credit
