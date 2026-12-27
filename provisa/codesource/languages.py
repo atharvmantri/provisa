@@ -113,6 +113,9 @@ BUILTIN_TYPES: dict[str, str] = {
     # REQ-2487: an Elasticsearch cluster, read live through Provisa's Rust worker where the engine
     # has no native in-place connector for it (Trino's is its own, REQ-2486 amendment).
     "elasticsearch": "provisa.elasticsearch.code_source",
+    # REQ-2491: an Apache Druid broker, read live through Provisa's Rust worker where the engine
+    # has no Druid connector of its own (REQ-2486, amended 2026-12-26).
+    "druid": "provisa.druid.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach

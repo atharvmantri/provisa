@@ -64,11 +64,19 @@ async def record_code(
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
     from provisa.codesource.bundle import BundleRefused
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.languages import BUILTIN_RECORDED, BUILTIN_TYPES
     from provisa.codesource.source import CODE_SOURCE_TYPES, context_for, forget, prepare
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
     if source_type in BUILTIN_TYPES:
+        from provisa.codesource.attach import reads_natively
+
+        if reads_natively(state, source_type):
+            # REQ-2486 (amended 2026-12-26): the engine's own in-place connector reads it, so no
+            # code is written for it and none recorded (REQ-2491: Druid on Trino).
+            for recorded in BUILTIN_RECORDED:
+                mapping.pop(recorded, None)
+            return None
         return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None
@@ -121,14 +129,9 @@ async def _record_builtin(
     from provisa.api.app import state
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
-    from provisa.codesource.attach import read_natively
     from provisa.codesource.source import context_for, forget, prepare
 
     forget(source_id)  # whatever was prepared for an earlier save of it
-    if read_natively(state, source_type):
-        # REQ-2486 (amended 2026-12-26), REQ-2487: the engine reads the type with its own native
-        # connector; the code host is no reach of it, so no code is written for the source.
-        return None
     try:
         ctx = await context_for(state)
         await builtin.write(

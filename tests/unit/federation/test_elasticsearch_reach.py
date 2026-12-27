@@ -69,10 +69,10 @@ def _state(build: str) -> SimpleNamespace:
     [("build_trino_engine", True), ("build_duckdb_engine", False), ("build_pg_engine", False)],
 )
 def test_only_trino_reads_it_natively(build, native):
-    from provisa.codesource.attach import read_natively
+    from provisa.codesource.attach import reads_natively
 
-    assert read_natively(_state(build), "elasticsearch") is native
-    assert read_natively(_state(build), "trino") is False
+    assert reads_natively(_state(build), "elasticsearch") is native
+    assert reads_natively(_state(build), "trino") is False
 
 
 def test_a_save_on_trino_writes_no_code_and_reads_no_cluster(monkeypatch):

@@ -333,8 +333,8 @@ async fn answer(
             _ => None,
         };
         if let Some(pages) = paged {
-            // REQ-2486, REQ-2487: each page of a Trino or Elasticsearch read is sent as it
-            // comes, never read whole first.
+            // REQ-2486, REQ-2487, REQ-2491: each page of a Trino, Elasticsearch or Druid read is
+            // sent as it comes, never read whole first.
             let mut pages = pages?;
             while let Some(batch) = pages.recv().await {
                 let batch = batch?;
