@@ -5,6 +5,7 @@
     "connectColumn": "Beziehung von {{columnName}} beginnen",
     "allColumns": "Alle Spalten ({{selected}} von {{total}})",
     "unjoined": "{{tables}} ist nicht mit den anderen Tabellen verknüpft",
-    "joinsUnavailable": "Die Joins, die diese Rolle schreiben darf, konnten nicht gelesen werden: {{reason}}"
+    "joinsUnavailable": "Die Joins, die diese Rolle schreiben darf, konnten nicht gelesen werden: {{reason}}",
+    "aliasTitle": "Alias im SQL: {{alias}}"
   }
 }

@@ -702,8 +702,9 @@ async def crosswalk_refusals(
     request: Request, domains: Annotated[list[str] | None, Query()] = None
 ) -> dict:
     """REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE; Context Health): every row of a table
-    marked as an MDM mapping that names an entity and is not applied (``crosswalk.REFUSALS``), each
-    with its table, why, the record it names and its master id, in the domains the caller reaches
+    marked as an MDM mapping that is not applied (``crosswalk.REFUSALS``), each with the entity it
+    names (None for none; one naming no entity in service is listed too, as unknown_entity), its
+    table, why, the record it names and its master id, in the domains the caller reaches
     and from tables whose canonical columns it reads as they are; the others are counted. Only
     those of the navbar's selected ``domains`` (REQ-2259). REQ-1387 (amended 2026-12-15): none of a
     table of a system domain. A marked view is listed, though a derived table is not in Context

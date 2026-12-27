@@ -106,6 +106,7 @@
     "tab": {
       "entities": "实体",
       "aliases": "别名审核",
+      "names": "发现的名称",
       "settings": "设置"
     },
     "viewErd": "查看 ERD",
@@ -201,6 +202,42 @@
         "column": "{{column}}（两个名称的别名）",
         "mention": "扫描的文本"
       }
+    },
+    "foundNames": {
+      "title": "文本中发现的名称",
+      "help": "统计模型在已扫描文本中发现的名称。设为“审核”的类型会将每个新名称送到此处，并建议预期的选择。设为“添加”的类型只送来有歧义的名称，即可能属于您多个实体之一的名称。您可以将名称设为一个或多个实体的行、设为现有行的别名，或保留为其自身类型。下次扫描会关联其提及，之后的文档也遵循同一决定。",
+      "stewardsOnly": "文本中发现的名称由实体域的数据管理员决定。",
+      "columnName": "名称",
+      "columnType": "类型",
+      "columnState": "状态",
+      "columnConfidence": "置信度",
+      "columnMentions": "提及次数",
+      "columnExamples": "发现形式",
+      "state": {
+        "waiting": "等待中",
+        "added": "已添加",
+        "rejected": "已拒绝"
+      },
+      "reject": "拒绝（{{count}}）",
+      "rejected": "已拒绝名称：{{count}}。",
+      "empty": "文本中未发现名称。",
+      "hidden": "在您无权阅读的文本中发现的名称：{{count}}。",
+      "columnResolved": "解析为",
+      "keep": "保留为其类型（{{count}}）",
+      "accept": "接受建议（{{count}}）",
+      "add": "添加到…",
+      "alias": "设为别名…",
+      "decided": "已决定名称：{{count}}。",
+      "addLabel": "实体",
+      "addHelp": "每个名称都会成为所选每个实体的一行。已关闭的实体不接受新行。",
+      "aliasEntityLabel": "实体",
+      "aliasEntityHelp": "它所代表的名称所在位置：您的某个实体，或保留为此类型的名称。",
+      "aliasNameLabel": "代表",
+      "aliasNameHelp": "保留为此类型的名称。",
+      "suggested": "建议：{{what}}",
+      "aliasTarget": "{{entity}}（{{name}} 的别名）",
+      "filterPlaceholder": "筛选名称",
+      "noMatch": "没有符合筛选条件的名称。"
     },
     "definedTitle": "定义于",
     "newTitle": "新建实体",

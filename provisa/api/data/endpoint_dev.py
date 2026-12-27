@@ -50,7 +50,8 @@ from provisa.api.error_answer import error_answer
 from provisa.core import domain_policy
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
-from provisa.security.rights import Capability, InsufficientRightsError, check_capability
+from provisa.security.rights import Capability
+from provisa.api.data.endpoint_helpers import _check_role_capability
 from provisa.compiler.complexity import ComplexityLimitExceeded
 
 log = logging.getLogger(__name__)
@@ -758,12 +759,12 @@ async def sql_explain_endpoint(  # REQ-1519
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _check_sql_capabilities(role) -> None:
-    if role:
-        try:
-            check_capability(role, Capability.QUERY_DEVELOPMENT)
-        except InsufficientRightsError as e:
-            raise HTTPException(status_code=403, detail=str(e))
+def _check_sql_capabilities(role: dict | None) -> None:
+    """Refuse (403) a role without QUERY_DEVELOPMENT. A missing or empty role record holds no
+    capability (REQ-042), so it is refused too."""
+    if not role:
+        _check_role_capability(None, Capability.QUERY_DEVELOPMENT)
+    _check_role_capability(role, Capability.QUERY_DEVELOPMENT)
 
 
 def _check_qualifier_binding(tree) -> str | None:
@@ -1113,8 +1114,10 @@ async def _run_sql_generation_loop(
     from provisa.llm.client import ProvisaLLMClient
     from provisa.compiler.sql_validator import validate_sql
     from provisa.nl.prompt import BEST_EFFORT_RETRY
+    from provisa.compiler import pivot
     from provisa.nl.sql_group_by import (
         GROUP_BY_GUIDANCE,
+        PIVOT_GUIDANCE,
         check_distinct_json_agg,
         check_group_by_semantics,
     )
@@ -1148,7 +1151,8 @@ async def _run_sql_generation_loop(
         "Never return the bare column when the question asks for one of these — wrap it in the "
         "matching aggregate function.\n"
         f"8. {GROUP_BY_GUIDANCE}\n"
-        "9. Output only the SQL statement — no explanation, no markdown fences."
+        f"9. {PIVOT_GUIDANCE} Its source's alias and its name are the only aliases allowed.\n"
+        "10. Output only the SQL statement — no explanation, no markdown fences."
     )
 
     _sql_gen = ProvisaLLMClient("sql_generation", config=config, api_keys=api_keys)
@@ -1185,6 +1189,13 @@ async def _run_sql_generation_loop(
         try:
             tree = sqlglot.parse_one(last_sql, read="postgres")
         except Exception as exc:
+            last_error = str(exc)
+            continue
+
+        try:
+            # REQ-2474: judged as the plain SQL a PIVOT stands for; the statement keeps it.
+            pivot.rewrite(tree, pivot.served_columns(gov_ctx))
+        except pivot.PivotRefused as exc:
             last_error = str(exc)
             continue
 

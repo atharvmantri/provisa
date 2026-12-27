@@ -536,9 +536,47 @@ _COPY_RE = re.compile(r"^\s*COPY\b", re.IGNORECASE)
 _DECLARE_CURSOR_RE = re.compile(
     r"^\s*DECLARE\s+(?P<name>\"[^\"]+\"|[A-Za-z_][\w$]*)\s+"
     r"(?:BINARY\s+|INSENSITIVE\s+|ASENSITIVE\s+|(?P<scroll>NO\s+SCROLL|SCROLL)\s+)*"
-    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR\s+(?P<sql>.+?)\s*;?\s*$",
+    # An empty body is still a DECLARE, answered as PostgreSQL answers it (_cursor_body_refusal).
+    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR(?:\s+(?P<sql>.+?))?\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+
+#: What PostgreSQL's grammar reads as a statement of its own that DECLARE takes no cursor over: a
+#: data write or a definition. A statement Provisa serves nowhere (CALL, EXPLAIN) is refused as not
+#: served, as on every surface (REQ-264).
+_NO_CURSOR_KINDS = frozenset(
+    {"INSERT", "UPDATE", "DELETE", "MERGE_INTO", "CREATE", "CREATE_FUNC", "ALTER", "DROP"}
+)
+
+
+def _near_first_word(body: str) -> str:
+    """PostgreSQL's words for a cursor body that opens with no query: its error is at the first
+    word, the one its DECLARE grammar does not take."""
+    return f'syntax error at or near "{body.split()[0]}"'
+
+
+def _cursor_body_refusal(body: str) -> str | None:
+    """PostgreSQL's words when its DECLARE does not take ``body``, the one query a cursor is
+    declared over, answered 42601 as PostgreSQL answers it, before anything runs: an empty body,
+    several statements, or a data write or definition. None for any other body: it is run as
+    any statement is, and refused as it is anywhere (a definition DuckDB's parser does not read,
+    ``create table ssc ()``, is answered as one by the handler)."""
+    from provisa.federation.duckdb_backend import statement_kinds
+
+    kinds = statement_kinds(body)
+    if kinds is None:
+        # DuckDB's parser decides nothing here: PostgreSQL reads queries it does not
+        # (``SELECT ... FOR UPDATE``), so the body goes to the pipeline like any statement.
+        return None
+    if not kinds:
+        return "syntax error at end of input"
+    if len(kinds) > 1:
+        return "cannot insert multiple commands into a prepared statement"
+    if kinds[0] in _NO_CURSOR_KINDS:
+        return _near_first_word(body)
+    return None
+
+
 _FETCH_RE = re.compile(r"^\s*FETCH\b", re.IGNORECASE)
 _MOVE_RE = re.compile(r"^\s*MOVE\b", re.IGNORECASE)
 _CLOSE_CURSOR_RE = re.compile(
@@ -1411,7 +1449,8 @@ def _current_query_said(statement: ClientStatement, client_sql: str) -> ClientSt
 
 def _null_alone(value: Any) -> Any:  # REQ-2171
     """A column of no engine type holds NULL alone, which a coercer is not called with."""
-    raise TypeError(f"a value of no type the statement says: {value!r}")
+    # REQ-2087: named by its type, never the value, as the encoder's own coercer says it
+    raise TypeError(f"a value of no type the statement says: a {type(value).__name__}")
 
 
 #: What an engine calls a column of a bare NULL, which has no type of its own to compare: Trino's
@@ -4680,13 +4719,18 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
-        from provisa.compiler.definitions import definition_refusal
+        from provisa.compiler.definitions import DefinitionNotAvailable, definition_refusal
 
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
         assert m is not None  # caller only dispatches here on a match
         name = _normalize_cursor_name(m.group("name"))
-        inner_sql = m.group("sql")
+        inner_sql = m.group("sql") or ""
+        refused = _cursor_body_refusal(inner_sql)
+        if refused is not None:
+            self._send_pg_error("ERROR", "42601", refused)
+            ctx.mark_error()
+            return
         # PostgreSQL cursors are NO SCROLL (forward-only) unless SCROLL is given explicitly —
         # thread that through so _cursor_move can bound memory for the (overwhelmingly common)
         # forward-only case instead of buffering every row forever (REQ-1862 amendment 2026-09-25).
@@ -4724,7 +4768,10 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             ctx.mark_error()
         except Exception as exc:
             refusal = definition_refusal(exc)
-            if refusal is not None:
+            if isinstance(refusal, DefinitionNotAvailable):
+                # PostgreSQL's DECLARE takes a query: a definition there is a syntax error.
+                self._send_pg_error("ERROR", "42601", _near_first_word(inner_sql))
+            elif refusal is not None:
                 self._send_pg_error("ERROR", "0A000", str(refusal))
             else:
                 self._send_pg_error("ERROR", "42601", str(exc))
