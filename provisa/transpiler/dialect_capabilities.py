@@ -87,8 +87,9 @@ def _ordered(call: exp.Expr) -> bool:
     )
 
 
-def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
-    """The constructs ``tree`` holds, in the order the list names them."""
+def _constructs(tree: exp.Expr, said: str, json_path: bool, dialect: str) -> list[str]:
+    """The constructs ``tree`` holds, in the order the list names them; an engine function
+    ``dialect``'s own SQL is written with is none (engine_functions.uncomputable)."""
     found: list[str] = []
 
     def has(*kinds: type) -> bool:
@@ -131,7 +132,7 @@ def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
         found.append(JSON_LITERAL)
     if json_path or has(exp.JSONExtract, exp.JSONExtractScalar, SqlJsonCall):
         found.append(JSON_PATH)
-    if uncomputable(said, tree, "") is not None:
+    if uncomputable(said, tree, dialect) is not None:
         found.append(ENGINE_FUNCTION)
     if has(exp.SplitPart):
         found.append(SPLIT_PART)
@@ -159,7 +160,7 @@ def unsupported(
     statement extracts JSON paths (the compiler says so for a path column it lowered). The tree
     is read, never changed (REQ-913)."""
     supported = _OF_SOURCE_TYPE.get(source_type, CAPABILITIES.get(dialect, frozenset()))
-    for construct in _constructs(tree, said, json_path):
+    for construct in _constructs(tree, said, json_path, dialect):
         if construct not in supported:
             return construct
     return None

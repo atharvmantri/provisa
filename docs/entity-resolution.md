@@ -164,10 +164,11 @@ If a system's keys fit two tables equally well, Provisa shows both and you choos
 
 ### Rows that are not applied
 
-Provisa never guesses. **Context Health** lists each of an entity's rows it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
+Provisa never guesses. **Context Health** lists each row it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
 
 | Reason | What to fix |
 | --- | --- |
+| Names no entity in service | `entity` is empty, or names no entity in service, for example because it is misspelled |
 | No master id | `master_id` is empty |
 | No such table feeds the entity | No table of that name in that source feeds the entity |
 | No such columns in the table | `columns` is not an array of the table's column names |
@@ -176,7 +177,7 @@ Provisa never guesses. **Context Health** lists each of an entity's rows it coul
 | Several rows have these keys | The columns do not identify one row |
 | MDMs disagree about this record | Two marked tables both know two records, and only one of them says they are the same. Neither is applied to those records |
 
-A row belongs to the entity it names. If `entity` is empty or misspelled, the row belongs to none, so it is neither applied nor listed.
+A row belongs to the entity it names. If `entity` is empty or misspelled, the row belongs to none and is not applied. It is listed once, under the entity it names, or under **No entity** when `entity` is empty. A row is listed only after an entity's refresh, so with no entity in service nothing is listed.
 
 ### A worked example
 
