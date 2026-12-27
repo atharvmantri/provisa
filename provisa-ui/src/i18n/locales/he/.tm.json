@@ -7864,6 +7864,7 @@
   "he/replicaBuild.json::replicaBuild.note.mailboxes_left_out": "Mailboxes left out, because Microsoft or Google says they are not there or may not be read: {{total}}. They are: {{accounts}}",
   "he/replicaBuild.json::replicaBuild.note.other": "The last build noted: {{code}}",
   "he/replicaBuild.json::replicaBuild.note.place_not_kept": "This replica is complete, but where its read reached could not be kept, so the next check for changes will ask for the read again: {{reason}}",
+  "he/replicaBuild.json::replicaBuild.note.source_answered_no_rows": "The source answered this refresh with no rows while the copy holds some, so the copy is kept. If the next refresh is answered with no rows too, the copy is emptied. To empty it now, build the copy again from this page.",
   "he/replicaBuild.json::replicaBuild.note.unreadable_messages": "Messages kept without their text, because a part is not what it declares: {{total}}. Their ids: {{ids}}",
   "he/replicaBuild.json::replicaBuild.progressAbout": "About {{percent}}%: {{rows}} of about {{total}} rows",
   "he/replicaBuild.json::replicaBuild.progressFiles": "{{done}} of {{total}} files read",
