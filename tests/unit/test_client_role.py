@@ -164,6 +164,8 @@ class _URL:
 class _Req:
     def __init__(self, headers):
         self.headers = headers
+        # The raw ASGI headers, as the environment the request names is read from (env_routing).
+        self.scope = {"headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
         self.url = _URL("/data/graphql")
         self.method = "POST"
         self.client = None
