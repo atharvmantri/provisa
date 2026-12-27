@@ -805,10 +805,12 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
 
 
 async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
-    eu_state, control_plane, launched
+    eu_state, control_plane, launched, monkeypatch
 ):
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
+    import provisa.api.app as app_mod
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
     from provisa.core.request_context import current_org
     from provisa.events.app_wiring import RegistryMarking
     from provisa.federation.query_residency import read_home_view
@@ -831,6 +833,11 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
         sql="SELECT 1 AS x",
         region="eu",
     )
+    # acme's runtime is built, as before its event loop runs (``state.model_db`` is bound with the
+    # runtime): a build's start reads the versions of its sources from it (REQ-1914).
+    registry = OrgRegistry()
+    registry.set("acme", OrgRuntime(org_id="acme"))
+    monkeypatch.setattr(app_mod.state, "org_registry", registry)
     token = current_org.set("acme")
     try:
         with pytest.raises(HomeRegionUnavailable, match="is not built"):
