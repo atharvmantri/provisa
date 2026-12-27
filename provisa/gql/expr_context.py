@@ -435,7 +435,9 @@ class TranslatorExprContext:
         # inside CTE ``alias`` — resolve to that qualified column. Returning the bare CTE table alias
         # instead makes the engine read the whole-row struct (rendered client-side as [object Object]).
         if meta is None and alias != name and name in self._t._cte_sources:
-            return _col(name, alias)
+            held = _col(name, alias)
+            held.meta[VARIABLE_OF] = name
+            return held
         # An UNWIND variable is its UNNEST's column, not the alias's whole row (a struct).
         if meta is None and alias in self._t._unwind_aliases:
             return _col(name, alias)

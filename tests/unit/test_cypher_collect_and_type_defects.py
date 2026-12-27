@@ -67,6 +67,11 @@ def test_a_list_collected_after_an_ordering_with_holds_every_node(server, ask):
         [{"c": [1, 2]}],
         [{"c": [2, 1]}],
     )
+    # A node of any label a WITH carries.
+    every = [row["n"] for row in ask(server, "MATCH (n) WHERE n.region IS NOT NULL RETURN n")]
+    assert len(every) == 2
+    (row,) = ask(server, "MATCH (n) WHERE n.region IS NOT NULL WITH n RETURN collect(n) AS c")
+    assert sorted(row["c"], key=repr) == sorted(every, key=repr)
 
 
 @_PROTOCOLS
@@ -105,6 +110,24 @@ def test_several_lists_are_collected_in_one_return(server, ask):
         "MATCH (t:Trips)-[:OF_ORDER]->(o:Orders) RETURN collect(t.id) AS t, collect(o.id) AS o",
     )
     assert [sorted(zip(row["t"], row["o"])) for row in pairs] == [[(1, 1), (2, 2)]]
+    hops = ask(server, "MATCH (t:Trips)-[:OF_ORDER]->(o:Orders) RETURN t, o ORDER BY t.id")
+    assert len(hops) == 2
+    (nodes,) = ask(
+        server, "MATCH (t:Trips)-[:OF_ORDER]->(o:Orders) RETURN collect(t) AS t, collect(o) AS o"
+    )
+    assert sorted(zip(nodes["t"], nodes["o"]), key=repr) == sorted(
+        ((h["t"], h["o"]) for h in hops), key=repr
+    )
+    # Two nodes a WITH carries, in its order.
+    assert ask(
+        server,
+        "MATCH (t:Trips)-[:OF_ORDER]->(o:Orders) WITH t, o ORDER BY t.id "
+        "RETURN collect(t) AS t, collect(o) AS o",
+    ) == [{"t": [h["t"] for h in hops], "o": [h["o"] for h in hops]}]
+    orders = [row["o"] for row in ask(server, "MATCH (o:Orders) RETURN o ORDER BY o.id")]
+    assert ask(
+        server, "MATCH (o:Orders) WITH o ORDER BY o.id RETURN collect(o) AS a, collect(o.id) AS b"
+    ) == [{"a": orders, "b": [1, 2]}]
 
 
 def _http_edges(boot: WorkerBoot, query: str) -> list[tuple[str, Any]]:
