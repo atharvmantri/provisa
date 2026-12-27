@@ -124,7 +124,7 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 
 ### 數據來源 {: #data-sources }
 
-- **85 個連接器，200 種以上數據來源。** 通用連接器（代碼解析器、GraphQL、OpenAPI 和 JDBC）所能到達的遠遠超出具名的那些，託管的 PostgreSQL 服務和 File Crawler 的檔案格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元組儲存、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位於同一個 API 之後。圖及 RDF 數據來源與關聯式數據來源地位相同。
+- **87 個連接器，200 種以上數據來源。** 通用連接器（代碼解析器、GraphQL、OpenAPI 和 JDBC）所能到達的遠遠超出具名的那些，託管的 PostgreSQL 服務和 File Crawler 的檔案格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元組儲存、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位於同一個 API 之後。圖及 RDF 數據來源與關聯式數據來源地位相同。
 - **智慧路由。** 單源查詢直接路由到驅動程式（低於 100ms）。多源查詢經由引擎路由，可以用你自己的叢集，亦可以用內置的工作節點。
 - **API 數據來源。** 把 REST、GraphQL、gRPC、WebSocket 或 RSS 端點登錄為可查詢的表，並附帶 SPARQL 輔助工具。API 數據來源與關聯式數據來源之間的跨來源連接無須額外設定。
 - **遠端結構描述自省。** 指向任何 GraphQL、OpenAPI 或 gRPC 端點，已載明的操作就會呈現為可查詢的表、圖形節點與邊，並在其上套用完整治理。

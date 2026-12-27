@@ -477,6 +477,11 @@ export interface UniqueConstraint {
 export interface ComputedColumn {
   name: string;
   expression: string;
+  /** The type of its value, as the server derives it from the saved expression; null where the
+   * expression does not tell it, and for one not saved yet. */
+  dataType: string | null;
+  /** REQ-2145: the term it carries pii through; null when it carries none, or is tagged itself. */
+  piiTerm: string | null;
 }
 
 export interface LiveOutputConfig {
@@ -734,6 +739,7 @@ export type ListedColumn = Pick<TableColumn, (typeof LISTED_COLUMN_FIELDS)[numbe
 /** A table as TableListQuery reads it: what the pages that pick, name or count tables use. */
 export interface ListedTable extends TableRow {
   columns: ListedColumn[];
+  computedColumns: ComputedColumn[]; // REQ-2378
 }
 
 // REQ-1318: declarative metric-composed view definition. Mutually exclusive with

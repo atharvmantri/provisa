@@ -461,7 +461,7 @@ async def register_table(
         input.domain_id,
     )
     from provisa.api.admin._left_out import null_setting, register_left_out
-    from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
     from provisa.api.admin._table_settings import null_refused
 
     _null = null_setting(input)
@@ -486,6 +486,9 @@ async def register_table(
     if approved and (input.view_sql or input.view_metrics is not None):
         # REQ-1327(5): an approved view request. Its materialized view still publishes only over
         # approved relationships (REQ-1140); one still missing refuses, rather than queueing again.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         gate_result = await _apply_mv_relationship_gate(info, input, approved=True)
         if gate_result is not None:
             return gate_result
@@ -519,6 +522,10 @@ async def register_table(
                     )
         except PermissionError:
             return await _queue_creation_request(info, "view", input)
+        # REQ-2474: once the caller may author the view, and before a step reads what it computes.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)
+        if _pivot_refused is not None:
+            return _pivot_refused
         # REQ-1140: a materialized view publishes only over approved relationships; the gate either
         # auto-creates them (rights) or queues them + the view and blocks (returns a queued result).
         # A metric-composed view (view_metrics) joins ONLY through registered relationships by
@@ -1102,6 +1109,8 @@ async def register_table(
                     raise TableSaveRefused(
                         await column_drop_refusal(info, _conn, _drop, confirmable=False)
                     )
+                except table_repo.ColumnReadByComputed as _read:  # REQ-2378
+                    raise TableSaveRefused(MutationResult(success=False, message=str(_read)))
                 try:  # REQ-2438: registering it again under another name breaks no metric
                     await _compiled.require(_conn)
                 except MetricNotCompiled as _broken:

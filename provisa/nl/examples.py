@@ -15,7 +15,8 @@ reaches in the chosen domains.
 The model is sent what a question itself sends it -- the same schema block, metrics block and
 Context block -- and no row data. It names the tables, fields and metrics each question reads, and
 a question naming one the role is not served, or tables no registered relationship connects (such a
-question has no answer, REQ-603), is dropped.
+question has no answer, REQ-603), is dropped. The tables are those it names and, asked, those the
+job's own table selection names for it.
 
 The questions are kept in the response cache's store under the loaded model (``cache_tenant``) and
 the glossary's version, by role, domains, language and language model: a page view after the first
@@ -26,6 +27,7 @@ asks nothing, and a changed model or scope asks again.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -293,14 +295,50 @@ async def _written(
             answer.text,
         )
         raise ExamplesNotWritten
-    questions: list[str] = []
+    candidates: list[str] = []
     for item in items:
         why = _unusable(item, reach, role, app_state, scope)
         if why is not None:
             log.info("NL examples: left out %r: %s", item, why)
-        elif item["question"].strip() not in questions:
-            questions.append(item["question"].strip())
+        elif item["question"].strip() not in candidates:
+            candidates.append(item["question"].strip())
+    unanswered = await asyncio.gather(
+        *(_unanswered(question, reach, role, app_state, scope) for question in candidates)
+    )
+    questions = []
+    for question, why in zip(candidates, unanswered, strict=True):
+        if why is not None:
+            log.info("NL examples: left out %r: %s", question, why)
+        else:
+            questions.append(question)
     return questions[:EXAMPLES]
+
+
+async def _unanswered(
+    question: str, reach: _Reach, role: str, app_state: Any, scope: frozenset[str] | None
+) -> str | None:
+    """Why ``question``, asked, would be Not available for want of a path (REQ-603): the tables
+    the job's own table selection names for it (``select_question_tables``), read with the
+    Context the job reads it with, connected as the job connects them. None when it would not."""
+    from provisa.nl.context_terms import read_context
+    from provisa.nl.paths import Unconnected
+    from provisa.nl.runner import _build_cypher_label_map, _question_paths, select_question_tables
+    from provisa.nl.scope import label_map_within
+
+    ctx = reach.surface.context
+    label_map = label_map_within(_build_cypher_label_map(ctx, role, app_state), scope)
+    try:
+        context = await read_context(
+            app_state, role, question, scope, ctx, label_map, reach.metrics
+        )
+        selected = await select_question_tables(
+            app_state, role, question, scope, ctx, label_map, context
+        )
+    except Exception as exc:  # allow-ble: a vendor's client raises its own types; refused by name
+        log.exception("NL examples: the table selection for %r failed", question)
+        raise ExamplesNotWritten from exc
+    paths = _question_paths(reach.surface, role, app_state, scope, reach.schema, selected)
+    return paths.reason if isinstance(paths, Unconnected) else None
 
 
 def _unusable(

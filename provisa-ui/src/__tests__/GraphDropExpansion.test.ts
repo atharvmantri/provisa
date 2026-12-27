@@ -95,6 +95,11 @@ describe("REQ-1586 buildDropExpansion", () => {
     });
   });
 
+  it("names its columns once where the query returns *", () => {
+    const out = expand("MATCH (t:GlossaryTerm) RETURN * LIMIT 5", "GlossaryTerm", [rt("PART_OF")]);
+    expect(out.query).toMatch(/OPTIONAL MATCH .*\nRETURN \*\nLIMIT 5$/);
+  });
+
   it("keeps an FK/PK edge under the type the server names it", () => {
     const out = expand("MATCH (t:GlossaryTerm) RETURN t", "GlossaryTerm", [rt("SEES_ALSO")]);
     expect(out.query).toContain(":SEES_ALSO]-");
@@ -162,10 +167,10 @@ describe("a drop keeps the result's own paging", () => {
   });
 });
 
-describe("REQ-2135 buildDropExpansion joins along one path, from one variable", () => {
+describe("REQ-2135 buildDropExpansion joins every label one hop away, each in its own part", () => {
   // The maintainer's case: a domain n with two data-product hops; RegisteredTables dropped on it.
-  // Each of n, p1 and p2 reaches it in one hop; one path is added, from the first, so the query
-  // never holds branches no condition relates.
+  // Each of n, p1 and p2 reaches it in one hop. Each label is joined from its first variable, in a
+  // part of its own (amended 2026-12-26), so no part holds branches no condition relates.
   const DROPPED = "Meta:RegisteredTables";
   const RELS = [
     rt("IS_REGISTERED_TABLE", "Meta:Domains", DROPPED),
@@ -173,7 +178,7 @@ describe("REQ-2135 buildDropExpansion joins along one path, from one variable", 
     rt("PRODUCT", DROPPED, "Meta:DataProducts"),
   ];
 
-  it("expands from the first variable that reaches it, not from each", () => {
+  it("expands from the first variable of each label that reaches it, one per part", () => {
     const out = expand(
       "MATCH (n:Meta:Domains)-[r1:HAS_PRODUCT]-(p1:Meta:DataProducts)-[r2:FEEDS]-(p2:Meta:DataProducts) RETURN n, r1, p1, r2, p2",
       DROPPED,
@@ -182,8 +187,10 @@ describe("REQ-2135 buildDropExpansion joins along one path, from one variable", 
     const hops = [...out.query.matchAll(/OPTIONAL MATCH \((\w+)\)-\[\w+:(\w+)\]-\((\w+):/g)].map(
       ([, anchor, type]) => `${anchor}:${type}`,
     );
-    expect(hops).toEqual(["n:IS_REGISTERED_TABLE"]);
-    expect(out.targetVars).toEqual(["mRegisteredTa"]);
+    expect(hops).toEqual(["n:IS_REGISTERED_TABLE", "p1:MEMBER_TABLES", "p1:PRODUCT"]);
+    const parts = out.query.split("\nUNION ALL\n");
+    expect(parts.map((part) => [...part.matchAll(/OPTIONAL MATCH/g)].length)).toEqual([1, 2]);
+    expect(out.targetVars).toEqual(["mRegisteredTa", "mRegisteredTa2"]);
     for (const v of out.targetVars) expect(out.query).toContain(`, ${v}`);
   });
 
@@ -294,6 +301,80 @@ describe("REQ-2135 a parameterized table", () => {
       [BY_BREED],
     );
     expect(out.query).toContain(":ASSIGNMENT_BREED]-");
+  });
+});
+
+describe("REQ-2135 a label joined to several labels of the result", () => {
+  const PETS = "PetStore:Pets";
+  const GOLDEN = "PetStore:GoldenPet";
+  const INQUIRIES = "PetStore:Inquiries";
+  const link = (type: string, source: string, target: string, join: string): SchemaRel => ({
+    ...rt(type, source, target),
+    join,
+  });
+  const RELS = [
+    link("GOLDEN_PET_HAS_PET", GOLDEN, PETS, "golden"),
+    link("HAS_INQUIRY", PETS, INQUIRIES, "inquiry"),
+    link("MENTIONS", INQUIRIES, GOLDEN, "mention"),
+    link("MENTIONED_IN", GOLDEN, INQUIRIES, "mention"),
+  ];
+  const QUERY =
+    "MATCH (a:PetStore:GoldenPet)-[r:GOLDEN_PET_HAS_PET]->(b:PetStore:Pets) RETURN a, r, b LIMIT 25";
+
+  it("adds the links of each, every part with the same columns and its own limit", () => {
+    // The maintainer's case (2026-12-26): Inquiries dropped here had HAS_INQUIRY and no MENTIONS.
+    const pattern = "MATCH (a:PetStore:GoldenPet)-[r:GOLDEN_PET_HAS_PET]->(b:PetStore:Pets)";
+    const end = ["RETURN a, r, b, rInquiries, mInquiries", "LIMIT 25"];
+    const out = expand(QUERY, INQUIRIES, RELS);
+    expect(out.query).toBe(
+      [
+        pattern,
+        "OPTIONAL MATCH (b)-[rInquiries:HAS_INQUIRY]-(mInquiries:PetStore:Inquiries)",
+        ...end,
+        "UNION ALL",
+        pattern,
+        "OPTIONAL MATCH (a)-[rInquiries:MENTIONS]-(mInquiries:PetStore:Inquiries)",
+        ...end,
+      ].join("\n"),
+    );
+    expect(out.targetVars).toEqual(["mInquiries"]);
+  });
+
+  it("adds the same links whichever the schema lists first", () => {
+    const types = (rels: SchemaRel[]) =>
+      [...expand(QUERY, INQUIRIES, rels).query.matchAll(/rInquiries:(\w+)/g)]
+        .map(([, type]) => type)
+        .sort();
+    expect(types(RELS)).toEqual(["HAS_INQUIRY", "MENTIONS"]);
+    expect(types([RELS[0], RELS[2], RELS[3], RELS[1]])).toEqual(["HAS_INQUIRY", "MENTIONS"]);
+  });
+
+  it("joins the parts as the query joins its own: Cypher takes no UNION beside UNION ALL", () => {
+    const out = expand(`${QUERY}\nUNION\n${QUERY}`, INQUIRIES, RELS);
+    expect(out.query.match(/^UNION$/gm)).toHaveLength(3);
+    expect(out.query).not.toContain("UNION ALL");
+  });
+
+  it("never repeats a query that writes: it has the one path", () => {
+    const out = expand(
+      "MATCH (a:PetStore:GoldenPet)-[r:GOLDEN_PET_HAS_PET]->(b:PetStore:Pets) SET b.seen = true RETURN a, b",
+      INQUIRIES,
+      RELS,
+    );
+    expect(out.query.match(/SET b\.seen/g)).toHaveLength(1);
+    expect(out.query).not.toContain("UNION");
+  });
+
+  it("still takes one path where the nearest is further than one hop", () => {
+    const rels = [
+      RELS[0],
+      rt("X", GOLDEN, "PetStore:Mid"),
+      rt("Y", PETS, "PetStore:Mid"),
+      rt("Z", "PetStore:Mid", "PetStore:End"),
+    ];
+    const out = expand(QUERY, "PetStore:End", rels);
+    expect(out.query).not.toContain("UNION");
+    expect(out.query.match(/OPTIONAL MATCH/g)).toHaveLength(1);
   });
 });
 

@@ -324,7 +324,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
 ) -> tuple[list[dict], Any, Any] | Response:
     """The rows of a lowered statement (:func:`answerable_statement`), its plan and its result, run
     through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
-    from provisa.api.rest.cypher_router import _dict_rows, _run_plan
+    from provisa.api.rest.cypher_router import _dict_rows, _run_plan, sql_shown_to
     from provisa.gql.assembler import assemble_rows, take_cut
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
@@ -353,7 +353,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
         return cypher_error(400, exc.code, str(exc), **exc.params)
     if plan.span_attrs is not None:
         plan.span_attrs["provisa.query_text"] = query
-    executed = await _run_plan(plan, state)
+    executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
     if isinstance(executed, Response):
         return executed
     return assemble_rows(take_cut(_dict_rows(executed), plan.warnings), graph_vars), plan, executed
@@ -564,7 +564,7 @@ async def _answered_query(  # REQ-2135
 ) -> Response:
     """Answer the SPARQL query ``query`` in the graph session bound now; ``observed``: as
     :func:`_sparql_answer`'s."""
-    from provisa.api.rest.cypher_router import statement_stats
+    from provisa.api.rest.cypher_router import refuse_sql_unshown, statement_stats
     from provisa.cache.middleware import build_cache_headers
     from provisa.executor import stats as query_stats
     from provisa.sparql_query.results import (
@@ -588,6 +588,7 @@ async def _answered_query(  # REQ-2135
     # REQ-1911: X-Provisa-Stats: true answers the statement's time split with it.
     stats_enabled = request.headers.get("x-provisa-stats", "").lower() == "true"
     if stats_enabled:
+        refuse_sql_unshown(state, role_id)
         query_stats.begin()
     t0 = time.perf_counter()
     answered = await _solutions(query, compiled, read, request.headers, surface, role_id, state)
@@ -667,7 +668,9 @@ async def answer_update(  # REQ-2135, REQ-2176
 
     user_id, claims = graph_session.principal(state, request.state.identity)
     async with graph_session.session_for(state, user_id, claims, writes=True) as held:
-        response = await _updated(text, request, surface, role_id, state, held)
+        response = await cypher_session.settled(
+            await _updated(text, request, surface, role_id, state, held), state
+        )
     return cypher_session.answered(response, held)
 
 
@@ -681,8 +684,15 @@ async def _updated(  # REQ-2135, REQ-2176
     graphs. The answer says the rows written and the counters, as a Cypher write's does."""
     from fastapi.responses import JSONResponse
 
+    from provisa.api.graph_session import say_model_part
     from provisa.api.rest.cypher_router import _counters
-    from provisa.api.rest.graph_write import CypherReads, run_graph_writes, write_refusal
+    from provisa.api.rest.cypher_session import model_part_said
+    from provisa.api.rest.graph_write import (
+        CypherReads,
+        ReadAnswered,
+        run_graph_writes,
+        write_refusal,
+    )
     from provisa.cypher.counters import counting
     from provisa.gql.translator_types import CypherTranslateError
     from provisa.pgwire.temp_exec import TempTableLimit
@@ -723,7 +733,7 @@ async def _updated(  # REQ-2135, REQ-2176
                     read = await read_over(state, session, label_map, vocab)
                     solutions = await solutions_of(text, op, read, surface, role_id, state)
                     if isinstance(solutions, Response):
-                        return solutions
+                        return model_part_said(solutions) if affected else solutions
                     deletes = ground_graphs(deletes, solutions)
                     inserts = ground_graphs(inserts, solutions)
                 model_deletes, deletes[""] = split_session(deletes.get("", []), vocab.base)
@@ -738,8 +748,14 @@ async def _updated(  # REQ-2135, REQ-2176
                     affected += done.affected
                 await objects.insert(inserts)
         except TempTableLimit as exc:  # REQ-1926: past the session's bounds, by name
+            if affected:
+                say_model_part(exc)
             return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
+        except ReadAnswered as exc:
+            return model_part_said(exc.response) if affected else exc.response
         except Exception as exc:  # allow-ble: request boundary — a refusal, or a source or driver error of any type, is this update's outcome, answered by write_refusal
+            if affected:
+                say_model_part(exc)
             return write_refusal(exc, "sparql")
         finally:
             if objects.wrote:

@@ -12,6 +12,12 @@ mod body;
 #[cfg(unix)]
 mod document;
 #[cfg(unix)]
+mod druid;
+#[cfg(unix)]
+mod elasticsearch;
+#[cfg(unix)]
+mod graphql;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod http;
@@ -25,6 +31,10 @@ mod python;
 mod rows;
 #[cfg(unix)]
 mod secret;
+#[cfg(unix)]
+mod served;
+#[cfg(unix)]
+mod trino;
 #[cfg(unix)]
 mod unicode;
 #[cfg(unix)]
@@ -66,9 +76,9 @@ fn main() {
     if let Err(e) = std::io::stdin().read_to_end(&mut saved) {
         ended(&format!("its operations did not come: {e}"));
     }
-    let document = value::parse(&saved)
+    let source = value::parse(&saved)
         .map_err(|raised| raised.said())
-        .and_then(|value| document::Document::read(&value.owned()))
+        .and_then(|value| served::Source::read(&value.owned()))
         .unwrap_or_else(|why| ended(&why));
     drop(saved);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(THREADS));
@@ -77,7 +87,7 @@ fn main() {
         .enable_all()
         .build()
         .unwrap_or_else(|e| ended(&format!("no threads to run on: {e}")))
-        .block_on(host::run(&address, openapi::Source::new(document)))
+        .block_on(host::run(&address, source))
 }
 
 /// A code source's host is spoken to over Unix sockets.

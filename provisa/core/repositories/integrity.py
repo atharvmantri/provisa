@@ -57,6 +57,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
+from provisa.agents import contract as agent_layout
 from provisa.compiler.metric_dimensions import columns_by_name, table_names
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
@@ -78,6 +79,9 @@ class Match(Enum):
     MENTIONS = "mentions"  # the column holds SQL text that names the object
     MENTIONS_ANY = "mentions_any"  # SQL text that names the object by any of its names
     MASK_TO = "mask_to"  # the column holds a mask list (REQ-2059); an entry's ``to`` names it
+    # REQ-2465: the column holds an agent's layout; a block's source, a button's command, or the SQL
+    # of a query kept in a block names it (agents.contract.named, agents.contract.queries).
+    LAYOUT = "layout"
 
 
 @dataclass(frozen=True)
@@ -207,6 +211,11 @@ def _link(table: str, column: str, to: str) -> Reference:
     return Reference(table, column, to, _L)
 
 
+# REQ-2465: a record or graph widget of an agent's page draws an entity by its name.
+_ENTITY_DRAWN: tuple[Reference, ...] = (
+    _dep("agents", "layout", "entity", "agent", "name", match=Match.LAYOUT),
+)
+
 REFERENCES: tuple[Reference, ...] = (
     # --- to a domain: it removes only itself (REQ-1917), so everything in it blocks -------------
     _dep("registered_tables", "domain_id", "domain", "table", "id"),
@@ -235,6 +244,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("tracked_functions", "source_id", "source", "command", "name"),
     _part("tag_assignments", "source_id", "source"),
     _part("provisa_sources", "source_id", "source"),
+    _part("bi_proposals", "source_id", "source"),  # REQ-2495: a BI source's proposals
     _part("dbt_manifests", "source_id", "source"),  # REQ-2228: a source's manifest goes with it
     _part("dbt_node_runs", "source_id", "source"),  # REQ-858: and what its runs last built
     # REQ-1923: where a mail source's replicas were read to goes with the source.
@@ -307,6 +317,8 @@ REFERENCES: tuple[Reference, ...] = (
     ),
     _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="name"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
+    # REQ-2465: a data widget of an agent's page draws the view, or a query kept in one reads it.
+    _dep("agents", "layout", "table", "agent", "name", match=Match.LAYOUT, by="name"),
     # A command or webhook that returns the table's rows names it as "schema.table".
     _dep("tracked_functions", "returns", "table", "command", "name", by="schema_table"),
     _dep("tracked_webhooks", "returns", "table", "webhook", "name", by="schema_table"),
@@ -339,6 +351,8 @@ REFERENCES: tuple[Reference, ...] = (
         path="metrics",
     ),
     _dep("registered_tables", "view_sql", "metric", "table", "id", match=Match.MENTIONS),
+    # REQ-2465: a data widget of an agent's page draws it, or a query kept in one reads it.
+    _dep("agents", "layout", "metric", "agent", "name", match=Match.LAYOUT),
     # --- to a materialized view ----------------------------------------------------------------
     _part("mv_build_state", "mv_id", "materialized_view"),
     _part("mv_refresh_log", "mv_id", "materialized_view"),
@@ -368,6 +382,10 @@ REFERENCES: tuple[Reference, ...] = (
     # them first. A name is one command, whichever registry holds it (REQ-1385).
     _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
     _dep("agents", "commands", "webhook", "agent", "name", match=Match.MEMBER),
+    # REQ-2465: a button of its page runs it.
+    _dep("agents", "layout", "command", "agent", "name", match=Match.LAYOUT),
+    _dep("agents", "layout", "webhook", "agent", "name", match=Match.LAYOUT),
+    _dep("agents", "commands", "agent", "agent", "name", match=Match.MEMBER),  # REQ-2478
     # --- to a data product ---------------------------------------------------------------------
     # REQ-1634: a product's member tables and commands block it; a membership row is a part of its
     # member, and goes with it.
@@ -404,6 +422,8 @@ REFERENCES: tuple[Reference, ...] = (
     # hard-deleted) have no cascade, so they block it.
     _part("entity_aliases", "entity", "entity"),
     _dep("entity_exclusions", "entity", "entity", "entity_exclusion", "id"),
+    # REQ-2465: a record or graph widget of an agent's page draws it.
+    *_ENTITY_DRAWN,
     # REQ-2243: a metric names a term only for its meaning, so it outlives the term: deleting the
     # term leaves the metric unnamed (ON DELETE SET NULL) and nothing blocks.
     _link("metrics", "term_id", "glossary_term"),
@@ -419,6 +439,10 @@ REFERENCES: tuple[Reference, ...] = (
     _part("tag_assignments", "metric_name", "metric"),
     _part("tag_assignments", "agent_name", "agent"),  # REQ-2465
     _part("agent_setting_values", "agent_name", "agent"),  # REQ-2465
+    # REQ-2478: what its calls took says nothing of the next command of the name.
+    _part("command_usage", "command", "agent"),
+    _part("command_usage", "command", "command"),
+    _part("command_usage", "command", "webhook"),
     # REQ-2185 (GRAPH RETRIEVAL): a term's embedding goes with the term.
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),
@@ -567,10 +591,31 @@ def _matches(reference: Reference, value: Any, wanted: Any) -> bool:
         return wanted in members
     if reference.match is Match.MASK_TO:
         return any(wanted in (entry.get("to") or ()) for entry in value)
+    if reference.match is Match.LAYOUT:
+        return _in_layout(value, reference.to, wanted)
     relations, metric_names = names_in_sql(value)
     if reference.match is Match.MENTIONS_ANY:
         return bool(relations & wanted)
     return wanted in (metric_names if reference.to == "metric" else relations)
+
+
+def _in_layout(layout: list[Mapping[str, Any]], kind: str, wanted: Any) -> bool:
+    """Whether an agent's ``layout`` names ``wanted``, an object of ``kind`` (a table by any of
+    its ``names``): outright, or in the SQL of a query kept in a block (REQ-2465)."""
+    wants = set(wanted) if isinstance(wanted, set) else {wanted}
+    named = agent_layout.named(layout, kind)
+    if kind == "table":
+        # A view is named as SQL reads it, domain.view or view.
+        named = {n.rsplit(".", 1)[-1] for n in named}
+    if named & wants:
+        return True
+    if kind not in ("table", "metric"):
+        return False
+    for sql in agent_layout.queries(layout):
+        relations, metric_names = names_in_sql(sql)
+        if (metric_names if kind == "metric" else relations) & wants:
+            return True
+    return False
 
 
 async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
@@ -597,8 +642,11 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
 
 def _sought(reference: Reference, attributes: Mapping[str, Any]) -> Any:
     """What ``reference``'s column holds when it refers to the object of ``attributes``: with
-    ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438)."""
-    if reference.match is Match.MENTIONS_ANY:
+    ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438), and for a table an agent's
+    layout draws, any of the names SQL reads it by (REQ-2465)."""
+    if reference.match is Match.MENTIONS_ANY or (
+        reference.match is Match.LAYOUT and reference.to == "table"
+    ):
         return attributes["names"]
     return attributes[reference.by]
 
@@ -784,6 +832,19 @@ async def guard(conn: "Connection", ref: ObjectRef) -> list[Dependent]:
     """
     attributes = await _attributes(conn, ref)
     blocking = await _blocking(conn, ref, REFERENCES, attributes)
+    if ref.kind == "glossary_term":
+        entity_rows = metadata.tables["entities"]
+        # REQ-2465: the term's entity goes with it (a part), and an agent's page that draws the
+        # entity would draw nothing: the page blocks the term as it blocks the entity.
+        for (name,) in (
+            await conn.execute_core(
+                select(entity_rows.c.name).where(entity_rows.c.term_id == ref.id)
+            )
+        ).fetchall():
+            entity = ObjectRef("entity", name)
+            drawn = await _blocking(conn, entity, _ENTITY_DRAWN, await _attributes(conn, entity))
+            for referrer, columns in drawn.items():
+                blocking.setdefault(referrer, set()).update(columns)
     if ref.kind == "relationship":
         for view_id in await _views_published_over(conn, ref.id):
             blocking.setdefault(ObjectRef("table", view_id), set()).add(
@@ -1008,6 +1069,39 @@ async def remove_parts(conn: "Connection", ref: ObjectRef) -> None:
             await there.execute_core(table.delete().where(where))
 
 
+async def _rename_in_layouts(
+    there: "Connection", reference: Reference, kind: str, old: str, new: str
+) -> None:
+    """REQ-2465: the name ``old`` of an object of ``kind`` inside each layout ``reference`` reads
+    made ``new``: a name no column holds alone."""
+    referring = metadata.tables[reference.table]
+    column = referring.c[reference.column]
+    pk = list(referring.primary_key.columns)
+    for found in (await there.execute_core(select(*pk, column))).fetchall():
+        layout = found._mapping[column.name]
+        moved = agent_layout.renamed(layout, kind, old, new)
+        if moved != layout:
+            await there.execute_core(
+                referring.update()
+                .where(*(c == found._mapping[c.name] for c in pk))
+                .values({column.name: moved})
+            )
+
+
+async def rename_view(conn: "Connection", domain: str, old: str, new: str) -> None:
+    """REQ-2465: a view renamed from ``old`` to ``new`` in ``domain`` is renamed in each agent's
+    layout that draws it, as SQL reads it (``domain.view``) or bare. The SQL of a query kept in a
+    block is the author's text, and is not rewritten."""
+    for reference in REFERENCES:
+        if reference.to != "table" or reference.match is not Match.LAYOUT:
+            continue
+        async with _reaching(conn, reference.table) as there:
+            await _rename_in_layouts(
+                there, reference, "table", f"{domain}.{old}", f"{domain}.{new}"
+            )
+            await _rename_in_layouts(there, reference, "table", old, new)
+
+
 async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # REQ-2248
     """Move object ``old`` of ``kind`` to key ``new``, with every row that refers to it by its
     key: its row is copied to ``new``, each referring column re-pointed (a part that is itself an
@@ -1043,6 +1137,9 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
                 await there.execute_core(
                     referring.update().where(column == old).values({column.name: new})
                 )
+                continue
+            if reference.match is Match.LAYOUT:
+                await _rename_in_layouts(there, reference, kind, old, new)
                 continue
             assert reference.match is Match.MEMBER and reference.path is None, reference
             pk = list(referring.primary_key.columns)

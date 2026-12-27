@@ -17,9 +17,10 @@ use tokio::net::UnixStream;
 use tokio::sync::{mpsc, Semaphore};
 use tokio::task::AbortHandle;
 
-use crate::openapi::{Read, Source};
+use crate::openapi::Read;
 use crate::python::Raised;
 use crate::secret::Asked;
+use crate::served::Source;
 use crate::value::{parse, set, write, Form, Map, Value};
 
 const PROTOCOL: i64 = 5;
@@ -327,14 +328,38 @@ async fn answer(
             Some(Value::Map(keys)) => Some(keys),
             _ => None,
         };
+        let paged = match (&schema, source.is_table(name)) {
+            (Some(schema), true) => source.pages(name, context, schema.clone(), &asked).await,
+            _ => None,
+        };
+        if let Some(pages) = paged {
+            // REQ-2486, REQ-2487, REQ-2491: each page of a Trino, Elasticsearch or Druid read is
+            // sent as it comes, never read whole first.
+            let mut pages = pages?;
+            while let Some(batch) = pages.recv().await {
+                let batch = batch?;
+                credit
+                    .acquire()
+                    .await
+                    .expect("a call's credit is never closed")
+                    .forget();
+                let _ = frames.send(rows_frame(call.id, &batch)?).await;
+            }
+            continue;
+        }
         let read = match (&schema, source.is_table(name)) {
             (Some(schema), true) => {
                 source
-                    .table(name, given, keys, schema.clone(), &asked)
+                    .table(name, given, keys, context, schema.clone(), &asked)
                     .await?
             }
             (Some(schema), false) if !source.is_command(name) => {
                 source.query(name, given, schema.clone(), &asked).await?
+            }
+            (Some(schema), false) => {
+                source
+                    .command_rows(name, given, schema.clone(), &asked)
+                    .await?
             }
             (None, false) if source.is_command(name) => {
                 let value = source.command(name, given, &asked).await?;
