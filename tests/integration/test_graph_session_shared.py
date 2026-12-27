@@ -345,7 +345,8 @@ def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(s
 
 def _http_values(boot, statement: str) -> list[dict]:
     status, read = _cypher(boot, statement)
-    assert status == 200, read
+    # As text, so pytest shows the whole answer (its SQL) rather than a shortened repr.
+    assert status == 200, json.dumps(read)
     return read["rows"]
 
 
