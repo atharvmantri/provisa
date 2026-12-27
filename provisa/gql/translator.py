@@ -3032,11 +3032,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             src_alias, src_nm, tgt_alias, tgt_nm, is_reversed = ends
             if is_reversed:
                 src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
+            # Its type and both ends' keys, as the union names it (REQ-394).
+            kind = self._rel_var_type_exprs.get(name) or self._rel_var_types[name]
+            named = (
+                exp.DPipe(safe=True, this=kind.copy(), expression=exp.Literal.string(":"))
+                if isinstance(kind, exp.Expression)
+                else exp.Literal.string(f"{kind}:")
+            )
             edge_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 safe=True,
                 this=exp.DPipe(
                     safe=True,
-                    this=node_key_text(src_alias, src_nm),
+                    this=exp.DPipe(
+                        safe=True, this=named, expression=node_key_text(src_alias, src_nm)
+                    ),
                     expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(tgt_alias, tgt_nm),
