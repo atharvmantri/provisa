@@ -908,6 +908,8 @@ export function TableReadView({
                         computed={table.computedColumns}
                         shown={columnPage.rows.filter((c) => typeof c === "number")}
                         width={COLUMN_TAB_WIDTH[tab]}
+                        typed={tab === "type"}
+                        tagged={{ tableId: table.id, readOnly: platformTable }}
                       />
                     </Table.Tbody>
                   </Table>

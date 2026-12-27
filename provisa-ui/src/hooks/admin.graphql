@@ -395,6 +395,12 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       isAlternateKey
       isProjectedKey
     }
+    computedColumns {
+      name
+      expression
+      dataType
+      piiTerm
+    }
   }
 }
 
@@ -558,6 +564,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     computedColumns {
       name
       expression
+      dataType
+      piiTerm
     }
   }
 }
@@ -1031,6 +1039,34 @@ query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!
     suggestedKey
     updatesFollowed
     suggestedTimestamp
+  }
+}
+
+query EmbeddingEstimate(
+  $sourceId: String!
+  $schemaName: String!
+  $tableName: String!
+  $columns: [String!]!
+) {
+  embeddingEstimate(
+    sourceId: $sourceId
+    schemaName: $schemaName
+    tableName: $tableName
+    columns: $columns
+  ) {
+    status
+    columns {
+      name
+      texts
+      tokens
+    }
+    bound
+    perSecond
+    rateMeasured
+    pricePerMillionTokens
+    model
+    service
+    serviceHost
   }
 }
 

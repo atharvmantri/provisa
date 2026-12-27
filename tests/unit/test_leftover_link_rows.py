@@ -144,7 +144,7 @@ def test_an_edge_row_no_input_is_the_source_of_is_served_to_nobody(db):
 def _declared(suggested: tuple = ()) -> list[dict]:
     return [
         {"entity": "party", "table_id": _ORDERS, "domain_id": "crm", "table_name": "orders",
-         "column_name": "id", "suggested": suggested},
+         "column_name": "id", "formula": None, "suggested": suggested},
     ]  # fmt: skip
 
 
