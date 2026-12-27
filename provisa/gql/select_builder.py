@@ -48,6 +48,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586, REQ-348
     junction_edge_fields,
     oriented_rel,
     via_column,
+    where_matched,
 )
 from provisa.gql.translator_types import NODE_COLUMN
 
@@ -328,6 +329,8 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _var_table: dict
     _graph_vars: dict
     _path_vars: dict
+    _path_steps: dict[str, tuple[list, list]]
+    _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
     _split_carried: dict[str, tuple[str, list[str]]]
     _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -504,22 +507,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             path = self._build_path_json(
                 step_nodes, step_edges, getattr(self, "_path_step_either_way", {}).get(path_var)
             )
-            if path_var not in getattr(self, "_optional_paths", set()):
-                return path
-            # An OPTIONAL MATCH's path that matched nothing is null, never a path of null nodes.
-            absent = exp.or_(
-                *(
-                    exp.Is(
-                        this=exp.Column(
-                            this=exp.Identifier(this=nm.id_column, quoted=True),
-                            table=exp.Identifier(this=alias),
-                        ),
-                        expression=exp.Null(),
-                    )
-                    for alias, nm in step_nodes
-                )
-            )
-            return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=path)
+            return self._where_path_matched(path_var, path)
         one_node = self._zero_hop_paths().get(path_var)
         if one_node is not None:
             return self._one_node_path(one_node)
@@ -596,6 +584,31 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 length_val,
             ],
         )
+
+    def _where_path_matched(self, path_var: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """``value``, read of the fixed path ``path_var``: null where its OPTIONAL MATCH matched
+        nothing, never one of a path of null nodes."""
+        matched = self._optional_paths.get(path_var)
+        if matched is None or path_var not in self._path_steps:
+            return value
+        # A hop between two nodes the statement holds (#303) leaves both where it matched none.
+        for where in matched:
+            value = where_matched(where, value)
+        if isinstance(value, exp.Null):
+            return value
+        absent = exp.or_(
+            *(
+                exp.Is(
+                    this=exp.Column(
+                        this=exp.Identifier(this=nm.id_column, quoted=True),
+                        table=exp.Identifier(this=alias),
+                    ),
+                    expression=exp.Null(),
+                )
+                for alias, nm in self._path_steps[path_var][0]
+            )
+        )
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
 
     def _one_node_path(self, var: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """A path of no hops (MATCH p = (a)): its one node, as RETURN a answers it, and no edge."""
@@ -769,9 +782,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             matched = getattr(self, "_rel_var_matched", {}).get(expr_text)
             if matched is not None:
                 # Between two nodes the statement holds (#303): an edge where its condition holds.
-                edge_expr = exp.Case(
-                    ifs=[exp.If(this=matched.copy(), true=edge_expr)], default=exp.null()
-                )
+                edge_expr = where_matched(matched, edge_expr)
             elif expr_text in getattr(self, "_optional_rel_vars", set()):
                 # An OPTIONAL MATCH that matched no relationship binds none: null, not an edge
                 # of null ends.
