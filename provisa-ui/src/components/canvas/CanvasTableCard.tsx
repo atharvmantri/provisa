@@ -176,7 +176,7 @@ export function CanvasTableCard({
           data-testid="canvas-table-card-name"
           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
         >
-          {name}
+          {label === undefined ? ct.tableName : label}
         </Text>
         {alias !== undefined && (
           <Text
