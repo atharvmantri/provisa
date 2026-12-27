@@ -235,6 +235,7 @@ def _part(sql: str):
         ('SELECT "title" FROM "docs" WHERE "title" = \'a\' OR "score" > 3', False),
         ('SELECT "title" FROM "docs" WHERE "title" IS NULL', False),
         ('SELECT "title" FROM "docs" WHERE "pages" > 3', False),
+        ('SELECT "title" FROM "docs" WHERE "ok" = TRUE', False),
         ('SELECT "title" FROM "docs" WHERE "title" = \'a\' LIMIT 5', False),
         ('SELECT "title" FROM "docs"', False),
     ],

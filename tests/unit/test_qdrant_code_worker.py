@@ -493,3 +493,21 @@ def test_an_unnamed_vector_and_uuid_ids_are_read_as_the_driver_reads_them(
             worker.stop()
     assert rows == expected
     assert served.requests[0][2]["with_vector"] is True
+
+
+def test_a_source_whose_code_serves_no_table_is_served_with_none(tmp_path):
+    """A source whose key is given as a value: its code serves no table and is still read and
+    started, so the schema build does not log the source unavailable; its tables keep the
+    driver's reads (codesource.attach.attached finds no export of theirs)."""
+    from provisa.codesource.builtin import served
+
+    row = {"host": "http://q", "port": None, "username": None, "password_ref": "plain-key"}
+    config, secrets, refused = qc.configuration("vec", row, [TABLE])
+    assert config["tables"] == {} and secrets == {} and list(refused) == ["docs"]
+    qc.write_code(tmp_path, config)
+    manifest, command = served(tmp_path, "qdrant")
+    assert manifest.exports == ()
+    grant = services.ServiceGrant(org_id="acme", source_id="vec", secrets={}, admin_db=None)
+    worker = w.Worker("vec", "0" * 64, replace(command, services=grant))
+    worker.start()
+    worker.stop()

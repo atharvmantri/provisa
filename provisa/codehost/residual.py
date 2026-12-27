@@ -253,6 +253,15 @@ def _value(node: exp.Expr) -> Any:
             return node.this
         text = str(node.this)
         return float(text) if any(c in text for c in ".eE") else int(text)
+    if (
+        isinstance(node, exp.Cast)
+        and isinstance(node.this, exp.Literal)
+        and not node.this.is_string
+        and node.to.is_type(*exp.DataType.NUMERIC_TYPES)
+    ):
+        # A number cast to a number type: postgres_fdw writes a bigint constant as ``1::bigint``,
+        # its LIMIT among them.
+        return _value(node.this)
     if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
         kind = node.to.this
         if kind == exp.DataType.Type.DATE:
@@ -295,6 +304,10 @@ def predicate(node: exp.Expr, names: set[str], *, bare: bool = True) -> tuple[st
         return None
 
     try:
+        if isinstance(node, exp.EQ) and isinstance(node.expression, exp.Any):
+            # ``x = ANY (array)``: an IN list as postgres_fdw sends it.
+            name = column(node.this)
+            return None if name is None else (name, "in", _array_values(node.expression.this))
         op = _COMPARISONS.get(type(node))
         if op is not None and isinstance(node, exp.Binary):
             left, right = column(node.left), column(node.right)
@@ -315,6 +328,30 @@ def predicate(node: exp.Expr, names: set[str], *, bare: bool = True) -> tuple[st
     except _NotLiteral:
         return None
     return None
+
+
+def _array_values(node: exp.Expr) -> list[Any]:
+    """The values of an array of literals -- ``ARRAY[3, 4]``, or PostgreSQL array text cast to an
+    array type (``'{3,4}'::integer[]``, :func:`duckdb_sql.array_literal`), each element read as
+    a literal of the element type. A NULL equals nothing, so it is no value of an IN."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if isinstance(node, exp.Array):
+        return [_value(e) for e in node.expressions if not isinstance(e, exp.Null)]
+    found = duckdb_sql.array_literal(node)
+    if found is None:
+        raise _NotLiteral
+    elements, kind = found
+    numeric = kind.is_type(*exp.DataType.NUMERIC_TYPES)
+    return [
+        _value(
+            exp.Literal.number(e)
+            if numeric
+            else exp.Cast(this=exp.Literal.string(e), to=kind.copy())
+        )
+        for e in elements
+        if e is not None
+    ]
 
 
 def _wired(value: Any) -> Any:

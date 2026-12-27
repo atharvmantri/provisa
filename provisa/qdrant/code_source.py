@@ -163,20 +163,25 @@ def connection(
 _INTEGERS = frozenset({"smallint", "integer", "int", "bigint", "int2", "int4", "int8"})
 _FLOATS = frozenset({"float", "double", "real", "float4", "float8"})
 _TEXTS = frozenset({"text", "varchar", "char", "string"})
+_BOOLEANS = frozenset({"boolean", "bool"})
+
+
+def _base(data_type: str) -> str:
+    return data_type.strip().lower().split("(")[0].strip()
 
 
 def decoding(data_type: str) -> str:
     """How the worker reads a value of a column registered as ``data_type``: as the driver's
     ``pipeline_rows._cell`` reads it, with dates as text. Refused by name for a type the driver
     reads no JSON value as (``uuid``, ``datetime``, an array type)."""
-    base = data_type.strip().lower().split("(")[0].strip()
+    base = _base(data_type)
     if base in _INTEGERS:
         return "integer"
     if base in _FLOATS:
         return "double"
     if base in ("numeric", "decimal"):
         return "decimal"
-    if base in ("boolean", "bool"):
+    if base in _BOOLEANS:
         return "boolean"
     if base in ("timestamp", "timestamptz"):
         return "timestamp"
@@ -602,7 +607,9 @@ def reads_part(table: dict, part: exp.Expr) -> bool:
     ``table`` alone) of an engine-answered statement through this code rather than the driver:
     it has no top-k (a similarity search is Qdrant's Query API, the driver's), and each of its
     conditions is a read-context filter sent to Qdrant exactly, so the points read are the
-    driver's."""
+    driver's. A condition on a boolean column is not: an engine may send it as the bare column
+    (PostgreSQL's planner writes ``ok = true`` as ``ok``), which a read context does not carry, so
+    the code would scroll the whole collection; the driver sends it."""
     from provisa.codehost.residual import _wired, conjuncts, predicate
 
     if part.args.get("order") is not None or part.args.get("limit") is not None:
@@ -616,6 +623,9 @@ def reads_part(table: dict, part: exp.Expr) -> bool:
         if found is None:
             return False
         filters.append({"column": found[0], "op": found[1], "value": _wired(found[2])})
+    types = {c["column_name"]: c["data_type"] for c in _value_columns(table)}
+    if any(f["column"] in types and _base(types[f["column"]]) in _BOOLEANS for f in filters):
+        return False
     return bool(filters) and pushed_exactly(table, filters)
 
 

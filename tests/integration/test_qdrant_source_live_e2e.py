@@ -11,13 +11,15 @@
 """Integration: a Qdrant source's collection table read by the engine through its built-in Rust
 code source (REQ-2491), on the qdrant/qdrant image.
 
-The ``test`` instance: an isolated DuckDB server, and a Qdrant this module starts on a leased port
-and removes, reached through a recording proxy of the module's own so every request Qdrant is
-sent is seen. A search over the collection is joined back to the collection under a condition on
-the collection: the engine answers the statement, and the collection's part is read live by the
-code's worker (``Provisa/...`` its user agent), as one scroll whose filter is the condition in
-Qdrant's own form; a point added afterwards is in the very next answer. A part whose condition
-the code does not send exactly is still read through the driver."""
+The ``test`` instance: an isolated server on each of the DuckDB and PostgreSQL engines, and a Qdrant
+this module starts on a leased port and removes, reached through a recording proxy of the module's
+own so every request Qdrant is sent is seen. A search over the collection is joined back to the
+collection under a condition on the collection: the engine answers the statement, and the
+collection's part is read live by the code's worker (``Provisa/...`` its user agent), as scrolls
+whose filter holds the condition in Qdrant's own form -- an equality, an inequality, an IN list
+of values and of point ids, a range -- never a scroll of the whole collection; a point added
+afterwards is in the very next answer. A part whose condition the code does not send exactly is
+still read through the driver."""
 
 # Requirements: REQ-2491
 
@@ -32,6 +34,10 @@ import pytest
 import yaml
 
 from tests.integration.test_qdrant_source_e2e import _DOCS, _Qdrant
+
+#: What each point holds beside its title and language: its pages and whether it is ok.
+_PAGES = {1: 2, 2: 5, 3: 9, 4: 1}
+_OK = {1: True, 2: False, 3: True, 4: False}
 
 pytestmark = [pytest.mark.integration]
 
@@ -97,9 +103,14 @@ class _Recorder:
 
 @pytest.fixture(scope="module")
 def qdrant():
+    from qdrant_client import QdrantClient
+
     q = _Qdrant()
     try:
         q.start()
+        client = QdrantClient(url=q.url)
+        for i, pages in _PAGES.items():
+            client.set_payload("docs", {"pages": pages, "ok": _OK[i]}, points=[i], wait=True)
         yield q
     finally:
         q.stop()
@@ -118,13 +129,14 @@ def _col(name: str, data_type: str, **kw) -> dict:
     return {"name": name, "data_type": data_type, "visible_to": [_ROLE], **kw}
 
 
-@pytest.fixture(scope="module")
-def server(recorder, tmp_path_factory):
+@pytest.fixture(scope="module", params=["duckdb", "pg"])
+def server(request, recorder, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
+    engine = request.param
     search = {"collection": "docs", "query": "@q", "using": "text", "limit": "@k"}
     cfg = {
-        "federation_engine": "duckdb",
+        "federation_engine": engine,
         "auth": {
             "provider": "none",
             "assignments_source": "provisa",
@@ -145,6 +157,8 @@ def server(recorder, tmp_path_factory):
                     _col("id", "bigint", path="@id", is_primary_key=True),
                     _col("title", "varchar"),
                     _col("lang", "varchar"),
+                    _col("pages", "bigint"),
+                    _col("ok", "boolean"),
                 ],
             },
             {
@@ -184,21 +198,29 @@ def server(recorder, tmp_path_factory):
             }
         ],
     }
-    work = tmp_path_factory.mktemp("qdrant_live_e2e")
+    work = tmp_path_factory.mktemp(f"qdrant_live_{engine}")
     path = work / "config.yaml"
     path.write_text(yaml.safe_dump(cfg))
+    owned = []
+    if engine == "pg":
+        from tests.embedded_pg import start_local_postgres
+
+        store = start_local_postgres(fdws=True)
+        owned.append(store)
+        # The engine runs on the store, beside the sidecar on this host.
+        how = {"env": {"PROVISA_MATERIALIZE_URL": store.dsn(), "PROVISA_ENGINE_URL": store.dsn()}}
+    else:
+        how = {"materialize_store_url": f"duckdb:///{work / 'store.duckdb'}"}
     srv = IsolatedServer(
-        "qdrant_live",
-        engine="duckdb",
-        config=str(path),
-        control_plane="own",
-        materialize_store_url=f"duckdb:///{work / 'store.duckdb'}",
+        f"qdrant_live_{engine}", engine=engine, config=str(path), control_plane="own", **how
     )
-    srv.start(timeout=240)
+    srv.start(timeout=300)
     try:
         yield srv
     finally:
         srv.stop_process()
+        for pg in owned:
+            pg.stop()
 
 
 def _rows(server, sql: str) -> list[dict]:
@@ -206,7 +228,7 @@ def _rows(server, sql: str) -> list[dict]:
         f"{server.base_url}/data/sql",
         json={"sql": sql},
         headers={"X-Provisa-Role": _ROLE},
-        timeout=server.request_timeout + 30,
+        timeout=server.request_timeout + 120,
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["data"]["sql"]
@@ -214,26 +236,79 @@ def _rows(server, sql: str) -> list[dict]:
 
 _JOIN = (
     "SELECT d.id, d.title FROM docs_search s JOIN docs d ON d.id = s.id "
-    "WHERE s._nf_q = '[1, 0, 0, 0]' AND s._nf_k = 10 AND d.lang = '{lang}' ORDER BY d.id"
+    "WHERE s._nf_q = '[1, 0, 0, 0]' AND s._nf_k = 10 AND {condition} ORDER BY d.id"
 )
 
 
-def test_the_collection_part_is_read_by_the_codes_worker_in_qdrants_form(server, recorder):
+def _docs(keep) -> list[dict]:
+    return [
+        {"id": i, "title": t}
+        for i, t, lang, _ in _DOCS
+        if keep({"id": i, "lang": lang, "pages": _PAGES[i], "ok": _OK[i]})
+    ]
+
+
+# Each condition on the collection, the points it keeps, and its form in the scroll's filter.
+_SENT = [
+    pytest.param(
+        "d.lang = 'de'",
+        lambda p: p["lang"] == "de",
+        {"key": "lang", "match": {"value": "de"}},
+        id="eq",
+    ),
+    pytest.param(
+        "d.lang <> 'en'",
+        lambda p: p["lang"] != "en",
+        {"must_not": [{"key": "lang", "match": {"value": "en"}}, {"is_empty": {"key": "lang"}}]},
+        id="ne",
+    ),
+    pytest.param(
+        "d.lang IN ('de', 'fr')",
+        lambda p: p["lang"] in ("de", "fr"),
+        {"key": "lang", "match": {"any": ["de", "fr"]}},
+        id="in",
+    ),
+    pytest.param("d.id IN (2, 4)", lambda p: p["id"] in (2, 4), {"has_id": [2, 4]}, id="ids"),
+    pytest.param(
+        "d.pages >= 5",
+        lambda p: p["pages"] >= 5,
+        {"key": "pages", "range": {"gte": 5}},
+        id="range",
+    ),
+]
+
+
+@pytest.mark.parametrize(("condition", "keep", "held"), _SENT)
+def test_the_collection_part_is_read_by_the_codes_worker_in_qdrants_form(
+    server, recorder, condition, keep, held
+):
     since = len(recorder.seen)
-    rows = _rows(server, _JOIN.format(lang="de"))
-    assert rows == [{"id": i, "title": t} for i, t, lang, _ in _DOCS if lang == "de"]
+    rows = _rows(server, _JOIN.format(condition=condition))
+    assert rows == _docs(keep)
     scrolls = recorder.scrolls(since)
     assert scrolls, "the collection's part was read by a scroll"
     assert all(agent.startswith("Provisa/") for agent, _ in scrolls), scrolls
-    musts = [body["filter"]["must"] for _, body in scrolls]
-    assert all({"key": "lang", "match": {"value": "de"}} in must for must in musts), musts
+    # Never the whole collection: every scroll's filter holds the condition, in any order.
+    for _, body in scrolls:
+        must = body["filter"]["must"]
+        if "any" in held.get("match", {}):
+            must = [
+                {**m, "match": {"any": sorted(m["match"]["any"])}}
+                if "any" in m.get("match", {})
+                else m
+                for m in must
+            ]
+        if "has_id" in held:
+            must = [{"has_id": sorted(m["has_id"])} if "has_id" in m else m for m in must]
+        assert held in must, body
     assert all(body["with_vector"] is False for _, body in scrolls), scrolls
 
 
 def test_the_collection_part_is_read_live(server, qdrant):
     from qdrant_client import QdrantClient, models
 
-    assert _rows(server, _JOIN.format(lang="fr")) == []
+    condition = "d.lang = 'fr'"
+    assert _rows(server, _JOIN.format(condition=condition)) == []
     client = QdrantClient(url=qdrant.url)
     client.upsert(
         "docs",
@@ -247,18 +322,20 @@ def test_the_collection_part_is_read_live(server, qdrant):
         wait=True,
     )
     try:
-        assert _rows(server, _JOIN.format(lang="fr")) == [{"id": 9, "title": "Chiens"}]
+        assert _rows(server, _JOIN.format(condition=condition)) == [{"id": 9, "title": "Chiens"}]
     finally:
         client.delete("docs", points_selector=models.PointIdsList(points=[9]), wait=True)
 
 
 def test_a_condition_the_code_does_not_send_exactly_is_read_through_the_driver(server, recorder):
+    """A boolean condition: an engine may send it as the bare column (PostgreSQL does), which the
+    read context does not carry, so the part stays the driver's rather than a whole scroll."""
     since = len(recorder.seen)
     rows = _rows(
         server,
         "SELECT d.id FROM docs_search s JOIN docs d ON d.id = s.id "
-        "WHERE s._nf_q = '[1, 0, 0, 0]' AND s._nf_k = 10 AND d.lang IS NULL",
+        "WHERE s._nf_q = '[1, 0, 0, 0]' AND s._nf_k = 10 AND d.ok = TRUE ORDER BY d.id",
     )
-    assert rows == []
+    assert rows == [{"id": d["id"]} for d in _docs(lambda p: p["ok"])]
     scrolls = recorder.scrolls(since)
     assert scrolls and not any(agent.startswith("Provisa/") for agent, _ in scrolls), scrolls
