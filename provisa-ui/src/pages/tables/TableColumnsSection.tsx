@@ -415,6 +415,7 @@ export function TableColumnsSection({
                   computed={editingTable.computedColumns}
                   shown={page.rows.filter((r) => r.computed).map((r) => r.i)}
                   width={tabWidth}
+                  typed={tab === "type"}
                   onEdit={onComputedChange && setEditingComputed}
                   onChange={onComputedChange}
                 />

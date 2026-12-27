@@ -120,6 +120,7 @@ def test_trino_reads_prometheus_with_its_own_connector():
     assert [type(c) for c in reaches] == [trino_connectors.TrinoPrometheusConnector]
     engine = engine_module.build_trino_engine()
     assert "prometheus" not in engine.code_host_types
+    assert engine.reads_natively("prometheus")
     chosen = engine.connector_for_source(_source("prometheus"))
     assert isinstance(chosen, trino_connectors.TrinoPrometheusConnector)
 
@@ -130,4 +131,29 @@ def test_an_engine_with_no_prometheus_connector_attaches_its_code_host(build):
     a Prometheus source is attached through its built-in code source there."""
     engine = getattr(engine_module, build)()
     assert "prometheus" in engine.code_host_types
+    assert not engine.reads_natively("prometheus")
     assert isinstance(engine.connector_for_source(_source("prometheus")), CodeHost)
+
+
+# -- REQ-2491: Druid, a built-in type Trino reads with its own connector ---------------------------
+
+
+def test_trino_reads_druid_with_its_own_connector():
+    """No patching: Druid is a built-in code type, and Trino keeps its Druid connector."""
+    assert "druid" in ATTACHED_CODE_TYPES
+    engine = engine_module.build_trino_engine()
+    assert "druid" not in engine.code_host_types
+    assert engine.reads_natively("druid")
+    chosen = engine.connector_for_source(_source("druid"))
+    assert isinstance(chosen, trino_connectors.TrinoDruidConnector)
+    reaches = [c for c in trino_connectors.build_trino_connectors() if c.source_type == "druid"]
+    assert [type(c) for c in reaches] == [trino_connectors.TrinoDruidConnector]
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_druid_is_attached_through_the_code_host_elsewhere(build):
+    """An engine with no Druid connector of its own reads it through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "druid" in engine.code_host_types
+    assert not engine.reads_natively("druid")
+    assert isinstance(engine.connector_for_source(_source("druid")), CodeHost)

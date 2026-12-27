@@ -6426,3 +6426,39 @@ def test_a_fixed_lane_with_no_recorded_time_is_named(lane_runner, monkeypatch, t
     durations.write_text(json.dumps(recorded))
     monkeypatch.setattr(lane_runner, "DURATIONS", durations)
     assert "neo4j: no recorded time in seconds.json" in lane_runner.overfull()
+
+
+def _gha_layer_caches(text: str) -> list[str]:
+    """The lines of a workflow or action that put image layers in the Actions cache (a buildx
+    cache-from or cache-to of type=gha, in a `with:` value or a `run:` script). A YAML comment is
+    skipped: it may name what it refuses."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#") and re.search(r"\btype=gha\b", line.split(" #")[0])
+    ]
+
+
+def test_the_guard_finds_a_gha_layer_cache_and_skips_a_comment():
+    assert _gha_layer_caches("    cache-to: type=gha,scope=x,mode=max\n") == [
+        "cache-to: type=gha,scope=x,mode=max"
+    ]
+    assert _gha_layer_caches("  run: docker buildx build --cache-from type=gha .\n") == [
+        "run: docker buildx build --cache-from type=gha ."
+    ]
+    assert _gha_layer_caches("    # no type=gha layer cache here\n") == []
+    assert _gha_layer_caches("    cache-to: type=registry,ref=r  # not type=gha\n") == []
+
+
+def test_no_workflow_or_action_keeps_image_layers_in_the_actions_cache():
+    """REQ-1989: no Docker image layers in the Actions cache, on any branch. The cluster lane's
+    type=gha cache (mode=max) was 4.49 GB of a 10 GB store that stood at 10.39 GB on 2026-12-24,
+    so other entries were evicted; and it never hit, a dispatched branch reading only its own
+    ref's entries and main's (release 522 run 51885713219 and nightly run 51940760688: no layer
+    CACHED, 689 s and 736 s spent writing the cache)."""
+    found = [
+        f"{path.relative_to(REPO)}: {line}"
+        for path in [*WORKFLOWS, *ACTIONS]
+        for line in _gha_layer_caches(path.read_text())
+    ]
+    assert found == []
