@@ -163,6 +163,21 @@ class TextScanSettings:
         }
 
 
+def without_entity(block: Mapping[str, Any], entity: str) -> dict[str, Any]:
+    """The org's ``text_scan`` block with no type resolving against ``entity``."""
+
+    def left(listed: "str | list[str] | None") -> list[str]:
+        # REQ-2282 (amended 2026-12-26): a setting saved when a type took one entity names it alone.
+        names = [listed] if isinstance(listed, str) else listed or []
+        return [name for name in names if name != entity]
+
+    types = {
+        key: {**given, "resolve_against": left(given.get("resolve_against"))}
+        for key, given in (block.get("types") or {}).items()
+    }
+    return {**block, "types": types}
+
+
 def parse_settings(
     block: Mapping[str, Any] | None, entity_names: Iterable[str]
 ) -> TextScanSettings:

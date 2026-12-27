@@ -2814,11 +2814,17 @@ async def _mark_retired(
     # term takes its entity with it, retired with the same who, when and why.
     from provisa.core.schema_org import entities
 
-    await conn.execute_core(
-        update(entities)
-        .where((entities.c.term_id == term_id) & entities.c.retired.is_(False))
-        .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
-    )
+    in_service = (entities.c.term_id == term_id) & entities.c.retired.is_(False)
+    entity = (await conn.execute_core(select(entities.c.name).where(in_service))).fetchone()
+    if entity is not None:
+        await conn.execute_core(
+            update(entities)
+            .where(in_service)
+            .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
+        )
+        from provisa.entities.store import resolve_no_longer_against
+
+        await resolve_no_longer_against(conn, entity.name, by=by)
     if successor is not None:
         await add_edge(conn, successor, term_id, "REPLACES")
     model_change.name(  # REQ-1524
