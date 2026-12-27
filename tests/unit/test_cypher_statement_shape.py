@@ -281,12 +281,18 @@ _ID = "550e8400-e29b-41d4-a716-44665544000{}"
             ["2024-01-01", "2024-01-02", "2024-01-03"],
             [datetime.date(2024, 1, 2), datetime.date(2024, 1, 3)],
         ),
-        # A date against a timestamp: its midnight. A date and time with no offset the translator
-        # writes as a TIMESTAMP cast (REQ-409) and a parameter as none: its proof keeps it per text.
+        # A date against a timestamp: its midnight.
         (
             "o.stamp > '{}'",
             ["2024-01-01", "2024-01-02", "2024-01-03"],
             [datetime.datetime(2024, 1, 2), datetime.datetime(2024, 1, 3)],
+        ),
+        # A date and time with no offset, which the translator writes as a TIMESTAMP cast
+        # (REQ-409): the timestamp bound in its place, one plan for every value.
+        (
+            "o.stamp > '{}'",
+            ["2024-01-01 10:00:00", "2024-01-02T10:00:00", "2024-01-03 10:00:00.5"],
+            [datetime.datetime(2024, 1, 2, 10), datetime.datetime(2024, 1, 3, 10, 0, 0, 500000)],
         ),
     ],
 )
@@ -309,10 +315,10 @@ async def test_a_date_is_bound_as_its_column_s_type(pipe, send, where, values, b
             ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 02:00:00+00:00"],
         ),
         ("o.ref = '{}'", [_ID.format(1), _ID.format(2), _ID.format(3)]),
-        # A date and time with no offset: the translator writes it as a TIMESTAMP cast (REQ-409)
-        # and a parameter as none, so its proof keeps it per text.
+        # A date and time with no offset against a text column: the translator compares the text
+        # with the TIMESTAMP it writes (REQ-409), which the text bound in its place is not.
         (
-            "o.stamp > '{}'",
+            "o.region = '{}'",
             ["2024-01-01 10:00:00", "2024-01-02 10:00:00", "2024-01-03 10:00:00"],
         ),
     ],
