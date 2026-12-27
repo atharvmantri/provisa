@@ -1380,6 +1380,65 @@ def test_a_parametrized_id_names_its_test(runner, monkeypatch):
     assert [e["lane"] for e in runner.matrix("core")["include"]] == ["core", "neo4j"]
 
 
+_TWO_TESTS = """
+import pytest
+
+pytestmark = [pytest.mark.integration]
+
+
+def test_one():
+    pass
+
+
+def test_two():
+    pass
+"""
+
+
+def test_a_targeted_run_longer_than_a_core_shard_is_dealt_into_shards_that_each_fit(
+    runner, monkeypatch
+):
+    # Run 52060431429 (fix/hot-promote-on-read): 41 named files ran as one core job, and its lane
+    # budget ran out with 73 of 548 tests never started. A targeted run of a planned lane is dealt
+    # out by measured time, as the whole lane is.
+    files = [f"tests/integration/test_long_{i}.py" for i in range(5)]
+    for f in files:
+        (runner.REPO / f).write_text(_TWO_TESTS)
+    capacity = runner.capacity_s("core")
+    seconds = {f: capacity * 0.4 for f in files}
+    monkeypatch.setattr(runner, "recorded_seconds", lambda lane: seconds)
+    split = [f"{files[4]}::test_one", f"{files[4]}::test_two"]
+    named = [*files[:4], *split]
+    monkeypatch.setenv("PROVISA_LANE_TESTS", " ".join(named))
+    include = runner.matrix("core")["include"]
+    assert [(e["lane"], e["shard"]) for e in include] == [
+        ("core", "1/3"),
+        ("core", "2/3"),
+        ("core", "3/3"),
+    ]
+    parts = [runner.targets("core", f"{k}/3") for k in (1, 2, 3)]
+    assert sorted(t for p in parts for t in p) == sorted(named)  # every named test once
+    for part in parts:
+        assert runner.shard_load(list({t.split("::", 1)[0]: 0 for t in part}), seconds) <= capacity
+    assert any(part[-2:] == split for part in parts)  # a file's named tests stay together
+    calls = _ran(runner, monkeypatch)
+    assert runner.main(["core", "--shard", "2/3"]) == 0
+    assert calls[0][3 : calls[0].index("-m", 3)] == parts[1]
+    with pytest.raises(ValueError, match="2 shards"):
+        runner.targets("core", "1/2")
+
+
+def test_a_targeted_run_a_core_shard_holds_is_one_job(runner, monkeypatch):
+    files = [f"tests/integration/test_long_{i}.py" for i in range(2)]
+    for f in files:
+        (runner.REPO / f).write_text(_TWO_TESTS)
+    seconds = {f: runner.capacity_s("core") * 0.4 for f in files}
+    monkeypatch.setattr(runner, "recorded_seconds", lambda lane: seconds)
+    monkeypatch.setenv("PROVISA_LANE_TESTS", " ".join(files))
+    assert [(e["lane"], e["shard"]) for e in runner.matrix("core")["include"]] == [("core", "")]
+    assert runner.targets("core", None) == files
+
+
 def test_a_targeted_run_naming_a_missing_file_is_refused(monkeypatch):
     runner = _runner()
     monkeypatch.setenv("PROVISA_LANE_TESTS", "tests/integration/test_no_such_file.py::test_x")
