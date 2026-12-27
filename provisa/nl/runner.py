@@ -1018,8 +1018,8 @@ def _graphql_correction(query: str, sql_error: str | None) -> str:  # REQ-355, R
         s for s in operation.selection_set.selections if isinstance(s, FieldNode)
     ).name.value
     shape = (
-        " A group-by groups only by its root type's own columns, named in by: [...]; to group by "
-        "a related type's column, root the query at that type's own group-by field."
+        " A group-by groups only by its root type's own columns, named in by: [...]; a related "
+        "type's fields go under nodes."
         if root.endswith(("_group_by", "GroupBy"))
         else ""
     )
