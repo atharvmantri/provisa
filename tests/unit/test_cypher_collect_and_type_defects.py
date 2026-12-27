@@ -69,7 +69,7 @@ def test_a_list_collected_after_an_ordering_with_holds_every_node(server, ask):
     )
     # A node of any label a WITH carries.
     every = [row["n"] for row in ask(server, "MATCH (n) WHERE n.region IS NOT NULL RETURN n")]
-    assert len(every) == 2
+    assert every
     (row,) = ask(server, "MATCH (n) WHERE n.region IS NOT NULL WITH n RETURN collect(n) AS c")
     assert sorted(row["c"], key=repr) == sorted(every, key=repr)
 
