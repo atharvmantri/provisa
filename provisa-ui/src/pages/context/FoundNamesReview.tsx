@@ -166,6 +166,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
             <FilterLine
               filter={
                 <FilterInput
+                  testId="found-names-filter"
                   value={search}
                   onChange={setSearch}
                   placeholder={t("entitiesPage.foundNames.filterPlaceholder")}
