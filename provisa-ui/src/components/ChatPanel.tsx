@@ -43,6 +43,7 @@ import { ChatConversation } from "./ChatConversation";
 import { ChatChoice, ChatDialogs } from "./ChatRequests";
 import { FormFooter } from "./form/FormLayout";
 import { Tip } from "./Tip";
+import { InlinePollyBox } from "./InlinePolly";
 import { starterKeys } from "./pollyStarters";
 import { useScreenGlance } from "../mcp/screenState";
 
@@ -73,6 +74,7 @@ export function ChatPanel() {
     openPolly,
     closePolly,
     shownExchange,
+    inlineAsk,
   } = usePolly();
 
   // Resizable width (REQ-1795), persisted per browser so it survives closing/reopening the
@@ -124,6 +126,11 @@ export function ChatPanel() {
     push(question, answer);
   }, [shownExchange]);
 
+  // REQ-2436: the inline box, with this panel's session.
+  const inline = inlineAsk && (
+    <InlinePollyBox key={inlineAsk.id} ask={inlineAsk} session={session} />
+  );
+
   // REQ-2432: Polly hints. The launcher on screen (Polly closed) is where a hint can show; one
   // ends when she opens or the reader leaves the page whose results it names.
   const hint = usePollyHint();
@@ -142,6 +149,18 @@ export function ChatPanel() {
   if (!open) {
     return (
       <>
+        {inline}
+        {/* REQ-2436: what she asks the reader while the panel is closed (an inline ask's turn, still
+            running after its box closed) is asked over the page, so the turn never waits unseen. */}
+        <ChatDialogs session={session} polly />
+        {session.choiceState !== null && (
+          <Box
+            {...{ [POLLY_ATTR]: "choice" }}
+            style={{ position: "fixed", inset: 0, zIndex: POLLY_Z }}
+          >
+            <ChatChoice session={session} />
+          </Box>
+        )}
         {/* REQ-2432: the hint's sentence is announced once, politely, so the sparkle is never the
             only signal. The region is on screen before the sentence goes into it. */}
         <VisuallyHidden role="status" aria-live="polite" data-testid="polly-hint-announce">
@@ -299,6 +318,7 @@ export function ChatPanel() {
         <ChatChoice session={session} />
       </Box>
       <ChatDialogs session={session} polly />
+      {inline}
     </>
   );
 }
