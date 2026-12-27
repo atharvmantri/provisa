@@ -587,7 +587,7 @@ def _rule_sql(resolved: list[dict], role: str) -> str | None:
 
 def test_a_role_not_served_an_input_column_reads_none_of_its_edges():
     out = with_link_rules([], _tables(["r"], hidden="kind"), [_INPUT], _roles("r"))
-    assert _rule_sql(out, "r") == "source_ref <> 'level2#4'"
+    assert _rule_sql(out, "r") == "(source_ref IN ('level2#4')) AND (source_ref <> 'level2#4')"
 
 
 def test_a_row_rule_on_the_input_table_is_a_semi_join_on_the_source_row():
