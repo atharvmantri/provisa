@@ -73,6 +73,7 @@ class _Worker:
         self._call(self.listener.stop())
         self.loop.call_soon_threadsafe(self.loop.stop)
         self._thread.join(timeout=10)
+        self.loop.close()  # its epoll and self-pipe
 
 
 def _get(port: int, headers: dict | None = None) -> dict:

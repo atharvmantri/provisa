@@ -176,6 +176,7 @@ class _Served:
             self.call(self.listener.stop())
             self.loop.call_soon_threadsafe(self.loop.stop)
             self._thread.join(timeout=10)
+        self.loop.close()  # its epoll, eventfd, io_uring rings and pipes
 
 
 @pytest.fixture
