@@ -33,6 +33,11 @@ export interface CanvasTableCardProps {
   onStartConnect: (colName: string) => void;
   /** Absent where the canvas selects no columns. */
   selection?: ColumnSelection;
+  /** REQ-2429: the table's name where it is not ``ct.tableName`` (a table a statement reads is
+   * keyed by the name the statement calls it). */
+  label?: string;
+  /** The alias the statement reads the table under, shown whole however long the name is. */
+  alias?: string;
 }
 
 function Box({ state }: { state: "on" | "off" | "some" }) {
@@ -85,6 +90,8 @@ export function CanvasTableCard({
   onRemove,
   onStartConnect,
   selection,
+  label,
+  alias,
 }: CanvasTableCardProps) {
   const { t } = useTranslation();
   const dragRef = useRef<{
@@ -126,6 +133,7 @@ export function CanvasTableCard({
 
   return (
     <div
+      data-testid={`canvas-table-card-${ct.tableName}`}
       style={{
         position: "absolute",
         left: ct.x,
@@ -150,6 +158,7 @@ export function CanvasTableCard({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          gap: 6,
           padding: "0 8px",
           borderRadius: "5px 5px 0 0",
           cursor: "grab",
@@ -162,10 +171,26 @@ export function CanvasTableCard({
           c="inherit"
           fz="0.78rem"
           fw={600}
+          title={label === undefined ? ct.tableName : label}
+          data-testid="canvas-table-card-name"
           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
         >
-          {ct.tableName}
+          {label === undefined ? ct.tableName : label}
         </Text>
+        {alias !== undefined && (
+          <Text
+            span
+            c="inherit"
+            fz="0.7rem"
+            ff="monospace"
+            px={5}
+            title={t("sqlCanvasTableCard.aliasTitle", { alias })}
+            data-testid="canvas-table-card-alias"
+            style={{ flexShrink: 0, borderRadius: 3, background: "rgba(255,255,255,0.22)" }}
+          >
+            {alias}
+          </Text>
+        )}
         <ActionIcon
           type="button"
           variant="transparent"

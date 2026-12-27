@@ -102,6 +102,7 @@
     "statementTab": "Resultaat {{n}} · {{name}}",
     "statementTabUnnamed": "Resultaat {{n}}",
     "statementFailed": "mislukt",
-    "commands": "Resultaatopdrachten"
+    "commands": "Resultaatopdrachten",
+    "sortByCol": "Sorteren op {{label}}"
   }
 }

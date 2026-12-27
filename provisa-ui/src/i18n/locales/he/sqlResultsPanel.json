@@ -103,6 +103,7 @@
     "statementTab": "תוצאה {{n}} · {{name}}",
     "statementTabUnnamed": "תוצאה {{n}}",
     "statementFailed": "נכשל",
-    "commands": "פקודות תוצאות"
+    "commands": "פקודות תוצאות",
+    "sortByCol": "מיון לפי {{label}}"
   }
 }

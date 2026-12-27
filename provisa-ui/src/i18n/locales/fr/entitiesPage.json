@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entités",
       "aliases": "Revue des alias",
+      "names": "Noms trouvés",
       "settings": "Paramètres"
     },
     "viewErd": "Afficher l'ERD",
@@ -201,6 +202,42 @@
         "column": "{{column}} (alias de deux noms)",
         "mention": "Texte analysé"
       }
+    },
+    "foundNames": {
+      "title": "Noms trouvés dans le texte",
+      "help": "Les noms que le modèle statistique a trouvés dans le texte analysé. Un type réglé sur Revue envoie ici chaque nouveau nom, avec le choix attendu en suggestion. Un type réglé sur Ajouter n'envoie que les noms ambigus, ceux qui pourraient relever de l'une ou l'autre de vos entités. Faites d'un nom une ligne d'une ou plusieurs entités, un alias d'une ligne existante, ou conservez-le comme son propre type. La prochaine analyse relie ses mentions, et les documents suivants appliquent la même décision.",
+      "stewardsOnly": "Les stewards du domaine Entités décident des noms trouvés dans le texte.",
+      "columnName": "Nom",
+      "columnType": "Type",
+      "columnState": "Statut",
+      "columnConfidence": "Confiance",
+      "columnMentions": "Mentions",
+      "columnExamples": "Trouvé sous la forme",
+      "state": {
+        "waiting": "En attente",
+        "added": "Ajouté",
+        "rejected": "Rejeté"
+      },
+      "reject": "Rejeter ({{count}})",
+      "rejected": "Noms rejetés : {{count}}.",
+      "empty": "Aucun nom trouvé dans le texte.",
+      "hidden": "Noms trouvés dans des textes que vous ne pouvez pas lire : {{count}}.",
+      "columnResolved": "Résolu en",
+      "keep": "Conserver comme son type ({{count}})",
+      "accept": "Accepter les suggestions ({{count}})",
+      "add": "Ajouter à…",
+      "alias": "Alias de…",
+      "decided": "Noms décidés : {{count}}.",
+      "addLabel": "Entités",
+      "addHelp": "Chaque nom devient une ligne de chaque entité choisie. Les entités fermées n'acceptent pas de nouvelles lignes.",
+      "aliasEntityLabel": "Entité",
+      "aliasEntityHelp": "Où se trouve le nom qu'il représente : l'une de vos entités, ou les noms conservés comme ce type.",
+      "aliasNameLabel": "Représente",
+      "aliasNameHelp": "Un nom conservé comme ce type.",
+      "suggested": "Suggestion : {{what}}",
+      "aliasTarget": "{{entity}} (alias de {{name}})",
+      "filterPlaceholder": "Filtrer les noms",
+      "noMatch": "Aucun nom trouvé ne correspond au filtre."
     },
     "definedTitle": "Défini dans",
     "newTitle": "Nouvelle entité",

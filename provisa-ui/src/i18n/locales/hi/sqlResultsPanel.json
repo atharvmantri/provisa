@@ -102,6 +102,7 @@
     "statementTab": "परिणाम {{n}} · {{name}}",
     "statementTabUnnamed": "परिणाम {{n}}",
     "statementFailed": "विफल",
-    "commands": "परिणाम आदेश"
+    "commands": "परिणाम आदेश",
+    "sortByCol": "{{label}} के अनुसार क्रमबद्ध करें"
   }
 }

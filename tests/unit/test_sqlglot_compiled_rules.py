@@ -113,10 +113,11 @@ def _bases(path: Path) -> list[tuple[str, type]]:
 
 
 def test_a_subclass_of_a_compiled_sqlglot_class_is_compiled_with_it() -> None:
-    """Anywhere else its import raises ``interpreted classes cannot inherit from compiled``."""
+    """Anywhere else its import, or its first instance, raises ``interpreted classes cannot
+    inherit from compiled``: in a test as in Provisa, as CI runs the unit suite on the build."""
     refused = [
         where
-        for path in sorted((_ROOT / "provisa").rglob("*.py"))
+        for path in sorted([*(_ROOT / "provisa").rglob("*.py"), *(_ROOT / "tests").rglob("*.py")])
         if path not in _COMPILED
         for where, base in _bases(path)
         if issubclass(base, _COMPILED_BASES)

@@ -93,7 +93,9 @@
     "crosswalkTitle": "लागू न हुई MDM क्रॉसवॉक पंक्तियाँ",
     "crosswalkCount": "लागू न हुई पंक्तियाँ",
     "crosswalkRow": "{{domain}} में {{entity}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "{{domain}} में कोई एंटिटी नहीं: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "सेवा में किसी एंटिटी का नाम नहीं देती (मास्टर आईडी {{master}})",
       "no_master_id": "कोई मास्टर आईडी नहीं",
       "unknown_table": "इस नाम की कोई तालिका एंटिटी को डेटा नहीं देती (मास्टर आईडी {{master}})",
       "unknown_columns": "तालिका में ऐसे कॉलम नहीं हैं (मास्टर आईडी {{master}})",

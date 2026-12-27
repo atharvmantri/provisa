@@ -225,11 +225,13 @@ async def crosswalks_of(
     sources: Iterable[dict],
     mapped: dict[int, MappedTable],
     table_node: Callable[[dict], Awaitable[exp.Table]],
+    entities: tuple[str, ...] | None,
 ) -> tuple[tuple[Crosswalk, ...], tuple[CrosswalkTable, ...]]:
     """The ``marked`` tables as the build of the entity fed by ``sources`` reads them (``mapped``:
     :func:`mapped_tables` of every source), and the tables each domain's observations are read
     from. A table built from the entities themselves is never one of its sources, so a crosswalk
-    row never names one."""
+    row never names one. ``entities``: every entity in service where this build lists the rows
+    naming none of them (``Crosswalk.entities``), else None."""
     mine = {s["table_id"]: s for s in sources}
     tables = tuple(mapped[i] for i in sorted(mine))
     walks: list[Crosswalk] = []
@@ -247,6 +249,7 @@ async def crosswalks_of(
             ),
             columns=m.columns,
             tables=tables,
+            entities=entities,
         )
         walks.append(walk)
         for domain in sorted(walk.domains):

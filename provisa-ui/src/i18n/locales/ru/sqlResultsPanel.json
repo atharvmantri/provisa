@@ -104,6 +104,7 @@
     "statementTab": "Результат {{n}} · {{name}}",
     "statementTabUnnamed": "Результат {{n}}",
     "statementFailed": "ошибка",
-    "commands": "Команды результатов"
+    "commands": "Команды результатов",
+    "sortByCol": "Сортировать по {{label}}"
   }
 }

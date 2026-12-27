@@ -103,6 +103,7 @@
     "statementTab": "Résultat {{n}} · {{name}}",
     "statementTabUnnamed": "Résultat {{n}}",
     "statementFailed": "échec",
-    "commands": "Commandes des résultats"
+    "commands": "Commandes des résultats",
+    "sortByCol": "Trier par {{label}}"
   }
 }
