@@ -307,6 +307,8 @@ _BATCHES = {
     "mixed": [{"v": 1}, {"v": "a"}],
     "strings": [{"v": "1"}, {"v": "true"}],
     "lists": [{"v": [1, -2]}, {"v": [3]}],
+    # A keyword as a property's name: row.order is a property, no ORDER BY.
+    "keyword": [{"order": 1}, {"order": 2}],
 }
 
 
@@ -328,7 +330,7 @@ async def test_a_batch_of_rows_is_carried_as_it_was_given(ada, monkeypatch, dbs,
     assert _kept_as(again) == kept
 
 
-@pytest.mark.parametrize("key", ["order", "set", "a b"])
+@pytest.mark.parametrize("key", ["order", "set", "a b", "a:b"])
 async def test_a_maps_key_is_carried_as_it_was_given(ada, monkeypatch, dbs, key):
     state, h = ada
     await _run(state, h, "CREATE (:N)")
