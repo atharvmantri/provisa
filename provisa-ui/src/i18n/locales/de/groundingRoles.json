@@ -8,7 +8,8 @@
       "key": "Maßgeblicher Schlüssel",
       "locator": "Identitätsbeziehung"
     },
-    "none": "Keine Quelle",
+    "none": "Weglassen",
+    "keepAttribute": "Attribut (Wert behalten, kein Abgleich)",
     "undecided": "Nicht entschieden",
     "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
     "typeUnknown": "Typ unbekannt",

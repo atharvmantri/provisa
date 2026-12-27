@@ -206,6 +206,15 @@ def _check_yields(called: str, command: dict, yields: list[str]) -> None:
 
 
 async def put_service_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr:  # REQ-2402
+    """``tree`` with each SPARQL SERVICE call replaced by its command's rows (:func:`_service_rows`),
+    the agents the statement calls sharing one budget (REQ-2478)."""
+    from provisa.api.mcp.polly_helpers import one_budget
+
+    with one_budget(state, role_id):
+        return await _service_rows(tree, role_id, state)
+
+
+async def _service_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr:
     """``tree`` with each SPARQL SERVICE call replaced by its command's rows, in ``tree`` itself.
     One SERVICE clause is in every UNION ALL part its query is read in, so calls alike run once:
     a SERVICE only reads (sparql_commands). The columns are the command's declared ones; one the
@@ -283,6 +292,17 @@ async def _rows_for_nodes(
 
 
 async def put_command_rows(
+    tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any] = ()
+) -> exp.Expr:
+    """``tree`` with each composed command call replaced by the command's rows
+    (:func:`_command_rows`), the agents the statement calls sharing one budget (REQ-2478)."""
+    from provisa.api.mcp.polly_helpers import one_budget
+
+    with one_budget(state, role_id):
+        return await _command_rows(tree, role_id, state, given)
+
+
+async def _command_rows(
     tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any] = ()
 ) -> exp.Expr:
     """``tree`` with each composed command call replaced by the command's rows, the command run
