@@ -53,13 +53,11 @@ _SQL = (
 def _graphql(said: str) -> str:
     """The shape the screenshot's model wrote, in the names the SDL it was sent gives: the
     inquiries group-by root, grouped by its pet key, each group's rows with their pet's species."""
-    root = re.search(r"\b(\w*inquiries_group_by)\(", said)
+    # The SDL's field, by its typed by: argument -- the prompt's own example names the root too.
+    root = re.search(r"\b(\w*inquiries_group_by)\(\s*by:\s*\[(\w+)!\]!", said)
     assert root is not None, "the SDL sent names no inquiries group-by root"
-    args = said[root.end() :].split(")", 1)[0]
-    by_enum = re.search(r"\bby:\s*\[(\w+)!\]!", args)
-    assert by_enum is not None, args
-    values = re.search(r"enum " + by_enum.group(1) + r"\s*\{([^}]*)\}", said)
-    assert values is not None, by_enum.group(1)
+    values = re.search(r"enum " + root.group(2) + r"\s*\{([^}]*)\}", said)
+    assert values is not None, root.group(2)
     (pet_key,) = [
         v for v in re.findall(r"\b\w+\b", values.group(1)) if v.lower() in ("pet_id", "petid")
     ]
