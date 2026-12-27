@@ -14,11 +14,11 @@
       "webhook_not_found": "Вебхук '{{name}}' не найден",
       "written_table_not_registered": "'{{table}}' не является зарегистрированной таблицей источника '{{source_id}}'",
       "function_exists": "Функция '{{name}}' уже существует",
-      "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'",
       "webhook_exists": "Вебхук '{{name}}' уже существует",
       "mask_constant_not_text": "Константная маска на нетекстовом столбце читается как NULL; сохранить можно только NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' — системная команда: её определение нельзя изменить",
-      "system_command_not_found": "'{{name}}' не является системной командой"
+      "system_command_not_found": "'{{name}}' не является системной командой",
+      "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'"
     },
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
@@ -218,6 +218,9 @@
       "defined_table_range_invalid": "Диапазон времени {{range}} не является числом, за которым следует s, m, h или d, например 1h.",
       "defined_table_engine_reads_live": "Этот движок читает {{source_type}} через собственный коннектор, в котором нет заданных таблиц. Выберите таблицу из списка.",
       "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована.",
+      "mdm_no_rule": "Выберите таблицу, которой соответствует хотя бы одна система.",
+      "mdm_rule_stale": "Таблица или её сущность изменилась после этого предложения: {{what}} больше нет. Запустите обнаружение снова.",
+      "mdm_sql_refused": "Не удаётся прочитать SQL: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
@@ -1191,14 +1194,18 @@
     "agents": {
       "database_unavailable": "Плоскость управления недоступна",
       "not_found": "Нет агента с именем {{name}}",
-      "no_chat_page": "У агента {{name}} нет страницы чата",
       "invalid": "Агент недействителен: {{reason}}",
       "unknown_reference": "Агент ссылается на несуществующий объект ({{kind}}): {{names}}",
       "change_not_permitted": "Это изменит агента {{name}}: для этого нужно право {{right}} в {{domains}}",
       "setting_refused": "Настройка {{setting}} не сохранена: {{reason}}",
+      "no_chat_page": "У агента {{name}} нет страницы чата",
+      "name_taken": "Не сохранено: {{reason}}",
+      "no_widget": "На странице {{name}} нет блока {{at}}",
+      "no_source": "Блок {{at}} страницы {{name}} не читает строки из собственного источника",
+      "value_refused": "Значение страницы отклонено: {{reason}}",
+      "widget_refused": "В данных этого виджета отказано: {{reason}}",
       "no_page": "У агента {{name}} нет страницы: он вызывается как команда",
       "uses_itself": "Не сохранено: агент использовал бы сам себя: {{circle}}",
-      "name_taken": "Не сохранено: {{reason}}",
       "in_use": "Не удалено: {{reason}}",
       "call_refused": "Агент {{name}}: {{reason}}",
       "call_failed": "Агент {{name}} не дал ответа: {{reason}}",

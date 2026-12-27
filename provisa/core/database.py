@@ -78,7 +78,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
-from provisa.core import registry_generation, request_deadline
+from provisa.core import connection_call, registry_generation, request_deadline
 from provisa.core.statement_cache import StatementCache
 from provisa.core.sync_pool import POOL_IDLE_S, kept_pool, watch_sqlalchemy_pools
 from provisa.core.url_redaction import shown_address  # REQ-1575
@@ -2756,6 +2756,8 @@ def _signed_in(url: str, make: Callable[[], Engine]) -> Engine:
     _logins[engine] = login
     event.listen(engine, "do_connect", login.hold)
     event.listen(engine, "engine_disposed", login.release)
+    # REQ-2410: watched as it is built, before any thread connects through it.
+    connection_call.watch(engine)
     return engine
 
 

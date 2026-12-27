@@ -14,11 +14,11 @@
       "webhook_not_found": "वेबहुक '{{name}}' नहीं मिला",
       "written_table_not_registered": "'{{table}}' स्रोत '{{source_id}}' की पंजीकृत तालिका नहीं है",
       "function_exists": "फ़ंक्शन '{{name}}' पहले से मौजूद है",
-      "agent_exists": "एक एजेंट, जो कमांड भी है, का नाम '{{name}}' है",
       "webhook_exists": "वेबहुक '{{name}}' पहले से मौजूद है",
       "mask_constant_not_text": "गैर-टेक्स्ट कॉलम पर स्थिरांक मास्क NULL के रूप में पढ़ा जाता है; केवल NULL सहेजा जा सकता है: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' एक सिस्टम कमांड है: इसकी परिभाषा संपादित नहीं की जा सकती",
-      "system_command_not_found": "'{{name}}' सिस्टम कमांड नहीं है"
+      "system_command_not_found": "'{{name}}' सिस्टम कमांड नहीं है",
+      "agent_exists": "एक एजेंट, जो कमांड भी है, का नाम '{{name}}' है"
     },
     "ai_models": {
       "vector_model_fields_required": "प्रत्येक vector_models प्रविष्टि के लिए id, provider और dimensions आवश्यक हैं",
@@ -218,6 +218,9 @@
       "defined_table_range_invalid": "समय सीमा {{range}} ऐसी संख्या नहीं है जिसके बाद s, m, h या d हो, जैसे 1h।",
       "defined_table_engine_reads_live": "यह इंजन {{source_type}} को अपने कनेक्टर से पढ़ता है, जिसमें परिभाषित टेबल नहीं होतीं। सूची से टेबल चुनें।",
       "defined_table_registered": "इस स्रोत की टेबल {{table}} पहले से पंजीकृत है।",
+      "mdm_no_rule": "वह तालिका चुनें जिससे कम से कम एक सिस्टम मैप होता है।",
+      "mdm_rule_stale": "इस सुझाव के बाद तालिका या उसकी एंटिटी बदल गई: {{what}} अब वहाँ नहीं है। डिस्कवरी फिर से चलाएँ।",
+      "mdm_sql_refused": "SQL पढ़ा नहीं जा सकता: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
@@ -1191,14 +1194,18 @@
     "agents": {
       "database_unavailable": "कंट्रोल प्लेन तक पहुँचा नहीं जा सकता",
       "not_found": "{{name}} नाम का कोई एजेंट नहीं",
-      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है",
       "invalid": "एजेंट मान्य नहीं है: {{reason}}",
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
       "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
       "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}",
+      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है",
+      "name_taken": "सहेजा नहीं गया: {{reason}}",
+      "no_widget": "{{name}} के पेज में ब्लॉक {{at}} नहीं है",
+      "no_source": "{{name}} के पेज का ब्लॉक {{at}} अपने किसी स्रोत से पंक्तियाँ नहीं पढ़ता",
+      "value_refused": "पेज का एक मान अस्वीकार किया गया: {{reason}}",
+      "widget_refused": "इस विजेट का डेटा अस्वीकार किया गया: {{reason}}",
       "no_page": "एजेंट {{name}} का कोई पेज नहीं है: इसे कमांड के रूप में कॉल किया जाता है",
       "uses_itself": "सहेजा नहीं गया: एजेंट स्वयं का उपयोग करेगा: {{circle}}",
-      "name_taken": "सहेजा नहीं गया: {{reason}}",
       "in_use": "हटाया नहीं गया: {{reason}}",
       "call_refused": "एजेंट {{name}}: {{reason}}",
       "call_failed": "एजेंट {{name}} ने कोई उत्तर नहीं दिया: {{reason}}",
