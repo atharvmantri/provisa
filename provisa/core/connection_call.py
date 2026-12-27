@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
-# Canary: 07f79f34-32da-411b-9be2-ad40e02b882b
+# Canary: 59b04710-b647-4ef1-9c27-d8b1e8c008d1
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -8,14 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""What a PostgreSQL engine tells the store call of the thread that uses it (REQ-2410): which
-connection the thread uses, from the pool's check of it, before it is handed out, until it is
-given back; and how long a connection attempt may take.
+"""The call a thread makes to a store, told which connections it uses (REQ-2410).
 
-The engine is told when it is built, before anything else holds it. SQLAlchemy's listeners are not
-to be added while another thread runs them: a listener added while another thread opens a
-connection changes what that thread is running (``deque mutated during iteration``). The call
-itself is :mod:`provisa.audit.store_call`'s."""
+Every PostgreSQL engine Provisa builds is watched from when it is built (:func:`watch`), before
+any thread connects through it: SQLAlchemy's lists of an engine's listeners are not safe to change
+while another thread runs them, so a listener added to an engine in use can stop that thread's
+connection (``deque mutated during iteration``). A thread with a call bound (:func:`bind`) is
+told each connection its engines check, hand out, open and take back; a thread with none is told
+nothing.
+"""
 
 # Requirements: REQ-2410
 
@@ -24,7 +25,6 @@ from __future__ import annotations
 import math
 import threading
 import time
-import weakref
 from typing import Any, Protocol
 
 from sqlalchemy import event
@@ -34,10 +34,10 @@ from sqlalchemy.engine import Engine
 _CONNECT_S = 2
 
 
-class StoreCall(Protocol):
-    """The store call a thread is in."""
+class Call(Protocol):
+    """What a thread's call is told."""
 
-    #: When it ends, on the monotonic clock.
+    #: When the call is over, on the monotonic clock.
     ends: float
 
     def uses(self, conn: Any) -> None: ...
@@ -46,56 +46,56 @@ class StoreCall(Protocol):
 
 
 class _Here(threading.local):
-    call: StoreCall | None = None
+    call: Call | None = None
 
 
-#: The store call of this thread, set by :func:`provisa.audit.store_call.store_call`.
-here = _Here()
+_here = _Here()
 
-_watched: "weakref.WeakSet[Engine]" = weakref.WeakSet()
+
+def bind(call: Call) -> None:
+    """``call`` is told this thread's connections until :func:`unbind`."""
+    _here.call = call
+
+
+def unbind() -> None:
+    """This thread's connections are told to no call."""
+    _here.call = None
 
 
 def _uses(conn: Any, *_event: Any) -> None:
-    if here.call is not None:
-        here.call.uses(conn)
+    if _here.call is not None:
+        _here.call.uses(conn)
 
 
 def _returns(conn: Any, _record: Any) -> None:
-    if here.call is not None and conn is not None:
-        here.call.returns(conn)
+    if _here.call is not None and conn is not None:
+        _here.call.returns(conn)
 
 
 def _connects(_dialect: Any, _record: Any, _args: Any, params: dict[str, Any]) -> None:
     """A connection attempt ends with the call it is for. ``params`` are this attempt's own."""
-    call = here.call
+    call = _here.call
     if call is not None:
         left = max(_CONNECT_S, math.ceil(call.ends - time.monotonic()))
         params["connect_timeout"] = min(int(params.get("connect_timeout") or left), left)
 
 
 def watch(engine: Engine) -> None:
-    """Have ``engine``, just built and held by no one else, tell the store call of the thread that
-    uses it which connection it uses. Only a PostgreSQL engine: no other has a server that can stop
-    answering."""
+    """Have ``engine`` tell the call of the thread that uses it which connection it uses: from the
+    pool's check of it, before it is handed out, until it is given back. Called once, as the engine
+    is built and before it connects."""
     if engine.dialect.name != "postgresql":
-        return
-    dialect: Any = engine.dialect  # its do_ping is replaced on this one instance
-    ping = dialect.do_ping
+        return  # no server that can stop answering
+    ping = engine.dialect.do_ping
 
     def do_ping(conn: Any) -> bool:
         _uses(conn)
         return ping(conn)
 
     # SQLAlchemy has no event before its pre-ping, the first thing to wait on a stuck server.
-    dialect.do_ping = do_ping
+    engine.dialect.do_ping = do_ping  # type: ignore[method-assign]
     event.listen(engine, "do_connect", _connects)
     # First of its listeners: the dialect's own ask the server things.
     event.listen(engine, "connect", _uses, insert=True)
     event.listen(engine, "checkout", _uses)
     event.listen(engine, "checkin", _returns)
-    _watched.add(engine)
-
-
-def watched(engine: Engine) -> bool:
-    """Whether ``engine`` tells a store call the connections it uses (:func:`watch`)."""
-    return engine in _watched

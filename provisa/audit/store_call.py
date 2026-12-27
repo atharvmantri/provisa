@@ -33,8 +33,8 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-from provisa.core import request_deadline, store_call_watch
-from provisa.core.database import Database, checkout_wait
+from provisa.core import connection_call, request_deadline
+from provisa.core.database import checkout_wait
 
 log = logging.getLogger(__name__)
 
@@ -118,22 +118,12 @@ def store_call(
     """The block calls ``stores`` and has ended ``seconds`` from now, or when the deadline given is
     expired. Not for a request's thread, whose own deadline bounds it. ``ends_at_stop``: whether the
     stop signal ends it, as it ends the requests."""
-    for store in stores:
-        if (
-            isinstance(store, Database)
-            and store.dialect == "postgresql"
-            and not store_call_watch.watched(store.engine)
-        ):
-            raise ValueError(
-                f"the store {store.name!r} is on an engine not built by Provisa: it does not tell a"
-                " call the connections it uses, so the call could not be ended"
-            )
     shield = request_deadline.shielded()
     call = _Call(seconds)
     with request_deadline.within(seconds, ends_at_stop=ends_at_stop) as deadline:
         try:
             with request_deadline.cancel_on_deadline(call.end), checkout_wait(seconds):
-                store_call_watch.here.call = call
+                connection_call.bind(call)
                 # The statements of the block are ended by the cut, not by a driver's cancel that
                 # the watchdog would wait for.
                 request_deadline.unbind()
@@ -141,5 +131,5 @@ def store_call(
         finally:
             with shield.lock:
                 shield.settle()
-                store_call_watch.here.call = None
+                connection_call.unbind()
                 call.over()

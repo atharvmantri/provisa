@@ -459,6 +459,30 @@ def test_a_call_to_a_store_whose_engine_provisa_did_not_build_is_refused(control
         engine.dispose()
 
 
+def _listeners(engine: Any) -> dict[str, int]:
+    pool = engine.pool.dispatch
+    return {
+        "do_connect": len(engine.dialect.dispatch.do_connect),
+        "connect": len(pool.connect),
+        "checkout": len(pool.checkout),
+        "checkin": len(pool.checkin),
+    }
+
+
+def test_a_call_adds_no_listener_to_an_engine_other_threads_connect_through(control_plane):
+    """SQLAlchemy's listener lists are not safe to change while another thread runs them: an
+    engine is watched as it is built, and a call to it changes none of them."""
+    from provisa.audit.query_log import log_schema_exists
+    from provisa.audit.store_call import store_call
+    from provisa.core.database import Database
+
+    db = Database(control_plane.engine(), name="org", search_path=control_plane.org().search_path)
+    built = _listeners(db.engine)
+    with store_call(5.0, db):
+        assert asyncio.run(log_schema_exists(db))
+    assert _listeners(db.engine) == built
+
+
 def test_a_batch_cut_off_as_it_commits_is_in_the_log_once(wired, make, monkeypatch):
     from provisa.core.schema_org import query_audit_log
 
