@@ -106,6 +106,7 @@
     "tab": {
       "entities": "Entiteiten",
       "aliases": "Aliasbeoordeling",
+      "names": "Gevonden namen",
       "settings": "Instellingen"
     },
     "viewErd": "ERD bekijken",
@@ -201,6 +202,28 @@
         "column": "{{column}} (alias van twee namen)",
         "mention": "Gescande tekst"
       }
+    },
+    "foundNames": {
+      "title": "Namen gevonden in tekst",
+      "help": "De namen die het statistische model in gescande tekst heeft gevonden. Een type op Beoordelen stuurt elke nieuwe naam hierheen om te wachten. Een type op Toevoegen voegt zijn namen meteen toe; ook die staan in de lijst, zodat u een onjuiste kunt afwijzen. Een goedgekeurde naam is een rij van zijn tekstentiteit en de volgende scan koppelt de vermeldingen. Een afgewezen naam wordt niet opnieuw toegevoegd.",
+      "stewardsOnly": "Stewards van het domein Entiteiten beslissen over de namen die in tekst zijn gevonden.",
+      "columnName": "Naam",
+      "columnType": "Type",
+      "columnState": "Status",
+      "columnConfidence": "Betrouwbaarheid",
+      "columnMentions": "Vermeldingen",
+      "columnExamples": "Gevonden als",
+      "state": {
+        "waiting": "Wacht",
+        "added": "Toegevoegd",
+        "rejected": "Afgewezen"
+      },
+      "approve": "Goedkeuren ({{count}})",
+      "reject": "Afwijzen ({{count}})",
+      "approved": "Goedgekeurde namen: {{count}}.",
+      "rejected": "Afgewezen namen: {{count}}.",
+      "empty": "Geen namen gevonden in tekst.",
+      "hidden": "Namen gevonden in tekst die u niet mag lezen: {{count}}."
     },
     "definedTitle": "Gedefinieerd in",
     "newTitle": "Nieuwe entiteit",
