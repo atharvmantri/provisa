@@ -211,6 +211,11 @@ def _link(table: str, column: str, to: str) -> Reference:
     return Reference(table, column, to, _L)
 
 
+# REQ-2465: a record or graph widget of an agent's page draws an entity by its name.
+_ENTITY_DRAWN: tuple[Reference, ...] = (
+    _dep("agents", "layout", "entity", "agent", "name", match=Match.LAYOUT),
+)
+
 REFERENCES: tuple[Reference, ...] = (
     # --- to a domain: it removes only itself (REQ-1917), so everything in it blocks -------------
     _dep("registered_tables", "domain_id", "domain", "table", "id"),
@@ -415,6 +420,8 @@ REFERENCES: tuple[Reference, ...] = (
     # hard-deleted) have no cascade, so they block it.
     _part("entity_aliases", "entity", "entity"),
     _dep("entity_exclusions", "entity", "entity", "entity_exclusion", "id"),
+    # REQ-2465: a record or graph widget of an agent's page draws it.
+    *_ENTITY_DRAWN,
     # REQ-2243: a metric names a term only for its meaning, so it outlives the term: deleting the
     # term leaves the metric unnamed (ON DELETE SET NULL) and nothing blocks.
     _link("metrics", "term_id", "glossary_term"),
@@ -816,6 +823,19 @@ async def guard(conn: "Connection", ref: ObjectRef) -> list[Dependent]:
     """
     attributes = await _attributes(conn, ref)
     blocking = await _blocking(conn, ref, REFERENCES, attributes)
+    if ref.kind == "glossary_term":
+        entity_rows = metadata.tables["entities"]
+        # REQ-2465: the term's entity goes with it (a part), and an agent's page that draws the
+        # entity would draw nothing: the page blocks the term as it blocks the entity.
+        for (name,) in (
+            await conn.execute_core(
+                select(entity_rows.c.name).where(entity_rows.c.term_id == ref.id)
+            )
+        ).fetchall():
+            entity = ObjectRef("entity", name)
+            drawn = await _blocking(conn, entity, _ENTITY_DRAWN, await _attributes(conn, entity))
+            for referrer, columns in drawn.items():
+                blocking.setdefault(referrer, set()).update(columns)
     if ref.kind == "relationship":
         for view_id in await _views_published_over(conn, ref.id):
             blocking.setdefault(ObjectRef("table", view_id), set()).add(
@@ -1040,6 +1060,39 @@ async def remove_parts(conn: "Connection", ref: ObjectRef) -> None:
             await there.execute_core(table.delete().where(where))
 
 
+async def _rename_in_layouts(
+    there: "Connection", reference: Reference, kind: str, old: str, new: str
+) -> None:
+    """REQ-2465: the name ``old`` of an object of ``kind`` inside each layout ``reference`` reads
+    made ``new``: a name no column holds alone."""
+    referring = metadata.tables[reference.table]
+    column = referring.c[reference.column]
+    pk = list(referring.primary_key.columns)
+    for found in (await there.execute_core(select(*pk, column))).fetchall():
+        layout = found._mapping[column.name]
+        moved = agent_layout.renamed(layout, kind, old, new)
+        if moved != layout:
+            await there.execute_core(
+                referring.update()
+                .where(*(c == found._mapping[c.name] for c in pk))
+                .values({column.name: moved})
+            )
+
+
+async def rename_view(conn: "Connection", domain: str, old: str, new: str) -> None:
+    """REQ-2465: a view renamed from ``old`` to ``new`` in ``domain`` is renamed in each agent's
+    layout that draws it, as SQL reads it (``domain.view``) or bare. The SQL of a query kept in a
+    block is the author's text, and is not rewritten."""
+    for reference in REFERENCES:
+        if reference.to != "table" or reference.match is not Match.LAYOUT:
+            continue
+        async with _reaching(conn, reference.table) as there:
+            await _rename_in_layouts(
+                there, reference, "table", f"{domain}.{old}", f"{domain}.{new}"
+            )
+            await _rename_in_layouts(there, reference, "table", old, new)
+
+
 async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # REQ-2248
     """Move object ``old`` of ``kind`` to key ``new``, with every row that refers to it by its
     key: its row is copied to ``new``, each referring column re-pointed (a part that is itself an
@@ -1077,17 +1130,7 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
                 )
                 continue
             if reference.match is Match.LAYOUT:
-                # REQ-2465: the name inside the layout, which no column holds alone.
-                pk = list(referring.primary_key.columns)
-                for found in (await there.execute_core(select(*pk, column))).fetchall():
-                    layout = found._mapping[column.name]
-                    moved = agent_layout.renamed(layout, kind, old, new)
-                    if moved != layout:
-                        await there.execute_core(
-                            referring.update()
-                            .where(*(c == found._mapping[c.name] for c in pk))
-                            .values({column.name: moved})
-                        )
+                await _rename_in_layouts(there, reference, kind, old, new)
                 continue
             assert reference.match is Match.MEMBER and reference.path is None, reference
             pk = list(referring.primary_key.columns)

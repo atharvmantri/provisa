@@ -9,34 +9,14 @@
 // permission from the copyright holder.
 
 // REQ-2465: an answer of the conversation is put on the agent's page as a data widget that reads
-// the query it came from; an answer whose query is not shown offers nothing.
+// the query it came from; an answer that read none offers nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ResultsVersion } from "../../../hooks/useMcpChat";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import { AddToPage } from "../AddToPage";
 
-const rowsOf = (statement: string | null) => ({
-  type: "rows" as const,
-  columns: ["region", "profit"],
-  value: [{ region: "east", profit: 3 }],
-  made_by: {
-    call: "c1",
-    tool: "run_sql",
-    statement,
-    command: null,
-    total_rows: 1,
-    truncated: false,
-  },
-});
-const version = (statement: string | null): ResultsVersion =>
-  ({
-    shows: "Profit",
-    changed: "New",
-    at: "2026-12-26T09:00:00Z",
-    results: { profit: rowsOf(statement), summary: { type: "text", value: "Up." } },
-    now: {},
-  }) as unknown as ResultsVersion;
+const PROFIT = { result: "profit", sql: "SELECT region, profit FROM finance.profit" };
+const RAN = { result: null, sql: "SELECT 1" };
 
 let sent: { url: string; body: unknown }[];
 beforeEach(() => {
@@ -51,17 +31,18 @@ afterEach(() => vi.restoreAllMocks());
 describe("adding an answer to the page", () => {
   it("adds the query the answer came from as the widget asked for", async () => {
     const added = vi.fn();
-    render(<AddToPage agent="profitability" version={version("SELECT 1")} onAdded={added} />);
+    render(<AddToPage agent="profitability" offered={[PROFIT, RAN]} onAdded={added} />);
+    expect(screen.getByTestId("agent-add-query-1-table")).toHaveTextContent("query 1");
     fireEvent.click(screen.getByTestId("agent-add-profit-chart"));
     await waitFor(() => expect(added).toHaveBeenCalled());
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toMatch(/\/agent-definitions\/profitability\/pin$/);
-    expect(sent[0].body).toEqual({ widget: "chart", sql: "SELECT 1" });
+    expect(sent[0].body).toEqual({ widget: "chart", sql: PROFIT.sql });
     expect(screen.getByRole("status")).toHaveTextContent("Added to the page.");
   });
 
-  it("offers nothing for an answer whose query is not shown", () => {
-    render(<AddToPage agent="profitability" version={version(null)} onAdded={() => {}} />);
+  it("offers nothing for an answer that read no query", () => {
+    render(<AddToPage agent="profitability" offered={[]} onAdded={() => {}} />);
     expect(screen.queryByTestId("agent-add-to-page")).toBeNull();
   });
 });

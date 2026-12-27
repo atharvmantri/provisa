@@ -19,6 +19,7 @@ import type {
   WidgetRows,
   WidgetSource,
 } from "../../api/agents";
+import type { ChatMsg } from "../../hooks/useMcpChat";
 
 export type PageValues = Record<string, AgentValue>;
 
@@ -51,11 +52,53 @@ export function sourceOf(block: AgentBlock): WidgetSource | null {
   return (block.parameters.source as WidgetSource | null | undefined) ?? null;
 }
 
-/** Whether a block draws rows of a source of its own, which it reads itself when the page opens. */
-export const readsOwnRows = (block: AgentBlock): boolean => {
-  const source = sourceOf(block);
-  return source !== null && source.kind !== "entity";
-};
+/** Whether a page opens drawn from its own data: it holds a widget with a source of its own, or a
+ *  filter that sets what such a widget reads. Reset returns such a page to how it opened. */
+export const opensDrawn = (layout: AgentBlock[]): boolean =>
+  layout.some((b) => sourceOf(b) !== null || b.widget === "filter");
+
+/** `given` page values over the page's opening ones, keeping only those the page still sets: results
+ *  kept from before a filter was taken out or renamed name a value the page no longer has. */
+export function keptValues(opening: PageValues, given: PageValues | undefined): PageValues {
+  if (given === undefined) return opening;
+  const kept = Object.entries(given).filter(([name]) => name in opening);
+  return { ...opening, ...Object.fromEntries(kept) };
+}
+
+/** The page values a query kept in a block binds (provisa/agents/widgets.py, bound_values): each
+ *  always has one. */
+export function boundValues(layout: AgentBlock[]): Set<string> {
+  return new Set(
+    layout.flatMap((b) => {
+      const source = sourceOf(b);
+      return source !== null && source.kind === "query" ? source.values : [];
+    }),
+  );
+}
+
+/** A query an answer of the conversation read: of a result of the agent's contract it made, or,
+ *  for SQL it ran that made none, null. */
+export interface AnswerQuery {
+  result: string | null;
+  sql: string;
+}
+
+/** The queries an answer read, each once. Only SQL is offered: a data widget keeps a query that
+ *  reads. */
+export function answerQueries(message: ChatMsg): AnswerQuery[] {
+  const results = message.version === undefined ? [] : Object.entries(message.version.results);
+  const made = results.flatMap(([result, r]) =>
+    r.type === "rows" && r.made_by?.statement ? [{ result, sql: r.made_by.statement }] : [],
+  );
+  const shown = new Set(made.map((q) => q.sql));
+  const ran = (message.tools === undefined ? [] : message.tools).flatMap((tool) => {
+    const sql = (tool.input as { sql?: unknown } | undefined)?.sql;
+    return tool.name === "run_sql" && !tool.error && typeof sql === "string" && !shown.has(sql)
+      ? [sql]
+      : [];
+  });
+  return [...made, ...[...new Set(ran)].map((sql) => ({ result: null, sql }))];
+}
 
 /** The types of parameter the data widgets brought (REQ-2465), which their own fields draw. */
 export const DATA_PARAMETERS: ReadonlySet<WidgetParameter["type"]> = new Set([

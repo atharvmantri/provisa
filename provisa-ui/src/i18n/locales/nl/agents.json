@@ -219,6 +219,10 @@
     "option_choice": "Keuze",
     "option_ask": "Stuurt een vraag",
     "option_command": "Voert een opdracht uit",
-    "option_open": "Opent een pagina"
+    "option_open": "Opent een pagina",
+    "readsQuery": "Leest zijn query wanneer de pagina opent.",
+    "queryNumber": "query {{n}}",
+    "noColumn": "Zijn bron geeft geen kolom {{column}}.",
+    "valueNeeded": "Een query van deze pagina leest deze waarde: geef er een."
   }
 }

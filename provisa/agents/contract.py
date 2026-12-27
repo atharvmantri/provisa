@@ -640,8 +640,10 @@ def _block_refusal(
     if block.widget == "filter":
         return _filter_refusal(block.parameters)
     if block.widget == "button" and block.parameters.get("does") == "open":
-        if not str(block.parameters["target"]).startswith("/"):
-            return "opens a page of Provisa: its target is an address that starts with /"
+        target = str(block.parameters["target"])
+        # "//host" is an address of another site, read from the page's own scheme.
+        if not target.startswith("/") or target.startswith("//"):
+            return "opens a page of Provisa: its target is an address that starts with one /"
     return None
 
 

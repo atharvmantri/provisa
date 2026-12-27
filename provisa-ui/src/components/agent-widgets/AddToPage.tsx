@@ -17,25 +17,29 @@ import { Button, Group, Text } from "@mantine/core";
 import { LayoutDashboard } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { addAnswerToPage } from "../../api/agents";
-import type { ResultsVersion } from "../../hooks/useMcpChat";
 import { readable } from "../../pages/agents/agentPage";
+import type { AnswerQuery } from "./pageValues";
 
 export function AddToPage({
   agent,
-  version,
+  offered,
   onAdded,
 }: {
   agent: string;
-  version: ResultsVersion;
+  offered: AnswerQuery[];
   onAdded: () => void;
 }) {
   const { t } = useTranslation();
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const [adding, setAdding] = useState(false);
-  const offered = Object.entries(version.results).flatMap(([name, r]) =>
-    r.type === "rows" && r.made_by?.statement ? [{ name, sql: r.made_by.statement }] : [],
-  );
   if (offered.length === 0) return null;
+  // A query that made no result is named by its place among those.
+  let unnamed = 0;
+  const named = offered.map(({ result, sql }) => ({
+    sql,
+    id: result === null ? `query-${++unnamed}` : result,
+    name: result === null ? t("agents.queryNumber", { n: unnamed }) : readable(result),
+  }));
   const add = async (widget: "chart" | "table", sql: string) => {
     setAdding(true);
     try {
@@ -50,19 +54,19 @@ export function AddToPage({
   };
   return (
     <Group gap="xs" data-testid="agent-add-to-page">
-      {offered.map(({ name, sql }) =>
+      {named.map(({ id, name, sql }) =>
         (["chart", "table"] as const).map((widget) => (
           <Button
-            key={`${name}-${widget}`}
+            key={`${id}-${widget}`}
             size="compact-xs"
             variant="subtle"
             leftSection={<LayoutDashboard size={12} aria-hidden />}
             disabled={adding}
             onClick={() => void add(widget, sql)}
-            data-testid={`agent-add-${name}-${widget}`}
+            data-testid={`agent-add-${id}-${widget}`}
           >
             {t(widget === "chart" ? "agents.addChartToPage" : "agents.addTableToPage", {
-              result: readable(name),
+              result: name,
             })}
           </Button>
         )),

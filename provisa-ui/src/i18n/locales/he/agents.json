@@ -219,6 +219,10 @@
     "option_choice": "בחירה",
     "option_ask": "שולח שאלה",
     "option_command": "מריץ פקודה",
-    "option_open": "פותח דף"
+    "option_open": "פותח דף",
+    "readsQuery": "קורא את השאילתה שלו כשהדף נפתח.",
+    "queryNumber": "שאילתה {{n}}",
+    "noColumn": "המקור שלו אינו נותן עמודה {{column}}.",
+    "valueNeeded": "שאילתה בדף זה קוראת את הערך הזה: תן ערך."
   }
 }

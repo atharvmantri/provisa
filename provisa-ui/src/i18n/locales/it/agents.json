@@ -219,6 +219,10 @@
     "option_choice": "Scelta",
     "option_ask": "Invia una domanda",
     "option_command": "Esegue un comando",
-    "option_open": "Apre una pagina"
+    "option_open": "Apre una pagina",
+    "readsQuery": "Legge la sua query all'apertura della pagina.",
+    "queryNumber": "query {{n}}",
+    "noColumn": "La sua fonte non dà nessuna colonna {{column}}.",
+    "valueNeeded": "Una query di questa pagina legge questo valore: indicane uno."
   }
 }

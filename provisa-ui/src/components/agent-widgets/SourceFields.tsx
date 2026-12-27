@@ -166,10 +166,15 @@ export function DataParameterField({
         onChange={onChange}
       />
     );
-  if (parameter.type === "filters")
+  if (parameter.type === "filters") {
+    // Only a view or a metric is narrowed by columns; a query binds its page values itself.
+    const source = block.parameters.source as WidgetSource | null | undefined;
+    if (source === null || source === undefined || !["view", "metric"].includes(source.kind))
+      return null;
     return (
       <FiltersFields value={value as Record<string, string>} agent={agent} onChange={onChange} />
     );
+  }
   if (parameter.type === "list")
     return (
       <FormField size="medium">

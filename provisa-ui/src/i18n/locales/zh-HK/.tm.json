@@ -13398,5 +13398,9 @@
   "zh-HK/serverErrors.json::serverErrors.agents.no_widget": "The page of {{name}} has no block {{at}}",
   "zh-HK/serverErrors.json::serverErrors.agents.no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
   "zh-HK/serverErrors.json::serverErrors.agents.value_refused": "A page value was refused: {{reason}}",
-  "zh-HK/serverErrors.json::serverErrors.agents.widget_refused": "The data of this widget was refused: {{reason}}"
+  "zh-HK/serverErrors.json::serverErrors.agents.widget_refused": "The data of this widget was refused: {{reason}}",
+  "zh-HK/agents.json::agents.readsQuery": "Reads its query when the page opens.",
+  "zh-HK/agents.json::agents.queryNumber": "query {{n}}",
+  "zh-HK/agents.json::agents.noColumn": "Its source gives no column {{column}}.",
+  "zh-HK/agents.json::agents.valueNeeded": "A query of this page reads this value: give one."
 }

@@ -5720,7 +5720,6 @@
   "pt/nlPage.json::nlPage.howSentNoRows": "No row data",
   "pt/nlPage.json::nlPage.howSentPassages_one": "{{count}} passage of the reference library",
   "pt/nlPage.json::nlPage.howSentPassages_other": "{{count}} passages of the reference library",
-  "pt/nlPage.json::nlPage.howSentRows_many": "{{count}} rows of the answer, which the agent read to describe them",
   "pt/nlPage.json::nlPage.howSentRows_one": "{{count}} row of the answer, which the agent read to describe it",
   "pt/nlPage.json::nlPage.howSentRows_other": "{{count}} rows of the answer, which the agent read to describe them",
   "pt/nlPage.json::nlPage.howSentRunError": "An earlier attempt failed as it ran. Its error can quote a value from your data.",
@@ -13399,5 +13398,9 @@
   "pt/serverErrors.json::serverErrors.agents.no_widget": "The page of {{name}} has no block {{at}}",
   "pt/serverErrors.json::serverErrors.agents.no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
   "pt/serverErrors.json::serverErrors.agents.value_refused": "A page value was refused: {{reason}}",
-  "pt/serverErrors.json::serverErrors.agents.widget_refused": "The data of this widget was refused: {{reason}}"
+  "pt/serverErrors.json::serverErrors.agents.widget_refused": "The data of this widget was refused: {{reason}}",
+  "pt/agents.json::agents.readsQuery": "Reads its query when the page opens.",
+  "pt/agents.json::agents.queryNumber": "query {{n}}",
+  "pt/agents.json::agents.noColumn": "Its source gives no column {{column}}.",
+  "pt/agents.json::agents.valueNeeded": "A query of this page reads this value: give one."
 }

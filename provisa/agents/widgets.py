@@ -119,15 +119,28 @@ def values_in_force(layout: Sequence[LayoutBlock], given: Mapping[str, Any]) -> 
     return {**opening_values(layout), **given}
 
 
+def bound_values(layout: Sequence[LayoutBlock]) -> set[str]:
+    """The page values a query kept in a block of ``layout`` binds: each always has a value."""
+    return {
+        name
+        for block in layout
+        if (source := source_of(block)) is not None and source.kind == "query"
+        for name in source.values
+    }
+
+
 def values_refusal(layout: Sequence[LayoutBlock], values: Mapping[str, Any]) -> str | None:
     """Why ``values`` cannot be the page values of ``layout``, or None when they can: each is one
-    its filters set, of that filter's type, or None, no value."""
+    its filters set, of that filter's type, or None, no value, where no query binds it."""
     declared = page_values(layout)
+    bound = bound_values(layout)
     for name, value in values.items():
         held = declared.get(name)
         if held is None:
             known = ", ".join(declared) if declared else "none"
             return f"the page has no value {name!r}; its values are {known}"
+        if value is None and name in bound:
+            return f"the page value {name!r} is bound in a query of the page, and needs a value"
         if value is None:
             continue
         refusal = value_refusal(held["type"], value, held["options"])

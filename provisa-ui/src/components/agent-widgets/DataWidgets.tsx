@@ -27,12 +27,13 @@ import { rowId } from "../entities/instanceGraph";
 import { entityErdHref } from "../graph3d/nodeHref";
 import { detailHref } from "../list/useDetailParam";
 import { RelativeTime } from "../RelativeTime";
+import { isNumber } from "../../pages/nl/answer";
 import { ResultTable } from "../../pages/nl/ResultTable";
 import { RecordView } from "../../pages/context/RecordView";
 import { useEntityRecord, useHubGraph } from "../../pages/context/useEntityRecord";
 import type { BlockProps } from "../../pages/agents/AgentBlocks";
 import { readable } from "../../pages/agents/agentPage";
-import { filtersOf, sourceOf, type PageFilter } from "./pageValues";
+import { boundValues, filtersOf, sourceOf, type PageFilter } from "./pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "./RowsChart";
 import "./agentWidgets.css";
 
@@ -106,7 +107,9 @@ function OwnRowsCard({
   if (of.readRows === null)
     body = (
       <Text size="sm" c="dimmed">
-        {t("agents.readsSource", { kind: t(`agents.source_${source.kind}`), name: source.name })}
+        {source.kind === "query"
+          ? t("agents.readsQuery")
+          : t("agents.readsSource", { kind: t(`agents.source_${source.kind}`), name: source.name })}
       </Text>
     );
   else if (refused !== null)
@@ -165,27 +168,36 @@ export function OwnTable(props: BlockProps) {
   );
 }
 
-/** The figure a number shows: its column of the first row, else the first column holding one. */
-function figureOf(result: RowsResult, column: string): { value: unknown; column: string } | null {
+/** The figure a number shows: its column of the first row, else the first column holding a number
+ *  (an exact decimal arrives as text). */
+type Figured = { value: unknown } | { none: "row" | "number" } | { noColumn: string };
+function figureOf(result: RowsResult, column: string): Figured {
   const first = result.value[0];
-  if (first === undefined) return null;
-  const named = column !== "" ? column : result.columns.find((c) => typeof first[c] === "number");
-  return named === undefined ? null : { value: first[named], column: named };
+  if (first === undefined) return { none: "row" };
+  if (column !== "") return column in first ? { value: first[column] } : { noColumn: column };
+  const found = result.columns.find((c) => isNumber(first[c]));
+  return found === undefined ? { none: "number" } : { value: first[found] };
 }
 
 function Figure({ result, column }: { result: AgentResultValue; column: string }) {
   const { t, i18n } = useTranslation();
   const figure = figureOf(result as RowsResult, column);
-  if (figure === null)
+  if ("noColumn" in figure)
+    return (
+      <Alert color="yellow" data-testid="agent-number-no-column">
+        {t("agents.noColumn", { column: figure.noColumn })}
+      </Alert>
+    );
+  // A total over no rows is one row holding nothing.
+  if ("none" in figure || figure.value === null || figure.value === undefined)
     return (
       <Text size="sm" c="dimmed" data-testid="agent-number-none">
         {t("agents.noFigure")}
       </Text>
     );
-  const written =
-    typeof figure.value === "number"
-      ? new Intl.NumberFormat(i18n.language).format(figure.value)
-      : String(figure.value);
+  const written = isNumber(figure.value)
+    ? new Intl.NumberFormat(i18n.language).format(Number(figure.value))
+    : String(figure.value);
   return (
     <Text fz={28} fw={700} lh={1.1} data-testid="agent-number">
       {written}
@@ -221,6 +233,16 @@ function NoKey({ block }: BlockProps) {
   );
 }
 
+/** In the live view beside the agent's form, which reads nothing: what the widget draws. */
+function ReadsEntity({ entity }: { entity: string }) {
+  const { t } = useTranslation();
+  return (
+    <Text size="sm" c="dimmed">
+      {t("agents.readsSource", { kind: t("agents.source_entity"), name: entity })}
+    </Text>
+  );
+}
+
 const hrefOf = (row: { entity: string; key: string }) =>
   detailHref("entities", row.entity, "records", { record: row.key });
 
@@ -243,7 +265,9 @@ export function RecordWidget(props: BlockProps) {
   const { entity, key } = keyOf(props);
   return (
     <Paper withBorder radius="md" p="md" data-testid="agent-record">
-      {key === null || props.of.readRows === null ? (
+      {props.of.readRows === null ? (
+        <ReadsEntity entity={entity} />
+      ) : key === null ? (
         <NoKey {...props} />
       ) : (
         <EntityRecord entity={entity} recordKey={key} />
@@ -273,7 +297,9 @@ export function GraphWidget(props: BlockProps) {
   const { entity, key } = keyOf(props);
   return (
     <Paper withBorder radius="md" p="md" data-testid="agent-graph">
-      {key === null || props.of.readRows === null ? (
+      {props.of.readRows === null ? (
+        <ReadsEntity entity={entity} />
+      ) : key === null ? (
         <NoKey {...props} />
       ) : (
         <EntityGraph entity={entity} recordKey={key} />
@@ -282,44 +308,82 @@ export function GraphWidget(props: BlockProps) {
   );
 }
 
-/** A page value, set by the person; the data widgets read again with it. */
+/** A page value, set by the person; the data widgets read again with it. One a kept query binds
+ *  always has a value, so it cannot be cleared. */
 export function FilterWidget({ block, of }: BlockProps) {
-  const { t } = useTranslation();
   const filter = filtersOf([block])[0] as PageFilter;
-  const label = filter.label !== "" ? filter.label : readable(filter.name);
   const value = of.values[filter.name];
-  const set = (next: AgentValue) => of.onValue(filter.name, next === "" ? null : next);
-  const testId = `agent-filter-${filter.name}`;
+  // A value set from elsewhere (a message, Reset) starts the field again from it.
+  return <FilterField key={JSON.stringify(value)} filter={filter} value={value} of={of} />;
+}
+
+function FilterField({
+  filter,
+  value,
+  of,
+}: {
+  filter: PageFilter;
+  value: AgentValue;
+  of: BlockProps["of"];
+}) {
+  const { t } = useTranslation();
+  const label = filter.label !== "" ? filter.label : readable(filter.name);
+  const bound = boundValues(of.page.layout).has(filter.name);
+  const [draft, setDraft] = useState<AgentValue>(value);
+  const [missing, setMissing] = useState(false);
+  /** The page value set: once a choice or a date is picked, and a typed value when it is left or
+   *  Enter is pressed, so the widgets read once for it and not for each key. */
+  const commit = (next: AgentValue) => {
+    const given = next === "" ? null : next;
+    setMissing(bound && given === null);
+    if (bound && given === null) return;
+    if (given !== value) of.onValue(filter.name, given);
+  };
+  const typed = {
+    label,
+    required: bound,
+    placeholder: bound ? undefined : t("agents.anyValue"),
+    error: missing ? t("agents.valueNeeded") : undefined,
+    onBlur: () => commit(draft),
+    onKeyDown: (e: React.KeyboardEvent) => e.key === "Enter" && commit(draft),
+    "data-testid": `agent-filter-${filter.name}`,
+  };
   if (filter.type === "choice")
     return (
       <Select
         label={label}
         data={filter.options}
-        value={(value as string | null) ?? null}
-        onChange={set}
-        clearable
-        placeholder={t("agents.anyValue")}
-        data-testid={testId}
+        value={value as string | null}
+        onChange={commit}
+        clearable={!bound}
+        required={bound}
+        allowDeselect={!bound}
+        placeholder={bound ? undefined : t("agents.anyValue")}
+        data-testid={typed["data-testid"]}
       />
     );
   if (filter.type === "number")
     return (
       <NumberInput
-        label={label}
-        value={(value as number | null) ?? ""}
-        onChange={(n) => set(typeof n === "number" ? n : null)}
-        placeholder={t("agents.anyValue")}
-        data-testid={testId}
+        {...typed}
+        value={draft === null ? "" : (draft as number)}
+        onChange={(n) => setDraft(typeof n === "number" ? n : null)}
+      />
+    );
+  if (filter.type === "date")
+    return (
+      <TextInput
+        {...typed}
+        type="date"
+        value={draft === null ? "" : String(draft)}
+        onChange={(e) => commit(e.currentTarget.value)}
       />
     );
   return (
     <TextInput
-      label={label}
-      type={filter.type === "date" ? "date" : "text"}
-      value={(value as string | null) ?? ""}
-      onChange={(e) => set(e.currentTarget.value)}
-      placeholder={t("agents.anyValue")}
-      data-testid={testId}
+      {...typed}
+      value={draft === null ? "" : String(draft)}
+      onChange={(e) => setDraft(e.currentTarget.value)}
     />
   );
 }

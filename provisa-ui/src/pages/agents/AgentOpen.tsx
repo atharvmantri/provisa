@@ -45,8 +45,10 @@ import {
 import type { McpChatStatus } from "../../api/mcpChat";
 import { AddToPage } from "../../components/agent-widgets/AddToPage";
 import {
+  answerQueries,
+  keptValues,
   openingValues,
-  readsOwnRows,
+  opensDrawn,
   sameValues,
   type PageValues,
 } from "../../components/agent-widgets/pageValues";
@@ -111,10 +113,9 @@ export function AgentOpen({
   // REQ-2465: the page values its filters set. It opens with their defaults, or with those of the
   // results it last showed; a message changes them (update_results), and Reset puts back the opening.
   const openValues = useMemo(() => openingValues(page.layout), [page.layout]);
-  const [values, setValues] = useState<PageValues>(() => ({
-    ...openValues,
-    ...versionsOf(begun).at(-1)?.values,
-  }));
+  const [values, setValues] = useState<PageValues>(() =>
+    keptValues(openValues, versionsOf(begun).at(-1)?.values),
+  );
 
   // What a request says is read as it is sent: a turn that updated the results and goes on after
   // the browser's part of it says what they show by then.
@@ -128,7 +129,7 @@ export function AgentOpen({
     setVersion(next);
     setChanged(marks);
     // Putting results back puts back the page values they were made under.
-    if (next?.values) setPageValues({ ...openValues, ...next.values });
+    if (next?.values) setPageValues(keptValues(openValues, next.values));
   };
   const agent: ChatAgent = {
     name: offer.name,
@@ -139,7 +140,7 @@ export function AgentOpen({
       sent.current.version = next;
       setVersion(next);
       setChanged((unseen) => new Set([...unseen, ...differs]));
-      if (next.values) setPageValues({ ...openValues, ...next.values });
+      if (next.values) setPageValues(keptValues(openValues, next.values));
     },
     values: () => (Object.keys(openValues).length > 0 ? sent.current.values : undefined),
   };
@@ -162,7 +163,7 @@ export function AgentOpen({
     setPageValues(openValues);
   };
   // Reset returns the results to the opening view and keeps the conversation (REQ-2465).
-  const opensDrawn = page.layout.some(readsOwnRows);
+  const drawnAtOpening = opensDrawn(page.layout);
   const atOpening = version === null && sameValues(values, openValues);
   const reset = () => {
     show(null, NONE);
@@ -255,7 +256,16 @@ export function AgentOpen({
    *  way to them, and the results as they were then. */
   function under(message: ChatMsg): ReactNode {
     const made = message.version;
-    if (made === undefined) return null;
+    // REQ-2465: whoever may change the agent puts a query the answer read on its page.
+    const add =
+      editTo !== null && !offer.shipped ? (
+        <AddToPage
+          agent={offer.name}
+          offered={answerQueries(message)}
+          onAdded={() => void fetchAgentPage(offer.name).then(onPage)}
+        />
+      ) : null;
+    if (made === undefined) return add;
     const current = made === version;
     return (
       <Stack gap="sm" mt="xs" data-testid="agent-update">
@@ -282,13 +292,7 @@ export function AgentOpen({
           blocks={resultBlocks(page.layout)}
           of={{ ...blocksOf, version: made, made: null, changed: NONE, held: true }}
         />
-        {editTo !== null && !offer.shipped && (
-          <AddToPage
-            agent={offer.name}
-            version={made}
-            onAdded={() => void fetchAgentPage(offer.name).then(onPage)}
-          />
-        )}
+        {add}
       </Stack>
     );
   }
@@ -359,7 +363,7 @@ export function AgentOpen({
                 data-testid="agent-view"
               />
             )}
-            {opensDrawn && (
+            {drawnAtOpening && (
               <Button
                 size="xs"
                 variant="default"

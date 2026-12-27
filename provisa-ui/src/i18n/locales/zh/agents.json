@@ -219,6 +219,10 @@
     "option_choice": "选择",
     "option_ask": "发送问题",
     "option_command": "运行命令",
-    "option_open": "打开页面"
+    "option_open": "打开页面",
+    "readsQuery": "页面打开时读取其查询。",
+    "queryNumber": "查询 {{n}}",
+    "noColumn": "其数据源没有列 {{column}}。",
+    "valueNeeded": "此页面的查询会读取此值：请提供一个值。"
   }
 }

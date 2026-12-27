@@ -219,6 +219,10 @@
     "option_choice": "Auswahl",
     "option_ask": "Sendet eine Frage",
     "option_command": "Führt einen Befehl aus",
-    "option_open": "Öffnet eine Seite"
+    "option_open": "Öffnet eine Seite",
+    "readsQuery": "Liest beim Öffnen der Seite seine Abfrage.",
+    "queryNumber": "Abfrage {{n}}",
+    "noColumn": "Seine Quelle liefert keine Spalte {{column}}.",
+    "valueNeeded": "Eine Abfrage dieser Seite liest diesen Wert: Geben Sie einen an."
   }
 }

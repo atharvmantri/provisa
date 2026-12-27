@@ -41,7 +41,8 @@ from provisa.core.repositories import function as function_repo
 from provisa.core.repositories import integrity
 from provisa.core.repositories import metric as metric_repo
 from provisa.core.repositories.integrity import ObjectRef
-from provisa.core.schema_org import registered_tables
+from provisa.core.repositories import table as table_repo
+from provisa.core.schema_org import entities, glossary_terms, registered_tables
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
 from tests.unit.test_agents_definition import _held, _request, _save, org  # noqa: F401
 from tests.unit.test_apply_writes_org_naming import db, runtime  # noqa: F401
@@ -205,7 +206,16 @@ def _source(**source: Any) -> dict[str, Any]:
                     "parameters": {"label": "Go", "does": "open", "target": "x.com"},
                 }
             ],
-            "an address that starts with /",
+            "an address that starts with one /",
+        ),
+        (
+            [
+                {
+                    "widget": "button",
+                    "parameters": {"label": "Go", "does": "open", "target": "//x.com/a"},
+                }
+            ],
+            "an address that starts with one /",
         ),
     ],
 )
@@ -264,6 +274,7 @@ def test_a_metric_is_read_by_its_dimensions():
         ({"colour": "red"}, "no value 'colour'; its values are region, period"),
         ({"region": "north"}, "'region' takes one of 'east', 'west'"),
         ({"period": 4}, "'period' takes text"),
+        ({"region": None}, "'region' is bound in a query of the page, and needs a value"),
     ],
 )
 def test_a_page_value_is_held_to_its_filter(given, reason):
@@ -391,6 +402,53 @@ async def test_deleting_a_metric_its_page_draws_is_refused_naming_the_agent(org)
             await metric_repo.delete(conn, "revenue")
         with pytest.raises(function_repo.CommandDeleteRefused, match="sales_desk"):
             await function_repo.delete_function(conn, "of_sales")
+
+
+async def _entity(store) -> int:
+    """The entity customer, of a term of its own; the term's id."""
+    async with store.acquire() as conn:
+        term = (
+            await conn.execute_core(
+                insert(glossary_terms).values(name="customer").returning(glossary_terms.c.id)
+            )
+        ).scalar_one()
+        await conn.execute_core(insert(entities).values(name="customer", term_id=term))
+    return term
+
+
+async def test_removing_an_entity_its_page_draws_or_its_term_says_which_agents_draw_it(org):  # noqa: F811
+    term = await _entity(org)
+    record = {
+        "widget": "record",
+        "parameters": {"source": {"kind": "entity", "name": "customer"}, "key": "region"},
+    }
+    await _save("sales_steward", layout=[REGION, record])
+    async with org.acquire() as conn:
+        for ref in (ObjectRef("entity", "customer"), ObjectRef("glossary_term", term)):
+            blocking = await integrity.guard(conn, ref)
+            assert ObjectRef("agent", "sales_desk") in [d.ref for d in blocking], ref
+
+
+async def test_renaming_a_view_its_page_draws_moves_the_name_in_its_layout(org):  # noqa: F811
+    await _view(org)
+    await _save("sales_steward", layout=_page_of_the_model())
+    async with org.acquire() as conn:
+        view_id = (
+            (
+                await conn.execute_core(
+                    registered_tables.select().where(
+                        registered_tables.c.table_name == "profit_by_region"
+                    )
+                )
+            )
+            .one()
+            .id
+        )
+        async with conn.transaction():
+            await table_repo.update_values(conn, view_id, {"alias": "margin_by_region"})
+    held = await _held(org)
+    assert held is not None
+    assert held["layout"][2]["parameters"]["source"]["name"] == "sales.margin_by_region"
 
 
 async def test_renaming_a_command_its_buttons_run_moves_the_name_in_its_layout(org):  # noqa: F811

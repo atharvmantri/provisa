@@ -219,6 +219,10 @@
     "option_choice": "選択",
     "option_ask": "質問を送る",
     "option_command": "コマンドを実行する",
-    "option_open": "ページを開く"
+    "option_open": "ページを開く",
+    "readsQuery": "ページを開くとクエリを読み込みます。",
+    "queryNumber": "クエリ {{n}}",
+    "noColumn": "ソースに列 {{column}} がありません。",
+    "valueNeeded": "このページのクエリがこの値を読み込みます。値を入力してください。"
   }
 }

@@ -219,6 +219,10 @@
     "option_choice": "Choice",
     "option_ask": "Sends a question",
     "option_command": "Runs a command",
-    "option_open": "Opens a page"
+    "option_open": "Opens a page",
+    "readsQuery": "Reads its query when the page opens.",
+    "queryNumber": "query {{n}}",
+    "noColumn": "Its source gives no column {{column}}.",
+    "valueNeeded": "A query of this page reads this value: give one."
   }
 }
