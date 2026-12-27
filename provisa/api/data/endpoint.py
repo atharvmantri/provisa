@@ -43,6 +43,7 @@ from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from provisa.api.person_schema import served_schema
 from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
@@ -477,7 +478,8 @@ async def _answer_graphql(
     _legacy_hints = extract_graphql_hints(request.query)
 
     output_format = _parse_accept(accept)
-    schema = surface.schema
+    # REQ-2478: an agent the person is not entitled to is no field of theirs, to validate or read.
+    schema = served_schema(state, role_id, surface.schema)
     # REQ-2171: a file that is not JSON holds a relationship's JSON as text, with a decimal's
     # exact digits under either value of the setting.
     ctx = (
@@ -1495,6 +1497,19 @@ def _field_error(field: str, exc: ApiError) -> dict:
 async def _answer_mixed_fields(  # REQ-205
     document, command_sels: list, prepared: list, ctx, state, variables, role_id, field_args: dict
 ):
+    """:func:`_answer_fields_in_order`, the agents the document calls sharing one budget
+    (REQ-2478)."""
+    from provisa.api.mcp.polly_helpers import one_budget
+
+    with one_budget(state, role_id):
+        return await _answer_fields_in_order(
+            document, command_sels, prepared, ctx, state, variables, role_id, field_args
+        )
+
+
+async def _answer_fields_in_order(
+    document, command_sels: list, prepared: list, ctx, state, variables, role_id, field_args: dict
+):
     """A query holding read-command fields and table fields: each root field answered by its own
     path — the command call for a command field, the ONE compiled pipeline for a table field —
     and merged into one ``data`` object in document order. A field refused by name is null in
@@ -1659,11 +1674,14 @@ async def _handle_query(
         command_sels, regular_names = _split_action_fields(document, state)
 
         if command_sels and not regular_names:
+            from provisa.api.mcp.polly_helpers import one_budget
+
             data = {}
-            for sel in command_sels:
-                data[sel.name.value] = await _execute_action_field(
-                    sel.name.value, sel, state, variables, ctx=ctx, role_id=role_id
-                )
+            with one_budget(state, role_id):  # REQ-2478: the document's agents share one
+                for sel in command_sels:
+                    data[sel.name.value] = await _execute_action_field(
+                        sel.name.value, sel, state, variables, ctx=ctx, role_id=role_id
+                    )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
         # REQ-478: a sample the compiler cannot apply is the argument's fault, answered as a

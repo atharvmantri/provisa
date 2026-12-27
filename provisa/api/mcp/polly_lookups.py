@@ -238,7 +238,9 @@ class _Lookup(OnOwnThread):
     def __init__(self, call: dict, execute: Execute) -> None:
         self._call = call
         self._execute = execute
-        self._deadline = request_deadline.Deadline(
+        # REQ-2478: no later than the deadline it is made under -- an agent called by another
+        # keeps what is left of the start's time.
+        self._deadline = request_deadline.no_later(
             request_timeout_for("mcp"),
             transport="mcp",
             setting=request_timeout_setting("mcp"),

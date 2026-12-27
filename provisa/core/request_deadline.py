@@ -1198,6 +1198,19 @@ def request(transport: str) -> contextlib.AbstractContextManager[Deadline]:
     return _Scope(open_request(transport), every_failure=True, stops=True)
 
 
+def no_later(timeout: float, *, transport: str, setting: str) -> Deadline:
+    """A deadline of ``timeout`` seconds, named by ``transport`` and ``setting``, that ends no
+    later than the one bound now: work a request does in parts of their own keeps what is left of
+    the request's time, never a fresh budget (REQ-2478). Where the bound deadline ends first, the
+    new one ends with it and names the timeout it is part of. Not bound."""
+    outer = _current.get()
+    if outer is None or outer.remaining() >= timeout:
+        return Deadline(timeout, transport=transport, setting=setting)
+    dl = Deadline(outer.remaining(), transport=outer.transport, setting=outer.setting)
+    dl.timeout = outer.timeout  # what its expiry names: the timeout whose rest it is
+    return dl
+
+
 def within(
     timeout: float, *, ends_at_stop: bool = True
 ) -> contextlib.AbstractContextManager[Deadline]:

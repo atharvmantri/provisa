@@ -28,6 +28,7 @@ from provisa.core.models import DERIVED_SOURCE_ID, SourceType
 from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.core.schema_org import (
     file_source_mtimes,
     registered_tables,
@@ -934,6 +935,16 @@ async def register_table(
                             message=str(_shape),
                             code=_shape.code,
                             params=dict(_shape.params),
+                        )
+                    )
+                except ViewCallsAgent as _calls:
+                    # REQ-2478: a view calls no agent; refused at save, naming both.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_calls),
+                            code=_calls.code,
+                            params=dict(_calls.params),
                         )
                     )
                 except table_repo.ViewLoopRefused as _loop:

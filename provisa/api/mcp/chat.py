@@ -54,7 +54,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
-from provisa.agents import chat_page, mcp_address
+from provisa.agents import as_command, chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
 from provisa.agents.contract import IMAGE_COLUMNS, image_of
 from provisa.api.mcp import (
@@ -2679,6 +2679,8 @@ def _as_agent(
         with (
             mcp_address.serving(agent.served),
             selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),
+            # REQ-2478: whatever it is asked, or reads, the turn calls only what the agent names.
+            as_command.naming(agent.name, agent.served.commands),
         ):
             if call["name"] not in chat_page.ONLY_READS:
                 outcome = await execute(call, within)
@@ -3681,6 +3683,16 @@ def _calls_of(
     if helper:
         return {}, {}, [], calls
     proposed, refused = _proposed_commands(state, role, calls, scope)
+    if agent is not None:
+        # REQ-2478: a change is put to the person only of a command the agent names.
+        for call in list(proposed):
+            given = next(c for c in calls if c["id"] == call)["input"]
+            command = command_tools.change(state, role, given["name"])
+            assert command is not None  # it was proposed for it
+            why = as_command.not_named(agent.name, agent.served.commands, command)
+            if why is not None:
+                refused[call] = f"Error: refused: {why}"
+                del proposed[call]
     if agent is not None and agent.called:
         refused |= {
             call: "Error: this changes data, which only a person confirms, and nobody is here to: "
@@ -4778,8 +4790,9 @@ async def run_chat(
     with; None for Polly's. Its ``domains`` are what the caller reaches of the agent's.
 
     ``budget`` (REQ-2478): what this turn is held to when an agent's turn called it, the caller's
-    (``polly_helpers.shared_budget``), which counts and debits what is used here; None for a turn
-    that is a start of its own.
+    (``polly_helpers.shared_budget``), which counts and debits what is used here, or when a
+    statement or document called it, the one its calls share; None for a turn that is a start of
+    its own.
     """
     mcp_tools.require_role(role, state)  # raises ValueError / PermissionError
     from provisa.nl.scope import selected_scope
@@ -4820,8 +4833,9 @@ async def run_chat(
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
 
-    starts = budget is None
-    if starts:
+    # A turn debits what it used where it starts, or where a statement's agents share a budget.
+    debits = budget is None or budget.debits_itself
+    if budget is None:
         budget = llm_budget.guard(state, role, state.model_db)
     # REQ-2467: what became of the person's own requests, told in this turn if it answers them. A
     # turn called as a command answers no person.
@@ -4870,7 +4884,7 @@ async def run_chat(
                     continue
                 turn_log.see(event)
                 answered &= event["type"] not in ("awaiting_client_tools", "error")
-                if event["type"] == "usage" and starts:
+                if event["type"] == "usage" and debits:
                     await budget.debit(_event_usage(event), event["model"])
                 yield event
     except BaseException as failure:

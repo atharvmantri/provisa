@@ -1221,6 +1221,58 @@ async def view_loop(conn: "Connection", name: str, view_sql: str) -> list[str]:
     return walk(name)
 
 
+class ViewCallsAgent(ValueError):
+    """A view whose SQL calls an agent (REQ-2478): an agent is asked by a person, once, in their
+    statement; a view's SQL is expanded into every read and refresh of it."""
+
+    code = "schema.view_calls_agent"
+
+    def __init__(self, view: str, agent: str) -> None:
+        self.params = {"view": view, "agent": agent}
+        super().__init__(
+            f"View {view!r} calls the agent {agent!r}: a view calls no agent. Ask the agent in the "
+            "statement that reads the view instead."
+        )
+
+
+def calls_in_sql(sql: str) -> set[str]:
+    """The names a SQL text calls as a relation (``FROM name(...)``), a command's call form. Text
+    that does not parse raises ``ValueError``: what it calls is unknown."""
+    try:
+        statement = sqlglot.parse_one(sql, read="postgres")
+    except SqlglotError as e:
+        raise ValueError(f"SQL could not be parsed, so what it calls is unknown: {e}") from e
+    return {
+        t.this.name
+        for t in statement.find_all(exp.Table)
+        if isinstance(t.this, exp.Anonymous) and t.this.name
+    }
+
+
+async def refuse_view_calling_agent(conn: "Connection", view: str, view_sql: str) -> None:
+    """Refuse view ``view`` when ``view_sql`` calls an agent, naming both (:class:`ViewCallsAgent`)."""
+    called = calls_in_sql(view_sql)
+    if not called:
+        return
+    agents = metadata.tables["agents"]
+    rows = await conn.execute_core(select(agents.c.name).where(agents.c.name.in_(sorted(called))))
+    found = sorted(r[0] for r in rows.fetchall())
+    if found:
+        raise ViewCallsAgent(view, found[0])
+
+
+async def refuse_agent_a_view_calls(conn: "Connection", agent: str) -> None:
+    """Refuse saving agent ``agent`` when a view's SQL calls that name, naming both
+    (:class:`ViewCallsAgent`)."""
+    tables = metadata.tables["registered_tables"]
+    rows = await conn.execute_core(
+        select(tables.c.table_name, tables.c.view_sql).where(tables.c.view_sql.isnot(None))
+    )
+    for view, view_sql in sorted(rows.fetchall()):
+        if view_sql and agent in calls_in_sql(view_sql):
+            raise ViewCallsAgent(view, agent)
+
+
 async def circle_of(conn: "Connection", ref: ObjectRef) -> list[ObjectRef]:
     """The OTHER objects that block ``ref`` and are in turn blocked by it — empty when there
     are none, which is the case on any control plane written through the model store.

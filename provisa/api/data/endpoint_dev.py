@@ -19,6 +19,7 @@ each module under the project's 1000-line limit.
 
 from __future__ import annotations
 
+from provisa.api.person_schema import served_proto
 from provisa.api.role_surface import role_surface
 
 import logging
@@ -212,7 +213,8 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
             proto = generate_proto(si)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return Response(content=proto, media_type="text/plain")
+        # REQ-2478: as the person is served it.
+        return Response(content=served_proto(state, role_id, proto), media_type="text/plain")
 
     if role_id not in state.proto_files:
         # Each reason is its own answer: the model has not been built, the role does not exist,
@@ -229,7 +231,9 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
             "no domain or holds only control-plane rights",
             role_id=role_id,
         )
-    return Response(content=state.proto_files[role_id], media_type="text/plain")
+    return Response(
+        content=served_proto(state, role_id, state.proto_files[role_id]), media_type="text/plain"
+    )
 
 
 def _with_cache_headers(payload, cache_headers: dict[str, str]):  # REQ-536
