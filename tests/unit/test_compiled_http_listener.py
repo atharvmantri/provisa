@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import gc
 import hashlib
 import ipaddress
 import json
@@ -195,7 +196,10 @@ def serve(monkeypatch):
 def _descriptors_not_files() -> int:
     """This process's open descriptors that are not regular files: sockets, pipes, an event
     loop's epoll, eventfd and io_uring. A port lease's file is a regular file, held for the
-    process."""
+    process. Counted once the collector has run: the compiled listener's front is in a reference
+    cycle (its protocol class names it), so its descriptor to the listener's thread is closed
+    when the collector frees it, not when the server stops."""
+    gc.collect()
     held = psutil.Process()
     return held.num_fds() - len(held.open_files())
 

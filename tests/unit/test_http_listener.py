@@ -18,6 +18,7 @@ worker lets the kernel spread connections, as it already does for pgwire, gRPC, 
 from __future__ import annotations
 
 import asyncio
+import gc
 import http.client
 import json
 import socket
@@ -111,7 +112,11 @@ def workers():
 
 def _descriptors_not_files() -> int:
     """This process's open descriptors that are not regular files: sockets, pipes, an event
-    loop's epoll and self-pipe. A port lease's file is a regular file, held for the process."""
+    loop's epoll and self-pipe. A port lease's file is a regular file, held for the process.
+    Counted once the collector has run: the compiled listener's front is in a reference cycle
+    (its protocol class names it), so its descriptor to the listener's thread is closed when the
+    collector frees it, not when the server stops."""
+    gc.collect()
     held = psutil.Process()
     return held.num_fds() - len(held.open_files())
 
