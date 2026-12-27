@@ -10,6 +10,8 @@
 #[cfg(unix)]
 mod body;
 #[cfg(unix)]
+mod cosmosdb;
+#[cfg(unix)]
 mod document;
 #[cfg(unix)]
 mod druid;
