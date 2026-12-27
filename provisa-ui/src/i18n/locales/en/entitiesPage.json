@@ -223,7 +223,9 @@
       "approved": "Names approved: {{count}}.",
       "rejected": "Names rejected: {{count}}.",
       "empty": "No names found in text.",
-      "hidden": "Names found in text you cannot read: {{count}}."
+      "hidden": "Names found in text you cannot read: {{count}}.",
+      "filterPlaceholder": "Filter names",
+      "noMatch": "No found name matches the filter."
     },
     "definedTitle": "Defined in",
     "newTitle": "New entity",

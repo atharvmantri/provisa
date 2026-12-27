@@ -65,6 +65,8 @@ vi.mock("../../../api/admin", async (importOriginal) => ({
 
 import i18n from "../../../i18n";
 import { AgentPage } from "../../AgentPage";
+import { ChatPanel } from "../../../components/ChatPanel";
+import { resetPollyHintsForTest } from "../../../context/pollyHints";
 import { conversationKey } from "../agentPage";
 import { readBulk } from "../../../lib/bulkStorage";
 
@@ -316,6 +318,8 @@ const isOpen = (language: string) => tab(language).getAttribute("aria-selected")
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
+  resetPollyHintsForTest();
   removeStored("nl-language");
   idb.clear();
   kept = {};
@@ -956,5 +960,38 @@ describe("the answer's rules", () => {
       { start: 0, length: 0 },
       { start: 0, length: 0 },
     ]);
+  });
+});
+
+describe("a Polly hint on a similar question asked again (REQ-2432)", () => {
+  const mark = () => screen.queryByTestId("polly-hint-mark");
+  const openBesidePolly = () =>
+    render(
+      <>
+        {tree()}
+        <ChatPanel />
+      </>,
+      { initialEntries: [`/agents/${NAME}`] },
+    );
+  const settled = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
+
+  it("shows nothing for a first question, and sparkles for a similar one asked again", async () => {
+    openBesidePolly();
+    await (await askFor("How many pets per species?")).answer(...answer(PETS));
+    await settled();
+    expect(mark()).toBeNull();
+    await askFor("how many pets for each species");
+    await waitFor(() => expect(mark()?.getAttribute("data-hint")).toBe("ask-again"));
+    expect(screen.getByTestId("polly-hint-announce").textContent).toBe(
+      "Polly can work out this question with you, step by step.",
+    );
+  });
+
+  it("shows nothing for a different question", async () => {
+    openBesidePolly();
+    await (await askFor("How many pets per species?")).answer(...answer(PETS));
+    await askFor("List every customer in Ohio");
+    await settled();
+    expect(mark()).toBeNull();
   });
 });
