@@ -113,6 +113,10 @@ BUILTIN_TYPES: dict[str, str] = {
     "powerbi": "provisa.powerbi.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2491: Azure Cosmos DB for NoSQL, read live through Provisa's Rust worker; its code is
+    # written from the source's registered tables where an engine attaches it (codesource.attach),
+    # never at its save.
+    "cosmosdb": "provisa.cosmosdb.code_source",
     # REQ-2487: an Elasticsearch cluster, read live through Provisa's Rust worker where the engine
     # has no native in-place connector for it (Trino's is its own, REQ-2486 amendment).
     "elasticsearch": "provisa.elasticsearch.code_source",
