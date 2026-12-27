@@ -19,9 +19,10 @@ import contextlib
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import insert, select, update
 
-from provisa.core.schema_org import registered_tables, table_columns
+from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.schema_org import registered_tables, sources, table_columns
 
 pytestmark = pytest.mark.unit
 
@@ -91,6 +92,8 @@ async def conn(control_plane, monkeypatch):
 
     monkeypatch.setattr(secrets_store, "bound_to_request_org", _unbound)
     async with control_plane.org().acquire() as held:
+        # Seeded in every org: the source a view is a table of.
+        await held.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         yield held
 
 
@@ -100,11 +103,16 @@ async def _load(conn, raw: dict[str, Any]) -> None:
     await apply_config(parse_config_dict(raw), conn)
 
 
+def _named(view: str):
+    """A view of the file is registered as view_<its id>."""
+    return registered_tables.c.table_name.in_([view, f"view_{view}"])
+
+
 async def _held(conn, view: str) -> dict[str, tuple[list[dict], list[str]]]:
     rows = await conn.execute_core(
         select(table_columns.c.column_name, table_columns.c.masks, table_columns.c.visible_to)
         .join(registered_tables, registered_tables.c.id == table_columns.c.table_id)
-        .where(registered_tables.c.table_name == view)
+        .where(_named(view))
     )
     return {r.column_name: (r.masks, r.visible_to) for r in rows.fetchall()}
 
@@ -137,8 +145,8 @@ async def test_a_plain_view_is_given_none(conn):
 
 async def test_a_mask_is_followed_through_a_plain_view_and_a_materialized_one(conn):
     views = [
-        _view("last", "SELECT email FROM sales.mid", _column("email")),
-        _view("mid", "SELECT email FROM sales.plain", _column("email")),
+        _view("last", "SELECT email FROM sales.view_mid", _column("email")),
+        _view("mid", "SELECT email FROM sales.view_plain", _column("email")),
         _view("plain", "SELECT * FROM sales.customers", _column("id"), _column("email"),
               materialize=False),
     ]  # fmt: skip
@@ -174,7 +182,12 @@ async def test_a_tag_rule_reaching_a_source_is_written_out_on_the_view(conn):
     )
     raw["tables"][0]["columns"][0].pop("tags")
     raw["tag_assignments"] = [
-        {"tag_id": "pii", "object_type": "column", "table_id": "customers", "column_name": "email"}
+        {
+            "tag_id": "pii",
+            "object_type": "column",
+            "table_ref": "crm.public.customers",
+            "column_name": "email",
+        }
     ]
     await _load(conn, raw)
     assert await _reads(conn, "mail", "email", "reader") == "a***"
@@ -213,11 +226,8 @@ async def _set(conn, view: str, **values: Any) -> None:
 
     async with model_change.scope("test"):
         async with conn.transaction():
-            table_id = (
-                await conn.execute_core(
-                    select(registered_tables.c.id).where(registered_tables.c.table_name == view)
-                )
-            ).scalar_one()
+            found = select(registered_tables.c.id).where(_named(view))
+            table_id = (await conn.execute_core(found)).scalar_one()
             await table_repo.update_column_values(conn, table_id, "email", values)
 
 
@@ -299,12 +309,10 @@ YEAR = {"type": "truncate", "precision": "year"}
 async def golden_animal(control_plane):
     """Entity animal and its views registered, its name, chip and birth date masked for reader and
     its breeder hidden from it; and a function registering its adopted golden record."""
-    from sqlalchemy import insert, update
-
     from provisa.core import model_change
-    from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
+    from provisa.core.models import Column, GoldenRecord, Table
     from provisa.core.repositories import table as table_repo
-    from provisa.core.schema_org import roles, sources
+    from provisa.core.schema_org import roles
     from provisa.entities import golden, groundings, store, views
     from provisa.mv.source_rules import copy_source_rules, stored_rules
     from tests.unit.test_entity_attributes_from_term import _ref, _table as _source, _term
