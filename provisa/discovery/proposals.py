@@ -437,6 +437,29 @@ def _legs(row: Any) -> list[dict[str, Any] | None]:
     return [None] if row.measure is None else json.loads(row.measure)["legs"]
 
 
+def _leg_views(row: Any, legs: list[dict[str, Any] | None]) -> list[dict[str, Any]]:
+    """Each leg of a junction suggestion with its own result, so a row whose check failed says
+    which leg failed: the junction's column, the end it refers to, its check and key match. The
+    first leg is the source end's (``via_source_column``), the second the target end's."""
+    # A suggestion stored before its legs were kept holds one None for both (:func:`_legs`): neither
+    # leg was measured.
+    measured = legs if len(legs) == 2 else [None, None]
+    ends = (
+        (row.via_source_column, row.source_table_id, row.source_column),
+        (row.via_target_column, row.target_table_id, row.target_column),
+    )
+    return [
+        {
+            "via_column": via_column,
+            "table_id": table_id,
+            "column": column,
+            "check": check_of([m]),
+            "key_match": None if m is None else m["score"],
+        }
+        for (via_column, table_id, column), m in zip(ends, measured, strict=True)
+    ]
+
+
 def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, Any]:
     ends = {row.source_table_id, row.target_table_id} - {None}
     junction = row.via_table_id is not None
@@ -495,6 +518,8 @@ def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, An
             "table_id": int(row.via_table_id),
             "source_column": row.via_source_column,
             "target_column": row.via_target_column,
+            # Each leg's own result: which one failed a failed check.
+            "legs": _leg_views(row, legs),
         },
     }
 
