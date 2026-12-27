@@ -314,7 +314,7 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
         maxRows={8}
         onChange={(e) => setQuestion(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+          if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             ask();
           }
