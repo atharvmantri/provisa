@@ -200,7 +200,10 @@ async def compiled_query(query: str, surface: Any, role_id: str, state: Any) -> 
 
             # REQ-2402: a command is bound as the caller on each run, so its query is not kept.
             _t1 = time.perf_counter()  # DIAG r523-056364-1
-            made = compile_sparql(query, read.vocab, read.graph, command)
+            from provisa.api.rest._diag_profile import profiled
+
+            with profiled("compile_sparql"):
+                made = compile_sparql(query, read.vocab, read.graph, command)
             log.warning("DIAG sparql compile_sparql %.2fs", time.perf_counter() - _t1)
             return made, not called
 
@@ -507,7 +510,10 @@ async def _solutions(  # REQ-2135, REQ-2070
     if compiled.empty:
         return rows, "", None
     _t0 = time.perf_counter()  # DIAG r523-056364-1
-    lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
+    from provisa.api.rest._diag_profile import profiled
+
+    with profiled("sparql answerable_statement"):
+        lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
     log.warning("DIAG sparql answerable_statement %.2fs", time.perf_counter() - _t0)
     if isinstance(lowered, Response):
         return lowered

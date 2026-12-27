@@ -8361,7 +8361,7 @@ async def govern_batch_final_plan_with_fn(
     )
 
 
-async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-1044, REQ-913
+async def _govern_and_route_compiled(  # pyright: ignore[reportRedeclaration]  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-1044, REQ-913
     statement: EntryStatement,
     role_id: str,
     *,
@@ -10428,3 +10428,14 @@ async def execute_pgwire_sql(sql: str, role_id: str) -> QueryResult:  # REQ-266,
     if isinstance(res, _Plan):
         return await _execute_plan(res)
     return res
+
+
+# DIAG r523-056364-1 (temporary): every governed read's profile when it takes over a second.
+_diag_govern_inner = _govern_and_route_compiled
+
+
+async def _govern_and_route_compiled(statement: Any, role_id: str, **kwargs: Any) -> Any:  # noqa: F811
+    from provisa.api.rest._diag_profile import profiled
+
+    with profiled(f"govern_and_route {len(statement.text)}"):
+        return await _diag_govern_inner(statement, role_id, **kwargs)
