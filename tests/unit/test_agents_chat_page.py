@@ -160,12 +160,14 @@ def model(request, monkeypatch):
         )
     held: dict[str, Any] = {}
 
-    def script(*replies: Any) -> None:
+    def script(*replies: Any) -> dict[str, Any]:
+        """The replies of the next conversation begun; returns where its client's calls are kept."""
         held["made"] = (
             _install_fake_aisuite(monkeypatch, _openai(list(replies)))
             if openai
             else _install_fake_anthropic(monkeypatch, _anthropic(list(replies)))
         )
+        return held["made"]
 
     def calls() -> list[SimpleNamespace]:
         sent = held["made"]["provider"].calls if openai else held["made"]["client"].messages.calls
@@ -502,7 +504,8 @@ async def desk(org):  # noqa: F811
         async with org.db.acquire() as conn:
             await conn.execute_core(update(agents).where(agents.c.name == "vault").values(**values))
 
-    await store(chat_page=True, other_domains=["sales"], contract=CONTRACT)
+    laid_out = [{"widget": "table", "width": "full", "parameters": {"result": "sales"}}]
+    await store(chat_page=True, other_domains=["sales"], contract=CONTRACT, layout=laid_out)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
 
@@ -549,6 +552,9 @@ async def test_an_agent_is_refused_by_name_with_every_message(desk, ran):
         assert (refused.status_code, refused.json()["code"]) == (404, "agents.not_found")
         assert name in refused.json()["detail"]
     await desk.store(chat_page=False)
+    refused = await desk.post(agent="vault")
+    assert (refused.status_code, refused.json()["code"]) == (404, "agents.no_chat_page")
+    await desk.store(chat_page=True, layout=[])  # REQ-2478: results it lays none of out
     refused = await desk.post(agent="vault")
     assert (refused.status_code, refused.json()["code"]) == (404, "agents.no_chat_page")
     desk.who |= {"user": "alice", "role": "viewer"}

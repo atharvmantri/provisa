@@ -76,7 +76,14 @@ import {
 import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
 import { fetchMcpServer, type McpServerStatus } from "../api/admin";
-import { fetchAgentDefinition, fetchAgentDefinitions, type AgentDefinition } from "../api/agents";
+import { CommandHintFields } from "./commands/CommandHints";
+import { NO_HINTS } from "./commands/hints";
+import {
+  fetchAgentDefinition,
+  fetchAgentDefinitions,
+  hasPage,
+  type AgentDefinition,
+} from "../api/agents";
 import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
 import { EMPTY_AGENT, copyOf, draftOf, type AgentSection } from "./agents/agentDraft";
 import { mcpAddressOf } from "./agents/agentPage";
@@ -260,7 +267,7 @@ export function CommandsPage() {
         a.name,
         a.domainId,
         a.purpose,
-        a.chatPage ? t("agents.hasChatPage") : t("agents.headless"),
+        hasPage(a) ? t("agents.hasChatPage") : t("agents.headless"),
         a.roles.join(", ") || t("restrictedToCell.noRole"),
       ],
     })),
@@ -413,6 +420,7 @@ export function CommandsPage() {
         outputColumns, // REQ-1159
         languageBindings: fn.languageBindings ?? {}, // REQ-2168
         exposedAsTable: fn.exposedAsTable ?? null, // REQ-1986
+        hints: fn.hints ?? NO_HINTS, // REQ-2478
         enteredCode: entered?.enteredCode ?? "",
         enteredDependencies: entered?.enteredDependencies ?? "",
       };
@@ -444,6 +452,7 @@ export function CommandsPage() {
       outputColumns: [],
       languageBindings: {},
       exposedAsTable: null, // REQ-1986: a webhook has no table form
+      hints: wh.hints ?? NO_HINTS, // REQ-2478
       enteredCode: "",
       enteredDependencies: "",
     };
@@ -501,7 +510,9 @@ export function CommandsPage() {
   const agentChoices = {
     domains: domainHints,
     roles: roles.map((r) => r.id),
-    commands: [...functions, ...webhooks].map((c) => c.name),
+    commands: [...functions, ...webhooks, ...agents].map((c) => c.name),
+    agents,
+    roleNodes: roles,
   };
 
   // Duplicate: the same create form, filled with the command's definition and language bindings
@@ -564,6 +575,7 @@ export function CommandsPage() {
             writesTable: isStatement || isTemplate ? undefined : form.writesTable || null, // REQ-1924, REQ-871
             languageBindings: form.languageBindings, // REQ-2168
             exposedAsTable: form.exposedAsTable ?? undefined, // REQ-1986
+            hints: form.hints, // REQ-2478
           },
           editingName, // the open command is updated; a new one is created
         );
@@ -582,6 +594,7 @@ export function CommandsPage() {
             description: form.description || undefined,
             kind: form.kind,
             requiresApproval: form.requiresApproval, // REQ-209
+            hints: form.hints, // REQ-2478
           },
           editingName,
         );
@@ -649,6 +662,12 @@ export function CommandsPage() {
     setEditingName(null);
   };
 
+  // REQ-2478: what its author declares of a command, function or webhook alike.
+  const hintsOfForm = (
+    <FormLayout>
+      <CommandHintFields hints={form.hints} onChange={(hints) => setForm({ ...form, hints })} />
+    </FormLayout>
+  );
   const formFieldsProps = {
     form,
     setForm,
@@ -821,7 +840,10 @@ export function CommandsPage() {
                 roleOptions={formFieldsProps.roleOptions}
               />
             ) : (
-              <CommandFormFields {...formFieldsProps} />
+              <>
+                <CommandFormFields {...formFieldsProps} />
+                {hintsOfForm}
+              </>
             )}
             <FormFooter panel submit form="commands-form" saving={saving} onCancel={handleCancel} />
           </Stack>
@@ -961,6 +983,7 @@ export function CommandsPage() {
         editingName === wh.name ? (
           <Stack component="form" id="commands-form" gap="sm" onSubmit={handleSave}>
             <CommandFormFields {...formFieldsProps} />
+            {hintsOfForm}
             <FormFooter panel submit form="commands-form" saving={saving} onCancel={handleCancel} />
           </Stack>
         ) : (

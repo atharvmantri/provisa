@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook「{{name}}」が見つかりません",
       "written_table_not_registered": "'{{table}}' はソース '{{source_id}}' の登録済みテーブルではありません",
       "function_exists": "関数「{{name}}」はすでに存在します",
+      "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です",
       "webhook_exists": "Webhook「{{name}}」はすでに存在します",
       "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
@@ -210,15 +211,15 @@
       "answer_unreadable": "モデルの回答に読み取れるリストがありませんでした。",
       "source_tables_outside_domains": "選択したソーステーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
       "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
-      "mdm_no_rule": "少なくとも 1 つのシステムが対応するテーブルを選択してください。",
-      "mdm_rule_stale": "この提案の後にテーブルまたはそのエンティティが変更されました: {{what}} は現在ありません。検出を再実行してください。",
-      "mdm_sql_refused": "SQL を読み取れません: {{reason}}",
       "defined_table_field_required": "{{field}} は必須です。",
       "defined_table_key_pattern_unreadable": "このエンジンは Redis テーブル {{table}} をキー {{expected}} からのみ読み取り、{{pattern}} からは読み取りません。テーブルにはキーのプレフィックスと同じ名前を付けてください。",
       "defined_table_value_type_unreadable": "このエンジンでは {{value_type}} 型の Redis の値を読み取れません。hash と string は読み取れます。",
       "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
       "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
-      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。"
+      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。",
+      "mdm_no_rule": "少なくとも 1 つのシステムが対応するテーブルを選択してください。",
+      "mdm_rule_stale": "この提案の後にテーブルまたはそのエンティティが変更されました: {{what}} は現在ありません。検出を再実行してください。",
+      "mdm_sql_refused": "SQL を読み取れません: {{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",
@@ -1191,12 +1192,18 @@
     "agents": {
       "database_unavailable": "コントロールプレーンに接続できません",
       "not_found": "{{name}} という名前のエージェントはありません",
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
       "invalid": "エージェントが無効です: {{reason}}",
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
-      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
-      "name_taken": "名前 {{name}} は Provisa に付属するエージェントが使用しています。別の名前を選んでください。"
+      "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
+      "uses_itself": "保存されませんでした。エージェントが自分自身を使用することになります: {{circle}}",
+      "name_taken": "保存されませんでした: {{reason}}",
+      "in_use": "削除されませんでした: {{reason}}",
+      "call_refused": "エージェント {{name}}: {{reason}}",
+      "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
+      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

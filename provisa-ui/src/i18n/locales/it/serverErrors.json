@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook '{{name}}' non trovato",
       "written_table_not_registered": "'{{table}}' non è una tabella registrata della sorgente '{{source_id}}'",
       "function_exists": "La funzione '{{name}}' esiste già",
+      "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'",
       "webhook_exists": "Il webhook '{{name}}' esiste già",
       "mask_constant_not_text": "Una maschera costante su una colonna non di testo viene letta come NULL; si può salvare solo NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
@@ -210,15 +211,15 @@
       "answer_unreadable": "La risposta del modello non conteneva un elenco leggibile.",
       "source_tables_outside_domains": "Le tabelle di origine scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
       "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
-      "mdm_no_rule": "Scegliere la tabella a cui corrisponde almeno un sistema.",
-      "mdm_rule_stale": "La tabella o la sua entità è cambiata dopo questo suggerimento: {{what}} non c'è più. Eseguire di nuovo il rilevamento.",
-      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}",
       "defined_table_field_required": "{{field}} è obbligatorio.",
       "defined_table_key_pattern_unreadable": "Questo motore legge la tabella Redis {{table}} solo dalle chiavi {{expected}}, non da {{pattern}}. Assegna alla tabella il nome del suo prefisso di chiave.",
       "defined_table_value_type_unreadable": "Questo motore non può leggere valori Redis di tipo {{value_type}}; può leggere hash e string.",
       "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
       "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
-      "defined_table_registered": "La tabella {{table}} di questa origine è già registrata."
+      "defined_table_registered": "La tabella {{table}} di questa origine è già registrata.",
+      "mdm_no_rule": "Scegliere la tabella a cui corrisponde almeno un sistema.",
+      "mdm_rule_stale": "La tabella o la sua entità è cambiata dopo questo suggerimento: {{what}} non c'è più. Eseguire di nuovo il rilevamento.",
+      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}"
     },
     "llm": {
       "request_failed": "La richiesta al modello non è riuscita: {{reason}}",
@@ -1191,12 +1192,18 @@
     "agents": {
       "database_unavailable": "Il control plane non è raggiungibile",
       "not_found": "Nessun agente di nome {{name}}",
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
       "invalid": "L'agente non è valido: {{reason}}",
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
-      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
-      "name_taken": "Il nome {{name}} appartiene già a un agente fornito con Provisa. Scegli un altro nome."
+      "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",
+      "uses_itself": "Non salvato: l'agente userebbe se stesso: {{circle}}",
+      "name_taken": "Non salvato: {{reason}}",
+      "in_use": "Non eliminato: {{reason}}",
+      "call_refused": "L'agente {{name}}: {{reason}}",
+      "call_failed": "L'agente {{name}} non ha dato risposta: {{reason}}",
+      "called_per_row": "L'agente {{name}} viene interrogato una volta, mai una volta per riga: chiamalo da solo o in FROM, con valori e senza colonne"
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",
