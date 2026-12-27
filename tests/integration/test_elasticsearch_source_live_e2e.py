@@ -211,7 +211,8 @@ def _config(engine: str, source, proxy: _Recorder) -> dict:
             {
                 "id": "orders-regions",
                 "source_table_id": "orders",
-                "target_table_id": _INDEX,
+                # A table is named by its alias (config_loader.declared_table_names).
+                "target_table_id": "regions",
                 "source_column": "region",
                 "target_column": "region",
                 "cardinality": "many-to-one",
