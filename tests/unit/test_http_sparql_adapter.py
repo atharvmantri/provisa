@@ -317,6 +317,16 @@ def test_an_update_is_never_kept(server):
     )
 
 
+def test_a_form_python_reads_no_query_of_is_answered_as_python_answers_it(server, plain):
+    """Starlette reads a form's fields only where python_multipart names its type exactly: past a
+    parameter it keeps the type's case, so Python finds no query in this form and refuses it."""
+    _stays_kept(server, _ONE, method="form")
+    how = {"method": "form", "Content-Type": "Application/X-WWW-Form-Urlencoded; charset=utf-8"}
+    pythons = _ask(plain, _ONE, **how)
+    assert pythons.status == 400, pythons
+    assert _never_kept(server, _ONE, **how) == pythons
+
+
 def _write_source(boot: WorkerBoot, statement: str) -> None:
     engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:

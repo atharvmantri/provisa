@@ -215,3 +215,39 @@ def test_a_glossary_changed_before_the_first_look_ends_the_reads_kept_under_the_
     asyncio.run(serving._look(state))
     assert serving._glossaries == {"acme": "moved since"}  # read, not "unread"
     assert model_epochs.current() != before
+
+
+def test_a_glossary_read_that_does_not_answer_ends_the_reads_kept(monkeypatch):
+    """Unknown is not unchanged: a look whose read of an org's glossary does not answer ends the
+    reads kept there, as one that fails does, so none is served past the interval
+    docs/arch/compiled-operations.md promises (REQ-2404)."""
+    import asyncio
+    import contextlib
+
+    from provisa.api import kept_reads
+
+    serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
+    monkeypatch.setattr(serving, "_orgs", {"acme": [object()]})  # a read of acme is kept
+    assert serving.glossary_holds("acme", "planned under")
+
+    async def never(_conn: object) -> object:
+        await asyncio.Event().wait()  # the control plane does not answer
+
+    monkeypatch.setattr("provisa.core.repositories.glossary_version.glossary_version", never)
+    monkeypatch.setattr(
+        "provisa.api.middleware.response_headers.request_headers", lambda _state, _path: ()
+    )
+
+    @contextlib.asynccontextmanager
+    async def acquire():
+        yield None
+
+    state = SimpleNamespace(admin_db=None, model_db=SimpleNamespace(acquire=acquire))
+    before = model_epochs.current()
+
+    async def looked() -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(serving._look(state), 10 * kept_reads.TEND_S)
+
+    asyncio.run(looked())
+    assert model_epochs.current() != before

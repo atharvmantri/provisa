@@ -232,6 +232,14 @@ mod tests {
     }
 
     #[test]
+    fn a_form_python_reads_no_field_of_is_python_s() {
+        // Starlette reads a form's fields only where python_multipart.parse_options_header names
+        // the type exactly: past a parameter it keeps the type's case, so Python reads no query.
+        let form = [("content-type", "Application/X-WWW-Form-Urlencoded; charset=utf-8")];
+        assert!(body(None, &form, b"query=ASK+%7B%7D").is_none());
+    }
+
+    #[test]
     fn a_post_says_how_its_body_holds_the_query() {
         let query = [("Content-Type", "application/sparql-query; charset=utf-8")];
         assert_eq!(body(None, &query, b"ASK {}").unwrap().query, "ASK {}");
