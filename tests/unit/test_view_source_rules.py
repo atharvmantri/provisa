@@ -1,0 +1,281 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 10ba20bf-e49d-4901-bf4b-3c0f5ac7d582
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A materialized view's columns start with their sources' masks and hidden roles, stored as the
+view's own, and stay as its owner leaves them (REQ-1922)."""
+
+# Requirements: REQ-1922, REQ-2059, REQ-2278, REQ-2378
+
+from __future__ import annotations
+
+import contextlib
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from provisa.core.schema_org import registered_tables, table_columns
+
+pytestmark = pytest.mark.unit
+
+PARTIAL = {"type": "regex", "pattern": "^(.).*$", "replace": "$1***"}
+LAST = {"type": "regex", "pattern": "^.*(.)$", "replace": "***$1"}
+BOTH = ["reader", "steward"]
+
+
+def _masked(mask: dict, *roles: str) -> list[dict]:
+    return [{"to": list(roles or ("reader",)), "mask": mask}, {"mask": None}]
+
+
+def _column(name: str, masks: list[dict] | None = None, readers=BOTH, **more: Any) -> dict:
+    return {
+        "name": name,
+        "data_type": more.pop("data_type", "varchar"),
+        "visible_to": list(readers),
+        "masks": masks or [],
+        **more,
+    }
+
+
+def _table(name: str, *columns: dict, **more: Any) -> dict:
+    return {
+        "source_id": "crm",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": list(columns),
+        **more,
+    }
+
+
+def _view(name: str, sql: str, *columns: dict, materialize: bool = True) -> dict:
+    return {
+        "id": name,
+        "sql": sql,
+        "domain_id": "sales",
+        "materialize": materialize,
+        "columns": list(columns),
+    }
+
+
+def _raw(tables: list[dict], views: list[dict], **more: Any) -> dict[str, Any]:
+    role = {"capabilities": [], "domain_access": ["sales"], "description": "Reads."}
+    return {
+        "sources": [
+            {"id": "crm", "type": "postgresql", "host": "h", "port": 5432, "database": "d"}
+        ],
+        "domains": [{"id": "sales"}],
+        "roles": [{"id": "reader", **role}, {"id": "steward", **role}],
+        "tables": tables,
+        "views": views,
+        **more,
+    }
+
+
+@pytest.fixture
+async def conn(control_plane, monkeypatch):
+    from provisa.core import secrets_providers, secrets_store
+
+    monkeypatch.setattr(secrets_providers, "_many_organisations", lambda: False)
+
+    @contextlib.asynccontextmanager
+    async def _unbound():
+        yield
+
+    monkeypatch.setattr(secrets_store, "bound_to_request_org", _unbound)
+    async with control_plane.org().acquire() as held:
+        yield held
+
+
+async def _load(conn, raw: dict[str, Any]) -> None:
+    from provisa.core.config_loader import apply_config, parse_config_dict
+
+    await apply_config(parse_config_dict(raw), conn)
+
+
+async def _held(conn, view: str) -> dict[str, tuple[list[dict], list[str]]]:
+    rows = await conn.execute_core(
+        select(table_columns.c.column_name, table_columns.c.masks, table_columns.c.visible_to)
+        .join(registered_tables, registered_tables.c.id == table_columns.c.table_id)
+        .where(registered_tables.c.table_name == view)
+    )
+    return {r.column_name: (r.masks, r.visible_to) for r in rows.fetchall()}
+
+
+async def _reads(conn, view: str, column: str, role: str, data_type: str = "varchar") -> Any:
+    """What ``role`` reads "abc" of the view's own column as."""
+    from provisa.security.masking import apply_mask_to_value, resolve
+
+    rule = resolve((await _held(conn, view))[column][0], [role], data_type)
+    return "abc" if rule is None else apply_mask_to_value(rule, "abc", data_type)
+
+
+CUSTOMERS = _table("customers", _column("id"), _column("email", _masked(PARTIAL)))
+
+
+async def test_each_column_starts_with_the_mask_of_the_column_it_comes_from(conn):
+    sql = "SELECT c.id, c.email AS contact FROM sales.customers c"
+    await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("id"), _column("contact"))]))
+    assert await _reads(conn, "mail", "contact", "reader") == "a***"
+    assert await _reads(conn, "mail", "contact", "steward") == "abc"
+    assert (await _held(conn, "mail"))["id"][0] == []
+
+
+async def test_a_plain_view_is_given_none(conn):
+    sql = "SELECT email FROM sales.customers"
+    view = _view("mail", sql, _column("email"), materialize=False)
+    await _load(conn, _raw([CUSTOMERS], [view]))
+    assert (await _held(conn, "mail"))["email"][0] == []
+
+
+async def test_a_mask_is_followed_through_a_plain_view_and_a_materialized_one(conn):
+    views = [
+        _view("last", "SELECT email FROM sales.mid", _column("email")),
+        _view("mid", "SELECT email FROM sales.plain", _column("email")),
+        _view("plain", "SELECT * FROM sales.customers", _column("id"), _column("email"),
+              materialize=False),
+    ]  # fmt: skip
+    await _load(conn, _raw([CUSTOMERS], views))
+    for view in ("mid", "last"):
+        assert await _reads(conn, view, "email", "reader") == "a***"
+        assert await _reads(conn, view, "email", "steward") == "abc"
+
+
+async def test_a_column_computed_from_a_masked_one_is_masked_completely(conn):
+    sql = "SELECT upper(email) AS shout, max(id) AS top FROM sales.customers GROUP BY 1"
+    await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("shout"), _column("top"))]))
+    assert await _reads(conn, "mail", "shout", "reader") == "****"
+    assert await _reads(conn, "mail", "shout", "steward") == "abc"
+    assert (await _held(conn, "mail"))["top"][0] == []
+
+
+@pytest.mark.parametrize(("other", "read"), [(PARTIAL, "a***"), (LAST, "****")])
+async def test_a_column_of_two_sources_is_masked_by_both(conn, other, read):
+    leads = _table("leads", _column("mail", _masked(other)))
+    sql = "SELECT email FROM sales.customers UNION ALL SELECT mail FROM sales.leads"
+    await _load(conn, _raw([CUSTOMERS, leads], [_view("mail", sql, _column("email"))]))
+    assert await _reads(conn, "mail", "email", "reader") == read
+    assert await _reads(conn, "mail", "email", "steward") == "abc"
+
+
+async def test_a_tag_rule_reaching_a_source_is_written_out_on_the_view(conn):
+    """REQ-2278: the source holds no mask itself; the rule and the view are in one file."""
+    raw = _raw(
+        [_table("customers", _column("email", tags=["pii"]))],
+        [_view("mail", "SELECT email FROM sales.customers", _column("email"))],
+        column_rules=[{"tag_id": "pii", "role_id": "reader", "action": "mask", "mask": PARTIAL}],
+    )
+    raw["tables"][0]["columns"][0].pop("tags")
+    raw["tag_assignments"] = [
+        {"tag_id": "pii", "object_type": "column", "table_id": "customers", "column_name": "email"}
+    ]
+    await _load(conn, raw)
+    assert await _reads(conn, "mail", "email", "reader") == "a***"
+    assert await _reads(conn, "mail", "email", "steward") == "abc"
+
+
+async def test_a_computed_source_column_passes_its_inputs_masks_on(conn):
+    """REQ-2378."""
+    source = {**CUSTOMERS, "computed_columns": [{"name": "loud", "expression": "upper(email)"}]}
+    sql = "SELECT loud FROM sales.customers"
+    await _load(conn, _raw([source], [_view("mail", sql, _column("loud"))]))
+    assert await _reads(conn, "mail", "loud", "reader") == "****"
+    assert await _reads(conn, "mail", "loud", "steward") == "abc"
+
+
+async def test_a_role_hidden_a_source_column_is_not_granted_the_views(conn):
+    source = _table("customers", _column("id"), _column("email", readers=["steward"]))
+    sql = "SELECT id, email FROM sales.customers"
+    await _load(conn, _raw([source], [_view("mail", sql, _column("id"), _column("email"))]))
+    held = await _held(conn, "mail")
+    assert held["id"][1] == BOTH
+    assert held["email"][1] == ["steward"]
+
+
+async def test_a_role_served_nothing_of_a_source_is_not_restricted_by_it(conn):
+    """Only role restrictions are copied: not who reaches the source at all."""
+    source = _table("customers", _column("email", readers=["steward"]))
+    view = _view("mail", "SELECT email FROM sales.customers", _column("email"))
+    await _load(conn, _raw([source], [view]))
+    assert (await _held(conn, "mail"))["email"][1] == BOTH
+
+
+async def _set(conn, view: str, **values: Any) -> None:
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+
+    async with model_change.scope("test"):
+        async with conn.transaction():
+            table_id = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(registered_tables.c.table_name == view)
+                )
+            ).scalar_one()
+            await table_repo.update_column_values(conn, table_id, "email", values)
+
+
+async def test_what_the_owner_changes_stays_when_the_file_is_loaded_again(conn):
+    source = _table("customers", _column("id"), _column("email", _masked(PARTIAL), ["reader"]))
+    sql = "SELECT id, email FROM sales.customers"
+    raw = _raw([source], [_view("mail", sql, _column("id"), _column("email"))])
+    await _load(conn, raw)
+    first = (await _held(conn, "mail"))["email"]
+    assert first[1] == ["reader"] and first[0]
+    await _load(conn, raw)  # the file states neither: what it was given is not lost
+    assert (await _held(conn, "mail"))["email"] == first
+    await _set(conn, "mail", masks=[], visible_to=BOTH)
+    await _load(conn, raw)
+    assert (await _held(conn, "mail"))["email"] == ([], BOTH)
+
+
+async def test_a_change_at_a_source_does_not_follow(conn):
+    sql = "SELECT email FROM sales.customers"
+    view = _view("mail", sql, _column("email"))
+    await _load(conn, _raw([_table("customers", _column("id"), _column("email"))], [view]))
+    await _load(conn, _raw([CUSTOMERS], [view]))
+    assert (await _held(conn, "mail"))["email"][0] == []
+
+
+async def test_a_stricter_mask_the_registration_states_is_kept_as_stated(conn):
+    own = [{"mask": {"type": "constant", "value": "gone"}}]
+    view = _view("mail", "SELECT email FROM sales.customers", _column("email", own))
+    await _load(conn, _raw([_table("customers", _column("email"))], [view]))
+    assert await _reads(conn, "mail", "email", "steward") == "gone"
+
+
+async def test_a_column_that_cannot_be_placed_takes_the_masks_of_every_table_read(conn):
+    sql = "SELECT x.* FROM sales.customers c, unnest(some_function(c)) AS x"
+    await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("whatever"))]))
+    assert await _reads(conn, "mail", "whatever", "reader") == "****"
+
+
+async def test_saving_copies_only_for_the_columns_the_save_adds(conn):
+    from provisa.core import model_change
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.core.repositories import table as table_repo
+    from provisa.mv.source_rules import copy_source_rules, stored_rules
+
+    sql = "SELECT email FROM sales.customers"
+    await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("email"))]))
+    await _set(conn, "mail", masks=[])
+    wider = _view(
+        "mail", "SELECT email, email AS again FROM sales.customers", _column("email"),
+        _column("again"),
+    )  # fmt: skip
+    config = parse_config_dict(_raw([CUSTOMERS], [wider]))
+    model = next(t for t in config.tables if t.view_sql)
+    async with model_change.scope("test"):
+        async with conn.transaction():
+            before = await stored_rules(conn)
+            table_id = await table_repo.upsert(conn, model)
+            assert table_id is not None
+            await copy_source_rules(conn, before, only=table_id)
+    assert (await _held(conn, "mail"))["email"][0] == []
+    assert await _reads(conn, "mail", "again", "reader") == "a***"

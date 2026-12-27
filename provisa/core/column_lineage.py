@@ -33,7 +33,9 @@ A computed column (an expression, an aggregate) is not the value it reads, so it
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 import sqlglot
@@ -305,6 +307,39 @@ def _definition_outputs(sql: str) -> _Outputs:
     except sqlglot.errors.SqlglotError:
         return []
     return _origins(tree, {}) or []
+
+
+def unchanged(sql: str) -> list[Callable[[str], _Origin | None]]:
+    """For each query the set operations of ``sql`` join (the one it is, where there is none): a
+    function giving the origin of the output of a name, where the query carries it unchanged. An
+    output is named by the first of them, and is of one position in each; none where a position is
+    not told."""
+    tree = sqlglot.parse_one(sql, read=_VIEW_DIALECT)
+    scope = _ctes(tree, {})
+    branches: list[exp.Select] = []
+    ahead: list[exp.Expr] = [tree]  # pyright: ignore[reportPrivateImportUsage]
+    while ahead:
+        query = ahead.pop().unnest()
+        if isinstance(query, exp.SetOperation):
+            ahead += [query.expression, query.this]
+        elif isinstance(query, exp.Select):
+            branches.append(query)
+        else:
+            return []  # rows it gives itself (VALUES)
+    names = [p.alias_or_name for p in branches[0].selects] if len(branches) > 1 else None
+    out: list[Callable[[str], _Origin | None]] = []
+    for query in branches:
+        carried = _origins(query, scope) or []
+        whole = [p.is_star for p in query.selects]
+        if names is not None and not (whole == [True] and names == ["*"]):
+            own = [p.alias_or_name for p in query.selects]
+            if any(whole) or len(own) != len(names):
+                return []
+            held = {said: _carried(carried, mine) for said, mine in zip(names, own)}
+            out.append(held.get)
+        else:
+            out.append(partial(_carried, carried))
+    return out
 
 
 async def _defined_traces(conn: "Connection", table_id: int) -> dict[str, Trace]:

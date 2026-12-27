@@ -893,6 +893,9 @@ async def register_table(
 
                     # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                     # (amended 2026-12-09): a code table's tags with the code it was checked against.
+                    from provisa.mv import source_rules
+
+                    _rules_before = await source_rules.stored_rules(_conn)
                     table_id = await table_repo.upsert(
                         _conn,
                         model,
@@ -905,6 +908,9 @@ async def register_table(
                             if c.supplied_tags is not None
                         },
                     )
+                    # REQ-1922: a materialized view starts with its sources' masks and hidden columns.
+                    if table_id is not None:
+                        await source_rules.copy_source_rules(_conn, _rules_before, only=table_id)
                 except TagNotSupplied as _tag:
                     raise TableSaveRefused(
                         MutationResult(

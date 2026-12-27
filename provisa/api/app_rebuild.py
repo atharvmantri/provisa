@@ -29,6 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.view_builds import view_build_id
 from provisa.compiler.view_expand import view_key
 from provisa.federation.replica_address import view_table_name
+from provisa.mv.source_rules import defined_sql, stored_alone
 from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
@@ -181,28 +182,6 @@ async def _landing_names(conn: "Connection") -> tuple[set[str], set[str]]:
     return transforms, code_commands
 
 
-def _defined_sql(row: dict) -> str:
-    """The registered view ``row``'s SQL as defined, in the model's terms."""
-    return row["view_sql"].rstrip().rstrip(";")
-
-
-def _stored_alone(row: dict, transforms: set[str], code_commands: set[str]) -> bool:
-    """Whether the registered view ``row`` is landed, declared materialized or not, and read from
-    its stored table alone."""
-    from provisa.entities.served import stored_view_of
-    from provisa.mv.view_read import lands_stored_read
-    from provisa.reference_library.domain_tables import owned_kind
-
-    return (
-        lands_stored_read(_defined_sql(row), transforms, code_commands)
-        # REQ-2282: a domain's library documents and sections are read from their stored
-        # tables alone, as tables the domain owns (mv.view_read: owned views).
-        or owned_kind(row) is not None
-        # REQ-2281: an entity view's rows are its build's, in its stored table alone.
-        or stored_view_of(row) is not None
-    )
-
-
 def _default_ttl() -> int:
     """How often a stored view declaring no interval is refreshed, in seconds (REQ-199)."""
     from provisa.core import settings_registry  # REQ-1913: an operator setting
@@ -226,7 +205,7 @@ def _defined_build(state: Any, row: dict) -> dict[str, Any]:
         "refresh_interval": int(row["mv_refresh_interval"] or _default_ttl()),
         # REQ-1921: a withdrawn view's build is kept, unscheduled.
         "enabled": not row["withdrawn"],
-        "sql": _defined_sql(row),
+        "sql": defined_sql(row),
     }
 
 
@@ -238,7 +217,7 @@ def _stated_definition(row: dict) -> dict[str, Any]:
     stated: dict[str, Any] = {
         "source_tables": [],
         "enabled": not row["withdrawn"],
-        "custom_sql": _defined_sql(row),
+        "custom_sql": defined_sql(row),
     }
     if row["mv_refresh_interval"]:
         stated["refresh_interval"] = int(row["mv_refresh_interval"])
@@ -295,7 +274,7 @@ async def register_view_definitions(conn: "Connection", state: Any) -> None:
         [
             MVDefinition(**_defined_build(state, r))
             for r in absent
-            if r["materialize"] or _stored_alone(r, *names)
+            if r["materialize"] or stored_alone(r, *names)
         ],
     )
 
@@ -396,7 +375,7 @@ async def _register_user_views_in_state(
             # table, also registered as an MV below. Without the entry its raw source catalog
             # (e.g. __derived__) reaches the engine and fails with "Catalog __derived__ does not
             # exist".
-            _semantic_sql = _defined_sql(_vr)
+            _semantic_sql = defined_sql(_vr)
             # Keyed by its schema and name: a reference is the view only under its own schema.
             _key = view_key(_vr["schema_name"], _vr["table_name"])
             _declared = bool(_vr["materialize"])
@@ -445,7 +424,7 @@ async def _register_user_views_in_state(
                     with_inherited_read_columns(
                         next(t for t in tables if t["id"] == _vr["id"]), _bt_spec
                     )
-            elif _vr.get("materialize") or _stored_alone(_vr, _transforms, _code_commands):
+            elif _vr.get("materialize") or stored_alone(_vr, _transforms, _code_commands):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
                 # it reads. REQ-1922: a view declared materialized is read from its stored rows too.
                 from provisa.mv.models import stored_table_ref
@@ -464,7 +443,7 @@ async def _register_user_views_in_state(
                     _owned_reads.add(_key)
             else:
                 _view_map[_key] = _semantic_sql
-            if _declared and not _stored_alone(_vr, _transforms, _code_commands):
+            if _declared and not stored_alone(_vr, _transforms, _code_commands):
                 # REQ-1922: published as a table. One landed for a transform or a code command it
                 # applies stays held to its inputs' rules (REQ-2131, REQ-2249).
                 _own_rules.add(_key)
