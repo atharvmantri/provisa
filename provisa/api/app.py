@@ -4406,9 +4406,11 @@ async def _rebuild_schemas_impl(
         # the roles descending from it, once the grants are folded down the chains; its masks
         # are added as the masking rules load (app_loaders._load_masking_rules).
         from provisa.core.repositories import column_rule as _column_rule_repo
-        from provisa.security.column_rules import hide_ruled_tables
+        from provisa.security.column_rules import hide_ruled_tables, with_computed_rules
 
-        state.ruled_columns = await _column_rule_repo.ruled_columns(_pg)
+        state.ruled_columns = with_computed_rules(
+            await _column_rule_repo.ruled_columns(_pg), [*tables, *withdrawn_tables]
+        )
         hide_ruled_tables([*tables, *withdrawn_tables], state.ruled_columns, role_chains_by_id)
         expand_meta_grants(tables, roles)  # REQ-1132
         expand_write_grants(tables, role_parents_by_id)  # REQ-2074
@@ -6678,6 +6680,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.discovery_schema import router as schema_discovery_router
 
     app.include_router(schema_discovery_router)
+    from provisa.api.admin.bi_discovery import router as bi_discovery_router  # REQ-2495
+
+    app.include_router(bi_discovery_router)
     from provisa.api.admin.neo4j_router import router as neo4j_router
 
     app.include_router(neo4j_router)

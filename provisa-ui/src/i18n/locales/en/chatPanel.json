@@ -97,6 +97,16 @@
     "editResend": "Edit and resend",
     "openInEditor": "Open in {{language}} editor",
     "openQuery": "Open a query in its editor",
-    "insertAtCursor": "Insert at cursor"
+    "insertAtCursor": "Insert at cursor",
+    "followUp": {
+      "label": "Next steps",
+      "chart": "Chart this",
+      "applyAll": "Apply to all the data",
+      "saveView": "Save as view",
+      "run": "Run it",
+      "explain": "Explain it",
+      "fix": "Fix it",
+      "dismiss": "Hide suggestions"
+    }
   }
 }

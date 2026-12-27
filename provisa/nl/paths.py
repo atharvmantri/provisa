@@ -139,6 +139,33 @@ def connecting_segments(
     return segments, unconnected
 
 
+def _argument_only(label_map: "CypherLabelMap", type_name: str) -> bool:
+    """Whether the table of ``type_name`` is read only by an argument the question supplies: it
+    requires a parameter and no registered relationship reaches it, so it joins no other table."""
+    node = label_map.nodes[type_name]
+    if not any(p.required for p in node.parameters):
+        return False
+    return not any(
+        type_name in (rm.source_label, rm.target_label) for rm in label_map.relationships.values()
+    )
+
+
+def joinable_selection(label_map: "CypherLabelMap", types: Iterable[str]) -> set[str]:
+    """The selected tables (type names) a question's path is found for (REQ-603): ``types``
+    without each table read only by an argument (it requires a parameter and no relationship
+    reaches it), when at least two of the other tables are connected. Such a table is a lookup
+    of one row by its argument; selected beside tables a path connects, it is not one the
+    question combines them with, so it never makes the question Not available. Every other
+    table, connected or not, is kept: tables no path connects stay Not available."""
+    selected = set(types)
+    lookups = {t for t in selected if t in label_map.nodes and _argument_only(label_map, t)}
+    if not lookups:
+        return selected
+    rest = selected - lookups
+    segments, _ = connecting_segments(label_map, rest)
+    return rest if segments else selected
+
+
 def root_list_types(schema: "GraphQLSchema") -> dict[str, str]:
     """Each root field that lists a table's rows -> its row type's name. A group-by row (it has a
     ``groupKey``) and the non-list root fields (aggregates, by-key lookups) are not table lists."""

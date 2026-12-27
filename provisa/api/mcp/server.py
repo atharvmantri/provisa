@@ -1792,7 +1792,7 @@ def _install_tool_groups(
     from mcp.server.lowlevel.helper_types import ReadResourceContents
     from mcp.shared.exceptions import McpError
 
-    from provisa.api.mcp import result_templates, tool_groups
+    from provisa.api.mcp import command_tools, result_templates, tool_groups
 
     async def _offered_builtins() -> tuple[set[str], list]:
         held, commands, _templates = await offer()
@@ -1876,7 +1876,10 @@ def _install_tool_groups(
             return list(_convert_to_content(await read_skill(arguments)))
         ran = await call_command(name, arguments)
         # A command with a template answers its content and its data (REQ-2466).
-        return ran if isinstance(ran, tuple) else list(_convert_to_content(ran))
+        if isinstance(ran, tuple):
+            return ran
+        # A command that returned an image answers it as MCP's own image (REQ-2478).
+        return command_tools.as_image(ran["rows"]) or list(_convert_to_content(ran))
 
     async def _called(name: str, arguments: dict[str, Any]) -> Any:
         # REQ-2411: every tool result carries the channel notices its person is owed, read after

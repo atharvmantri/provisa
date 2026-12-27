@@ -111,6 +111,16 @@
     "editResend": "Modifier et renvoyer",
     "openInEditor": "Ouvrir dans l'éditeur {{language}}",
     "openQuery": "Ouvrir une requête dans son éditeur",
-    "insertAtCursor": "Insérer au curseur"
+    "insertAtCursor": "Insérer au curseur",
+    "followUp": {
+      "label": "Étapes suivantes",
+      "chart": "En faire un graphique",
+      "applyAll": "Appliquer à toutes les données",
+      "saveView": "Enregistrer comme vue",
+      "run": "L’exécuter",
+      "explain": "L’expliquer",
+      "fix": "Le corriger",
+      "dismiss": "Masquer les suggestions"
+    }
   }
 }

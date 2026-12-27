@@ -64,8 +64,9 @@ export interface TemplateArtifact {
 }
 
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  a result run_sql delivered as a file, a file offer_download handed back (REQ-2114), or a
- *  command's result in its template (REQ-2466). Shown in the reply, never sent back to the model. */
+ *  an image a command returned (REQ-2478), a result run_sql delivered as a file, a file
+ *  offer_download handed back (REQ-2114), or a command's result in its template (REQ-2466). Shown
+ *  in the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
   | {
@@ -75,6 +76,7 @@ export type ChatArtifact =
       expires_in: number | null;
       content_type: string | null;
     }
+  | ({ kind: "image" } & AgentImage)
   | { kind: "download"; filename: string; content_type: string; size: number; data: string }
   | TemplateArtifact;
 
@@ -113,7 +115,15 @@ export type AgentResultValue = {
   | { type: "rows"; value: Record<string, unknown>[]; columns: string[] }
   | { type: "estimates"; value: AgentEstimate[] }
   | { type: "text"; value: string }
+  | { type: "image"; value: AgentImage }
 );
+
+/** An image a command or an agent returned: its content in base64, and its caption. */
+export interface AgentImage {
+  media_type: string;
+  content: string;
+  caption: string;
+}
 
 export interface AgentEstimate {
   name: string;
@@ -233,6 +243,9 @@ export interface ChatMsg {
   acting?: ActingAs;
   /** The results this reply made (REQ-2465), the last where it made them twice. */
   version?: ResultsVersion;
+  /** REQ-2436: on a question asked from an inline Polly box, that box's ask, so the box shows the
+   *  answer to its own question in the shared conversation. */
+  ask?: number;
   /** The tools this reply called, in order: the steps a chat shows with it. */
   tools?: ToolEvent[];
   /** A question the person asked (REQ-2433), not their answer to a confirmation or a choice. */
@@ -243,6 +256,10 @@ export interface ChatMsg {
 export function lastAskedIndex(messages: ChatMsg[]): number {
   return messages.findLastIndex((m) => m.role === "user" && m.asked === true);
 }
+
+/** REQ-2436: the client tools a turn may not run, with why: an ask from an editor or an error
+ *  changes nothing on the screen until the reader chooses, so a tool that would is refused for it. */
+export type ClientToolRefusal = (name: string, ask: number | undefined) => string | null;
 
 /** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
  *  text; one that has neither (stopped or failed before it said or did anything) is no turn, since
@@ -289,6 +306,17 @@ interface AssistantTurn {
   tool: (tool: ToolEvent) => void;
 }
 
+/** A row answer's count summary, which the server sends with the end of a call that answered rows
+ *  (REQ-2434: a partial or sampled result offers Apply to all the data). */
+export interface ToolRows {
+  row_count: number;
+  total_rows: number;
+  /** Rows were left out of what the call answered. */
+  truncated: boolean;
+  /** Its statement samples, or its own LIMIT was filled; null when the statement did not parse. */
+  sampled: boolean | null;
+}
+
 export interface ToolEvent {
   /** The call's own id, which its end names (REQ-2470): two calls of one tool may run at once. */
   id: string;
@@ -296,13 +324,36 @@ export interface ToolEvent {
   input?: unknown;
   running?: boolean;
   error?: boolean;
+  /** Run by the browser, not the server (the server's `client` mark on its start). */
+  client?: boolean;
+  /** What a row answer gave, once it ended. */
+  rows?: ToolRows;
 }
 
-/** `tools` with the running call `id` ended. */
-export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+/** `tools` with the running call `id` ended, with the rows it answered when it answered rows. */
+export function withToolEnded(
+  tools: ToolEvent[],
+  id: string,
+  isError: boolean,
+  rows?: ToolRows,
+): ToolEvent[] {
   return tools.map((tool) =>
-    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+    tool.id === id && tool.running
+      ? { ...tool, running: false, error: isError, ...(rows && { rows }) }
+      : tool,
   );
+}
+
+/** The row summary a `tool_result` stream event carries; undefined for a call that answered no
+ *  rows (the server adds it to row answers alone). */
+function rowsOfEnd(ev: Partial<ToolRows>): ToolRows | undefined {
+  if (ev.truncated === undefined) return undefined;
+  return {
+    row_count: ev.row_count!,
+    total_rows: ev.total_rows!,
+    truncated: ev.truncated,
+    sampled: ev.sampled!,
+  };
 }
 
 export interface ChatError {
@@ -319,7 +370,7 @@ export interface ChatError {
  */
 export function useMcpChat(
   roleId: string,
-  toolCtx: ClientToolContext,
+  toolCtx: ClientToolContext & { refuse: ClientToolRefusal },
   currentRoute?: string,
   // REQ-1820: server tools (admin_query, discover_relationships, ...) run entirely on the
   // backend — this is the ONLY signal the frontend gets that one succeeded, since the actual
@@ -346,12 +397,12 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (id: string, isError: boolean) => {
-    setTools((prev) => withToolEnded(prev, id, isError));
+  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows) => {
+    setTools((prev) => withToolEnded(prev, id, isError, rows));
     setMessages((prev) => {
       const of = prev.find((m) => m.tools?.some((tool) => tool.id === id));
       // In place, as a reply streams in (beginAssistantTurn): its message is found by reference.
-      if (of) of.tools = withToolEnded(of.tools!, id, isError);
+      if (of) of.tools = withToolEnded(of.tools!, id, isError, rows);
       return [...prev];
     });
   };
@@ -423,11 +474,17 @@ export function useMcpChat(
           detailsRef.current.set(call, detail);
         } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use") {
-          const tool: ToolEvent = { id: ev.id, name: ev.name, input: ev.input, running: true };
+          const tool: ToolEvent = {
+            id: ev.id,
+            name: ev.name,
+            input: ev.input,
+            running: true,
+            client: ev.client === true,
+          };
           setTools((p) => [...p, tool]);
           turn.tool(tool);
         } else if (ev.type === "tool_result") {
-          markToolResolved(ev.id, ev.is_error);
+          markToolResolved(ev.id, ev.is_error, rowsOfEnd(ev));
           onServerToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
@@ -498,13 +555,14 @@ export function useMcpChat(
   };
 
   /** Ask `raw`. REQ-2433: given `replacing`, a question in the conversation, that question and
-   *  everything after it are dropped first, so this one takes its exchange's place. */
-  const send = async (raw: string, replacing?: ChatMsg) => {
+   *  everything after it are dropped first, so this one takes its exchange's place.
+   *  `ask`: the inline box the question was asked from (REQ-2436), if any. */
+  const send = async (raw: string, { replacing, ask }: { replacing?: ChatMsg; ask?: number } = {}) => {
     const text = raw.trim();
     if (!text || busy) return;
     setError(null);
     setTools([]);
-    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId), asked: true };
+    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId), asked: true, ask };
     let before = messages;
     if (replacing === undefined) setMessages((prev) => [...prev, question]);
     else {
@@ -556,12 +614,16 @@ export function useMcpChat(
         const clientResults = [];
         for (const p of pending) {
           let result: ClientToolResult;
+          const refused = toolCtx.refuse(p.name, ask);
           try {
-            result = await executeClientTool(
-              p.name,
-              (p.input as Record<string, unknown>) ?? {},
-              toolCtx,
-            );
+            result =
+              refused !== null
+                ? { success: false, message: refused }
+                : await executeClientTool(
+                    p.name,
+                    (p.input as Record<string, unknown>) ?? {},
+                    toolCtx,
+                  );
           } catch (e) {
             result = { success: false, message: e instanceof Error ? e.message : String(e) };
           }
@@ -634,5 +696,16 @@ export function useMcpChat(
     },
     detach: (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     pushMessage: (msg: ChatMsg) => setMessages((prev) => [...prev, msg]),
+    /** REQ-2012: a question and its stored answer joined to the conversation, as an exchange no
+     *  request made: no call ran for it, so the last answer's calls and error are not its own. */
+    pushExchange: (question: string, answer: string) => {
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text: question, asked: true },
+        { role: "assistant", text: answer },
+      ]);
+      setTools([]);
+      setError(null);
+    },
   };
 }

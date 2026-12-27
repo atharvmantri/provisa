@@ -111,6 +111,16 @@
     "editResend": "ערוך ושלח שוב",
     "openInEditor": "פתח בעורך {{language}}",
     "openQuery": "פתח שאילתה בעורך שלה",
-    "insertAtCursor": "הוסף במיקום הסמן"
+    "insertAtCursor": "הוסף במיקום הסמן",
+    "followUp": {
+      "label": "הצעדים הבאים",
+      "chart": "הצג כתרשים",
+      "applyAll": "החל על כל הנתונים",
+      "saveView": "שמור כתצוגה",
+      "run": "הרץ",
+      "explain": "הסבר",
+      "fix": "תקן",
+      "dismiss": "הסתר הצעות"
+    }
   }
 }

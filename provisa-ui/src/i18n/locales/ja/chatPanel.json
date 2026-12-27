@@ -111,6 +111,16 @@
     "editResend": "編集して再送信",
     "openInEditor": "{{language}} エディターで開く",
     "openQuery": "クエリをそのエディターで開く",
-    "insertAtCursor": "カーソル位置に挿入"
+    "insertAtCursor": "カーソル位置に挿入",
+    "followUp": {
+      "label": "次のステップ",
+      "chart": "グラフにする",
+      "applyAll": "すべてのデータに適用",
+      "saveView": "ビューとして保存",
+      "run": "実行する",
+      "explain": "説明する",
+      "fix": "修正する",
+      "dismiss": "候補を隠す"
+    }
   }
 }

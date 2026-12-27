@@ -18,13 +18,15 @@
       "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
       "system_command_not_found": "'{{name}}' はシステムコマンドではありません",
-      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません"
+      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません",
+      "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
       "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。",
       "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります",
-      "library_setting_invalid": "library.pdf_structure_by_model は true または false です"
+      "library_setting_invalid": "library.pdf_structure_by_model は true または false です",
+      "vector_model_price_invalid": "ベクトルモデル {{model}}: price_per_million_tokens は 0 以上の数値である必要があります"
     },
     "ai": {
       "key_required": "{{vendor}} にキーがありません。管理 > AIモデルで設定してください。",
@@ -216,7 +218,8 @@
       "defined_table_value_type_unreadable": "このエンジンでは {{value_type}} 型の Redis の値を読み取れません。hash と string は読み取れます。",
       "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
       "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
-      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。"
+      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",
@@ -1194,7 +1197,13 @@
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
       "no_chat_page": "エージェント {{name}} にはチャットページがありません",
-      "name_taken": "名前 {{name}} は Provisa に付属するエージェントが使用しています。別の名前を選んでください。"
+      "name_taken": "保存されませんでした: {{reason}}",
+      "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
+      "uses_itself": "保存されませんでした。エージェントが自分自身を使用することになります: {{circle}}",
+      "in_use": "削除されませんでした: {{reason}}",
+      "call_refused": "エージェント {{name}}: {{reason}}",
+      "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
+      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",
