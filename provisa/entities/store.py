@@ -30,7 +30,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy import delete, func, literal_column, select, update
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
@@ -316,6 +316,25 @@ async def list_entities(conn: "Connection") -> list[dict]:
         )
     ).fetchall()
     return [_entity_row(r) for r in rows]
+
+
+async def resolve_no_longer_against(conn: "Connection", name: str, *, by: str | None) -> None:
+    """REQ-2282: entity ``name`` has left service, so no type of name found in text resolves
+    against it in the org's ``text_scan`` setting, which names entities in service alone."""
+    from provisa.core.schema_org import org_settings
+    from provisa.entities.text.ner import SETTINGS_KEY, without_entity
+
+    held = org_settings.c.key == SETTINGS_KEY
+    row = (await conn.execute_core(select(org_settings.c.value).where(held))).fetchone()
+    if row is None:
+        return  # the org set none: every type is at its default, resolving against no entity
+    left = without_entity(row.value, name)
+    if left != row.value:
+        await conn.execute_core(
+            update(org_settings)
+            .where(held)
+            .values(value=left, updated_by=by, updated_at=func.now())
+        )
 
 
 async def _require(conn: "Connection", name: str) -> dict:

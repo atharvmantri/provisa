@@ -130,9 +130,10 @@ class Read:
         config = {
             "server": served.url,
             "catalog": "lake",
+            "schema": "s",
             "user": "reader",
             "password": password,
-            "tables": tc.tables_of(COLUMNS),
+            "tables": tc.tables_of(COLUMNS, "s"),
         }
         tc.write_code(tmp_path, config)
         self.code = tc.TrinoCode.load(tmp_path)
