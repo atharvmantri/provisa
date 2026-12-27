@@ -120,7 +120,8 @@ def integer_value(
     represented it as: a DuckDB HUGEINT read through Arrow is a ``decimal128(38,0)`` Decimal."""
     if isinstance(val, Decimal):
         if val != val.to_integral_value():
-            raise ValueError(f"field {field!r} is typed integer but holds {val}")
+            # REQ-2087: the message reaches the client and the log, so it never holds the value
+            raise ValueError(f"field {field!r} is typed integer but holds no whole number")
         return int(val)
     return val
 

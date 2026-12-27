@@ -124,7 +124,7 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 
 ### 数据源 {: #data-sources }
 
-- **85 个连接器，200 多种数据源。** 通用连接器（代码解析器、GraphQL、OpenAPI 和 JDBC）远远超出那些有名称的连接器，托管的 PostgreSQL 服务和 File Crawler 的文件格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元组存储、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位于同一个 API 之后。图和 RDF 数据源与关系型数据源地位相同。
+- **86 个连接器，200 多种数据源。** 通用连接器（代码解析器、GraphQL、OpenAPI 和 JDBC）远远超出那些有名称的连接器，托管的 PostgreSQL 服务和 File Crawler 的文件格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元组存储、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位于同一个 API 之后。图和 RDF 数据源与关系型数据源地位相同。
 - **智能路由。** 单源查询直接路由到驱动（低于 100ms）。多源查询经由引擎执行，可以用您自己的集群，也可以用内置的工作节点。
 - **API 数据源** —— 把 REST、GraphQL、gRPC、WebSocket 或 RSS 端点注册为可查询的表，并附带 SPARQL 辅助工具。API 数据源与关系型数据源之间的联邦连接无需额外设置。
 - **远程 schema 内省** —— 指向任意 GraphQL、OpenAPI 或 gRPC 端点；已记录的操作会自动暴露为可查询的表、图节点和边，并在其上完整应用治理
