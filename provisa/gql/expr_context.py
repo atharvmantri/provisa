@@ -35,7 +35,6 @@ from provisa.gql import temporal, virtual
 from provisa.gql.given_maps import MapKey, holds_map, holds_nothing, key_types
 from provisa.gql.label_map import (
     LABELS_COLUMN,
-    SESSION_LABELS_RELATION,
     SESSION_REL_ID,
     NodeMapping,
     RelationshipMapping,
@@ -1956,8 +1955,7 @@ class TranslatorExprContext:
         if var in self._t._all_rels_node_vars:
             if self._t._lm.session_walk is None and not self._t._lm.read_as:
                 return None
-            # A node read as its JSON value: the labels it names (a session node's every one),
-            # else the one its type is and the tags the session gives it.
+            # A node read as its JSON value: the labels it names, else the one its type is.
             named = exp.Cast(
                 this=_anon("JSON_EXTRACT", exp.column(var), exp.Literal.string("$.labels")),
                 to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
@@ -1968,9 +1966,7 @@ class TranslatorExprContext:
                     _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label"))
                 ],
             )
-            identity = _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.id"))
-            tagged = exp.ArrayConcat(this=own, expressions=[self._session_tags(identity)])
-            return exp.Coalesce(this=named, expressions=[tagged])
+            return exp.Coalesce(this=named, expressions=[own])
         alias, nm = info
         if nm is not None:
             return _col(LABELS_COLUMN, alias) if is_session_node(nm) else None
@@ -1978,28 +1974,6 @@ class TranslatorExprContext:
             # Its union's row, or the WITH's carrying it.
             return _col(LABELS_COLUMN, alias)
         return None
-
-    def _session_tags(self, identity: exp.Expression) -> exp.Expression:
-        """The labels the graph session gives the node of graph identity ``identity``, as a list:
-        empty for none (REQ-2176)."""
-        walk = self._t._lm.session_walk
-        assert walk is not None, "a node's tags are read in a graph session"
-        held = exp.Table(
-            this=exp.to_identifier(SESSION_LABELS_RELATION),
-            db=exp.to_identifier(walk.schema_name),
-            catalog=exp.to_identifier(walk.catalog_name),
-            alias=exp.TableAlias(this=exp.to_identifier("_tags")),
-        )
-        given = (
-            exp.select(exp.ArrayAgg(this=_col("label", "_tags")))
-            .from_(held)
-            .where(exp.EQ(this=_col("node_id", "_tags"), expression=identity))
-        )
-        empty = exp.Cast(
-            this=exp.Array(value_constructor=False, expressions=[]),
-            to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
-        )
-        return exp.Coalesce(this=exp.Subquery(this=given), expressions=[empty])
 
     def _has_labels(self, held: exp.Expression, labels: list[str]) -> exp.Expression:
         """Whether the labels column ``held`` has every one of ``labels``. A model row's column

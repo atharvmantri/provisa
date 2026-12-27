@@ -22,7 +22,14 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.sql_types import fill_alias, key_list
-from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, NODE_ID, PART_KEY, is_session_node
+from provisa.gql.label_map import (
+    GRAPH_ID,
+    LABELS_COLUMN,
+    NODE_ID,
+    PART_KEY,
+    SESSION_LABELS_RELATION,
+    is_session_node,
+)
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import (
     ELEMENTS_BUILT,
@@ -353,6 +360,41 @@ class _UnionMixin:  # mixin for _Translator
 
         def _required_var_props(self, var: str) -> list[str]: ...
 
+    def _tags_pair(
+        self, nm: "NodeMapping", identity: exp.Expression, tagged: bool
+    ) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The key and value by which a model node's JSON in a read of every relationship names
+        its every label where the statement reads them (``tagged``): its type's and each tag the
+        graph session gives it, by its graph identity ``identity`` (REQ-2176). Read within the
+        node's own arm, the session's labels are matched with that one row; none for a session
+        node, whose own labels pair names them (labels_pair)."""
+        walk = self._lm.session_walk
+        if not tagged or walk is None or is_session_node(nm):
+            return []
+        held = exp.Table(
+            this=exp.to_identifier(SESSION_LABELS_RELATION),
+            db=exp.to_identifier(walk.schema_name),
+            catalog=exp.to_identifier(walk.catalog_name),
+            alias=exp.TableAlias(this=exp.to_identifier("_tags")),
+        )
+        given = (
+            exp.select(
+                exp.ArrayAgg(this=exp.column("label", table="_tags")),
+            )
+            .from_(held)
+            .where(exp.EQ(this=exp.column("node_id", table="_tags"), expression=identity.copy()))
+        )
+        none = exp.Cast(
+            this=exp.Array(value_constructor=False, expressions=[]),
+            to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
+        )
+        every = exp.ArrayConcat(
+            this=exp.Array(value_constructor=False, expressions=[exp.Literal.string(nm.label)]),
+            expressions=[exp.Coalesce(this=exp.Subquery(this=given), expressions=[none])],
+        )
+        # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
+        return [exp.Literal.string("labels"), exp.Anonymous(this="to_json", expressions=[every])]
+
     def _build_all_rels_union(
         self,
         src_var: str | None,
@@ -427,6 +469,15 @@ class _UnionMixin:  # mixin for _Translator
 
         src_props_wanted = carried(src_props_of or src_col)
         tgt_props_wanted = carried(tgt_props_of or tgt_col)
+        from provisa.gql.translator import labels_read
+
+        def tagged(var: str) -> bool:
+            """Whether the end ``var`` lands in names the tags a graph session gives its model
+            node: the statement reads its labels (REQ-2176)."""
+            return self._lm.session_walk is not None and labels_read(self._reads(), var)
+
+        src_tagged = tagged(src_props_of or src_col)
+        tgt_tagged = tagged(tgt_props_of or tgt_col)
 
         branches: list[exp.Select] = []
         # The node types each end may be, and the relationships the edge may be, which a property
@@ -460,6 +511,7 @@ class _UnionMixin:  # mixin for _Translator
                 if reverse
                 else (src_props_wanted, tgt_props_wanted)
             )
+            s_tagged, t_tagged = (tgt_tagged, src_tagged) if reverse else (src_tagged, tgt_tagged)
             # Each end's identity and key text hold every column of a compound key.
             src_compound_id, tgt_compound_id = (
                 node_identity(sa, src_nm),
@@ -495,6 +547,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Literal.string("properties"),
                     exp.Anonymous(this="JSON_OBJECT", expressions=src_props_exprs),
                     *labels_pair(src_nm, sa),
+                    *self._tags_pair(src_nm, src_compound_id, s_tagged),
                 ],
             )
             tgt_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
@@ -527,6 +580,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Literal.string("properties"),
                     exp.Anonymous(this="JSON_OBJECT", expressions=tgt_props_exprs),
                     *labels_pair(tgt_nm, ta),
+                    *self._tags_pair(tgt_nm, tgt_compound_id, t_tagged),
                 ],
             )
             edge_id: exp.Expression = exp.DPipe(

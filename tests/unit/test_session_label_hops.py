@@ -304,6 +304,10 @@ def test_id_of_an_untyped_hops_ends_is_id_of_any_node(s):
         "MATCH (g:Person)-[:REPORTS_TO*1..2]->(z:Star) RETURN z, g",
         "MATCH (z:Star) MATCH (z)-[:REPORTS_TO*1..2]->(g:Person) RETURN z, g",
         "MATCH (a)-[x]->(b) RETURN id(a), id(b)",
+        # REQ-2176: the tags of an untyped hop's ends, read within each end's own arm.
+        "MATCH (z:Star)-[x]-(g) RETURN labels(z), labels(g)",
+        "MATCH (a:Person {id: 1})-[x]->(b) RETURN labels(a), labels(b)",
+        "MATCH (a)-[x]-(b) RETURN labels(a), labels(b)",
     ],
 )
 def test_the_reads_pass_governance(s, walk):
