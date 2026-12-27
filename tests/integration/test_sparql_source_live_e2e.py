@@ -145,6 +145,19 @@ def _config(engine: str, source) -> dict:
             _sparql_table("live_kg", "live_regions"),
             _sparql_table("copied_kg", "copied_regions"),
         ],
+        # The join each test runs is an approved one (V002): orders to each source's regions.
+        "relationships": [
+            {
+                "id": f"orders-{table}",
+                "source_table_id": "orders",
+                "target_table_id": table,
+                "source_column": "region",
+                "target_column": "region",
+                "cardinality": "many-to-one",
+                "graphql_alias": f"placed_in_{table}",
+            }
+            for table in ("live_regions", "copied_regions")
+        ],
     }
 
 
