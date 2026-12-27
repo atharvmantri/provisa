@@ -683,6 +683,16 @@ INSERT INTO public.yards VALUES (1, 'Upper'), (2, 'Lower')
 """
 
 
+def _stored_view_built(boot: WorkerBoot) -> None:
+    """REQ-1922: a materialized view is read from its stored rows alone, so it is read once its
+    first build, which the first read asks for, has finished."""
+    deadline = time.monotonic() + 60
+    while (answer := _ask(boot, FEDERATED["a stored view"], **_PYTHONS)).status != 200:
+        assert b"data.view_not_built" in answer.body, answer
+        assert time.monotonic() < deadline, answer
+        time.sleep(0.2)
+
+
 @pytest.fixture(scope="module")
 def federated(postgres, store):  # noqa: F811
     """A server whose reads the engine answers, of three PostgreSQL sources and an API."""
@@ -791,6 +801,7 @@ def federated(postgres, store):  # noqa: F811
                 for table in ("orders", "trips", "zones", "hubs", "shipments", "docks", "yards")
             ],
         ) as boot:
+            _stored_view_built(boot)
             yield boot
     finally:
         shipping.shutdown()

@@ -408,20 +408,27 @@ async def note_stored_views(state: Any, plan: Any) -> None:
     for itself (``consistency: distributed``) has no such record: its own build is read.
 
     REQ-2224: one never built, whose own setting is to answer no rows, is read as empty. REQ-860:
-    the rebuild of each that is out of date is started, and not waited for."""
+    the rebuild of each that is out of date is started, and not waited for. REQ-2066: one outside
+    its load management window is refused, a view the statement names or one read through it."""
     if not plan.stored_views:
         return
+    from provisa.mv.load_window import refuse_stored_outside_window
+
+    refuse_stored_outside_window(state, plan.stored_views)
     mvs = []
     for mv_id in plan.stored_views:
         mv = state.mv_registry.get(mv_id)
         if mv is None:
             raise ViewAgeUnknown(mv_id)  # removed since the statement was planned
         mvs.append(mv)
-    from provisa.mv.view_rebuild import no_rows_yet, rebuild_stale
+    from provisa.mv.view_rebuild import build_first, no_rows_yet, rebuild_stale
 
     completed = await builds_completed(state, mvs)
     undated = [mv for mv in mvs if mv.id not in completed]
     empty = await no_rows_yet(state, undated) if undated else {}
+    if undated:
+        await build_first(state, undated)
+    rebuild_stale(state, mvs)
     for mv in mvs:
         at = completed.get(mv.id)
         if at is not None:
@@ -430,7 +437,6 @@ async def note_stored_views(state: Any, plan: Any) -> None:
             raise ViewAgeUnknown(mv.name)
     if empty:
         _answer_empty(plan, NoRows(state.federation_engine.dialect, empty))
-    rebuild_stale(state, mvs)
 
 
 async def builds_completed(state: Any, mvs: list[Any]) -> dict[str, datetime]:

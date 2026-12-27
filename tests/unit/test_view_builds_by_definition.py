@@ -206,6 +206,9 @@ async def test_a_view_below_redefined_makes_every_build_above_it_stale(org) -> N
     assert org.mv("views.low").status == MVStatus.STALE
     assert org.mv("views.top").status == MVStatus.STALE
     assert org.mv("views.apart").status == MVStatus.FRESH  # reads no view redefined
+    # REQ-1922: a materialized view is read from its stored rows alone, by a build too.
+    assert (await org.refresh("views.top")).status == MVStatus.STALE
+    assert (await org.refresh("views.low")).status == MVStatus.FRESH
     assert (await org.refresh("views.top")).status == MVStatus.FRESH
     assert org.rows("views.top") == WEST_ROW
 

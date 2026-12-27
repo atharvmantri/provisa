@@ -235,6 +235,7 @@ async def refuse_redefined(
         empty = await _answers_no_rows(state, left)
         left = [mv for mv in left if mv.id not in empty]
     if left and building is None:
+        await build_first(state, left)
         assert left[0].view is not None
         named = view_table(left[0].view)
         raise ViewNotBuilt(named) if _never_built(left[0]) else ViewBeingRebuilt(named)
@@ -272,10 +273,9 @@ async def no_rows_yet(state: Any, mvs: Collection["MVDefinition"]) -> dict[str, 
     from provisa.federation.residency import declared_columns  # noqa: PLC0415
 
     by_id = {mv.id: mv for mv in mvs}
-    dialect = state.federation_engine.dialect
     out: dict[str, Any] = {}
     for mv_id, table in (await _answers_no_rows(state, mvs)).items():
-        columns = declared_columns(table, dialect)
+        columns = declared_columns(table, state.federation_engine.dialect)
         if columns is None:
             raise ViewNotBuilt(table.table_name)  # its columns are not known before its build
         out[by_id[mv_id].stored_table().name] = columns
@@ -426,10 +426,49 @@ def rebuild_stale(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
     of, that is out of date, on a background worker. The read does not wait for it. The ids of
     those started: one under way is not started again, and one that failed waits its retry wait."""
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
+
+    asked = _asked_now(state, mvs)
+    for key in asked:
+        spawn_background(_rebuild_asked(state, key), name=f"stale: build of {key[1]}")
+    return [mv_id for _, mv_id in asked]
+
+
+async def build_first(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
+    """Start the first build of each of ``mvs`` never built, which a read was refused or answered
+    empty for, and before it those of the views it reads that were never built either: one worker
+    builds them in turn. The ids of those started, as :func:`rebuild_stale` starts them."""
+    from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
+    from provisa.mv.view_read import views_below  # noqa: PLC0415
+
+    first = {mv.id: mv for mv in mvs if _never_built(mv)}
+    if not first:
+        return []
+    below = set().union(*views_below(list(first.values()), state).values())
+    unsettled = [mv for mv in _awaiting(state) if mv.view in below and mv.id not in first]
+    first |= {mv.id: mv for mv in await settle(state, unsettled) if _never_built(mv)}
+    asked = _asked_now(state, _inputs_first(list(first.values()), state))
+    if not asked:
+        return []
+    started = [mv_id for _, mv_id in asked]
+
+    async def in_turn() -> None:
+        try:
+            for key in asked:
+                await _rebuild_asked(state, key)
+        finally:
+            with _RUNNING_LOCK:
+                _ASKED.difference_update(asked)
+
+    spawn_background(in_turn(), name=f"first: build of {', '.join(started)}")
+    return started
+
+
+def _asked_now(state: Any, mvs: Iterable["MVDefinition"]) -> list[tuple[int, str]]:
+    """Those of ``mvs`` whose rebuild is this read's to start, noted as asked for (``_ASKED``)."""
     from provisa.federation.replica_state import retry_policy  # noqa: PLC0415
 
     now = time.time()
-    started: list[str] = []
+    asked: list[tuple[int, str]] = []
     for mv in mvs:
         if not _out_of_date(mv, now):
             continue
@@ -441,16 +480,16 @@ def rebuild_stale(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
             if failed is not None and now < failed[1] + retry_policy().wait(failed[0]):
                 continue
             _ASKED.add(key)
-        started.append(mv.id)
-        spawn_background(_rebuild_asked(state, mv.id, key), name=f"stale: build of {mv.id}")
-    return started
+        asked.append(key)
+    return asked
 
 
-async def _rebuild_asked(state: Any, mv_id: str, key: tuple[int, str]) -> None:
+async def _rebuild_asked(state: Any, key: tuple[int, str]) -> None:
     """The rebuild a read asked for (:func:`rebuild_stale`). Rows another worker of the region has
     built since are taken in its place, and its build under way is waited for."""
     from provisa.mv.coordination import wait_for_claim  # noqa: PLC0415
 
+    mv_id = key[1]
     try:
         mv = state.mv_registry.get(mv_id)
         if mv is None or await _taken_newer(state, mv):

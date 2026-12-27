@@ -19,7 +19,7 @@ by hand."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,10 +27,12 @@ import pytest
 import sqlglot
 from sqlalchemy import update
 
+from provisa.audit.context import audit_identity_scope
 from provisa.core.models import READ_WAIT_NO_ROWS
 from provisa.core.schema_org import mv_build_state
 from provisa.federation.query_residency import ViewAgeUnknown, note_stored_views
 from provisa.mv import view_rebuild
+from provisa.mv.load_window import ViewOutsideLoadWindow
 from provisa.mv.models import BitemporalSpec, MVStatus
 from tests.helpers import stand_in_plan
 from tests.unit.test_redefined_view_refused import (  # noqa: F401 -- the fixture
@@ -75,16 +77,28 @@ def _expire(mv: Any) -> float:
     return mv.last_refresh_at
 
 
+async def _recorded_at(model: Any, mv: Any, at: datetime) -> None:
+    """The region's record of the view's build says it finished at ``at``."""
+    async with model.acquire() as conn:
+        await conn.execute_core(
+            update(mv_build_state)
+            .where(mv_build_state.c.mv_id == mv.id)
+            .values(status="fresh", last_refresh_at=at, built_at=at)
+        )
+
+
 async def test_a_read_within_its_ttl_starts_nothing(recorded, view) -> None:
     await _read(recorded)
     assert recorded.started == []
 
 
 @pytest.mark.parametrize("why", ["past its TTL", "an input changed"])
-async def test_a_read_out_of_date_is_answered_and_starts_one_rebuild(recorded, view, why) -> None:
+async def test_a_read_out_of_date_is_answered_and_starts_one_rebuild(
+    recorded, view, model, why
+) -> None:
     before = view.built_at
     if why == "past its TTL":
-        _expire(view)
+        await _recorded_at(model, view, datetime.fromtimestamp(_expire(view), UTC))
     else:
         view.status = MVStatus.STALE
     for _ in range(3):
@@ -122,12 +136,7 @@ async def test_a_failed_rebuild_waits_before_it_is_asked_for_again(
 async def test_rows_another_worker_built_since_are_taken(recorded, view, model, monkeypatch):
     _expire(view)
     later = datetime.now(UTC)
-    async with model.acquire() as conn:
-        await conn.execute_core(
-            update(mv_build_state)
-            .where(mv_build_state.c.mv_id == view.id)
-            .values(status="fresh", last_refresh_at=later, built_at=later)
-        )
+    await _recorded_at(model, view, later)
     built: list[str] = []
 
     async def builds(_engine, mv, _registry, **_kw):
@@ -198,4 +207,39 @@ async def test_one_never_built_answers_no_rows_where_its_table_says_so(recorded,
 async def test_one_never_built_is_refused_otherwise(recorded, unbuilt) -> None:
     unbuilt(None)
     with pytest.raises(ViewAgeUnknown):
+        await _read(recorded)
+    assert len(recorded.started) == 1  # its first build is started, so that it can be read
+
+
+async def test_a_first_build_builds_the_views_below_never_built_before_it(recorded, unbuilt):
+    """Built the other way round, the view above would find no rows stored below it."""
+    unbuilt(None)
+    await recorded.save("views.a_top", "SELECT id, clean_address(street) AS street FROM views.low")
+    await _build_model(recorded)
+    recorded.started.clear()
+    top = recorded.mv("views.a_top")
+    assert await view_rebuild.build_first(recorded.state, [top]) == [recorded.mv(_VIEW).id, top.id]
+    assert await view_rebuild.build_first(recorded.state, [top]) == []  # under way
+    assert len(recorded.started) == 1
+    await _run_started(recorded)
+    for name in (_VIEW, "views.a_top"):
+        assert recorded.mv(name).last_error is None and recorded.mv(name).holds_its_own
+    assert recorded.rows("views.a_top") == [(1, "EAST"), (2, "WEST")]
+    assert await view_rebuild.build_first(recorded.state, [top]) == []
+
+
+# --- outside its window ---------------------------------------------------------------------------
+
+
+async def test_stored_rows_are_not_read_by_a_user_outside_the_views_window(
+    recorded, view, monkeypatch
+) -> None:
+    """REQ-2066: whatever view the statement named, these are the rows it would read."""
+    schema, name = _VIEW.split(".")
+    opens = datetime.now(UTC) + timedelta(hours=12)
+    window = f"{opens:%H:%M}-{opens + timedelta(minutes=1):%H:%M}"
+    row = {"id": 7, "schema_name": schema, "table_name": name, "view_sql": TRANSFORM}
+    monkeypatch.setattr(recorded.state, "tables", [{**row, "off_peak_window": window}])
+    await _read(recorded)  # Provisa's own
+    with audit_identity_scope("ada", "http"), pytest.raises(ViewOutsideLoadWindow, match="low"):
         await _read(recorded)
