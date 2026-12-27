@@ -152,8 +152,18 @@ class _Fronts:
         )
         return answer.status_code, answer.json()
 
-    async def pgwire(self, role: str, sqls: list[str], *, prepare: bool = False) -> list[Any]:
-        """Each statement's rows, or the error it was answered."""
+    async def pgwire(
+        self,
+        role: str,
+        sqls: list[str],
+        *,
+        prepare: bool = False,
+        cursor: str | None = None,
+        columns: bool = False,
+    ) -> list[Any]:
+        """Each statement's rows, or the error it was answered; through a server cursor of that
+        name (psycopg's DECLARE ... CURSOR FOR the statement) when ``cursor`` is given; with
+        each column's type as psycopg displays it and its precision when ``columns`` is set."""
         from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 
         port = _free_port()
@@ -171,8 +181,18 @@ class _Fronts:
             ) as conn:
                 for sql in sqls:
                     try:
-                        cursor = conn.execute(sql, prepare=prepare)
-                        said.append(cursor.fetchall() if cursor.description else [])
+                        if cursor is None:
+                            asked = conn.execute(sql, prepare=prepare)
+                            rows = asked.fetchall() if asked.description else []
+                            if columns:
+                                shown = [(c.type_display, c.precision) for c in asked.description]
+                                said.append((rows, shown))
+                            else:
+                                said.append(rows)
+                        else:
+                            with conn.cursor(cursor) as named:
+                                named.execute(sql)
+                                said.append(named.fetchall())
                     except psycopg.Error as exc:
                         said.append(exc)
             return said
@@ -409,6 +429,94 @@ async def test_an_unreadable_statement_is_refused_with_the_same_words(fronts):
         for said in (*(answers[i] for answers in over_flight), over_pgwire[i]):
             assert isinstance(said, Exception) and first in str(said), (sql, said)
     assert fronts.routed == []
+
+
+#: An expression where a statement stands, which PostgreSQL's grammar does not read, and the word
+#: PostgreSQL's syntax error names.
+_NO_STATEMENT = {"wat": "wat", "WAT": "WAT", "wat foo": "wat", "(1)": "1"}
+
+
+async def test_an_expression_where_a_statement_stands_is_a_syntax_error(fronts):
+    asked = list(_NO_STATEMENT)
+    words = [f'syntax error at or near "{word}"' for word in _NO_STATEMENT.values()]
+    for prepare in (False, True):
+        said = await fronts.pgwire("hidden", asked, prepare=prepare)
+        for sql, word, answer in zip(asked, words, said, strict=True):
+            assert isinstance(answer, psycopg.ProgrammingError), (sql, prepare, answer)
+            assert answer.sqlstate == "42601" and word in str(answer), (sql, prepare, answer)
+    for sql, word in zip(asked, words, strict=True):
+        status, body = await fronts.http("hidden", sql)
+        assert (status, body["detail"]) == (400, f"SQL parse error: {word}"), (sql, body)
+    for how in ("ticket", "statement"):
+        said = await fronts.flight(how, "hidden", asked)
+        for sql, word, answer in zip(asked, words, said, strict=True):
+            assert isinstance(answer, Exception) and word in str(answer), (sql, how, answer)
+    assert fronts.routed == []
+
+
+#: What a cursor is declared over that is no query, and PostgreSQL's words for it: its DECLARE
+#: takes one query, so anything else there is a syntax error (42601), as psycopg's own suite asks
+#: (test_cursor_server.py::test_execute_error).
+_NO_CURSOR_QUERY = {
+    "": "syntax error at end of input",
+    "wat": 'syntax error at or near "wat"',
+    "create table ssc ()": 'syntax error at or near "create"',
+    "CREATE TABLE ssc (a INT)": 'syntax error at or near "CREATE"',
+    "select 1; select 2": "cannot insert multiple commands into a prepared statement",
+    "INSERT INTO public.people (id, name, region) VALUES (9, 'x', 'west')": (
+        'syntax error at or near "INSERT"'
+    ),
+}
+
+
+async def test_a_cursor_over_what_is_no_query_is_a_syntax_error(fronts):
+    asked = list(_NO_CURSOR_QUERY)
+    said = await fronts.pgwire("whole", asked, cursor="foo")
+    for sql, words, answer in zip(asked, _NO_CURSOR_QUERY.values(), said, strict=True):
+        assert isinstance(answer, psycopg.ProgrammingError), (sql, answer)
+        assert answer.sqlstate == "42601" and words in str(answer), (sql, answer)
+    assert fronts.routed == []
+    asked = ["DECLARE c CURSOR FOR SELECT id FROM public.people", "FETCH ALL FROM c"]
+    said = await fronts.pgwire("hidden", asked)
+    assert said == [[], [(1,), (2,), (3,)]]
+
+
+#: PostgreSQL's interval fields restrictions (psycopg's test_column.py::test_details_interval_fields).
+_INTERVAL_FIELDS = [
+    "year to month",
+    "day to hour",
+    "day to minute",
+    "day to second",
+    "hour to minute",
+    "hour to second",
+    "minute to second",
+]
+
+
+async def test_a_cast_to_an_interval_with_its_fields_is_served(fronts):
+    asked = [f"SELECT NULL::interval {fields}" for fields in _INTERVAL_FIELDS]
+    said = await fronts.pgwire("hidden", asked, columns=True)
+    expected = [([(None,)], [("interval", None)])] * len(asked)
+    assert said == expected, list(zip(asked, said, strict=True))
+
+
+#: Queries PostgreSQL reads and DuckDB's parser does not: a cursor over one is still served.
+_READ_BY_POSTGRES_ALONE = [
+    "SELECT id FROM public.people FOR UPDATE",
+    "SELECT id FROM public.people FOR SHARE",
+    "SELECT * FROM ONLY public.people",
+    "SELECT id FROM public.people ORDER BY id FETCH FIRST 1 ROWS WITH TIES",
+]
+
+
+async def test_a_cursor_is_declared_over_a_query_duckdb_does_not_read(fronts):
+    plain = await fronts.pgwire("hidden", _READ_BY_POSTGRES_ALONE)
+    assert not [answer for answer in plain if isinstance(answer, Exception)], plain
+    asked = []
+    for i, sql in enumerate(_READ_BY_POSTGRES_ALONE):
+        asked += [f"DECLARE c{i} CURSOR FOR {sql}", f"FETCH ALL FROM c{i}"]
+    said = await fronts.pgwire("hidden", asked)
+    assert said == [answer for rows in plain for answer in ([], rows)], said
 
 
 async def test_nothing_is_written_to_a_file(fronts, tmp_path):

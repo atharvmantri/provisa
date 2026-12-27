@@ -45,7 +45,6 @@ from provisa.mv.transform_view_rules import UNPLACED, output_lineage, rows_chose
 from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile as T
-from provisa.transpiler.sqlglot_nodes import Statement
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.unit.test_governed_sql_engine_internals import _state
 
@@ -734,10 +733,11 @@ async def test_a_form_not_known_is_masked_as_all_it_may_hold(engine, monkeypatch
     await _derives_from_title(engine, monkeypatch, "no alias", definition, outputs=outputs)
 
 
-#: An expression no release of the parser gives: a wrapper Provisa writes around a whole
-#: statement. A class of the test's own would be an interpreted subclass of a compiled one,
-#: which sqlglot's compiled build refuses (REQ-2242).
-_NewForm = Statement
+def _new_form(**args: exp.Expr) -> exp.Expression:
+    """An expression no release of the parser gives: sqlglot's bare base class, which the parser
+    never builds. Not a subclass of it here: sqlglot's compiled build refuses an interpreted
+    subclass of a compiled class (REQ-2242)."""
+    return exp.Expression(**args)
 
 
 def _lineage(definition, views=None, of=output_lineage, **how):
@@ -811,13 +811,13 @@ def test_a_group_in_parentheses_gives_the_columns_of_all_it_holds(definition, de
 def test_a_join_wherever_an_expression_holds_one_is_read_whole(monkeypatch, relation):
     group = parsed_view(f"SELECT * FROM {relation}").args["from_"].this
     for held in (group, group.this):
-        tree = exp.select(exp.alias_(_NewForm(this=held.copy()), "a")).from_("s.other")
+        tree = exp.select(exp.alias_(_new_form(this=held.copy()), "a")).from_("s.other")
         monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition, t=tree: t)
         assert _lineage("").of("a") >= _ALL_OF_DEPT
 
 
 def test_an_expression_of_a_new_class_derives_from_everything_in_sight(monkeypatch):
-    tree = exp.select("id", exp.alias_(_NewForm(), "a")).from_("s.dept")
+    tree = exp.select("id", exp.alias_(_new_form(), "a")).from_("s.dept")
     monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition: tree)
     assert _lineage("").of("a") == _ALL_OF_DEPT
 

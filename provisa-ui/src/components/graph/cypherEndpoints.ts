@@ -89,8 +89,14 @@ export function lastReturn(query: string): { before: string; own: string; paging
   };
 }
 
+/** The LIMIT of ``paging`` (a ``lastReturn``'s), without its ORDER BY and SKIP; "" for none. */
+export function limitOf(paging: string): string {
+  const at = clausesOf(paging).search(clause("LIMIT"));
+  return at < 0 ? "" : paging.slice(at).trim();
+}
+
 /** The items of a projection, its DISTINCT left off. */
-function itemsOf(own: string): string[] {
+export function itemsOf(own: string): string[] {
   const clauses = clausesOf(own);
   const items: string[] = [];
   let from = /^DISTINCT\s/i.exec(own)?.[0].length ?? 0;
