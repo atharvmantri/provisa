@@ -396,8 +396,10 @@ def stop() -> None:
 
 
 def reopen() -> None:
-    """Watch again: the shutdown that stopped the watching has closed what it used, so a later
-    start in this process (tests running the lifespan again) begins clean."""
+    """Watch again: the shutdown that stopped the watching has closed what it used, or a start
+    opens it (an earlier lifespan in this process whose shutdown raised before reopening), so the
+    start begins clean. A watching not stopped is left as it is: its threads wait on its event."""
     global _stopping
     with _lock:
-        _stopping = threading.Event()
+        if _stopping.is_set():
+            _stopping = threading.Event()

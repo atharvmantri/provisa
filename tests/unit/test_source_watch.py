@@ -387,7 +387,13 @@ async def test_a_worker_that_has_stopped_watching_starts_no_watch_until_it_start
         assert await _recorded(db) == {}
     finally:
         source_watch.reopen()
-    assert source_watch.watch(_Model("crm", "erp"), db).in_force()
+    watch = source_watch.watch(_Model("crm", "erp"), db)
+    assert watch.in_force()
+    # A start that reopens a watching not stopped leaves its thread stoppable.
+    source_watch.reopen()
+    source_watch.stop()
+    assert not watch.in_force()
+    assert not [t for t in threading.enumerate() if t.name == "source-watch" and t.is_alive()]
 
 
 async def test_a_deleted_orgs_environments_are_watched_no_more(
