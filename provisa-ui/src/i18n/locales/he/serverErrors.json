@@ -218,6 +218,9 @@
       "defined_table_range_invalid": "טווח הזמן {{range}} אינו מספר שאחריו s, m, h או d, למשל 1h.",
       "defined_table_engine_reads_live": "מנוע זה קורא את {{source_type}} דרך המחבר שלו, שאין בו טבלאות מוגדרות. בחרו את הטבלה מהרשימה.",
       "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה.",
+      "mdm_no_rule": "יש לבחור את הטבלה שלפחות מערכת אחת ממופה אליה.",
+      "mdm_rule_stale": "הטבלה או הישות שלה השתנו מאז ההצעה: {{what}} כבר לא שם. יש להריץ את הגילוי שוב.",
+      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}",
       "bi_refused": "{{reason}}"
     },
     "llm": {
