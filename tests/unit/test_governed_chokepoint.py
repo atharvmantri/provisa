@@ -364,7 +364,12 @@ def test_a_result_is_written_out_for_a_governed_plan_alone(terminal):
     from provisa.federation.execution_auth import GovernedPlanAuth, system_auth
 
     run = getattr(_runtime(), terminal)
-    statement = BoundStatement("SELECT 1", (), None)
+    # ctas_redirect runs a physical tree with its values; write_result_file a written statement.
+    statement = (
+        sqlglot.parse_one("SELECT 1", read="duckdb")
+        if terminal == "ctas_redirect"
+        else BoundStatement("SELECT 1", (), None)
+    )
     for refused in (None, system_auth("t", "SELECT 1"), GovernedPlanAuth("f" * 64)):
         with pytest.raises(PermissionError):
             run(statement, "parquet", (), authorization=refused)

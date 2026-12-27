@@ -51,6 +51,14 @@ def _writes(sqlstate: str) -> BoundStatement:
     return BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql), of_a_role=True)
 
 
+def _fails(sqlstate: str) -> BoundStatement:
+    """A statement of a form that raises ``sqlstate`` under the mark by Trino's fail: every form of
+    Provisa's on Trino writes the mark in the statement, so a raise of one that does not is not
+    Provisa's."""
+    sql = f"SELECT fail('{MARK} {sqlstate}: ' || a || '{END}') FROM t"
+    return BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql), of_a_role=True)
+
+
 def _said(exc: Exception, statement: BoundStatement = _READS) -> tuple[str | None, str]:
     """The SQLSTATE and the whole text of ``exc`` as it is told."""
     err = told(exc, statement)
@@ -87,7 +95,7 @@ def test_a_message_round_a_value_is_its_condition(sqlstate, message, held):
             ),
             _writes(sqlstate),
         ),
-        (FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"), _READS),
+        (FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"), _fails(sqlstate)),
     ):
         code, said = _said(raised, statement)
         assert held not in said
@@ -322,11 +330,11 @@ def test_every_sqlstate_provisa_raises_with_is_told():
 )
 def test_a_sentence_that_names_a_type_or_a_function_is_told_by_its_condition(sqlstate, message):
     marked = raised_text(sqlstate, message)
-    for raised in (
-        duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
-        FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"),
+    for raised, statement in (
+        (duckdb.InvalidInputException(f"Invalid Input Error: {marked}"), _READS),
+        (FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"), _fails(sqlstate)),
     ):
-        err = told(raised, _READS)
+        err = told(raised, statement)
         said = str(getattr(err, "message", err))
         assert (getattr(err, "sqlstate"), said) == (sqlstate, _words_of(sqlstate))
     fields = {b"C": "22P02", b"M": f'invalid input syntax for type integer: "{marked}"'}
