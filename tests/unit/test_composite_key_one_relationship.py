@@ -159,6 +159,13 @@ def test_a_relationship_over_two_columns_is_one_foreign_key_in_its_order(plane):
             "SELECT unique_constraint_name FROM meta.is_referential_constraints "
             f"WHERE {SCOPE_COLUMN} = {_SHIPMENTS} AND unique_constraint_name NOT LIKE '%registered%'",
         )
+        placed = _read(
+            conn,
+            "SELECT column_name, ordinal_position, position_in_unique_constraint "
+            f"FROM meta.is_key_column_usage WHERE {SCOPE_COLUMN} = {_SHIPMENTS} "
+            "AND constraint_name LIKE 'fk_%' AND column_name IN ('line', 'order_no') "
+            "ORDER BY ordinal_position",
+        )
     assert len({k[0] for k in keys}) == 1
     assert [k[1:] for k in keys] == [
         (1, "line", _LINES, "line_no"),
@@ -167,6 +174,8 @@ def test_a_relationship_over_two_columns_is_one_foreign_key_in_its_order(plane):
     # shipments: id 1, order_no 2, line 3; lines: no 1, line_no 2.
     assert constraint == [([3, 2], [2, 1])]
     assert referenced == [("pk_lines",)]
+    # Each column with the place of the column it references in that key: line_no is its second.
+    assert placed == [("line", 1, 2), ("order_no", 2, 1)]
 
 
 def test_a_relationship_over_a_composite_unique_key_is_one_foreign_key(plane):
