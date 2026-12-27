@@ -502,6 +502,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # provisa:latest is kept with uncompressed layers beside their unpacked copy, and minikube
+      # loads its own copies of it and zaychik:latest on the same disk: run 52057474645's runner
+      # stopped answering in the lane with no log left.
+      - uses: ./.github/actions/free-runner-disk
       # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
       # so it runs before any step that loads, builds or pulls an image.
       - name: Docker Hub registry mirror
@@ -553,10 +557,9 @@ jobs:
       # build deadline (release 516 run 46950732630, 17 tests failed with TimeoutExpired). The test
       # is told it is prebuilt and fails if it is absent. No layer cache (REQ-1989: no image layers
       # in the Actions cache): the type=gha one never hit, and writing it took 689 s and 736 s
-      # (runs 51885713219, 51940760688). The daemon's own builder, not a buildx container, so the
-      # image needs no tarball hand-over to be loaded (123 s in those runs) and its pulls go
-      # through the mirror above. Its layers are stored uncompressed: compressing them took 82 s of
-      # a 653 s build (run 52037691481), and the image never leaves the runner.
+      # (runs 51885713219, 51940760688). The daemon's own builder, not a buildx container, so its
+      # pulls go through the mirror above. Its layers are stored uncompressed: compressing them
+      # took 82 s of a 653 s build (run 52037691481), and the image never leaves the runner.
       - name: Build the provisa image
         uses: docker/build-push-action@v6
         with:
