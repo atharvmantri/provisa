@@ -154,7 +154,11 @@ services:
       - "${GREENPLUM_PORT:-15432}:5432"
     healthcheck:
       # gpadmin's login shell is dash — use POSIX `.` (not bash `source`) to load greenplum_path.sh.
-      test: ["CMD-SHELL", "su - gpadmin -c '. /opt/greenplum-db-6.8.1/greenplum_path.sh && psql -p 5432 -d postgres -Atc \"select 1\"' 2>/dev/null | grep -qx 1 || exit 1"]
+      # Healthy only after the image's start chain (install_and_start_gpdb.sh: gpinitsystem, open
+      # pg_hba.conf to every host, gpstop, gpstart; then /entrypoint.sh) reaches its closing
+      # `tail -f /dev/null`: gpinitsystem's first master answers its socket before that restart,
+      # and a client connecting then is dropped. Asked over TCP, the path a host client takes.
+      test: ["CMD-SHELL", "grep -sqx tail /proc/[0-9]*/comm && su - gpadmin -c '. /opt/greenplum-db-6.8.1/greenplum_path.sh && psql -h 127.0.0.1 -p 5432 -d postgres -Atc \"select 1\"' 2>/dev/null | grep -qx 1 || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 40
