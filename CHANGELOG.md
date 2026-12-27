@@ -5,7 +5,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## v0.1.0-alpha.523
 
-Released 2026-12-26.
+Released 2026-12-27.
 
 ### Changes
 
