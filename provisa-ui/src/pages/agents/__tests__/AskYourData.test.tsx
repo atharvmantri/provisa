@@ -715,7 +715,7 @@ describe("the page as it was left", () => {
     );
     expect(screen.getByTestId("agent-question")).toHaveValue("");
     tour.unmount();
-    restoreOwnAnswer();
+    await restoreOwnAnswer();
     open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.getByTestId("agent-question")).toHaveValue("and pets");
