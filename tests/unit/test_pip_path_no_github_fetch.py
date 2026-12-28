@@ -383,6 +383,7 @@ HOSTS: dict[str, str] = {
     # --- Placeholders and examples. ---
     "amzn-s3-demo-bucket.s3.us-west-2.amazonaws.com": _PLACEHOLDER,
     "api.example.com": _PLACEHOLDER,
+    "app.example.com": _PLACEHOLDER,
     "cargo.example.com": _PLACEHOLDER,
     "catalog.example.com": _PLACEHOLDER,
     "ci.example.com": _PLACEHOLDER,

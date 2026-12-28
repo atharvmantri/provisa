@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "O intervalo de tempo {{range}} não é um número seguido de s, m, h ou d, como 1h.",
       "defined_table_engine_reads_live": "Este mecanismo lê {{source_type}} pelo próprio conector, que não tem tabelas definidas. Escolha a tabela na lista.",
       "defined_table_registered": "A tabela {{table}} desta fonte já está registrada.",
+      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Escolha a tabela à qual pelo menos um sistema corresponde.",
       "mdm_rule_stale": "A tabela ou sua entidade mudou desde esta sugestão: {{what}} não está mais lá. Execute a descoberta de novo.",
-      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}",
-      "bi_refused": "{{reason}}"
+      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "A solicitação ao modelo falhou: {{reason}}",
@@ -610,6 +610,7 @@
       "domain_stewards_saved": "Stewards do domínio '{{domain}}' salvos",
       "table_has_dependents": "A tabela '{{name}}' ainda é lida ou referenciada por outros objetos: retire-os ou altere-os primeiro",
       "file_types_differ": "O padrão {{glob}} corresponde a arquivos de mais de um tipo ({{types}}); os arquivos de uma tabela devem ser todos do mesmo tipo.",
+      "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
       "table_not_in_graphql": "{{table}} não está exposta no esquema GraphQL compilado de nenhuma função",
       "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela.",
@@ -631,8 +632,7 @@
       "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
       "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
       "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte",
-      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
-      "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão."
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -1201,17 +1201,18 @@
       "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
       "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}",
       "no_chat_page": "O agente {{name}} não tem página de chat",
+      "site_not_listed": "O agente {{name}} não pode ser incorporado em {{site}}: os seus proprietários indicam os sites em que pode ser incorporado",
       "name_taken": "Não salvo: {{reason}}",
-      "no_widget": "A página de {{name}} não tem o bloco {{at}}",
-      "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
-      "value_refused": "Um valor da página foi recusado: {{reason}}",
-      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
       "no_page": "O agente {{name}} não tem página: ele é chamado como um comando",
       "uses_itself": "Não salvo: o agente usaria a si mesmo: {{circle}}",
       "in_use": "Não excluído: {{reason}}",
       "call_refused": "O agente {{name}}: {{reason}}",
       "call_failed": "O agente {{name}} não deu resposta: {{reason}}",
       "called_per_row": "O agente {{name}} é consultado uma vez, nunca uma vez por linha: chame-o sozinho ou em FROM, com valores e sem coluna",
+      "no_widget": "A página de {{name}} não tem o bloco {{at}}",
+      "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
+      "value_refused": "Um valor da página foi recusado: {{reason}}",
+      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
       "plan_not_fixed": "O plano não pode ser fixado: {{reason}}"
     },
     "improvement_request": {

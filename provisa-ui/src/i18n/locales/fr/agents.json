@@ -235,6 +235,8 @@
     "imageCommand": "Commande",
     "imageCommandHint": "L'une des commandes de l'agent, qui renvoie une image.",
     "widget_image": "Image",
-    "shippedNote": "Provisa fournit cet agent comme exemple ; il ne peut pas être modifié. Dupliquez-le pour créer le vôtre."
+    "shippedNote": "Provisa fournit cet agent comme exemple ; il ne peut pas être modifié. Dupliquez-le pour créer le vôtre.",
+    "sites": "Sites où il peut être intégré",
+    "sitesHelp": "Une adresse par ligne, par exemple https://app.example.com. Si aucune n'est indiquée, aucun autre site ne peut l'afficher."
   }
 }
