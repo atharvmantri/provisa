@@ -36,7 +36,8 @@ pub fn jsonapi(target: &str) -> Option<Body<'_>> {
     named(target, known).then(|| of(Cow::Borrowed(target)))
 }
 
-/// An OData read's document names the service as the client reached it: by `host`.
+/// An OData read's document names the service as the client reached it: by `host`, and its scheme
+/// (`Ask::over`).
 pub fn odata<'a>(target: &'a str, host: Option<&str>) -> Option<Body<'a>> {
     let query = format!("{}\0{target}", host?);
     named(target, |name| name.starts_with('$')).then(|| of(Cow::Owned(query)))

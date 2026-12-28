@@ -24,9 +24,10 @@ use crate::{sparql, spec_of, surfaces, ColumnTuple, Document, Source, Writes};
 /// bound of its own, so few of those are.
 const ROWS: c_int = 1024;
 const ROWS_WITH_JSON: c_int = 32;
-/// Rows of more cells than this, or more bytes of JSON, are written off the event loop.
+/// Rows of more cells than this, or more bytes of JSON, are written off the event loop; and so is
+/// what is written of all the rows at once, of so many cells or bytes of any kind.
 const LONG_CELLS: usize = 20_000;
-const LONG_JSON: usize = 128 * 1024;
+const LONG_BYTES: usize = 128 * 1024;
 /// The types the JSON of a SPARQL read's terms comes in: text, json, jsonb.
 const SPARQL_JSON: [i64; 3] = [25, 114, 3802];
 
@@ -226,16 +227,15 @@ impl KeptWriter {
 
     /// Whether `rows` are better written off the event loop.
     pub fn is_long(&self, rows: &RawResult) -> bool {
-        let Ok(l) = libpq() else { return false };
-        let (at, count) = (rows.as_ptr(), rows.rows(l));
-        if count * self.field.columns.len() > LONG_CELLS {
-            return true;
-        }
-        let long = |j: &c_int| -> usize {
-            // SAFETY: a live PGresult, read within its rows; a column it does not have is length 0.
-            (0..count as c_int).map(|i| unsafe { (l.getlength)(at, i, *j) } as usize).sum()
-        };
-        !self.field.json.is_empty() && self.field.json.iter().map(long).sum::<usize>() > LONG_JSON
+        self.field.are_long(&[rows], &self.field.json)
+    }
+
+    /// Whether what is left (`finish`) is better written off the event loop: all the rows, when
+    /// they are written at once.
+    pub fn ends_long(&self) -> bool {
+        let State::Whole(held) = &self.state else { return false };
+        let every: Vec<c_int> = (0..self.field.columns.len() as c_int).collect();
+        self.field.are_long(&held.iter().map(|rows| &**rows).collect::<Vec<_>>(), &every)
     }
 
     /// Writes the next rows to `out`, at least those of every root object they complete.
@@ -317,10 +317,12 @@ impl KeptWriter {
                 Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
             State::Whole(held) => {
+                // Freed where they are written.
+                let held = std::mem::take(held);
                 let batches = if held.is_empty() {
                     Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
                 } else {
-                    self.field.read(held, self.zone.as_deref())?
+                    self.field.read(&held, self.zone.as_deref())?
                 };
                 let spec = &self.field.spec;
                 match &self.field.shape {
@@ -354,6 +356,20 @@ impl KeptWriter {
 }
 
 impl KeptField {
+    /// Whether `results` hold more, between them, than is written on the event loop: cells, or bytes
+    /// in `columns`.
+    fn are_long(&self, results: &[&RawResult], columns: &[c_int]) -> bool {
+        let Ok(l) = libpq() else { return false };
+        let cells = results.iter().map(|rows| rows.rows(l) * self.columns.len()).sum::<usize>();
+        let bytes = |rows: &&RawResult| -> usize {
+            let (at, count) = (rows.as_ptr(), rows.rows(l) as c_int);
+            // SAFETY: a live PGresult, read within its rows; a column it does not have is length 0.
+            let long = |j: &c_int| (0..count).map(|i| unsafe { (l.getlength)(at, i, *j) } as usize).sum::<usize>();
+            columns.iter().map(long).sum()
+        };
+        cells > LONG_CELLS || results.iter().map(bytes).sum::<usize>() > LONG_BYTES
+    }
+
     /// How many rows `rows` holds, its columns being the plan's.
     fn fits(&self, rows: &RawResult) -> Result<usize, Unwritten> {
         let l = libpq().map_err(|_| Unwritten::Python)?;

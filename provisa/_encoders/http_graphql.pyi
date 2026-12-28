@@ -304,7 +304,9 @@ class Org:
         """The rows held hot of ``table_ids`` for every read have changed: the reads of them, those
         the response cache answers among them, are served no more (REQ-2404)."""
 
-    def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
+    def holds(
+        self, scheme: str, path: str, headers: _Headers, body: bytes, role: str | None
+    ) -> bool:
         """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
         served.
         ``role``: its principal's; None on a deployment with no authentication, where it is the
@@ -313,6 +315,7 @@ class Org:
     def keep(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -351,6 +354,7 @@ class Org:
     def keep_cached(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -378,6 +382,7 @@ class Org:
     def keep_encoded(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,

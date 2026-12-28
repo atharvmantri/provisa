@@ -14,7 +14,7 @@ docs/arch/compiled-operations.md, section 8).
 
 Each is one statement, kept as REST's is (``provisa.api.http_rest.ObservedTable``), and written by the
 document its router wrote it by (``json_encoder::Document``). The document's links repeat the
-request's query string, and OData's its host: so a read is named by all of that as it was sent, and
+request's query string, and OData's its scheme and host: so a read is named by all of that as it was sent, and
 binds none of its values."""
 
 # Requirements: REQ-2404, REQ-256, REQ-2193

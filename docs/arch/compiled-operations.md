@@ -711,8 +711,8 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 
 **What is kept.** A read of one statement, under the rules of the REST front: a page of resources with those it includes, one resource, an aggregate or groups; a page of an entity set with its expansions, or a navigation.
 
-- **Its name** is its target as it was sent, and for OData the `Host` too. The document's links repeat the query string, and OData's name the service by its host. So these reads bind no value: one that differs in a filter's value is kept apart.
-- **Its answer** is written by the document its router wrote it by (`json_encoder::Document`), which holds everything but the rows. Python's own answer is the same object given its batches, so there is one writer.
+- **Its name** is its target as it was sent, its path still escaped, and for OData the scheme and the `Host` too. The document's links repeat the query string, and OData's name the service by its scheme and host. So these reads bind no value: one that differs in a filter's value is kept apart.
+- **Its answer** is written by the document its router wrote it by (`json_encoder::Document`), which holds everything but the rows. Python's own answer is the same object given its batches, so there is one writer. It is written of all the rows at once, off the event loop when they hold more than 20,000 cells or 128 KB.
 
 **What stays Python's**, beyond the REST front's list:
 

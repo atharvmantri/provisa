@@ -15,7 +15,7 @@ use crate::core::out::{Frame, Out};
 use crate::core::run::{cut_off, on_the_pool, Client, Given, Limits, Running};
 use crate::core::why::Why;
 
-/// An aggregate of more rows is computed off the event loop.
+/// An answer written of more rows at once is written off the event loop.
 const MANY: u64 = 1024;
 
 /// A source's connection for one exchange. Dropped, it is given back fit for nothing.
@@ -95,6 +95,8 @@ pub trait Writing: Send {
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten>;
     /// Whether `rows` are better written off the event loop.
     fn is_long(&self, rows: &RawResult) -> bool;
+    /// Whether the rest is better written off the event loop, however few the rows were.
+    fn ends_long(&self) -> bool;
     /// How many rows `rows` holds.
     fn count(&self, rows: &RawResult) -> u64;
 }
@@ -561,7 +563,7 @@ async fn push<F: Frame>(
 
 /// The end of the answer, whose rows the source gave `read` of.
 async fn finish<F: Frame>(mut writer: Box<dyn Writing>, read: u64, out: &mut Out<F>) -> Result<Said, Stopped> {
-    if read <= MANY {
+    if read <= MANY && !writer.ends_long() {
         return Ok(writer.finish(&mut out.text)?);
     }
     let (_, said) = off_the_loop(writer, out, |writer, text| writer.finish(text)).await?;
@@ -587,8 +589,8 @@ async fn off_the_loop<T: Send + 'static, F: Frame>(
 mod tests {
     use super::*;
 
-    /// Writes the name of the thread it writes on.
-    struct NamesItsThread;
+    /// Writes the name of the thread it writes on; its end is long, or not.
+    struct NamesItsThread(bool);
 
     impl Writing for NamesItsThread {
         fn push(&mut self, _rows: &Arc<RawResult>, _out: &mut Vec<u8>) -> Result<(), Unwritten> {
@@ -602,6 +604,10 @@ mod tests {
 
         fn is_long(&self, _rows: &RawResult) -> bool {
             true
+        }
+
+        fn ends_long(&self) -> bool {
+            self.0
         }
 
         fn count(&self, _rows: &RawResult) -> u64 {
@@ -619,11 +625,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_answers_end_is_written_on_the_modules_shared_pool() {
-        let mut out = Out::new(Bare);
-        out.text.extend_from_slice(b"on ");
-        assert!(finish(Box::new(NamesItsThread), MANY + 1, &mut out).await.is_ok());
-        let text = String::from_utf8(out.text).unwrap();
-        assert!(text.starts_with("on provisa-pool"), "{text}");
+        for (long, read, pooled) in [(false, MANY + 1, true), (true, 1, true), (false, MANY, false)] {
+            let mut out = Out::new(Bare);
+            out.text.extend_from_slice(b"on ");
+            assert!(finish(Box::new(NamesItsThread(long)), read, &mut out).await.is_ok());
+            let text = String::from_utf8(out.text).unwrap();
+            assert_eq!(text.starts_with("on provisa-pool"), pooled, "{text}");
+        }
     }
 
     /// A source with no connection free.

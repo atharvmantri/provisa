@@ -764,6 +764,10 @@ mod here {
             self.rows.is_long(rows)
         }
 
+        fn ends_long(&self) -> bool {
+            self.rows.ends_long()
+        }
+
         fn count(&self, rows: &RawResult) -> u64 {
             self.rows.count(rows)
         }
@@ -1196,21 +1200,23 @@ mod here {
         }
 
         /// Whether the request of `headers` and `body` has a plan here that can be served.
-        #[pyo3(signature = (path, headers, body, role))]
-        fn holds(&self, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
+        #[pyo3(signature = (scheme, path, headers, body, role))]
+        fn holds(&self, scheme: &str, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
             Ask::of(path, &headers, body)
+                .map(|ask| ask.over(scheme))
                 .is_some_and(|ask| self.0.holds(&ask, role.or(ask.headers.roles).unwrap_or_default()))
         }
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (a
         /// stored view's window opens, REQ-2066); None: never.
-        #[pyo3(signature = (adapter, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, tables, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, scheme, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, tables, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
             py: Python<'_>,
             adapter: &PyAdapter,
+            scheme: &str,
             path: &str,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -1231,7 +1237,7 @@ mod here {
             trace: Option<Py<PyAny>>,
         ) -> PyResult<bool> {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = Ask::of(path, &headers, body) else {
+            let Some(ask) = Ask::of(path, &headers, body).map(|ask| ask.over(scheme)) else {
                 return Ok(false);
             };
             let bytes = PLAN_BYTES * fields.len() + path.len() + body.len();
@@ -1301,12 +1307,13 @@ mod here {
 
         /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
         /// and `records` are its root fields'; `stats`: whether its role may be shown the query stats.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, names, records, *, stats, epochs, tables, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, scheme, path, headers, body, role, answers, entry, names, records, *, stats, epochs, tables, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_cached(
             &self,
             py: Python<'_>,
             adapter: &PyAdapter,
+            scheme: &str,
             path: &str,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -1334,17 +1341,18 @@ mod here {
             });
             let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
             let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: None };
-            Ok(self.keep_answer((path, headers, body, role), epochs, tables, role_limit_ms, served))
+            Ok(self.keep_answer((scheme, path, headers, body, role), epochs, tables, role_limit_ms, served))
         }
 
         /// Keeps a SQL or Cypher read the response cache answers: from `answers`, encoded as `field`
         /// beside the entry `entry`, its parts written between the texts `around`.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, tables, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, scheme, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, tables, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_encoded(
             &self,
             py: Python<'_>,
             adapter: &PyAdapter,
+            scheme: &str,
             path: &str,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -1372,7 +1380,7 @@ mod here {
             });
             let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
             let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: sessions(session) };
-            Ok(self.keep_answer((path, headers, body, role), epochs, tables, role_limit_ms, served))
+            Ok(self.keep_answer((scheme, path, headers, body, role), epochs, tables, role_limit_ms, served))
         }
 
         /// How many reads are kept.
@@ -1381,22 +1389,22 @@ mod here {
         }
     }
 
-    /// A request as Python was sent it: its path, headers and body, and its principal's role.
-    type Sent<'a> = (&'a str, Vec<(String, String)>, &'a [u8], Option<&'a str>);
+    /// A request as Python was sent it: its scheme, path, headers and body, and its principal's role.
+    type Sent<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a [u8], Option<&'a str>);
 
     impl PyOrg {
         /// Keeps a read `served` answers from the response cache, for requests of the same text and
         /// values: its key there holds them all.
         fn keep_answer(
             &self,
-            (path, headers, body, role): Sent<'_>,
+            (scheme, path, headers, body, role): Sent<'_>,
             epochs: &PyEpochs,
             tables: Vec<i64>,
             role_limit_ms: Option<u64>,
             served: Served,
         ) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = Ask::of(path, &headers, body) else {
+            let Some(ask) = Ask::of(path, &headers, body).map(|ask| ask.over(scheme)) else {
                 return false;
             };
             let plan = Kept {

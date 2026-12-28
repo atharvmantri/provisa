@@ -279,7 +279,9 @@ class _Serving:
     def settled(self, org_id: str, request: _Asked, role: str | None) -> bool:
         """Whether ``request`` is already known: its read is kept, or is not one that is."""
         org = self._orgs.get(org_id)
-        if org is not None and org.holds(request.path, request.headers, request.body, role):
+        if org is not None and org.holds(
+            request.scheme, request.path, request.headers, request.body, role
+        ):
             return True
         with self._lock:
             return (
@@ -339,6 +341,7 @@ class _Serving:
             keep = org.keep if observed.hit is None else observed.hit_keeper(org)
             return keep(
                 self.adapter,
+                asked.scheme,
                 asked.path,
                 asked.headers,
                 asked.body,
@@ -727,6 +730,7 @@ _READ_HEADERS = ("accept", "content-type", "x-provisa-role", "x-org-provisa")
 
 @dataclass(frozen=True)
 class _Asked:
+    scheme: str
     path: str
     headers: list[tuple[str, str]]
     body: bytes
@@ -1061,7 +1065,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
         generation=generation,
         sources=model_epochs.sources_current(),
         tables=model_epochs.tables_current(),
-        asked=_Asked(_target(scope), headers, await raw_request.body()),
+        asked=_Asked(scope["scheme"], _target(scope), headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
     )
@@ -1070,9 +1074,10 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
 
 
 def _target(scope: Any) -> str:
-    """The request's target as it was sent: its path, and a GET's query string."""
+    """The request's target as it was sent, its path still escaped, and a GET's query string: what
+    the adapter reads."""
     query = scope["query_string"]
-    return scope["path"] + ("?" + query.decode("latin-1") if query else "")
+    return scope["raw_path"].decode("latin-1") + ("?" + query.decode("latin-1") if query else "")
 
 
 def observed_request() -> Observed | None:

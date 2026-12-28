@@ -271,6 +271,14 @@ impl<'a> Ask<'a> {
         Self::of(head.target, &head.headers, body)
     }
 
+    /// It, as one the client sent over `scheme`, which an OData read is named by.
+    pub fn over(mut self, scheme: &str) -> Self {
+        if self.surface == Surface::OData {
+            self.body.query = format!("{scheme}://{}", self.body.query).into();
+        }
+        self
+    }
+
     /// As `read`, from a request's target, its headers (names in any case) and its body apart: a
     /// REST, JSON:API or OData read, and a target with a query string, is a `GET`'s, any other a `POST`'s.
     pub fn of(target: &'a str, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
@@ -484,6 +492,18 @@ mod tests {
             }
         }
         assert!(Ask::read(b"GET /data/graphql HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn an_odata_read_alone_is_named_by_its_scheme_too() {
+        let named = |target: &str, scheme: &str| {
+            let get = format!("GET {target} HTTP/1.1\r\nHost: a.example\r\n\r\n");
+            Ask::read(get.as_bytes()).unwrap().over(scheme).body.query.into_owned()
+        };
+        for scheme in ["http", "https"] {
+            assert_eq!(named("/data/odata/orders", scheme), format!("{scheme}://a.example\0/data/odata/orders"));
+            assert_eq!(named("/data/jsonapi/s/orders", scheme), "/data/jsonapi/s/orders");
+        }
     }
 
     #[test]
