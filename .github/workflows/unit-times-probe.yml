@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      FILES: tests/unit/test_http_sql_adapter.py tests/unit/test_demo_template_addresses.py tests/unit/test_demo_class_grounding.py tests/unit/test_config_one_time_seed.py
+      FILES: tests/unit/test_http_sql_adapter.py tests/unit/test_demo_template_addresses.py tests/unit/test_demo_class_grounding.py tests/unit/test_config_one_time_seed.py tests/unit/test_demo_identity_gaps.py tests/unit/test_demo_documents.py
       CHANGED: tests provisa
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,8 @@ jobs:
           run() { uv run pytest $FILES --no-cov -q -n auto --dist worksteal --timeout=300 --junitxml="$1" || echo "RED $1"; }
           git checkout -q "$base" -- $CHANGED
           run before.xml
+          git checkout -q HEAD -- tests
+          uv run pytest --no-cov -q tests/unit/test_glossary_findings.py -k reads_each_tables_identifiers_once && echo "NOT RED" || echo "RED AS EXPECTED"
           git checkout -q HEAD -- $CHANGED
           run after.xml
           python3 scripts/ci/junit_by_file.py before.xml after.xml
@@ -38,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [5901d614ce, HEAD]
+        ref: [base, HEAD]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +48,8 @@ jobs:
       - name: the commit profiled
         run: |
           mkdir "$RUNNER_TEMP/prof" && cp scripts/ci/prof_plugin.py "$RUNNER_TEMP/prof/"
-          git checkout -q ${{ matrix.ref }} && git log -1 --oneline
+          [ "${{ matrix.ref }}" = HEAD ] || git checkout -q "$(git merge-base HEAD origin/main)"
+          git log -1 --oneline
       - uses: ./.github/actions/setup-python
         with:
           client: "true"
