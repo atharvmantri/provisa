@@ -4368,6 +4368,7 @@
   "zh/graph3d.json::graph3d.section_other": "Other",
   "zh/graph3d.json::graph3d.section_reference": "Refers to this entity",
   "zh/graph3d.json::graph3d.section_referenceMany": "Refers to an entity",
+  "zh/graph3d.json::graph3d.section_sourceOf": "Sources of {{entity}}",
   "zh/graph3d.json::graph3d.section_source": "Sources",
   "zh/graph3d.json::graph3d.show": "Show",
   "zh/graph3d.json::graph3d.showColumns": "Expand columns",

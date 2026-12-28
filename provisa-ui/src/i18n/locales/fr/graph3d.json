@@ -164,6 +164,7 @@
     "grounding_grounded": "Ancré",
     "grounding_grounded_pending": "Ancré, via un brouillon",
     "section_source": "Sources",
+    "section_sourceOf": "Sources de {{entity}}",
     "section_reference": "Fait référence à cette entité",
     "section_referenceMany": "Fait référence à une entité",
     "section_other": "Autres",
