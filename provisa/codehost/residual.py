@@ -368,7 +368,9 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
     if select is None:
         return empty
     names = {read.alias_or_name, read.name}
-    alone = not select.args.get("joins")
+    # A parenthesised join's first table holds the joins, or has the parentheses about it.
+    grouped = isinstance(read.parent, exp.Subquery) or bool(read.args.get("joins"))
+    alone = not (grouped or select.args.get("joins"))
 
     def own(column: exp.Expr) -> str | None:
         """The table's column ``column`` names: qualified by the table, or bare in a SELECT that
@@ -434,7 +436,8 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
     else:
         named = {name for c in tree.find_all(exp.Column) if (name := own(c)) is not None}
         if not alone:
-            named |= {c.name for c in tree.find_all(exp.Column) if c.table in names}
+            # A group's alias, or no name, may qualify a column of a table in the group.
+            named |= {c.name for c in tree.find_all(exp.Column) if grouped or c.table in names}
         read_columns = [c for c in declared if c in named]
     return {"filters": filters, "order_by": order_by, "limit": limit, "columns": read_columns}
 
@@ -679,7 +682,13 @@ def answer_reads(
         for read in reads:
             alias = read.alias_or_name
             relation_node = exp.Table(this=exp.to_identifier(relation))
-            read.replace(exp.alias_(relation_node, alias, table=True))
+            named = exp.alias_(relation_node, alias, table=True)
+            # The joins the parser hangs on a table, as the first of a parenthesised join, are the
+            # statement's: moved, not copied, for a table among them is read here too.
+            joins = read.args.get("joins")
+            read.set("joins", None)
+            read.replace(named)
+            named.set("joins", joins)
     for column in tree.find_all(exp.Column):
         # A column the statement qualifies by its table's schema or catalog is the table's.
         column.set("db", None)

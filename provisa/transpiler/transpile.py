@@ -2841,7 +2841,7 @@ def _traced(target_dialect: str, result: str) -> None:
 
 
 class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
-    """A parenthesised join group with no flat form, or with an outer join, on ClickHouse. It would
+    """A parenthesised join group with no flat form, or beside an outer join, on ClickHouse. It would
     read a name of the group's (``trips.fare``) as a column of a relation around the statement, and
     a row with no match as 0 or an empty string."""
 
