@@ -30,6 +30,7 @@ from provisa.compiler.prepared import _shape_digest_from_tree
 from provisa.compiler.served_statements import StatementNotServed
 from provisa.transpiler.transpile import transpile
 from provisa.mv.registry import MVRegistry
+from provisa.mv.transform_view_rules import RowRuleUnheld
 from provisa.pgwire import _pipeline
 from tests.unit.test_stored_view_names import _READER, _View, engine  # noqa: F401
 
@@ -332,3 +333,128 @@ async def test_a_plain_view_holding_a_pivot_statement_is_not_served(
     for rights in ({}, {"hidden": ("title",)}, {"masked": ("title",)}):
         with pytest.raises(StatementNotServed):
             await view.read(run, [], **rights)
+
+
+#: Stored bodies reshaping ``s.dept``, each with a row rule on it a reshaped output is named for.
+_RESHAPED_UNDER_A_RULE = {
+    # UNPIVOT's value column takes the rule column's name: the rule would be read on title values.
+    "unpivot": (
+        "SELECT id, region AS a FROM s.dept UNPIVOT (region FOR n IN (region, title))",
+        "\"region\" <> 'two-region'",
+    ),
+    # PIVOT's output column takes the rule column's name: the rule would be read on max(title).
+    "pivot": (
+        "SELECT id, region AS a FROM s.dept PIVOT (max(title) FOR region IN ('raw-region' AS region))",
+        "\"region\" <> 'raw-region'",
+    ),
+    "unpivot, a star": (
+        "SELECT * FROM s.dept UNPIVOT (region FOR n IN (region, title))",
+        "\"region\" <> 'two-region'",
+    ),
+    # The table read again, unreshaped, beside its reshaped read.
+    "unpivot beside the table": (
+        "SELECT d.id, p.region AS a FROM s.dept d "
+        "JOIN s.dept UNPIVOT (region FOR n IN (region, title)) p ON d.id = p.id",
+        "\"region\" <> 'two-region'",
+    ),
+    "unpivot, grouped": (
+        "SELECT count(*) AS id, region AS a FROM s.dept "
+        "UNPIVOT (region FOR n IN (region, title)) GROUP BY region",
+        "\"region\" <> 'two-region'",
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("history", [False, True], ids=["stored", "history"])
+@pytest.mark.parametrize("kind", _RESHAPED_UNDER_A_RULE)
+async def test_a_row_rule_is_not_read_through_a_reshape(
+    engine,  # noqa: F811
+    monkeypatch,
+    kind,
+    history,
+):
+    """REQ-039 (amended 2026-12-26): a relation a PIVOT or an UNPIVOT reshapes is no row-rule
+    input of a stored or history view; the read is refused rather than read through the
+    reshape."""
+    body, rule = _RESHAPED_UNDER_A_RULE[kind]
+    star = body.startswith("SELECT *")
+    outputs = ("id", "n", "region") if star else ("id", "a")
+    view = _View(monkeypatch, "no alias", body, history=history, outputs=outputs)
+    run = engine(view.columns)
+    stored = await view.build(run, rule)
+    read = "SELECT v.region FROM s.said v" if star else "SELECT v.a FROM s.said v"
+    with pytest.raises(RowRuleUnheld, match="PIVOT or an UNPIVOT"):
+        await view.read(run, stored, read, rule=rule)
+
+
+#: Plain view bodies whose FROM items carry title into the select list's ``a``.
+_FROM_ITEMS = [
+    "SELECT id, u AS a FROM s.dept, unnest([title]) t(u)",
+    "SELECT x.id, q.v AS a FROM s.dept x, (VALUES (x.title)) q(v)",
+    "SELECT x.id, q.v AS a FROM s.dept x, LATERAL (VALUES (x.title)) q(v)",
+    "SELECT x.id, q.v AS a FROM s.dept x CROSS JOIN unnest(string_split(x.title, ',')) q(v)",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "body",
+    [
+        *_FROM_ITEMS,
+        # The row count tells each title's length.
+        "SELECT x.id, g.n AS a FROM s.dept x, generate_series(1, length(x.title)) g(n)",
+        # A whole row of the table holds title.
+        "SELECT x.id, q.v AS a FROM s.dept x, LATERAL (VALUES (to_json(x))) q(v)",
+        "SELECT x.id, q.v AS a FROM s.dept x, unnest([x]) q(v)",
+    ],
+)
+async def test_a_plain_view_reshaping_a_hidden_column_in_from_is_refused(
+    engine,  # noqa: F811
+    monkeypatch,
+    body,
+):
+    """REQ-039 (amended 2026-12-26): an expression in a plain view body's FROM items whose value
+    reaches the select list is judged against the reader."""
+    view = _View(monkeypatch, "no alias", body)
+    _plain(view, body)
+    run = engine(view.columns)
+    with pytest.raises(PermissionError, match="V003.*title"):
+        await view.read(run, [], hidden=("title",))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("body", _FROM_ITEMS)
+async def test_a_plain_view_reshaping_a_masked_column_in_from_is_masked(
+    engine,  # noqa: F811
+    monkeypatch,
+    body,
+):
+    view = _View(monkeypatch, "no alias", body)
+    _plain(view, body)
+    run = engine(view.columns)
+    assert {value for (value,) in await view.read(run, [])} & set(_TITLE)
+    _no_title(await view.read(run, [], masked=("title",)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+async def test_a_plain_view_s_join_condition_and_where_stay_the_administrator_s(
+    engine,  # noqa: F811
+    monkeypatch,
+):
+    """REQ-039 (amended 2026-11-04): what does not reach the select list is not judged."""
+    body = (
+        "SELECT x.id, x.region AS a FROM s.dept x JOIN s.dept y ON x.title = y.title "
+        "WHERE x.title IS NOT NULL"
+    )
+    view = _View(monkeypatch, "no alias", body)
+    _plain(view, body)
+    run = engine(view.columns)
+    assert sorted(await view.read(run, [], hidden=("title",))) == [
+        ("raw-region",),
+        ("two-region",),
+    ]
