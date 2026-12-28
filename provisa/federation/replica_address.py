@@ -431,7 +431,7 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
         tbl.set("catalog", exp.to_identifier(catalog, quoted=True) if catalog else None)
         changed = True
     if changed:
-        from provisa.compiler.cte_utils import table_read
+        from provisa.compiler.cte_utils import tables_read
         from provisa.transpiler.native_json import strip_native_json
         from provisa.transpiler.native_subtype import strip_reads
 
@@ -441,7 +441,8 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
             # its table by the same one (REQ-039).
             if not isinstance(column, exp.Column) or not column.table:
                 return live_tables == 0
-            return id(table_read(column)) in replicas
+            read = tables_read(column)
+            return bool(read) and all(id(table) in replicas for table in read)
 
         strip_native_json(tree, _read_from_a_replica)
         strip_reads(tree, _read_from_a_replica)
