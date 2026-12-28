@@ -31,7 +31,8 @@ _ONE_VALUE = (
     exp.Tuple, exp.Window, exp.WindowSpec, exp.Filter, exp.WithinGroup, exp.Where, exp.Order,
     exp.Ordered, exp.Distinct, exp.Lambda, exp.AtTimeZone, exp.JSONPath, exp.JSONPathPart,
     exp.IgnoreNulls, exp.RespectNulls, exp.Comprehension, exp.JSONKeyValue, exp.Placeholder,
-    exp.Parameter,
+    exp.Parameter, exp.SessionParameter, exp.Slice, exp.JSON, exp.BitString, exp.ByteString,
+    exp.HexString, exp.National, exp.RawString, exp.UnicodeString,
 )  # fmt: skip
 #: The rows of their own an item may hold: read as a value, they are one column in every engine.
 _ROWS = (exp.Query, exp.Values)
@@ -197,14 +198,32 @@ _OF_THE_PARSER = frozenset(
 #: Provisa's own, and the forms its dialects read.
 _OF_PROVISA = frozenset(
     """
-    cosine_similarity embed json_exists json_query json_value provisa_json_member provisa_xml
+    cosine_similarity embed json_array json_arrayagg json_exists json_objectagg json_query json_value provisa_json_member provisa_xml
     xmlexists xmlparse xmlpi xmlroot xmlserialize
+    """.split()
+)
+#: The functions of the extensions PostgreSQL and DuckDB most often carry.
+_OF_EXTENSIONS = frozenset(
+    """
+    crypt digest hmac show_trgm similarity strict_word_similarity unaccent uuid_generate_v1
+    uuid_generate_v4 word_similarity
+    st_area st_asbinary st_asgeojson st_astext st_azimuth st_buffer st_centroid st_contains
+    st_covers st_crosses st_difference st_disjoint st_distance st_distance_sphere
+    st_distancesphere st_dwithin st_envelope st_equals st_flipcoordinates st_geogfromtext
+    st_geometrytype st_geomfromgeojson st_geomfromtext st_geomfromwkb st_intersection
+    st_intersects st_isvalid st_length st_makeenvelope st_makeline st_makepoint st_makevalid
+    st_npoints st_overlaps st_perimeter st_point st_pointonsurface st_setsrid st_simplify
+    st_srid st_touches st_transform st_union st_within st_x st_y st_z
     """.split()
 )
 #: The functions known to give one value. PostgreSQL's ``unnest`` gives one column; DuckDB's gives
 #: one for each field of a struct.
 ONE_VALUE_FUNCTIONS = (
-    frozenset(name.lower() for name in FUNCTION_RETURNS) | _DUCKDB | _OF_THE_PARSER | _OF_PROVISA
+    frozenset(name.lower() for name in FUNCTION_RETURNS)
+    | _DUCKDB
+    | _OF_THE_PARSER
+    | _OF_PROVISA
+    | _OF_EXTENSIONS
 ) - {"unnest"}
 
 

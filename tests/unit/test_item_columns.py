@@ -15,9 +15,15 @@ asked of every form and every function taken for one."""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
 import duckdb
 import pytest
 import sqlglot
+import yaml
 from sqlglot import exp
 
 import provisa.transpiler  # noqa: F401  (Provisa's dialects)
@@ -87,6 +93,14 @@ _ONE = [
     "struct_pack(a := id)",
     "row(id, 2)",
     "to_json(s)",
+    "E'x\\n'",
+    "split_part(title, E'\\t', 1)",
+    "$$x$$",
+    "[1, 2, 3][1:2]",
+    "DATE '2026-01-01' + INTERVAL '1' DAY",
+    "id IS DISTINCT FROM 2",
+    "id = ANY([1, 2])",
+    "title COLLATE nocase",
     "json_object('a', id)",
     "json_extract_string(to_json(s), '$.id')",
     "to_json(s) ->> 'id'",
@@ -99,6 +113,18 @@ _ONE = [
 ]
 #: Those DuckDB has none of: PostgreSQL's, and Provisa's own.
 _ONE_ELSEWHERE = [
+    "X'ff'",
+    "B'1'",
+    "N'x'",
+    "ARRAY(SELECT id FROM dept)",
+    "title IS JSON",
+    "JSON_VALUE(note, '$.a')",
+    "JSON_OBJECT('a': id)",
+    "JSON_ARRAYAGG(id ORDER BY id)",
+    "title ~* 'x'",
+    "unaccent(title)",
+    "st_x(note)",
+    "make_interval(days => 1)",
     "pg_catalog.upper(title)",
     "to_char(id, '99')",
     "json_build_object('a', id)",
@@ -224,3 +250,59 @@ def test_a_name_qualified_as_an_engine_s_own_parses_as_that_function():
     item = sqlglot.parse_one("SELECT main.unnest(s)", read="postgres").expressions[0]
     assert isinstance(item, exp.Dot)
     assert not gives_one_column(item)
+
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _texts(held: Any) -> Iterator[str]:
+    if isinstance(held, dict):
+        held = list(held.values())
+    if isinstance(held, list):
+        for one in held:
+            yield from _texts(one)
+    elif isinstance(held, str):
+        yield held
+
+
+def _shipped() -> Iterator[tuple[str, str]]:
+    """Each statement the configurations, the demos and the documentation hold, by its file."""
+    for folder in ("config", "demo"):
+        for path in sorted((_ROOT / folder).rglob("*.yaml")):
+            for held in yaml.load_all(path.read_text(), Loader=yaml.CSafeLoader):
+                yield from ((str(path.relative_to(_ROOT)), text) for text in _texts(held))
+    for path in sorted((_ROOT / "docs").glob("*.md")):
+        for block in re.findall(r"```\w*\n(.*?)```", path.read_text(), re.S):
+            yield from ((str(path.relative_to(_ROOT)), text) for text in block.split(";"))
+
+
+def _transforms() -> set[str]:
+    """The column transforms the demos register, and the one the documentation shows."""
+    found = {"clean_address"}
+    for path in (_ROOT / "demo").rglob("config.yaml"):
+        for command in (yaml.load(path.read_text(), Loader=yaml.CSafeLoader) or {}).get(
+            "functions"
+        ) or []:
+            if command.get("impl_kind") == "code_columns":
+                found.add(command["name"])
+    return found
+
+
+def test_every_item_of_a_shipped_statement_is_told():
+    """No view a demo, a configuration or the documentation defines holds an item not known."""
+    transforms, unknown, read = _transforms(), [], 0
+    for where, text in _shipped():
+        if not re.match(r"(\s|--[^\n]*\n)*(select|with)\b", text, re.I):
+            continue
+        try:
+            tree = sqlglot.parse_one(text, read="postgres")
+        except sqlglot.errors.SqlglotError:
+            continue  # prose, another language, or a form with parts left out
+        read += 1
+        for select in tree.find_all(exp.Select):
+            for item in select.expressions:
+                transformed = isinstance(item, exp.Anonymous) and item.name.lower() in transforms
+                if not (item.is_star or transformed or gives_one_column(item)):
+                    unknown.append((where, item.sql()))
+    assert unknown == []
+    assert read > 200

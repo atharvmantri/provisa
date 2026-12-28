@@ -289,6 +289,23 @@ async def test_a_mask_on_an_item_of_one_column_leaves_the_others_clear(
 
 @pytest.mark.asyncio
 @_ON_DUCKDB
+async def test_a_mask_on_an_aggregate_leaves_the_others_clear(engine, monkeypatch):  # noqa: F811
+    body = (
+        "SELECT d.region, count(*) AS n, sum(d.id) AS id, max(d.title) AS a "
+        "FROM s.dept d GROUP BY d.region"
+    )
+    view = _View(monkeypatch, "no alias", body, outputs=("id", "a", "region", "n"))
+    run = engine(view.columns)
+    stored = await view.build(run)
+    said = "SELECT v.id, v.a, v.region, v.n FROM s.said v"
+    assert await view.read(run, stored, said, masked=("title",)) == [
+        (1, "MASK", "raw-region", 1),
+        (2, "MASK", "two-region", 1),
+    ]
+
+
+@pytest.mark.asyncio
+@_ON_DUCKDB
 async def test_a_column_named_by_the_alias_of_a_function_not_known_is_read_by_it(
     engine,  # noqa: F811
     monkeypatch,
