@@ -1435,6 +1435,103 @@ def test_an_optional_whose_subject_a_bind_makes_a_literal_matches_nothing(con):
     assert _pairs(rows, "n", "a") == [("Ann", None), ("Bo", None), ("Cy", None), ("Di", None)]
 
 
+#: The name of whom ?s knows, and of its employer.
+_FRIEND_OR_EMPLOYER = (
+    "{ ?s rel:KNOWS ?k . ?k p:name ?m } UNION { ?s rel:WORKS_AT ?c . ?c c:name ?m }"
+)
+
+
+@pytest.mark.parametrize(
+    ("test", "answers"),
+    [
+        # Read over both sides: ?m is the OPTIONAL's, ?n the group's.
+        ('?m != "Bo" && ?n != "Bo"', [("Ann", "Acme"), ("Bo", None), ("Di", None)]),
+        ('?m != "Bo"', [("Ann", "Acme"), ("Bo", "Acme"), ("Bo", "Cy"), ("Di", None)]),
+        # Bo's friend Cy knows no one; the OPTIONAL's EXISTS reads the given ?s.
+        (
+            "EXISTS { ?s rel:KNOWS ?x . ?x rel:KNOWS ?y }",
+            [("Ann", "Acme"), ("Ann", "Bo"), ("Bo", None), ("Di", None)],
+        ),
+        (
+            "NOT EXISTS { ?s rel:KNOWS ?x . ?x rel:KNOWS ?y }",
+            [("Ann", None), ("Bo", "Acme"), ("Bo", "Cy"), ("Di", None)],
+        ),
+        # An EXISTS of a variable one alternative binds.
+        (
+            "EXISTS { ?k rel:KNOWS ?y }",
+            [("Ann", "Acme"), ("Ann", "Bo"), ("Bo", "Acme"), ("Di", None)],
+        ),
+    ],
+)
+@pytest.mark.parametrize("given", [True, False])
+def test_an_optional_holding_a_union_reads_its_filter_and_a_given_subject(
+    con, test, answers, given
+):
+    """Each solution extended by each alternative the OPTIONAL's FILTER keeps, and alone where it
+    keeps none (SPARQL 1.1, 18.5 LeftJoin), with ?s given by VALUES or read."""
+    people = " ".join(f"<{_person(i)}>" for i in (1, 2, 4))
+    who = f"VALUES ?s {{ {people} }} ?s p:name ?n" if given else '?s p:name ?n FILTER(?n != "Cy")'
+    rows = _answer(
+        con,
+        f"SELECT ?n ?m WHERE {{ {{ {who} }} OPTIONAL {{ {_FRIEND_OR_EMPLOYER} FILTER({test}) }} }}",
+    )
+    assert _pairs(rows, "n", "m") == answers
+
+
+def test_an_optional_holding_a_union_drops_the_alternative_whose_subject_is_a_literal(con):
+    rows = _answer(
+        con,
+        'SELECT ?n ?a WHERE { ?s p:name ?n BIND("x" AS ?v) '
+        "OPTIONAL { { ?v p:age ?a } UNION { ?s p:age ?a } } }",
+    )
+    assert _pairs(rows, "n", "a") == [("Ann", 41), ("Bo", 35), ("Cy", 29), ("Di", None)]
+
+
+def test_an_optional_holding_a_union_does_not_read_a_variable_a_later_pattern_binds(con):
+    """Cy and Di match no alternative, so ?k is unbound and the later pattern binds it to Ann, the
+    only one over 40; Ann's ?k is Bo and Bo's is Cy, which it does not join."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?k WHERE { { ?s p:name ?n OPTIONAL { { ?s rel:KNOWS ?k } UNION "
+        "{ ?s rel:KNOWS ?j . ?j rel:KNOWS ?k } } } { ?k p:age ?a FILTER(?a > 40) } }",
+    )
+    assert _pairs(rows, "n", "k") == [("Cy", ann()), ("Di", ann())]
+
+
+@pytest.mark.parametrize(
+    ("test", "answers"),
+    [
+        ("EXISTS", [("Ann", "Bo"), ("Bo", None), ("Di", None)]),
+        ("NOT EXISTS", [("Ann", None), ("Bo", "Cy"), ("Di", None)]),
+    ],
+)
+def test_an_optionals_exists_reads_the_subject_the_group_gives(con, test, answers):
+    """Ann's friend Bo knows someone; Bo's friend Cy knows no one."""
+    people = " ".join(f"<{_person(i)}>" for i in (1, 2, 4))
+    rows = _answer(
+        con,
+        f"SELECT ?n ?m WHERE {{ {{ VALUES ?s {{ {people} }} ?s p:name ?n }} OPTIONAL {{ "
+        f"?s rel:KNOWS ?k . ?k p:name ?m FILTER {test} {{ ?s rel:KNOWS ?x . ?x rel:KNOWS ?y }} }} }}",
+    )
+    assert _pairs(rows, "n", "m") == answers
+
+
+@pytest.mark.parametrize(
+    ("alternative", "read"),
+    [("?s rel:KNOWS ?k BIND(?k AS ?j)", "FILTER"), ("BIND(p:age AS ?j) ?s ?j ?k", "pattern")],
+)
+def test_an_optional_holding_a_union_that_reads_its_own_bind_is_refused_by_name(
+    con, alternative, read
+):
+    with pytest.raises(SparqlRefused, match=f"An OPTIONAL holding a UNION whose {read} reads"):
+        _answer(
+            con,
+            f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ {{ {alternative} }} UNION "
+            "{ ?s rel:WORKS_AT ?c } "
+            + ("FILTER EXISTS { ?j rel:KNOWS ?x } } }" if read == "FILTER" else "} }"),
+        )
+
+
 @pytest.mark.parametrize(("test", "count"), [("FILTER EXISTS", 4), ("FILTER NOT EXISTS", 0)])
 def test_an_exists_holding_of_every_row_keeps_each(con, test, count):
     rows = _answer(con, f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s a ?c }} }}")

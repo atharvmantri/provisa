@@ -3103,6 +3103,39 @@ async def delete_term(  # REQ-1918, REQ-2248
     return True
 
 
+async def place_ref(conn: "Connection", table_id: int, column_name: str, to_term_id: int) -> bool:
+    """Ground a column that holds no term -- a view's computed column, which table sync leaves
+    ungrounded (REQ-2141, DERIVED BY LINEAGE) -- in ``to_term_id``, as a person's own grounding,
+    which a resync keeps on a curated term (REQ-1387 amended 2026-12-10). False when the table
+    has no such column. Refused as :func:`move_ref` refuses, and for a column left out of the
+    ontology; a Class takes only a column it would hold by derivation (:func:`_class_targets`)."""
+    column = (
+        await conn.execute_core(
+            select(table_columns.c.id).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+                & table_columns.c.retired.is_(False)
+            )
+        )
+    ).fetchone()
+    if column is None:
+        return False
+    await refuse_excluded_table(conn, table_id)
+    if column_name in await excluded_columns(conn, table_id):
+        raise ColumnNotDraftable(
+            "glossary.column_excluded",
+            f"column {column_name!r} is tagged technical or not modeled, so it holds no term",
+        )
+    if (await _class_targets(conn, table_id)).get(column_name) != to_term_id:
+        await refuse_property_on_class(conn, to_term_id)
+    await conn.execute_core(
+        insert(glossary_term_refs).values(
+            term_id=to_term_id, table_id=table_id, column_name=column_name
+        )
+    )
+    return True
+
+
 async def move_ref(
     conn: "Connection", table_id: int, column_name: str, to_term_id: int
 ) -> dict | None:
@@ -4743,6 +4776,11 @@ async def declare_class_terms(conn: "Connection", groundings: "Mapping[int, int]
         await _ground(conn, table_id, term_id)
     for table_id in sorted(resync):
         await resync_table_refs(conn, table_id)
+    # A key grounded before its ref's term became a Class left that ref where a curated Property's
+    # stay (rehome_keys): with every Class now standing, it goes to its own table's.
+    misplaced = {t for term_id in by_term for t, _, _ in await _non_key_columns(conn, term_id)}
+    if misplaced:
+        await rehome_keys(conn, misplaced)
     for term_id in by_term:
         await refuse_class_on_property_held(conn, term_id)
 
