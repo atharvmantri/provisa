@@ -185,6 +185,39 @@ async def test_a_table_whose_alias_names_its_columns_is_refused_under_a_row_rule
         await view.read(run, stored, rule=_RULE)
 
 
+_STARS_NAMED_ANEW = {
+    "renamed": "SELECT * RENAME (title AS region, region AS a) FROM s.dept",
+    "replaced": "SELECT * REPLACE ('n' AS region) FROM s.dept",
+    "renamed beside another table": (
+        "SELECT d.* RENAME (title AS region, region AS a), o.note FROM s.dept d "
+        "JOIN s.other o ON o.key = d.id"
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("kind", _STARS_NAMED_ANEW)
+async def test_a_history_of_a_star_giving_other_names_is_refused_under_a_row_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+    kind,
+):
+    """The output of the rule's column's name is not that column."""
+    last = "title" if kind == "replaced" else "a"
+    view = _View(
+        monkeypatch,
+        "no alias",
+        _STARS_NAMED_ANEW[kind],
+        history=True,
+        outputs=("id", "region", last),
+    )
+    run = engine(view.columns)
+    stored = await view.build(run, _RULE)
+    with pytest.raises(PermissionError, match=_UNHELD):
+        await view.read(run, stored, f"SELECT v.{last} FROM s.said v", rule=_RULE)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
 @pytest.mark.parametrize("history", [False, True], ids=["stored", "history"])

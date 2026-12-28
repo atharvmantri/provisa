@@ -1527,6 +1527,10 @@ def stored_beside(
     select = parsed_view(definition)
     if len(rows_of) != 1 or any(select.find_all(exp.Window)):
         return None
+    if any(
+        star.args.get("rename") or star.args.get("replace") for star in select.find_all(exp.Star)
+    ):
+        return None  # it gives a column's name to another, or to a computed value
     relations = _relations(select) if isinstance(select, exp.Select) else []
     for table in select.find_all(exp.Table):
         own = (
