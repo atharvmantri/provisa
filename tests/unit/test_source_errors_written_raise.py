@@ -510,8 +510,8 @@ def _run_on_duckdb(sql: str, value: str) -> tuple[str, str | None]:
     ("sql", "refused"),
     [
         ("SELECT hash_record(ROW(1, v)) FROM t", "hash_record"),
-        ("SELECT max(v) FROM t", "max"),
-        ("SELECT min(v) FROM t", "min"),
+        ("SELECT max(v::text) FROM t", "max"),
+        ("SELECT min(v::text) FROM t", "min"),
         ("SELECT to_number(v, '99G999D9') FROM t", "to_number"),
     ],
 )
