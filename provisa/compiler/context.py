@@ -48,6 +48,7 @@ from provisa.security.rights import (
     writes_table,
 )
 from provisa.compiler.type_map import GraphQLFloat, registered_graphql_type
+from provisa.compiler.stated_edges import junction_read
 from provisa.compiler.sql_types import (
     is_integer_type,
     is_json_type,
@@ -515,7 +516,7 @@ def _register_relationship_joins(
             continue
         # REQ-1586: a junction-backed edge is only traversable when the junction table is visible;
         # without it there is no join path at all, so the edge is not registered.
-        if rel.get("via_table_id") and rel["via_table_id"] not in table_lookup:
+        if not junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue
 
         src_info = table_lookup[src_id]
@@ -1175,7 +1176,7 @@ def _register_left_out_fields(  # REQ-2426
         if src_id not in table_lookup or rel.get("target_function_name"):
             continue
         via_id = rel.get("via_table_id")
-        if tgt_id in table_lookup and (not via_id or via_id in table_lookup):
+        if tgt_id in table_lookup and junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue  # followed: _register_relationship_joins registered it
         if tgt_id not in rows or (via_id and via_id not in rows):
             continue  # an end outside the registry: no table it could reach
