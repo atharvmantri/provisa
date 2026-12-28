@@ -613,6 +613,7 @@ export function JoinCanvas({
         {metric === null && (
           <Tip text={t("sqlJoinCanvas.onlyMatchesHelp")}>
             <Checkbox
+              data-changes="false"
               size="xs"
               label={t("sqlJoinCanvas.onlyMatches")}
               checked={onlyMatches}
