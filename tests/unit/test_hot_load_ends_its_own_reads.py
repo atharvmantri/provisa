@@ -37,6 +37,7 @@ from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
     _TRIPS_TABLE,
     _connect,
+    _ask as _ask_graphql,
     _launched,
     _send,
     _state,
@@ -207,25 +208,47 @@ _HUBS_TABLE = """
 CREATE TABLE public.hubs (id integer PRIMARY KEY, city text);
 INSERT INTO public.hubs VALUES (1, 'Albany'), (2, 'Buffalo')
 """
-_HUBS = {
-    "source_id": "sales-pg",
-    "domain_id": "sales",
-    "schema": "public",
-    "table": "hubs",
-    "hot": True,
-    "columns": [
-        {
-            "name": name,
-            "data_type": kind,
-            "visible_to": ["org_admin", "analyst"],
-            "is_primary_key": name == "id",
-        }
-        for name, kind in (("id", "integer"), ("city", "varchar"))
-    ],
-}
+_YARDS_TABLE = """
+CREATE TABLE public.yards (id integer PRIMARY KEY, name text);
+INSERT INTO public.yards VALUES (1, 'Upper'), (2, 'Lower')
+"""
+
+
+def _declared(name: str, columns: tuple[tuple[str, str], ...], **more: Any) -> dict[str, Any]:
+    return {
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": [
+            {
+                "name": column,
+                "data_type": kind,
+                "visible_to": ["org_admin", "analyst"],
+                "is_primary_key": column == "id",
+            }
+            for column, kind in columns
+        ],
+        **more,
+    }
+
+
+_HUBS = _declared("hubs", (("id", "integer"), ("city", "varchar")), hot=True)
+#: A table on the same source that is not declared hot.
+_YARDS = _declared("yards", (("id", "integer"), ("name", "varchar")))
 #: A read of a table on the hot table's own source.
 _ORDERS_READ = "SELECT id, region FROM sales.orders ORDER BY id"
 _HUBS_READ = "SELECT id, city FROM sales.hubs ORDER BY id"
+_YARDS_READ = "SELECT id, name FROM sales.yards ORDER BY id"
+#: Each front's read of orders, and of yards.
+_READS = {
+    "sql": (_ask, _ORDERS_READ, _YARDS_READ),
+    "graphql": (
+        _ask_graphql,
+        "{ s__orders(order_by: {id: asc}) { id region } }",
+        "{ s__yards(order_by: {id: asc}) { id name } }",
+    ),
+}
 
 
 @pytest.fixture(scope="module")
@@ -241,8 +264,8 @@ def server(postgres, store) -> Iterator[WorkerBoot]:  # noqa: F811
         postgres,
         "provisa_hot_own_reads",
         env={"PROVISA_REDIS_EMBEDDED": "0", "REDIS_URL": store.url()},
-        setup=_TRIPS_TABLE + ";" + _HUBS_TABLE,
-        tables=(_HUBS,),
+        setup=";".join((_TRIPS_TABLE, _HUBS_TABLE, _YARDS_TABLE)),
+        tables=(_HUBS, _YARDS),
     ) as boot:
         _until(lambda: _hot(boot, "look") == ["hubs"])
         yield boot
@@ -257,9 +280,9 @@ def _hot(boot: WorkerBoot, change: str, **more: Any) -> list[str]:
     return json.loads(answer.body)
 
 
-def _served_by_the_adapter(boot: WorkerBoot, sql: str) -> bool:
+def _served_by_the_adapter(boot: WorkerBoot, asked: str, ask: Any = _ask) -> bool:
     before = _state(boot)["served"]
-    assert _ask(boot, sql).status == 200
+    assert ask(boot, asked).status == 200
     return _state(boot)["served"] == before + 1
 
 
@@ -294,3 +317,17 @@ def test_a_read_of_the_hot_table_is_pythons_and_answers_the_rows_loaded_last(ser
         finally:
             conn.execute(sa.text("UPDATE public.hubs SET city = 'Buffalo' WHERE id = 2"))
     engine.dispose()
+
+
+@pytest.mark.parametrize("front", _READS)
+def test_a_kept_read_of_the_changed_table_ends_and_one_of_another_is_served(server, front):
+    """Each front says which tables its read reads (http_graphql, http_sql): a change of one's rows
+    held hot for every read ends that read, and the read of another table of the same source is
+    still the adapter's."""
+    ask, of_orders, of_yards = _READS[front]
+    _stays_kept(server, of_orders, ask=ask)
+    _stays_kept(server, of_yards, ask=ask)
+    _hot(server, "moved", table="orders")
+    assert not _served_by_the_adapter(server, of_orders, ask)
+    assert _served_by_the_adapter(server, of_yards, ask)
+    _stays_kept(server, of_orders, ask=ask)  # decided again, and kept again

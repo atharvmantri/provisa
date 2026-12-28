@@ -219,7 +219,9 @@ async def _hot(request: Request) -> JSONResponse:
     """Change the default org's hot tier as a busy server does, and say which tables are held hot
     after: ``{"change": "refresh"}`` loads every held and configured table again from its source,
     as the refresh interval does; ``{"change": "drop", "table": name}`` stops holding one, as a
-    write does; ``{"change": "look"}`` changes nothing."""
+    write does; ``{"change": "moved", "table": name}`` says a registered table's rows held hot for
+    every read changed, as the hot tier says it (``model_epochs.tables_moved``), whether or not it
+    holds any; ``{"change": "look"}`` changes nothing."""
     from provisa.api.app import state
     from provisa.auth.wiring import resolve_default_org_id
     from provisa.core.request_context import current_org
@@ -235,6 +237,9 @@ async def _hot(request: Request) -> JSONResponse:
             e["table_id"] for e in manager.snapshot() if e["table_name"] == asked["table"]
         ]
         await manager.invalidate(table_id)
+    elif asked["change"] == "moved":
+        (table_id,) = [int(t["id"]) for t in state.tables if t["table_name"] == asked["table"]]
+        model_epochs.tables_moved([table_id])
     else:
         assert asked["change"] == "look", asked
     return JSONResponse(sorted(e["table_name"] for e in manager.snapshot() if e["loaded"]))
