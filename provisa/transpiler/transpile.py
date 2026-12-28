@@ -2992,10 +2992,12 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
-        from provisa.transpiler import clickhouse_ordered_aggregates
+        from provisa.transpiler import clickhouse_comma_joins, clickhouse_ordered_aggregates
 
         # REQ-2167, REQ-2474: an ordered string_agg or array_agg, for its aggregates take no order.
         tree = clickhouse_ordered_aggregates.ordered(tree)
+        # REQ-2167: a RIGHT or FULL JOIN after a comma, which it reads left to right.
+        tree = clickhouse_comma_joins.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
