@@ -274,9 +274,7 @@ _ITEMS = [(1, "a", "b", "n1", "p1"), (2, "b", "a", "n2", "p2"), (3, "c", "c", "n
 _HIDDEN = {"reader": {"pin"}, "blind": {"pin", "title"}, "masked": set()}
 
 
-def _registered(
-    table_id: int, name: str, columns: dict[str, str | None], refused: list[str]
-) -> dict[str, Any]:
+def _registered(table_id: int, name: str, columns: dict[str, str | None]) -> dict[str, Any]:
     return {
         "id": table_id,
         "source_id": "shop",
@@ -297,15 +295,12 @@ def _registered(
         "write_grants": [g for r in _HIDDEN for g in grants_over(r, list(columns)).values()],
         "write_ops": ["delete", "insert", "update"],
         "write_returns_rows": True,
-        "write_refused_forms": refused,
+        "write_refused_forms": [],
     }
 
 
 def _state(kind: str, pool: SourcePool, refused: list[str]) -> Any:
-    tables = [
-        _registered(_TABLE_ID, "item", _ITEM, refused),
-        _registered(_OTHER_ID, "tag", _TAG, refused),
-    ]
+    tables = [_registered(_TABLE_ID, "item", _ITEM), _registered(_OTHER_ID, "tag", _TAG)]
     types = {
         t["id"]: [
             ColumnMetadata(
@@ -318,6 +313,8 @@ def _state(kind: str, pool: SourcePool, refused: list[str]) -> Any:
         for t in tables
     }
     state = build_state(pool, tables, types)
+    for table in tables:  # build_state sets the forms the source refuses; ``refused`` adds to them
+        table["write_refused_forms"] = sorted({*table["write_refused_forms"], *refused})
     state.source_types = {"shop": kind}
     state.source_dialects = {"shop": "postgres" if kind == "postgresql" else kind}
     state.tracked_functions, state.tracked_webhooks, state.admin_db = {}, {}, None
@@ -403,6 +400,10 @@ def _shop(kind, refused, embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
             result = await _execute_plan(await _govern_and_route(sql, role), state)
         return list(result.column_names), [tuple(r) for r in result.rows]
 
+    async def plan(sql: str, role: str = "reader") -> Any:
+        async with served():
+            return await _govern_and_route(sql, role)
+
     def items() -> list[tuple]:
         read = "SELECT * FROM shop.item ORDER BY id"
         if on_pg:
@@ -411,7 +412,7 @@ def _shop(kind, refused, embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
         with engine_memory.connect(path, read_only=True) as conn:
             return conn.execute(read).fetchall()
 
-    return SimpleNamespace(run=run, items=items, served=served, kind=kind)
+    return SimpleNamespace(run=run, plan=plan, items=items, served=served, kind=kind)
 
 
 _CONDITIONS = [
@@ -1011,6 +1012,8 @@ def test_returning_beside_another_relation_in_two_steps_by_a_uuid_key():
 async def test_the_pipeline_returns_star_beside_another_relation_written_by_its_key(
     shop_by_keys, sql, returned, written
 ):
+    planned = await shop_by_keys.plan(sql)
+    assert planned.keyed_write is not None, planned.route_reason
     names, rows = await shop_by_keys.run(sql)
     assert (names, sorted(rows)) == (["id", "region", "label", "note", "code_id", "code"], returned)
     assert shop_by_keys.items() == written
