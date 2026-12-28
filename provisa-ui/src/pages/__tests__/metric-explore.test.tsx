@@ -34,7 +34,9 @@ vi.mock("../../api/admin", async (importOriginal) => ({
 const EMPTY_CANVAS: SqlCanvasModel = {
   tables: [],
   joins: [],
+  joinTypes: [],
   columns: [],
+  expressions: [],
   star: [],
   metric: null,
   also: [],
@@ -78,6 +80,7 @@ function CanvasOnSql(props: { tables: RegisteredTable[]; metrics: Metric[]; init
         metrics={props.metrics}
         sql={sql}
         onSqlChange={setSql}
+        domains={null}
         active
       />
       <pre data-testid="statement">{sql}</pre>
@@ -395,9 +398,10 @@ describe("JoinCanvas join removal", () => {
   const drawn = (withJoin: boolean): SqlCanvasModel => ({
     ...EMPTY_CANVAS,
     tables: [
-      { alias: "orders", tableId: 1 },
-      { alias: "customers", tableId: 2 },
+      { alias: "orders", tableId: 1, group: 0, unjoined: !withJoin },
+      { alias: "customers", tableId: 2, group: withJoin ? 0 : 1, unjoined: !withJoin },
     ],
+    expressions: [],
     star: ["orders", "customers"],
     joins: withJoin
       ? [

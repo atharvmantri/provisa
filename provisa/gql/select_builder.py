@@ -165,7 +165,10 @@ def node_properties_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyri
 
 def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The node ``alias`` reads, as RETURN n and an edge's startNode and endNode are: its
-    identity (node_identity), labels and properties."""
+    identity (node_identity), labels (a graph session's node's every one, labels_pair) and
+    properties."""
+    from provisa.gql.translator_union import labels_pair
+
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -177,6 +180,7 @@ def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore
             exp.Literal.string(nm.table_label),
             exp.Literal.string("properties"),
             node_properties_json(alias, nm),
+            *labels_pair(nm, alias),
         ],
     )
 

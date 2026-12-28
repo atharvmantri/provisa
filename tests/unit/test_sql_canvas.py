@@ -138,7 +138,10 @@ def _only_inserted(before: str, after: str, inserted: str) -> None:
 def test_the_scenario_draws_the_tables_the_approved_join_the_ticked_columns_and_lists_where():
     canvas = _canvas(SCENARIO)
     assert canvas["error"] is None
-    assert canvas["tables"] == [{"alias": "i", "tableId": 2}, {"alias": "p", "tableId": 1}]
+    assert canvas["tables"] == [
+        {"alias": "i", "tableId": 2, "group": 0, "unjoined": False},
+        {"alias": "p", "tableId": 1, "group": 0, "unjoined": False},
+    ]
     assert canvas["joins"] == [
         {
             "fromAlias": "p",
@@ -193,7 +196,10 @@ def test_a_self_join_draws_each_alias_as_its_own_table():
     canvas = _canvas(
         "SELECT a.price, b.price FROM pet_store.pets a JOIN pet_store.pets b ON a.id = b.id"
     )
-    assert canvas["tables"] == [{"alias": "a", "tableId": 1}, {"alias": "b", "tableId": 1}]
+    assert canvas["tables"] == [
+        {"alias": "a", "tableId": 1, "group": 0, "unjoined": False},
+        {"alias": "b", "tableId": 1, "group": 0, "unjoined": False},
+    ]
     assert canvas["columns"] == [
         {"alias": "a", "column": "price"},
         {"alias": "b", "column": "price"},
@@ -307,7 +313,7 @@ def test_a_union_is_drawn_read_only_with_its_other_branch_listed():
         "SELECT p.price FROM pet_store.pets p UNION SELECT i.id FROM pet_store.inquiries i"
     )
     assert canvas["editable"] is False
-    assert canvas["tables"] == [{"alias": "p", "tableId": 1}]
+    assert canvas["tables"] == [{"alias": "p", "tableId": 1, "group": 0, "unjoined": False}]
     assert [a["kind"] for a in canvas["also"]] == ["union"]
 
 
@@ -373,23 +379,23 @@ def test_unticking_a_column_removes_only_it_and_the_last_untick_leaves_star():
 
 def test_adding_a_table_joins_it_on_its_approved_relationship_after_the_last_join():
     before = "SELECT i.status FROM pet_store.inquiries i -- trailing\nWHERE i.id > 1"
-    after = _edit(before, op="addTable", tableId=1)
-    _only_inserted(before, after, "\nJOIN pet_store.pets ON i.pet_id = pets.id")
+    after = _edit(before, op="addTable", tableId=1, type="left")
+    _only_inserted(before, after, "\nLEFT JOIN pet_store.pets ON i.pet_id = pets.id")
     assert _canvas(after)["joins"][0]["approved"] is True
 
 
 def test_adding_a_table_no_relationship_reaches_writes_a_cross_join():
     before = "SELECT i.status FROM pet_store.inquiries i"
-    after = _edit(before, op="addTable", tableId=3)
+    after = _edit(before, op="addTable", tableId=3, type="left")
     assert after == before + "\nCROSS JOIN pet_store.owners"
 
 
 def test_adding_a_table_to_an_empty_statement_writes_a_select():
-    assert _edit("", op="addTable", tableId=2) == "SELECT *\nFROM pet_store.inquiries"
+    assert _edit("", op="addTable", tableId=2, type="left") == "SELECT *\nFROM pet_store.inquiries"
 
 
 def test_adding_a_table_already_read_gives_it_a_fresh_alias():
-    after = _edit("SELECT pets.price FROM pet_store.pets", op="addTable", tableId=1)
+    after = _edit("SELECT pets.price FROM pet_store.pets", op="addTable", tableId=1, type="left")
     assert "pet_store.pets AS pets_2" in after
 
 
@@ -399,11 +405,20 @@ def test_removing_a_join_line_leaves_a_cross_join_and_drawing_it_joins_again():
     )
     assert "CROSS JOIN pet_store.pets AS p" in crossed
     assert crossed.endswith("WHERE p.price > 1000")
-    joined = _edit(
-        crossed, op="addJoin", fromAlias="p", fromColumn="id", toAlias="i", toColumn="pet_id"
-    )
-    assert _canvas(joined)["joins"] == _canvas(SCENARIO)["joins"]
-    assert joined.endswith("WHERE p.price > 1000")
+    for kind, words in (("inner", "JOIN"), ("left", "LEFT JOIN")):
+        joined = _edit(
+            crossed,
+            op="addJoin",
+            fromAlias="p",
+            fromColumn="id",
+            toAlias="i",
+            toColumn="pet_id",
+            type=kind,
+        )
+        (join,), (first,) = _canvas(joined)["joins"], _canvas(SCENARIO)["joins"]
+        assert join == {**first, "type": kind}
+        assert f"inquiries i {words} pet_store.pets AS p ON p.id = i.pet_id" in joined
+        assert joined.endswith("WHERE p.price > 1000")
 
 
 JOINED = (
@@ -480,6 +495,7 @@ def test_drawing_a_second_join_line_ands_it_to_the_condition():
     after = _edit(
         before,
         op="addJoin",
+        type="left",
         fromAlias="p",
         fromColumn="clinic_id",
         toAlias="v",
@@ -513,7 +529,7 @@ def test_removing_the_last_table_blanks_the_sql(sql):
     drawn = _canvas(after)
     assert (drawn["tables"], drawn["also"], drawn["error"]) == ([], [], None)
     # And the Canvas starts again from there.
-    assert _edit(after, op="addTable", tableId=1).endswith("FROM pet_store.pets")
+    assert _edit(after, op="addTable", tableId=1, type="left").endswith("FROM pet_store.pets")
 
 
 def test_removing_the_last_table_of_a_batch_s_first_statement_keeps_the_others():
@@ -560,10 +576,10 @@ def test_a_column_named_with_capitals_is_written_quoted_and_read_back():
 
 
 def test_a_table_named_by_a_keyword_is_written_quoted():
-    after = _edit("SELECT p.price FROM pet_store.pets p", op="addTable", tableId=5)
+    after = _edit("SELECT p.price FROM pet_store.pets p", op="addTable", tableId=5, type="left")
     assert (
         after
-        == 'SELECT p.price FROM pet_store.pets p\nJOIN pet_store."order" ON p.id = "order".pet_id'
+        == 'SELECT p.price FROM pet_store.pets p\nLEFT JOIN pet_store."order" ON p.id = "order".pet_id'
     )
     assert _canvas(after)["joins"][0]["approved"] is True
 
@@ -586,6 +602,7 @@ def test_a_join_drawn_onto_an_or_condition_keeps_the_condition_whole():
     after = _edit(
         before,
         op="addJoin",
+        type="left",
         fromAlias="p",
         fromColumn="clinic_id",
         toAlias="v",
@@ -671,7 +688,7 @@ def test_a_table_is_not_dropped_onto_a_metric_query():
     from provisa.api.data.sql_canvas import CanvasEditRefused
 
     with pytest.raises(CanvasEditRefused):
-        _edit("SELECT value FROM metrics.revenue", op="addTable", tableId=1)
+        _edit("SELECT value FROM metrics.revenue", op="addTable", tableId=1, type="left")
 
 
 def test_a_table_joined_on_a_renamed_key_is_written_by_the_published_name():
@@ -680,11 +697,13 @@ def test_a_table_joined_on_a_renamed_key_is_written_by_the_published_name():
     ctx = _ctx()
     ctx.physical_to_sql = {**ctx.physical_to_sql, (4, "pet_id"): "animal_id"}
     after = edit_statement(
-        "SELECT p.price FROM pet_store.pets p", ctx, {"op": "addTable", "tableId": 4}
+        "SELECT p.price FROM pet_store.pets p",
+        ctx,
+        {"op": "addTable", "tableId": 4, "type": "left"},
     )
     assert after == (
         "SELECT p.price FROM pet_store.pets p\n"
-        "JOIN pet_store.visits ON p.id = visits.animal_id AND p.clinic_id = visits.clinic_id"
+        "LEFT JOIN pet_store.visits ON p.id = visits.animal_id AND p.clinic_id = visits.clinic_id"
     )
     assert [j["approved"] for j in canvas_of(after, ctx)["joins"]] == [True, True]
 
@@ -710,7 +729,7 @@ async def test_the_endpoints_read_and_edit_for_the_acting_role(monkeypatch):
     monkeypatch.setattr(state, "contexts", {"analyst": _ctx()}, raising=False)
     request = SimpleNamespace(state=SimpleNamespace(role="analyst"))
     drawn = await sql_canvas_endpoint(request, CanvasRequest(sql=SCENARIO), None)
-    assert drawn["tables"][1] == {"alias": "p", "tableId": 1}
+    assert drawn["tables"][1] == {"alias": "p", "tableId": 1, "group": 0, "unjoined": False}
     edited = await sql_canvas_edit_endpoint(
         request,
         CanvasEditRequest(

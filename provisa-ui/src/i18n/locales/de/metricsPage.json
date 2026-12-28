@@ -96,6 +96,29 @@
       "union": "UNION-Zweig",
       "statement": "Anweisung",
       "statements": "Weitere Anweisungen"
+    },
+    "onlyMatches": "Nur Übereinstimmungen behalten",
+    "onlyMatchesHelp": "Aus: Zeilen ohne Übereinstimmung bleiben im Ergebnis. An: Jede Verknüpfung behält nur die übereinstimmenden Zeilen.",
+    "connect": {
+      "ask": "Wie hängen diese zusammen?",
+      "pickHint": "Klicken Sie mit gedrückter Umschalttaste auf zwei oder mehr Tabellen, um zu sehen, wie sie zusammenhängen",
+      "heading": "Wie hängen {{tables}} zusammen?",
+      "headingRest": "Wie hängt {{table}} mit dem Rest zusammen?",
+      "close": "Schließen",
+      "looking": "Verbindungen werden gesucht…",
+      "failed": "Die Verbindungen konnten nicht gelesen werden: {{reason}}",
+      "none": "Keine genehmigten Beziehungen verbinden diese Tabellen.",
+      "noneInDomains": "Keine genehmigten Beziehungen verbinden diese Tabellen innerhalb der ausgewählten Domänen.",
+      "noneWithin": "Keine Verbindung mit bis zu {{max}} Tabellen dazwischen gefunden.",
+      "cut": "Es kann weitere Wege geben: Nur die kürzesten sind aufgeführt.",
+      "one": "Jede Zeile in {{from}} passt zu einer Zeile in {{to}}.",
+      "many": "Jede Zeile in {{from}} kann zu vielen Zeilen in {{to}} passen.",
+      "oneThrough": "Jede Zeile in {{from}} passt über {{through}} zu einer Zeile in {{to}}.",
+      "manyThrough": "Jede Zeile in {{from}} kann über {{through}} zu vielen Zeilen in {{to}} passen.",
+      "allDirect": "Diese Tabellen sind direkt miteinander verknüpft.",
+      "allThrough": "Alle diese Tabellen hängen über {{tables}} zusammen.",
+      "onCanvas": "Bereits auf der Arbeitsfläche",
+      "add": "Diese Tabellen hinzufügen"
     }
   }
 }

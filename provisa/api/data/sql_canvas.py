@@ -14,14 +14,14 @@ The SQL text is the one source. :func:`canvas_of` parses it and returns what the
 -- its tables, its joins (each marked approved or not), its selected columns, a metric with its
 chosen dimensions -- and lists what it cannot draw as also in the SQL. :func:`edit_statement`
 applies one Canvas edit (a table added or removed, a column ticked, a join drawn, removed or
-given another type) as
+given another type, a route between tables added: REQ-2506) as
 an edit of the statement: the FROM/JOIN clauses and the select list alone change, and every other
 character of the text stays as written. The statement is read in the validator's dialect; the
 new parts are built as SQLGlot expressions and written into the text at the parsed clause's
 token offsets.
 """
 
-# Requirements: REQ-2429, REQ-1322
+# Requirements: REQ-2429, REQ-1322, REQ-2506
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ from provisa.compiler.naming import table_id_of
 from provisa.compiler.sql_types import CompilationContext
 from provisa.compiler.sql_validator import READ, relationship_keys
 from provisa.compiler.stage2 import context_table_map
+from provisa.compiler.table_paths import Route, joinables
 from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
 
 DIALECT = "postgres"
@@ -518,6 +519,77 @@ def _join_type(join: exp.Join) -> str | None:
     return join.side.lower() if join.side else "inner"
 
 
+def _typed(join: exp.Join) -> bool:
+    """Whether ``join`` matches rows under a type the Canvas offers: it has a condition."""
+    return _join_type(join) is not None and bool(join.args.get("on") or join.args.get("using"))
+
+
+def _read_by(node: exp.Expr, relations: list[_Relation], ctx: CompilationContext) -> set[int]:
+    """The relations, by place, the columns of ``node`` read. An unqualified column of several
+    possible owners reads each of them: what may be connected is never called unconnected. One
+    inside a subquery reads the subquery's own tables."""
+    out: set[int] = set()
+    here = node.find_ancestor(exp.Select)
+    for col in node.find_all(exp.Column):
+        if not col.table and col.find_ancestor(exp.Select) is not here:
+            continue
+        for i, rel in enumerate(relations):
+            if col.table:
+                reads = rel.alias.lower() == col.table.lower()
+            else:
+                reads = rel.table_id is None or col.name.lower() in _sql_columns(ctx, rel.table_id)
+            if reads:
+                out.add(i)
+    return out
+
+
+def _clause_links(
+    select: exp.Select, relations: list[_Relation], ctx: CompilationContext
+) -> list[set[int]]:
+    """The sets of relations, by place, the statement's join clauses tie together: each condition's
+    of an ON, a USING or NATURAL join with what it joins to, and a LATERAL item or a function's
+    with the relations it reads."""
+    links: list[set[int]] = []
+    for k, join in enumerate(_joins_of(select), start=1):
+        if join.args.get("using") or join.method:
+            links.append({k - 1, k})
+        cond = join.args.get("on")
+        if cond is not None:
+            links += [_read_by(c, relations, ctx) for c in _conjuncts(cond)]
+        if not isinstance(join.this, (exp.Table, exp.Subquery)):
+            held = {c.table.lower() for c in join.this.find_all(exp.Column) if c.table}
+            links.append({k, *(i for i in range(k) if relations[i].alias.lower() in held)})
+    return links
+
+
+def _tied(count: int, links: list[set[int]]) -> list[int]:
+    """Per relation, the group it is in: the first relation it is tied to through ``links``."""
+    group = list(range(count))
+    for link in links:
+        if link:
+            merged = {group[i] for i in link}
+            group = [min(merged) if g in merged else g for g in group]
+    return group
+
+
+def _connected(
+    select: exp.Select, relations: list[_Relation], ctx: CompilationContext
+) -> tuple[list[int], set[int]]:
+    """REQ-2506: per relation the group the statement ties it into, by a join or in WHERE, and the
+    relations, by place, with no join to the rest: those outside the largest group. With no one
+    largest group, all."""
+    links = _clause_links(select, relations, ctx)
+    where = select.args.get("where")
+    if where is not None:
+        links += [_read_by(c, relations, ctx) for c in _conjuncts(where.this)]
+    group = _tied(len(relations), links)
+    sizes = {g: group.count(g) for g in group}
+    if len(sizes) < 2:
+        return group, set()
+    largest = [g for g, n in sizes.items() if n == max(sizes.values())]
+    return group, {i for i, g in enumerate(group) if len(largest) > 1 or g != largest[0]}
+
+
 def _also(kind: str, node: exp.Expr) -> dict:
     return {"kind": kind, "sql": node.sql(dialect=DIALECT)}
 
@@ -565,6 +637,7 @@ def _empty_canvas() -> dict[str, Any]:
     return {
         "tables": [],
         "joins": [],
+        "joinTypes": [],
         "columns": [],
         "expressions": [],
         "star": [],
@@ -589,9 +662,12 @@ def _clauses_also(select: exp.Select, skip: frozenset[str] = frozenset()) -> lis
 
 
 def canvas_of(sql: str, ctx: CompilationContext) -> dict:
-    """What the Canvas draws of ``sql``: ``{"tables", "joins", "columns", "star", "metric",
-    "also", "editable", "error"}``, and its ``expressions``: each select item that is no plain
-    column and reads one table alone. A statement that does not parse answers its ``error``
+    """What the Canvas draws of ``sql``: ``{"tables", "joins", "joinTypes", "columns",
+    "star", "metric", "also", "editable", "error"}``, and its ``expressions``: each select item
+    that is no plain column and reads one table alone. ``joinTypes`` holds each type the
+    statement's joins have, once; tables of
+    one ``group`` are joined to each other, and a table's ``unjoined`` says that no join ties it to
+    the rest (REQ-2506). A statement that does not parse answers its ``error``
     (message, line, column) alone: the Canvas keeps what it last drew."""
     out = _empty_canvas()
     error = parse_error(sql)
@@ -630,9 +706,13 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     with_ = select.args.get("with_")
     if with_ is not None:
         also += [_also("cte", c) for c in with_.expressions]
+    group, unjoined = _connected(select, relations, ctx)
     out["tables"] = [
-        {"alias": r.alias, "tableId": r.table_id} for r in relations if r.table_id is not None
+        {"alias": r.alias, "tableId": r.table_id, "group": group[i], "unjoined": i in unjoined}
+        for i, r in enumerate(relations)
+        if r.table_id is not None
     ]
+    out["joinTypes"] = sorted({str(_join_type(j)) for j in _joins_of(select) if _typed(j)})
     also += [_also("relation", r.node) for r in relations if r.table_id is None]
     columns: list[dict] = []
     star: list[str] = []
@@ -704,7 +784,7 @@ def _column(alias: str, column: str) -> exp.Column:
     return exp.Column(this=_ident(column), table=_ident(alias))
 
 
-def _table_ref(ctx: CompilationContext, table_id: int) -> exp.Table:
+def table_ref(ctx: CompilationContext, table_id: int) -> exp.Table:
     """The name the statement reads table ``table_id`` by: its first two-part name in the
     reader's table map (a domain's SQL name ranks first)."""
     names = [
@@ -745,6 +825,50 @@ def _splice(sql: str, edits: list[tuple[int, int, str]]) -> str:
     return out
 
 
+def route_answer(ctx: CompilationContext, route: Route) -> dict:
+    """REQ-1955: a route as the endpoint answers it, its tables and conditions named as a
+    statement writes them. A table read twice has its own name each time."""
+    named: list[_Relation] = []
+    tables = []
+    for t in route.tables:
+        ref = table_ref(ctx, t.table_id)
+        fresh = _fresh_alias(ref.name, named)
+        alias = ref.name if fresh is None else fresh
+        named.append(_Relation(alias, t.table_id, ref))
+        tables.append(
+            {
+                "tableId": t.table_id,
+                "name": ref.sql(dialect=DIALECT),
+                "alias": alias,
+                "asked": t.asked,
+            }
+        )
+    steps = []
+    for s in route.steps:
+        a, b = route.tables[s.start].table_id, route.tables[s.end].table_id
+        condition = exp.and_(
+            *(
+                exp.EQ(
+                    this=_column(named[s.start].alias, ctx.written(a, x)),
+                    expression=_column(named[s.end].alias, ctx.written(b, y)),
+                )
+                for x, y in zip(s.start_columns, s.end_columns, strict=True)
+            )
+        )
+        steps.append(
+            {
+                "from": s.start,
+                "to": s.end,
+                "fromColumns": list(s.start_columns),
+                "toColumns": list(s.end_columns),
+                "condition": condition.sql(dialect=DIALECT),
+                "cardinality": s.cardinality,
+                "relationships": list(s.relationships),
+            }
+        )
+    return {"tables": tables, "steps": steps}
+
+
 def _fresh_alias(name: str, relations: list[_Relation]) -> str | None:
     """Nothing where ``name`` is no relation's alias yet, else ``name_2``, ``name_3`` ..."""
     taken = {r.alias.lower() for r in relations}
@@ -778,8 +902,16 @@ def _join_condition(
     return None
 
 
-def _add_table(sql: str, ctx: CompilationContext, table_id: int) -> str:
-    ref = _table_ref(ctx, table_id)
+def _join_words(kind: str) -> str:
+    """The words that write a join of type ``kind``."""
+    if kind not in _JOIN_TYPES:
+        raise CanvasEditRefused(f"unknown join type {kind!r}")
+    return _JOIN_TYPES[kind]
+
+
+def _add_table(sql: str, ctx: CompilationContext, table_id: int, kind: str) -> str:
+    words = _join_words(kind)
+    ref = table_ref(ctx, table_id)
     if not _first_statement(sql)[2]:
         prefix = sql.rstrip()
         sep = "\n" if prefix else ""
@@ -798,7 +930,7 @@ def _add_table(sql: str, ctx: CompilationContext, table_id: int) -> str:
     if cond is None:
         clause = f"\nCROSS JOIN {written.sql(dialect=DIALECT)}"
     else:
-        clause = f"\nJOIN {written.sql(dialect=DIALECT)} ON {cond.sql(dialect=DIALECT)}"
+        clause = f"\n{words} {written.sql(dialect=DIALECT)} ON {cond.sql(dialect=DIALECT)}"
     at = layout.clauses[-1].end
     return _splice(sql, [(at, at, clause)])
 
@@ -923,6 +1055,16 @@ def _remove_expression(sql: str, ctx: CompilationContext, alias: str, written: s
     raise CanvasEditRefused(f"{written} is not in the select list")
 
 
+def _anded(cond: exp.Expr, on: tuple[int, int], more: exp.Expr) -> list[tuple[int, int, str]]:
+    """The edits ANDing ``more`` to the condition ``cond`` written at ``on``."""
+    s, e = on
+    text = more.sql(dialect=DIALECT)
+    if isinstance(cond, exp.Or):
+        # The written condition is kept whole: ``a OR b`` ANDed is ``(a OR b) AND c``.
+        return [(e, e, f") AND {text}"), (s, s, "(")]
+    return [(e, e, f" AND {text}")]
+
+
 def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
     tree, layout, relations = _drawn(sql, ctx)
     a, b = edit["fromAlias"], edit["toAlias"]
@@ -945,15 +1087,9 @@ def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
     )
     if add:
         if cond is not None and clause.on is not None:
-            s, e = clause.on
-            added = [(e, e, f" AND {eq.sql(dialect=DIALECT)}")]
-            if isinstance(cond, exp.Or):
-                # The written condition is kept whole: ``a OR b`` ANDed is ``(a OR b) AND c``.
-                added.append((s, s, "("))
-                added[0] = (e, e, f") AND {eq.sql(dialect=DIALECT)}")
-            return _splice(sql, added)
+            return _splice(sql, _anded(cond, clause.on, eq))
         side = join.args.get("side")
-        head = "JOIN"
+        head = _join_words(edit["type"])
         if side:
             head = f"{side} JOIN"
         text = f"{head} {join.this.sql(dialect=DIALECT)} ON {eq.sql(dialect=DIALECT)}"
@@ -977,8 +1113,7 @@ def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
 
 def _set_join_type(sql: str, ctx: CompilationContext, alias: str, kind: str) -> str:
     """The join that brings in ``alias`` written as ``kind``: its own words alone change."""
-    if kind not in _JOIN_TYPES:
-        raise CanvasEditRefused(f"unknown join type {kind!r}")
+    words = _join_words(kind)
     tree, layout, relations = _drawn(sql, ctx)
     k = _relation_index(relations, alias)
     if k == 0:
@@ -991,20 +1126,229 @@ def _set_join_type(sql: str, ctx: CompilationContext, alias: str, kind: str) -> 
         raise CanvasEditRefused("that join takes no type; edit it in the SQL")
     if held == kind:
         return sql
-    return _splice(sql, [(*clause.words, _JOIN_TYPES[kind])])
+    return _splice(sql, [(*clause.words, words)])
+
+
+def _set_join_types(sql: str, ctx: CompilationContext, kind: str) -> str:
+    """REQ-2506, "Keep only matches": every join of a type the Canvas offers written as ``kind``;
+    their words alone change. A CROSS or NATURAL join is as written."""
+    words = _join_words(kind)
+    tree, layout, _relations_ = _drawn(sql, ctx)
+    edits = []
+    for join, clause in zip(_joins_of(tree), layout.clauses[1:], strict=True):
+        if clause.words is not None and _typed(join) and _join_type(join) != kind:
+            edits.append((*clause.words, words))
+    return _splice(sql, edits)
+
+
+@dataclass
+class _RouteStep:
+    """One join of a route being added, between two relations by place."""
+
+    a: int
+    a_cols: list[str]
+    b: int
+    b_cols: list[str]
+
+    def ends(self) -> set[int]:
+        return {self.a, self.b}
+
+
+class _RouteEdit:
+    """REQ-2506, "Add these tables": a route put on the statement. Its new tables are joined after
+    the tables it starts from, and a table it reaches that nothing joined to them moves after the
+    new ones, its CROSS JOIN now a join on the route's key. The rest stays as written."""
+
+    def __init__(self, sql: str, ctx: CompilationContext, edit: dict):
+        self.sql, self.ctx = sql, ctx
+        self.words = _join_words(edit["type"])
+        self.tree, self.layout, self.relations = _drawn(sql, ctx)
+        self.joins = _joins_of(self.tree)
+        self.written = len(self.relations)
+        self.group = _tied(self.written, _clause_links(self.tree, self.relations, ctx))
+        places = [self._place(t) for t in edit["tables"]]
+        self.steps = [self._step(s, places) for s in edit["steps"]]
+        self.placed: set[int] = set()
+        self.text: list[str] = []
+
+    def _place(self, table: dict) -> int:
+        """The relation a route's table is: the one already read by its alias, else a new one."""
+        table_id = int(table["tableId"])
+        if table["alias"] is not None:
+            at = _relation_index(self.relations, table["alias"])
+            if at >= self.written or self.relations[at].table_id != table_id:
+                raise CanvasEditRefused(f"{table['alias']} is not table {table_id}")
+            return at
+        ref = table_ref(self.ctx, table_id)
+        alias = _fresh_alias(ref.name, self.relations)
+        if alias is not None:
+            ref.set("alias", exp.TableAlias(this=_ident(alias)))
+        self.relations.append(_Relation(ref.alias_or_name, table_id, ref))
+        return len(self.relations) - 1
+
+    def _step(self, step: dict, places: list[int]) -> _RouteStep:
+        """A route's step, refused unless a registered relationship declares its join."""
+        a, b = places[step["from"]], places[step["to"]]
+        a_cols, b_cols = list(step["fromColumns"]), list(step["toColumns"])
+        want = (self.relations[a].table_id, self.relations[b].table_id)
+        pairs = set(zip(a_cols, b_cols, strict=True))
+        for j in joinables(self.ctx):
+            held = set(zip(j.a_columns, j.b_columns, strict=True))
+            if ((j.a, j.b) == want and held == pairs) or (
+                (j.b, j.a) == want and {(y, x) for x, y in held} == pairs
+            ):
+                return _RouteStep(a, a_cols, b, b_cols)
+        raise CanvasEditRefused("no approved relationship declares a join of that route")
+
+    def _equalities(self, step: _RouteStep, to: int) -> list[exp.Expr]:
+        """``step``'s join as column equalities, the relation it brings in (``to``) last."""
+        near = (step.a, step.a_cols), (step.b, step.b_cols)
+        (one, one_cols), (other, other_cols) = near if step.b == to else near[::-1]
+        return [
+            exp.EQ(this=self._col(one, x), expression=self._col(other, y))
+            for x, y in zip(one_cols, other_cols, strict=True)
+        ]
+
+    def _col(self, at: int, column: str) -> exp.Column:
+        rel = self.relations[at]
+        assert rel.table_id is not None  # _place holds registered tables alone
+        return _column(rel.alias, self.ctx.written(rel.table_id, column))
+
+    def _holds(self, step: _RouteStep) -> bool:
+        """Whether a join of the statement is on ``step``'s whole key already."""
+        a, b = self.relations[step.a].alias.lower(), self.relations[step.b].alias.lower()
+        want = {
+            frozenset({(a, x.lower()), (b, y.lower())})
+            for x, y in zip(step.a_cols, step.b_cols, strict=True)
+        }
+        for join in self.joins:
+            cond = join.args.get("on")
+            if cond is None:
+                continue
+            pairs, _rest = _column_pairs(cond, self.relations[: self.written], self.ctx)
+            if want <= {
+                frozenset({(ka, kac), (kb, kbc)}) for ka, kac, kb, kbc in (p.key() for p in pairs)
+            }:
+                return True
+        return False
+
+    def _members(self, group: int) -> list[int]:
+        return [i for i, g in enumerate(self.group) if g == group]
+
+    def _write(self, at: int, words: str, conds: list[exp.Expr]) -> None:
+        table = self.relations[at].node.sql(dialect=DIALECT)
+        self.text.append(f"\n{words} {table} ON {exp.and_(*conds).sql(dialect=DIALECT)}")
+        self.placed.add(at)
+
+    def result(self) -> str:
+        existing = {i for s in self.steps for i in s.ends() if i < self.written}
+        if not existing:
+            raise CanvasEditRefused("a route starts from a table of the statement")
+        root = self.group[min(existing)]
+        moved = sorted({self.group[i] for i in existing} - {root})
+        self.placed = set(self._members(root))
+        last = max(self.placed)
+        edits: list[tuple[int, int, str]] = []
+        for g in moved:
+            for k in self._members(g):
+                edits.append((self.layout.clauses[k - 1].end, self.layout.clauses[k].end, ""))
+        within = [s for s in self.steps if s.ends() <= self.placed]
+        pending = [s for s in self.steps if s not in within]
+        while pending:
+            step = next((s for s in pending if len(s.ends() & self.placed) == 1), None)
+            if step is None:
+                raise CanvasEditRefused("that route does not connect its tables")
+            (to,) = step.ends() - self.placed
+            arriving = {to} if to >= self.written else set(self._members(self.group[to]))
+            used = [s for s in pending if s.ends() <= self.placed | arriving]
+            pending = [s for s in pending if s not in used]
+            if to >= self.written:
+                self._write(to, self.words, [e for s in used for e in self._equalities(s, to)])
+            else:
+                self._bring(to, used)
+        end = self.layout.clauses[last].end
+        edits.append((end, end, "".join(self.text)))
+        for step in within:
+            if not self._holds(step):
+                edits += self._tighten(step)
+        return _splice(self.sql, edits)
+
+    def _tighten(self, step: _RouteStep) -> list[tuple[int, int, str]]:
+        """The edits joining two tables already joined on ``step``'s key too, as drawing a second
+        join line does."""
+        at = max(step.ends())
+        cond, on = self.joins[at - 1].args.get("on"), self.layout.clauses[at].on
+        if cond is None or on is None:
+            raise CanvasEditRefused("that join has no ON condition; edit it in the SQL")
+        return _anded(cond, on, exp.and_(*self._equalities(step, at)))
+
+    def _bring(self, to: int, used: list[_RouteStep]) -> None:
+        """A written table the route reaches, with the tables joined to it, after those placed."""
+        members = self._members(self.group[to])
+        head = members[0]
+        used = [s for s in used if s.ends() & self.placed or not self._holds(s)]
+        if to == head and all(to in s.ends() and s.ends() & self.placed for s in used):
+            own = self.joins[to - 1].args.get("on")
+            conds = [e for s in used for e in self._equalities(s, to)]
+            self._write(to, self.words, conds if own is None else [*conds, own])
+            for k in members[1:]:
+                before, clause = self.layout.clauses[k - 1], self.layout.clauses[k]
+                self.text.append(self.sql[before.end : clause.end])
+                self.placed.add(k)
+            return
+        self._rejoin(to, members, used)
+
+    def _rejoin(self, to: int, members: list[int], used: list[_RouteStep]) -> None:
+        """The joined tables ``members`` written again starting from ``to``, which the route
+        reaches, each on the conditions that tied it to the others."""
+        pool: list[tuple[exp.Expr, set[int], str]] = []
+        for s in used:
+            at = to if to in s.ends() else max(s.ends())
+            pool += [(e, s.ends(), self.words) for e in self._equalities(s, at)]
+        for k in members:
+            join, clause = self.joins[k - 1], self.layout.clauses[k]
+            if (
+                join.args.get("using")
+                or join.method
+                or not isinstance(join.this, (exp.Table, exp.Subquery))
+            ):
+                raise CanvasEditRefused(
+                    f"{self.relations[k].alias} is joined in a way only the SQL can move"
+                )
+            cond = join.args.get("on")
+            if cond is None or clause.words is None:
+                continue
+            words = self.sql[slice(*clause.words)]
+            relations = self.relations[: self.written]
+            pool += [(c, _read_by(c, relations, self.ctx), words) for c in _conjuncts(cond)]
+        waiting = [to, *(k for k in members if k != to)]
+        while waiting:
+            for k in waiting:
+                ready = [p for p in pool if p[1] <= self.placed | {k}]
+                if any(k in reads and len(reads) > 1 for _c, reads, _w in ready):
+                    break
+            else:
+                raise CanvasEditRefused("those joins are too tied together to move; edit the SQL")
+            words = next(w for _c, reads, w in ready if k in reads and len(reads) > 1)
+            self._write(k, words, [c for c, _r, _w in ready])
+            pool = [p for p in pool if not any(p is r for r in ready)]
+            waiting.remove(k)
 
 
 def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
     """``sql`` with one Canvas ``edit`` applied to its FROM/JOIN clauses and select list:
-    ``addTable`` (tableId), ``removeTable`` (alias), ``toggleColumn`` (alias, column),
+    ``addTable`` (tableId, type), ``removeTable`` (alias), ``toggleColumn`` (alias, column),
     ``removeExpression`` (alias, its card's table; sql, the expression as the Canvas was told it),
-    ``addJoin`` / ``removeJoin`` (fromAlias, fromColumn, toAlias, toColumn), ``setJoinType``
-    (alias, the table the join brings in; type); on a metric query
+    ``addJoin`` (fromAlias, fromColumn, toAlias, toColumn, type), ``removeJoin`` (the same less
+    type), ``setJoinType`` (alias, the table the join brings in; type), ``setJoinTypes`` (type,
+    every join's), ``addRoute`` (tables, each a tableId and the alias it is read by already or
+    none; steps, each from and to a place in tables on fromColumns and toColumns; type);
+    a ``type`` is that of the joins the edit writes; on a metric query
     (REQ-1322) ``toggleDimension`` (dimension), and ``removeStatement``, which removes the drawn
     statement alone."""
     op = edit["op"]
     if op == "addTable":
-        return _add_table(sql, ctx, int(edit["tableId"]))
+        return _add_table(sql, ctx, int(edit["tableId"]), edit["type"])
     if op == "removeTable":
         return _remove_table(sql, ctx, edit["alias"])
     if op == "toggleColumn":
@@ -1015,6 +1359,10 @@ def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
         return _join_edit(sql, ctx, edit, op == "addJoin")
     if op == "setJoinType":
         return _set_join_type(sql, ctx, edit["alias"], edit["type"])
+    if op == "setJoinTypes":
+        return _set_join_types(sql, ctx, edit["type"])
+    if op == "addRoute":
+        return _RouteEdit(sql, ctx, edit).result()
     if op == "toggleDimension":
         return _toggle_dimension(sql, ctx, edit["dimension"])
     if op == "removeStatement":

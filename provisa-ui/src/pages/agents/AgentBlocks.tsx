@@ -44,7 +44,12 @@ import {
 } from "../../components/agent-widgets/DataWidgets";
 import { GraphWidget, RecordWidget } from "../../components/agent-widgets/EntityWidgets";
 import type { PageValues } from "../../components/agent-widgets/pageValues";
-import { chartKept, type ChartChoices, sourceOf } from "../../components/agent-widgets/pageValues";
+import {
+  chartKept,
+  tableKept,
+  type ChartChoices,
+  sourceOf,
+} from "../../components/agent-widgets/pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
 import { SideFold } from "../../components/collapsible/SideFold";
 import { HowAnswered } from "../nl/HowAnswered";
@@ -327,7 +332,11 @@ function TableBlock(props: BlockProps) {
     <ResultCard {...props}>
       {(r) => (
         <>
-          <ResultTable result={{ columns: (r as RowsResult).columns, rows: r.value }} />
+          <ResultTable
+            result={{ columns: (r as RowsResult).columns, rows: r.value }}
+            madeBy={r.made_by}
+            {...tableKept(props.of, props.block)}
+          />
           <PartOfRows result={r} />
         </>
       )}
