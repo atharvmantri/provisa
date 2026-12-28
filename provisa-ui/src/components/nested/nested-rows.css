@@ -5,7 +5,7 @@ table .nested-toggle {
   text-align: center;
 }
 .nested-count {
-  font-size: 0.75em;
+  font-size: 0.65rem;
   color: var(--primary);
   background: var(--surface);
   border: 1px solid var(--surface-alt);
@@ -19,7 +19,7 @@ table .nested-under > td {
   overflow: visible;
 }
 .nested-name {
-  font-size: 0.7em;
+  font-size: 0.65rem;
   font-weight: 600;
   color: var(--primary);
   letter-spacing: 0.05em;
@@ -27,7 +27,7 @@ table .nested-under > td {
 }
 .nested-table {
   border-collapse: collapse;
-  font-size: 0.85em;
+  font-size: 0.72rem; /* the same however deep */
   border: 1px solid var(--border);
   background: var(--bg);
 }
