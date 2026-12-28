@@ -158,3 +158,9 @@ def test_a_map_a_subquery_returns_is_cast_only_where_the_statement_answers_it(lm
         " AS l",
     )
     assert sql.count("AS JSONB") == 1 and "ARRAY(SELECT JSONB_BUILD_OBJECT(" in sql, sql
+
+
+def test_trino_reads_a_list_of_maps_as_a_list_of_json(lm):
+    sql_ast, _, _ = cypher_to_sql(parse_cypher("RETURN [{a: 1}] AS l, {a: 1} AS m"), lm, {})
+    sql = transpile(sql_ast.sql(dialect="postgres"), "trino", generated=True)
+    assert ' AS ARRAY(JSON)) AS "l"' in sql and ' AS JSON) AS "m"' in sql, sql
