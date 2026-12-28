@@ -17,6 +17,9 @@ import { typeSql } from "./source-to-query-helpers";
 
 const LOOSE = "select pets.name from pet_store.pets cross join shelter.employees";
 
+// The first statement on a source starts its connector; the run below waits up to 120 s for it.
+test.setTimeout(240000);
+
 for (const width of [1280, 1900]) {
   test(`How do these connect at ${width}px`, async ({ page }, testInfo) => {
     const shot = async (name: string) =>
@@ -60,6 +63,12 @@ for (const width of [1280, 1900]) {
     await tabs.getByText("SQL", { exact: true }).click();
     await expect(editor).toContainText("LEFT JOIN shelter.employees ON");
     expect((await editor.innerText()).match(/LEFT JOIN/g)).toHaveLength(3);
+    // The statement the Canvas wrote answers with rows: a LEFT JOIN keeps every pet.
+    await page.getByTestId("sql-run").click();
+    const answered = page.getByTestId("download-csv-btn").or(page.getByTestId("sql-results-error"));
+    await expect(answered).toBeVisible({ timeout: 120000 });
+    await expect(page.getByTestId("sql-results-error")).toHaveCount(0);
+    expect(await page.locator(".sql-results-table tbody tr").count()).toBeGreaterThan(0);
 
     await tabs.getByText("Canvas", { exact: true }).click();
     await page.getByTestId("join-canvas-only-matches").check();

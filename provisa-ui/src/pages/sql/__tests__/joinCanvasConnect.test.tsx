@@ -276,15 +276,19 @@ describe("a route on the Canvas", () => {
     expect(isOnCanvas(ROUTE, ["pets", null, null, "employees"], joins)).toBe(false);
   });
 
-  it("puts a new card in the nearest free spot, over no other card", () => {
+  it("puts a new card in the nearest free spot, with room for the join type menu", () => {
     const taken = [
       { x: 20, y: 20, w: 200, h: 300 },
       { x: 420, y: 20, w: 200, h: 300 },
     ];
     const at = freeSpot({ x: 220, y: 20 }, { w: 200, h: 100 }, taken, 20);
+    // The join type menu at the middle of a line is 102 wide and 28 high: it covers neither card.
     for (const b of taken)
-      expect(at.x + 200 <= b.x || b.x + b.w <= at.x || at.y + 100 <= b.y || b.y + b.h <= at.y).toBe(
-        true,
-      );
+      expect(
+        at.x + 200 + 102 <= b.x ||
+          b.x + b.w + 102 <= at.x ||
+          at.y + 100 + 28 <= b.y ||
+          b.y + b.h + 28 <= at.y,
+      ).toBe(true);
   });
 });

@@ -59,8 +59,9 @@ export function isOnCanvas(
 }
 
 const STEP = 20;
-const PAD_X = 60;
-const PAD_Y = 30;
+// Between two cards, room for the join type menu drawn at the middle of their line.
+const PAD_X = 110;
+const PAD_Y = 100;
 
 /** The free spot nearest ``near`` for a card of ``size``, clear of every box of ``taken``. */
 export function freeSpot(
