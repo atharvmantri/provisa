@@ -29,7 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.view_builds import view_build_id
 from provisa.compiler.view_expand import view_key
 from provisa.federation.replica_address import view_table_name
-from provisa.mv.source_rules import defined_sql, stored_alone
+from provisa.mv.source_rules import defined_sql, judged_by_their_own, stored_alone
 from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
@@ -342,9 +342,10 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
-        # REQ-1922: the views declared materialized: read from their stored rows, by their own
-        # rules alone.
+        # REQ-1922: the views declared materialized whose columns have been given their sources'
+        # rules: read from their stored rows, by their own rules alone.
         _own_rules: set[str] = set()
+        _ruled_alone = await judged_by_their_own(conn)
         from provisa.entities.served import stored_view_of as _entity_view_of
         from provisa.reference_library.domain_tables import owned_kind
 
@@ -422,7 +423,6 @@ async def _register_user_views_in_state(
             _semantic_sql = defined_sql(_vr)
             # Keyed by its schema and name: a reference is the view only under its own schema.
             _key = view_key(_vr["schema_name"], _vr["table_name"])
-            _declared = bool(_vr["materialize"])
             # REQ-1162, REQ-2109: reconstruct the bitemporal spec from the persisted declaration;
             # a materialized view declaring none may inherit its versions from the one versioned
             # table it groups (None = ordinary).
@@ -468,9 +468,10 @@ async def _register_user_views_in_state(
                     with_inherited_read_columns(
                         next(t for t in tables if t["id"] == _vr["id"]), _bt_spec
                     )
-            elif _vr.get("materialize") or stored_alone(_vr, _transforms, _code_commands):
+            elif _vr["id"] in _ruled_alone or stored_alone(_vr, _transforms, _code_commands):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
-                # it reads. REQ-1922: a view declared materialized is read from its stored rows too.
+                # it reads. REQ-1922: a view judged by its own rules is read from its stored rows
+                # too; one whose rules are not copied yet is its SQL, judged by its sources'.
                 from provisa.mv.models import stored_table_ref
 
                 _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
@@ -487,7 +488,7 @@ async def _register_user_views_in_state(
                     _owned_reads.add(_key)
             else:
                 _view_map[_key] = _semantic_sql
-            if _declared and not stored_alone(_vr, _transforms, _code_commands):
+            if _vr["id"] in _ruled_alone:
                 # REQ-1922: published as a table. One landed for a transform or a code command it
                 # applies stays held to its inputs' rules (REQ-2131, REQ-2249).
                 _own_rules.add(_key)

@@ -140,10 +140,10 @@ def test_a_view_reading_a_qualified_table_names_it_whatever_its_cte_is_called():
 
 @pytest.mark.asyncio
 async def test_a_views_domains_include_that_of_a_table_its_cte_is_named_for(monkeypatch):
-    async def found(_conn, name):
-        return {"orders": {"domain_id": "sales"}}.get(name)
+    async def found(_conn, names):
+        return {"sales" for name in names if name == "orders"}
 
-    monkeypatch.setattr("provisa.core.repositories.table.find_by_table_name", found)
+    monkeypatch.setattr("provisa.mv.source_rules.domains_named", found)
     assert await domain_guard.view_read_domains(SimpleNamespace(), _WITHIN) == {"sales"}
     assert await domain_guard.view_read_domains(SimpleNamespace(), _CTE_ONLY) == set()
 

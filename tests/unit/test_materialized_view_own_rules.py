@@ -240,3 +240,46 @@ async def test_one_never_built_is_let_through_only_to_answer_no_rows(
 async def test_nothing_of_a_plain_view_is_answered_as_stored(model):  # noqa: F811
     assert await model.sql("analyst", "SELECT id, customer_name FROM sales.top") == EVERY
     assert _TOP_SQL  # the view over the view, as the fixture registers it
+
+
+async def test_a_right_on_it_alone_is_enough_to_read_it(model, monkeypatch):  # noqa: F811
+    """What a reader is entitled to is asked of the view, and of nothing it is built from."""
+    import sqlglot
+    import sqlglot.expressions as exp
+
+    from provisa.mv.view_read import statement_as_read
+    from provisa.pgwire import _pipeline
+
+    asked = []
+    real = _pipeline._entitlement_statement
+
+    def kept(tree, gov, state):
+        asked.append(gov)
+        return real(tree, gov, state)
+
+    monkeypatch.setattr(_pipeline, "_entitlement_statement", kept)
+    _publish(model, monkeypatch)
+    await model.sql("analyst", _READ)
+    tree = sqlglot.parse_one(_READ, read="postgres")
+    read = statement_as_read(tree, model.state.view_sql_map, model.state, asked[0])
+    assert [t.name for t in read.find_all(exp.Table)] == ["customer"]
+
+
+async def test_what_a_test_environment_builds_it_of_is_faked(model, monkeypatch):  # noqa: F811
+    """REQ-1494: there every role reads its input's fake, the one its build reads as among them,
+    so the stored rows it answers from hold no real value."""
+    from provisa.core import region_admin
+    from provisa.fakes import digest
+    from provisa.fakes.read_sql import reads_fakes
+    from provisa.mv.governed_build import _governed_plan
+
+    fake = MaskingRule(mask_type=MaskType.fake, fake="hash()")
+    faked = {(PEOPLE, role): {"name": (fake, "varchar")} for role in model.state.roles}
+    monkeypatch.setattr(model.state, "masking_rules", faked, raising=False)
+    monkeypatch.setattr(digest, "platform_key", lambda: b"k" * 32)
+    monkeypatch.setattr(region_admin, "ROLE", "analyst")
+    built = SimpleNamespace(
+        semantic_sql=_CUSTOMER_SQL, join_pattern=None, id="v", view_table=None, view=None
+    )
+    plan = await _governed_plan(model.state, built)
+    assert reads_fakes(plan.physical_tree.sql(dialect="duckdb"))

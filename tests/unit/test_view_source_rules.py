@@ -67,12 +67,12 @@ def _view(name: str, sql: str, *columns: dict, materialize: bool = True) -> dict
 
 
 def _raw(tables: list[dict], views: list[dict], **more: Any) -> dict[str, Any]:
-    role = {"capabilities": [], "domain_access": ["sales"], "description": "Reads."}
+    role = {"capabilities": ["usage"], "domain_access": ["sales"], "description": "Reads."}
     return {
         "sources": [
             {"id": "crm", "type": "postgresql", "host": "h", "port": 5432, "database": "d"}
         ],
-        "domains": [{"id": "sales"}],
+        "domains": [{"id": "sales"}, {"id": "hr"}],
         "roles": [{"id": "reader", **role}, {"id": "steward", **role}],
         "tables": tables,
         "views": views,
@@ -212,10 +212,18 @@ async def test_a_role_hidden_a_source_column_is_not_granted_the_views(conn):
     assert held["email"][1] == ["steward"]
 
 
-async def test_a_role_served_nothing_of_a_source_is_not_restricted_by_it(conn):
-    """Only role restrictions are copied: not who reaches the source at all."""
+async def test_a_role_served_nothing_of_a_source_its_domain_gives_it_is_restricted(conn):
+    """Its domains reach the table: what keeps it from the column is the column's own readers."""
     source = _table("customers", _column("email", readers=["steward"]))
     view = _view("mail", "SELECT email FROM sales.customers", _column("email"))
+    await _load(conn, _raw([source], [view]))
+    assert (await _held(conn, "mail"))["email"][1] == ["steward"]
+
+
+async def test_a_role_only_the_domain_of_a_source_stops_is_not_restricted_by_it(conn):
+    """Only role restrictions are copied: not the reach of the source's domain."""
+    source = {**_table("customers", _column("email", readers=["steward"])), "domain_id": "hr"}
+    view = _view("mail", "SELECT email FROM hr.customers", _column("email"))
     await _load(conn, _raw([source], [view]))
     assert (await _held(conn, "mail"))["email"][1] == BOTH
 

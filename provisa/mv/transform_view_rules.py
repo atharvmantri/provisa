@@ -401,6 +401,7 @@ class _Lineage:
         given: bool,
         joined_by: Callable[[exp.Column], bool] = lambda _column: False,
         of_values: bool = True,
+        conditions: bool = False,
     ) -> None:
         from provisa.mv.view_read import view_names  # noqa: PLC0415
 
@@ -417,6 +418,9 @@ class _Lineage:
         #: Whether a value derives from what every query inside it gives (:meth:`_value`): not where
         #: the columns a condition tests are asked for, which are those it names.
         self.of_values = of_values
+        #: Whether a value derives from what the conditions of the queries inside it test too: an
+        #: EXISTS gives nothing of the columns it compares, and tells of them.
+        self.conditions = conditions
         self.chosen: set[tuple[int, str]] = set()  # what every WHERE and HAVING read tests
         self.read_views: dict[str, _Relation] = {}
         self.computing = 0  # the recursive queries whose rows are being found
@@ -523,7 +527,10 @@ class _Lineage:
             scope = replace(scope, unnamed=unnamed)
             for clause in ("where", "having"):
                 if (condition := query.args.get(clause)) is not None:
-                    self.chosen |= self._tested(condition, scope, ctes)
+                    tested = self._tested(condition, scope, ctes)
+                    self.chosen |= tested
+                    if self.conditions and self.within is not None:
+                        self.within.lineage |= tested
             if (condition := query.args.get("qualify")) is not None:
                 # What it tests chooses the rows, which every column tells of.
                 tested = self._tested(condition, scope, ctes)
@@ -1270,6 +1277,7 @@ def output_lineage(
     *,
     given: bool = True,
     joined_by: Callable[[exp.Column], bool] = lambda _column: False,
+    conditions: bool = False,
 ) -> _Relation:
     """Each output column of ``definition`` with the registered columns, by their physical names,
     it is computed from (``columns_of``: each name a table's star gives, to its column;
@@ -1279,9 +1287,18 @@ def output_lineage(
     column of the tables it is given (REQ-2249), or, not ``given``, from none of them. What is not
     placed derives from everything the relations in its sight hold (:class:`_Lineage`), and each
     output from every column a name of the definition that was not read could mean. A key of a
-    registered relationship (``joined_by``) relates rows where a clause names it."""
+    registered relationship (``joined_by``) relates rows where a clause names it. ``conditions``:
+    a value derives from what the conditions of the queries inside it test as well."""
     lineage = _Lineage(
-        table_map, columns_of, column_read, views, transforms, commands, given, joined_by
+        table_map,
+        columns_of,
+        column_read,
+        views,
+        transforms,
+        commands,
+        given,
+        joined_by,
+        conditions=conditions,
     )
     found = lineage.of_definition(definition)
     if not lineage.unread:

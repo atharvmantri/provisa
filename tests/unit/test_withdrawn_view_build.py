@@ -287,7 +287,7 @@ def builds(monkeypatch) -> list:
     return started
 
 
-def _state(mv: MVDefinition | None) -> SimpleNamespace:
+def _state(mv: MVDefinition | None, *, own_rules: bool = True) -> SimpleNamespace:
     registry = MVRegistry()
     if mv is not None:
         registry.register(mv)
@@ -297,7 +297,18 @@ def _state(mv: MVDefinition | None) -> SimpleNamespace:
         model_db=object(),
         tenant_db=object(),
         view_context=object(),
+        stored_view_reads=set() if mv is None or not own_rules else {"views.big_orders"},
+        bitemporal_view_reads={},
     )
+
+
+async def test_a_withdrawn_view_not_judged_by_its_own_rules_is_read_live(builds):
+    """REQ-1922: one made before its columns were given rules reads as a plain view does, by the
+    rules of what it is built from, and its build is asked for as ever."""
+    body = table_read._view_body(_state(_registered(), own_rules=False), _withdrawn_view())
+    assert body == "/*physical*/ SELECT id FROM orders"
+    await asyncio.sleep(0)
+    assert builds == ["view-views.big_orders"]
 
 
 async def test_a_table_and_a_plain_view_start_no_build(builds):

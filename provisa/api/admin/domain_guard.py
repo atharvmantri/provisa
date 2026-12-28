@@ -405,8 +405,8 @@ def require_domains(info: "StrawberryInfo", domain_ids: Iterable[str]) -> None:
         require_domain(info, domain_id)
 
 
-def referenced_table_names(view_sql: str, dialect: str | None = None) -> set[str]:
-    """The names a view's SQL READS, a read of a CTE in its scope excluded — a CTE is defined in
+def _tables_read(view_sql: str, dialect: str | None) -> list[exp.Table]:
+    """The references by which a view's SQL READS, a read of a CTE in its scope excluded — a CTE is defined in
     the statement rather than read from the model, so it names no governed object.
 
     Raises ``ValueError`` on unparseable SQL: the caller is asking whether this view may be
@@ -418,25 +418,29 @@ def referenced_table_names(view_sql: str, dialect: str | None = None) -> set[str
         raise ValueError(f"view SQL could not be parsed, so the tables it reads are unknown: {e}")
     if statement is None:
         raise ValueError("view SQL could not be parsed, so the tables it reads are unknown")
-    return {t.name for t in statement.find_all(exp.Table) if t.name and not names_a_cte_in_scope(t)}
+    return [t for t in statement.find_all(exp.Table) if t.name and not names_a_cte_in_scope(t)]
+
+
+def referenced_table_names(view_sql: str, dialect: str | None = None) -> set[str]:
+    """The names, unqualified, of what a view's SQL reads (:func:`_tables_read`)."""
+    return {t.name for t in _tables_read(view_sql, dialect)}
 
 
 async def view_read_domains(
     conn: "Connection", view_sql: str, dialect: str | None = None
 ) -> set[str]:
-    """The domains a view's SQL reads from.
+    """The domains a view's SQL reads from, each table told by its name as the SQL qualifies it:
+    tables of several domains may share one, and one is read by its alias or its own.
 
     A name the model does not register is not governed by a domain and contributes none — it is
     rejected by registration itself, which is where an unknown table is that mutation's problem.
     """
-    from provisa.core.repositories import table as table_repo
+    from provisa.mv.source_rules import domains_named
 
-    domains: set[str] = set()
-    for name in referenced_table_names(view_sql, dialect):
-        row = await table_repo.find_by_table_name(conn, name)
-        if row is not None:
-            domains.add(row["domain_id"])
-    return domains
+    read = _tables_read(view_sql, dialect)
+    return await domains_named(
+        conn, {".".join(p for p in (t.catalog, t.db, t.name) if p) for t in read}
+    )
 
 
 async def require_view_within_domains(

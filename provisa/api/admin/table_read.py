@@ -209,7 +209,8 @@ class _Members:
 def _view_body(state: Any, table: dict) -> str | None:
     """What a withdrawn VIEW's reference becomes for its steward's read; None for a table.
 
-    A view that is not materialized is its SQL, read live. A materialized one is read from its
+    A view that is not materialized is its SQL, read live, as is a materialized one not judged by
+    its own rules yet (``source_rules.judged_by_their_own``). Any other is read from its
     stored rows, whatever their age, and never from what it is built from (REQ-1922): until it
     has been built once the read answers as any read does whose copy is still being built. A
     withdrawn view's build is kept registered and disabled (app_rebuild): nothing schedules it,
@@ -219,16 +220,16 @@ def _view_body(state: Any, table: dict) -> str | None:
         return None
     from provisa.api.app_rebuild import compile_view_sql_to_physical
     from provisa.compiler.view_expand import view_key
-    from provisa.mv.view_read import build_of
+    from provisa.mv.view_read import build_of, read_from_store
 
+    # Physical, as every published view's entry is (app_rebuild): the engine is handed the
+    # tables' own addresses, not their model names.
+    body = compile_view_sql_to_physical(table["view_sql"].rstrip().rstrip(";"), state.view_context)
     # A withdrawn view is materialized exactly when its build is registered (app_rebuild).
-    mv = build_of(view_key(table["schema_name"], table["table_name"]), state)
+    key = view_key(table["schema_name"], table["table_name"])
+    mv = build_of(key, state)
     if mv is None:
-        # Physical, as every published view's entry is (app_rebuild): the engine is handed the
-        # tables' own addresses, not their model names.
-        return compile_view_sql_to_physical(
-            table["view_sql"].rstrip().rstrip(";"), state.view_context
-        )
+        return body
     from provisa.core.connection_loop import spawn_background
     from provisa.mv.models import MVStatus
     from provisa.mv.refresh import refresh_mv
@@ -246,6 +247,8 @@ def _view_body(state: Any, table: dict) -> str | None:
             ),
             name=f"view-build:{table['table_name']}",
         )
+    if mv.bitemporal is None and not read_from_store(key, state):
+        return body
     if mv.last_refresh_at is None:
         from provisa.federation.replica_state import ReplicaBuilding
 

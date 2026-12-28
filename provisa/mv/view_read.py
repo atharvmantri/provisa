@@ -356,6 +356,11 @@ def _stored_reads(state: Any) -> set[str]:
     return getattr(state, "stored_view_reads", None) or set()
 
 
+def read_from_store(view: str, state: Any) -> bool:
+    """Whether the view keyed ``view`` is read from its stored table alone."""
+    return view in _stored_reads(state)
+
+
 def _owned_reads(state: Any) -> set[str]:
     """REQ-2282: the stored views a domain owns -- its library documents and sections
     (``reference_library.domain_tables``) -- among the stored views: each read from its stored
@@ -366,7 +371,8 @@ def _owned_reads(state: Any) -> set[str]:
 
 
 def _own_rules(state: Any) -> set[str]:
-    """REQ-1922: the views declared materialized: each is judged as the table it is, by its own
+    """REQ-1922: the views declared materialized, once each of their columns has its sources' rules
+    (``source_rules.judged_by_their_own``): each is judged as the table it is, by its own
     domain, column visibility, masks and row rules. The rules on what it is built from are not its
     readers'."""
     return getattr(state, "own_rules_views", None) or set()
@@ -632,8 +638,9 @@ def statement_as_read(
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _definitions(view_sql_map, state)
-    # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a reader.
-    owned = _owned_reads(state)
+    # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a
+    # reader. REQ-1922: nor does a view judged by its own rules touch what it is built from.
+    owned = _owned_reads(state) | _own_rules(state)
     home_copies = {
         view
         for view in views_read(tree, definitions, names)
