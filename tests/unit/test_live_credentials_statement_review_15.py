@@ -25,7 +25,7 @@ import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
+from tests.redaction_costs import assert_cost_in_proportion
 
 VALUE = "zebra"
 HELD = "Zr8kQ2mWp9vT4xLb"
@@ -62,14 +62,14 @@ def _kept(sql: str) -> tuple[str, str]:
 def test_unclosed_block_comments_cost_time_in_proportion(monkeypatch, unit, count):
     """92 kB of the second form took 9 s for the kept statement and 9 s for the log line; 46 kB
     took 2.3 s each."""
-    assert_twice_the_text_about_doubles_the_cost(
-        monkeypatch, lambda n: _kept("SELECT " + unit * n), count
-    )
+    assert_cost_in_proportion(monkeypatch, lambda n: _kept("SELECT " + unit * n), count)
 
 
-# Each doubling of a hostile statement at most about doubles the time (REQ-2087, amended
+# A hostile statement costs time in proportion to its length (REQ-2087, amended
 # 2026-12-16: hiding costs time in proportion to the statement's length for every input, a
-# statement never closed included): 50, 100 and 200 kB.
+# statement never closed included): up to 100 and 200 kB. A mark left unpaired reads the rest of the
+# statement otherwise than a paired one, at up to twice the cost, so the two lengths compared hold an
+# even count of it both times, or an odd count both times.
 
 
 @pytest.mark.parametrize(
@@ -85,18 +85,19 @@ def test_unclosed_block_comments_cost_time_in_proportion(monkeypatch, unit, coun
     ids=["block", "rows", "misaligned_block", "dollar", "set", "lists"],
 )
 def test_each_doubling_at_most_about_doubles_the_time(monkeypatch, unit):
-    def hide(size: int) -> None:
-        _kept("SELECT " + unit * (size // len(unit)))
+    for size, unpaired in ((50_000, 0), (100_000, 1)):
 
-    for size in (50_000, 100_000):
-        assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, size)
+        def hide(count: int, unpaired: int = unpaired) -> None:
+            _kept("SELECT " + unit * (count + unpaired))
+
+        assert_cost_in_proportion(monkeypatch, hide, size // len(unit))
 
 
 def test_a_core_shared_during_one_reading_is_no_cost_of_the_text(monkeypatch):
     """Unit run 51768231321: a slowed core made one reading of the longer text cost five times its
     work, in this thread's own CPU time. CPU burned in the first reading of it stands in."""
     unit = "SET password = 'a' /* "
-    longer = len("SELECT " + unit * (100_000 // len(unit)))
+    longer = len("SELECT " + unit * 4_600)
     redact = redaction.redact
     slowed = []
 
@@ -109,9 +110,7 @@ def test_a_core_shared_during_one_reading_is_no_cost_of_the_text(monkeypatch):
         return redact(sql, org)
 
     monkeypatch.setattr(redaction, "redact", contended)
-    assert_twice_the_text_about_doubles_the_cost(
-        monkeypatch, lambda size: _kept("SELECT " + unit * (size // len(unit))), 50_000
-    )
+    assert_cost_in_proportion(monkeypatch, lambda count: _kept("SELECT " + unit * count), 2_300)
     assert slowed
 
 
