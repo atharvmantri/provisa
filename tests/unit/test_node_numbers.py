@@ -400,7 +400,8 @@ async def test_the_nodes_of_ids_are_put_as_governance_reads_them(monkeypatch, as
 
 
 class TestInAWritesWhere:
-    """REQ-394: the WHERE of a DELETE or SET of a model node takes id(n) as a read's does."""
+    """REQ-394: the WHERE of a DELETE or SET of a model node takes id(n) as a read's does, and so
+    does the WHERE of the MATCH a relationship CREATE joins its ends from (REQ-665)."""
 
     @pytest.fixture
     def write(self, ask, state, cypher, reads, monkeypatch):  # noqa: F811
@@ -419,9 +420,10 @@ class TestInAWritesWhere:
         from provisa.transpiler.transpile import transpile_to_duckdb
 
         cypher.wrote = []
+        roles: list[str] = []
 
         async def plan(statement, role, **_):
-            assert role == "analyst"
+            assert role == roles[-1]
             return statement
 
         async def run_plan(statement, _state):
@@ -433,19 +435,22 @@ class TestInAWritesWhere:
         monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", plan)
         monkeypatch.setattr(_pipeline, "_execute_plan", run_plan)
         monkeypatch.setattr(sql_rewrite, "make_semantic_sql", lambda tree, _ctx: tree)
-        graph = cypher.graphs["analyst"]
 
-        async def run(query: str, **params) -> int:
+        async def run(query: str, role: str = "analyst", **params) -> int:
             counts = []
+            roles.append(role)
+            graph = cypher.graphs[role]
 
             async def one(statement, bound):
-                done = await governed_statement(statement, bound, "analyst", state, graph)
+                done = await governed_statement(statement, bound, role, state, graph)
                 counts.append(done.rowcount)
                 return [], [], done.rowcount
 
-            await written(
-                parse_cypher_write(query), WriteTranslator(graph), params, cypher.execute, one
-            )
+            async def read(query: str, values: dict):
+                columns, rows, _ = await cypher.execute(query, values, role, roles=[role])
+                return columns, rows
+
+            await written(parse_cypher_write(query), WriteTranslator(graph), params, read, one)
             return sum(counts)
 
         return run
@@ -560,6 +565,115 @@ class TestInAWritesWhere:
         for asked in ("id(n.vet_id) = 1", "id(m) = 1"):
             with pytest.raises(CypherWriteParseError):
                 await write(f"MATCH (n:Pet) WHERE {asked} DELETE n")
+
+    @staticmethod
+    def _vets(reads) -> dict:  # noqa: F811
+        return dict(reads.execute("SELECT name, vet_id FROM pg.public.pets").fetchall())
+
+    @pytest.mark.parametrize(
+        ("test", "names", "set_on"),
+        [
+            # An item named as a column, or as the matched node, is the item, never the column.
+            ("any(name IN $names WHERE name = n.name)", ["rex", "kit"], {"rex", "kit"}),
+            ("any(n IN $names WHERE n = 'tom') AND n.species = 'cat'", ["tom"], {"tom", "kit"}),
+            ("none(x IN $names WHERE x = n.name)", ["rex", "kit"], {"fido", "tom"}),
+            ("single(x IN $names WHERE x = n.name)", ["rex", "rex", "tom"], {"tom"}),
+            ("all(x IN $names WHERE x <> n.name)", ["rex"], {"fido", "tom", "kit"}),
+            ("n.name IN [x IN $names | toLower(x)]", ["REX", "Tom"], {"rex", "tom"}),
+            ("size([x IN $names WHERE x = n.name]) = 1", ["fido", "x"], {"fido"}),
+            ("reduce(s = '', x IN $names | s + x) = n.name", ["ki", "t"], {"kit"}),
+        ],
+    )
+    async def test_a_list_in_the_where_of_a_set(self, write, reads, test, names, set_on):  # noqa: F811
+        before = self._vets(reads)
+        assert await write(f"MATCH (n:Pet) WHERE {test} SET n.vet_id = 12", names=names) == len(
+            set_on
+        )
+        assert self._vets(reads) == {k: 12 if k in set_on else v for k, v in before.items()}
+
+    async def test_a_list_in_the_where_of_a_delete(self, write, state, reads):  # noqa: F811
+        rex = await _id(state, "Pet|1")
+        assert (
+            await write("MATCH (n:Pet) WHERE any(x IN $ids WHERE x = id(n)) DELETE n", ids=[rex])
+            == 1
+        )
+        assert (
+            await write(
+                "MATCH (n:Pet) WHERE any(species IN $s WHERE species = n.species) DELETE n",
+                s=["cat"],
+            )
+            == 2
+        )
+        assert self._names(reads) == ["fido"]
+
+    @staticmethod
+    def _likes(cypher, reads) -> None:  # noqa: F811
+        """LIKES: a relationship from Pet to Vet a junction backs, in both roles' graphs."""
+        from provisa.gql.label_map import JunctionMapping, RelationshipMapping
+
+        reads.execute("CREATE TABLE pg.public.likes (pet_id INTEGER, vet_id INTEGER)")
+        likes = RelationshipMapping(
+            rel_type="LIKES",
+            source_label="Pet",
+            target_label="Vet",
+            join_source_column="id",
+            join_target_column="id",
+            field_name="likes",
+            via=JunctionMapping(
+                catalog_name="pg",
+                schema_name="public",
+                table_name="likes",
+                type_name="likes",
+                source_columns=("pet_id",),
+                target_columns=("vet_id",),
+                source_types=(("integer", "integer"),),
+                target_types=(("integer", "integer"),),
+            ),
+        )
+        for graph in cypher.graphs.values():
+            graph.relationships["LIKES"] = likes
+
+    @staticmethod
+    def _liked(reads) -> set:  # noqa: F811
+        return set(reads.execute("SELECT pet_id, vet_id FROM pg.public.likes").fetchall())
+
+    async def test_a_relationship_create_takes_the_where_of_its_match(
+        self,
+        write,
+        state,  # noqa: F811
+        cypher,  # noqa: F811
+        reads,  # noqa: F811
+    ):
+        self._likes(cypher, reads)
+        tom, bo = await _id(state, "Pet|3"), await _id(state, "Vet|11")
+        query = (
+            "MATCH (a:Pet), (b:Vet) WHERE id(a) = $a AND elementId(b) = toString($b) "
+            "CREATE (a)-[:LIKES]->(b)"
+        )
+        assert await write(query, a=tom, b=bo) == 1
+        assert self._liked(reads) == {(3, 11)}
+        query = (
+            "MATCH (a:Pet), (b:Vet) WHERE a.vet_id = b.id AND any(x IN $names WHERE x = a.name) "
+            "CREATE (a)-[:LIKES]->(b)"
+        )
+        assert await write(query, names=["rex", "kit"]) == 2
+        assert self._liked(reads) == {(3, 11), (1, 10), (4, 11)}
+        # No node matched: nothing is written.
+        assert await write("MATCH (a:Pet), (b:Vet) WHERE id(a) = -1 CREATE (a)-[:LIKES]->(b)") == 0
+
+    async def test_a_relationship_is_created_only_from_the_rows_the_role_reads(
+        self,
+        write,
+        cypher,  # noqa: F811
+        reads,  # noqa: F811
+    ):
+        self._likes(cypher, reads)
+        query = (
+            "MATCH (a:Pet), (b:Vet) WHERE a.name IN ['rex', 'tom'] AND b.name = 'ada' "
+            "CREATE (a)-[:LIKES]->(b)"
+        )
+        assert await write(query, role="dog_reader") == 1  # tom is no row dog_reader reads
+        assert self._liked(reads) == {(1, 10)}
 
 
 async def test_distinct_nodes_of_a_compound_key_are_each_counted(ask):
