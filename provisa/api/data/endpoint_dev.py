@@ -295,20 +295,40 @@ async def _written_integers(result) -> list[bool]:  # REQ-1867, REQ-1961
 
 
 async def _typed_rows(result) -> list[list]:  # REQ-1867, REQ-1961
-    """The result's rows, each integer column's value as the number it is, and each element of an
-    array of decimals as a decimal is written (REQ-2171)."""
+    """The result's rows, each integer column's value as the number it is, each element of an
+    array of decimals as a decimal is written (REQ-2171), and each value of a column the engine
+    types JSON that it hands over as its text (DuckDB's JSON) as the JSON that text holds, as the
+    answer's other formats write it (REQ-1965)."""
+    from provisa.compiler.sql_types import ColumnRef, is_json_type
+    from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.executor.money_typing import decimal_arrays, decimal_elements
-    from provisa.executor.serialize import integer_value
+    from provisa.executor.serialize import column_value, integer_value
 
     integers = await _written_integers(result)
     arrays = await decimal_arrays(result, result.result_shape)
     names = result.column_names
-    if not any(integers) and not any(arrays):
+    types = result.column_types or [None] * len(names)
+    exact = exact_decimals()
+    jsons = [
+        ColumnRef(None, name, name, None, json=True, exact_decimals=exact)
+        if is_json_type(None if t is None else str(t))
+        else None
+        for name, t in zip(names, types, strict=True)
+    ]
+    if not any(integers) and not any(arrays) and not any(jsons):
         return [list(row) for row in result.rows]
     return [
         [
-            integer_value(v, name) if integer else decimal_elements(v) if array else v
-            for v, name, integer, array in zip(row, names, integers, arrays, strict=True)
+            integer_value(v, name)
+            if integer
+            else decimal_elements(v)
+            if array
+            else column_value(v, json)
+            if json is not None and isinstance(v, str)
+            else v
+            for v, name, integer, array, json in zip(
+                row, names, integers, arrays, jsons, strict=True
+            )
         ]
         for row in result.rows
     ]
