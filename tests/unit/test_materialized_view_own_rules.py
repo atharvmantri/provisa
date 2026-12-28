@@ -12,7 +12,7 @@
 and row rules. What it is built from is not its readers' to be judged by, and it is read from its
 stored rows whatever their age. A plain view stores nothing, so its inputs' rules hold."""
 
-# Requirements: REQ-086, REQ-1922, REQ-2224, REQ-2253
+# Requirements: REQ-086, REQ-603, REQ-1922, REQ-2224, REQ-2253
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.compiler.sql_types import JoinMeta
 from provisa.core.models import READ_WAIT_NO_ROWS
 from provisa.mv.models import MVStatus
 from provisa.security import selected_domains
@@ -30,6 +31,8 @@ from tests.unit.test_stored_view_readers import (  # noqa: F401
     EVERY,
     PEOPLE,
     STORED,
+    TOP,
+    VIEW,
     model,
 )
 
@@ -161,6 +164,34 @@ async def test_the_domain_filter_judges_it_and_not_its_inputs(
     with selected_domains.within(frozenset({"hr"})):
         with pytest.raises(PermissionError, match="outside the domains selected"):
             await _names(model, language, "analyst")
+
+
+def _relate(model, monkeypatch, source: int, target: int) -> None:  # noqa: F811
+    """Register, for the analyst, the one relationship ``source``.id = ``target``.id."""
+    ctx = model.state.contexts["analyst"]
+    by_id = {meta.table_id: meta for meta in ctx.tables.values()}
+    join = JoinMeta(
+        source_column="id",
+        target_column="id",
+        source_column_type="integer",
+        target_column_type="integer",
+        target=by_id[target],
+        cardinality="many-to-one",
+    )
+    monkeypatch.setattr(ctx, "joins", {(by_id[source].type_name, "related"): join})
+
+
+async def test_it_is_joined_along_its_own_relationships(model, monkeypatch):  # noqa: F811
+    """REQ-603: a registered view is its own table. A relationship of the table its key comes from
+    is that table's; one registered on the view is the view's."""
+    _publish(model, monkeypatch)
+    _publish(model, monkeypatch, "sales.top", _TOP_SQL)
+    joined = "SELECT c.id, t.customer_name FROM sales.customer c JOIN sales.top t ON t.id = c.id"
+    _relate(model, monkeypatch, PEOPLE, TOP)
+    with pytest.raises(PermissionError, match="no approved relationship"):
+        await model.sql("analyst", joined)
+    _relate(model, monkeypatch, VIEW, TOP)
+    assert await model.sql("analyst", joined) == STORED
 
 
 async def test_one_never_built_says_so(model, monkeypatch):  # noqa: F811
