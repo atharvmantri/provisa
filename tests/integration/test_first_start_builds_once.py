@@ -16,8 +16,8 @@ change the build reads, and the model is not built again for it. A real server (
 DuckDB engine and SQLite source, a control plane of its own) is started; once the check has recorded
 the types and the server has settled, it has built its model exactly once, at boot.
 
-What a start costs is recorded as junit properties, on a pass and on a failure: start to ready, and
-start to the first read the compiled adapter answered."""
+What a start costs is told as a warning, in the run's summary on a pass and on a failure: start to
+ready, start to the first read the compiled adapter answered, and each build with its seconds."""
 
 # Requirements: REQ-2320, REQ-1914, REQ-2403
 
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import tempfile
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +80,7 @@ def _listed(plane: Any, org_id: str) -> list[tuple[str, str | None]]:
     return [(r[0], r[1]) for r in rows]
 
 
-def test_a_first_start_builds_the_model_once(record_property) -> None:
+def test_a_first_start_builds_the_model_once() -> None:
     from tests.integration.isolated_server import IsolatedServer
     from tests.integration.worker_boot_harness import model_settled
 
@@ -97,22 +98,24 @@ def test_a_first_start_builds_the_model_once(record_property) -> None:
         server.start()
         try:
             ready_s = time.monotonic() - started
-            record_property("start_to_ready_s", round(ready_s, 2))
             with httpx.Client(base_url=server.base_url, timeout=60.0) as client:
                 kept_s = _first_kept(client, started)
-                record_property("start_to_first_kept_read_s", round(kept_s, 2))
                 model_settled(server.base_url)
                 assert server.plane is not None
                 listed = _listed(server.plane, server.org_id)
                 builds = client.get("/test/builds").json()
                 # Asked again once settled: a kept read answered after the check recorded the types.
                 again = _first_kept(client, time.monotonic())
-                record_property("settled_to_kept_read_s", round(again, 2))
         finally:
             server.stop_process()
 
     built = [b for b in builds if b["outcome"] == "built"]
-    record_property("builds", [(b["cause"], round(b["took_s"], 2)) for b in built])
+    # The measured times, in the run's warnings summary whether the test passes or fails.
+    warnings.warn(
+        f"first start: ready {ready_s:.2f}s, first kept read {kept_s:.2f}s, kept read once "
+        f"settled {again:.2f}s, builds {[(b['cause'], round(b['took_s'], 2)) for b in built]}",
+        stacklevel=1,
+    )
     # The check ran and recorded every column's type: the change the second build was made for.
     assert listed and all(listed_type is not None for _, listed_type in listed), listed
     assert [b["cause"] for b in built] == ["boot"], builds
