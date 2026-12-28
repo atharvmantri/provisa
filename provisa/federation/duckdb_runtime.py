@@ -741,7 +741,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         refuses instead of waiting"), where 1.5 waited: the engine's shared connection is reached
         from many request threads at once, so nothing but its cursors runs on it. Every statement
         here acts on the instance (ATTACH, a view, a schema, a secret, SET GLOBAL), which a cursor
-        reaches as the connection does."""
+        reaches as the connection does. A statement the Rust driver keeps prepared from before it is
+        prepared again."""
         cur = open_cursor(self._con)
         try:
             if params is None:
@@ -750,12 +751,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 cur.execute(sql, params)
         finally:
             close_cursor(cur)
-
-    def _detach_database(self, alias: str) -> None:
-        """DETACH ``alias``, once no statement the Rust driver keeps prepared may hold on to it."""
         if self._driver is not None:
             self._driver.forget_statements()
-        self._on_instance(f"DETACH {ident(alias)}")
 
     def _load_extension(self, extension: str) -> None:
         """load_extension on a cursor of its own (:meth:`_on_instance`): a LOAD and its SET
@@ -922,7 +919,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if alias not in self._unreachable:  # else it is detached already (_set_aside_unreachable)
             retired = alias in self._raw_attach_ddl and self._catalog_gate.retire(alias)
             if not retired:
-                self._detach_database(alias)
+                self._on_instance(f"DETACH {ident(alias)}")
         for base in [b for b, named in self._attached_as.items() if named == alias]:
             del self._attached_as[base]
         self._unreachable.pop(alias, None)
@@ -974,7 +971,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     )
                     self._on_instance(probe.limit(0).sql("duckdb", normalize_functions=False))
                 except duckdb.IOException as exc:
-                    self._detach_database(alias)
+                    self._on_instance(f"DETACH {ident(alias)}")
                     self._raw_attached.discard(alias)
                     self._unreachable[alias] = self._raw_attach_ddl[alias]
                     gone.append(alias)
@@ -1365,7 +1362,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     yield
                     return
                 with request_deadline.holding(
-                    lambda: self._detach_database(raw_alias),
+                    lambda: self._on_instance(f"DETACH {ident(raw_alias)}"),
                     lambda: self._on_instance(self._raw_attach_ddl[raw_alias]),
                 ):
                     yield
@@ -2514,7 +2511,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def _let_retired_go(self, alias: str) -> None:
         """Detach an attach kept for the results open at its replacement, the last of them ended."""
-        self._detach_database(alias)
+        self._on_instance(f"DETACH {ident(alias)}")
         self._let_file_go(alias)
 
     def close(self) -> None:
@@ -2532,7 +2529,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # in a process-wide registry that only a DETACH empties, so a close alone leaves the
             # pool's sessions signed in to the server for the life of the process (R511-S6A).
             for raw_alias in sorted(self._raw_attached):
-                self._detach_database(raw_alias)
+                self._on_instance(f"DETACH {ident(raw_alias)}")
                 self._raw_attached.discard(raw_alias)
             for raw_alias in list(self._file_holders):
                 self._let_file_go(raw_alias)

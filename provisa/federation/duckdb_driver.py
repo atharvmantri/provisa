@@ -30,6 +30,7 @@ from collections.abc import Generator, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import duckdb
 import sqlglot.expressions as exp
 
 from provisa.codehost.duckdb_sql import engine_error
@@ -161,7 +162,12 @@ class Lease:
             driver._lib.provisa_driver_free(why)
         if outcome == _NOT_PREPARED:
             return None
-        raise engine_error(OSError(told))
+        failed = engine_error(OSError(told))
+        if isinstance(failed, OSError):
+            # What an extension throws in its own words, which DuckDB's C API opens with a kind of
+            # its own and the Python driver raises as they are.
+            failed = duckdb.Error(told.removeprefix("Invalid Error: "))
+        raise failed
 
     def interrupt(self) -> None:
         """Ends the statement running, from any thread; nothing once the lease is closed."""
@@ -223,9 +229,15 @@ class RustDriver:
         """The driver loaded through ``cur`` into its database with a pool of ``connections``. None
         where the extension does not load: the Python driver makes the call, as REQ-2404 says
         ("until then the call is the Python driver's"), and the log says why, once."""
-        macro = exp.to_identifier(_POOL_MACRO).sql("duckdb")
+        macro = exp.to_table(_POOL_MACRO)
+        told = exp.Create(
+            this=exp.UserDefinedFunction(this=macro.copy(), wrapped=True),
+            kind="MACRO",
+            replace=True,
+            expression=exp.Literal.number(connections),
+        )
         with _loading:
-            cur.execute(f"CREATE OR REPLACE MACRO {macro}() AS {int(connections)}")
+            cur.execute(told.sql("duckdb"))
             try:
                 load_extension(cur, DRIVER_EXTENSION)
                 lib = _library(str(repository_file(cur, DRIVER_EXTENSION)))
@@ -237,7 +249,7 @@ class RustDriver:
                     log.warning("DuckDB's Python driver runs the engine's kept reads: %s", why)
                 return None
             finally:
-                cur.execute(f"DROP MACRO {macro}")
+                cur.execute(exp.Drop(tables=[macro], kind="MACRO").sql("duckdb"))
         if pool is None:
             raise RuntimeError(
                 "this LOAD of provisa_driver opened no pool: the database had it already"
@@ -274,7 +286,8 @@ class RustDriver:
         return last
 
     def forget_statements(self) -> None:
-        """Let go of the kept statements, before a database they may read is detached."""
+        """Let go of the kept statements: DuckDB prepares one again itself where a table or a file
+        it reads has changed, and not where a function or a setting has."""
         self._lib.provisa_driver_forget(self._pool)
 
     def close(self) -> int:

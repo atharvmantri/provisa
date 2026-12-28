@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import psycopg
 import pyarrow as pa
 import pytest
 import sqlglot
@@ -249,7 +250,7 @@ def test_every_kind_of_value_has_pythons_columns(con, driver, kind, shape):
     sql = f"SELECT {_SHAPES[shape].format(v=value)} AS v FROM range(3)"
     rust, python = _ran(driver, sql), _python(con, sql)
     assert rust.schema.equals(python.schema, check_metadata=True)
-    assert rust.to_pydict().__repr__() == python.to_pydict().__repr__()
+    assert rust.equals(python) or (kind == "nan" and str(rust) == str(python))
 
 
 @pytest.mark.parametrize("rows", [0, 1, 2048, 2049, 100_000])
@@ -490,10 +491,50 @@ def test_a_source_file_is_let_go_when_it_is_detached(runtime, leases, tmp_path):
     for value in (7, 8):
         runtime._con.execute(f"ATTACH '{file}' AS src (READ_ONLY)")
         assert [runtime.run_kept(statement).rows for _ in range(2)] == [[(value,)]] * 2
-        runtime._detach_database("src")
+        runtime._on_instance("DETACH src")
         code = f"import duckdb; duckdb.connect({str(file)!r}).execute('UPDATE t SET a = 8')"
         subprocess.run([sys.executable, "-c", code], check=True, capture_output=True)
     assert len(leases) >= 2
+
+
+def test_a_function_replaced_on_the_engine_is_the_next_reads(runtime, leases):
+    """DuckDB prepares a kept statement again where a table has changed, and not a function."""
+    runtime._on_instance("CREATE MACRO memory.main.told() AS 1")
+    statement = _bound("SELECT memory.main.told() AS n")
+    assert [runtime.run_kept(statement).rows for _ in range(2)] == [[(1,)]] * 2
+    runtime._on_instance("CREATE OR REPLACE MACRO memory.main.told() AS 2")
+    assert runtime.run_kept(statement).rows == [(2,)]
+    assert [ran for _, ran in leases] == [True, True]
+
+
+@pytest.mark.parametrize("name", ["more rows", "another type"])
+def test_a_sources_own_error_is_told_in_its_words(runtime, leases, postgres):  # noqa: F811
+    """The PostgreSQL extension throws it with no kind of DuckDB's."""
+    with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
+        conn.execute("CREATE TABLE public.told_by_rust AS SELECT 1 AS a")
+        try:
+            duckdb_extensions.load_extension(runtime._con.cursor(), "postgres")
+            runtime._on_instance(f"ATTACH '{postgres.dsn()}' AS pg (TYPE postgres, READ_ONLY)")
+            statement = _bound("SELECT a FROM pg.public.told_by_rust")
+            assert [runtime.run_kept(statement).rows for _ in range(2)] == [[(1,)]] * 2
+        finally:
+            conn.execute("DROP TABLE public.told_by_rust")
+    raised = _raised(lambda: runtime.run_kept(statement).rows)
+    assert [ran for _, ran in leases] == [True, False]
+    assert raised == _raised(lambda: runtime.run_sync(statement).rows)
+    assert "told_by_rust" in raised[1]
+
+
+def test_a_file_rewritten_under_a_kept_statement_is_read_anew(runtime, leases, tmp_path, name):
+    file = tmp_path / "f.parquet"
+    write = f"COPY (SELECT {{}}) TO '{file}' (FORMAT parquet)"
+    duckdb.connect().execute(write.format("1 AS a"))
+    statement = _bound(f"SELECT a FROM read_parquet('{file}') WHERE a <> '0'")
+    assert [runtime.run_kept(statement).rows for _ in range(2)] == [[(1,)]] * 2
+    after = {"more rows": "unnest([7, 8]) AS a", "another type": "'x' AS a"}[name]
+    duckdb.connect().execute(write.format(after))
+    assert runtime.run_kept(statement).rows == runtime.run_sync(statement).rows
+    assert len(leases) == 2
 
 
 def test_an_engine_closed_over_an_open_result_ends_it_and_lets_its_file_go(

@@ -306,10 +306,30 @@ unsafe fn refused(api: &Api, mut data: P) -> Option<String> {
 impl Pool {
     /// Runs `sql` on the lent connection: the outcome, and DuckDB's error.
     unsafe fn run(&self, slot: &Slot, sql: &CStr, values: &[Value]) -> (c_int, String) {
-        let api = &self.api;
         let mut work = locked(&slot.work);
-        work.end_result(api);
-        let statement = match work.prepared(api, sql) {
+        let kept = work.statements.contains_key(sql.to_bytes());
+        let answered = work.run(&self.api, sql, values);
+        if !kept || answered.0 != FAILED || answered.1.starts_with(INTERRUPTED) {
+            return answered;
+        }
+        // What the statement read when it was prepared may be gone since (a source's table dropped
+        // or altered): it is prepared anew, as the Python driver prepares each run, and what that
+        // answers is the answer. No row of the failed run was handed on.
+        if let Some(mut stale) = work.statements.remove(sql.to_bytes()) {
+            (self.api.destroy_prepare)(&mut stale.prepared);
+        }
+        work.run(&self.api, sql, values)
+    }
+}
+
+/// How DuckDB's error of an interrupted statement begins.
+const INTERRUPTED: &str = "INTERRUPT Error";
+
+impl Work {
+    /// Runs `sql`: the outcome, and DuckDB's error.
+    unsafe fn run(&mut self, api: &Api, sql: &CStr, values: &[Value]) -> (c_int, String) {
+        self.end_result(api);
+        let statement = match self.prepared(api, sql) {
             Ok(statement) => statement,
             Err(why) => return (NOT_PREPARED, why),
         };
@@ -331,7 +351,7 @@ impl Pool {
             return failure;
         }
         let options = (api.result_get_arrow_options)(&mut result);
-        let running = work.running.insert(Running { result, options, first: null_mut(), ended: false });
+        let running = self.running.insert(Running { result, options, first: null_mut(), ended: false });
         // The statement has begun, and does its work as its rows are asked for: the first are asked
         // for here, as the Python driver's reader does, so what goes wrong before any row is this
         // call's to tell and the request's deadline ends it here.
@@ -341,7 +361,7 @@ impl Pool {
                 (DONE, String::new())
             }
             Err(why) => {
-                work.end_result(api);
+                self.end_result(api);
                 (FAILED, why)
             }
         }
