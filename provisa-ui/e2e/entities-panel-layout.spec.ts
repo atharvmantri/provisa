@@ -183,6 +183,7 @@ const GOLDEN = {
   ],
   hidden_count: 1,
   domains: ["crm", "finance"],
+  built: true,
 };
 
 const TYPES = {
