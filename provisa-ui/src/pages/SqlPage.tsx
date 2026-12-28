@@ -9,6 +9,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
@@ -860,6 +861,7 @@ export function SqlPage() {
       return;
     }
     setNoQueryTab(null);
+    void noteQueryRun();
     const aliased = autoAliasConflicts(sqlText);
     if (aliased !== sqlText) setSqlText(aliased);
     // The run's results go to the tab that started it, whichever is active when they arrive.
