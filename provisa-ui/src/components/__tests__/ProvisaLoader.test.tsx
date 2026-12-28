@@ -12,10 +12,9 @@
 // Mantine's Loader type, so every Loader, the page loader and a loading button draw the Provisa
 // mark in the theme colour, and reduced motion makes it pulse instead of spin.
 
-import { Button, Loader, MantineProvider } from "@mantine/core";
-import { render, screen, waitFor } from "@testing-library/react";
+import { Button, Loader } from "@mantine/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { theme } from "../../theme/theme";
+import { render, screen, waitFor } from "../../test-utils/render";
 import { PageLoading } from "../PageLoading";
 
 const prefersReduced = (reduce: boolean) =>
@@ -33,8 +32,8 @@ const prefersReduced = (reduce: boolean) =>
       }) as MediaQueryList,
   );
 
-const inTheme = (ui: React.ReactNode) =>
-  render(<MantineProvider theme={theme}>{ui}</MantineProvider>);
+// The app's own providers: its theme (which registers the loader) and its i18n.
+const inTheme = (ui: React.ReactElement) => render(ui);
 
 describe("the Provisa loader", () => {
   afterEach(() => vi.restoreAllMocks());
