@@ -4474,11 +4474,13 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
 class _CompiledWrite:  # REQ-2100, REQ-039, REQ-913
     """What a write's plan reads of the governed statement on the compiled path (a GraphQL
     mutation, a Cypher write), as :class:`_Governed` holds it on the raw-SQL path: its text, its
-    tree (the governed statement itself, of which ``governed_semantic`` is the text), the role,
-    the tables it reads and the role's governance and compilation contexts."""
+    tree (the governed statement itself, of which ``governed_semantic`` is the text), the
+    statement before governance (``parsed``), the role, the tables it reads and the role's
+    governance and compilation contexts."""
 
     governed_semantic: str
     tree: Any
+    parsed: Any
     role_id: str
     table_ids: tuple[int, ...]
     gov_ctx: Any
@@ -4658,8 +4660,12 @@ async def _keyed_write_plan(
                 "by its keys"
             )
     two = split(tree, key, dict(gov_ctx.all_columns[table_id]))
-    if state.source_dialects.get(target_source) != "duckdb":
-        refuse_session_user(two, across=bool(elsewhere))
+    refuse_session_user(
+        two,
+        governed.parsed,
+        across=bool(elsewhere),
+        own_user=state.source_dialects.get(target_source) == "duckdb",
+    )
     if elsewhere:
         # The terms reading another source were applied by the key read; the target cannot read
         # those tables, so the write by key does not carry them, and holds instead each target
@@ -9931,7 +9937,9 @@ async def _route_compiled(
         async def _read_keys(read_tree: Any, given: list | None = exec_params) -> _Plan:
             return await _routed_step(read_tree, given)
 
-        _written = _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx, ctx)
+        _written = _CompiledWrite(
+            governed_sql, governed_tree, _compiled_tree, role_id, table_ids, gov_ctx, ctx
+        )
         if is_code_table(state, _written_table_id):
             # REQ-2100: a GraphQL mutation or a Cypher write on a code table, carried out by its
             # bound command.

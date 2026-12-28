@@ -539,21 +539,80 @@ def check_values(two: TwoStepWrite, params: list | None) -> None:
         _read_over(two.over, [], params, [])
 
 
-def refuse_session_user(two: TwoStepWrite, *, across: bool) -> None:
-    """Refuse by name (V006) a write that asks who the session's user is where its source is not
-    what answers: in the query over the rows it returns, read in this process, and, ``across``
-    sources, in its key read, which the engine reads: each would be told its own user."""
-    read = [two.over.query] if two.over is not None else []
+#: What asks who the session's user is, and which database and schema it is in, by its name.
+_USERS: dict[type[exp.Expr], str] = {
+    exp.CurrentUser: "current_user",
+    exp.SessionUser: "session_user",
+    exp.CurrentRole: "current_role",
+}
+_PLACES: dict[type[exp.Expr], str] = {
+    exp.CurrentSchema: "current_schema",
+    exp.CurrentDatabase: "current_database",
+    exp.CurrentCatalog: "current_catalog",
+}
+#: The user's names sqlglot reads as a column: PostgreSQL reads one as a column only where it is
+#: quoted or qualified.
+_USER_COLUMNS = frozenset({"user", "current_role"})
+
+
+def _session_names(query: exp.Expr, *, users: bool) -> list[str]:
+    """The names ``query`` asks its session's database and schema by, and, with ``users``, its
+    user. A call qualified by ``pg_catalog`` is one sqlglot does not know, read by its name."""
+    kinds = {**_PLACES, **_USERS} if users else _PLACES
+    names: list[str] = []
+    for node in query.walk():
+        if type(node) in kinds:
+            names.append(kinds[type(node)])
+        elif isinstance(node, exp.Anonymous) and node.name.lower() in _PLACES.values():
+            names.append(node.name.lower())
+    return names
+
+
+def _user_columns(query: exp.Expr) -> list[str]:
+    """The names of :data:`_USER_COLUMNS` ``query`` asks its session's user by."""
+    return [
+        column.name.lower()
+        for column in query.find_all(exp.Column)
+        if column.args.get("table") is None
+        and isinstance(column.this, exp.Identifier)
+        and not column.this.quoted
+        and column.name.lower() in _USER_COLUMNS
+    ]
+
+
+def refuse_session_user(
+    two: TwoStepWrite, asked: exp.Expr, *, across: bool, own_user: bool
+) -> None:
+    """Refuse by name (V006) a write that asks who the session's user is, or which database or
+    schema it is in, where its source is not what answers: in the query over the rows it returns,
+    read in this process, and, ``across`` sources, in its key read, which the engine reads: each
+    would be told its own. ``own_user``: the source names its user as those do (a DuckDB source),
+    so the user is not refused.
+
+    ``asked`` is the statement before governance. The key read holds the row rules and masks too:
+    a name they alone ask is not told, nor that they ask one."""
+    target = _target_name(two.write)
+    told: list[str] = []
+    if two.over is not None:
+        # The statement's own query: no row rule or mask stands in it.
+        told = _session_names(two.over.query, users=not own_user)
+        if not own_user:
+            told += _user_columns(two.over.query)
+    read: list[str] = []
     if across and two.read is not None:
-        read.append(two.read)
-    for query in read:
-        asked = query.find(exp.CurrentUser, exp.SessionUser)
-        if asked is not None:
-            name = "session_user" if isinstance(asked, exp.SessionUser) else "current_user"
-            raise PermissionError(
-                f"[V006] a write to {_target_name(two.write)!r} written in two steps reads {name} "
-                "where its source does not answer it"
-            )
+        read = _session_names(two.read, users=not own_user)
+        written = set(_session_names(asked, users=not own_user))
+        told += [name for name in read if name in written]
+    if told:
+        raise PermissionError(
+            f"[V006] a write to {target!r} written in two steps reads {told[0]} where its source "
+            "does not answer it"
+        )
+    if read:
+        raise PermissionError(
+            f"[V006] a write to {target!r} that reads another source cannot be carried across "
+            "sources for this role"
+        )
 
 
 def _value(value: Any) -> exp.Expr:

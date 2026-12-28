@@ -109,6 +109,7 @@ def _governed(sql: str, *, two_steps: bool):
     return _CompiledWrite(
         governed_semantic=governed_semantic,
         tree=sqlglot.parse_one(governed_semantic, read="postgres"),
+        parsed=sqlglot.parse_one(sql, read="postgres"),
         role_id="writer",
         table_ids=(1,),
         gov_ctx=gov,

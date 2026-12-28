@@ -25,12 +25,18 @@ from dateutil.relativedelta import relativedelta
 
 from provisa.compiler.params import ParametersDoNotFit
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
-from tests.unit.test_approval_hook_holds import two  # noqa: F401
+from tests.unit.test_approval_hook_holds import _PATHS, _every_path, two  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.unit.test_row_rule_table_names_fix_16 import _planned
 from tests.unit.test_row_rule_table_names_review_15 import elsewhere  # noqa: F401
 from tests.unit.test_rule_tables_outside_the_surface import _writable
-from tests.unit.test_write_reads_governed import _ITEMS, _OTHER_ID, pg, shop  # noqa: F401
+from tests.unit.test_write_reads_governed import (  # noqa: F401
+    _ITEMS,
+    _OTHER_ID,
+    pg,
+    shop,
+    shop_by_keys,
+)
 
 _NOTES = [r[3] for r in _ITEMS]
 
@@ -213,3 +219,94 @@ async def test_the_engines_user_is_never_written_or_compared_as_the_sources(
 async def test_a_write_to_a_duckdb_source_writes_the_sessions_user(across):
     await _run(across, _ONE.replace("'x'", "current_user") + "id")
     assert _notes(across) == ["duckdb", *_NOTES[1:]]
+
+
+_PLACES = ["current_schema", "current_schema()", "current_database()", "current_catalog"]
+
+
+@pytest.fixture(params=["across", "by keys"])
+def in_two_steps(request, shop):  # noqa: F811
+    """:func:`shop`, its write beside its other table run in two steps: that table another
+    source's, or its own source refusing a write led by WITH."""
+    if request.param == "across":
+        return request.getfixturevalue("across")
+    from provisa.api import app
+
+    for table in app.state.tables:
+        table["write_refused_forms"] = ["with_write"]
+    return shop
+
+
+@pytest.mark.parametrize("item", [*_PLACES, "upper(current_schema) AS q"])
+async def test_the_database_and_schema_are_never_this_processs(in_two_steps, item):
+    name = item.partition(" AS ")[0].removeprefix("upper(").rstrip("()")
+    with pytest.raises(PermissionError, match=f"V006.*{name}"):
+        await _run(in_two_steps, f"{_ONE}{item}")
+    assert _notes(in_two_steps) == _NOTES
+
+
+@pytest.mark.parametrize("item", [*_PLACES, "pg_catalog.current_database()"])
+async def test_the_database_and_schema_beside_a_wrapped_write_are_refused(in_two_steps, item):
+    with pytest.raises(PermissionError, match="V006.*current_"):
+        await _run(in_two_steps, f"WITH u AS ({_ONE}id) SELECT id, {item} AS q FROM u")
+    assert _notes(in_two_steps) == _NOTES
+
+
+@pytest.mark.parametrize("item", ["user", "USER", "current_role"])
+async def test_the_user_by_its_other_names_is_never_this_processs(in_two_steps, item):
+    sql = f"WITH u AS ({_ONE}id) SELECT id, {item} AS q FROM u"
+    if in_two_steps.kind == "duckdb":
+        assert await _run(in_two_steps, sql) == (["id", "q"], [(1, "duckdb")])
+        return
+    with pytest.raises(PermissionError, match=f"V006.*{item.lower()}"):
+        await _run(in_two_steps, sql)
+    assert _notes(in_two_steps) == _NOTES
+
+
+@pytest.mark.parametrize("read", ['u."user"', "u.user", '"user"', "*"])
+async def test_a_column_named_as_the_user_is_is_still_read(in_two_steps, read):
+    sql = f'WITH u AS ({_ONE}note AS "user") SELECT {read} FROM u WHERE "user" = \'x\''
+    assert await _run(in_two_steps, sql) == (["user"], [("x",)])
+
+
+@pytest.mark.parametrize("item", ["current_schema", "current_database()", "current_catalog"])
+async def test_the_source_still_answers_where_it_is_the_one_read(shop_by_keys, item):  # noqa: F811
+    one_step = f"UPDATE shop.item SET note = 'x' WHERE id = 1 RETURNING {item}"
+    _, rows = await _run(shop_by_keys, one_step)
+    by_keys = _ONE.replace("'x'", f"CAST({item} AS text)") + "note"
+    assert await _run(shop_by_keys, by_keys) == (["note"], rows)
+
+
+@pytest.mark.parametrize("kind", ["postgres", "duckdb"])
+@pytest.mark.parametrize("name", ["current_schema", "current_database()", "current_catalog"])
+@pytest.mark.parametrize("part", ["set", "where"])
+async def test_the_engines_database_is_never_written_or_compared_as_the_sources(
+    elsewhere,  # noqa: F811
+    part,
+    name,
+    kind,
+):
+    elsewhere.state.source_dialects["pg"] = kind
+    _writable(elsewhere, "id > 0", "grant rows")
+    value, term = (name, "") if part == "set" else ("'x'", f" AND o.note = {name}")
+    with pytest.raises(PermissionError, match=f"V006.*{name.rstrip('()')}"):
+        await _planned(elsewhere, f"UPDATE sales.orders AS o SET note = {value} {_ACROSS}{term}")
+
+
+@pytest.mark.parametrize("by", ["grant rows", "U or D rule"])
+@pytest.mark.parametrize("name", ["current_user", "session_user", "current_schema"])
+@_every_path
+async def test_what_a_row_rule_alone_asks_is_not_told(elsewhere, path, name, by):  # noqa: F811
+    _writable(elsewhere, f"note <> {name}", by)
+    with pytest.raises(PermissionError, match="V006") as refused:
+        await _PATHS[path](elsewhere, f"UPDATE sales.orders AS o SET note = 'x' {_ACROSS}")
+    said = str(refused.value).lower()
+    assert name not in said and "rule" not in said and "note" not in said
+
+
+@_every_path
+async def test_what_the_statement_asks_is_told_and_its_row_rule_is_not(elsewhere, path):  # noqa: F811
+    _writable(elsewhere, "note <> current_user", "grant rows")
+    with pytest.raises(PermissionError, match="V006.*session_user") as refused:
+        await _PATHS[path](elsewhere, f"UPDATE sales.orders AS o SET note = session_user {_ACROSS}")
+    assert "current_user" not in str(refused.value)
