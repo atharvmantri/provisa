@@ -9,7 +9,7 @@
 
 import { beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor } from "../../../test-utils/render";
+import { render, screen, waitFor, within } from "../../../test-utils/render";
 import type { EntityDetail, TermGrounding } from "../../../api/entities";
 
 const api = vi.hoisted(() => ({
@@ -117,12 +117,16 @@ const PARTY: EntityDetail = {
 const CANONICAL = { name: "Canonical sources" };
 const EMAIL_PLACE = { table_id: 1, column_name: "email" };
 const NAME_PLACE = { table_id: 1, column_name: "full_name" };
-const option = (name: RegExp) => screen.findByRole("option", { name });
+/** Picks ``name`` in the list ``box`` opens; jsdom lays nothing out, so an open list reads hidden. */
+async function pick(box: HTMLElement, name: RegExp) {
+  await userEvent.click(box);
+  const list = document.getElementById(box.getAttribute("aria-controls") ?? "");
+  await userEvent.click(within(list!).getByRole("option", { name, hidden: true }));
+}
 const chosen = () => api.updateEntity.mock.lastCall![1].canonical;
 
 async function setRole(column: string, role: RegExp) {
-  await userEvent.click(screen.getByTestId(`entity-edit-role-1.${column}`));
-  await userEvent.click(await option(role));
+  await pick(screen.getByTestId(`entity-edit-role-1.${column}`), role);
 }
 const edit = (entity: EntityDetail = PARTY) =>
   render(<EntityEditForm entity={entity} onCancel={vi.fn()} onSaved={vi.fn()} />);
@@ -141,8 +145,7 @@ beforeEach(() => {
 it("makes a column canonical in the save that gives it its role", async () => {
   edit();
   await setRole("full_name", /^Name$/);
-  await userEvent.click(screen.getByRole("combobox", CANONICAL));
-  await userEvent.click(await option(/full_name/));
+  await pick(screen.getByRole("combobox", CANONICAL), /full_name/);
   await save();
   expect(api.confirmGroundingRole.mock.invocationCallOrder[0]).toBeLessThan(
     api.updateEntity.mock.invocationCallOrder[0],
@@ -152,7 +155,7 @@ it("makes a column canonical in the save that gives it its role", async () => {
 
 it("leaves out a column whose role was taken away", async () => {
   edit();
-  await setRole("email", /not a source/i);
+  await setRole("email", /^Leave out$/);
   await save();
   expect(chosen()).toEqual([]);
 });
@@ -161,8 +164,7 @@ it("leaves out a column whose new role waits for approval", async () => {
   api.confirmGroundingRole.mockResolvedValue({ requested: 4 });
   edit();
   await setRole("full_name", /^Name$/);
-  await userEvent.click(screen.getByRole("combobox", CANONICAL));
-  await userEvent.click(await option(/full_name/));
+  await pick(screen.getByRole("combobox", CANONICAL), /full_name/);
   await save();
   expect(chosen()).toEqual([EMAIL_PLACE]);
 });
