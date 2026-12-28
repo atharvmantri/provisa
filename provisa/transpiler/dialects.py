@@ -35,7 +35,7 @@ from sqlglot.dialects.redshift import Redshift as _Redshift
 from sqlglot.dialects.risingwave import RisingWave as _RisingWave
 from sqlglot.tokenizer_core import TokenizerCore
 
-from provisa.transpiler import oracle_dialect, sqlglot_ext
+from provisa.transpiler import keyword_calls, oracle_dialect, sqlglot_ext
 from provisa.transpiler.pg_syntax import quoted_call_sql
 from provisa.transpiler.semantic_dialect import keyword_lambda_sql
 
@@ -127,7 +127,17 @@ class DuckDB(_DuckDB):
     Parser = sqlglot_ext.ProvisaDuckDBParser
 
     class Generator(_DuckDB.Generator):  # type: ignore[name-defined,misc]
+        """DuckDB's generator, each keyword that is a value written as a call (keyword_calls)."""
+
+        TRANSFORMS: dict[type[exp.Expr], Any] = {
+            **_DuckDB.Generator.TRANSFORMS,
+            **keyword_calls.DUCKDB_TRANSFORMS,
+        }
         lambda_sql = keyword_lambda_sql
+
+        def anonymous_sql(self, expression: exp.Anonymous) -> str:
+            written = keyword_calls.duckdb_macro_sql(self, expression)
+            return super().anonymous_sql(expression) if written is None else written
 
 
 class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,misc]
