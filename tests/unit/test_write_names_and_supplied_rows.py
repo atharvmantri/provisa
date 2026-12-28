@@ -77,6 +77,40 @@ async def test_a_conflict_update_writes_a_column_not_read_whole_into_itself(
     assert shop.items() == [_ITEMS[0], (2, "b", "a", "n", pin), _ITEMS[2]]
 
 
+@pytest.mark.parametrize("role", ["reader", "masked"])
+@pytest.mark.parametrize(
+    "listed",
+    [
+        "(note, pin) = (EXCLUDED.note, EXCLUDED.pin)",
+        "(note, pin) = ROW(EXCLUDED.note, EXCLUDED.pin)",
+        "(pin) = (EXCLUDED.pin), note = EXCLUDED.note",
+        "(pin) = ROW(EXCLUDED.pin), (note) = (EXCLUDED.note)",
+    ],
+)
+async def test_a_conflict_update_writes_a_list_of_columns_each_into_itself(shop, listed, role):  # noqa: F811
+    await shop.run(_SUPPLIED["a value"] + _CONFLICT + listed, role)
+    assert shop.items() == [_ITEMS[0], (2, "b", "a", "n", "k"), _ITEMS[2]]
+
+
+@pytest.mark.parametrize("role", ["reader", "masked"])
+@pytest.mark.parametrize(
+    "listed",
+    [
+        "(note, pin) = (EXCLUDED.pin, EXCLUDED.note)",
+        "(pin, note) = ROW(EXCLUDED.pin, EXCLUDED.pin)",
+        "(note, pin) = (EXCLUDED.note, EXCLUDED.pin || '')",
+        "(note) = (EXCLUDED.pin)",
+        "(note, pin) = (EXCLUDED.note, item.pin)",
+        "(note, item.pin) = (EXCLUDED.note, EXCLUDED.pin)",
+        "(note, pin) = (EXCLUDED.pin)",
+    ],
+)
+async def test_a_conflict_update_reads_no_column_not_read_whole_through_a_list(shop, listed, role):  # noqa: F811
+    with pytest.raises(PermissionError, match="V003|V006"):
+        await shop.run(_SUPPLIED["a value"] + _CONFLICT + listed, role)
+    assert shop.items() == _ITEMS
+
+
 @pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
 @pytest.mark.parametrize("role", ["reader", "masked"])
 async def test_a_conflict_update_reads_no_value_a_trigger_supplies(shop, pg, role):  # noqa: F811

@@ -518,7 +518,7 @@ def check_over(two: TwoStepWrite) -> None:
     import duckdb
 
     try:
-        _read_over(two.over, [], None, [])
+        _read_over(two.over, [], None, [], unbound=True)
     except duckdb.Error as refused:
         raise PermissionError(
             f"[V006] the statement's query over the rows a write to {_target_name(two.write)!r} "
@@ -526,27 +526,87 @@ def check_over(two: TwoStepWrite) -> None:
         ) from refused
 
 
+def check_values(two: TwoStepWrite, params: list | None) -> None:
+    """Refuse, before anything is written, a statement whose query over the rows the write returns
+    cannot be read with the values its ``$n`` bind: one not given, or of a type the reader does not
+    hold or the query does not take. It is read with them over no rows, an error told as one over
+    the rows is (:func:`answer`); one a row alone meets is met there."""
+    if two.over is None or two.over.query.find(exp.Parameter) is None:
+        return
+    from provisa.security.source_errors import source_errors
+
+    with source_errors(of_a_role=True):
+        _read_over(two.over, [], params, [])
+
+
+def refuse_session_user(two: TwoStepWrite) -> None:
+    """Refuse by name (V006) a query over the rows the write returns that asks who the session's
+    user is: read in this process it would be told this process's, not the source's."""
+    if two.over is None:
+        return
+    asked = two.over.query.find(exp.CurrentUser, exp.SessionUser)
+    if asked is not None:
+        name = "session_user" if isinstance(asked, exp.SessionUser) else "current_user"
+        raise PermissionError(
+            f"[V006] a write to {_target_name(two.write)!r} written in two steps is read over the "
+            f"rows it returns in this process, which cannot tell the source's {name}"
+        )
+
+
+def _value(value: Any) -> exp.Expr:
+    """``value``, one a ``$n`` binds, as the query over the rows written reads it."""
+    from datetime import timedelta
+    from uuid import UUID
+
+    from dateutil.relativedelta import relativedelta
+
+    from provisa.compiler.sql_literals import literal_expr
+
+    if isinstance(value, UUID):
+        return exp.cast(exp.Literal.string(str(value)), exp.DataType.build(exp.DType.UUID))
+    if isinstance(value, (timedelta, relativedelta)):
+        return literal_expr(value)
+    try:
+        return exp.convert(value)
+    except ValueError as refused:
+        raise PermissionError(
+            f"[V006] a {type(value).__name__} value cannot be read over the rows a write in two "
+            "steps returns"
+        ) from refused
+
+
 def _read_over(
-    over: RowsRead, rows: list[tuple], params: list | None, keys: list[tuple]
+    over: RowsRead,
+    rows: list[tuple],
+    params: list | None,
+    keys: list[tuple],
+    *,
+    unbound: bool = False,
 ) -> tuple[list[str], list[tuple]]:
     """``over``'s query read over ``rows`` in an in-memory DuckDB of this process, under the
     deployment's cap (core.engine_memory), and ``keys``, the values of :attr:`RowsRead.keys`, under
-    the key-set CTE's name. ``params`` None binds each ``$n`` as NULL: the query is only being
-    checked (:func:`check_over`)."""
+    the key-set CTE's name. ``params``: the values its ``$n`` bind, None where the statement was
+    given none. ``unbound`` reads each ``$n`` as NULL: the query is only being checked, before its
+    values are known (:func:`check_over`)."""
     import pyarrow as pa
 
+    from provisa.compiler.params import ParametersDoNotFit
     from provisa.core.catalog_types import column_arrow_type
     from provisa.core.engine_memory import connect
     from provisa.transpiler.transpile import duckdb_lowered, written
 
+    given = params or []
     query = over.query.copy()
     for node in list(query.find_all(exp.Parameter)):
-        if params is None:
+        if unbound:
             node.replace(exp.null())
             continue
-        index = int(node.name) - 1
-        assert 0 <= index < len(params), f"${index + 1} is not bound"
-        node.replace(exp.convert(params[index]))
+        number = int(node.name)
+        if not 1 <= number <= len(given):
+            raise ParametersDoNotFit(
+                f"placeholder ${number} has no value ({len(given)} value(s) were sent)"
+            )
+        node.replace(_value(given[number - 1]))
     arrays = []
     for at, column in enumerate(over.columns):
         values = pa.array([row[at] for row in rows])

@@ -5167,6 +5167,8 @@ def _name_target_columns(reads: _WriteReads) -> None:
     the grant is judged on, what is written and what is read are then the one column. Left as
     written: a name inside a query of the write, which is read over governed relations and bound
     there, one another relation of the write may have, and one the table registers no column by."""
+    from provisa.compiler.write_admission import columns_set
+
     write, tid, gov_ctx = reads.write, reads.tid, reads.gov_ctx
     stored = bool(write.meta.get(STORED_NAMES))
     if isinstance(write.this, exp.Schema):
@@ -5198,15 +5200,14 @@ def _name_target_columns(reads: _WriteReads) -> None:
             col.meta.pop(_REGISTERED, None)
     conflict = write.args.get("conflict")
     for item in conflict.expressions if conflict is not None else []:
-        # Named above, both sides: ``SET c = EXCLUDED.c``.
-        value = item.expression if isinstance(item, exp.EQ) else None
-        if (
-            isinstance(value, exp.Column)
-            and folded(value.table) == "excluded"
-            and isinstance(item.this, exp.Column)
-            and value.meta.get(_REGISTERED) == item.this.name
-        ):
-            value.meta[_INTO_ITSELF] = value.meta.pop(_REGISTERED)
+        # Named above, both sides: ``SET c = EXCLUDED.c``, alone or in a list of columns.
+        for column, value in columns_set(item) or []:
+            if (
+                isinstance(value, exp.Column)
+                and folded(value.table) == "excluded"
+                and value.meta.get(_REGISTERED) == column.name
+            ):
+                value.meta[_INTO_ITSELF] = value.meta.pop(_REGISTERED)
 
 
 def _parts_assigned(write: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
