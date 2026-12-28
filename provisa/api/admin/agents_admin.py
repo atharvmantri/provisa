@@ -148,6 +148,16 @@ class AgentBody(BaseModel):
     plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
 
 
+class FixPlanBody(BaseModel):
+    """A run of the agent that answered: its conversation, and the values of the ask it was
+    started with (REQ-2479)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[dict[str, Any]] = Field(min_length=1)
+    asked: dict[str, Any] = Field(default_factory=dict)
+
+
 class SettingValuesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -327,25 +337,36 @@ async def get_agent(request: Request, name: str) -> dict:
 
 @router.get("/agent-definitions")
 async def list_definitions(request: Request) -> dict:
+    """The agents of the domains the caller may define agents in, and the one Provisa ships, an
+    example whoever may define an agent anywhere reads and copies (REQ-2465)."""
     from provisa.api.app import state
-    from provisa.core.repositories import agent as agent_repo
 
     require_capability_request(request, AGENT_RW)
     within = right_reach(getattr(request.state, "identity", None), state, AGENT_RW)
     async with _db().acquire() as conn:
-        held = await agent_repo.list_all(conn)
+        held = await ask_your_data.all_held(conn, state.roles)
     usage = await usages(_db())  # REQ-2478
     return {
         "agents": [
-            {**_definition(request, a), "known": known_as_admin_reads(a["name"], True, usage)}
+            {
+                **_definition(request, a),
+                "known": known_as_admin_reads(a["name"], True, usage),
+                "shipped": a["name"] == ask_your_data.NAME,
+            }
             for a in held
-            if within is None or a["domain_id"] in within
+            if within is None or a["name"] == ask_your_data.NAME or a["domain_id"] in within
         ]
     }
 
 
 def _definition(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
-    return {**_answer(request, agent), "hints": as_admin_reads(agent)}
+    # The shipped agent works in every domain, "No domain" (the empty id) among them; a definition
+    # names none by an empty name (models.Agent), so it is read, drawn and copied without it.
+    others = [d for d in agent["other_domains"] if d]
+    return {
+        **_answer(request, {**agent, "other_domains": others}),
+        "hints": as_admin_reads(agent),
+    }
 
 
 @router.get("/agent-definitions/{name}")
@@ -391,7 +412,8 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             stored = set() if held is None else {held["domain_id"]}
             require_right_in_domains_request(request, AGENT_RW, stored | {agent.domain_id})
             try:
-                check_command_names([command_of(agent.model_dump())])  # REQ-2478
+                # REQ-2478: its names alone are checked, which no command's hints change.
+                check_command_names([command_of(agent.model_dump(), {})])
                 await agent_repo.upsert(conn, agent)
             except agent_repo.AgentNameTaken as exc:
                 raise ApiError(409, "agents.name_taken", str(exc), name=name) from exc
@@ -421,7 +443,8 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
     """The page the definition would draw, for the live view beside its form; nothing is kept."""
     require_capability_request(request, AGENT_RW)
     agent = _checked(name, body)
-    require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
+    if name != ask_your_data.NAME:  # read as get_definition reads it
+        require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
     held = agent.model_dump()
     domains = list(dict.fromkeys([agent.domain_id, *agent.other_domains]))
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
@@ -430,6 +453,30 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
         "page": parts.page(name, {}),
         "contract": describe(parts.contract, parts.settings, domains, {}, {}),
     }
+
+
+@router.post("/agent-definitions/{name}/plan")
+async def fix_plan(request: Request, name: str, body: FixPlanBody) -> dict:
+    """Fix the plan (REQ-2479): the steps of the run ``body`` gives, as the agent's plan, for its
+    author to read, edit and save as any change of the agent. Nothing is kept here."""
+    from provisa.agents.as_command import asked_of
+    from provisa.agents.plan_fix import PlanNotFixed, fixed
+    from provisa.api.mcp.chat import ANSWER_NOW_PREFIX
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    async with _db().acquire() as conn:
+        held = await agent_repo.get(conn, name)
+    if held is None:
+        raise _not_found(name)
+    require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+    domains = [held["domain_id"], *held["other_domains"]]
+    asked = asked_of(contract_of(held), name, body.asked, domains)
+    try:
+        plan = fixed(held, body.messages, asked, ANSWER_NOW_PREFIX)
+    except PlanNotFixed as exc:
+        raise ApiError(422, "agents.plan_not_fixed", str(exc), reason=str(exc)) from exc
+    return {"plan": [step.model_dump() for step in plan.steps], "notes": plan.notes}
 
 
 @router.delete("/agent-definitions/{name}")

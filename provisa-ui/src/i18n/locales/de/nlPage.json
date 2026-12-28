@@ -25,7 +25,6 @@
     "chartOf": "{{measure}} nach {{category}}",
     "chartMeasure": "Zahl",
     "chartCategory": "Nach",
-    "chartNeeds": "Kein Diagramm: Es braucht eine numerische Spalte, die kein Schlüssel ist, und eine weitere Spalte, nach der sie dargestellt wird",
     "routeDirect": "direkt",
     "routeEngine": "föderiert",
     "routeCache": "aus dem Cache",

@@ -263,11 +263,13 @@ export function CommandsPage() {
       kind: "agent" as const,
       id: commandId("agent", a.name),
       name: a.name,
-      domainId: a.domainId,
+      // The shipped agent is of no domain of the organization's: the filter never hides it.
+      domainId: a.shipped ? null : a.domainId,
       texts: [
         a.name,
+        a.shipped ? t("nlPage.title") : null,
         a.domainId,
-        a.purpose,
+        a.shipped ? t("nlPage.subtitle") : a.purpose,
         hasPage(a) ? t("agents.hasChatPage") : t("agents.headless"),
         a.roles.join(", ") || t("restrictedToCell.noRole"),
       ],
@@ -508,11 +510,13 @@ export function CommandsPage() {
     </FormField>
   );
 
+  // The shipped agent is no command of the model, so no agent names it.
+  const ownAgents = agents.filter((a) => !a.shipped);
   const agentChoices = {
     domains: domainHints,
     roles: roles.map((r) => r.id),
-    commands: [...functions, ...webhooks, ...agents].map((c) => c.name),
-    agents,
+    commands: [...functions, ...webhooks, ...ownAgents].map((c) => c.name),
+    agents: ownAgents,
     roleNodes: roles,
   };
 
@@ -1042,7 +1046,7 @@ export function CommandsPage() {
       <AgentPanel
         key={selectedAgent.name}
         agent={selectedAgent}
-        editing={editingAgent === selectedAgent.name}
+        editing={editingAgent === selectedAgent.name && !selectedAgent.shipped}
         onEditing={(editing) => setEditingAgent(editing ? selectedAgent.name : null)}
         section={(detail.tab ?? "command") as AgentSection}
         onSection={detail.setTab}
@@ -1051,7 +1055,11 @@ export function CommandsPage() {
         mayChat={mayChat}
         onSaved={async () => void (await load())}
         onDuplicate={() =>
-          setNewAgent({ ...draftOf(selectedAgent), name: `${selectedAgent.name}_copy`, roles: [] })
+          setNewAgent({
+            ...(selectedAgent.shipped ? copyOf(selectedAgent) : draftOf(selectedAgent)),
+            name: `${selectedAgent.name}_copy`,
+            roles: [],
+          })
         }
         onDeleted={async () => {
           await load();

@@ -4,7 +4,6 @@
     "filter": "筛选代理…",
     "new": "代理",
     "newHelp": "定义代理：它的域、谁可以使用它，以及告知它的内容。",
-    "all": "所有代理",
     "none": "目前还没有您可以使用的代理。",
     "noneMatch": "没有与筛选条件匹配的代理。",
     "clearFilter": "清除筛选",
@@ -235,6 +234,7 @@
     "image_measure": "数值列",
     "imageCommand": "命令",
     "imageCommandHint": "代理的命令之一，返回一张图片。",
-    "widget_image": "图片"
+    "widget_image": "图片",
+    "shippedNote": "Provisa 随附此代理作为示例，因此无法更改。请复制它来创建您自己的代理。"
   }
 }
