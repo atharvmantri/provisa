@@ -409,14 +409,35 @@ def test_a_read_no_connection_is_free_for_is_pythons(runtime, leases):
 
 
 def test_a_long_result_is_pythons_until_it_is_short_again(runtime, leases):
-    statement = _bound("SELECT i FROM range(0, ?::BIGINT) t(i)", 3)
-    long = _bound("SELECT i FROM range(0, ?::BIGINT) t(i)", 100_000)
+    statement = _bound("SELECT i FROM range(0, CAST(? AS BIGINT)) t(i)", 3)
+    long = _bound("SELECT i FROM range(0, CAST(? AS BIGINT)) t(i)", 100_000)
     given = []
     for bound in (statement, statement, long, long, long, statement, statement):
         before = len(leases)
         runtime.run_kept(bound).rows
         given.append(len(leases) > before)
     assert given == [False, True, True, False, False, False, True]
+
+
+def test_overlapping_reads_of_one_statement_are_not_counted_as_one_long_one(runtime, leases):
+    statement = _bound("SELECT i FROM range(0, 10000) t(i)")
+    assert len(runtime.run_kept(statement).rows) == 10_000
+    pair = [iter(runtime.run_kept(statement).arrow_batches()) for _ in range(2)]
+    for batches in zip(*pair, strict=True):
+        assert len(batches) == 2
+    assert len(runtime.run_kept(statement).rows) == 10_000
+    assert [ran for _, ran in leases] == [True] * 3
+
+
+def test_a_long_statement_stays_pythons_while_python_reads_it(runtime, leases):
+    statement = _bound("SELECT i FROM range(0, 100000) t(i)")
+    for _ in range(2):
+        assert len(runtime.run_kept(statement).rows) == 100_000
+    assert len(leases) == 1
+    reading = iter(runtime.run_kept(statement).arrow_batches())
+    next(reading)
+    assert len(runtime.run_kept(statement).rows) == 100_000
+    assert len(leases) == 1
 
 
 def test_a_result_of_another_shape_is_described_again(runtime, leases):
@@ -442,10 +463,13 @@ def test_a_statement_that_no_longer_prepares_fails_as_pythons_does(runtime):
 
 
 def test_a_kept_read_ends_at_its_deadline(runtime, leases):
-    statement = _bound("SELECT count(*) AS n FROM range(0, ?::BIGINT) t(i) WHERE hash(i) = 1", 1)
+    statement = _bound(
+        "SELECT count(*) AS n FROM range(0, CAST(? AS BIGINT)) t(i) WHERE hash(i) = 1", 1
+    )
     assert runtime.run_kept(statement).rows == [(0,)]
     endless = _bound(
-        "SELECT count(*) AS n FROM range(0, ?::BIGINT) t(i) WHERE hash(i) = 1", 100_000_000_000
+        "SELECT count(*) AS n FROM range(0, CAST(? AS BIGINT)) t(i) WHERE hash(i) = 1",
+        100_000_000_000,
     )
     begun = time.monotonic()
     with request_deadline.within(0.5):
@@ -505,7 +529,7 @@ def test_closing_a_runtime_ends_a_result_nobody_has_read(with_driver, leases):
 def test_closing_a_runtime_ends_a_statement_of_the_rust_drivers(with_driver):
     runtime = DuckDBFederationRuntime()
     runtime.drive_kept_reads(1)
-    sql = "SELECT count(*) AS n FROM range(0, ?::BIGINT) t(i) WHERE hash(i) = 1"
+    sql = "SELECT count(*) AS n FROM range(0, CAST(? AS BIGINT)) t(i) WHERE hash(i) = 1"
     assert runtime.run_kept(_bound(sql, 1)).rows == [(0,)]
     with ThreadPoolExecutor(1) as one:
         running = one.submit(runtime.run_kept, _bound(sql, 100_000_000_000))

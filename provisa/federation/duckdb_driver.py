@@ -191,18 +191,22 @@ _LONG = 16_384
 @dataclass
 class Answered:
     """A statement's result as it was last answered: its Arrow schema, its columns' declared types
-    as the Python driver tells them, and the rows read of it so far."""
+    as the Python driver tells them, and the rows its last run answered. Runs of one statement
+    share it, so each counts its own rows and tells them as it ends."""
 
     schema: Any
     types: list[str]
     rows: int = 0
 
     def counted(self, batches: Iterator[Any]) -> Generator[Any]:
-        """``batches``, their rows counted as they are read."""
-        self.rows = 0
-        for batch in batches:
-            self.rows += batch.num_rows
-            yield batch
+        """``batches`` of one run, whose rows are known when it ends."""
+        rows = 0
+        try:
+            for batch in batches:
+                rows += batch.num_rows
+                yield batch
+        finally:
+            self.rows = rows
 
 
 class RustDriver:
@@ -260,6 +264,9 @@ class RustDriver:
         if any("ENUM" in kind for kind in types):
             return last
         with self._held_lock:
+            before = self._held.get(sql)
+            if before is not None:
+                last.rows = before.rows  # a long one is still long until this run has ended
             self._held[sql] = last
             self._held.move_to_end(sql)
             while len(self._held) > _ANSWERED:

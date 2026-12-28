@@ -2084,9 +2084,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 cur.execute(_duck_sql(created))
             finally:
                 cur.unregister(reg_name)
-            if self._driver is not None:
-                # A statement kept prepared would hold the copy just replaced in memory.
-                self._driver.forget_statements()
             if is_replicas_schema(schema):
                 self._index_replica_vectors(cur, target, f"{schema}__{table}")
         finally:
