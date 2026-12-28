@@ -602,6 +602,12 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         self.parts[table] = (spec, apart)
         return apart
 
+    def tagged_types(self) -> frozenset[str]:
+        """The model types a graph session gives a tag to (REQ-2176): each a part of a session
+        label reads as its own table's rows that have that label (read_as)."""
+        specs = (self.parts[nm.table_name][0] for held in self.read_as.values() for nm in held)
+        return frozenset(s.read_as for s in specs if s.model and s.label is not None)
+
     def with_sql_only(self) -> "CypherLabelMap":
         """This map with the SQL-only tables' nodes in it, for SPARQL's lowering of its
         RDFS/OWL/SKOS patterns to ontology._axioms (REQ-2163); the Cypher surface never has them."""
