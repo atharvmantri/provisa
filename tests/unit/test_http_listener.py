@@ -109,14 +109,27 @@ def workers():
             w.stop()
 
 
+def _left_open(count: int) -> set[tuple[int, int, int]]:
+    """What ``count`` workers started and stopped leave open, their loops still held: what a stop
+    leaves open, not what the collector would close."""
+    before = open_not_files()
+    stopped = [_Worker(f"w{n}", lease_port()) for n in range(count)]
+    loops = [worker.loop for worker in stopped]
+    for worker in stopped:
+        worker.stop()
+    del stopped
+    left = open_not_files() - before
+    del loops
+    return left
+
+
 def test_a_stopped_worker_leaves_no_descriptor_open():
     """A test process starts many of these workers; each one's loop left open counts toward
-    select()'s 1,024 descriptors in every later test of the process."""
-    _Worker("w0", lease_port()).stop()  # what one start opens once per process
-    before = open_not_files()
-    for n in range(3):
-        _Worker(f"w{n + 1}", lease_port()).stop()
-    assert open_not_files() - before == set()
+    select()'s 1,024 descriptors in every later test of the process. The compiled listener's
+    latest start keeps one descriptor until the next start, so what counts is that four leave no
+    more open than one."""
+    _Worker("w", lease_port()).stop()  # what one start opens once per process
+    assert len(_left_open(4)) <= len(_left_open(1)) <= 1
 
 
 def test_a_worker_serves_the_app_on_its_own_listener(workers):
