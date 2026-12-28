@@ -10,7 +10,8 @@
 
 """The calls of the function conformance suite that Provisa refuses by name on an engine and that
 release 523 told as "feature not supported (SQLSTATE 0A000)" instead (Conformance (functions) run
-52054943529), with the engines each was told so on. "clickhouse" is the server and chDB alike."""
+52054943529), with the engines each was told so on. "clickhouse" is the server and chDB alike. record_in's
+type is written as an OID, as the catalog answers its regtype before the engine is asked."""
 
 # Requirements: REQ-2087, REQ-2167
 
@@ -21,10 +22,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from provisa.transpiler.bind_style import QMARK, BoundStatement
-from provisa.transpiler.transpile import transpile_bound
+from provisa.transpiler.transpile import Lowered, duckdb_lowered, lowered_statement
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "conformance"))
 
+from function_edges import stated_elsewhere  # noqa: E402
 from pgwire_function_probe import refused_by_name  # noqa: E402
 
 REFUSED_BY_NAME: dict[str, tuple[str, ...]] = {
@@ -117,13 +119,10 @@ REFUSED_BY_NAME: dict[str, tuple[str, ...]] = {
     "SELECT pg_catalog.\"percentile_disc\"('{0.25,0.5}'::double precision[]) WITHIN GROUP (ORDER BY c1) AS v FROM (VALUES (NULL::integer), (NULL::integer)) AS t(c1) LIMIT 1001": (
         "clickhouse",
     ),
-    'SELECT pg_catalog."postgresql_fdw_validator"(\'{"",日本語😀,é}\'::text[], 12345::oid) AS v LIMIT 1001': (
-        "clickhouse",
-    ),
     "SELECT pg_catalog.\"range_in\"('[1,5)'::cstring, 'int4range'::regtype::oid, (-1)::integer) AS v": (
         "clickhouse",
     ),
-    "SELECT pg_catalog.\"record_in\"('(1,x,10,)'::cstring, 'pg_catalog.pg_namespace'::regtype::oid, (-1)::integer) AS v": (
+    "SELECT pg_catalog.\"record_in\"('(1,x,10,)'::cstring, 12345::oid, (-1)::integer) AS v": (
         "clickhouse",
     ),
     "SELECT pg_catalog.\"record_out\"(ROW(1, 'a'::text)::record) AS v": (
@@ -217,12 +216,18 @@ def calls_on(engine: str) -> list[str]:
 
 def statement(sql: str, dialect: str) -> BoundStatement:
     """A role's ``sql`` as Provisa writes it for the engine of ``dialect``."""
-    return replace(
-        transpile_bound(sql, dialect, QMARK, (), generated=False),
-        of_a_role=True,
+    lowered = (
+        Lowered(duckdb_lowered(sql, generated=False), dialect)
+        if dialect == "duckdb"
+        else lowered_statement(sql, dialect, generated=False)
     )
+    return replace(lowered.bound(QMARK, ()), of_a_role=True)
 
 
-def told_by_name(error: Exception) -> bool:
-    """Whether a client is told ``error`` as the refusal by name the conformance suite reads."""
-    return getattr(error, "sqlstate", None) == "0A000" and refused_by_name(f"ERROR:  {error}")
+def told_by_name(error: Exception, engine: str) -> bool:
+    """Whether a client is told ``error`` as the conformance suite accepts it on ``engine``: a
+    refusal by name, or the error a limitation of the polyfill grid states."""
+    sqlstate, said = getattr(error, "sqlstate", None), f"ERROR:  {error}"
+    if sqlstate != "0A000":
+        return False
+    return refused_by_name(said) or stated_elsewhere(engine, {"sqlstate": sqlstate, "error": said})

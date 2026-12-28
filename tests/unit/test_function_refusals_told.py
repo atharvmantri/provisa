@@ -22,11 +22,13 @@ import duckdb
 import psycopg
 import pytest
 
+from provisa.core.pg_error import END, MARK
+from provisa.executor.errors import FederationError
 from provisa.federation.clickhouse_runtime import _EmbeddedBackend
 from provisa.federation.duckdb_pg_functions import register
 from provisa.pgwire.catalog_route import CatalogRequest, address
 from provisa.pgwire.client_statement import ClientStatement
-from provisa.security.source_errors import source_errors
+from provisa.security.source_errors import source_errors, told
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL
@@ -46,7 +48,9 @@ def test_a_refusal_by_name_is_told_in_its_words_on_chdb(chdb, sql):
     written = statement(sql, "clickhouse")
     with pytest.raises(Exception) as raised, source_errors(written):
         chdb.query(written.text)
-    assert told_by_name(raised.value), f"{getattr(raised.value, 'sqlstate', None)} {raised.value}"
+    assert told_by_name(raised.value, "clickhouse"), (
+        f"{getattr(raised.value, 'sqlstate', None)} {raised.value}"
+    )
 
 
 @pytest.mark.parametrize("sql", calls_on("duckdb"))
@@ -56,7 +60,26 @@ def test_a_refusal_by_name_is_told_in_its_words_on_duckdb(sql):
         register(connection)
         with pytest.raises(Exception) as raised, source_errors(written):
             connection.execute(written.text).fetchall()
-    assert told_by_name(raised.value), f"{getattr(raised.value, 'sqlstate', None)} {raised.value}"
+    assert told_by_name(raised.value, "duckdb"), (
+        f"{getattr(raised.value, 'sqlstate', None)} {raised.value}"
+    )
+
+
+@pytest.mark.parametrize(
+    "function", ["btrecordcmp", "btrecordimagecmp", "hash_record", "hash_record_extended"]
+)
+def test_a_refusal_trino_raises_by_a_cast_is_told_in_its_words(function):
+    """Trino's own error of the cast, as its coordinator words it."""
+    (sql,) = (call for call in calls_on("trino") if f'"{function}"' in call)
+    refusal = f"{function} does not read this value"
+    raised = FederationError(
+        "USER_ERROR",
+        "INVALID_CAST_ARGUMENT",
+        f"Cannot cast '{MARK} 0A000: {refusal}{END}' to INT",
+        "q1",
+    )
+    said = told(raised, statement(sql, "trino"))
+    assert (str(said), getattr(said, "sqlstate")) == (refusal, "0A000")
 
 
 _REQUEST = CatalogRequest(

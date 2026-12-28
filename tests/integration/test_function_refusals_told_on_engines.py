@@ -39,7 +39,7 @@ def _otherwise(engine: str, run: Callable[[str], object]) -> dict[str, str]:
             with source_errors(written):
                 said[sql] = f"answered {run(written.text)}"
         except Exception as error:  # noqa: BLE001 -- what a client is told is what is compared
-            if not told_by_name(error):
+            if not told_by_name(error, engine):
                 said[sql] = f"{getattr(error, 'sqlstate', None)} {error}"
     return said
 
