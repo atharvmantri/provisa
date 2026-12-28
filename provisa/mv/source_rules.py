@@ -288,7 +288,7 @@ class _Copier:
                     [own], column["data_type"], carried=True, chain_of=self.chain_of
                 )
                 if started != alone:
-                    values["masks"] = started
+                    values["masks"] = await self._stamped(table_id, column, started)
             if readers_due:
                 hidden = frozenset().union(*(self._hidden(s) for s in sources))
                 readers = hidden_roles_removed(column["visible_to"], hidden, self.chains)
@@ -297,6 +297,34 @@ class _Copier:
             if values:
                 column.update(values)
                 await table_repo.update_column_values(self.conn, table_id, name, values)
+
+    async def _stamped(self, table_id: int, column: dict, masks: list[dict]) -> list[dict]:
+        """``masks`` as a save stores them, each entry with its why (REQ-2094): the registration's
+        own where it stated the entry, else stamped as this change's."""
+        from provisa.judgments.evidence import evidence
+        from provisa.judgments.why import stamp_for
+
+        name = column["column_name"]
+        row = self.rows[table_id]
+        address = {k: row[k] for k in ("source_id", "schema_name", "table_name")}
+        out: list[dict] = []
+        for i, entry in enumerate(masks):
+            stated = next((m for m in column["masks"] if _bare([m]) == [entry]), None)
+            out.append(
+                stated
+                or {
+                    **entry,
+                    "why": await stamp_for(
+                        self.conn,
+                        None,
+                        None,
+                        changed=True,
+                        where=f"{row['table_name']}.{name} mask entry {i + 1}",
+                        evidence=lambda: evidence(self.conn, None, address, name),
+                    ),
+                }
+            )
+        return out
 
     # --- a source column's own rules ---
 
@@ -401,7 +429,26 @@ class _Copier:
                 found |= {source} | more
                 carried = carried and unchanged
             out[name] = (frozenset(found), carried)
-        return out
+        return out | self._version_times(table_id, {o.name for o in relation.outputs}, out)
+
+    def _version_times(
+        self,
+        table_id: int,
+        given: set[str],
+        origins: Mapping[str, tuple[frozenset[_Column], bool]],
+    ) -> dict[str, tuple[frozenset[_Column], bool]]:
+        """The origins of the times a bitemporal view answers beside what its definition gives
+        (REQ-2064), registered with it: each is read from the view's own valid or recorded time."""
+        from provisa.mv.bitemporal import READ_COLUMNS, RECORDED_AT
+
+        row = self.rows[table_id]
+        if not row["business_key"]:
+            return {}
+        return {
+            name: origins[row["recorded_time" if name == RECORDED_AT else "valid_time"]]
+            for name in READ_COLUMNS
+            if name in origins and name not in given
+        }
 
     def _published(self, table_id: int) -> dict[str, str]:
         """Each name a star over table ``table_id`` gives a column, to that column."""

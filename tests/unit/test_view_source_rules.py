@@ -266,6 +266,36 @@ async def test_a_column_that_cannot_be_placed_takes_the_masks_of_every_table_rea
     assert await _reads(conn, "mail", "whatever", "reader") == "****"
 
 
+async def test_a_versions_times_start_with_the_rules_of_the_times_they_are_read_from(conn):
+    """REQ-2064: the view answers them beside its definition's columns."""
+    times = {"data_type": "timestamp"}
+    source = _table(
+        "orders",
+        _column("id"),
+        _column("email", _masked(PARTIAL)),
+        _column("placed", _masked({"type": "constant", "value": None}), **times),
+        _column("landed", **times),
+    )
+    view = {
+        **_view(
+            "kept",
+            "SELECT id, email, placed, landed FROM sales.orders",
+            _column("id"),
+            _column("email"),
+            _column("placed", **times),
+            _column("landed", **times),
+        ),
+        "business_key": ["id"],
+        "valid_time": "placed",
+        "recorded_time": "landed",
+    }
+    await _load(conn, _raw([source], [view]))
+    held = await _held(conn, "kept")
+    masked = {name for name, (masks, _readers) in held.items() if masks}
+    assert masked == {"email", "placed", "source_from", "source_to"}
+    assert "recorded_at" in held
+
+
 async def test_saving_copies_only_for_the_columns_the_save_adds(conn):
     from provisa.core import model_change
     from provisa.core.config_loader import parse_config_dict
