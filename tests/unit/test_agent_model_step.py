@@ -176,7 +176,7 @@ async def test_whether_the_page_can_chat_is_asked_of_the_steps_provider(deployme
     monkeypatch.setattr(agents_admin, "agent_to_use", _held)
     monkeypatch.setattr(status_mod, "acting_role_of_request", lambda _request: "r")
     monkeypatch.setattr(status_mod, "has_capability_request", lambda _request, _right: False)
-    monkeypatch.setattr(app_mod, "state", SimpleNamespace())
+    monkeypatch.setattr(app_mod, "state", SimpleNamespace(multitenancy=False))
     answered = {n: (await status_mod.mcp_chat_status(None, n))["configured"] for n in held}
     assert answered == {"own": True, "organizations": False, "missing": False}
 
