@@ -5564,6 +5564,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def register_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
+        """Register a source's table, or create a view (viewSql), with any computed columns
+        (computedColumns)."""
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
         _no_domain = table_domain_refusal(
             input.domain_id, input.table_name, input.alias, input.columns
@@ -5749,8 +5751,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def update_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-016, REQ-020, REQ-155, REQ-156
-        """Update an existing table's alias, description, and column metadata. A setting left out
-        is kept as stored; null, or an empty list, clears it."""
+        """Update an existing table or view: its alias, description, column metadata, computed
+        columns (computedColumns: add, change or remove one) and a view's SQL (viewSql). A setting
+        left out is kept as stored; null, or an empty list, clears it."""
         from provisa.api.admin._hiding_guard import (
             governance_sets,
             refuse_governance_sets,
