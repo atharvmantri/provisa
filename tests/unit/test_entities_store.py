@@ -1093,6 +1093,16 @@ async def test_a_narrower_terms_groundings_are_sources_of_the_broader_entity(con
             return exp.table_(c["table_name"])
 
         plans = {p.entity.name: p for p in await load_plans(conn, _ref)}
+
+        # The narrower term's column is a canonical source of the broader entity, kept on every read.
+        [theirs] = await groundings.term_groundings(conn, [customer])
+        listed = [{"table_id": theirs["table_id"], "column_name": "email"}]
+        await store.update_entity(conn, "party", canonical=listed)
+        held = await store.get_entity(conn, "party")
+        assert held is not None and held["canonical"] == listed
+        assert (await store.entity_for_build(conn, "party")).canonical == (
+            "customer_customers.email",
+        )
     # Each grounding keeps its role and names the term it grounds.
     assert fed == {
         "party": {("party_customers", party), ("customer_customers", customer)},
