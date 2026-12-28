@@ -797,7 +797,13 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                     break
                 depth -= 1
             elif depth == 0 and (
-                t.type in stop_types or (t.type == "IDENT" and t.value.upper() in _CLAUSE_KEYWORDS)
+                t.type in stop_types
+                or (
+                    t.type == "IDENT"
+                    and t.value.upper() in _CLAUSE_KEYWORDS
+                    # A keyword after a dot is a property's name (row.order), no clause.
+                    and not (read and read[-1].type == "DOT")
+                )
             ):
                 break
             read.append(self._advance())
@@ -1124,13 +1130,29 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             every_hop=every_hop,
         )
 
+    def _map_key(self) -> str:
+        """A map's key. A quoted key holding a colon (`a:b`) is one name: _tokenize reads it as
+        the parts of a compound label, each at the quoted name's position, which joined give it."""
+        first = self._expect("IDENT")
+        parts = [first.value]
+        while (
+            (colon := self._peek())
+            and colon.type == "COLON"
+            and colon.pos == first.pos
+            and self._pos + 1 < len(self._tokens)
+            and self._tokens[self._pos + 1].pos == first.pos
+        ):
+            self._advance()
+            parts.append(self._expect("IDENT").value)
+        return ":".join(parts)
+
     def _parse_map_literal(self) -> tuple[dict[str, Any], dict[str, str]]:
         """A ``{key: value, ...}`` map: each value, and its text as the statement writes it."""
         self._expect("LBRACE")
         props: dict[str, Any] = {}
         text: dict[str, str] = {}
         while (_tmp := self._peek()) and _tmp.type != "RBRACE":
-            key = self._expect("IDENT").value
+            key = self._map_key()
             self._expect("COLON")
             written = self._peek()
             if self._write_pattern:
