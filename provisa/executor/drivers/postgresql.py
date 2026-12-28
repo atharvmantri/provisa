@@ -1448,7 +1448,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             column_types=self._column_types(held, oids, shapes),
             rowcount=affected,
         )
-        raw = None if shapes else _raw_rows(held.conn, res)
+        raw = _raw_rows(held.conn, res, shapes)
         if raw is not None:
             result.libpq_columns = list(zip(oids, raw.kinds, strict=True))
         return result

@@ -257,11 +257,11 @@ def test_the_reads_compared_hold_what_they_are_named_for(server):
         ("stops", "id", "lt", [3, 1]),
         ("stops", "zone", "eq", ["", "it's", "é\U0001f600", 'Ün"it\\']),
         ("stops", "zone", "neq", ["a", "b\0c", "a\nb"]),
-        ("stops", "fare", "gt", [0, 18]),
+        ("stops", "fare", "gt", ["0", "17.7", "18.00"]),
         ("stops", "day", "eq", ["2024-01-01", "1999-12-31", "no day"]),
         ("stops", "picked", "lte", ["2024-01-01T00:00:00Z", "1999-01-01 00:00:00+02"]),
         ("stops", "shared", "eq", ["true", "false"]),
-        ("stops", "id", "eq", ["1", "3", "x"]),
+        ("stops", "id", "eq", ["1", "3"]),
         ("parcels", "code", "eq", ["00000000-0000-0000-0000-000000000007", "x"]),
     ],
 )
@@ -284,6 +284,21 @@ def test_reads_that_differ_in_a_filters_value_are_each_answered_as_python_does(
         kept = records.take(1)
         _ask(server, of(value), **_PYTHONS)
         assert kept == records.take(1), value
+
+
+@pytest.mark.parametrize(
+    ("field", "comparator", "value", "refused"),
+    [("id", "eq", "1", "x"), ("id", "eq", 1, 1.5), ("fare", "gt", "0", 0)],
+)
+def test_a_value_the_endpoint_refuses_is_refused_as_python_refuses_it(
+    server, plain, field, comparator, value, refused
+):
+    """A value that is none of its column's type, sent where a kept read binds another's."""
+    _stays_kept(server, _target("stops", (field, comparator, value), fields="id"))
+    other = _target("stops", (field, comparator, refused), fields="id")
+    answer = _ask(server, other)
+    assert answer.status == 400
+    assert answer == _ask(plain, other)
 
 
 @pytest.mark.parametrize(
@@ -661,7 +676,8 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced, name):
         for k in facts.keys() | pythons_facts.keys()
         if facts.get(k) != pythons_facts.get(k)
     }
-    assert all(k.startswith("stage.") for k in differ), differ
+    # A kept read runs none of the pipeline's stages, nor the compile stage that names the field.
+    assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), differ
     assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)
 
@@ -677,7 +693,7 @@ def test_a_kept_reads_span_names_its_own_filter_and_no_other_callers(traced):
         with _connect(traced) as sock:
             asked = "/test/signals?path=/data/rest/sales/stops&method=GET"
             seen = json.loads(_send(sock, "GET", asked, b"", {}).body)
-        return seen["spans"][0]["attrs"]["http.url"]
+        return urllib.parse.unquote_plus(seen["spans"][0]["attrs"]["http.url"])
 
     _stays_kept(traced, of("first-callers"))
     served = _state(traced)["served"]

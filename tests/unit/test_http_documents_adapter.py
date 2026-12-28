@@ -305,7 +305,10 @@ def test_one_callers_rows_are_never_anothers(postgres):  # noqa: F811
         rls_rules=[_rule("owner", "owner = current_setting('provisa.user_id')")],
     ) as boot:
         callers = {name: _signed_in(boot, name, "owner") for name in ("alice", "bob")}
-        for target in (_jsonapi("kinds", sort="id"), _odata("s__kinds", orderby="id")):
+        for target in (
+            _jsonapi("kinds", sort="id"),
+            _odata("s__kinds", select="id,owner", orderby="id"),
+        ):
             seen = {}
             for name in ("alice", "bob", "alice"):
                 who = callers[name]
@@ -334,8 +337,10 @@ def test_a_kept_reads_span_and_metrics_are_pythons(postgres):  # noqa: F811
             for own in ("ts", "trace_id", "span_id"):
                 del span[own]
             assert span["attrs"].pop("net.peer.port") > 0
+            # A kept read runs none of the pipeline's stages, nor the one that names the field.
             for stage in [k for k in span["attrs"] if k.startswith("stage.")]:
                 del span["attrs"][stage]
+            span["attrs"].pop("graphql.field", None)
             return span, seen["counted"][-1:]
 
         for target in (_PAGE, _SET, READS["jsonapi: an aggregate"], READS["odata: a navigation"]):
