@@ -269,7 +269,22 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_pool_started_before_a_fork_starts_again_in_the_child() {
+        if !in_a_process_of_its_own("tests::a_pool_started_before_a_fork_starts_again_in_the_child") {
+            return;
+        }
         static FORKED: Workers = Workers::new("forked", || Ok(2));
+        // Both of the pool's threads have started and run a job before the fork: neither is still
+        // starting, with what a start holds, when the process is copied.
+        let met = Arc::new(std::sync::Barrier::new(3));
+        for _ in 0..2 {
+            let met = Arc::clone(&met);
+            FORKED
+                .run(Box::new(move || {
+                    met.wait();
+                }))
+                .unwrap();
+        }
+        met.wait();
         let (done, ran) = sync_channel(1);
         FORKED.run(Box::new(move || done.send(()).unwrap())).unwrap();
         ran.recv_timeout(WAIT).unwrap();
@@ -314,6 +329,34 @@ mod tests {
         FORKED.run(Box::new(move || done.send(()).unwrap())).unwrap();
         ran.recv_timeout(WAIT).unwrap();
         assert_eq!(FORKED.threads(), 2);
+    }
+
+    /// Runs the test `name` again in a process of its own and asserts it passed there; true only
+    /// in that process. A fork keeps every lock another thread held at that instant, and the
+    /// sibling tests of this binary start and end threads all the time, so a test that forks
+    /// beside them can leave its child waiting on a lock no thread of the child will release.
+    #[cfg(unix)]
+    fn in_a_process_of_its_own(name: &str) -> bool {
+        const ALONE: &str = "OPS_RUNTIME_TEST_ALONE";
+        if std::env::var_os(ALONE).is_some_and(|alone| alone == name) {
+            return true;
+        }
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1", "--nocapture"])
+            .env(ALONE, name)
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        // A name that matches no test passes too: the one test must have run.
+        assert!(
+            ran.status.success() && said.contains("test result: ok. 1 passed"),
+            "{said}"
+        );
+        false
     }
 
     fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -367,9 +410,21 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_loop_served_before_a_fork_is_served_again_in_the_child() {
+        if !in_a_process_of_its_own("tests::a_loop_served_before_a_fork_is_served_again_in_the_child") {
+            return;
+        }
         static LOOPS: Serving = Serving::new();
         let (stop, stopped) = channel::<()>();
-        LOOPS.serve("before-the-fork", move || { let _ = stopped.recv(); }).unwrap();
+        // The loop's thread has started before the fork: it is not still starting when the
+        // process is copied.
+        let (began, begun) = channel();
+        LOOPS
+            .serve("before-the-fork", move || {
+                began.send(()).unwrap();
+                let _ = stopped.recv();
+            })
+            .unwrap();
+        begun.recv_timeout(WAIT).unwrap();
         assert_eq!(LOOPS.threads(), 1);
         // SAFETY: the child touches only this test's own threads, then ends with _exit, never
         // returning into the test harness.

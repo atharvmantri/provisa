@@ -61,7 +61,7 @@ from provisa.core.env_classes import (
 )
 from provisa.core.env_copy import _insert_rows, _resync_sequences, _scoped
 from provisa.core.env_files import SUFFIX, _unsegment
-from provisa.core.env_project import COMMANDS_DIR, KIND_DIRS, NAMING_PATH, project
+from provisa.core.env_project import AGENT_TRIGGER, COMMANDS_DIR, KIND_DIRS, NAMING_PATH, project
 from provisa.core.environments import org_schema
 from provisa.core.schema_org import metadata as org_metadata
 
@@ -389,6 +389,7 @@ async def land(
         # REQ-2208: a load that leaves the environment's roles as they are (REQ-1539) leaves the
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
         rows["tag_assignments"].extend(await _role_tags_here(conn, schema))
+    await _refuse_taken_by_agent_triggers(conn, schema, rows["scheduled_triggers"])
     if not apply:
         if agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
             _ask_for_agents(incoming, current, agent_right)
@@ -425,6 +426,23 @@ async def land(
             ]
         ) from refused
     return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
+
+
+async def _refuse_taken_by_agent_triggers(
+    conn: "Connection", schema: str, triggers: list[dict[str, Any]]
+) -> None:
+    """:class:`DeployError` naming each of ``triggers`` whose id an agent trigger of this
+    environment has: a load leaves that one as it is (REQ-2471), so both cannot be held."""
+    t = _scoped(org.scheduled_triggers, schema)
+    held = await conn.execute_core(select(t.c.id).where(t.c.kind == AGENT_TRIGGER))
+    taken = {r[0] for r in held.fetchall()} & {row["id"] for row in triggers}
+    if taken:
+        raise DeployError(
+            [
+                f"the trigger id {i!r} is an agent trigger's of this environment"
+                for i in sorted(taken)
+            ]
+        )
 
 
 def _retiring_what_it_lacks(
@@ -734,8 +752,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 _rule_owner(None, domain, None, None),
                 domain_id=domain,
             )
-            rows["tag_assignments"].extend(  # REQ-2208: tags on the domain's row rules
-                _tags(nested["tags"], path, problems, rule_ids=domain_rules, rules_only=True)
+            rows["tag_assignments"].extend(  # its own tags, and (REQ-2208) its row rules'
+                _tags(nested["tags"], path, problems, domain_id=domain, rule_ids=domain_rules)
             )
 
         elif table == "registered_tables":
@@ -1017,8 +1035,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions -- a flat kind keyed by its
-            # path.
+            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # by its path.
             key = "name" if table == "metrics" else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags
@@ -1037,6 +1055,14 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 # REQ-2243: the term the metric names, by its path.
                 named_term = entry.pop("term", None)
                 entry["term_id"] = None if named_term is None else resolve_term(named_term, path)
+            elif table == "scheduled_triggers" and (
+                entry.get("kind") == AGENT_TRIGGER or entry.get("agent") or entry.get("person")
+            ):
+                # REQ-2471: as scheduled_trigger.refuse_acting_for_another refuses it.
+                problems.append(
+                    f"{path!r} is a trigger that acts for a person, and only that person saves "
+                    "one, in the environment it runs in"
+                )
             rows[table].append(entry)
 
     # REQ-1363: the domain files state a tree. A parent that is no domain of this tree, or a
@@ -1047,6 +1073,10 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     if not_a_tree is not None:
         problems.append(not_a_tree)
     problems.extend(_rights_in_two_rules(rows["rls_rules"]))  # REQ-2188
+    from provisa.core.repositories.agent import AgentCircle, circle_of
+
+    uses = {a["name"]: a["commands"] for a in rows["agents"] if a}  # REQ-2478
+    problems.extend(str(AgentCircle(c)) for n in sorted(uses) if (c := circle_of(uses, n)))
     if problems:
         raise DeployError(problems)
     return rows
@@ -1127,14 +1157,16 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
     role_id: str | None = None,
     metric_name: str | None = None,
     agent_name: str | None = None,
+    domain_id: str | None = None,
     rule_ids: dict[str, int] | None = None,
     rules_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Nested tag entries back into ``tag_assignments`` rows.
 
     REQ-2208: ``#rule:<role>:<rights>`` names one of the file's row rules (``rule_ids``, by that
-    fragment); ``rules_only`` is a file whose only taggable parts are its row rules (a domain's, a
-    tag's).
+    fragment); ``rules_only`` is a file whose only taggable parts are its row rules (a tag's).
+    REQ-1375 (amended 2026-12-08): a domain's file carries the domain's own tags beside its row
+    rules'.
 
     ``on`` is REQ-1385's fragment and says which PART of the entity carries the tag; its absence
     says the entity itself does. ``object_key`` is recomputed rather than read, because the stored
@@ -1165,12 +1197,27 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
                 f"it a tag may be on are its row rules (#rule:)"
             )
             continue
+        if domain_id is not None and fragment is not None:
+            problems.append(
+                f"{path!r} carries a tag on {fragment!r}, but the only parts of a domain a "
+                f"fragment can name are its row rules (#rule:); a domain tag is on the domain itself"
+            )
+            continue
         whole = (role_id, metric_name, agent_name)
         if any(w is not None for w in whole) and fragment is not None:
             problems.append(
                 f"{path!r} carries a tag on {fragment!r}, but a role, a metric or an agent has no "
                 f"parts a fragment can name; its tag is on it itself"
             )
+            continue
+        if domain_id is not None:  # REQ-1375 (amended 2026-12-08)
+            body |= {
+                "object_type": "domain",
+                "domain_id": domain_id,
+                "object_key": f"domain:{domain_id}",
+            }
+            body.setdefault("base_tag_id", body["tag_id"])
+            out.append(body)
             continue
         if agent_name is not None:  # REQ-2465
             body |= {
@@ -1335,7 +1382,11 @@ async def _apply(
     for table in reversed(ordered):
         if table.name in IDENTITY_ONLY:
             continue
-        await conn.execute_core(delete(_scoped(table, schema)))
+        scoped = _scoped(table, schema)
+        clear = delete(scoped)
+        if table is org.scheduled_triggers:  # REQ-2471: the tree holds no agent trigger
+            clear = clear.where(scoped.c.kind != AGENT_TRIGGER)
+        await conn.execute_core(clear)
     for table in ordered:
         scoped = _scoped(table, schema)
         writable = _writable_columns(table)

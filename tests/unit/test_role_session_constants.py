@@ -185,7 +185,9 @@ def test_a_meta_role_inlines_each_members_inherited_constants(monkeypatch):
     ]
     # REQ-2153: the build keeps each role's own domain access beside its reach.
     roles = {r["id"]: r for r in flatten_role_dicts(with_own_domains(stored))}
-    tables = [{"id": 1, "source_id": "pg", "domain_id": "sales", "columns": []}]
+    tables = [
+        {"id": 1, "source_id": "pg", "domain_id": "sales", "columns": [], "computed_columns": []}
+    ]
     state = RoleState(
         roles=dict(roles),
         rls_contexts={

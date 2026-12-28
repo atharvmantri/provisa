@@ -19,6 +19,7 @@ import { readable } from "./agentPage";
 
 export function TypedValueInput({
   name,
+  label = readable(name),
   type,
   options,
   value,
@@ -29,6 +30,8 @@ export function TypedValueInput({
   disabled = false,
 }: {
   name: string;
+  /** What the field is called: its name in a reader's words where nothing better is known. */
+  label?: string;
   type: AgentValueType;
   options: string[];
   value: AgentValue;
@@ -41,7 +44,6 @@ export function TypedValueInput({
   required?: boolean;
   disabled?: boolean;
 }) {
-  const label = readable(name);
   const testId = `agent-value-${name}`;
   // Said on each control itself, which Polly reads (uiActions `changes`).
   const changes = saves ? "true" : "false";

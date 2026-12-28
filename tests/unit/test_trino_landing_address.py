@@ -61,6 +61,7 @@ def _rtbl(sid, schema, tname, cols):
         "landing_filter": None,
         "log": None,
         "read_wait": None,
+        "freshness_gate": None,
         "columns": cols,
         # the per-table overrides every registry row carries (None = inherit the source's)
         "replicate": None,

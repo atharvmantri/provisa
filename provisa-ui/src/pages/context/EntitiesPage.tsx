@@ -14,6 +14,7 @@ import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
+import { PageLoading } from "../../components/PageLoading";
 import {
   fetchEntities,
   fetchEntity,
@@ -21,6 +22,7 @@ import {
   type EntitySource,
   type EntitySummary,
 } from "../../api/entities";
+import { FoundNamesReview } from "./FoundNamesReview";
 import { TextScanLine, TextScanSettingsForm } from "./EntityTextScan";
 import { CreateButton } from "../../components/CreateButton";
 import { PageActions } from "../../components/PageActions";
@@ -59,8 +61,9 @@ import { NewEntityPanel } from "./NewEntityPanel";
 
 /** REQ-2281 (amended 2026-12-01): the Entities page's tabs. REQ-2459: the page's diagram is the ERD in
  * its Entities view, in the list's place, and no tab of its own. Rule 11 (amended 2026-12-03): the Relationship
- * types and Review tabs are retired. Rule 12: the review of alias suggestions. */
-const ENTITY_TABS = ["entities", "aliases", "settings"] as const;
+ * types and Review tabs are retired. Rule 12: the review of alias suggestions. REQ-2282: the names
+ * found in text. */
+const ENTITY_TABS = ["entities", "aliases", "names", "settings"] as const;
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
@@ -183,6 +186,7 @@ function EntitiesTabs() {
         />
       )}
       {tab === "aliases" && <EntityAliasReview />}
+      {tab === "names" && <FoundNamesReview onSettings={() => setTab("settings")} />}
       {tab === "settings" && (
         // The setting takes its natural height and the page scrolls (.page-aux), as an open
         // form does: inside the sticky-head page it was clipped past the window's bottom.
@@ -298,7 +302,7 @@ function EntitiesTab({
   }, [form, openId, close, closeForm]);
 
   if (error && !state) return <Alert color="red">{error}</Alert>;
-  if (!state) return <Text>{t("entitiesPage.loading")}</Text>;
+  if (!state) return <PageLoading message={t("entitiesPage.loading")} />;
 
   const shown = shownBy(state.entities, narrowings);
   const panelTitle =

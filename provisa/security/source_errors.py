@@ -27,11 +27,16 @@ statement names and is a ``::regclass`` of what a row holds. Every other error i
 condition's name, with what is known to be safe beside it (a type, a constraint, a table, a column).
 So is the operator's log. An error of a statement that reads no row is the database's as it said it:
 the value is the statement's own. So is PostgreSQL's refusal of its server's state, which a catalog
-function's form raises (REQ-2167, REQ-2171).
+function's form raises (REQ-2167, REQ-2171), and Provisa's own of a value a column's registered size
+does not hold, which names the column, its table and its type (REQ-826, REQ-1961).
 
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
-written here, and Provisa's own raise is known by the secret in its mark alone (``pg_error.MARK``).
+written here or, of what is raised under Provisa's own mark over a row, in ``raised_sentences``. The
+mark is no proof of who raised it: a client can know it. It is read only where Provisa wrote it (at
+the start of what its engine's raise writes, or in the statement sent), never where a source's
+message quotes a value. Which kind of failure an error is told as is read from its name, its code
+or its class first; where words are read, only the database's own before the first value it quotes.
 So is an error of the connection: what a client library or a database says of one is read only to
 find which of the sentences written here (:data:`_CONNECTION_SAID`) it is told as, beside a code of
 its own (an HTTP status, a SQLSTATE, Oracle's number). The text itself is never told, and what a
@@ -51,16 +56,18 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlglot import exp
 
-from provisa.core.cypher_refusal import is_refusal
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
+from provisa.core.numeric_type import SIZE_NOT_HELD
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
     driver_sqlstate,
+    exasol_error,
     from_engine,
     raised_in,
     without_marks,
 )
+from provisa.security.raised_sentences import STATES, raised_whole
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -68,6 +75,8 @@ if TYPE_CHECKING:
 
 #: The SQLSTATE classes whose messages PostgreSQL itself writes, a value of a row always quoted.
 _POSTGRES_WORDS = frozenset({"21", "22", "44"})
+#: PostgreSQL's SQLSTATE of an error of no other kind.
+_INTERNAL = "XX000"
 #: PostgreSQL's SQLSTATE of a statement past the server's memory.
 _OUT_OF_MEMORY = "53200"
 #: Where PostgreSQL's rewriter and planner refuse a statement without placing the error in it: a
@@ -75,6 +84,13 @@ _OUT_OF_MEMORY = "53200"
 _PLANNED_IN = frozenset({"rewriteHandler.c", "plancat.c"})
 #: DuckDB's errors raised as it parses and binds a statement, before it reads a row.
 _BOUND = frozenset({"ParserException", "BinderException", "CatalogException"})
+#: What DuckDB raises in its bound class while it reads rows, and what each is told as: the path
+#: json_each and json_tree are given, which a row's value can write, and the number LIMIT or OFFSET
+#: is given, which a row's value can compute.
+_BOUND_OF_A_ROW = (
+    (re.compile(r"JSON path error"), "JSON path error"),
+    (re.compile(r"Max value "), "the value of LIMIT or OFFSET is past its maximum"),
+)
 #: Trino's names of an error its analyser raises, which places it in the statement (``line 1:8:``).
 _ANALYSED = frozenset(
     {
@@ -140,6 +156,12 @@ _CONNECTIONS = {
 _REASONS = tuple(
     (re.compile(pattern, re.IGNORECASE), reason)
     for pattern, reason in (
+        # What PostgreSQL answers a connection it refuses; first, as libpq writes every address it
+        # tried before it.
+        (r"database \"[^\"\n]*\" does not exist", "the database does not exist"),
+        (r"no pg_hba\.conf entry", "no pg_hba.conf entry allows the connection"),
+        (r"role \"[^\"\n]*\" does not exist", "the role does not exist"),
+        (r"the database system is starting up", "the server is starting up"),
         (r"connection refused", "connection refused"),
         (r"connection reset", "connection reset"),
         (r"authentication failed|login failed|access denied", "authentication failed"),
@@ -253,9 +275,10 @@ _LIBPQ_MEMORY = re.compile(
     r"out of memory(?: for query result)?|cannot allocate memory for (?:in|out)put buffer"
 )
 #: ClickHouse's code of what throwIf raises.
-_THROWN = re.compile(r"\bCode: 395\b")
+_THROWN = 395
 #: Where ClickHouse's parser stopped, and the word it stopped at. A function that parses a value
 #: (``formatQuery``) says the same of the value: see :func:`_misplaced`.
+_SYNTAX_ERROR = 62
 _MISPLACED = re.compile(r"Syntax error: failed at position (?P<at>\d+) \((?P<word>[A-Za-z_]\w*)\)")
 #: What DuckDB says of a file it opens before it reads a row: the lock on it (``file_locks``), and
 #: that there is none.
@@ -270,6 +293,33 @@ _DISABLED = re.compile(
 #: SQL a value is written in.
 _MYSQL_MISSING = re.compile(r"Unknown column '[\w.$]+' in '[a-z ]+'|Table '[\w.$-]+' doesn't exist")
 _MYSQL_MISSING_CODES = frozenset({1054, 1146})
+#: What a read refused for a grant its login lacks is told as, by the server's number of it: its
+#: text names the table, the column and the login. MySQL's ER_TABLEACCESS_DENIED_ERROR,
+#: ER_COLUMNACCESS_DENIED_ERROR and ER_DBACCESS_DENIED_ERROR, which share SQLSTATE 42000 with its
+#: syntax error.
+_MYSQL_GRANTS = {
+    1142: "permission denied for the table",
+    1143: "permission denied for a column",
+    1044: "permission denied for the database",
+}
+#: SQL Server's of the same (229, 230) as pyodbc words its first diagnostic record, at its start:
+#: a later record, or a value a conversion's record quotes, can spell it too.
+_SQL_SERVER_GRANT = re.compile(
+    r"\[42000\] (?:\[[^\]\n]*\])+The \w+ permission was denied on the "
+    r"(?:object|column) '[^\n]*?\((?P<number>229|230)\) \(SQL\w+\)"
+)
+_SQL_SERVER_GRANTS = {
+    "229": "permission denied on the object",
+    "230": "permission denied on a column",
+}
+#: Oracle's of the same, by its number at the start of its message. ORA-00942 is also what Oracle
+#: answers for a table that is not there, which it does not tell apart from one the login may not
+#: see.
+_ORACLE_GRANTS = {
+    "ORA-01031": "insufficient privileges",
+    "ORA-41900": "missing privilege on the table",
+    "ORA-00942": "table or view does not exist, or the login has no privilege on it",
+}
 #: The start of a message that says what happened, the rest of it a name or a value: told as it is
 #: written here.
 _SAID_FIRST = tuple(
@@ -288,7 +338,9 @@ _SAID_FIRST = tuple(
 _ATTACHED = re.compile(
     r"(?P<doing>Failed to (?:execute|prepare|run|fetch|commit)"
     r"(?: (?:query|statement|COPY|header|data|rows|result|for|from|Postgres|MySQL))*)"
-    r"(?: \"(?P<ran>.*)\")?: (?:(?:ERROR|FATAL|PANIC):\s+)?(?P<why>.*)",
+    # The statement ends at the first quote and colon outside the values it writes between single
+    # quotes: a value can hold the same.
+    r"(?: \"(?P<ran>(?:'(?:[^']|'')*+'|[^'])*?)\")?: (?:(?:ERROR|FATAL|PANIC):\s+)?(?P<why>.*)",
     re.DOTALL,
 )
 _ABSENT = re.compile(
@@ -297,8 +349,6 @@ _ABSENT = re.compile(
 #: What a database adds under its message: PostgreSQL's fields, and the statement, as it and DuckDB
 #: repeat it.
 _ADDED = re.compile(r"\s*\n(?:DETAIL|HINT|CONTEXT|QUERY|WHERE|LINE \d+):.*", re.DOTALL)
-#: Where DuckDB's and ClickHouse's message starts repeating the statement's expression.
-_ECHOED = re.compile(r" when casting from source column |:? In scope ")
 
 
 class _Failed(NamedTuple):
@@ -309,7 +359,6 @@ class _Failed(NamedTuple):
     table: str | None = None
     column: str | None = None
     constraint: str | None = None
-    type: str | None = None
     #: The columns the constraint is over, when the database says them (PostgreSQL's DETAIL).
     covers: tuple[str, ...] | None = None
     #: The other table of a foreign key, when the database says it.
@@ -324,16 +373,113 @@ _KIND_OF_STATE = {
     "23P01": "exclusion",
 }
 
+#: The kinds of a constraint's failure, which a code shares and the database's words tell apart.
+_INTEGRITY = frozenset({"not_null", "foreign_key", "unique", "check", "exclusion"})
+#: What failed, by the SQLSTATE a driver other than PostgreSQL's gives (pyodbc's first, a
+#: Snowflake's): an SQLSTATE not here is told by its condition.
+_KINDS_OF_STATE = {
+    **_KIND_OF_STATE,
+    "22018": "convert",
+    "22P02": "convert",
+    "22007": "convert",
+    "22012": "zero",
+    "21000": "rows",
+    "22003": "range",
+    "22001": "column_value",
+    "23000": _INTEGRITY,
+}
+#: MySQL's numbers of the same (its ER_ codes), of the errors whose words are MySQL's own: SIGNAL
+#: (1644) raises a statement's.
+_MYSQL_KINDS = {
+    1062: "unique",
+    1586: "unique",
+    1048: "not_null",
+    3819: "check",
+    4025: "check",
+    1451: "foreign_key",
+    1452: "foreign_key",
+    1264: "column_value",
+    1265: "column_value",
+    1366: "column_value",
+    1406: "column_value",
+    1292: "convert",
+    1365: "zero",
+    1242: "rows",
+    1690: "range",
+}
+#: ClickHouse's codes of the same: ILLEGAL_DIVISION, INCORRECT_RESULT_OF_SCALAR_SUBQUERY,
+#: DECIMAL_OVERFLOW, VALUE_IS_OUT_OF_RANGE_OF_DATA_TYPE and CANNOT_CONVERT_TYPE. throwIf (395)
+#: raises a statement's words.
+_CLICKHOUSE_KINDS = {
+    153: "zero",
+    125: "rows",
+    407: "range",
+    321: "range",
+    70: "convert",
+}
+_MYSQL_SIGNAL = 1644
+_MYSQL = frozenset({"pymysql", "MySQLdb", "mysql", "aiomysql", "asyncmy"})
+#: SQL Server's numbers of the same, as pymssql gives them: RAISERROR and THROW raise a statement's
+#: words at 50000 and above.
+_SQL_SERVER_KINDS = {
+    2627: "unique",
+    2601: "unique",
+    515: "not_null",
+    547: frozenset({"check", "foreign_key"}),
+    2628: "column_value",
+    8152: "column_value",
+    241: "convert",
+    245: "convert",
+    8114: "convert",
+    8134: "zero",
+    512: "rows",
+    220: "range",
+    232: "range",
+    8115: "range",
+}
+#: Oracle's numbers of the same: RAISE_APPLICATION_ERROR raises a statement's words as ORA-20000
+#: to ORA-20999.
+_ORACLE_KINDS = {
+    "ORA-00001": "unique",
+    "ORA-02290": "check",
+    "ORA-02291": "foreign_key",
+    "ORA-02292": "foreign_key",
+    "ORA-01400": "not_null",
+    "ORA-01407": "not_null",
+    "ORA-12899": "column_value",
+    "ORA-01722": "convert",
+    "ORA-01841": "convert",
+    "ORA-01843": "convert",
+    "ORA-01847": "convert",
+    "ORA-01858": "convert",
+    "ORA-01861": "convert",
+    "ORA-01476": "zero",
+    "ORA-01427": "rows",
+    "ORA-01426": "range",
+    "ORA-01438": "range",
+}
+#: No kind: the error is told by its condition.
+_NO_KIND: frozenset[str] = frozenset()
+
+
+def _kinds(kind: str | frozenset[str] | None) -> frozenset[str]:
+    return _NO_KIND if kind is None else kind if isinstance(kind, frozenset) else frozenset({kind})
+
+
 _NAME = r"[^'\"`\n]+"
 #: A type as a database writes it: its words, its size, its array brackets.
 _TYPE = (
-    r"(?P<type>(?:[A-Za-z][A-Za-z0-9_]*)(?: (?:precision|varying|with(?:out)? time zone))?"
-    r"(?:\(\d+(?:, ?\d+)?\))?(?:\[\d*\])*)"
+    r"(?:[A-Za-z][A-Za-z0-9_]*)(?: (?:precision|varying|with(?:out)? time zone))?"
+    r"(?:\(\d+(?:, ?\d+)?\))?(?:\[\d*\])*"
 )
+#: The quotes a database writes a value of a row between.
+_QUOTES = re.compile(r"['\"`]")
 #: How each database words what failed, PostgreSQL's first (as another engine's connector repeats
-#: it). A value the message holds is never captured.
+#: it). A value the message holds is never captured. Each is read from the start of the message,
+#: past the database's own words alone: none of them is quoted, so a value a message quotes is
+#: never read for the kind of failure, only for a name after the words that say it.
 _WORDED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (kind, re.compile(pattern, re.IGNORECASE | re.DOTALL))
+    (kind, re.compile(rf"[^'\"`\n]*?(?:{pattern})", re.IGNORECASE | re.DOTALL))
     for kind, pattern in (
         (
             "not_null",
@@ -441,9 +587,13 @@ _WORDED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "convert",
             rf"cast(?:ed)? .*(?:destination type|to type) {_TYPE}(?=$|[.:;,)\n]| when | failed)",
         ),
-        ("convert", r"invalid (?P<type>date|time|timestamp|interval|uuid|json)\b"),
-        ("convert", r"Malformed (?P<type>JSON)\b"),
-        ("convert", r"Bad (?P<type>\w+) value\b"),
+        ("convert", r"invalid (?:date|time|timestamp|interval|uuid|json)\b"),
+        ("convert", r"Malformed JSON\b"),
+        ("convert", r"Bad \w+ value\b"),
+        # Spark's and Databricks' error class, which starts its message
+        ("convert", r"\[CAST_INVALID_INPUT\]"),
+        ("zero", r"\[DIVIDE_BY_ZERO\]"),
+        ("range", r"\[(?:CAST_OVERFLOW|ARITHMETIC_OVERFLOW|NUMERIC_VALUE_OUT_OF_RANGE)\]"),
         ("zero", r"division by zero|divide by zero|divisor is equal to zero"),
         ("rows", r"more than one row|multiple rows|cardinality violation"),
         ("range", r"out of range|overflow"),
@@ -457,23 +607,106 @@ _READ_OF_A_MESSAGE = 1500
 #: DuckDB's own errors alone), and Oracle's number.
 _KIND_OF_DUCKDB = re.compile(r"[A-Z][A-Za-z]*(?: [A-Za-z]+){0,3} Error: ")
 _NUMBER_OF_ORACLE = re.compile(r"ORA-[0-9]{5}: ")
+#: What a value that could not be converted is told as, on every engine. The message that says so
+#: quotes the value whole, and the value can name any type and end the message where it chooses:
+#: neither the type nor anything else is read from it. Which engine's error it is, is read from what
+#: the engine gives apart from its text (DuckDB's class, Trino's name, ClickHouse's code), or from
+#: PostgreSQL's words before the value it quotes.
+_CONVERTED = "a value could not be converted"
+#: Trino's names of a cast that failed over a value.
+_TRINO_CASTS = frozenset({"INVALID_CAST_ARGUMENT"})
+#: ClickHouse's codes of a value it could not parse as a type: CANNOT_PARSE_TEXT,
+#: CANNOT_PARSE_INPUT_ASSERTION_FAILED, CANNOT_PARSE_DATE, CANNOT_PARSE_DATETIME,
+#: CANNOT_PARSE_NUMBER, CANNOT_PARSE_UUID, CANNOT_PARSE_BOOL, CANNOT_PARSE_IPV4, CANNOT_PARSE_IPV6
+#: and UNKNOWN_ELEMENT_OF_ENUM.
+_CLICKHOUSE_CASTS = frozenset({6, 27, 38, 41, 72, 376, 467, 675, 676, 691})
+#: The same, where ClickHouse's message starts: a later one can be a value's.
+_CLICKHOUSE_CAST = re.compile(
+    r"(?:Received ClickHouse exception, code: \d+, server response: )?Code: (?P<code>\d+)\."
+)
+#: PostgreSQL's sentences of a value it quotes, whole, as DuckDB repeats a database it attaches
+#: (the fields PostgreSQL adds under them after), and what each is told as. The value is between
+#: the quotes and can hold anything: a source's function can RAISE a row's value as its message,
+#: so a message is told as one only where it is the whole sentence.
+_POSTGRES_QUOTING = tuple(
+    (re.compile(rf"{sentence}(?:{_ADDED.pattern})?\s*", re.DOTALL), told_as)
+    for sentence, told_as in (
+        (
+            r'(?:invalid input syntax for type|invalid input value for enum) (?:"[^"\n]*"|[^:"\n])+?'
+            r': ".*"',
+            _CONVERTED,
+        ),
+        (
+            r'value ".*" is out of range for type (?:smallint|integer|bigint|oid|real'
+            r"|double precision)",
+            "value out of range",
+        ),
+        (r'date/time field value out of range: ".*"', "value out of range"),
+    )
+)
+#: PostgreSQL's sentences of what failed that quote no value, whole, as DuckDB repeats a database
+#: it attaches, and the kind each is: as :data:`_POSTGRES_QUOTING`, a source's function's RAISE of
+#: a value is read as one only where it is equal to one.
+_POSTGRES_SAID = tuple(
+    (kind, re.compile(sentence))
+    for kind, sentence in (
+        (
+            "not_null",
+            rf'null value in column "(?P<column>{_NAME})"(?: of relation "(?P<table>{_NAME})")? '
+            r"violates not-null constraint",
+        ),
+        (
+            "check",
+            rf'new row for relation "(?P<table>{_NAME})" violates check constraint '
+            rf'"(?P<constraint>{_NAME})"',
+        ),
+        ("unique", rf'duplicate key value violates unique constraint "(?P<constraint>{_NAME})"'),
+        (
+            "foreign_key",
+            rf'(?:insert or update|update or delete) on table "(?P<table>{_NAME})" violates foreign '
+            rf'key constraint "(?P<constraint>{_NAME})"(?: on table "{_NAME}")?',
+        ),
+        (
+            "exclusion",
+            rf'conflicting key value violates exclusion constraint "(?P<constraint>{_NAME})"',
+        ),
+        ("zero", r"division by zero"),
+        ("rows", r"more than one row returned by a subquery used as an expression"),
+        (
+            "range",
+            r"numeric field overflow|value overflows numeric format"
+            r"|value out of range: (?:over|under)flow"
+            r"|(?:smallint|integer|bigint|date|timestamp|interval) out of range",
+        ),
+    )
+)
+#: DuckDB's own sentence of a key two transactions both wrote, whole, as its commit says it.
+_DUCKDB_DUPLICATE = re.compile(
+    r'PRIMARY KEY or UNIQUE constraint violation: duplicate key ".*"', re.DOTALL
+)
+#: DuckDB's own sentences of a conflict between transactions, whole, as its commit says them
+#: after ``Failed to commit``, and what each is told as: the key it names is not told.
+_DUCKDB_CONFLICT = (
+    (re.compile(r'write-write conflict on key: ".*"', re.DOTALL), "write-write conflict"),
+    (
+        re.compile(r'Catalog write-write conflict on \w+ with ".*"', re.DOTALL),
+        "Catalog write-write conflict",
+    ),
+    (re.compile(r"Conflict on tuple deletion!?"), "Conflict on tuple deletion"),
+    (re.compile(r"Conflict on update!?"), "Conflict on update"),
+)
+#: PostgreSQL's sentence of a grant a login lacks, whole, told without the name it ends with.
+_POSTGRES_DENIED = re.compile(
+    r"permission denied for (?:table|view|materialized view|foreign table|sequence|schema"
+    r"|database|function|procedure|routine|aggregate|type|domain|language|large object"
+    r"|tablespace|foreign-data wrapper|foreign server|column \S+ of relation) \S+"
+)
 #: DuckDB's errors of a value, by class.
 _DUCKDB_SAYS = {
-    "ConversionException": "a value could not be converted",
+    "ConversionException": _CONVERTED,
     "OutOfMemoryException": "out of memory",
     "OutOfRangeException": "value out of range",
 }
-#: The types a cast's error may name: a database's own, without the size, whose digits a client's
-#: own words could take from a value. It is told in capitals, whatever the message has it in.
-_KNOWN_TYPE = re.compile(
-    r"(?P<known>(?:u?(?:tiny|small|medium|big|huge)?int(?:eger)?(?:2|4|8|16|32|64|128|256)?"
-    r"|bool(?:ean)?|bit|n?(?:var)?char2?|string|n?text|character|numeric|number"
-    r"|decimal(?:32|64|128|256)?|money|double|float(?:4|8|32|64)?|real|date(?:32)?"
-    r"|(?:small)?datetime(?:2|64|offset)?|time|timetz|timestamp(?:tz|_?[nl]tz|_tz|_s|_ms|_ns)?"
-    r"|interval|uuid|uniqueidentifier|jsonb?|xml|(?:var)?binary|bytea|blob|bytes)"
-    r"(?: precision| varying| with(?:out)? time zone)?)(?:\([\d, ]+\))?(?:\[\d*\])*",
-    re.IGNORECASE,
-)
 #: PostgreSQL's words of a value a type refuses, its quoted value out: the type is the statement's.
 _OF_A_TYPE = re.compile(
     r"(?:invalid input syntax for type|value is out of range for type|value too long for type"
@@ -484,21 +717,49 @@ _SIZE = re.compile(r"(?<=\w)\(-?\d+(?:, ?-?\d+)?\)")
 #: PostgreSQL's sentences of a value, its quoted value out, that name nothing of it: an extension's
 #: or a function's own can write one with no quotes around it, so no other is told.
 _OF_A_VALUE = re.compile(
-    r"division by zero|(?:smallint|integer|bigint|date|timestamp|interval) out of range"
+    r"division by zero"
     r"|value (?:overflows numeric format|out of range: (?:over|under)flow)|numeric field overflow"
-    r"|negative substring length not allowed|malformed (?:array|range|multirange|record) literal"
-    r"|date/time field value out of range|invalid input value for enum [\w.]+"
+    r"|negative substring length not allowed"
+    r"|date/time field value out of range"
     r"|more than one row returned by a subquery used as an expression"
     r"|new row violates check option for view"
     r"|cannot take (?:logarithm of (?:zero|a negative number)|square root of a negative number)"
 )
-#: Provisa's refusal of a call by name (REQ-2236), which its forms and functions raise with 0A000: it
-#: names the function and the engine, and no value.
-_REFUSED_BY_NAME = re.compile(
-    r"\w+(?:\(\)(?: of [\w ]+)? has no form on [\w ()]+| does not read this value)"
+#: The same that name a type, or an enum: told to no role (:func:`_untyped`).
+_OF_A_TYPED_VALUE = re.compile(
+    r"(?:smallint|integer|bigint|date|timestamp|interval) out of range"
+    r"|malformed (?:array|range|multirange|record) literal|invalid input value for enum [\w.]+"
 )
-#: Words: what a message Provisa's own macros raise holds beside its quoted value and a type's size.
-_WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\[\]|\(\))?(?:, | |/|\.|; |$))+")
+#: What a role is told of a value a type refused, by its SQLSTATE alone: a statement can choose
+#: its cast by a row's value, and read the value back from which of PostgreSQL's sentences of the
+#: SQLSTATE is told, each of a type (``integer out of range``, ``numeric field overflow``).
+_UNTYPED = {
+    "22P02": _CONVERTED,
+    "22007": _CONVERTED,
+    "22003": "value out of range",
+    "22008": "value out of range",
+}
+#: The other SQLSTATEs of a value that PostgreSQL words in more than one sentence: a role is told
+#: their condition's name.
+_OF_SEVERAL_SENTENCES = frozenset({"2201E"})
+
+#: The function each engine's own error is raised with, by which a form of Provisa's calls it; a
+#: PostgreSQL that runs forms has ``provisa_raise`` (``metadata_server_forms.RAISE_FUNCTIONS_SQL``).
+_RAISED_WITH = {"duckdb": "error", "trino": "fail", "clickhouse": "throwif"}
+#: The fixed words each engine's own raise opens its message with, by the function it is raised
+#: with: the message it was given follows them. DuckDB's error() (its Arrow reader's OSError the
+#: same), and the ValueError a Python function of Provisa's raises in it (``duckdb_pg_numeric``);
+#: Trino's fail() (none); ClickHouse's throwIf() (its code, as a driver may prefix it).
+_OPENED_BY_ITS_RAISE = {
+    _RAISED_WITH["duckdb"]: re.compile(
+        r"Invalid Input Error: (?:Python exception occurred while executing the UDF: ValueError: )?"
+    ),
+    _RAISED_WITH["trino"]: re.compile(""),
+    _RAISED_WITH["clickhouse"]: re.compile(
+        rf"(?:Received ClickHouse exception, code: {_THROWN}, server response: )?"
+        rf"Code: {_THROWN}\.\s+DB::Exception: "
+    ),
+}
 
 
 class _Told:
@@ -635,29 +896,107 @@ def told(
     database's, or no value of a row can be in it; else the error that stands for it.
     ``of_a_role``: the statement is a role's, and what the role is served is not known here, so no
     name of the source's is told."""
+    names = _Names(statement, of_a_role or (statement is not None and statement.of_a_role))
+    return _told(exc, names, _Seen())
+
+
+class _Seen(dict[int, BaseException]):
+    """Each error already told in one call of :func:`told`, by its id, and what it is told as (an
+    error can be its own cause, through others, and a group the cause of its own member).
+    ``leading_to``: by a group's id, each (error, link) that leads to the group while its members
+    are told, pointed at the group told once it is."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.leading_to: dict[int, list[tuple[BaseException, str]]] = {}
+
+
+def _told(exc: Exception, names: _Names, seen: _Seen) -> Exception:
+    """:func:`told` of ``exc``, of a group each of its members."""
+    if isinstance(exc, ExceptionGroup):
+        said = _told_group(exc, names, seen)
+        if not isinstance(said, ExceptionGroup):
+            raise TypeError(f"an ExceptionGroup is told as one, not as {type(said).__name__}")
+        return said
     under = _wrapped(exc)
-    if _own_values(statement) and not _out_of_memory(exc if under is None else under):
+    if _own_values(names.statement, _raises_with(exc)) and not _out_of_memory(
+        exc if under is None else under
+    ):
         raised = from_engine(exc)
         if raised is not None:
             return _told_as(exc, raised, str(raised))
-        return _unmarked(exc if under is None else _made_around(exc, under))
-    names = _Names(statement, of_a_role or (statement is not None and statement.of_a_role))
+        return _without_notes(_unmarked(exc if under is None else _made_around(exc, under)))
     said = _told_alone(exc, names) if _of_a_database(exc) else exc
     if said is exc:
-        _tell_what_led_to(exc, names)
-    return _unmarked(said)
+        _tell_what_led_to(exc, names, seen)
+    return _without_notes(_unmarked(said))
+
+
+def _told_group(group: BaseExceptionGroup, names: _Names, seen: _Seen) -> BaseExceptionGroup:
+    """``group`` with each of its members told by the rule every error is: itself where none
+    changes, else the same group of the members told, raised from what it was raised from."""
+    earlier = seen.get(id(group))
+    # A group's id is only ever the group's, or its told.
+    if isinstance(earlier, BaseExceptionGroup):
+        return earlier
+    seen[id(group)] = group  # what a member that leads back to it meets, until it is told
+    seen.leading_to[id(group)] = []
+    members = [_told_member(member, names, seen) for member in group.exceptions]
+    said = group
+    if any(told_as is not member for told_as, member in zip(members, group.exceptions)):
+        said = group.derive(members)
+        said.__cause__, said.__context__ = group.__cause__, group.__context__
+        said.__suppress_context__ = group.__suppress_context__
+        said.__traceback__ = group.__traceback__
+        seen[id(group)] = said
+    for at, link in seen.leading_to.pop(id(group)):
+        setattr(at, link, said)
+    _tell_what_led_to(said, names, seen, again=True)
+    return _without_notes(said)
+
+
+def _told_member(member: BaseException, names: _Names, seen: _Seen) -> BaseException:
+    """A member of a group, told: an error by :func:`_told`, a group of a ``BaseExceptionGroup``
+    by :func:`_told_group`, and any other (``KeyboardInterrupt``) itself, what led to it told."""
+    if isinstance(member, Exception):
+        return _told(member, names, seen)
+    if isinstance(member, BaseExceptionGroup):
+        return _told_group(member, names, seen)
+    _tell_what_led_to(member, names, seen)
+    return _without_notes(member)
+
+
+def _without_notes[E: BaseException](exc: E) -> E:
+    """``exc`` without the notes added to it (``add_note``): a library's, which can repeat a
+    statement or a value. Nothing of Provisa's adds one."""
+    if "__notes__" in getattr(exc, "__dict__", ()):
+        del exc.__notes__
+    return exc
 
 
 def _wrapped(exc: Exception) -> Exception | None:
     """The driver's own error in SQLAlchemy's ``exc``, whose text repeats the statement and its
-    values."""
+    values; pyexasol's under Exasol's websocket DBAPI driver's, whose own is empty and whose
+    cause it is (``pg_error.driver_sqlstate``): the error told keeps no cause, so Exasol's code was
+    lost with it (functions run 52054943529)."""
     under = getattr(exc, "orig", None)
-    return under if isinstance(under, Exception) else None
+    under = under if isinstance(under, Exception) else None
+    return _exasol_beneath(exc if under is None else under) or under
+
+
+def _exasol_beneath(exc: Exception) -> Exception | None:
+    """pyexasol's error that Exasol's websocket DBAPI driver's empty ``exc`` was raised from."""
+    cause = exc.__cause__
+    if _root(exc) != "exasol" or exc.args or not isinstance(cause, Exception):
+        return None
+    return exasol_error(cause)
 
 
 def _made_around(exc: Exception, alone: Exception) -> Exception:
     """The error that stands for SQLAlchemy's ``exc``, saying what the driver's ``alone`` does."""
-    made = _made(exc, str(alone), None)
+    exasol = exasol_error(alone)
+    # pyexasol's verbose text adds the connection's details and the statement.
+    made = _made(exc, str(alone) if exasol is None else exasol.message, None)
     made.__dict__["sqlstate"] = driver_sqlstate(alone)
     return made
 
@@ -693,12 +1032,16 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     under = _wrapped(exc)
     if under is not None:
         return _made_around(exc, _told_alone(under, names))
-    marked = from_engine(exc)
+    marked = _marked(exc, names)
     if marked is not None:
+        if _of_a_form(marked) is None:
+            # Under the mark with an SQLSTATE no form of Provisa's raises: a statement wrote it,
+            # and what it wrote after it is not read.
+            return _told_as(exc, PostgresError(_INTERNAL, ""), _words_of(_INTERNAL))
         # An error a catalog macro raised (pg_error.raising).
         return _told_as(exc, marked, _macro_said(marked))
     if isinstance(exc, DatabasePostgresError):  # the same, its mark read already
-        return _made(exc, _macro_said(exc), exc.sqlstate)
+        return _told_read(exc, names)
     diag = getattr(exc, "diag", None)
     if diag is not None and getattr(diag, "sqlstate", None):
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
@@ -711,44 +1054,229 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
         return _made(exc, said, sqlstate)
     if _is_duckdb(exc):
         return _told_duckdb(exc, text, names)
+    if _cast_failed(exc, text):
+        return _made(exc, _CONVERTED, driver_sqlstate(exc))
     if _before_a_row(exc, text):
         return exc
     connection = _of_the_connection(exc, text)
     if connection is not None:
         return _made(exc, connection, driver_sqlstate(exc))
-    opening = None if _in_any_words(exc, text) else _NUMBER_OF_ORACLE.match(text)
+    of_oracle = _root(exc) in _ORACLE and not _in_any_words(exc, text)
+    opening = _NUMBER_OF_ORACLE.match(text) if of_oracle else None
     said = _what_failed(exc, text, names)
     return _made(exc, (opening.group(0) if opening else "") + said, driver_sqlstate(exc))
 
 
+def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
+    """``raised``, read under Provisa's mark, where its SQLSTATE is one Provisa raises with."""
+    return raised if raised is not None and raised.sqlstate in STATES else None
+
+
+def _marked(exc: Exception, names: _Names) -> PostgresError | None:
+    """What a form of Provisa's raised under its mark in ``exc``, read only where Provisa wrote
+    the mark: directly after the fixed words its engine's own raise opens the message with
+    (:data:`_OPENED_BY_ITS_RAISE`), of a statement that raises no value through it
+    (:func:`_raises_a_value`) and, on Trino and ClickHouse, writes the mark with that SQLSTATE
+    (every form of Provisa's there writes it in the statement; on DuckDB a macro or a function of
+    Provisa's writes it in its body); or where the statement sent
+    writes the mark with that SQLSTATE (PostgreSQL's provisa_raise, whose RAISE can be a source's
+    function's of a value; a cast's refusal; MySQL's echo of an expression), the mark then where
+    the engine quotes a value. A statement not known is honoured only when it is not a role's:
+    Provisa's own. A mark in a source's words anywhere else is a value's."""
+    text = _text(exc)
+    raised = raised_in(text)
+    if raised is None:
+        return None
+    statement = names.statement
+    if _raised_by_its_engine(exc, text):
+        raises_with = _raises_with(exc)
+        opened = _OPENED_BY_ITS_RAISE[raises_with].match(text)
+        if opened is None or not text.startswith(MARK, opened.end()):
+            return None
+        if statement is None:
+            return None if names.of_a_role else raised
+        if _raises_a_value(statement, raises_with):
+            return None
+        if raises_with != _RAISED_WITH["duckdb"] and not _writes_the_mark(
+            statement, raised.sqlstate
+        ):
+            return None
+        return raised
+    return raised if _writes_the_mark(statement, raised.sqlstate) else None
+
+
+def _raises_a_value(statement: BoundStatement, raises_with: str) -> bool:
+    """Whether ``statement`` calls its engine's raise ``raises_with`` on a message that is neither
+    a constant nor starts with Provisa's mark: a value it reads can then be the message, mark and
+    all (ClickHouse's throwIf takes a column's, or a subquery's). A form of Provisa's writes the
+    mark first; a macro or a function of Provisa's that raises is called by its own name, its body
+    writing the mark first; a constant holds no row's value. A call written anywhere, a string's
+    included, counts: the mark is then not honoured, and nothing is read of the value."""
+    call = re.compile(rf'(?<![\w$])"?{raises_with}"?\s*\(\s*', re.IGNORECASE)
+    text = statement.text
+    for called in call.finditer(text):
+        at = _argument(text, called.end(), _MESSAGE_ARGUMENT[raises_with])
+        if at is None:
+            continue  # no message: the engine raises its own words
+        if not text.startswith(f"'{MARK}", at) and _CONSTANT.match(text, at) is None:
+            return True
+    return False
+
+
+#: Which argument of each engine's raise is its message, counted from 0.
+_MESSAGE_ARGUMENT = {
+    _RAISED_WITH["duckdb"]: 0,
+    _RAISED_WITH["trino"]: 0,
+    _RAISED_WITH["clickhouse"]: 1,
+}
+#: A string constant that is the whole of a call's argument.
+_CONSTANT = re.compile(r"'(?:[^']|'')*'\s*[,)]")
+#: What ``_argument`` steps over whole: a string, or a quoted name.
+_QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+
+
+def _argument(text: str, start: int, index: int) -> int | None:
+    """Where argument ``index`` of the call whose arguments start at ``start`` in ``text`` starts;
+    None where the call ends before it."""
+    depth, at = 0, start
+    while index:
+        if at >= len(text):
+            return None
+        quoted = _QUOTED.match(text, at)
+        if quoted is not None:
+            at = quoted.end()
+            continue
+        char = text[at]
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif char == "," and depth == 0:
+            index -= 1
+        at += 1
+    while at < len(text) and text[at].isspace():
+        at += 1
+    return at
+
+
+def _raised_by_its_engine(exc: Exception, text: str) -> bool:
+    """Whether ``exc`` is what the raise a form of Provisa's calls raises (:data:`_RAISED_WITH`):
+    of :func:`_of_the_client` but for MySQL's SIGNAL, which no form calls, or DuckDB's error as
+    its Arrow reader raises it in a later batch."""
+    if type(exc) is OSError:
+        return text.startswith("Invalid Input Error: ")
+    return _of_the_client(exc, text) and _root(exc) not in _MYSQL
+
+
+def _writes_the_mark(statement: BoundStatement | None, sqlstate: str) -> bool:
+    """Whether ``statement`` writes Provisa's mark with ``sqlstate`` after it."""
+    if statement is None:
+        return False
+    return f"{MARK} {sqlstate}" in statement.text
+
+
+def _told_read(exc: DatabasePostgresError, names: _Names) -> Exception:
+    """:func:`_told_alone` of the error DuckDB's Arrow reader raised under the mark, read already
+    (``duckdb_arrow.answered_batches``): where the mark is not one Provisa wrote, as the engine's
+    own error of the message is told."""
+    cause = exc.__cause__
+    if isinstance(cause, OSError) and _marked(cause, names) is None:
+        from provisa.codehost.duckdb_sql import engine_error
+
+        return _told_alone(engine_error(cause), names)
+    sqlstate = _INTERNAL
+    if _of_a_form(exc) is not None:
+        sqlstate = exc.sqlstate
+    return _made(exc, _macro_said(PostgresError(sqlstate, str(exc))), sqlstate)
+
+
 def _macro_said(raised: PostgresError) -> str:
-    """What is said of the error a macro or a function of Provisa's ``raised`` over a row."""
+    """What is said of the error a macro or a function of Provisa's ``raised`` over a row: its
+    message without the value, where that is a sentence Provisa raises, Provisa's refusal of a
+    value its registered size does not hold whole, else its condition."""
     message = str(raised)
-    if raised.sqlstate == "0A000" and _REFUSED_BY_NAME.fullmatch(message):
+    if raised_whole(raised.sqlstate, message):
         return message
-    if is_refusal(message):  # a Cypher statement's, whose every word is Provisa's
+    if raised.sqlstate == "22003" and SIZE_NOT_HELD.fullmatch(message):
         return message
-    return _postgres_words(raised.sqlstate, message, (_WORDS,))
+    message = _unvalued(message)
+    return message if raised_whole(raised.sqlstate, message) else _words_of(raised.sqlstate)
 
 
 def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
     """:func:`_told_alone` of DuckDB's ``exc``: its own, or that of a database it reads in place."""
     opening = _KIND_OF_DUCKDB.match(text)
     kind = opening.group(0) if opening else ""
+    if type(exc).__name__ == "ConversionException":
+        # The value DuckDB could not convert is quoted whole, and can end the message where it
+        # chooses: nothing is read from it, not even the type, which can be the value's words.
+        # (No form of Provisa's raises through a cast on DuckDB: they call error().)
+        return _made(exc, kind + _CONVERTED, None)
     attached = None if _of_the_client(exc, text) else _ATTACHED.match(text, len(kind))
     if attached is None:
         said = text[len(kind) :]
         bound = type(exc).__name__ in _BOUND
+        if bound:
+            of_a_row = next(
+                (told_as for start, told_as in _BOUND_OF_A_ROW if start.match(said)), None
+            )
+            if of_a_row is not None:
+                return _made(exc, kind + of_a_row, None)
         if bound or _FILE_SAID.match(text):
             return exc
         words = _of_the_connection(exc, said) or _of_a_file(exc, said)
         return _made(exc, kind + (words or _what_failed(exc, said, names)), None)
-    doing, why = attached["doing"], _ADDED.sub("", attached["why"]).strip()
+    doing = attached["doing"]
+    committed = _committed(exc, attached["why"].strip(), names)
+    if committed is not None:
+        return _made(exc, f"{kind}{doing}: {committed}", None)
+    quoting = next(
+        (said for whole, said in _POSTGRES_QUOTING if whole.fullmatch(attached["why"])), None
+    )
+    if quoting is not None:
+        return _made(exc, f"{kind}{doing}: {quoting}", None)
+    why = _ADDED.sub("", attached["why"]).strip()
     if _absent(doing, attached["ran"], why):
         said = why
     else:
-        said = _sentence(why) or _what_failed(exc, attached["why"], names)
+        said = _sentence(why) or _attached_said(exc, why, names)
     return _made(exc, f"{kind}{doing}: {said}", None)
+
+
+def _attached_said(exc: Exception, why: str, names: _Names) -> str:
+    """What is said of what a database DuckDB attaches answered, ``why`` without the fields it adds:
+    one of its known sentences, whole (:data:`_POSTGRES_SAID`), else the error's condition. A
+    source's function can RAISE a row's value, which DuckDB repeats with no SQLSTATE: no start of
+    it is read."""
+    for kind, said in _POSTGRES_SAID:
+        found = said.fullmatch(why)
+        if found is not None:
+            named = {k: v for k, v in found.groupdict().items() if v is not None}
+            return _said(_served(_Failed(kind)._replace(**named), names))
+    if _POSTGRES_DENIED.fullmatch(why):
+        return "permission denied"
+    return _condition(exc, driver_sqlstate(exc))
+
+
+def _committed(exc: Exception, why: str, names: _Names) -> str | None:
+    """What is said of what DuckDB's own commit (its TransactionException) said after ``Failed to
+    commit``, ``why`` whole: one of its sentences (:data:`_DUCKDB_CONFLICT`, a duplicate key), the
+    key it names not told; None for any other."""
+    if type(exc).__name__ != "TransactionException":
+        return None
+    if _DUCKDB_DUPLICATE.fullmatch(why):
+        return _said(_served(_Failed("unique"), names))
+    return next((said for whole, said in _DUCKDB_CONFLICT if whole.fullmatch(why)), None)
+
+
+def _cast_failed(exc: Exception, text: str) -> bool:
+    """Whether ``exc`` is Trino's or ClickHouse's of a value it could not convert, read from its
+    name or its code, never from its text past ClickHouse's code."""
+    if _is_federation(exc):
+        return getattr(exc, "error_name") in _TRINO_CASTS
+    return _of_clickhouse(exc) and _clickhouse_code(exc, text) in _CLICKHOUSE_CASTS
 
 
 def _of_a_file(exc: Exception, said: str) -> str | None:
@@ -778,7 +1306,7 @@ def _absent(doing: str, ran: str | None, why: str) -> bool:
 def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     """What is said of ``exc``, whose ``text`` may hold a value: what failed, where a rule reads it,
     else the error's condition."""
-    if _non_finite(text):
+    if _non_finite(exc, text, names.statement):
         return str(NonFiniteNumber())
     if len(text) > 2 * _READ_OF_A_MESSAGE:
         # A value can be of any size, and a database's words are around it.
@@ -786,23 +1314,72 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     sqlstate = driver_sqlstate(exc)
     if _of_the_client(exc, text):
         return _condition(exc, sqlstate)
-    # A value DuckDB could not convert is quoted whole: no other failure is read there.
-    of_a_value = _is_duckdb(exc) and type(exc).__name__ == "ConversionException"
-    failed = _failed(text, sqlstate, "convert" if of_a_value else None)
-    if failed is not None:
-        return _said(_served(failed, names))
+    grant = _grant_missing(exc, text)
+    if grant is not None:
+        return grant
+    kinds = _kinds_of_code(exc, text, sqlstate)
+    if kinds != _NO_KIND:
+        failed = _failed(text, sqlstate if kinds is None else None, kinds)
+        if failed is None and kinds is not None and len(kinds) == 1:
+            failed = _Failed(next(iter(kinds)))
+        if failed is not None:
+            return _said(_served(failed, names))
     first = None
-    if not _in_any_words(exc, text):
+    if kinds is None and not _in_any_words(exc, text):
         first = next((said for start, said in _SAID_FIRST if start.match(text)), None)
-    return first or _misplaced(text, names) or _condition(exc, sqlstate)
+    return first or _misplaced(exc, text, names) or _condition(exc, sqlstate)
 
 
-def _misplaced(text: str, names: _Names) -> str | None:
-    """Where ClickHouse could not parse a statement of Provisa's own, when the statement has that
-    word at that place: what is told is then the statement's, whatever raised it. A role's
-    statement is told nothing of it: a role could try its guesses of a value there."""
+def _kinds_of_code(exc: Exception, text: str, sqlstate: str | None) -> frozenset[str] | None:
+    """The kinds of failure ``exc`` can be, read from its name, its code or its class: what its
+    words are then read for, and none where it is told by its condition. None for an error that
+    has none of them, whose words alone say what failed. A code no rule reads is told by its
+    condition: the words of its message can be a statement's, or a value's unquoted."""
+    if _of_clickhouse(exc):
+        code = _clickhouse_code(exc, text)  # None: no code at the start, so none is read
+        return _NO_KIND if code is None else _kinds(_CLICKHOUSE_KINDS.get(code))
+    if _is_federation(exc) or _root(exc) in _RAISES:
+        return _NO_KIND
+    if _is_duckdb(exc):
+        return _NO_KIND if type(exc).__name__ in _DUCKDB_SAYS else None
+    root, number = _root(exc), exc.args[0] if exc.args else None
+    if root in _MYSQL and isinstance(number, int):
+        return _kinds(_MYSQL_KINDS.get(number))
+    if root == "pymssql" and isinstance(number, int):
+        return _kinds(_SQL_SERVER_KINDS.get(number))
+    if root in _ORACLE:
+        opening = _NUMBER_OF_ORACLE.match(text)
+        return _kinds(None if opening is None else _ORACLE_KINDS.get(opening.group(0)[:-2]))
+    state = number if root == "pyodbc" and isinstance(number, str) else sqlstate
+    if state is not None and re.fullmatch(r"\w{5}", state):
+        return _kinds(_KINDS_OF_STATE.get(state))
+    return None
+
+
+def _grant_missing(exc: Exception, text: str) -> str | None:
+    """What is told of a read MySQL, SQL Server or Oracle refused for a grant its login lacks, read
+    from the server's number of it and never from the names its message holds; None for any other
+    error."""
+    root, number = _root(exc), exc.args[0] if exc.args else None
+    if root == "pymysql" and isinstance(number, int):
+        return _MYSQL_GRANTS.get(number)
+    if root == "pyodbc" and number == "42000" and len(exc.args) > 1:
+        granted = _SQL_SERVER_GRANT.match(str(exc.args[1]))
+        return None if granted is None else _SQL_SERVER_GRANTS[granted["number"]]
+    if root in _ORACLE:
+        opening = _NUMBER_OF_ORACLE.match(text)
+        return None if opening is None else _ORACLE_GRANTS.get(opening.group(0)[:-2])
+    return None
+
+
+def _misplaced(exc: Exception, text: str, names: _Names) -> str | None:
+    """Where ClickHouse could not parse a statement of Provisa's own (its SYNTAX_ERROR), when the
+    statement has that word at that place: what is told is then the statement's, whatever raised
+    it. A role's statement is told nothing of it: a role could try its guesses of a value there."""
     statement = names.statement
     if names.of_a_role or statement is None or statement.served is not None:
+        return None
+    if not _of_clickhouse(exc) or _clickhouse_code(exc, text) != _SYNTAX_ERROR:
         return None
     placed = _MISPLACED.search(text)
     if placed is None:
@@ -822,7 +1399,19 @@ def _of_the_client(exc: Exception, text: str) -> bool:
         return getattr(exc, "error_name") == "GENERIC_USER_ERROR"
     if _is_duckdb(exc):
         return type(exc).__name__ == "InvalidInputException"
-    return _THROWN.search(text) is not None
+    if _of_clickhouse(exc):
+        return _clickhouse_code(exc, text) == _THROWN
+    # MySQL's SIGNAL, which a trigger raises in its own words.
+    return _root(exc) in _MYSQL and bool(exc.args) and exc.args[0] == _MYSQL_SIGNAL
+
+
+def _clickhouse_code(exc: Exception, text: str) -> int | None:
+    """ClickHouse's code of ``exc``: as its driver holds it, else where its message starts."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, int):
+        return code
+    started = _CLICKHOUSE_CAST.match(text)
+    return None if started is None else int(started["code"])
 
 
 def _in_any_words(exc: Exception, text: str) -> bool:
@@ -831,10 +1420,38 @@ def _in_any_words(exc: Exception, text: str) -> bool:
     return _of_the_client(exc, text) or _root(exc) in _RAISES
 
 
-def _non_finite(text: str) -> bool:
-    """Whether a backend raised the refusal of NaN and infinity in JSON
-    (``json_refusal.non_finite_refusal``), and does not only repeat the statement that can."""
-    return NON_FINITE in text and NON_FINITE in _ECHOED.split(_ADDED.sub("", text), maxsplit=1)[0]
+def _non_finite(exc: Exception, text: str, statement: BoundStatement | None) -> bool:
+    """Whether a backend's form of Provisa's raised the refusal of NaN and infinity in JSON
+    (``json_refusal.non_finite_refusal``, ``native_json``), read where Provisa wrote it: the
+    message its engine's own raise writes (DuckDB's error, Trino's fail) starts with it, and the
+    statement, when it is known, holds it. A value a message quotes, or a raise of a value's, is
+    not read for it."""
+    if not _raised_by_its_engine(exc, text):
+        return False
+    if not text.startswith(NON_FINITE):
+        return False
+    if statement is None:
+        return True  # a statement of Provisa's own, whose raise wrote the message
+    return NON_FINITE in statement.text
+
+
+#: PostgreSQL's words of the same, as the cast its form raises it by writes them
+#: (``native_json._POSTGRES_FINITE``): the refused element after the refusal.
+_NON_FINITE_CAST = re.compile(
+    rf'invalid input syntax for type double precision: "{re.escape(NON_FINITE)}: '
+    r'(?:NaN|-?Infinity)"'
+)
+
+
+def _non_finite_cast(message: str, statement: BoundStatement | None) -> bool:
+    """Whether PostgreSQL's ``message`` is the cast by which a form of Provisa's raises the refusal
+    of NaN and infinity in JSON: the statement sent holds the form. A value in its place cannot be
+    told from it, so a statement not known is not read for it."""
+    if statement is None:
+        return False
+    if NON_FINITE not in statement.text:
+        return False
+    return _NON_FINITE_CAST.fullmatch(message) is not None
 
 
 def _out_of_memory(exc: Exception) -> bool:
@@ -919,20 +1536,30 @@ def _before_a_row(exc: Exception, text: str) -> bool:
     return _MYSQL_MISSING.fullmatch(text) is not None
 
 
-def _tell_what_led_to(exc: Exception, names: _Names) -> None:
+def _tell_what_led_to(
+    exc: BaseException, names: _Names, seen: _Seen, *, again: bool = False
+) -> None:
     """Put in place of a database's error that ``exc``, one of Provisa's own, was raised from (a
-    load's ``RowsMayRemain``) the one it is told as."""
-    seen: list[BaseException] = []  # an error can be its own cause, through others
+    load's ``RowsMayRemain``) the one it is told as, and of a group the group told; drop the notes
+    of each. ``seen``: what was told already, which is not told again but for ``exc`` when
+    ``again`` (a group, marked seen as its members were told)."""
     left: list[BaseException] = [exc]
     while left:
         at = left.pop()
-        if any(at is earlier for earlier in seen):
+        if id(at) in seen and not (again and at is exc):
             continue
-        seen.append(at)
+        seen.setdefault(id(at), at)
+        _without_notes(at)
         hides = at.__suppress_context__
         for link in ("__cause__", "__context__"):
             led = getattr(at, link)
             if led is None:
+                continue
+            if isinstance(led, BaseExceptionGroup):
+                if id(led) in seen.leading_to:  # its members are being told: the group told later
+                    seen.leading_to[id(led)].append((at, link))
+                    continue
+                setattr(at, link, _told_group(led, names, seen))
                 continue
             if isinstance(led, Exception) and _of_a_database(led):
                 led = _told_alone(led, names)
@@ -965,17 +1592,29 @@ def postgres_said(fields: Mapping[bytes, str], statement: BoundStatement) -> str
     """The message of a PostgreSQL ErrorResponse read off the wire (its fields by their codes),
     as :func:`told` tells the error psycopg raises for it, the role's ``statement`` having met
     it."""
-    raised = raised_in(fields.get(b"M", ""))
+    raised = _of_a_form(_marked_on_the_wire(fields, statement))
     if raised is not None:
         return _macro_said(raised)
     named = {name: fields.get(code) for code, name in _FIELDS.items()}
     return without_marks(_postgres_said(named, _Names(statement, of_a_role=True)))
 
 
-def postgres_code(fields: Mapping[bytes, str]) -> str | None:
-    """The SQLSTATE of the same: Provisa's own where a form of its raised the error by a cast."""
-    raised = raised_in(fields.get(b"M", ""))
+def postgres_code(fields: Mapping[bytes, str], statement: BoundStatement) -> str | None:
+    """The SQLSTATE of the same: Provisa's own where a form of its raised the error by a cast
+    ``statement`` writes."""
+    raised = _of_a_form(_marked_on_the_wire(fields, statement))
     return fields.get(b"C") if raised is None else raised.sqlstate
+
+
+def _marked_on_the_wire(
+    fields: Mapping[bytes, str], statement: BoundStatement
+) -> PostgresError | None:
+    """What a form of Provisa's raised under its mark in PostgreSQL's message: by provisa_raise or
+    a cast ``statement`` writes it in, never by a RAISE of a source's own function."""
+    raised = raised_in(fields.get(b"M", ""))
+    if raised is None:
+        return None
+    return raised if _writes_the_mark(statement, raised.sqlstate) else None
 
 
 def _told_postgres(exc: Exception, fields: Mapping[str, str | None], names: _Names) -> Exception:
@@ -999,7 +1638,7 @@ def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     sqlstate, message = fields["sqlstate"] or "", fields["message_primary"] or ""
     if sqlstate == _OUT_OF_MEMORY:
         return _words_of(sqlstate)
-    if _non_finite(message):
+    if _non_finite_cast(message, names.statement):
         return str(NonFiniteNumber())
     if fields["source_function"] == "exec_stmt_raise":
         # A trigger's or a function's own RAISE: its author's text, which may quote the row.
@@ -1032,8 +1671,29 @@ def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
         return _said(_served(failed, names))
     # One raised inside another statement or an input function (its context) has words that are not
     # known to be PostgreSQL's: only a type's refusal is read.
-    told_as = (_OF_A_TYPE,) if fields["context"] else (_OF_A_TYPE, _OF_A_VALUE)
-    return _postgres_words(sqlstate, message, told_as)
+    typed = (_OF_A_TYPE,) if fields["context"] else (_OF_A_TYPE, _OF_A_TYPED_VALUE)
+    told_as = typed if fields["context"] else (*typed, _OF_A_VALUE)
+    if sqlstate in _UNTYPED:
+        # A statement can choose its cast by a row's value: no type is told, to any statement.
+        return _UNTYPED[sqlstate]
+    said = _postgres_words(sqlstate, message, told_as)
+    return _untyped(sqlstate, said, typed) if _of_a_role(names) else said
+
+
+def _of_a_role(names: _Names) -> bool:
+    """Whether the statement is a role's: Provisa's own is served to no role."""
+    statement = names.statement
+    return names.of_a_role or (statement is not None and statement.served is not None)
+
+
+def _untyped(sqlstate: str, said: str, typed: tuple[re.Pattern[str], ...]) -> str:
+    """What a role is told of PostgreSQL's words of a value, ``said`` as they are told: of its
+    SQLSTATE alone where PostgreSQL has more than one sentence for it, or names a type in it."""
+    if sqlstate in _UNTYPED:
+        return _UNTYPED[sqlstate]
+    if sqlstate in _OF_SEVERAL_SENTENCES or any(sentence.fullmatch(said) for sentence in typed):
+        return _words_of(sqlstate)
+    return said
 
 
 #: PostgreSQL's refusal of a table or a function, which it raises as it starts the statement.
@@ -1050,8 +1710,14 @@ def _denied(message: str, statement: BoundStatement | None) -> bool:
 def _names(sql: str, name: str) -> bool:
     """Whether the statement ``sql`` is written with ``name`` outside its single-quoted values, in
     whatever case its writer gave it."""
+    return _named_at(sql, name) is not None
+
+
+def _named_at(sql: str, name: str) -> int | None:
+    """Where the statement ``sql`` is first written with ``name``, as :func:`_names` reads it."""
     written = re.sub(r"'(?:[^']|'')*'", "''", sql).replace('"', "")
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", written, re.IGNORECASE) is not None
+    found = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", written, re.IGNORECASE)
+    return None if found is None else found.start()
 
 
 def _domain_named(fields: Mapping[str, str | None], names: _Names) -> bool:
@@ -1077,16 +1743,22 @@ def _key_of(detail: str) -> tuple[tuple[str, ...] | None, str | None]:
     return covers, None if other is None else other["table"]
 
 
+def _unvalued(message: str) -> str:
+    """``message`` without the value it quotes and the size of a type it names. PostgreSQL writes a
+    value of a row between quotes, the value's own quotes as they are: everything from the first to
+    the last goes."""
+    opened, closed = message.find('"'), message.rfind('"')
+    if opened != -1:
+        head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
+        message = f"{head} {tail}".strip()
+    return _SIZE.sub("", message)
+
+
 def _postgres_words(sqlstate: str, message: str, told_as: tuple[re.Pattern[str], ...]) -> str:
-    """PostgreSQL's ``message`` without the value it quotes and the size of a type it names. It
-    writes a value of a row between quotes, the value's own quotes as they are: everything from the
-    first to the last goes, and what is left must be one of ``told_as``."""
+    """PostgreSQL's ``message`` without the value it quotes and the size of a type it names,
+    where what is left is one of ``told_as``."""
     if sqlstate[:2] in _POSTGRES_WORDS:
-        opened, closed = message.find('"'), message.rfind('"')
-        if opened != -1:
-            head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
-            message = f"{head} {tail}".strip()
-        message = _SIZE.sub("", message)
+        message = _unvalued(message)
         if any(sentence.fullmatch(message) for sentence in told_as):
             return message
     failed = _failed(message, sqlstate) if sqlstate[:2] == "23" else None
@@ -1173,7 +1845,8 @@ _SPARK_CALL = {
 
 def spark_said(code: str, details: str, sql: str) -> str:
     """What is told of the ``details`` a Spark cluster failed ``sql`` with, under the gRPC status
-    ``code``: the error's class, and each name it quotes that ``sql`` is written with."""
+    ``code``: the error's class, and each name it quotes that ``sql`` is written with, in the
+    order ``sql`` is: the order the error lists them in can be a statement's own words."""
     if code in _SPARK_CALL:
         return _no_connection(_SPARK_CALL[code], details)
     stated = _SPARK_CLASS.match(details)
@@ -1181,8 +1854,10 @@ def spark_said(code: str, details: str, sql: str) -> str:
         return "the source refused the statement"
     if stated["name"] in _SPARK_OF_A_VALUE:
         return f"[{stated['name']}]"
-    quoted = dict.fromkeys(re.findall(r"`([^`]+)`", details))
-    named = [f"`{name}`" for name in quoted if _names(sql.replace("`", ""), name)]
+    written = sql.replace("`", "")
+    at = {name: _named_at(written, name) for name in re.findall(r"`([^`]+)`", details)}
+    placed = sorted((a, n) for n, a in at.items() if a is not None)
+    named = [f"`{name}`" for _, name in placed]
     return " ".join([f"[{stated['name']}]", ", ".join(named)]).strip()
 
 
@@ -1202,12 +1877,21 @@ def _condition(exc: Exception, sqlstate: str | None) -> str:
 
 
 def _text(exc: Exception) -> str:
-    """The message of ``exc`` as its database wrote it: Trino's and a numbered error (MySQL's
-    ``(1366, "...")``) print as more than that."""
+    """The message of ``exc`` as its database wrote it: Trino's, pyexasol's (with the connection's
+    details and the statement) and a numbered error (MySQL's ``(1366, "...")``, pymssql's
+    ``(245, b"...")``, pyodbc's ``("22018", "...")``) print as more than that."""
     if _is_federation(exc):
         return getattr(exc, "message")
-    if len(exc.args) == 2 and isinstance(exc.args[0], int) and isinstance(exc.args[1], str):
-        return exc.args[1]
+    exasol = exasol_error(exc)
+    if exasol is not None:
+        return exasol.message
+    if len(exc.args) == 2:
+        code, said = exc.args
+        numbered = isinstance(code, int) or (_root(exc) == "pyodbc" and isinstance(code, str))
+        if numbered and isinstance(said, bytes):
+            return said.decode("utf-8", errors="replace")
+        if numbered and isinstance(said, str):
+            return said
     return str(exc)
 
 
@@ -1248,20 +1932,42 @@ def _of_a_database(exc: Exception) -> bool:
     return _root(exc) not in (*own, "socket", "ssl")
 
 
-def _own_values(statement: BoundStatement | None) -> bool:
+def _own_values(statement: BoundStatement | None, raises_with: str) -> bool:
     """Whether every value ``statement`` can meet is its own: it reads no relation, and calls no
-    function that could read one."""
+    function that could read one. ``raises_with``: the function its engine raises an error with."""
     tree = None if statement is None else statement.lowered
     if tree is None or tree.find(exp.Table, exp.Command) is not None:
         return False
-    return all(_raises(call) for call in tree.find_all(exp.Anonymous))
+    return all(_raises(call, raises_with) for call in tree.find_all(exp.Anonymous))
 
 
-def _raises(call: exp.Anonymous) -> bool:
+def _raises_with(exc: Exception) -> str:
+    """The function a form raises with on the engine that raised ``exc``, by the class of it."""
+    under = getattr(exc, "orig", None)
+    if isinstance(under, Exception):
+        return _raises_with(under)
+    if _is_federation(exc):
+        return _RAISED_WITH["trino"]
+    if _of_clickhouse(exc):
+        return _RAISED_WITH["clickhouse"]
+    # A later batch of DuckDB's is Arrow's OSError, or what was read of it (duckdb_arrow).
+    if _is_duckdb(exc) or isinstance(exc, (OSError, DatabasePostgresError)):
+        return _RAISED_WITH["duckdb"]
+    from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+
+    return SERVER_FORM_RAISE
+
+
+def _raises(call: exp.Anonymous, raises_with: str) -> bool:
     """Whether ``call`` is how a form raises PostgreSQL's error, which reads nothing but its
-    arguments: known by the mark one of them starts with (the message, or the SQLSTATE of
-    ``provisa_raise``), and never by its name, which a source can give a function of its own."""
-    return any(_starts_marked(argument) for argument in call.expressions)
+    arguments: the engine's own function for it, named with no schema, since a source can give a
+    function of its own that name in one, with the mark at the start of an argument (the message, or
+    the SQLSTATE of ``provisa_raise``)."""
+    return (
+        call.name.lower() == raises_with
+        and not isinstance(call.parent, exp.Dot)
+        and any(_starts_marked(argument) for argument in call.expressions)
+    )
 
 
 def _starts_marked(text: exp.Expr) -> bool:
@@ -1271,18 +1977,16 @@ def _starts_marked(text: exp.Expr) -> bool:
     return isinstance(text, exp.Literal) and text.name.startswith(MARK)
 
 
-def _failed(text: str, sqlstate: str | None, only: str | None = None) -> _Failed | None:
-    """What failed, read from a database's own words for it, of the kind ``only`` when it is given;
-    None when none is known."""
-    text = _ADDED.sub("", text)
+def _failed(text: str, sqlstate: str | None, kinds: frozenset[str] | None = None) -> _Failed | None:
+    """What failed, read from a database's own words for it at the start of ``text``, of one of
+    ``kinds`` when its code says those; None when none is known. A value the message holds can
+    write ``\\nDETAIL: ``: nothing is cut there."""
     for kind, worded in _WORDED:
-        found = worded.search(text) if only in (None, kind) else None
+        if kinds is not None and kind not in kinds:
+            continue
+        found = worded.match(text)
         if found is not None:
             named = {k: v for k, v in found.groupdict().items() if v is not None}
-            if "type" in named:
-                known = _KNOWN_TYPE.fullmatch(named.pop("type"))
-                if known is not None:
-                    named["type"] = known["known"].upper()
             return _Failed(kind)._replace(**named)
     kind = _KIND_OF_STATE.get(sqlstate) if sqlstate is not None else None
     return None if kind is None else _Failed(kind)
@@ -1297,7 +2001,7 @@ def _served(failed: _Failed, names: _Names) -> _Failed:
     statement = names.statement
     ctx = None if statement is None else statement.served
     if ctx is None:
-        return _Failed(failed.kind, type=failed.type) if names.of_a_role else failed
+        return _Failed(failed.kind) if names.of_a_role else failed
     target = _written_table(statement)
     if failed.table is None:
         # DuckDB's duplicate key and Oracle's constraint name no table: the one written.
@@ -1322,8 +2026,8 @@ def _in_names(failed: _Failed, ctx: CompilationContext) -> _Failed:
 
     meta = _table_served(failed, ctx)
     if meta is None:
-        # The type is the statement's cast; the rest names a table the role has not.
-        return _Failed(failed.kind, type=failed.type)
+        # It names a table the role has not.
+        return _Failed(failed.kind)
     published = {
         phys.lower(): named
         for (table_id, phys), named in ctx.physical_to_sql.items()
@@ -1396,7 +2100,7 @@ def _said(failed: _Failed) -> str:
         column = f'column "{failed.column}"' if failed.column else "a column"
         return f"a value does not fit {column}{table}"
     if failed.kind == "convert":
-        return "a value could not be converted" + (f" to {failed.type}" if failed.type else "")
+        return _CONVERTED
     if failed.kind == "zero":
         return "division by zero"
     if failed.kind == "rows":

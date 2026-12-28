@@ -70,6 +70,15 @@ class Embedding(UserDefinedType):  # REQ-424
         del kw
         return "TEXT"
 
+    def bind_processor(self, dialect: Any) -> Any:
+        """A source gives an embedding as its floats or as its JSON text; the store is given the
+        one its column holds."""
+        import json
+
+        if dialect.name in ("postgresql", "duckdb"):
+            return lambda v: json.loads(v) if isinstance(v, str) else v
+        return lambda v: v if v is None or isinstance(v, str) else json.dumps(v)
+
 
 @compiles(Embedding, "postgresql")
 def _embedding_postgresql(type_: Embedding, compiler: Any, **kw: Any) -> str:
@@ -744,6 +753,19 @@ def infinite_timestamp(sign: int, *, aware: bool) -> datetime:
 def infinity_of(value: object) -> int:  # object-ok: any value a result row holds
     """1 for an infinite date or timestamp, -1 for a negatively infinite one, else 0."""
     return getattr(value, "pg_infinity", 0)
+
+
+_FRACTION_ZEROS = re.compile(r"(\.\d*?[1-9])0+(?=$|[+-])")
+
+
+def temporal_text(value: date | time) -> str:
+    """A date, time or timestamp as JSON writes it at any depth: PostgreSQL's json, which has the T
+    and no trailing zeros in a fraction. PostgreSQL's infinite date or timestamp is its own text,
+    ``infinity`` or ``-infinity``, as pgwire writes it (REQ-1867)."""
+    sign = infinity_of(value)
+    if sign:
+        return "infinity" if sign > 0 else "-infinity"
+    return _FRACTION_ZEROS.sub(r"\1", value.isoformat())
 
 
 class CalendarText(str):

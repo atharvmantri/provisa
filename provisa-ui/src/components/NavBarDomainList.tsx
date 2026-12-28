@@ -36,6 +36,7 @@ export function NavBarDomainList({ domains, checkedDomains, onToggle }: Props) {
     <Stack gap={4} px="sm" pb="xs">
       {ids.map((d) => (
         <Checkbox
+          data-changes="false"
           key={d}
           label={d}
           data-testid={`navbar-domain-item-${d}`}

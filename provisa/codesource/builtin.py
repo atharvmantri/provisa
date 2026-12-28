@@ -8,16 +8,18 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL or OData
-(REQ-2192, amended 2026-11-29) source whose code is Provisa's own.
+"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
+(REQ-2192, amended 2026-11-29) or Power BI (REQ-2495) source whose code is Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
 (``mapping["code"] = {"kind": "builtin"}``) with its content hash, and declares the built-in's
 credential as the source's secret reference (``mapping["secrets"]``,
 provisa/codesource/credentials.py). A credential given as a value is refused by name. The
-code-source runtime then serves the source: :func:`prepare` reads the code with Provisa's Python
-reader and runs it in Provisa's Python host, as every Python code source runs.
+code-source runtime then serves the source (:func:`served`): an OpenAPI or remote GraphQL source
+from its saved operations by Provisa's Rust worker (provisa/codesource/connectors.py), another by
+reading its code with Provisa's Python reader and running it in Provisa's Python host, as every
+Python code source runs.
 
 What the code is written from is the source as saved: an OpenAPI source's spec is the one its
 ``path`` names (read as ``load_source_spec`` reads it, with its mapping's exclusions), its address
@@ -49,6 +51,7 @@ import logging
 import os
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +79,61 @@ def _provisa_environment() -> dict[str, str]:
 
     root = Path(provisa.__file__).absolute().parent.parent
     return {**_PYTHON_ENV, "PROVISA_PACKAGE_ROOT": str(root)}
+
+
+@dataclass(frozen=True)
+class Reached:
+    """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
+    Trino source's coordinator, catalog (``database``) and user, its password the reference the
+    row holds (``password_ref``), never its value."""
+
+    host: str
+    port: int
+    database: str
+    username: str
+    password: str
+
+    @classmethod
+    def of_row(cls, row: dict) -> Reached:
+        """Of a ``sources`` row (provisa/core/repositories/source.py)."""
+        return cls(row["host"], row["port"], row["database"], row["username"], row["password_ref"])
+
+    @classmethod
+    def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
+        return cls(source.host, source.port, source.database, source.username, source.password)
+
+
+#: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
+#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker.
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid"})
+
+#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2491: the built-in types an engine may read in
+#: place with a connector of its own (Trino's Elasticsearch and Druid connectors), which wins over
+#: the built-in code where it exists: on such an engine a source of the type has no code written
+#: (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid"})
+
+
+#: REQ-2491: the built-in types whose code is written from the source's row and its registered
+#: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
+#: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
+#: their paths and types are the ones its tables register (Cosmos DB).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb"})
+
+
+def written_at_save(source_type: str) -> bool:
+    """Whether a source of ``source_type`` has its built-in code written when it is saved or a
+    configuration declaring it is applied: a built-in not of :data:`TABLE_WRITTEN_TYPES`."""
+    return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
+
+
+def reached_of(source_type: str, row: dict) -> Reached | None:
+    """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
+    whose code is written from its ``path``."""
+    if source_type in REACHED_TYPES:
+        return Reached.of_row(row)
+    return None
 
 
 def is_builtin(source_type: str, mapping: dict | None) -> bool:
@@ -183,6 +241,33 @@ def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand
     )
 
 
+def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
+    """What the code of the built-in ``source_type`` in ``directory`` declares, and how it is
+    served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
+    Python host."""
+    module = module_of(source_type)
+    if source_type == "cosmosdb":  # REQ-2491
+        cosmos = module.CosmosCode.load(directory)
+        manifest = cosmos.manifest()
+        return manifest, cosmos.host_command(directory, manifest)
+    if source_type in ("trino", "druid"):  # REQ-2486, REQ-2491
+        reached = (module.TrinoCode if source_type == "trino" else module.DruidCode).load(directory)
+        manifest = reached.manifest()
+        return manifest, reached.host_command(directory, manifest)
+    if source_type == "elasticsearch":  # REQ-2487
+        elastic = module.ElasticsearchCode.load(directory)
+        manifest = elastic.manifest()
+        return manifest, elastic.host_command(directory, manifest)
+    if source_type in ("openapi", "graphql_remote"):
+        code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
+            directory
+        )
+        manifest = code.manifest()
+        return manifest, code.host_command(directory, manifest)
+    manifest = read_code(directory, module.ENTRY)
+    return manifest, host_command(directory, module.ENTRY, manifest)
+
+
 def prepare(source_id: str, config: CodeConfig, ctx: Context) -> Prepared:
     """The source made ready from the code its save wrote: read, and how its worker starts. Code
     whose content is not the hash its save recorded is refused by both hashes."""
@@ -200,9 +285,8 @@ def prepare(source_id: str, config: CodeConfig, ctx: Context) -> Prepared:
             expected=config.content_hash,
             found=found,
         )
-    entry = module_of(config.language).ENTRY
-    manifest = read_code(directory, entry)
-    command = granted(host_command(directory, entry, manifest), source_id, config, ctx)
+    manifest, command = served(directory, config.language)
+    command = granted(command, source_id, config, ctx)
     return Prepared(source_id, found, manifest, command, ctx.org_id, workers=config.workers)
 
 
@@ -346,25 +430,106 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     )
 
 
+async def _trino_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2486: a Trino source's code, its tables read from its catalog's information_schema
+    with its password (the reference's value, read now); its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.trino_source.code_source import (
+        configuration,
+        coordinator,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a Trino source's code is written from its host, port, database and user")
+    found = coordinator(
+        reached.host, reached.port, reached.database, reached.username, reached.password
+    )
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password)))
+    return secrets
+
+
+async def _elasticsearch_code(directory: Path, reached: Reached | None, mapping: dict) -> dict:
+    """REQ-2487: an Elasticsearch source's code, its tables read from its index mappings with its
+    password (the reference's value, read now), its TLS and defined tables from its ``mapping``;
+    its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.elasticsearch.code_source import (
+        cluster,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("an Elasticsearch source's code is written from its host and port")
+    found = cluster(reached.host, reached.port, reached.username, reached.password, mapping)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password, mapping)))
+    return secrets
+
+
+async def _druid_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2491: a Druid source's code, its tables read from its broker's INFORMATION_SCHEMA; its
+    declared secrets (none: Druid is read with no credential, as its Python client reads it)."""
+    from provisa.druid.code_source import (
+        broker,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a Druid source's code is written from its broker's host and port")
+    found = broker(reached.host, reached.port)
+    write_code(directory, configuration(found, await discover(found)))
+    return declared_secrets(found)
+
+
 async def _generate(
     directory: Path,
     source_id: str,
     source_type: str,
     mapping: dict,
-    path: str,
+    path: str | None,
     limits: Any,
     base_url: str | None,
+    reached: Reached | None,
 ) -> dict:
     """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
     source's capability settings, page bound and write settings are kept in ``mapping`` (in
     place). Whatever stops it is refused by name."""
+    if source_type in TABLE_WRITTEN_TYPES:
+        raise TypeError(
+            f"a {source_type} source's code is written from its registered tables "
+            "(write_from_tables), never from its save"
+        )
     try:
-        if source_type == "openapi":
+        if source_type == "trino":
+            secrets = await _trino_code(directory, reached)
+        elif source_type == "elasticsearch":
+            secrets = await _elasticsearch_code(directory, reached, mapping)
+        elif source_type == "druid":
+            secrets = await _druid_code(directory, reached)
+        elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
+            assert path is not None  # write refuses a source of a path type that names none
             _openapi_code(directory, source_id, path, mapping, base_url)
         elif source_type == "odata":
             from provisa.odata_source.code_source import write_code as write_odata
 
+            assert path is not None  # write refuses a source of a path type that names none
             config = await _odata_config(source_id, path, mapping)
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             write_odata(directory, source_id, config)
@@ -372,7 +537,17 @@ async def _generate(
             mapping["capabilities"] = config["capabilities"]
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
             mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
+        elif source_type == "powerbi":
+            # REQ-2495: the Power BI source's configuration is the source as saved.
+            from provisa.powerbi.code_source import configuration
+            from provisa.powerbi.code_source import write_code as write_powerbi
+
+            assert path is not None  # write refuses a source of a path type that names none
+            config = configuration(source_id, path, mapping)
+            secrets = module_of(source_type).declared_secrets(source_id, mapping["auth"])
+            write_powerbi(directory, source_id, config)
         else:
+            assert path is not None  # write refuses a source of a path type that names none
             config = await _graphql_config(source_id, path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)
             module_of(source_type).write_code(directory, config)
@@ -393,29 +568,74 @@ async def write(
     limits: Any,
     *,
     base_url: str | None,
+    reached: Reached | None = None,
 ) -> None:
     """Write the built-in's code for the source being saved and record it in ``mapping`` (in
     place): its ``code`` the built-in kind, its ``secrets`` the built-in's declared credential and
     its ``content_hash`` the written code's. ``limits``: the deployment's ``graphql_remote``
     settings. ``base_url``: the source's own address (its ``sources`` row's ``base_url``), None
-    where it was given none; an OpenAPI source's calls go there. Refused by name
+    where it was given none; an OpenAPI source's calls go there. ``reached``: where a source of a
+    :data:`REACHED_TYPES` type is reached (REQ-2486), None for another. Refused by name
     (:class:`BundleRefused`) when the credential is a value, the source names no ``path``, or the
     spec or schema cannot be read."""
     from provisa.codesource.bundle import content_hash
 
-    if not path:
+    if not path and source_type not in REACHED_TYPES:
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is"}.get(source_type, "endpoint is"),
+            + {"openapi": "spec is", "odata": "service is", "powerbi": "REST API is"}.get(
+                source_type, "endpoint is"
+            ),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)
     shutil.rmtree(directory)  # the code as this save writes it, nothing an earlier save left
-    secrets = await _generate(directory, source_id, source_type, mapping, path, limits, base_url)
+    secrets = await _generate(
+        directory, source_id, source_type, mapping, path, limits, base_url, reached
+    )
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
+
+
+def write_from_tables(
+    source_id: str, source_type: str, mapping: dict, row: dict, tables: list[dict], ctx: Context
+) -> bool:
+    """REQ-2491: the code of a source of a :data:`TABLE_WRITTEN_TYPES` type written from its
+    ``sources`` ``row`` and its registered ``tables`` (``state.tables`` rows), and recorded in
+    ``mapping`` (in place) as :func:`write` records a save's. The source's folder takes the code
+    in one step per file, only where it holds other code (processes sharing the folder may write
+    it at once, with the same bytes). Each table the code does not serve is logged by name.
+    Whether ``mapping`` changed. Refused by name (:class:`BundleRefused`) when the code cannot be
+    written from them."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
+
+    module = module_of(source_type)
+    staging = Path(mkdtemp("builtin-code-", ctx.org_id))
+    try:
+        try:
+            config, secrets, unserved = module.configuration(source_id, row, tables)
+            module.write_code(staging, config)
+        except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
+            named = _refused(refused, source_id)
+            if named is refused:
+                raise  # already refused by name: raised as it is, never as its own cause
+            raise named from refused
+        generated = content_hash(staging)
+        directory = code_directory(ctx.org_id, source_id)
+        if content_hash(directory) != generated:
+            _replace_files(directory, staging)
+    finally:
+        shutil.rmtree(staging)
+    for table, why in unserved.items():
+        # One table the code cannot serve leaves the others served; it is not attached.
+        log.warning("source %r: table %r is not read live: %s", source_id, table, why)
+    recorded = {"code": {"kind": BUILTIN_KIND}, "secrets": secrets, "content_hash": generated}
+    changed = any(mapping.get(key) != value for key, value in recorded.items())
+    mapping.update(recorded)
+    return changed
 
 
 # -- a server whose folder does not hold the recorded code --------------------------------------------
@@ -425,11 +645,12 @@ async def restore(
     source_id: str,
     source_type: str,
     mapping: dict,
-    path: str,
+    path: str | None,
     ctx: Context,
     limits: Any,
     *,
     base_url: str | None,
+    reached: Reached | None = None,
 ) -> None:
     """Bring this server's folder to the code ``mapping`` records, when it holds other code or
     none: another server sharing the control plane saved or applied the source (REQ-1914). The code
@@ -457,6 +678,7 @@ async def restore(
             path,
             limits,
             base_url,
+            reached,
         )
         generated = content_hash(staging)
         if generated != recorded:

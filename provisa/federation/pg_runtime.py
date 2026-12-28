@@ -40,7 +40,7 @@ import psycopg2.errors
 import psycopg2.extensions
 import psycopg2.pool
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
@@ -68,6 +68,7 @@ from provisa.federation.pg_quoting import (
     pg_create_schema,
     pg_ident,
     pg_table,
+    server_analyze_sampling_ddl,
     server_fetch_size_ddl,
 )
 from provisa.federation.sql_nodes import (
@@ -289,15 +290,18 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
         # interrupt (REQ-1905): a raise between the two would lose the slot for good.
-        budget = request_deadline.remaining()
-        wait = _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            if not self._slots.acquire(timeout=wait):
-                raise psycopg2.pool.PoolError(
-                    f"no engine connection freed within {wait:.1f}s "
-                    f"(all {self.maxconn} checked out)"
+            if not self._slots.acquire(timeout=wait.s):
+                raise wait.ended(
+                    psycopg2.pool.PoolError(
+                        f"no engine connection freed within {wait.named_s:.1f}s "
+                        f"(all {self.maxconn} checked out)"
+                    )
                 )
             try:
                 con = super().getconn(key)
@@ -482,10 +486,11 @@ _ADBC_FORMS: dict[int, str] = {
     23: "CAST({col} AS BIGINT)",  # int4
     26: "CAST({col} AS BIGINT)",  # oid
     700: "CAST(CAST({col} AS TEXT) AS DOUBLE PRECISION)",  # float4
-    # timetz, money and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives
-    # their wire bytes (a money its cents).
+    # timetz and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives their
+    # wire bytes.
     1266: "CAST({col} AS TEXT)",
-    790: "CAST({col} AS TEXT)",
+    # money: its number, a numeric's exact text here as 1700's; ADBC gives its cents.
+    790: "CAST({col} AS NUMERIC)",
 }
 #: Any type psycopg2 has no reader of is read by it as PostgreSQL's text: a uuid, an inet, an enum,
 #: a composite, an array of a type it does not read.
@@ -524,8 +529,8 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
 
 
 #: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
-#: what each is read as: a numeric ADBC's exact text of it, a timetz PostgreSQL's text.
-_DECIMAL_OID = 1700
+#: what each is read as: a numeric or a money ADBC's exact text of it, a timetz PostgreSQL's text.
+_DECIMAL_OIDS = frozenset({1700, 790})
 _TIMETZ_OID = 1266
 _TIMESTAMPTZ_OID = 1184
 
@@ -554,7 +559,7 @@ def _psycopg2_time(text: str) -> time_of_day:
 
 
 def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
-    if oid == _DECIMAL_OID:
+    if oid in _DECIMAL_OIDS:
         return [None if v is None else Decimal(v) for v in values]
     if oid == _TIMETZ_OID:
         return [None if v is None else _psycopg2_time(v) for v in values]
@@ -694,10 +699,10 @@ class _AdbcConnectionPool(_IdleClosing):
         return True
 
     def getconn(self) -> Any:
-        budget = request_deadline.remaining()
-        deadline = time.monotonic() + (
-            _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
-        )
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
+        deadline = time.monotonic() + wait.s
         # One section the request's deadline does not interrupt (REQ-1905): a raise after a
         # connection left the pool, or was counted, and before the caller held it would lose it.
         shield = request_deadline.shielded()
@@ -722,9 +727,11 @@ class _AdbcConnectionPool(_IdleClosing):
                             raise
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not self._not_empty.wait(remaining):
-                        raise RuntimeError(
-                            f"no ADBC engine connection freed within {_POOL_WAIT_S:.0f}s "
-                            f"(all {self._maxconn} checked out)"
+                        raise wait.ended(
+                            RuntimeError(
+                                f"no ADBC engine connection freed within {wait.named_s:.0f}s "
+                                f"(all {self._maxconn} checked out)"
+                            )
                         )
 
     def putconn(self, con: Any) -> None:
@@ -1182,6 +1189,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             for statement in ddl:
                 cur.execute(statement)
             self._hold_fetch_size(cur, server, rows)
+            if "analyze_sampling" in details:  # REQ-2488: a type that refuses TABLESAMPLE
+                self._hold_analyze_sampling(cur, server, details["analyze_sampling"])
             if ours and held != mark + at and server not in made:
                 host, _, port = details["endpoint"].rpartition(":")
                 cur.execute(move_server_ddl(server, host, port))
@@ -1216,6 +1225,28 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         held = dict(opt.split("=", 1) for opt in options or ())
         if held.get("fetch_size") != str(rows):
             cur.execute(server_fetch_size_ddl(server, rows, "fetch_size" in held))
+
+    @staticmethod
+    def _hold_analyze_sampling(cur: Any, server: str, sampling: str) -> None:
+        """REQ-2488: a postgres_fdw server samples its remote tables for ANALYZE by ``sampling``,
+        which its connector asks for where the remote refuses TABLESAMPLE (YugabyteDB). Before
+        PostgreSQL 16 postgres_fdw has no such option and reads a foreign table whole to ANALYZE
+        it, never with TABLESAMPLE, so there is nothing to set."""
+        cur.execute("SELECT current_setting('server_version_num')::int")
+        row = cur.fetchone()
+        assert row is not None  # current_setting always answers
+        if row[0] < 160000:
+            return
+        cur.execute(
+            "SELECT w.fdwname, s.srvoptions FROM pg_foreign_server s "
+            "JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw WHERE s.srvname = %s",
+            (server,),
+        )
+        found = cur.fetchone()
+        assert found is not None  # made just before, under the server's lock
+        held = dict(opt.split("=", 1) for opt in found[1] or ())
+        if held.get("analyze_sampling") != sampling:
+            cur.execute(server_analyze_sampling_ddl(server, sampling, "analyze_sampling" in held))
 
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose

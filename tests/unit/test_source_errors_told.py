@@ -48,7 +48,9 @@ from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
+from provisa.federation.exact_numeric import WideTable, _kept
 from provisa.security.source_errors import (
+    _words_of,
     SourceBatches,
     postgres_code,
     postgres_said,
@@ -85,7 +87,7 @@ _SAID = [
     (_Integrity(3819, "Check constraint 'ck_age' is violated."), "ck_age"),
     (
         _Data("Conversion failed when converting the varchar value 'hidden' to data type int."),
-        "INT",
+        "a value could not be converted",
     ),
     (
         _Integrity(
@@ -102,33 +104,34 @@ _SAID = [
         "age",
     ),
     (
-        _Integrity(
+        # Oracle's number is read of Oracle's driver's errors alone.
+        type("IntegrityError", (Exception,), {"__module__": "oracledb.exceptions"})(
             "ORA-00001: unique constraint (HR.UQ_PEOPLE) violated on table HR.PEOPLE columns (SSN)"
             "\nORA-03301: (ORA-00001 details) row with column values (SSN:'hidden') already exists"
         ),
         "ORA-00001: ",
     ),
     (_database("ProgrammingError")("Numeric value 'hidden' is not recognized"), None),
-    (_database("BadRequest")("400 Bad int64 value: hidden"), "INT64"),
+    (_database("BadRequest")("400 Bad int64 value: hidden"), "a value could not be converted"),
     (
         _database("DatabaseError")(
             "Code: 6. DB::Exception: Cannot parse string 'hidden' as Int32: syntax error at begin"
             " of string. (CANNOT_PARSE_TEXT)"
         ),
-        "INT32",
+        "a value could not be converted",
     ),
     (
         _database("ServerOperationError")(
             "[CAST_INVALID_INPUT] The value 'hidden' of the type \"STRING\" cannot be cast to"
             ' "INT" because it is malformed. SQLSTATE: 22018'
         ),
-        "INT",
+        "a value could not be converted",
     ),
     (
         FederationError(
             "USER_ERROR", "INVALID_CAST_ARGUMENT", "Cannot cast 'hidden' to INT", "20261224_1"
         ),
-        "INT",
+        "a value could not be converted",
     ),
     (
         _database("ConstraintError")(
@@ -148,7 +151,7 @@ _SAID = [
         duckdb.ConversionException(
             "Conversion Error: Could not convert string 'hidden' to INT32\n\nLINE 1: SELECT 'hidden'"
         ),
-        "INT32",
+        "a value could not be converted",
     ),
     (duckdb.InvalidInputException("Invalid Input Error: hidden"), "Invalid Input Error: "),
 ]
@@ -209,11 +212,11 @@ def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
     [
         (
             _postgres("22P02", 'invalid input syntax for type integer: "hi"d\nd"en"'),
-            "invalid input syntax for type integer",
+            "a value could not be converted",
         ),
         (
             _postgres("22003", 'value "hidden" is out of range for type integer'),
-            "value is out of range for type integer",
+            "value out of range",
         ),
         (
             _postgres("22001", "value too long for type character varying(5)"),
@@ -222,13 +225,13 @@ def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
         (_postgres("22012", "division by zero"), None),
         (
             _postgres("22P02", 'invalid input value for enum mood: "hidden"'),
-            "invalid input value for enum mood",
+            "a value could not be converted",
         ),
         (
             _postgres("22023", "no such person hidden"),
             "invalid parameter value (SQLSTATE 22023)",
         ),
-        (_postgres("22003", "integer out of range"), None),
+        (_postgres("22003", "integer out of range"), "value out of range"),
         (_postgres("22023", "hidden: 42"), "invalid parameter value (SQLSTATE 22023)"),
         (
             _postgres("P0001", "no such person hidden", routine="exec_stmt_raise"),
@@ -322,13 +325,19 @@ def test_postgresqls_error_is_told_in_its_words_without_the_value(raised, said):
             "TransactionContext Error: Failed to commit: write-write conflict",
         ),
         # A PostgreSQL that DuckDB reads in place.
+        (
+            duckdb.IOException(
+                "IO Error: Failed to fetch header for COPY: ERROR:  invalid input syntax for type"
+                ' integer: "hidden"\n'
+            ),
+            "IO Error: Failed to fetch header for COPY: a value could not be converted",
+        ),
         *(
             (
                 duckdb.IOException(f"IO Error: Failed to fetch header for COPY: ERROR:  {why}\n"),
                 "IO Error: Failed to fetch header for COPY: the source refused the statement",
             )
             for why in (
-                'invalid input syntax for type integer: "hidden"',
                 'syntax error in tsquery: "hidden x"',
                 'relation "hidden" does not exist',
             )
@@ -807,16 +816,16 @@ def test_oracles_number_is_read_of_no_error_a_statement_raises(number):
 
 @pytest.mark.parametrize("cut", ["\nLINE 1: ", "\nDETAIL: "])
 def test_a_type_is_told_in_one_spelling(cut):
-    """A value that ends the message where it chooses has its own word read as the type."""
+    """A value that ends the message where it chooses names no type it is told with."""
     said = set()
-    for spelled in ("integer", "InTeGeR", "INTEGER"):
+    for spelled in ("integer", "InTeGeR", "INTEGER", "uuid", "date", "ubigint8 precision"):
         with duckdb.connect() as connection:
             connection.execute("CREATE TABLE t AS SELECT ? AS x", [f"x' to {spelled}{cut}y"])
             sql = "SELECT CAST(x AS INT) FROM t"
             with pytest.raises(duckdb.ConversionException) as raised, source_errors(_role(sql)):
                 connection.execute(sql).fetchall()
         said.add(str(raised.value))
-    assert len(said) == 1
+    assert said == {"Conversion Error: a value could not be converted"}
 
 
 def test_a_value_duckdb_could_not_convert_is_read_for_no_other_failure():
@@ -824,7 +833,7 @@ def test_a_value_duckdb_could_not_convert_is_read_for_no_other_failure():
     raised = duckdb.ConversionException(
         f"Conversion Error: Could not convert string '{value}' to INT32"
     )
-    assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
+    assert str(told(raised)) == "Conversion Error: a value could not be converted"
 
 
 @pytest.mark.parametrize(
@@ -901,12 +910,18 @@ def test_duckdbs_error_of_the_statement_itself_is_told_as_it_is():
 def test_the_refusal_of_a_number_json_cannot_hold_is_still_recognised():
     """REQ-1965: read from the error as it was, and not from a statement that only repeats it."""
     held = 'invalid input syntax for type double precision: "json.non_finite_number: NaN"'
-    for raised in (
-        duckdb.InvalidInputException("Invalid Input Error: json.non_finite_number"),
-        _postgres("22P02", held),
+    # PostgreSQL raises it by a cast, the refusal where the cast quotes a value: read where the
+    # statement sent writes it (native_json._POSTGRES_FINITE).
+    writes = _role(
+        "SELECT CAST('json.non_finite_number: ' || CAST(x AS TEXT) AS DOUBLE PRECISION) FROM t"
+    )
+    for raised, statement in (
+        (duckdb.InvalidInputException("Invalid Input Error: json.non_finite_number"), None),
+        (_postgres("22P02", held), writes),
     ):
-        assert non_finite_refusal(told(raised)) is not None
-    assert NON_FINITE in postgres_said({b"C": "22P02", b"M": held}, _role("SELECT 1 FROM t"))
+        assert non_finite_refusal(told(raised, statement)) is not None
+    assert NON_FINITE in postgres_said({b"C": "22P02", b"M": held}, writes)
+    assert NON_FINITE not in postgres_said({b"C": "22P02", b"M": held}, _role("SELECT 1 FROM t"))
     repeated = duckdb.ConversionException(
         "Conversion Error: Could not convert string 'x' to INT32\n\n"
         "LINE 1: SELECT error('json.non_finite_number')"
@@ -944,7 +959,8 @@ def test_an_error_a_catalog_macro_raised_keeps_its_code_and_not_the_value():
     )
     said = pg_error.postgres_error(told(raised))
     assert said is not None
-    assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
+    words = "invalid text representation (SQLSTATE 22P02)"
+    assert (said.sqlstate, str(said)) == ("22P02", words)
 
 
 def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
@@ -961,24 +977,61 @@ def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
 
 
 @pytest.mark.parametrize(
-    ("sql", "rows", "words"),
+    ("sql", "rows"),
     [
-        (
-            "SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t",
-            "('abc')",
-            "regexp_replace does not read this value",
-        ),
-        (
-            "SELECT extract(year FROM x) FROM t",
-            "(TIMESTAMP 'infinity')",
-            "extract() of an infinite value that is no literal has no form on duckdb",
-        ),
+        ("SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t", "('abc')"),
+        ("SELECT extract(year FROM x) FROM t", "(TIMESTAMP 'infinity')"),
     ],
 )
-def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
-    """REQ-2236: it names the function, and no value."""
+def test_a_refusal_by_name_over_a_table_is_told_by_its_condition(sql, rows):
+    """REQ-2236's refusal names a function, which a statement can choose by what a row holds."""
     said = _raised_by_duckdb(sql, rows)
-    assert (said.sqlstate, str(said)) == ("0A000", words)
+    assert (said.sqlstate, str(said)) == ("0A000", "feature not supported (SQLSTATE 0A000)")
+
+
+def _size_refusal(column: str, table: str, data_type: str) -> str:
+    return (
+        f"column {column!r} of {table} holds a value its registered type {data_type} does not "
+        "hold: register the column as numeric(p,s), s the most decimals and p - s the most digits "
+        "before the point a value of it can have"
+    )
+
+
+@pytest.mark.parametrize(
+    ("column", "table", "data_type"),
+    [
+        ("amount", "sales-pg.public.measures", "numeric(20,5)"),
+        ("owner's cut", "sales-pg.public.My Table", "DECIMAL(38, 6)"),
+    ],
+)
+def test_a_value_the_registered_size_does_not_hold_is_told_naming_the_column(
+    column, table, data_type
+):
+    """REQ-826, REQ-1961: the read DuckDB refuses names the column, the table, the registered type
+    and what to do, whether the error is raised by the statement or in a later batch of it."""
+    held = WideTable((column,), {column: data_type}, table)
+    read = sqlglot.exp.select(_kept(held, column)).from_("sent").sql(dialect="duckdb")
+    connection = duckdb.connect()
+    connection.execute(
+        f'CREATE TABLE sent AS SELECT 0.123456 AS "{column}", true AS provisa_rounds_0'
+    )
+    with pytest.raises(duckdb.Error) as raised:
+        connection.execute(read).fetchall()
+    for met in (raised.value, OSError(str(raised.value))):
+        said = pg_error.postgres_error(told(met, _role("SELECT amount FROM t")))
+        assert said is not None
+        assert (said.sqlstate, str(said)) == ("22003", _size_refusal(column, table, data_type))
+
+
+def test_a_size_refusal_is_told_only_as_provisa_raised_it():
+    """The sentence with no mark is a client's or a source's own; one with more in it than the
+    names and the type can hold a value."""
+    sentence = _size_refusal("amount", "sales-pg.public.measures", "numeric(20,5)")
+    marked = f"{pg_error.MARK} 22003: {sentence}: 331{pg_error.END}"
+    for raised in (sentence, marked):
+        said = str(told(duckdb.InvalidInputException(f"Invalid Input Error: {raised}")))
+        assert "measures" not in said
+        assert "331" not in said
 
 
 @pytest.mark.parametrize(
@@ -1001,26 +1054,41 @@ def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
         ("22023", "cannot cast jsonb string to type"),
     ],
 )
-def test_a_type_is_told_by_its_name(sqlstate, words, typed, told_as):
+def test_a_type_is_told_by_its_name_where_the_database_raised_it(sqlstate, words, typed, told_as):
     message = f"{words} {typed}"
     said = f"{words} {told_as}".replace('"hidden" ', "")
     marked = f"{pg_error.MARK} {sqlstate}: {message}{pg_error.END}"
-    assert str(told(_postgres(sqlstate, message))) == said
-    assert str(told(_postgres(sqlstate, message, context="SQL function"))) == said
-    assert str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}"))) == said
-    for raised in (message, marked):
-        fields = {b"C": sqlstate, b"M": raised}
-        assert postgres_said(fields, _role("SELECT 1 FROM t")) == said
+    # Of a value a cast refused, no type is told to any statement: one can choose its cast by a
+    # row's value.
+    untyped = {
+        "22001": _words_of("22001"),
+        "22003": "value out of range",
+        "22P02": "a value could not be converted",
+        "22023": _words_of("22023"),
+    }[sqlstate]
+    own = untyped if sqlstate in ("22003", "22P02") else said
+    assert str(told(_postgres(sqlstate, message))) == own
+    assert str(told(_postgres(sqlstate, message, context="SQL function"))) == own
+    # A role is told no type at all.
+    statement = _role("SELECT 1 FROM t")
+    assert postgres_said({b"C": sqlstate, b"M": message}, statement) == untyped
+    assert str(told(_postgres(sqlstate, message), statement)) == untyped
+    # Under Provisa's mark, which a client can write round a type of its choosing, it is not.
+    of_a_form = str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}")))
+    assert of_a_form == _words_of(sqlstate)
+    # provisa_raise's RAISE, read where the statement writes its mark.
+    raised = {b"C": sqlstate, b"M": marked, b"R": "exec_stmt_raise"}
+    writes = _role(f"SELECT CAST(provisa_raise('{pg_error.MARK} {sqlstate}', 'x') AS INT) FROM t")
+    assert postgres_said(raised, writes) == of_a_form
 
 
-@pytest.mark.parametrize(
-    ("form", "typed"), [("varcharin", "character varying"), ("bpcharin", "character")]
-)
-def test_a_forms_error_names_its_type_alone(form, typed):
+@pytest.mark.parametrize("form", ["varcharin", "bpcharin"])
+def test_a_forms_error_that_names_a_type_is_told_by_its_condition(form):
     said = _raised_by_duckdb(
         f"SELECT {form}(repeat('a', 900)::cstring, 0::oid, ascii(x) + 4) FROM t", "('z')"
     )
-    assert (said.sqlstate, str(said)) == ("22001", f"value too long for type {typed}")
+    words = "string data right truncation (SQLSTATE 22001)"
+    assert (said.sqlstate, str(said)) == ("22001", words)
 
 
 def test_a_macros_message_written_from_a_row_is_its_condition():
@@ -1080,16 +1148,31 @@ def test_a_constant_refusal_in_a_later_batch_is_told_whole():
 _CYPHER_REFUSALS = [
     ("22023", RANGE_STEP_ZERO),
     ("54001", LIST_COMPARE_TOO_DEEP),
+]
+#: One names a function, a kind or an operator of the statement's, so its condition is told.
+_CYPHER_NAMES = [
     ("42804", arithmetic_refusal("*")),
     ("42804", conversion_refusal("toInteger", "list or map")),
     ("42804", conversion_refusal("toBoolean", "float")),
 ]
 
 
-@pytest.mark.parametrize(("sqlstate", "words"), _CYPHER_REFUSALS)
-def test_a_cypher_refusal_is_told_in_its_own_words_on_every_engine(sqlstate, words):
-    marked = pg_error.raised_text(sqlstate, words)
-    statement = _role("SELECT a FROM t")
+@pytest.mark.parametrize(
+    ("sqlstate", "raised_as", "words"),
+    [
+        *((sqlstate, words, words) for sqlstate, words in _CYPHER_REFUSALS),
+        *(
+            (sqlstate, words, "datatype mismatch (SQLSTATE 42804)")
+            for sqlstate, words in _CYPHER_NAMES
+        ),
+    ],
+)
+def test_a_cypher_refusal_is_told_alike_on_every_engine(sqlstate, raised_as, words):
+    marked = pg_error.raised_text(sqlstate, raised_as)
+    # PostgreSQL's provisa_raise is read where the statement writes its mark.
+    statement = _role(
+        f"SELECT CAST(provisa_raise('{pg_error.MARK} {sqlstate}', 'x') AS INT) FROM t"
+    )
     for raised in (
         duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
         FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"),
@@ -1102,7 +1185,7 @@ def test_a_cypher_refusal_is_told_in_its_own_words_on_every_engine(sqlstate, wor
     assert postgres_said({k: str(v) for k, v in fields.items()}, statement) == words
 
 
-@pytest.mark.parametrize(("sqlstate", "words"), _CYPHER_REFUSALS)
+@pytest.mark.parametrize(("sqlstate", "words"), [*_CYPHER_REFUSALS, *_CYPHER_NAMES])
 def test_the_same_words_a_statement_raises_itself_are_not_told(sqlstate, words):
     for raised in (
         duckdb.InvalidInputException(f"Invalid Input Error: {words}"),
@@ -1287,12 +1370,23 @@ def test_no_text_that_leaves_the_server_shows_the_marks_secret():
 
 def test_a_refusal_raised_by_a_cast_is_read_off_the_wire():
     message = (
-        f'invalid input syntax for type integer: "{pg_error.MARK} 0A000: f does not read this'
-        f' value{pg_error.END}"'
+        f'invalid input syntax for type integer: "{pg_error.MARK} 0A000: make_date does not'
+        f' read this value{pg_error.END}"'
     )
     fields = {b"C": "22P02", b"M": message}
-    assert postgres_said(fields, _role("SELECT 1 FROM t")) == "f does not read this value"
-    assert postgres_code(fields) == "0A000"
+    writes = _role(
+        f"SELECT CAST(CAST('{pg_error.MARK} 0A000: ' || 'make_date does not read this value'"
+        f" || '{pg_error.END}' AS INTEGER) AS TEXT) FROM t"
+    )
+    said = postgres_said(fields, writes)
+    assert said == "feature not supported (SQLSTATE 0A000)"
+    assert postgres_code(fields, writes) == "0A000"
+    # The same where the statement writes no mark: a value of a row held it.
+    reads = _role("SELECT 1 FROM t")
+    assert (postgres_code(fields, reads), postgres_said(fields, reads)) == (
+        "22P02",
+        "a value could not be converted",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1348,7 +1442,7 @@ def test_a_value_of_any_size_is_read_past():
     raised = duckdb.ConversionException(
         f"Conversion Error: Could not convert string '{'cast hidden ' * 100_000}' to INT32"
     )
-    assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
+    assert str(told(raised)) == "Conversion Error: a value could not be converted"
 
 
 def test_a_domain_is_named_to_a_role_whose_statement_names_it():
@@ -1378,8 +1472,11 @@ def test_a_streams_batches_are_told_and_end_as_they_do():
 
 def test_the_wires_error_is_told_as_the_drivers_is():
     fields = {b"C": "22P02", b"M": 'invalid input syntax for type integer: "hidden"'}
-    assert (
-        postgres_said(fields, _role("SELECT 1 FROM t")) == "invalid input syntax for type integer"
+    # A role's statement is told no type (it can choose its cast by a row's value).
+    statement = _role("SELECT 1 FROM t")
+    assert postgres_said(fields, statement) == "a value could not be converted"
+    assert str(told(_postgres("22P02", fields[b"M"]), statement)) == postgres_said(
+        fields, statement
     )
 
 
@@ -1601,7 +1698,8 @@ def test_a_macros_error_in_a_later_batch_keeps_its_code_and_not_the_value():
         f' "hidden"{pg_error.END}'
     )
     assert isinstance(said, pg_error.PostgresError)
-    assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
+    words = "invalid text representation (SQLSTATE 22P02)"
+    assert (said.sqlstate, str(said)) == ("22P02", words)
 
 
 @pytest.mark.parametrize(
@@ -1610,7 +1708,7 @@ def test_a_macros_error_in_a_later_batch_keeps_its_code_and_not_the_value():
         (
             "Conversion Error: Could not convert string 'hidden' to INT32",
             duckdb.ConversionException,
-            "INT32",
+            "Conversion Error: a value could not be converted",
         ),
         ("could not read 'hidden'", OSError, "the source refused the statement"),
         (
@@ -1654,7 +1752,7 @@ def test_an_engine_streams_error_in_a_later_batch_holds_no_value(runs):
     finally:
         runtime.close()
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "INT32" in str(raised.value)
+    assert str(raised.value) == "Conversion Error: a value could not be converted"
 
 
 def test_an_embedded_clickhouses_error_holds_no_value():
@@ -1670,7 +1768,7 @@ def test_an_embedded_clickhouses_error_holds_no_value():
     finally:
         backend.close()
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "INT32" in str(raised.value)
+    assert str(raised.value) == "a value could not be converted"
 
 
 @pytest.mark.parametrize(
@@ -1707,7 +1805,7 @@ def test_a_statement_evaluated_over_rows_held_here_is_refused_with_no_value():
     with pytest.raises(LocalEvaluationFailed) as raised:
         evaluate_over_arrow("SELECT CAST(v AS INT) AS n FROM held", "held", rows)
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "INT32" in str(raised.value)
+    assert str(raised.value) == "Conversion Error: a value could not be converted"
 
 
 @pytest.mark.parametrize(
@@ -1758,7 +1856,7 @@ async def test_a_neo4j_sources_error_is_told_by_its_code(monkeypatch, error, sai
             "Conversion Error: Could not convert string 'hidden' to INT32",
             "",
             duckdb.ConversionException,
-            "INT32",
+            "Conversion Error: a value could not be converted",
         ),
         ("the feed is closed", "at people", None, "export 'people': the feed is closed"),
     ],

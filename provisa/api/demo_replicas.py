@@ -357,29 +357,34 @@ async def _bound_definitions(
 
 async def _outgrown(template_org: str, rows: list[dict]) -> list[str]:
     """Which of the template's replicas ``rows`` its own convergence would build again for the model
-    as it is (``replica_converge.needs_build``): one that never expires is kept through a change its
-    copy still answers (REQ-2031), and is a sandbox's as it is the template's."""
+    as it is (``replica_converge.needs_build``): one is kept through a change its copy still answers,
+    and is a sandbox's as it is the template's."""
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.federation.replica_converge import needs_build, wanted_shapes
-    from provisa.federation.replica_routing import kept_replicas
 
     token = set_current_org(template_org)
     try:
         shapes = await wanted_shapes(state, {_key(row) for row in rows}, address_org=template_org)
-        kept = await kept_replicas(state)
     finally:
         reset_current_org(token)
     return [
         ".".join(_key(row))
         for row in rows
-        if needs_build(
-            row["definition_hash"],
-            row["built_columns"],
-            *shapes[_key(row)],
-            kept_for_good=_key(row) in kept,
-        )
+        if needs_build(row["definition_hash"], row["built_columns"], *shapes[_key(row)])
     ]
+
+
+def _carried(rows: list[dict], own: dict, defined: dict) -> dict:
+    """What each of the template's replicas ``rows`` is recorded built from in a sandbox: its
+    model's definition at the template's address is ``own``, at the sandbox's ``defined``
+    (``replica_converge.carried_definition``)."""
+    from provisa.federation.replica_converge import carried_definition
+
+    return {
+        key: carried_definition(row["definition_hash"], own[key], defined[key])
+        for key, row in ((_key(row), row) for row in rows)
+    }
 
 
 def _as_built(
@@ -438,9 +443,8 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             f"the {template_org} replica of {', '.join(outgrown)} was not built from the "
             "template's model; the template is landed again at the sandbox tier's next start"
         )
-    copied = _as_built(
-        rows, org_id, await definitions(template_org, keys, org_id), datetime.now(UTC)
-    )
+    defined = _carried(rows, own, await definitions(template_org, keys, org_id))
+    copied = _as_built(rows, org_id, defined, datetime.now(UTC))
     async with _state_db(org_id).acquire() as conn:
         await replica_state.record_copied(conn, copied)
 
@@ -1036,6 +1040,19 @@ def adopted_rows(
     return out
 
 
+async def read_live(rows: list[dict]) -> frozenset[tuple[str, str, str]]:
+    """Of a seed's replica records ``rows``, the tables the bound template's model reads live from
+    their source, keeping no replica of them (replica_routing.read_in_place). A template reads its
+    own sources live from the stores the tier's node runs (REQ-2006); a seed may still carry a
+    replica of one, built by code that replicated it (an Elasticsearch index before REQ-2487 read
+    it live), as a bundle is published some time after the code that opens it lands
+    (scripts/demo_image.py stage). Such a replica is not adopted: its table is read live."""
+    from provisa.api.app import state
+    from provisa.federation.replica_routing import read_in_place
+
+    return await read_in_place(state, {_key(row) for row in rows})
+
+
 async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     """Land the template's replicas from the demo's seed, when its bundle carries one: copied into
     the template's store, and recorded as built for it, over anything recorded before. Run within
@@ -1056,17 +1073,25 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
         return False
     seed = json.loads(record.read_text())
     renamed = seed_identities(template_org)
+    seeded = adopted_rows(seed["replicas"], renamed)
+    live = await read_live(seeded)
+    dropped = {
+        replica_table_name(*_key(was))
+        for was, now in zip(seed["replicas"], seeded, strict=True)
+        if _key(now) in live
+    }
     await asyncio.to_thread(
         copy_schema,
         str(store),
         seed["schema"],
         _store_path(template_org),
         _replicas_schema(template_org),
+        [table for table in seed["tables"] if table not in dropped],
         renamed={
             replica_table_name(*was): replica_table_name(*now) for was, now in renamed.items()
         },
     )
-    rows = adopted_rows(seed["replicas"], renamed)
+    rows = [row for row in seeded if _key(row) not in live]
     keys = [_key(row) for row in rows]
     defined = await _bound_definitions(template_org, keys, template_org)
     adopted = _as_built(rows, template_org, defined, datetime.now(UTC))

@@ -31,7 +31,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
-from provisa.compiler.write_admission import WRITES
+from provisa.compiler.write_admission import WRITES, refuse_reads_uncarried, refuse_uncarried
 
 NOT_SERVED = (
     "this statement is not served: Provisa runs a query, a data write (INSERT, UPDATE, DELETE, "
@@ -87,9 +87,22 @@ class StatementNotServed(NotAvailableHere):
         super().__init__(NOT_SERVED)
 
 
+#: What the parser reads in a statement's place when it reads no statement: an expression
+#: (``wat``, ``1``, ``wat foo``, ``(1)``, ``*``).
+_AN_EXPRESSION = (exp.Condition, exp.Alias, exp.Star, exp.Tuple)
+
+
+class ExpressionNotStatement(StatementNotServed):
+    """An expression standing where a statement stands. The surface asks PostgreSQL's grammar of
+    the text: one it does not read is a syntax error, answered as PostgreSQL answers it (42601,
+    ``syntax error at or near "wat"``); one it reads (DuckDB's ``CHECKPOINT``, ``INSTALL json``,
+    which the parser reads as a name) is not served."""
+
+
 def refuse_unserved(tree: Any) -> None:
     """Raise :class:`StatementNotServed` unless ``tree`` is a query or a data write, and holds no
-    other statement. ``SELECT ... INTO`` is refused: it makes a table."""
+    other statement. ``SELECT ... INTO`` is refused: it makes a table. So is an UPDATE or DELETE
+    holding a part its source would not be sent (``write_admission.refuse_uncarried``)."""
     if isinstance(tree, exp.Block):
         # One statement and the comment after its semicolon; several are split before they are read.
         said = [part for part in tree.expressions if not isinstance(part, exp.Semicolon)]
@@ -98,9 +111,12 @@ def refuse_unserved(tree: Any) -> None:
         (root,) = said
     else:
         root = tree
+    if isinstance(root, _AN_EXPRESSION):
+        raise ExpressionNotStatement
     if not isinstance(root, _SERVED):
         raise StatementNotServed
     for node in root.walk():
+        refuse_uncarried(node)
         if isinstance(node, exp.CTE):
             if not isinstance(node.this, _SERVED):
                 raise StatementNotServed
@@ -110,3 +126,4 @@ def refuse_unserved(tree: Any) -> None:
             raise StatementNotServed
         elif isinstance(node, _IN_A_QUERYS_PLACE) and not isinstance(node, _SERVED):
             raise StatementNotServed
+    refuse_reads_uncarried(root)

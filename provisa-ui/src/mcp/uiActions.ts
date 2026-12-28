@@ -461,13 +461,15 @@ function inForm(el: HTMLElement): boolean {
 }
 
 /** Whether pressing `el`, or choosing in it (`choosing`), changes something, so the user is asked
- * first (REQ-2471 review 3). A choice, and a press on a control it sets at once, may save itself:
- * outside a form each asks unless the control says it changes nothing (`data-changes="false"`); in
- * a form only one that says it saves itself asks. */
+ * first (REQ-2471 review 3). The screen's own mark decides first: a press is declared a change only
+ * for what the screen does not mark as none (a page whose presses all wait for a yes declares each,
+ * and a results grid's sort is still no change there, REQ-2430). A choice, and a press on a control
+ * it sets at once, may save itself: outside a form each asks unless the control says it changes
+ * nothing (`data-changes="false"`); in a form only one that says it saves itself asks. */
 function changes(el: HTMLElement, declared: boolean | undefined, choosing = false): boolean {
-  if (declared) return true;
   const marked = el.closest("[data-changes]")?.getAttribute("data-changes");
   if (marked === "false") return false;
+  if (declared) return true;
   // A field that saves when it is left changes nothing by being pressed: filling it asks.
   if (marked === "true") return choosing || !takesText(el);
   if (choosing || el.matches(SET_BY_PRESS)) return !inForm(el);
@@ -517,8 +519,29 @@ function actionLabel(action: UiAction): string {
   }
 }
 
+// REQ-2432: how many runs are pressing controls now. A press made by a run is not the reader's own,
+// so it never counts toward a Polly hint (context/pollyHints.ts).
+let running = 0;
+
+/** True while Polly's (or the tour's) steps are pressing controls on the screen. */
+export function uiActionsRunning(): boolean {
+  return running > 0;
+}
+
 /** Runs `actions` in order on the screen now open, stopping at the first that cannot be done. */
 export async function runUiActions(
+  actions: readonly UiAction[],
+  ctx: UiActionContext,
+): Promise<UiActionsResult> {
+  running++;
+  try {
+    return await runSteps(actions, ctx);
+  } finally {
+    running--;
+  }
+}
+
+async function runSteps(
   actions: readonly UiAction[],
   ctx: UiActionContext,
 ): Promise<UiActionsResult> {

@@ -17,6 +17,7 @@ import asyncio
 import datetime
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -134,6 +135,7 @@ from provisa.api.admin.types import (
     SystemHealthType,
     TableAccessType,
     TextProposalType,
+    EmbeddingEstimateType,
     LibraryCitationType,
     TagAssignmentType,
     TagParamValueType,
@@ -2096,6 +2098,24 @@ class Query:  # REQ-021, REQ-042
         return await text_proposal(source_id, schema_name, table_name, key)
 
     @strawberry.field
+    async def embedding_estimate(  # REQ-2282
+        self,
+        info: StrawberryInfo,
+        source_id: str,
+        schema_name: str,
+        table_name: str,
+        columns: list[str],
+    ) -> EmbeddingEstimateType:
+        """How many texts ``columns`` of a table would have embedded, at what rate and price, and
+        the embedding service they go to (amended 2026-12-12, ESTIMATE)."""
+        require_capability(info, "table_registration")
+        from provisa.api.admin._embedding_estimate import embedding_estimate
+        from provisa.api.admin.describe_subject import require_source_readable
+
+        require_source_readable(info, source_id)
+        return await embedding_estimate(source_id, schema_name, table_name, columns)
+
+    @strawberry.field
     async def table_access(
         self, info: StrawberryInfo, table_id: int, role: str
     ) -> TableAccessType:  # REQ-2234
@@ -3650,6 +3670,33 @@ async def _derived_view_columns(schema_name: str, table_name: str) -> list[Avail
     ]
 
 
+#: REQ-2320: set while the column check lists the registered tables. It compares the types a source
+#: states, so an operation answering a map, whose columns the spec types only as its values, is not
+#: called: its registered columns are listed with the spec's type of a value.
+listing_without_calls: ContextVar[bool] = ContextVar("listing_without_calls", default=False)
+
+
+async def _registered_map_columns(
+    source_id: str, schema_name: str, table_name: str, query: Any
+) -> list[dict]:
+    """The registered columns of an operation answering a map, but its parameters, each typed as
+    its spec types the map's values (:data:`listing_without_calls`)."""
+    from provisa.api.admin.introspect import openapi_parameter_columns
+    from provisa.api.admin.schema_helpers import map_value_type
+    from provisa.core.repositories.table import registered_columns
+
+    parameters = {c["name"] for c in openapi_parameter_columns(query)}
+    value_type = map_value_type(query)
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        rows = await registered_columns(conn, source_id, schema_name, table_name)
+    return [
+        {"name": r["column_name"], "type": value_type}
+        for r in rows
+        if r["column_name"] not in parameters
+    ]
+
+
 # REQ-2234: Register Table reads the columns of every table it lists, one after another, and an
 # OpenAPI table's columns come from its source's parsed spec. Parsing Stripe's spec (273 read
 # operations) took seconds, once per table read. A loaded spec is parsed once; a spec loaded again
@@ -3877,8 +3924,11 @@ async def _introspect_available_columns(
             return []
         cols = _schema_to_columns(q.response_schema)
         if not cols and not q.path_params and (q.response_schema or {}).get("additionalProperties"):
-            spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
-            cols = await _dynamic_openapi_columns(spec["base_url"], q)
+            if listing_without_calls.get():
+                cols = await _registered_map_columns(source_id, schema_name, table_name, q)
+            else:
+                spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
+                cols = await _dynamic_openapi_columns(spec["base_url"], q)
         existing = {c["name"] for c in cols}
         cols += [c for c in openapi_parameter_columns(q) if c["name"] not in existing]
         return [

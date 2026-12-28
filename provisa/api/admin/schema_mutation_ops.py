@@ -28,6 +28,7 @@ from provisa.core.models import DERIVED_SOURCE_ID, SourceType
 from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.core.schema_org import (
     file_source_mtimes,
     registered_tables,
@@ -461,7 +462,7 @@ async def register_table(
         input.domain_id,
     )
     from provisa.api.admin._left_out import null_setting, register_left_out
-    from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
     from provisa.api.admin._table_settings import null_refused
 
     _null = null_setting(input)
@@ -486,6 +487,9 @@ async def register_table(
     if approved and (input.view_sql or input.view_metrics is not None):
         # REQ-1327(5): an approved view request. Its materialized view still publishes only over
         # approved relationships (REQ-1140); one still missing refuses, rather than queueing again.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         gate_result = await _apply_mv_relationship_gate(info, input, approved=True)
         if gate_result is not None:
             return gate_result
@@ -519,6 +523,10 @@ async def register_table(
                     )
         except PermissionError:
             return await _queue_creation_request(info, "view", input)
+        # REQ-2474: once the caller may author the view, and before a step reads what it computes.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)
+        if _pivot_refused is not None:
+            return _pivot_refused
         # REQ-1140: a materialized view publishes only over approved relationships; the gate either
         # auto-creates them (rights) or queues them + the view and blocks (returns a queued result).
         # A metric-composed view (view_metrics) joins ONLY through registered relationships by
@@ -641,10 +649,23 @@ async def register_table(
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
             async with _conn.transaction():
-                from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+                from provisa.api.admin._metric_compile import (
+                    MetricCheck,
+                    metric_refusal,
+                    table_save_reads,
+                )
                 from provisa.compiler.metric_expand import MetricNotCompiled
 
-                _compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                # REQ-2438: the metrics that read the table; every one where a remote GraphQL
+                # table's registration takes nested columns of the source's other tables.
+                _compiled = await MetricCheck.begin(
+                    _conn,
+                    None
+                    if input.source_id in _reg_state.graphql_remote_sources
+                    else await table_save_reads(
+                        _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                    ),
+                )
                 # REQ-1443: a checker table's columns, watermark and promotions come from its contract, not
                 # from the input — the same derivation the YAML loader runs, so both surfaces register the
                 # same table.
@@ -754,6 +775,7 @@ async def register_table(
                         model.row_materialize,
                         model.replicate,
                         model.load_protected,
+                        model.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -929,6 +951,16 @@ async def register_table(
                             params=dict(_shape.params),
                         )
                     )
+                except ViewCallsAgent as _calls:
+                    # REQ-2478: a view calls no agent; refused at save, naming both.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_calls),
+                            code=_calls.code,
+                            params=dict(_calls.params),
+                        )
+                    )
                 except table_repo.ViewLoopRefused as _loop:
                     # REQ-1918: a view that would read itself through other views is refused at save.
                     raise TableSaveRefused(
@@ -1102,6 +1134,8 @@ async def register_table(
                     raise TableSaveRefused(
                         await column_drop_refusal(info, _conn, _drop, confirmable=False)
                     )
+                except table_repo.ColumnReadByComputed as _read:  # REQ-2378
+                    raise TableSaveRefused(MutationResult(success=False, message=str(_read)))
                 try:  # REQ-2438: registering it again under another name breaks no metric
                     await _compiled.require(_conn)
                 except MetricNotCompiled as _broken:

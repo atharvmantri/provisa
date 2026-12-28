@@ -100,6 +100,7 @@ const EMAIL: TermGrounding = {
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  attribute: false,
   references: null,
 };
 

@@ -492,9 +492,8 @@ async def test_a_read_answered_with_a_warning_does_not_let_the_write_run(desk, m
 
 
 async def test_a_merge_carries_no_trigger_that_acts_for_another(envs):  # noqa: F811
-    """A merge writes the model a projection holds, and a projection holds no trigger: one that
-    acts for alice never reaches the target by a merge (should triggers ever be projected,
-    ``env_deploy.land`` must refuse them as ``refuse_acting_for_another`` does)."""
+    """A merge writes the model a projection holds, and a projection holds no agent trigger: one
+    that acts for alice never reaches the target by a merge, and the target's own stays."""
     from sqlalchemy import insert
 
     from provisa.core import env_merge
@@ -506,9 +505,45 @@ async def test_a_merge_carries_no_trigger_that_acts_for_another(envs):  # noqa: 
     alices = ScheduledTrigger(id="alices", cron="0 6 * * *", agent="sales_desk", person="alice")
     async with dev.acquire() as conn:
         await conn.execute_core(insert(scheduled_triggers).values(**repo._values(alices)))
-    await env_merge.merge_model(prod, ORG, DEV, None, removals=False)
+    own = alices.model_copy(update={"id": "prods-own"})
     async with prod.acquire() as conn:
-        assert "alices" not in [t["id"] for t in await repo.list_all(conn)]
+        await conn.execute_core(insert(scheduled_triggers).values(**repo._values(own)))
+    for removals in (False, True):
+        await env_merge.merge_model(prod, ORG, DEV, None, removals=removals)
+        async with prod.acquire() as conn:
+            assert [t["id"] for t in await repo.list_all(conn)] == ["prods-own"]
+
+
+async def test_a_deployed_tree_holds_no_trigger_that_acts_for_a_person(envs):  # noqa: F811
+    """A tree can be written by hand: one naming an agent trigger, or a trigger with the id of an
+    agent trigger the environment holds, is refused whole."""
+    from sqlalchemy import insert
+
+    from provisa.core.env_deploy import DeployError, deploy_tree
+    from provisa.core.env_project import project
+    from provisa.core.environments import org_schema
+    from provisa.core.models import ScheduledTrigger
+    from provisa.core.repositories import scheduled_trigger as repo
+    from provisa.core.schema_org import scheduled_triggers
+
+    prod, _ = envs
+    alices = ScheduledTrigger(id="alices", cron="0 6 * * *", agent="sales_desk", person="alice")
+    posts = ScheduledTrigger(id="alices", cron="0 6 * * *", url="https://example.com/x")
+    async with prod.acquire() as conn:
+        tree = await project(conn, org_schema(ORG))
+
+    def with_trigger(trigger: ScheduledTrigger) -> dict:
+        body = {k: v for k, v in repo._values(trigger).items() if k != "id" and v is not None}
+        return {**tree, "triggers/alices.yaml": body}
+
+    with pytest.raises(DeployError, match="acts for a person"):
+        await deploy_tree(prod, ORG, None, with_trigger(alices), ref="test")
+    async with prod.acquire() as conn:
+        await conn.execute_core(insert(scheduled_triggers).values(**repo._values(alices)))
+    with pytest.raises(DeployError, match="'alices' is an agent trigger's"):
+        await deploy_tree(prod, ORG, None, with_trigger(posts), ref="test")
+    async with prod.acquire() as conn:
+        assert [t["person"] for t in await repo.list_all(conn)] == ["alice"]
 
 
 # -- the write runs held to the keys its read returned (review 2, R2) ------------------------------

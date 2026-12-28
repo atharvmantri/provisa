@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, Button, Group, Stack, Table, Text, TextInput } from "@mantine/core";
+import { PageLoading } from "../../components/PageLoading";
 import {
   acceptAliases,
   declineAliases,
@@ -111,7 +112,7 @@ export function EntityAliasReview() {
       {problem}
     </Alert>
   );
-  if (review === null) return alert || <Text>{t("entitiesPage.loading")}</Text>;
+  if (review === null) return alert || <PageLoading message={t("entitiesPage.loading")} />;
 
   return (
     <Stack gap="md" mt="md" className="page-aux" data-testid="entity-alias-review">

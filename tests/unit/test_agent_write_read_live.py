@@ -66,9 +66,21 @@ async def test_a_read_live_is_routed_past_every_route_kept_for_its_shape(plannin
 
 
 async def test_a_read_live_asks_no_rows_held_hot(planning, monkeypatch):  # noqa: F811
+    from provisa.cache.hot_tables import Answering
+
     asked: list[Any] = []
+
+    async def confirm(_engine, ids):
+        if tuple(ids):
+            asked.append(ids)
+        return Answering("here", 1, {})  # type: ignore[arg-type]
+
     planning.hot_manager = SimpleNamespace(
         entries_for=lambda ids: asked.append(ids) or {},
+        held_for_the_engine=lambda ids: False,
+        of_every_read=lambda ids: set(),
+        confirm=confirm,
+        promotable_of=lambda ids, by_engine: (),
         generation=1,
         auto_threshold=100,
     )

@@ -32,14 +32,15 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
 
 import sqlglot
 from sqlglot import Expr
 from sqlglot import expressions as exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import ParseError, SqlglotError
 
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.metric_where import with_metric_condition
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.transpiler.pg_literals import text_span
 
@@ -113,15 +114,37 @@ def metric_semantic_statement(
     dims = [_dimension_node(dim) for dim in dimensions]
     query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
     if filters:
-        # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
-        condition = sqlglot.parse_one(filters, read=_DIALECT, into=exp.Condition)
-        if isinstance(condition, exp.Block):
-            raise ParseError(f"filters holds {len(condition.expressions)} conditions, not one")
+        condition = _one_condition(filters)
         # Not .where(): sqlglot's compiled build refuses a subquery there, which is no Condition.
         query.set("where", exp.Where(this=condition))
     if dims:
         query = query.group_by(*(dim.copy() for dim in dims))
     return query
+
+
+def _one_condition(text: str) -> Expr:
+    """``text`` read as one boolean SQL condition; any other text is a ``ParseError``.
+
+    A second statement, a set operation or a bare statement (``DELETE ...``) is no condition.
+    """
+    # REQ-913: client-statement a filter is its writer's predicate (a caller's, or an administrator's
+    # for a view), read once here.
+    condition = sqlglot.parse_one(text, read=_DIALECT, into=exp.Condition)
+    if isinstance(condition, exp.Block):
+        raise ParseError(f"{text!r} holds {len(condition.expressions)} conditions, not one")
+    return condition
+
+
+def _view_filter(spec: "ViewMetricsSpec") -> Expr | None:
+    """A view spec's filters ANDed into one condition (``None`` with no filters), each one condition."""
+    combined: Expr | None = None
+    for f in spec.filters or ():
+        try:
+            cond = _one_condition(f)
+        except SqlglotError as exc:
+            raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
+        combined = cond if combined is None else exp.and_(combined, cond)
+    return combined
 
 
 @functools.lru_cache(maxsize=1024)
@@ -733,7 +756,8 @@ class _JoinPlan:
             out = out.where(where)
         if group_items:
             out = out.group_by(*group_items)
-        return out
+        # REQ-2462: a metric's condition is also the WHERE where that cannot change the result.
+        return with_metric_condition(out)
 
 
 def _equals(left: str, left_col: str, right: str, right_col: str) -> exp.EQ:
@@ -813,8 +837,10 @@ def uncompiled_metrics(  # REQ-2438
     metrics: Mapping[str, "Metric"],
     tables: Sequence[Mapping[str, Any]],
     relationships: Sequence[Mapping[str, Any]],
+    only: Collection[str] | None = None,
 ) -> dict[str, str]:
-    """The metrics :func:`compile_metrics` refuses, by name, each with why."""
+    """The metrics :func:`compile_metrics` refuses, by name, each with why. ``only``: the metrics
+    compiled, each over all of ``metrics`` (one may be composed of another); None, every one."""
     from provisa.compiler.metric_dimensions import table_names
 
     named: dict[str, list[Mapping[str, Any]]] = {}
@@ -823,6 +849,8 @@ def uncompiled_metrics(  # REQ-2438
             named.setdefault(name, []).append(table)
     broken: dict[str, str] = {}
     for name, metric in metrics.items():
+        if only is not None and name not in only:
+            continue
         try:
             _compile_metric(name, metric, dict(metrics), named, relationships)
         except ValueError as exc:
@@ -900,6 +928,11 @@ def expand_metric_query(  # REQ-1317
     src = from_clause.this
     if src.db != METRICS_SCHEMA:
         return None
+    if src.args.get("pivots"):  # REQ-2474
+        raise ValueError(
+            f"metrics.{src.name}: a PIVOT or UNPIVOT reads a metric in a subquery that names its "
+            f"columns: FROM (SELECT <dimensions>, value FROM metrics.{src.name}) AS source"
+        )
 
     metric_name = src.name
     metric = metrics.get(metric_name)
@@ -1060,16 +1093,14 @@ def generate_view_metrics_sql(  # REQ-1318
         legs = _DrillLegs(metrics)
         outputs = [(name, legs.term(name, metric)) for name, metric in resolved]
         dimensions = [(dim.split("."), dim) for dim in spec.dimensions]
-        drill_filter: Expr | None = None
-        for f in spec.filters or ():
-            try:
-                # REQ-913: admin-rule a view's filter is the administrator's, read once where the view is compiled.
-                cond = sqlglot.parse_one(f, read=_DIALECT)
-            except Exception as exc:
-                raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
-            drill_filter = cond if drill_filter is None else exp.and_(drill_filter, cond)
         return _drill_across_select(
-            legs, outputs, dimensions, drill_filter, tables, relationships, context="view_metrics"
+            legs,
+            outputs,
+            dimensions,
+            _view_filter(spec),
+            tables,
+            relationships,
+            context="view_metrics",
         ).sql(dialect=_DIALECT)
 
     named = [(name, composed_metric_expression(name, metric, metrics)) for name, metric in resolved]
@@ -1088,16 +1119,7 @@ def generate_view_metrics_sql(  # REQ-1318
     for name, parsed in named:
         select_items.append(exp.alias_(parsed, name))
 
-    combined: Expr | None = None
-    for f in spec.filters or ():
-        try:
-            # REQ-913: admin-rule a view's filter is the administrator's, read once where the view is compiled.
-            cond = sqlglot.parse_one(f, read=_DIALECT)
-        except Exception as exc:
-            raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
-        combined = cond if combined is None else exp.and_(combined, cond)
-
-    return plan.build_select(select_items, group_items, combined).sql(dialect=_DIALECT)
+    return plan.build_select(select_items, group_items, _view_filter(spec)).sql(dialect=_DIALECT)
 
 
 def expand_metric_calls_in_sql(  # REQ-1318
@@ -1118,6 +1140,7 @@ def expand_metric_calls_in_sql(  # REQ-1318
         raise ValueError(f"view_sql: SQL parse error: {exc}") from exc
 
     referenced: list[str] = []
+    replaced_in: list[exp.Select] = []  # the SELECTs a metric() call is inlined in
     hit = False
     for node in list(tree.find_all(exp.Anonymous)):
         if node.name.lower() != "metric":
@@ -1133,6 +1156,9 @@ def expand_metric_calls_in_sql(  # REQ-1318
         if metric is None:
             raise ValueError(f"view_sql: unknown metric {name!r} in metric() call")
         # A metric composed of metrics is expanded through them (REQ-1319).
+        enclosing = node.find_ancestor(exp.Select)
+        if enclosing is not None and all(enclosing is not seen for seen in replaced_in):
+            replaced_in.append(enclosing)
         node.replace(exp.paren(composed_metric_expression(name, metric, metrics)))
         if name not in referenced:
             referenced.append(name)
@@ -1140,4 +1166,6 @@ def expand_metric_calls_in_sql(  # REQ-1318
 
     if not hit:
         return sql, []
+    for select in replaced_in:  # REQ-2462
+        with_metric_condition(select)
     return tree.sql(dialect=_DIALECT), referenced

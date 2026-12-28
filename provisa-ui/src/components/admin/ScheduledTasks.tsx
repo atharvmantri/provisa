@@ -30,6 +30,7 @@ import {
   TextInput,
   Textarea,
 } from "@mantine/core";
+import { PageLoading } from "../PageLoading";
 import { Select } from "../Select";
 import { Pencil, Power, PowerOff, Timer } from "lucide-react";
 import { PageTitle } from "../PageTitle";
@@ -734,7 +735,7 @@ export function ScheduledTasks({ title }: { title: string }) {
       </>
     ) : null;
 
-  if (loading) return <Text>{t("scheduledTasks.loading")}</Text>;
+  if (loading) return <PageLoading message={t("scheduledTasks.loading")} />;
 
   return (
     <>

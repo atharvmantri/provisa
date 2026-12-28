@@ -17,13 +17,16 @@
       "webhook_exists": "Il webhook '{{name}}' esiste già",
       "mask_constant_not_text": "Una maschera costante su una colonna non di testo viene letta come NULL; si può salvare solo NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
-      "system_command_not_found": "'{{name}}' non è un comando di sistema"
+      "system_command_not_found": "'{{name}}' non è un comando di sistema",
+      "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'",
+      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce"
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
       "embedding_library_missing": "Il modello di embedding {{model}} usa il provider {{provider}}, che richiede l'extra {{extra}} (il modulo {{module}} non è installato): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modello vettoriale {{model}}: {{field}} deve essere un numero intero maggiore di zero",
-      "library_setting_invalid": "library.pdf_structure_by_model è true o false"
+      "library_setting_invalid": "library.pdf_structure_by_model è true o false",
+      "vector_model_price_invalid": "Modello vettoriale {{model}}: price_per_million_tokens deve essere un numero maggiore o uguale a zero"
     },
     "ai": {
       "key_required": "{{vendor}} non ha una chiave. Impostane una in Amministrazione, Modelli AI.",
@@ -209,7 +212,17 @@
       "vendor_unknown": "{{vendor}} non elenca modelli qui; inserisci il nome del modello.",
       "answer_unreadable": "La risposta del modello non conteneva un elenco leggibile.",
       "source_tables_outside_domains": "Le tabelle di origine scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
-      "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}."
+      "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
+      "defined_table_field_required": "{{field}} è obbligatorio.",
+      "defined_table_key_pattern_unreadable": "Questo motore legge la tabella Redis {{table}} solo dalle chiavi {{expected}}, non da {{pattern}}. Assegna alla tabella il nome del suo prefisso di chiave.",
+      "defined_table_value_type_unreadable": "Questo motore non può leggere valori Redis di tipo {{value_type}}; può leggere hash e string.",
+      "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
+      "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
+      "defined_table_registered": "La tabella {{table}} di questa origine è già registrata.",
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Scegliere la tabella a cui corrisponde almeno un sistema.",
+      "mdm_rule_stale": "La tabella o la sua entità è cambiata dopo questo suggerimento: {{what}} non c'è più. Eseguire di nuovo il rilevamento.",
+      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}"
     },
     "llm": {
       "request_failed": "La richiesta al modello non è riuscita: {{reason}}",
@@ -218,7 +231,8 @@
     },
     "environments": {
       "in_use": "{{env}} è ancora riferito da {{count}} elemento/i. Rimuovi o modifica ciascuno, poi elimina di nuovo.",
-      "owner_not_member": "{{user}} ha creato l'ambiente {{env}} ma non è membro di {{org}}; agire al suo interno come proprietario richiede l'appartenenza."
+      "owner_not_member": "{{user}} ha creato l'ambiente {{env}} ma non è membro di {{org}}; agire al suo interno come proprietario richiede l'appartenenza.",
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}} e non può agire su {{env}}."
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
@@ -618,7 +632,9 @@
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
       "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
       "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia",
-      "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi"
+      "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi",
+      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
+      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -744,7 +760,8 @@
       "undefined_variable_properties": "{{clause}} legge {{variable}}, che nulla nell'istruzione vincola: una variabile è vincolata da un pattern MATCH, WITH, UNWIND o CALL. Vincolate qui: {{bound}}. Intendevi {{suggestions}}? Ciascuna è vincolata a un'etichetta con una proprietà {{variable}}.",
       "non_finite_number": "La risposta contiene un numero che JSON non può rappresentare: {{column}} vale {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean di un valore che potrebbe non convertirsi richiedono PostgreSQL 16 o successivo su questo motore.",
-      "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}"
+      "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}",
+      "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato."
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",
@@ -1189,7 +1206,20 @@
       "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
       "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
       "question_names_no_change": "Questa domanda non chiede alcuna modifica",
-      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui"
+      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui",
+      "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
+      "name_taken": "Non salvato: {{reason}}",
+      "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",
+      "uses_itself": "Non salvato: l'agente userebbe se stesso: {{circle}}",
+      "in_use": "Non eliminato: {{reason}}",
+      "call_refused": "L'agente {{name}}: {{reason}}",
+      "call_failed": "L'agente {{name}} non ha dato risposta: {{reason}}",
+      "called_per_row": "L'agente {{name}} viene interrogato una volta, mai una volta per riga: chiamalo da solo o in FROM, con valori e senza colonne",
+      "no_widget": "La pagina di {{name}} non ha il blocco {{at}}",
+      "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
+      "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
+      "widget_refused": "I dati di questo widget sono stati negati: {{reason}}",
+      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",
@@ -1208,6 +1238,17 @@
     },
     "nl": {
       "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
+    },
+    "dashboard": {
+      "unknown_period": "Il periodo {{period}} non esiste: scegli 24h, 7d o 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Scegliere cosa fare di almeno un nome: aggiungerlo, renderlo un alias, mantenerlo o rifiutarlo.",
+      "entity_not_listed": "{{type}} non viene risolto rispetto all'entità {{entity}}.",
+      "entity_closed": "L'entità {{entity}} è chiusa: solo le sue fonti autorevoli vi aggiungono righe.",
+      "name_never_matches": "{{name}} non può mai corrispondere all'entità {{entity}}: lo impediscono le sue regole sui nomi o i nomi esclusi.",
+      "alias_of_no_row": "{{name}} non è una riga a sé di {{entity}}, quindi nessun nome può esserne un alias.",
+      "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe."
     }
   }
 }

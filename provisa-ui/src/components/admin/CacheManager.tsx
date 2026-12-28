@@ -24,6 +24,7 @@ import {
   Tabs,
   Text,
 } from "@mantine/core";
+import { PageLoading } from "../PageLoading";
 import { usePurgeCache, useTables } from "../../hooks/useAdminQueries";
 import { useAuth } from "../../context/AuthContext";
 import { cacheTabsFor, type CacheTabKey } from "./cacheTabs";
@@ -152,7 +153,7 @@ function ResponseCacheTab() {
     await refetchTableStats();
   };
 
-  if (!stats) return <Text>{t("cacheManager.response.loading")}</Text>;
+  if (!stats) return <PageLoading message={t("cacheManager.response.loading")} />;
 
   const hitRate =
     stats.hitCount + stats.missCount > 0
