@@ -35,7 +35,6 @@ request names (X-Provisa-Role).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,6 +67,7 @@ class CatalogScope:
         ``column_name``/``visible_to``/``scope``) the acting role is served, by the rule the
         compile applies -- for a table no context compiled yet (REQ-2152), an own-domain column's
         grant narrowed as the build narrows it (REQ-2153)."""
+        from provisa.compiler.computed_expand import served_with
         from provisa.security.inheritance import narrow_own_domain_grants
         from provisa.security.visibility import visible_tables
 
@@ -77,7 +77,7 @@ class CatalogScope:
         for subject in self.subjects:
             for visible in visible_tables([narrowed], subject):
                 served.update(c["column_name"] for c in visible["columns"])
-        return served | _computed_served(table, served)
+        return served | served_with(table, served)
 
     def answered_columns(self, table: dict) -> set[str] | None:
         """The columns of ``table`` (as :meth:`stored_columns` takes it) the caller is answered;
@@ -134,22 +134,6 @@ class CatalogScope:
         return self.reach is None or domain_id in self.reach
 
 
-def _computed_served(table: dict, served: Collection[str]) -> set[str]:  # REQ-2378
-    """The computed columns of ``table`` a role served the stored columns ``served`` is served:
-    each whose expression reads those alone."""
-    from provisa.compiler.computed_expand import expanded, inputs
-
-    computed = table.get("computed_columns")
-    if not computed:
-        return set()
-    stored = [c["column_name"] for c in table["columns"]]
-    return {
-        name
-        for name, expression in expanded(table["table_name"], computed, stored)
-        if set(inputs(expression)) <= set(served)
-    }
-
-
 def catalog_scope(info: Any) -> CatalogScope:
     """The scope of the caller behind a GraphQL ``info``."""
     from provisa.api.admin.capabilities import (
@@ -160,6 +144,7 @@ def catalog_scope(info: Any) -> CatalogScope:
     )
     from provisa.api.app import state
     from provisa.api.flight.catalog import role_visibility
+    from provisa.compiler.computed_expand import served_with
     from provisa.security.column_rules import computed_served
     from provisa.security.rights import acting_claims, capabilities_for_claims
     from provisa.security.selected_domains import narrowed
@@ -200,7 +185,7 @@ def catalog_scope(info: Any) -> CatalogScope:
             withheld = {
                 c["name"] for c in table["computed_columns"] if not computed_served(c, role)
             }
-            visible[table["id"]] |= _computed_served(table, visible[table["id"]]) - withheld
+            visible[table["id"]] |= served_with(table, visible[table["id"]]) - withheld
     scope = CatalogScope(
         whole=False,
         reach=reach,

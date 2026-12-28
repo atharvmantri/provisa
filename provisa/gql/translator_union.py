@@ -446,11 +446,13 @@ def model_labels(
     lm: "CypherLabelMap", nm: "NodeMapping", identity: exp.Expression
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The labels of the model node of type ``nm`` and graph identity ``identity`` in ``lm``: its
-    type's, and, where the session tags model nodes (:func:`tags_given`), each tag it gives this
-    one, from its labels relation (label_map.SESSION_LABELS_RELATION, REQ-2176)."""
+    type's, and, where the session tags nodes of that type (:func:`tags_given`,
+    CypherLabelMap.tagged_types), each tag it gives this one, from its labels relation
+    (label_map.SESSION_LABELS_RELATION, REQ-2176). A type it tags none of looks nothing up, so a
+    read over many types (the catalog's) does not look up each of their rows."""
     own = exp.Array(value_constructor=False, expressions=[exp.Literal.string(nm.label)])
     walk = lm.session_walk
-    if walk is None or not lm.read_as:
+    if walk is None or not lm.read_as or nm.type_name not in lm.tagged_types():
         return own
     held = exp.Table(
         this=exp.to_identifier(SESSION_LABELS_RELATION),
