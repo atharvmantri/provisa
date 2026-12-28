@@ -61,9 +61,9 @@ WITHOUT_LISTS = frozenset(
 #: default, Trino's EXECUTE IMMEDIATE) or document no such limit (Druid, SingleStore).
 MOST_BOUND = {
     # SQL Server, Maximum capacity specifications: "Parameters per stored procedure 2,100". The
-    # driver's statement and its parameters' types are two of them (sp_executesql): 2100 values
-    # were refused (error 8003, CI run 52207306600).
-    "tsql": 2098,
+    # ODBC driver's own call takes three of them: 2097 values bound, 2098 were refused (error 8003,
+    # CI run 52216558388).
+    "tsql": 2097,
     # sqlite.org/limits.html, SQLITE_MAX_VARIABLE_NUMBER: 32766 from SQLite 3.32.0.
     "sqlite": 32766,
     # Redshift, PREPARE: "The maximum number of parameters is 32767."
