@@ -26,6 +26,14 @@ export interface ColumnSelection {
   onSetAll: (cols: string[]) => void;
 }
 
+/** An expression of the select list that reads this table alone. */
+export interface CardExpression {
+  /** Its name in the result; null when the statement gives it none. */
+  name: string | null;
+  reads: string;
+  sql: string;
+}
+
 export interface CanvasTableCardProps {
   ct: { tableName: string; x: number; y: number };
   tbl: { columns: { columnName: string; dataType?: string | null }[] };
@@ -34,6 +42,8 @@ export interface CanvasTableCardProps {
   onStartConnect: (colName: string) => void;
   /** Absent where the canvas selects no columns. */
   selection?: ColumnSelection;
+  /** REQ-2429: a ticked row each, below the columns; one is let go by unticking it. */
+  expressions?: { rows: CardExpression[]; onRemove: (sql: string) => void };
   /** REQ-2429: the table's name where it is not ``ct.tableName`` (a table a statement reads is
    * keyed by the name the statement calls it). */
   label?: string;
@@ -101,6 +111,7 @@ export function CanvasTableCard({
   onRemove,
   onStartConnect,
   selection,
+  expressions,
   label,
   alias,
   onPick,
@@ -143,7 +154,8 @@ export function CanvasTableCard({
   const chosen = selection ? names.filter((n) => selection.selected.has(n)).length : 0;
   const all: "on" | "off" | "some" = chosen === 0 ? "off" : chosen === names.length ? "on" : "some";
   const toggleAll = () => selection?.onSetAll(all === "on" ? [] : names);
-  const cardH = columnsTop(selection !== undefined) + tbl.columns.length * COL_ROW_H;
+  const rows = tbl.columns.length + (expressions === undefined ? 0 : expressions.rows.length);
+  const cardH = columnsTop(selection !== undefined) + rows * COL_ROW_H;
 
   // Taken before the card's own controls: a Shift-click ticks no column and starts no drag.
   const pick = (e: React.SyntheticEvent, act: boolean) => {
@@ -378,6 +390,43 @@ export function CanvasTableCard({
                 zIndex: 20,
               }}
             />
+          </div>
+        );
+      })}
+
+      {/* Expressions: no join is drawn to one, so it has no dot and no data-col. */}
+      {expressions?.rows.map(({ name, reads, sql }, i) => {
+        const remove = () => expressions.onRemove(sql);
+        return (
+          <div
+            key={`${i}:${sql}`}
+            role="checkbox"
+            aria-checked
+            tabIndex={0}
+            aria-label={t("sqlCanvasTableCard.toggleColumn", { columnName: name ?? sql })}
+            title={sql}
+            data-testid="canvas-table-card-expression"
+            onClick={remove}
+            onKeyDown={(e) => activate(e, remove)}
+            style={{ ...rowStyle, cursor: "pointer" }}
+          >
+            <Box state="on" />
+            <Text span c="var(--text)" fz="0.72rem" ff="monospace" truncate>
+              {name ?? sql}
+            </Text>
+            {name !== null && (
+              <Text
+                span
+                c="var(--text-muted)"
+                fz="0.6rem"
+                ff="monospace"
+                truncate
+                // The name is shown whole first; what it reads takes the room left.
+                style={{ flex: "1 1 0", minWidth: 0, marginInlineStart: 4, textAlign: "end" }}
+              >
+                {reads}
+              </Text>
+            )}
           </div>
         );
       })}
