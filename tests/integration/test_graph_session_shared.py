@@ -1142,7 +1142,7 @@ def test_a_native_projection_takes_the_sessions_own_labels_and_types(server, row
         )
         (made,) = rows(
             server,
-            "CALL gds.graph.project('mix', ['People', 'Stop'], ['IS_BOSS', 'ROAD']) "
+            "CALL gds.graph.project('mix', ['Sales:People', 'Stop'], ['IS_BOSS', 'ROAD']) "
             "YIELD nodeCount, relationshipCount",
         )
         assert made == {"nodeCount": 4, "relationshipCount": 4}
