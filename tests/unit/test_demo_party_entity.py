@@ -86,7 +86,7 @@ async def test_bob_and_robert_martinez_are_the_one_pair_suggested_and_not_merged
 
 async def test_no_ssn_reaches_the_view_or_a_record_of_a_party(built, demo):  # noqa: F811
     from provisa.core.schema_org import glossary_terms
-    from provisa.entities.groundings import entity_attributes
+    from provisa.entities.groundings import entity_attributes, entity_sources
     from sqlalchemy import select
 
     async with demo.acquire() as conn:
@@ -96,6 +96,12 @@ async def test_no_ssn_reaches_the_view_or_a_record_of_a_party(built, demo):  # n
             )
         ).fetchall()
         read = {(a["table_name"], a["column_name"]) for a in await entity_attributes(conn, term.id)}
+        # The directory is a view of the roster, so it is no source beside it (REQ-2475).
+        assert {s["table_name"] for s in await entity_sources(conn, "party")} == {
+            _USERS,
+            _STAFF,
+            _VETS,
+        }
     # The roster is the employee's own table, and its SSN is no source of a party.
     assert {c for t, c in read if t == _STAFF} == {
         "contact",

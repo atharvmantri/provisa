@@ -531,16 +531,6 @@ relationships:
   via_source_column: user_id
   via_target_column: pet_id
   via_label_source: fixed
-# Each employee's roster record: hire date and department, and through it assignments and shifts.
-# A lookup, not an identity: the directory refers to the employee and is no source of a party.
-- alias: HAS_RECORD
-  cardinality: one-to-one
-  id: employee-directory-to-employees
-  relation_kind: lookup
-  source_column: id
-  source_table_id: employee_directory
-  target_column: id
-  target_table_id: employees
 - cardinality: one-to-many
   id: pets-in-playgroups
   relation_kind: related
