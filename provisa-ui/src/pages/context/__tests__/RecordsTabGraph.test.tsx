@@ -95,6 +95,8 @@ const recordOf = async (entity: string, key: string) => ({
   details: { norm_name: null, first_seen: null, last_seen: null, retired: false, excluded: false },
   golden: { values: [], name_withheld: false, views: [], hidden_count: 0, domains: [] },
   sources: [],
+  mentions: [],
+  text_type: null,
 });
 
 /** Who works at Acme, and whose child it is. */

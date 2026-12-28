@@ -1172,6 +1172,11 @@ class EntityBlockConfig(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
     # SCORE): the entity's alias lists, in order.
     alias_lists: list[EntityAliasListConfig] = Field(default_factory=list)
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text whose
+    # names are the entity's rows (person, organization, ...), and whether the term was created for
+    # that type, so its name is not searched for in prose.
+    text_type: str | None = None
+    text_term: bool = False
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641
