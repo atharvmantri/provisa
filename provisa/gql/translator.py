@@ -669,8 +669,11 @@ def _holds_json_maps(e: exp.Expression) -> bool:
         return len(e.expressions) == 1 and _holds_json_maps(e.expressions[0])
     if (isinstance(e, exp.Array) or called == "ARRAY") and e.expressions:
         (first, *rest) = e.expressions
-        if isinstance(first, (exp.Select, exp.Subquery)) and not rest:
-            inner = first.this if isinstance(first, exp.Subquery) else first
+        if isinstance(first, (exp.Select, exp.Subquery, exp.Union)) and not rest:
+            # A COLLECT { } of a UNION: its columns are its first branch's.
+            inner = first
+            while isinstance(inner, (exp.Subquery, exp.Union)):
+                inner = inner.this
             return (
                 isinstance(inner, exp.Select)
                 and len(inner.expressions) == 1
@@ -728,7 +731,8 @@ def _column_source(
     for node in (source.this for source in read if source is not None):
         if node.alias_or_name != table:
             continue
-        while isinstance(node, (exp.Lateral, exp.Subquery)):
+        # A UNION's columns are its first branch's.
+        while isinstance(node, (exp.Lateral, exp.Subquery, exp.Union)):
             node = node.this
         if isinstance(node, exp.Table):
             node = ctes.get(node.name)
@@ -2024,7 +2028,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 sub_sql, sub_graph_vars = self._call_part(sub_ast)
             else:
                 sub_sql, sub_params, sub_graph_vars = cypher_to_sql(
-                    sub_ast, self._lm, self._params, one_shape=self._one_shape
+                    sub_ast,
+                    self._lm,
+                    self._params,
+                    one_shape=self._one_shape,
+                    answers=self._answers,
                 )
                 for p in sub_params:
                     if p not in self._param_seen:
