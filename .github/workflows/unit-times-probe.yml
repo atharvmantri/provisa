@@ -2,16 +2,61 @@ name: Unit times probe (temporary)
 on:
   push:
     branches: [perf/unit-suite-time]
-    paths: [.github/workflows/unit-times-probe.yml, scripts/ci/unit_times_probe.py]
 permissions:
   contents: read
-  actions: read
 jobs:
-  probe:
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
+    env:
+      FILES: tests/unit/test_http_sql_adapter.py tests/unit/test_demo_template_addresses.py tests/unit/test_demo_class_grounding.py tests/unit/test_config_one_time_seed.py
+      CHANGED: tests provisa
     steps:
       - uses: actions/checkout@v4
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/unit_times_probe.py
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-python
+        with:
+          client: "true"
+      - name: before and after on one machine
+        env:
+          PROVISA_TEST_SERVER_LOG_DIR: ${{ github.workspace }}/results/logs
+        run: |
+          set -x
+          base=$(git merge-base HEAD origin/main)
+          run() { uv run pytest $FILES --no-cov -q -n auto --dist worksteal --timeout=300 --junitxml="$1" || echo "RED $1"; }
+          git checkout -q "$base" -- $CHANGED
+          run before.xml
+          git checkout -q HEAD -- $CHANGED
+          run after.xml
+          python3 scripts/ci/junit_by_file.py before.xml after.xml
+          f=$(ls results/logs/provisa_kept_sql-* | head -1)
+          grep -h "startup phase" "$f" | tail -60
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [5901d614ce, HEAD]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the commit profiled
+        run: |
+          mkdir "$RUNNER_TEMP/prof" && cp scripts/ci/prof_plugin.py "$RUNNER_TEMP/prof/"
+          git checkout -q ${{ matrix.ref }} && git log -1 --oneline
+      - uses: ./.github/actions/setup-python
+        with:
+          client: "true"
+      - name: one demo's load by CPU and by statement
+        run: |
+          export PYTHONPATH="$RUNNER_TEMP/prof"
+          for d in worldcup starthere; do
+            A="tests/unit/test_config_one_time_seed.py::test_a_whole_demo_config_seeds_rebuilds_and_round_trips[demo/named/$d/config.yaml]"
+            uv run pytest --no-cov -q "$A" --durations=3
+            PROF_SQL=1 PROF_OUT=profsql.txt uv run pytest -p prof_plugin --no-cov -q "$A"
+            PROF_OUT=prof.txt uv run pytest -p prof_plugin --no-cov -q "$A"
+          done
+          cat profsql.txt prof.txt
