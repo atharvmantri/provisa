@@ -472,6 +472,36 @@ async def test_a_row_rule_is_not_read_through_a_reshape(
         await view.read(run, stored, read, rule=rule)
 
 
+#: Bodies applying no column transform: only their history is kept from a build (a stored view
+#: is one that applies one, ``governed_build._with_kept_inputs``).
+_HISTORY_UNDER_A_RULE = {
+    "unpivot beside the table": (
+        "SELECT d.id, p.region AS a FROM s.dept d "
+        'JOIN s.dept UNPIVOT (region FOR n IN ("region", "title")) AS p ON d.id = p.id'
+    ),
+    "unpivot beside the table, its value": (
+        "SELECT d.id, p.v AS a FROM s.dept d "
+        'JOIN s.dept UNPIVOT (v FOR n IN ("title", "region")) AS p ON d.id <> p.id'
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("kind", _HISTORY_UNDER_A_RULE)
+async def test_a_row_rule_is_not_read_through_a_reshape_in_a_history(
+    engine,  # noqa: F811
+    monkeypatch,
+    kind,
+):
+    body = _saved(monkeypatch, _HISTORY_UNDER_A_RULE[kind])
+    view = _View(monkeypatch, "no alias", body, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run, _RULE)
+    with pytest.raises(PermissionError, match=_UNHELD):
+        await view.read(run, stored, rule=_RULE)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
 @pytest.mark.parametrize("history", [False, True], ids=["stored", "history"])

@@ -444,10 +444,20 @@ def _ranked_reader(*, row_rule: bool = False, masked: tuple[str, ...] = ()) -> G
 
 
 def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked():
-    """The command's output is computed from every column of the table it is given, so a mask on
-    any of them masks it, while id (from the joined input) stays clear."""
-    state = _state(MVStatus.FRESH, definition=RANKED)
-    answered = _answered(RANKED_STATEMENT, state, _ranked_reader(masked=("raw_address",)))
+    """The reader's row rule on the input the view joins filters the stored rows over the kept
+    column, and on the table the command is given through its relationship to the view; the
+    command's output is computed from every column of the table it is given, so a mask on any of
+    them masks it, while id (from the joined input) stays clear."""
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    answered = _answered(
+        RANKED_STATEMENT, state, _ranked_reader(row_rule=True, masked=("raw_address",))
+    )
+    assert f"{HELD.replace('suppliers__', 's__')} = 'east'" in answered
+    assert (
+        'EXISTS(SELECT 1 FROM fx.suppliers AS __rule_1 WHERE "__rule_1"."id" = '
+        '"clean_suppliers"."id" AND "__rule_1"."region" = \'east\')'
+    ) in answered
     items = _items(answered)
     # a double output keeps its type: NULL, never '***'
     assert items["score"] == "CAST(NULL AS DOUBLE PRECISION)"
@@ -661,6 +671,19 @@ def test_a_table_read_again_beside_the_command_it_is_given_to_is_refused():
     definition = (
         "SELECT r.supplier_id AS id, r.score FROM rank_suppliers('fx.suppliers') AS r "
         "JOIN (SELECT * FROM fx.suppliers) AS p ON p.id <> r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    with pytest.raises(PermissionError, match="V003.*fx.suppliers"):
+        _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
+
+
+def test_a_table_given_to_two_calls_of_a_command_is_refused():
+    """The relationship ties the rows of one call to the view's key: the other call's rows are
+    every supplier's, and the view is refused."""
+    definition = (
+        "SELECT r.supplier_id AS id, q.score FROM rank_suppliers('fx.suppliers') AS r "
+        "JOIN rank_suppliers('fx.suppliers') AS q ON q.supplier_id <> r.supplier_id"
     )
     state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
     state.relationships = [SUPPLIER_TO_VIEW]
