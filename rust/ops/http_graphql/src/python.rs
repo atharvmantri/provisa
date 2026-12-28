@@ -1044,7 +1044,7 @@ mod here {
         /// under the column named `alias` (`KeptField::of_rest`). `columns` and `to_one` as the
         /// constructor's.
         #[staticmethod]
-        #[pyo3(signature = (template, lender, columns, read, *, alias, to_one, cut_at, replicas, record))]
+        #[pyo3(signature = (template, lender, columns, read, *, alias, to_one, cut_at, list_limit, replicas, record))]
         #[allow(clippy::too_many_arguments)]
         fn of_rest(
             template: Py<PyTemplate>,
@@ -1054,10 +1054,11 @@ mod here {
             alias: Option<String>,
             to_one: HashMap<String, String>,
             cut_at: Option<u64>,
+            list_limit: Option<usize>,
             replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Self> {
-            let field = Arc::new(KeptField::of_rest(columns, alias, read)?);
+            let field = Arc::new(KeptField::of_rest(columns, alias, read)?.with_lists_of(list_limit));
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
             let encoder = Arc::new(Written { field, to_one });
             let replicas = self::replicas(replicas);
@@ -1068,7 +1069,8 @@ mod here {
         /// The whole answer of a JSON:API or OData read (`json_encoder::Document`). `to_one` as the
         /// constructor's.
         #[staticmethod]
-        #[pyo3(signature = (template, lender, document, read, *, to_one, cut_at, record))]
+        #[pyo3(signature = (template, lender, document, read, *, to_one, cut_at, list_limit, record))]
+        #[allow(clippy::too_many_arguments)]
         fn of_document(
             template: Py<PyTemplate>,
             lender: Py<PyLender>,
@@ -1076,9 +1078,10 @@ mod here {
             read: Vec<(u32, Kind)>,
             to_one: HashMap<String, String>,
             cut_at: Option<u64>,
+            list_limit: Option<usize>,
             record: Option<Py<PyAny>>,
         ) -> Self {
-            let field = Arc::new(KeptField::of_document(document, read));
+            let field = Arc::new(KeptField::of_document(document, read).with_lists_of(list_limit));
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
             let encoder = Arc::new(Written { field, to_one });
             Self { open: Vec::new(), template, runs: Runner::Pg { lender, encoder }, cut_at, replicas: self::replicas(Vec::new()), record, stats: None }

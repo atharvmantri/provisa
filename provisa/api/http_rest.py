@@ -115,8 +115,6 @@ class ObservedTable(ObservedStatement):
         """Whether the rows of its one statement, on its source, are the whole of its answer's."""
         if compiled.api_args or compiled.gql_remote_extra_selections:
             raise kept_reads.Pythons("part of it is asked of an API")
-        if self.ran[0][0].list_limit is not None:
-            raise kept_reads.Pythons("a list of its rows may be cut")
 
 
 @dataclass
@@ -151,6 +149,7 @@ class ObservedRest(ObservedTable):
             alias=compiled.agg_alias if compiled.is_aggregate else None,
             to_one=to_one_warnings(compiled.columns),
             cut_at=cut_at(plan),
+            list_limit=None if plan.list_limit is None else plan.list_limit.limit,
             replicas=kept_reads.judged_replicas(plan),
             record=kept_reads.owed(self.records[0]),
         )

@@ -133,11 +133,13 @@ class Field:
         alias: str | None,
         to_one: dict[str, str],
         cut_at: int | None,
+        list_limit: int | None,
         replicas: list[_Replica],
         record: object | None,
     ) -> Field:
         """The answer of a REST read of a table (REQ-222), all but its last brace: its rows, or the
-        aggregate named ``alias``. The rest as the constructor's."""
+        aggregate named ``alias``. ``list_limit``: as :meth:`of_cypher`'s. The rest as the
+        constructor's."""
 
     @staticmethod
     def of_document(
@@ -148,10 +150,11 @@ class Field:
         *,
         to_one: dict[str, str],
         cut_at: int | None,
+        list_limit: int | None,
         record: object | None,
     ) -> Field:
         """The whole answer of a JSON:API or OData read, written by ``document``
-        (``provisa._encoders.json.Document``). The rest as the constructor's."""
+        (``provisa._encoders.json.Document``). The rest as :meth:`of_rest`'s."""
 
     @staticmethod
     def by_python(

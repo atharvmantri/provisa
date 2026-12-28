@@ -690,7 +690,7 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 | A parameter the endpoint does not read (`domains`, `role`), or one sent twice | The middleware may read it, or Python takes the last |
 | A path or a parameter's name that is escaped, a byte that should have been, a `filter` that is not a JSON list of objects | Python reads it by rules of its own |
 | A read of a federated or an API source | Not one statement of PostgreSQL's |
-| A read that nests a list: a to-many relationship's rows, a group's (`includeNodes`) | The role's row limit bounds each list (REQ-005), and Python looks whether it was cut |
+| An answer nesting a list as long as the role's row limit lets one be: a to-many relationship's rows, a group's (`includeNodes`) | It may have been cut (REQ-005), which Python says |
 | An answer of the response cache | The endpoint keeps no encoded form of it |
 
 MEASURED_HERE

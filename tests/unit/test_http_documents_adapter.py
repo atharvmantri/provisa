@@ -252,6 +252,31 @@ def test_a_write_is_read_by_the_next_request(server, target):
         _write_source(server, "UPDATE public.stops SET zone = NULL WHERE id = 2")
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        _jsonapi("stops", filter__id=3, include="links"),
+        _odata("s__stops", filter="id eq 3", expand="links"),
+    ],
+)
+def test_a_list_of_the_role_s_limit_is_pythons(server, target):
+    """A list of exactly as many entries may have been cut, which the answer says (REQ-005)."""
+    _set(server, limits__default_row_limit=2)
+    try:
+        _stays_kept(server, target)  # of one link
+        _write_source(server, "INSERT INTO public.links (id, trip_id, order_id) VALUES (9, 3, 1)")
+        try:
+            served = _state(server)["served"]
+            full = _ask(server, target)
+            assert _state(server)["served"] == served
+            assert full == _ask(server, target, **_PYTHONS)
+            assert "x-provisa-warnings" in dict(full.headers)
+        finally:
+            _write_source(server, "DELETE FROM public.links WHERE id = 9")
+    finally:
+        _set(server, limits__default_row_limit=None)
+
+
 @pytest.mark.parametrize("target", [_PAGE, _SET])
 def test_a_role_s_row_limit_is_said_as_python_says_it(server, target):
     _set(server, limits__default_row_limit=2)

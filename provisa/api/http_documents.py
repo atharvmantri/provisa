@@ -79,6 +79,7 @@ class ObservedDocument(ObservedTable):
             result.libpq_columns,
             to_one=to_one_warnings(compiled.columns),
             cut_at=cut_at(plan),
+            list_limit=None if plan.list_limit is None else plan.list_limit.limit,
             record=kept_reads.owed(self.records[0]),
         )
         return Read([], kept, b"", constants, says_warnings=False, close=b"")

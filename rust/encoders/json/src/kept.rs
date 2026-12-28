@@ -57,6 +57,9 @@ pub struct KeptField {
     columns: Vec<(u32, Kind)>,
     /// The columns whose text is JSON.
     json: Vec<c_int>,
+    /// The entries at which a list its rows nest may have been cut (compiler/list_cap.py): Python
+    /// says so. A graph's rows know their own.
+    list_limit: Option<usize>,
 }
 
 /// Why rows were not written.
@@ -100,7 +103,7 @@ impl KeptField {
             mode: Mode::Response { integer, exact },
             row_id: None,
         };
-        Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None, field::DEPTH), columns: read, json: Vec::new() }
+        Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None, field::DEPTH), columns: read, json: Vec::new(), list_limit: None }
     }
 
     /// The rows of a Cypher read, each column by its name and what it holds; None when one is of a
@@ -114,7 +117,7 @@ impl KeptField {
     ) -> Option<Self> {
         let json = (0..).zip(&columns).filter(|(_, (_, holds))| holds.is_json()).map(|(j, _)| j).collect();
         let rows = graph::Rows::new(columns, exact, &read, list_limit)?;
-        Some(Self { spec: Vec::new(), shape: Shape::Graph(rows, numbers), columns: read, json })
+        Some(Self { spec: Vec::new(), shape: Shape::Graph(rows, numbers), columns: read, json, list_limit: None })
     }
 
     /// A SPARQL SELECT's or ASK's answer; None when a column of a term is not of a type JSON comes
@@ -125,7 +128,7 @@ impl KeptField {
         if !json.iter().all(|j| of(*j as usize, &SPARQL_JSON)) || results.cut_column().is_some_and(|j| !of(j, &[16])) {
             return None;
         }
-        Some(Self { spec: Vec::new(), shape: Shape::Sparql(results), columns: read, json })
+        Some(Self { spec: Vec::new(), shape: Shape::Sparql(results), columns: read, json, list_limit: None })
     }
 
     /// `columns` as `graphql.encode_field` takes them, `kind` `"rows"`, `"one"` or `"aggregate"`.
@@ -163,7 +166,12 @@ impl KeptField {
 
     fn over(spec: Vec<Col>, shape: Shape, read: Vec<(u32, Kind)>) -> Self {
         let json = (0..).zip(&spec).filter(|(_, c)| matches!(c.mode, Mode::Json(_) | Mode::Built { .. })).map(|(j, _)| j).collect();
-        Self { spec, shape, columns: read, json }
+        Self { spec, shape, columns: read, json, list_limit: None }
+    }
+
+    /// It, the lists its rows nest being bounded at `limit` entries.
+    pub fn with_lists_of(self, limit: Option<usize>) -> Self {
+        Self { list_limit: limit, ..self }
     }
 
     /// The most rows a result given to `KeptWriter::push` may hold.
@@ -235,6 +243,9 @@ impl KeptWriter {
         let count = self.field.fits(rows)?;
         if count == 0 {
             return Ok(());
+        }
+        if self.field.may_be_cut(rows, self.zone.as_deref())? {
+            return Err(Unwritten::Python);
         }
         match &mut self.state {
             State::Rows(writer) => {
@@ -353,6 +364,14 @@ impl KeptField {
                 && (0..).zip(&self.columns).all(|(j, (oid, _))| (l.ftype)(at, j) == *oid)
         };
         if same { Ok(rows.rows(l)) } else { Err(Unwritten::Python) }
+    }
+
+    /// Whether a list `rows` nest is as long as one may be (`list_cap.at_ceiling`).
+    fn may_be_cut(&self, rows: &Arc<RawResult>, zone: Option<&str>) -> Result<bool, Unwritten> {
+        let Some(limit) = self.list_limit else { return Ok(false) };
+        let read = self.raw(std::slice::from_ref(rows), zone)?;
+        let columns = read.columns().map_err(|_| Unwritten::Python)?;
+        Ok(columns.iter().flat_map(|(cells, _borrowed)| cells).flatten().any(|cell| graph::holds_list_of(cell, limit)))
     }
 
     /// The cells of `rows`, which hold them for as long as the batches are used.

@@ -200,6 +200,10 @@ READS: dict[str, str] = {
     "bound text": _target("stops", ("zone", "neq", "x"), fields="id,zone", orderBy=_BY_ID),
     "a list": _target("stops", ("id", "in", [1, 3]), fields="id", orderBy=_BY_ID),
     "a pattern": _target("orders", ("region", "like", "e%"), orderBy=_BY_ID),
+    "related rows": _target("stops", fields="id,links.id", orderBy=_BY_ID),
+    "groups with their rows": _target(
+        "kinds", groupBy="owner", aggregate="count", includeNodes="id,team"
+    ),
     "a related row": _target("stops", fields="id,order.region", orderBy=_BY_ID),
     "an aggregate": _target("stops", aggregate="count,max", fields="id,fare"),
     "every aggregate": _target("orders", aggregate="true"),
@@ -244,6 +248,8 @@ def test_the_reads_compared_hold_what_they_are_named_for(server):
     assert _data(_kept(server, READS["a related row"]))[0]["order"] == {"region": "east"}
     assert _data(_kept(server, READS["an aggregate of some"])) == {"count": 2}
     assert len(_data(_kept(server, READS["groups"]))) == 2
+    assert _data(_kept(server, READS["related rows"]))[0]["links"]
+    assert len(_data(_kept(server, READS["groups with their rows"]))) == 2
 
 
 # -- a filter's values ----------------------------------------------------------------------------
@@ -358,18 +364,9 @@ def test_a_to_one_path_that_matched_several_rows_is_said_in_the_header(server, p
 # -- what stays Python's --------------------------------------------------------------------------
 
 
-#: Reads that nest a list, which the role's row limit bounds too (REQ-005): Python looks whether it
-#: was cut.
-_NESTED = (
-    _target("stops", fields="id,links.id", orderBy=_BY_ID),
-    _target("kinds", groupBy="owner", aggregate="count", includeNodes="id,team"),
-)
-
-
 @pytest.mark.parametrize(
     ("target", "how"),
     [
-        *((nested, {}) for nested in _NESTED),
         (_ROWS, {"accept": "text/csv"}),
         (_ROWS, {"accept": "application/vnd.apache.arrow.stream"}),
         (_ROWS, {"X-Provisa-Stats": "true"}),
@@ -506,6 +503,24 @@ def test_a_kept_read_that_reaches_the_role_s_row_limit_is_pythons(server):
             assert "x-provisa-warnings" in dict(cut.headers)
         finally:
             _write_source(server, "DELETE FROM public.trips WHERE id IN (40, 41)")
+    finally:
+        _set(server, limits__default_row_limit=None)
+
+
+def test_an_answer_with_a_list_of_the_role_s_limit_is_pythons(server):
+    """A list of exactly as many entries may have been cut, which the answer says (REQ-005)."""
+
+    def of(stop: int) -> str:
+        return _target("stops", ("id", "eq", stop), fields="id,links.id")
+
+    _set(server, limits__default_row_limit=2)
+    try:
+        _stays_kept(server, of(3))  # of one link
+        served = _state(server)["served"]
+        full = _ask(server, of(1))
+        assert _state(server)["served"] == served
+        assert full == _ask(server, of(1), **_PYTHONS)
+        assert "x-provisa-warnings" in dict(full.headers)
     finally:
         _set(server, limits__default_row_limit=None)
 
