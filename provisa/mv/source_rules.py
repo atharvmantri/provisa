@@ -123,7 +123,7 @@ async def copy_source_rules(
     if due:
         from provisa.entities.reading import one_reading
 
-        copier = await _Copier.read(conn, due)
+        copier = await _Copier.read(conn, due, before)
         with one_reading(conn):  # every column of an entity's asks what feeds it
             for table_id in due.keys() - copier.through.keys():
                 copier.origins[table_id] = await copier._origins(table_id)
@@ -187,6 +187,8 @@ class _Copier:
 
     conn: "Connection"
     due: dict[int, dict[str, tuple[bool, bool]]]
+    #: The views' columns as the registration began (:func:`stored_rules`).
+    before: Stored
     rows: dict[int, dict]
     columns: dict[int, dict[str, dict]]
     table_map: dict[str, int]
@@ -203,7 +205,7 @@ class _Copier:
 
     @classmethod
     async def read(
-        cls, conn: "Connection", due: dict[int, dict[str, tuple[bool, bool]]]
+        cls, conn: "Connection", due: dict[int, dict[str, tuple[bool, bool]]], before: Stored
     ) -> "_Copier":
         from provisa.core.repositories import column_rule, role
         from provisa.entities.served import is_entity_view
@@ -228,6 +230,7 @@ class _Copier:
         copier = cls(
             conn,
             due,
+            before,
             rows,
             columns,
             table_map,
@@ -300,18 +303,20 @@ class _Copier:
 
     async def _stamped(self, table_id: int, column: dict, masks: list[dict]) -> list[dict]:
         """``masks`` as a save stores them, each entry with its why (REQ-2094): the registration's
-        own where it stated the entry, else stamped as this change's."""
+        own where it stated the entry, the one the column held where it held the entry already (a
+        configuration loaded again decides nothing anew), else stamped as this change's."""
         from provisa.judgments.evidence import evidence
         from provisa.judgments.why import stamp_for
 
         name = column["column_name"]
         row = self.rows[table_id]
+        held, _readers = self.before.get(table_id, {}).get(name, ([], []))
         address = {k: row[k] for k in ("source_id", "schema_name", "table_name")}
         out: list[dict] = []
         for i, entry in enumerate(masks):
-            stated = next((m for m in column["masks"] if _bare([m]) == [entry]), None)
+            known = next((m for m in [*column["masks"], *held] if _bare([m]) == [entry]), None)
             out.append(
-                stated
+                known
                 or {
                     **entry,
                     "why": await stamp_for(
