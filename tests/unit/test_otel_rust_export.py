@@ -497,6 +497,41 @@ def test_a_collector_that_asks_to_wait_is_sent_the_request_again(
     assert 0.2 <= time.monotonic() - began < 0.8  # the wait asked for, not the first backoff's
 
 
+class _ThenSilent(list):
+    """Refusals of which the last is not answered within the export's timeout."""
+
+    def pop(self, index=-1):
+        if len(self) == 1:
+            time.sleep(1.5)
+        return super().pop(index)
+
+
+@pytest.mark.parametrize("protocol", ["grpc", "http/protobuf"])
+def test_a_refusal_is_said_when_the_time_runs_out_in_a_later_try(
+    switch, collector, clean_env, caplog, protocol
+):
+    """A try begun just before the deadline is cut off by it (run 52329097817: a certificate that
+    was refused read as "no answer within 1s"); the refusal before it is the reason."""
+    import grpc
+
+    received = collector(protocol)
+    if protocol == "grpc":
+        # RetryInfo { retry_delay: { nanos: 200000000 } }
+        info = (("google.rpc.retryinfo-bin", bytes([10, 5, 16, 128, 132, 175, 95])),)
+        refusal, answer = (grpc.StatusCode.UNAVAILABLE, info), "gRPC status 14"
+    else:
+        refusal, answer = (503, {"Retry-After": "0.2"}), "the collector answered 503"
+    received.refusals = _ThenSilent([refusal, refusal])
+    clean_env.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "1")
+    _export(switch, received)
+    _record()
+    assert switch.force_flush(20_000)
+    assert len(received.headers) == 2
+    [said] = [r.getMessage() for r in caplog.records if "not reaching" in r.getMessage()]
+    assert answer in said
+    assert "no answer within 1s" in said
+
+
 @pytest.mark.parametrize("protocol", ["grpc", "http/protobuf"])
 def test_a_collector_that_refuses_is_said_once_and_its_return_once(
     switch, collector, clean_env, caplog, protocol
