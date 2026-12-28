@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, insert, select
 
 import provisa.api.app as appmod
+from provisa.agents import ask_your_data
 from provisa.api.admin import agents_admin, environments_router, schema_mutation
 from provisa.api.admin.env_rights import bound_rights
 from provisa.api.admin.schema_query import Query
@@ -271,6 +272,23 @@ async def test_a_definition_that_was_read_can_be_sent_back(org):
     assert await _held(org) == stored
 
 
+async def test_a_steward_of_one_domain_reads_the_shipped_agent_and_its_page(org):
+    """Its definition and the page it draws, to copy; saving it is refused (REQ-2465)."""
+    listed = (await agents_admin.list_definitions(_request("sales_steward")))["agents"]
+    read = next(a for a in listed if a["shipped"])
+    assert read["instructions"] and read["layout"]
+    sent = {k: v for k, v in read.items() if k not in ("name", "uri", "known", "shipped")}
+    body = agents_admin.AgentBody(**sent)
+    drawn = await agents_admin.preview_page(_request("sales_steward"), read["name"], body)
+    assert [b["widget"] for b in drawn["page"]["layout"]] == [b["widget"] for b in read["layout"]]
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.save_definition(_request("sales_steward"), read["name"], body)
+    assert refused.value.status_code == 403
+    with pytest.raises(ApiError) as undrawn:
+        await agents_admin.preview_page(_request("seller"), read["name"], body)
+    assert undrawn.value.status_code == 403
+
+
 async def test_moving_one_asks_the_right_in_both_domains(org):
     await _save("sales_steward")
     for role_id in ("sales_steward", "finance_steward"):
@@ -295,8 +313,12 @@ async def test_deleting_one_asks_the_right_in_its_domain(org):
 async def test_definitions_are_read_by_the_stewards_of_their_domain(org):
     await _save("sales_steward")
     for role_id, names in (("sales_steward", ["sales_desk"]), ("finance_steward", [])):
-        listed = await agents_admin.list_definitions(_request(role_id))
-        assert [a["name"] for a in listed["agents"]] == names
+        listed = (await agents_admin.list_definitions(_request(role_id)))["agents"]
+        # The one Provisa ships is an example to each of them.
+        assert [(a["name"], a["shipped"]) for a in listed] == [
+            (ask_your_data.NAME, True),
+            *((name, False) for name in names),
+        ]
     for role_id in ("finance_steward", "seller"):
         with pytest.raises(ApiError) as refused:
             await agents_admin.get_definition(_request(role_id), "sales_desk")
@@ -894,3 +916,65 @@ async def test_an_import_shows_its_text_before_it_is_saved(
         assert "sales" not in {
             r[0] for r in (await conn.execute_core(select(domains.c.id))).fetchall()
         }
+
+
+# --- fixing the plan (REQ-2479) -------------------------------------------------------------------
+
+
+def _answered(sql: str, text: str) -> list[dict[str, Any]]:
+    """A run of sales_desk that answered: one statement, then the results it gave."""
+    returned = '{"rows": [{"region": "north", "total": 1}], "total_rows": 1, "truncated": false}'
+    update = {"shows": "s", "changed": "c", "results": {"sales": 1, "summary": text}}
+    return [
+        {"role": "user", "content": "How is the north?"},
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "run_sql", "input": {"sql": sql}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": f"Step 1\n{returned}"}
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "u", "name": "update_results", "input": update}],
+        },
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "u", "content": "ok"}]},
+    ]
+
+
+async def test_fixing_the_plan_shows_the_steps_of_a_run_and_keeps_nothing(org):
+    contract = {
+        "ask": [{"name": "region", "type": "text", "required": True}],
+        "results": [{"name": "sales", "type": "rows"}, {"name": "summary", "type": "text"}],
+    }
+    await _save("sales_steward", contract=contract)
+    body = agents_admin.FixPlanBody(
+        messages=_answered("SELECT total FROM orders WHERE region = 'north'", "In north."),
+        asked={"region": "north"},
+    )
+    shown = await agents_admin.fix_plan(_request("sales_steward"), "sales_desk", body)
+    assert shown["plan"] == [
+        {
+            "name": "sales",
+            "does": "query",
+            "sql": "SELECT total FROM orders WHERE region = $1",
+            "params": [{"ask": "region"}],
+            "limit": None,
+            "offset": None,
+            "gives": "sales",
+        },
+        {"name": "summary", "does": "text", "text": "In ${region}.", "gives": "summary"},
+    ]
+    assert shown["notes"] == []
+    held = await _held(org)
+    assert held is not None and held["plan"] == [{"name": "answer", "does": "model"}]
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.fix_plan(_request("finance_steward"), "sales_desk", body)
+    assert refused.value.status_code == 403
+    gave_none = agents_admin.FixPlanBody(messages=body.messages[:3], asked={"region": "north"})
+    with pytest.raises(ApiError) as unfixed:
+        await agents_admin.fix_plan(_request("sales_steward"), "sales_desk", gave_none)
+    assert (unfixed.value.status_code, unfixed.value.code) == (422, "agents.plan_not_fixed")

@@ -202,6 +202,8 @@ class _RelJoinMixin:  # mixin for _Translator
         # translator_every_rel._EveryRelMixin
         def _every_rel_hop(self, *args: Any, **kwargs: Any) -> exp.Expression | None: ...
 
+        def carries_union(self, node: NodePattern) -> bool: ...
+
         def _is_value_node(self, node: _NodePattern) -> bool: ...
 
         def _named_type(self, node: _NodePattern) -> NodeMapping | None: ...
@@ -861,6 +863,9 @@ class _RelJoinMixin:  # mixin for _Translator
             not replaceable
             or held_target
             or len(nodes) > 2
+            # From a node of no one type a WITH carries: joined to the WITH's rows of one type.
+            or self.carries_union(src_node)
+            or self.carries_union(tgt_node)
             or bool(
                 rel.variable
                 and (rel.variable in self._all_rels_rel_vars or rel.variable in self._rel_var_types)

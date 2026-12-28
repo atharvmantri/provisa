@@ -25,7 +25,6 @@
     "chartOf": "{{measure}} per {{category}}",
     "chartMeasure": "Numero",
     "chartCategory": "Per",
-    "chartNeeds": "Nessun grafico: servono una colonna numerica che non sia una chiave e un'altra colonna in base alla quale rappresentarla",
     "routeDirect": "diretta",
     "routeEngine": "federata",
     "routeCache": "dalla cache",
