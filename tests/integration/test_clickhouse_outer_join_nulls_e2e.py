@@ -32,7 +32,7 @@ from provisa.executor.drivers.clickhouse import ClickHouseDriver
 from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS, ClickHouseFederationRuntime
 from provisa.federation.execution_auth import run_as_system
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
-from tests.bound_statements import bound
+from tests.bound_statements import bound, ch_authored
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_clickhouse_26]
 
@@ -253,6 +253,7 @@ def native(monkeypatch, bind_org) -> Iterator[SimpleNamespace]:
         replicas=replicas,
         rows=lambda sql: connection._backend.query(sql)[0],
         run=run,
+        write=connection.run_arrow,
     )
     for database in (DB, replicas):
         command(f'DROP DATABASE IF EXISTS "{database}"')
@@ -283,12 +284,12 @@ async def test_a_long_insert_over_native_tcp_writes_its_row(native):
     assert native.rows(f"SELECT k, length(v) FROM {DB}.t") == [(1, 300_000)]
 
 
-@pytest.mark.asyncio
-async def test_a_write_over_native_tcp_runs_in_the_requests_zone(native):
+def test_a_write_over_native_tcp_runs_in_the_requests_zone(native):
     native.command(f"CREATE TABLE {DB}.t (k Int32, zone String) ENGINE = MergeTree ORDER BY k")
     token = bind_zone(StatementZone("Asia/Tokyo", name="Asia/Tokyo"))
     try:
-        await native.run(f"INSERT INTO {DB}.t (k, zone) SELECT 1, timezone()")
+        # ClickHouse's own timezone(), in a statement of its own SQL.
+        native.write(ch_authored(f"INSERT INTO {DB}.t (k, zone) SELECT 1, timezone()"))
     finally:
         reset_zone(token)
     assert native.rows(f"SELECT k, zone FROM {DB}.t") == [(1, "Asia/Tokyo")]
