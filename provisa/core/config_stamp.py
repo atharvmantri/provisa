@@ -269,9 +269,7 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
 # build reads it only to mark a column that no longer has it, and one first recorded has not
 # changed. Recorded beside a deployment's first requests, it had every worker build its whole model
 # again (REQ-2403).
-FIRST_RECORDED: dict[str, tuple[str, ...]] = {
-    "no_such_table": ("listed_type", "listed_by")
-}  # RED PROBE, reverted next commit
+FIRST_RECORDED: dict[str, tuple[str, ...]] = {"table_columns": ("listed_type", "listed_by")}
 
 # Serializes trigger creation across the worker processes of a launch (PostgreSQL). "PROVISA4".
 _INSTALL_LOCK_KEY = 0x50524F5649534134
