@@ -128,6 +128,75 @@ async def test_a_column_saved_to_read_another_source_column_has_its_masks(author
     assert (await _held(db))[1][0]["mask"] == GONE[0]["mask"]
 
 
+async def _record(db) -> dict | None:
+    async with db.acquire() as conn:
+        found = (
+            select(table_columns.c.rules_from)
+            .join(registered_tables, registered_tables.c.id == table_columns.c.table_id)
+            .where(registered_tables.c.table_name == "standing")
+        )
+        return (await conn.execute_core(found)).scalar_one()
+
+
+async def _made_before(author) -> None:
+    """The view over the masked column, registered before a view's columns were given rules."""
+    db, info = author
+    made = await schema_mutation_ops.register_table(info, _view(MASKED))
+    assert made.success, made.message
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(table_columns)
+            .where(
+                table_columns.c.table_id
+                == select(registered_tables.c.id)
+                .where(registered_tables.c.table_name == "standing")
+                .scalar_subquery()
+            )
+            .values(masks=[], rules_from=None)
+        )
+
+
+MASKED = "SELECT status AS x FROM sales.orders"
+
+
+async def test_an_ordinary_save_of_a_view_made_before_copies_nothing(author):
+    db, info = author
+    await _made_before(author)
+    again = await as_read(db, _view(MASKED + " WHERE id IS NOT NULL"))
+    done = await schema_mutation.Mutation().update_table(info, again)
+    assert done.success, done.message
+    assert (await _held(db))[1] == []
+    assert await _record(db) is None
+
+
+async def test_a_view_made_before_and_registered_again_is_given_its_sources_masks(author):
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+
+    db, info = author
+    await _made_before(author)
+    async with db.acquire() as conn, model_change.scope("test"):
+        found = select(registered_tables.c.id).where(registered_tables.c.table_name == "standing")
+        assert await table_repo.delete(conn, (await conn.execute_core(found)).scalar_one())
+    made = await schema_mutation_ops.register_table(info, _view(MASKED))
+    assert made.success, made.message
+    assert (await _held(db))[1][0]["mask"] == GONE[0]["mask"]
+    record = await _record(db)
+    assert record is not None and record["sources"] == [["pg", "public", "orders", "status"]]
+
+
+async def test_registering_the_table_a_view_waits_for_gives_the_view_its_rules(author):
+    db, info = author
+    made = await schema_mutation_ops.register_table(info, _view("SELECT id AS x FROM sales.late"))
+    assert made.success, made.message
+    assert await _record(db) == {"awaits": ["sales.late"]}
+    made = await schema_mutation_ops.register_table(info, _input(table_name="late"))
+    assert made.success, made.message
+    record = await _record(db)
+    assert record is not None and record["awaits"] == []
+    assert record["sources"] == [["pg", "public", "late", "id"]]
+
+
 async def test_two_tables_of_one_name_are_told_apart_by_how_each_is_qualified(author):
     db, _info = author
     async with db.acquire() as conn:

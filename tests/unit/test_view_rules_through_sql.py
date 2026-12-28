@@ -358,12 +358,12 @@ async def test_a_column_that_tells_of_a_masked_one_is_masked(org, sql):
 async def test_two_tables_of_one_name_are_told_apart_by_their_domain(org):
     ours = _table("people", _column("name"))
     theirs = {**_table("people", _column("name", _masked(GONE))), "domain_id": "hr",
-              "schema": "staff"}  # fmt: skip
+              "schema": "staff", "alias": "hr_people"}  # fmt: skip
     views = [
         _view("ours", "SELECT name AS x FROM sales.people", _column("x")),
         _view("theirs", "SELECT name AS x FROM hr.people", _column("x")),
     ]
-    await org.load(_raw([ours, theirs], views, naming={"domain_prefix": True}))
+    await org.load(_raw([ours, theirs], views))
     assert not _withheld(await _ask("reader", "SELECT x FROM sales.view_ours"))
     await _withheld_from_reader_alone("SELECT x FROM sales.view_theirs")
 
