@@ -36,7 +36,7 @@ const entity = (built: string | null) =>
     scan: { state: "built", refreshed_at: built, built_at: built, domains: [], error: null },
   }) as unknown as EntityDetail;
 const BUILT = entity("2026-12-12T09:00:00+00:00");
-const NONE: GoldenRecords = { views: [], hidden_count: 0, domains: ["crm"] };
+const NONE: GoldenRecords = { views: [], hidden_count: 0, domains: ["crm"], built: true };
 const ADOPTED: GoldenRecords = {
   views: [
     {
@@ -64,6 +64,7 @@ const ADOPTED: GoldenRecords = {
   ],
   hidden_count: 2,
   domains: ["crm"],
+  built: true,
 };
 
 describe("GoldenRecordsSection", () => {
@@ -131,8 +132,15 @@ describe("GoldenRecordsSection", () => {
     expect(screen.getByTestId("golden-form")).toBeInTheDocument();
   });
 
-  it("offers nothing before the entity is built, or to a caller with no domain to adopt in", async () => {
+  it("offers the records of an entity this server has not refreshed since it started", async () => {
     api.fetchGoldenRecords.mockResolvedValue(NONE);
+    render(<GoldenRecordsSection entity={entity(null)} />);
+    expect(await screen.findByTestId("entity-golden-adopt")).toBeInTheDocument();
+    expect(screen.getByTestId("entity-golden-empty")).not.toHaveTextContent(/refresh/i);
+  });
+
+  it("offers nothing before the entity is built, or to a caller with no domain to adopt in", async () => {
+    api.fetchGoldenRecords.mockResolvedValue({ ...NONE, built: false });
     const first = render(<GoldenRecordsSection entity={entity(null)} />);
     expect(await screen.findByTestId("entity-golden-empty")).toHaveTextContent(/refresh/i);
     expect(screen.queryByTestId("entity-golden-adopt")).toBeNull();
