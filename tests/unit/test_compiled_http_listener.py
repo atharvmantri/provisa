@@ -43,6 +43,7 @@ from provisa.api.http_listener import WorkerHttpListener
 from tests.launched_server import launch_server
 from tests.python_listener import listener_env
 from provisa.core.port_lease import lease_port
+from tests.open_descriptors import open_not_files
 
 MODES = ("python", "compiled")
 REPO = Path(__file__).resolve().parents[2]
@@ -175,6 +176,7 @@ class _Served:
             self.call(self.listener.stop())
             self.loop.call_soon_threadsafe(self.loop.stop)
             self._thread.join(timeout=10)
+        self.loop.close()  # its epoll, eventfd, io_uring rings and pipes
 
 
 @pytest.fixture
@@ -188,6 +190,30 @@ def serve(monkeypatch):
     yield _serve
     for served in started:
         served.stop()
+
+
+def _left_open(mode: str, monkeypatch, count: int) -> set[tuple[int, int, int]]:
+    """What ``count`` servers started and stopped leave open, their loops still held: what a stop
+    leaves open, not what the collector would close."""
+    before = open_not_files()
+    stopped = [_Served(mode, monkeypatch) for _ in range(count)]
+    loops = [served.loop for served in stopped]
+    for served in stopped:
+        served.stop()
+    del stopped
+    left = open_not_files() - before
+    del loops
+    return left
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_stopped_server_leaves_no_descriptor_open(monkeypatch, mode):
+    """A test process starts hundreds of these servers; one that left its loop's descriptors
+    open took the process past select()'s 1,024 (the Compiled Build lane, 2026-12-23). The
+    compiled listener's latest start keeps one descriptor until the next start, so what counts
+    is that four leave no more open than one."""
+    _Served(mode, monkeypatch).stop()  # what one start opens once per process
+    assert len(_left_open(mode, monkeypatch, 4)) <= len(_left_open(mode, monkeypatch, 1)) <= 1
 
 
 def _read_all(sock: socket.socket, into: bytearray | None = None) -> bytes:

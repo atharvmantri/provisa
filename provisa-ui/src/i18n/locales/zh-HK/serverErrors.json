@@ -632,7 +632,8 @@
       "log_not_attached": "日誌未附加到資料來源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日誌現在歸資料來源 {{source}} 所有",
       "table_is_a_sources_log": "資料表 '{{name}}' 是資料來源 {{source}} 的日誌：請在該資料來源中關閉日誌",
-      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}"
+      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}",
+      "view_calls_agent": "未儲存：檢視 {{view}} 調用了代理 {{agent}}，而檢視不能調用代理。請在讀取該檢視的語句中詢問代理。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -1211,7 +1212,9 @@
       "in_use": "未刪除：{{reason}}",
       "call_refused": "代理 {{name}}：{{reason}}",
       "call_failed": "代理 {{name}} 沒有給出答案：{{reason}}",
-      "called_per_row": "代理 {{name}} 只會被詢問一次，絕不會每列一次：請單獨呼叫或在 FROM 中呼叫，使用值而非欄"
+      "called_per_row": "代理 {{name}} 只會被詢問一次，絕不會每列一次：請單獨呼叫或在 FROM 中呼叫，使用值而非欄",
+      "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的網站由其擁有者列出",
+      "plan_not_fixed": "無法固定計劃：{{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",

@@ -34,7 +34,12 @@ from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.command_bindings import CommandBindingRefused, check_names
 from provisa.core.models import Agent
 from provisa.core.repositories.consequences import Change, admit_delete, assess
-from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
+from provisa.core.repositories.integrity import (
+    Dependent,
+    ObjectRef,
+    refuse_agent_a_view_calls,
+    remove_parts,
+)
 from provisa.core.schema_org import (
     agent_setting_values,
     agents,
@@ -159,7 +164,8 @@ async def _refuse_name_held(conn: "Connection", agent: Agent) -> None:
         raise CommandBindingRefused(
             f"the name {agent.name!r} is held by another command, and an agent is a command"
         )
-    check_names([*held, command_of(agent.model_dump())])
+    # Only its names are checked here, which no command's hints change.
+    check_names([*held, command_of(agent.model_dump(), {})])
 
 
 async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str, Agent]) -> None:
@@ -210,6 +216,7 @@ async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = 
     await _refuse_unknown(conn, agent, others)
     await _refuse_circle(conn, agent, others)
     await _refuse_name_held(conn, agent)
+    await refuse_agent_a_view_calls(conn, agent.name)  # a view calls no agent
     assessment = await assess(conn, Change(ObjectRef("agent", agent.name)))  # REQ-1969
     if not assessment.passes(None):
         raise RuntimeError(

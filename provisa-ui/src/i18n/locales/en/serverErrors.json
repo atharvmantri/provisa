@@ -632,7 +632,8 @@
       "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
       "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
-      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",
+      "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -1211,7 +1212,9 @@
       "in_use": "Not deleted: {{reason}}",
       "call_refused": "The agent {{name}}: {{reason}}",
       "call_failed": "The agent {{name}} gave no answer: {{reason}}",
-      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column"
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
+      "site_not_listed": "The agent {{name}} may not be embedded in {{site}}: its owners list the sites it may be embedded in",
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

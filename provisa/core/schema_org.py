@@ -305,6 +305,7 @@ registered_tables = Table(
     Column("landing_filter", Text),
     # REQ-2224: what a read does with nothing landed (provisa.core.models.Table.read_wait).
     Column("read_wait", Integer),
+    Column("freshness_gate", Boolean),  # REQ-860: NULL = inherit source
     Column("gql_naming_convention", Text),
     Column("watermark_column", Text),
     Column("change_signal", Text),  # REQ-929: override source change signal; NULL = inherit
@@ -616,6 +617,8 @@ agents = Table(
     Column("views", JSON, nullable=False, default=list, server_default="[]"),
     # REQ-2478: what its author declares of it as a command (core.command_hints).
     Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-2468: the sites its chat may be embedded in.
+    Column("sites", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
@@ -2710,6 +2713,16 @@ source_watchers = Table(
     Column("node_id", Text, primary_key=True),
     Column("confirmed", BigInteger, nullable=False),
     Column("checked_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-231: the mark of each table's last write through Provisa, by which every worker of a
+# deployment with no shared Redis finds that the rows it holds hot are from before it
+# (provisa/cache/write_marks.py).
+table_write_marks = Table(
+    "table_write_marks",
+    metadata,
+    Column("table_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("mark", Text, nullable=False),
 )
 
 # REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a Trino

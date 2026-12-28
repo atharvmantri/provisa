@@ -69,6 +69,7 @@ from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._logs_source import logs_notes
@@ -6036,6 +6037,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model.row_materialize,
                             model.replicate,
                             model.load_protected,
+                            model.freshness_gate,
                         ),
                     )
                     if _ttl_refusal is not None:
@@ -6178,6 +6180,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=str(_shape),
                                 code=_shape.code,
                                 params=dict(_shape.params),
+                            )
+                        )
+                    except ViewCallsAgent as _calls:
+                        # REQ-2478: a view calls no agent; refused at save, naming both.
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False,
+                                message=str(_calls),
+                                code=_calls.code,
+                                params=dict(_calls.params),
                             )
                         )
                     except table_repo.ViewLoopRefused as _loop:
@@ -7464,6 +7476,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.row_materialize,
                     registered_tables.c.replicate,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             _t_row = _t.fetchone()
@@ -7480,6 +7493,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         _t_row.row_materialize,
                         _t_row.replicate,
                         _t_row.load_protected,
+                        _t_row.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -7658,6 +7672,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.materialize,
                     registered_tables.c.row_materialize,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             row = _row.fetchone()
@@ -7681,6 +7696,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     row.row_materialize,
                     replicate,
                     row.load_protected,
+                    row.freshness_gate,
                 ),
             )
             if _refusal is not None:

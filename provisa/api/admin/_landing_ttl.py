@@ -64,6 +64,8 @@ class TableTtl:
     row_materialize: bool
     replicate: int | None
     load_protected: bool | None
+    #: REQ-860: the table's own freshness guarantee (None = inherit).
+    freshness_gate: bool | None
 
 
 async def _as_saved(
@@ -109,6 +111,7 @@ async def _as_saved(
             registered_tables.c.row_materialize,
             registered_tables.c.replicate,
             registered_tables.c.load_protected,
+            registered_tables.c.freshness_gate,
         ).where(registered_tables.c.source_id == source_id)
     )
     tables = [TableTtl(*r) for r in res.fetchall()]
@@ -471,6 +474,7 @@ async def landing_ttl_refusal(
     # REQ-1934) is read where it is written and never landed, so it has no landing clock to judge.
     if source_type in NO_REPLICA_TYPES:
         return None
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.core.source_registry import is_live_only
 
     if is_live_only(source_type):
@@ -497,7 +501,7 @@ async def landing_ttl_refusal(
             source.change_signal,
             t.cache_ttl,
             source.cache_ttl,
-            gated=source.freshness_gate,
+            gated=resolved_freshness_gate(source, t),
         )
         if err is not None:
             return MutationResult(

@@ -632,7 +632,8 @@
       "log_not_attached": "Le journal n'a pas été rattaché à la source {{source}} : {{reason}}",
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
       "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
-      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}"
+      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
+      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -1211,7 +1212,9 @@
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
-      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne"
+      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
+      "site_not_listed": "L'agent {{name}} ne peut pas être intégré dans {{site}} : ses propriétaires indiquent les sites où il peut être intégré",
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

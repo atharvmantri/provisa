@@ -106,6 +106,7 @@ from provisa.gql.translator_helpers import (
     EitherWay,
     RelEndpoints,
     edge_properties_column,
+    edge_type_column,
     oriented_rel,
     read_as_value,
     via_column,
@@ -130,7 +131,15 @@ from provisa.gql.translator_types import (
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
 from provisa.gql.translator_rel import _RelJoinMixin
-from provisa.gql.translator_union import _UnionMixin, each_value_once, holds_session_nodes
+from provisa.gql.translator_union import (
+    CarriedUnion,
+    _UnionMixin,
+    arm_place,
+    each_value_once,
+    holds_session_nodes,
+    of_one_type,
+    typed_stage_name,
+)
 
 
 if TYPE_CHECKING:
@@ -1014,11 +1023,13 @@ def _optional_start(
     if lateral_bound or not matches or not matches[0].optional:
         return from_clause, joins
     if carried is not None:
+        # A WITH's rows of one type are read under the WITH's name (_read_carried_as_one_type).
         read = {
-            t.name
+            name
             for part in [from_clause, *(j["table"] for j in joins)]
             for t in part.find_all(exp.Table)
             if not t.db
+            for name in (t.name, t.alias_or_name)
         }
         if not read.isdisjoint([carried, *apart]):
             return from_clause, joins  # its pattern goes on from the carried rows already
@@ -1171,6 +1182,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         #: Such a node a hop goes on from -> the one type this reading of the stage reads it as
         #: (_every_rel_hop).
         self._union_types: dict[str, NodeMapping] = {}
+        #: Each node of no one type the last WITH carries as its union's columns (CarriedUnion).
+        self._carried_unions: dict[str, CarriedUnion] = {}
+        #: Each WITH this reading of the stage reads rows of one type of: its nodes so read, each
+        #: with the type it is read as (_read_carried_as_one_type).
+        self._typed_reads: dict[str, dict[str, tuple[CarriedUnion, NodeMapping]]] = {}
+        #: Each CTE of a WITH's rows of one type the statement reads -> that WITH, and the type
+        #: of each node it reads so (of_one_type).
+        self._typed_stages: dict[str, tuple[str, dict[str, tuple[CarriedUnion, NodeMapping]]]] = {}
         # Which of its candidates (_choose) each hop of several is read by here, in the order the
         # stage reads them; the first of each where none is named. And how many each has.
         self._choice: tuple[int, ...] = ()
@@ -1663,11 +1682,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         WHERE to relate."""
         if carried is None:
             return joins
+        # A WITH's rows of one type are read under the WITH's name (_read_carried_as_one_type).
         read = {
-            t.name
+            name
             for part in [from_clause, *(j["table"] for j in joins)]
             for t in part.find_all(exp.Table)
             if not t.db
+            for name in (t.name, t.alias_or_name)
         }
         if carried in read:
             return joins
@@ -2139,6 +2160,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 ]
                 continue
             if clause is None:
+                for t, _rows in readings:
+                    self._typed_stages.update(t._typed_stages)
                 order_exprs = readings[0][1].order
                 result = self._put_together(
                     [(t, t._return_query(rows)) for t, rows in readings],
@@ -2149,8 +2172,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             name = f"{self._stage_prefix}{len(stages)}"
             queries: list[tuple[_Translator, exp.Select | exp.Union]] = []
             for t, rows in readings:
+                # Its rows of one type are its rows unless it skips or limits them. Read before its
+                # query, whose WHERE reads the names the WITH gives.
+                limited = clause.skip is not None or clause.limit is not None
+                carried_unions = {} if limited else t._carried_unions_of(clause.items, name)
                 queries.append((t, t._with_query(clause, rows)))
                 t._update_var_table_for_with(clause.items, name)
+                t._carried_unions = carried_unions
+            for t, _rows in readings:
+                self._typed_stages.update(t._typed_stages)
             stages.append((name, self._put_together(queries, walks)))
             if clause.nodes_apart:
                 apart.add(name)
@@ -2161,18 +2191,92 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             walks_by_stage.pop()
             result = cast("exp.Select | exp.Union", last)
 
+        typed = self._of_one_type(dict(stages))
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
                 result = result.with_(walk_name, as_=walk_expr, recursive=True)
             defined = made
             result = result.with_(cte_name, as_=cte_query)
+            for typed_name, typed_query in typed.get(cte_name, []):
+                result = result.with_(typed_name, as_=typed_query)
         for cte_name, cte_expr in self._recursive_ctes[defined:]:
             result = result.with_(cte_name, as_=cte_expr, recursive=True)
         if self._recursive_ctes:
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
         return result, order_exprs
+
+    def _of_one_type(
+        self,
+        stages: "dict[str, exp.Expression]",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> "dict[str, list[tuple[str, exp.Expression]]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Each WITH's rows of one type the statement reads (_typed_stages), by that WITH: the CTE's
+        name and its query (of_one_type), each read of an earlier WITH's rows of one type defined
+        with that WITH."""
+        defined: dict[str, list[tuple[str, exp.Expression]]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        names: set[str] = set()
+
+        def define(stage: str, picks: "dict[str, tuple[CarriedUnion, NodeMapping]]") -> str:
+            name = typed_stage_name(stage, picks)
+            if name in names:
+                return name
+            drawn = {
+                cu.drawn: (nm, self._lm.apart_from(nm, list(cu.arms[: arm_place(cu.arms, nm)])))
+                for cu, nm in picks.values()
+                if cu.drawn is not None
+            }
+            earlier: dict[str, dict[str, tuple[CarriedUnion, NodeMapping]]] = {}
+            for cu, nm in picks.values():
+                if cu.earlier is not None:
+                    key, held = cu.earlier
+                    earlier.setdefault(held.stage, {})[key] = (held, nm)
+            carried = {held: read_as(held, p) for held, p in earlier.items()}
+            names.add(name)
+            defined.setdefault(stage, []).append((name, of_one_type(stages[stage], drawn, carried)))
+            return name
+
+        def read_as(
+            stage: str, picks: "dict[str, tuple[CarriedUnion, NodeMapping]]"
+        ) -> "Callable[[str], str | None]":
+            """What a reading reads in place of the WITH ``stage``'s rows it reads as ``read`` (the
+            WITH's rows, or its rows of one type), where each node of ``picks`` is of its type:
+            its rows of those types and of those ``read`` holds; None where ``read`` holds one of
+            them as another type, which that reading reads no row of."""
+
+            def read(held: str) -> str | None:
+                own = {} if held == stage else self._typed_stages[held][1]
+                if any(key in own and own[key][1] is not nm for key, (_cu, nm) in picks.items()):
+                    return None
+                return define(stage, {**own, **picks})
+
+            return read
+
+        for stage, picks in self._typed_stages.values():
+            define(stage, picks)
+        return defined
+
+    def _carried_unions_of(self, items: list[ReturnItem], name: str) -> dict[str, CarriedUnion]:
+        """The nodes of no one type the WITH ``name`` of ``items`` carries as its union's columns
+        (``name.*``), by the name each goes on under: drawn by its stage from a union, or read from
+        an earlier WITH that carries it so."""
+        split = self._carried_nodes(items)
+        carried: dict[str, CarriedUnion] = {}
+        for item in items:
+            if not isinstance(item.expression, Variable):
+                continue
+            bare = item.expression.name
+            key = item.alias or bare
+            if key in split or bare not in self._union_columns:
+                continue
+            if bare in self._cte_sources:
+                held = self._carried_unions.get(bare)
+                if held is not None:
+                    carried[key] = CarriedUnion(name, len(carried), held.arms, None, (bare, held))
+            elif bare in self._domain_nodes and bare in self._union_arms:
+                arms = tuple(sorted(self._union_arms[bare], key=is_session_node))
+                carried[key] = CarriedUnion(name, len(carried), arms, bare, None)
+        return carried
 
     def translate(self) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if self._ast.return_clause is None and self._ast.construct is None:
@@ -2377,6 +2481,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 this="JSON_EXTRACT", expressions=[held, exp.Literal.string("$.properties")]
             )
         return exp.column(edge_properties_column(var), table=table)
+
+    def _edge_type(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The type of the relationship ``var`` a read of every relationship holds as its value:
+        the column beside it, or what its value says where an UNWIND gave it (REQ-2168), which
+        has the one column."""
+        if var in self._value_rels and var not in self._cte_sources:
+            held = exp.column(var, table=table)
+            return exp.Anonymous(
+                this="JSON_EXTRACT_SCALAR", expressions=[held, exp.Literal.string("$.type")]
+            )
+        return exp.column(edge_type_column(var), table=table)
 
     def _made_kind(self, expr: CypherExpr) -> str | None:
         """ "node" or "rel" where ``expr`` makes a virtual one, or is a variable a WITH bound to a
@@ -3020,11 +3135,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             src_alias, src_nm, tgt_alias, tgt_nm, is_reversed = ends
             if is_reversed:
                 src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
+            # Its type and both ends' keys, as the union names it (REQ-394).
+            kind = self._rel_var_type_exprs.get(name) or self._rel_var_types[name]
+            named = (
+                exp.DPipe(safe=True, this=kind.copy(), expression=exp.Literal.string(":"))
+                if isinstance(kind, exp.Expression)
+                else exp.Literal.string(f"{kind}:")
+            )
             edge_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 safe=True,
                 this=exp.DPipe(
                     safe=True,
-                    this=node_key_text(src_alias, src_nm),
+                    this=exp.DPipe(
+                        safe=True, this=named, expression=node_key_text(src_alias, src_nm)
+                    ),
                     expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(tgt_alias, tgt_nm),
@@ -3170,6 +3294,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                             quoted=True,
                         )
                     )
+                    exprs.append(
+                        exp.alias_(
+                            self._edge_type(bare, held_in), edge_type_column(key), quoted=True
+                        )
+                    )
                 continue
             if bare is not None and self._is_typed_rel(bare):
                 # A relationship between labelled nodes goes on as its value, as one a union of
@@ -3193,6 +3322,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                         quoted=True,
                     )
                 )
+                # Its type, as type(r) reads it here: read on as a union's edge's (_edge_type).
+                kind = self._temporal_context().relationship_type(bare)
+                assert kind is not None  # _is_typed_rel: a pattern of named types binds it
+                exprs.append(exp.alias_(kind, edge_type_column(key), quoted=True))
                 continue
             if bare is not None and bare in self._path_vars and bare not in self._var_table:
                 # A path goes on as its object, as RETURN p answers it: its nodes and edges are
@@ -3439,6 +3572,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._union_columns = union_columns
         # The unions a stage draws nodes from, and the type it reads each as, are that stage's.
         self._union_arms, self._union_types = {}, {}
+        self._carried_unions, self._typed_reads = {}, {}
         self._cte_sources = set(new_var_table.keys())
         self._temporal_kinds = kinds
         self._temporal_zones = zones

@@ -14,6 +14,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentDefinition } from "../../../api/agents";
+import { navDomains } from "../../../test-utils/navDomains";
 import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import { EMPTY_AGENT, asSaved } from "../agentDraft";
 
@@ -22,6 +23,9 @@ vi.mock("../../../hooks/useDefaultReadRoles", () => ({
   forgetDefaultReadRoles: () => undefined,
 }));
 const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+vi.mock("../../../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
+}));
 vi.mock("../../../context/AuthContext", async (original) => ({
   ...(await original<typeof import("../../../context/AuthContext")>()),
   useAuth: () => ({
@@ -53,8 +57,11 @@ vi.mock("../../../api/actions", async (original) => ({
 }));
 vi.mock("../../../api/admin", async (original) => ({
   ...(await original<typeof import("../../../api/admin")>()),
-  fetchOrgRoles: vi.fn(async () => [{ id: "seller" }, { id: "steward" }]),
+  fetchOrgRoles: vi.fn(async () => roles.list),
   fetchMcpServer: vi.fn(async () => ({ enabled: true, url: "https://acme/mcp" })),
+}));
+const roles = vi.hoisted(() => ({
+  list: [] as { id: string; parents?: string[] }[],
 }));
 const api = vi.hoisted(() => ({
   fetchAgentDefinitions: vi.fn(),
@@ -78,6 +85,15 @@ const DESK: AgentDefinition = {
   purpose: "Answers questions about sales",
 };
 const HEADLESS: AgentDefinition = { ...DESK, name: "night_run", chatPage: false };
+const SHIPPED: AgentDefinition = {
+  ...EMPTY_AGENT,
+  name: "ask_your_data",
+  domainId: "meta",
+  roles: ["seller", "steward"],
+  purpose: "Answer a question about the data",
+  instructions: "You answer questions from data.",
+  shipped: true,
+};
 const PLAIN = [
   { widget: "question_box", width: "whole", parameters: { placeholder: "" } },
   { widget: "text", width: "whole", parameters: { result: "answer" } },
@@ -86,7 +102,9 @@ let stored: AgentDefinition[];
 
 beforeEach(() => {
   auth.capabilities = ["agent_rw", "chat"];
+  navDomains.reset();
   stored = [DESK, HEADLESS];
+  roles.list = [{ id: "seller" }, { id: "steward" }];
   api.fetchAgentDefinitions.mockImplementation(async () => stored);
   api.saveAgentDefinition.mockReset().mockImplementation(async (a: AgentDefinition) => {
     stored = [...stored.filter((s) => s.name !== a.name), a];
@@ -167,6 +185,33 @@ describe("agents on the Commands page", () => {
     await screen.findByTestId("commands-functions-list");
     expect(screen.queryByTestId("commands-agents-list")).toBeNull();
     expect(api.fetchAgentDefinitions).not.toHaveBeenCalled();
+  });
+
+  it("lists the shipped agent whatever domains are checked, to read and copy alone", async () => {
+    stored = [SHIPPED, DESK];
+    navDomains.set(["sales", "returns"], ["sales"]);
+    open("/commands");
+    const row = await screen.findByTestId("commands-agent-row-ask_your_data");
+    expect(screen.getByTestId("commands-agent-row-sales_desk")).toBeInTheDocument();
+    fireEvent.click(row);
+    expect(await screen.findByTestId("agent-shipped")).toHaveTextContent(
+      "Provisa ships this agent as an example",
+    );
+    expect(screen.queryByTestId("agent-edit")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("command-delete-agent-ask_your_data")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-section-instructions"));
+    expect(screen.getByTestId("agent-read")).toHaveTextContent("You answer questions from data.");
+    fireEvent.click(screen.getByTestId("command-duplicate-agent"));
+    expect(await screen.findByTestId("agent-name")).toHaveValue("ask_your_data_copy");
+    expect(screen.getByTestId("agent-domain")).toHaveValue("");
+  });
+
+  it("hides an agent of a domain that is not checked", async () => {
+    stored = [SHIPPED, DESK];
+    navDomains.set(["sales", "returns"], ["returns"]);
+    open("/commands");
+    await screen.findByTestId("commands-agent-row-ask_your_data");
+    expect(screen.queryByTestId("commands-agent-row-sales_desk")).not.toBeInTheDocument();
   });
 
   it("creates one from its name, domain and roles, then opens it to be edited", async () => {
@@ -317,6 +362,19 @@ describe("agents on the Commands page", () => {
     expect(read).toHaveTextContent("Answers questions about sales");
     fireEvent.click(screen.getByTestId("command-duplicate-agent"));
     expect(await screen.findByTestId("agent-name")).toHaveValue("sales_desk_copy");
+  });
+});
+
+describe("who may use it", () => {
+  it("reads as the topmost roles, each opening to the roles that inherit from it", async () => {
+    roles.list = [{ id: "seller" }, { id: "steward", parents: ["seller"] }];
+    stored = [{ ...DESK, roles: ["seller", "steward"] }];
+    open("/commands?command=agent%3Asales_desk");
+    const shown = await screen.findByTestId("agent-roles");
+    expect(within(shown).getByTestId("agent-roles-chip-seller")).toBeInTheDocument();
+    expect(within(shown).queryByText("steward")).toBeNull();
+    fireEvent.click(within(shown).getByTestId("agent-roles-more-seller"));
+    expect(within(shown).getByTestId("agent-roles-inherited-seller-steward")).toBeInTheDocument();
   });
 });
 

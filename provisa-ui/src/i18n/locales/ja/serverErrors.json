@@ -632,7 +632,8 @@
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
       "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
-      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}"
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}",
+      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -1211,7 +1212,9 @@
       "in_use": "削除されませんでした: {{reason}}",
       "call_refused": "エージェント {{name}}: {{reason}}",
       "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
-      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください"
+      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください",
+      "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します",
+      "plan_not_fixed": "プランを固定できません: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

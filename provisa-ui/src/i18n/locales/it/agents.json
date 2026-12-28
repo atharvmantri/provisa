@@ -4,7 +4,6 @@
     "filter": "Filtra gli agenti…",
     "new": "Agente",
     "newHelp": "Definisci un agente: il suo dominio, chi può usarlo e che cosa gli viene indicato.",
-    "all": "Tutti gli agenti",
     "none": "Non c'è ancora nessun agente che puoi usare.",
     "noneMatch": "Nessun agente corrisponde al filtro.",
     "clearFilter": "Cancella il filtro",
@@ -235,6 +234,9 @@
     "image_measure": "Colonna con il numero",
     "imageCommand": "Comando",
     "imageCommandHint": "Uno dei comandi dell'agente, che restituisce un'immagine.",
-    "widget_image": "Immagine"
+    "widget_image": "Immagine",
+    "shippedNote": "Provisa fornisce questo agente come esempio, quindi non può essere modificato. Duplicalo per crearne uno tuo.",
+    "sites": "Siti in cui può essere incorporato",
+    "sitesHelp": "Un indirizzo per riga, ad esempio https://app.example.com. Se non ce n'è nessuno, nessun altro sito può mostrarlo."
   }
 }

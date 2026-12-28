@@ -25,7 +25,6 @@
     "chartOf": "{{measure}} לפי {{category}}",
     "chartMeasure": "מספר",
     "chartCategory": "לפי",
-    "chartNeeds": "אין תרשים: נדרשות עמודה מספרית שאינה מפתח ועמודה נוספת להצגה לפיה",
     "routeDirect": "ישיר",
     "routeEngine": "מאוחד",
     "routeCache": "מהמטמון",

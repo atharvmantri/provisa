@@ -632,7 +632,8 @@
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
       "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
-      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -1211,7 +1212,9 @@
       "in_use": "Niet verwijderd: {{reason}}",
       "call_refused": "De agent {{name}}: {{reason}}",
       "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
-      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom"
+      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom",
+      "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
+      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

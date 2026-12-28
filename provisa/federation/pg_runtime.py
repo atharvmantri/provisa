@@ -40,7 +40,7 @@ import psycopg2.errors
 import psycopg2.extensions
 import psycopg2.pool
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
@@ -290,15 +290,18 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
         # interrupt (REQ-1905): a raise between the two would lose the slot for good.
-        budget = request_deadline.remaining()
-        wait = _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            if not self._slots.acquire(timeout=wait):
-                raise psycopg2.pool.PoolError(
-                    f"no engine connection freed within {wait:.1f}s "
-                    f"(all {self.maxconn} checked out)"
+            if not self._slots.acquire(timeout=wait.s):
+                raise wait.ended(
+                    psycopg2.pool.PoolError(
+                        f"no engine connection freed within {wait.named_s:.1f}s "
+                        f"(all {self.maxconn} checked out)"
+                    )
                 )
             try:
                 con = super().getconn(key)
@@ -483,10 +486,11 @@ _ADBC_FORMS: dict[int, str] = {
     23: "CAST({col} AS BIGINT)",  # int4
     26: "CAST({col} AS BIGINT)",  # oid
     700: "CAST(CAST({col} AS TEXT) AS DOUBLE PRECISION)",  # float4
-    # timetz, money and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives
-    # their wire bytes (a money its cents).
+    # timetz and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives their
+    # wire bytes.
     1266: "CAST({col} AS TEXT)",
-    790: "CAST({col} AS TEXT)",
+    # money: its number, a numeric's exact text here as 1700's; ADBC gives its cents.
+    790: "CAST({col} AS NUMERIC)",
 }
 #: Any type psycopg2 has no reader of is read by it as PostgreSQL's text: a uuid, an inet, an enum,
 #: a composite, an array of a type it does not read.
@@ -525,8 +529,8 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
 
 
 #: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
-#: what each is read as: a numeric ADBC's exact text of it, a timetz PostgreSQL's text.
-_DECIMAL_OID = 1700
+#: what each is read as: a numeric or a money ADBC's exact text of it, a timetz PostgreSQL's text.
+_DECIMAL_OIDS = frozenset({1700, 790})
 _TIMETZ_OID = 1266
 _TIMESTAMPTZ_OID = 1184
 
@@ -555,7 +559,7 @@ def _psycopg2_time(text: str) -> time_of_day:
 
 
 def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
-    if oid == _DECIMAL_OID:
+    if oid in _DECIMAL_OIDS:
         return [None if v is None else Decimal(v) for v in values]
     if oid == _TIMETZ_OID:
         return [None if v is None else _psycopg2_time(v) for v in values]
@@ -695,10 +699,10 @@ class _AdbcConnectionPool(_IdleClosing):
         return True
 
     def getconn(self) -> Any:
-        budget = request_deadline.remaining()
-        deadline = time.monotonic() + (
-            _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
-        )
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
+        deadline = time.monotonic() + wait.s
         # One section the request's deadline does not interrupt (REQ-1905): a raise after a
         # connection left the pool, or was counted, and before the caller held it would lose it.
         shield = request_deadline.shielded()
@@ -723,9 +727,11 @@ class _AdbcConnectionPool(_IdleClosing):
                             raise
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not self._not_empty.wait(remaining):
-                        raise RuntimeError(
-                            f"no ADBC engine connection freed within {_POOL_WAIT_S:.0f}s "
-                            f"(all {self._maxconn} checked out)"
+                        raise wait.ended(
+                            RuntimeError(
+                                f"no ADBC engine connection freed within {wait.named_s:.0f}s "
+                                f"(all {self._maxconn} checked out)"
+                            )
                         )
 
     def putconn(self, con: Any) -> None:

@@ -350,8 +350,9 @@ class OrgRuntime:
     # compiled from it (grpc/descriptor.OrgDescriptor): its own, read by its own callers.
     wire_proto: str | None = None
     grpc_descriptor: Any = None
-    # Each role's own proto, compiled for what that role is described (grpc/descriptor.py).
-    grpc_role_descriptors: dict[str, Any] = field(default_factory=dict)
+    # Each role's own proto, compiled for what that role is described, by role and the agents
+    # its person is withheld (grpc/descriptor.py).
+    grpc_role_descriptors: dict[Any, Any] = field(default_factory=dict)
     # meta-role id -> when a request last resolved it (time.monotonic): what a rebuild reads to
     # know a request may still be acting as it (security/meta_role.rebuild_meta_roles).
     meta_resolved_at: dict = field(default_factory=dict)

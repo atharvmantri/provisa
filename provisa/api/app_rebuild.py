@@ -279,6 +279,50 @@ async def register_view_definitions(conn: "Connection", state: Any) -> None:
     )
 
 
+async def store_what_the_build_generates(state: Any) -> None:
+    """Write the rows of the model each build derives from the rest of it, before the build reads
+    its stamps. One change of the model, whoever runs the build (REQ-1524): a save's or a load's
+    scope is joined, and a worker reloading another's change, which has none, opens its own.
+    Without one the first row to write is refused, and so is every reload after it."""
+    from provisa.core import model_change
+    from provisa.core.repositories.relationship import store_effective_names
+
+    async with (
+        model_change.scope("what the build generates follows the model"),
+        state.model_db.acquire() as conn,
+    ):
+        await store_effective_names(conn)
+        # REQ-2219: each role's defaults and ceiling are rows of the entitlement store, written
+        # from the model at each build; one that changed neither appends nothing. Before the stamp
+        # read for the same reason: each row appended advances it.
+        from provisa.entitlements.store import write_role_rows
+
+        await write_role_rows(conn)
+        # REQ-2282: each domain a kept library document relates to owns its documents and
+        # sections tables -- registered here, so a domain created or reached by a whole-org
+        # document is served as the library now stands. A domain whose last document left keeps
+        # its tables, empty, with its stewards' rules.
+        from provisa.reference_library.domain_tables import sync as _sync_library_tables
+
+        await _sync_library_tables(conn)
+        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
+        # so one switched on by a save, a configuration or another worker is served as it stands.
+        from provisa.logs.held import sync as _sync_held_logs
+
+        await _sync_held_logs(conn)
+        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
+        # and edge view, registered as the model now declares them. Before the stamp read for the
+        # same reason: a registration advances it, and a build loaded at the stamp before its own
+        # registrations leaves this worker behind the model it stored, refusing to replace the
+        # rows of a view the registration redefined (mv.refresh: model_current).
+        from provisa.entities.views import sync as _sync_entity_views
+
+        await _sync_entity_views(conn)
+        # REQ-1914: each registered view's definition row, with its registration and so before the
+        # stamp read: a first build writes only its build row, never the model.
+        await register_view_definitions(conn, state)
+
+
 async def _register_user_views_in_state(
     conn: "Connection", raw_config: dict | None, tables: list[dict], withdrawn_tables: list[dict]
 ) -> None:
