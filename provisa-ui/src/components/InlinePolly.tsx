@@ -21,7 +21,7 @@ import { Sparkles } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { usePolly, type InlineAsk } from "../context/pollyState";
-import { lastCodeBlock } from "./inlinePollyReady";
+import { BOX_WIDTH, lastCodeBlock, placeUnder } from "./inlinePollyReady";
 import type { ChatMsg } from "../hooks/useMcpChat";
 import type { ChatSession } from "../hooks/useChatSession";
 import { shortcutAriaKeys, shortcutLabel, useShortcutForFocus } from "./shortcut/shortcuts";
@@ -37,10 +37,6 @@ import { WRAP } from "./chatWrap";
 export const INLINE_POLLY_HOST = "data-inline-polly-host";
 /** On the trigger the shortcut presses for its region. */
 export const INLINE_POLLY_TRIGGER = "data-inline-polly-trigger";
-
-const BOX_WIDTH = 420;
-const GAP = 4;
-const EDGE = 8;
 
 const MARKDOWN_COMPONENTS = {
   pre: (props: React.ComponentPropsWithoutRef<"pre">) => <pre {...props} style={WRAP} />,
@@ -146,18 +142,6 @@ function answerOf(
   return { state: busy && last ? "answering" : "answered", text, last };
 }
 
-/** Where the box is drawn: under its anchor, or over it when there is no room under it. */
-function placeUnder(r: { left: number; top: number; bottom: number }, box: HTMLElement | null) {
-  const height = box?.offsetHeight ?? 0;
-  const left = Math.max(EDGE, Math.min(r.left, window.innerWidth - BOX_WIDTH - EDGE));
-  const below = r.bottom + GAP;
-  const top =
-    below + height > window.innerHeight - EDGE && r.top - GAP - height > EDGE
-      ? r.top - GAP - height
-      : below;
-  return { top, left };
-}
-
 /** REQ-2436: the open inline box, drawn by Polly's panel with her session. */
 export function InlinePollyBox({ ask, session }: { ask: InlineAsk; session: ChatSession }) {
   const { t } = useTranslation();
@@ -183,7 +167,7 @@ export function InlinePollyBox({ ask, session }: { ask: InlineAsk; session: Chat
         closeInline();
         return;
       }
-      const next = placeUnder(at, boxRef.current);
+      const next = placeUnder(at, boxRef.current?.offsetHeight ?? 0);
       setPlace((prev) => (prev.top === next.top && prev.left === next.left ? prev : next));
     };
     follow();
