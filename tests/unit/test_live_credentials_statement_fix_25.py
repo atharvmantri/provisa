@@ -126,7 +126,7 @@ def test_calls_and_prose_equals_cost_time_in_proportion(monkeypatch, build):
 
 
 def _assert_in_proportion(monkeypatch, build) -> None:
-    """Twice the text costs at most about twice the CPU time, the lengths read in turn
+    """The text costs CPU time in proportion to its length, the lengths read in turn
     (:func:`tests.frozen_heap.cpu_costs`): read back to back, all three reads of the longer text
     fell in one stretch of a slowed core (unit run 52096906771)."""
     assert_cost_in_proportion(monkeypatch, lambda n: redaction.redact(build(n), "acme"), 10_000)
