@@ -346,6 +346,24 @@ impl<S> Registry<Epochs, Kept<S>> {
     }
 }
 
+impl<S> Registry<Epochs, Kept<S>> {
+    /// Drops the plans that read one of `tables`: the rows held hot of it for every read, and no
+    /// plan of another table, have changed (REQ-2404).
+    pub fn end_tables(&self, tables: &[i64]) {
+        let mut inner = locked(&self.inner);
+        let reads_one = |plan: &Arc<Kept<S>>| plan.tables.iter().any(|t| tables.contains(t));
+        let ended: Vec<Key> = inner
+            .plans
+            .iter()
+            .filter(|(_, entry)| entry.plan.as_ref().is_some_and(reads_one))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let removed: Removed<Epochs, Kept<S>> = ended.iter().filter_map(|key| inner.remove(key)).collect();
+        drop(inner);
+        drop(removed);
+    }
+}
+
 impl<S: Send + Sync> KeptPlans<S> for Registry<Epochs, Kept<S>> {
     fn find(&self, key: &Key, now: SystemTime) -> Result<Arc<Kept<S>>, Miss> {
         let mut inner = locked(&self.inner);
@@ -601,6 +619,7 @@ mod tests {
                 source_id: "s".into(),
                 pool: "s".into(),
             },
+            tables: [].into(),
             role_limit_ms: None,
             served: (),
             bytes: 1,
@@ -627,6 +646,27 @@ mod tests {
         assert_eq!(locked(&plans.inner).bytes, 1);
         // Its versions are still in force: the next read of it is kept.
         assert!(plans.keep(key(1), on("a")));
+    }
+
+    #[test]
+    fn a_change_of_one_tables_hot_rows_ends_the_plans_that_read_it_and_no_others() {
+        let plans = Registry::new(ROOM);
+        plans.publish(epochs(1));
+        let reading = |tables: &[i64]| Kept { tables: tables.into(), ..kept(1, None) };
+        for (name, tables) in [(1, &[7][..]), (2, &[8]), (3, &[8, 7]), (4, &[]), (5, &[9])] {
+            assert!(plans.keep(key(name), reading(tables)));
+        }
+        plans.end_tables(&[7, 9]);
+        let now = SystemTime::UNIX_EPOCH;
+        for ended in [1, 3, 5] {
+            assert_eq!(plans.find(&key(ended), now).unwrap_err(), Miss::Absent);
+        }
+        for kept in [2, 4] {
+            assert!(plans.find(&key(kept), now).is_ok());
+        }
+        assert_eq!(locked(&plans.inner).bytes, 2);
+        // Its versions are still in force: the next read of it is kept.
+        assert!(plans.keep(key(1), reading(&[7])));
     }
 
     #[test]

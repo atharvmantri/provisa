@@ -435,6 +435,7 @@ def _root_fields(selecting: Any, fragments: dict[str, Any], read: set[str]) -> I
 def _judge_sparql(state: Any, role: str, text: str, *, whole: bool = False) -> None:
     """A SERVICE clause calls only a command that reads (api/data/sparql_commands.py), so an update
     is the one change SPARQL makes."""
+    import provisa.sparql_query.compiler  # noqa: F401  # makes rdflib's grammar safe to share
     from rdflib.plugins.sparql.parser import parseUpdate
 
     try:

@@ -336,7 +336,8 @@
       "view_not_permitted": "この組織を表示する権限がありません",
       "org_id_sandbox_prefix": "{{prefix}} で始まる組織 ID はデモサンドボックス用に予約されています。",
       "no_suspension": "この組織にそのような停止はありません",
-      "suspension_target": "解除する停止を 1 つだけ指定してください: トークンまたはユーザー"
+      "suspension_target": "解除する停止を 1 つだけ指定してください: トークンまたはユーザー",
+      "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたものです。組織を変更するには prod 用に発行されたトークンが必要です。"
     },
     "platform": {
       "control_plane_role_required": "プラットフォーム管理者が必要です。",
