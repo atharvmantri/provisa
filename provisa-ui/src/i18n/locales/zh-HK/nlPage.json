@@ -25,7 +25,6 @@
     "chartOf": "按 {{category}} 的 {{measure}}",
     "chartMeasure": "數值",
     "chartCategory": "依據",
-    "chartNeeds": "無圖表：需要一個非鍵的數值欄，以及另一個作為依據的欄",
     "routeDirect": "直接",
     "routeEngine": "聯合",
     "routeCache": "快取",

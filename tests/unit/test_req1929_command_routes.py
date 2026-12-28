@@ -81,7 +81,8 @@ _PET_DESK = command_of(
                 ]
             },
         }
-    ).model_dump()
+    ).model_dump(),
+    {},
 )
 _ROLES = {
     "analyst": {

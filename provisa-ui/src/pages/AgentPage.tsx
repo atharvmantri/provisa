@@ -60,7 +60,7 @@ function OneAgent({ name }: { name: string }) {
           begun,
           model,
           mcpAddress: mcpAddressOf(server, name),
-          mayEdit: definitions.some((d) => d.name === name),
+          mayEdit: definitions.some((d) => d.name === name && !d.shipped),
         });
       },
       (e) => {

@@ -274,3 +274,17 @@ class TestCommandColumns:
         }
         rows, _ = await govern_action_rows(ROWS, FN, "analyst", st)
         assert {r["ssn"] for r in rows} == {"***"}
+
+
+def test_a_rule_with_a_mask_of_its_own_reaches_a_column_once():
+    """One carried under two keys (a parameterized tag and its base) is still one rule."""
+    rule = ColumnRule(
+        id=1,
+        key=("tag", "entity"),
+        role_id="analyst",
+        action="mask",
+        mask={"type": "constant", "value": "gone"},
+    )
+    column = ("column", 7, "email")
+    keys = {column: [*tag_keys("entity:customer"), *tag_keys("entity")]}
+    assert ruled_columns(keys, [rule]) == {column: (rule,)}

@@ -348,6 +348,8 @@ def test_what_the_compiled_adapter_answers_is_dropped_and_counted_too(best_effor
         for _ in range(30):
             ask()
         assert served() - begun == 30
+        # Told at once, as of a read Python answers: not once the writer takes the adapter's count.
+        assert "audit_records_missing" in best_effort.warnings()
     assert sum(best_effort.settled()) == before + 30 * each
     assert best_effort.missing() > gaps
 
