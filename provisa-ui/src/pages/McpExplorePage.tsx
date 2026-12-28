@@ -20,9 +20,8 @@ import {
 } from "../hooks/useMcpChat";
 import { ChatArtifact } from "../components/ChatArtifact";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { RoutePageHelp } from "../components/RoutePageHelp";
-import { Alert, Anchor, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import {
@@ -36,6 +35,7 @@ import {
 import "@chatscope/chat-ui-kit-styles/dist/default/styles.min.css";
 import ReactMarkdown from "react-markdown";
 import { MarkdownLink } from "../components/DocsLink";
+import { BackToAgents } from "./agents/BackToAgents";
 import { useCapability } from "../hooks/useCapability";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Trash2 } from "lucide-react";
@@ -458,9 +458,7 @@ export function McpExplorePage() {
     <ExploreShell testId="mcp-explore" answered={answered}>
       <ExploreMain>
         <Group justify="space-between" mb="xs">
-          <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
-            {t("agents.all")}
-          </Anchor>
+          <BackToAgents />
           <RoutePageHelp placement="own" />
         </Group>
         <HelpBubble

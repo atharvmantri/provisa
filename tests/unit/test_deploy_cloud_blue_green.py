@@ -169,6 +169,20 @@ def test_a_rollback_switches_back_only_once_the_old_coordinator_answers_on_the_d
     assert order == sorted(order), calls
 
 
+@pytest.mark.parametrize(
+    "step, sandbox",
+    [("release_cutover", '"$new_s"'), ("release_rollback", '"$old_s"')],
+)
+def test_the_sandbox_vm_is_started_only_once_its_coordinator_answers(step, sandbox):
+    """521, after the cutover: the new sandbox VM started before its coordinator answered, so its
+    tier was unhealthy at the stack's start, compose gave up and provisa.service failed; the walk's
+    systemctl start then stopped the release with the live demos down."""
+    body = _function(step)
+    start = f"gce_zonal instances start {sandbox}"
+    assert body.count(start) == 1, body
+    assert body.index("verify_api") < body.index(start) < body.index("front_door_switch"), body
+
+
 # ---- the arm, run with its steps stood in for ----
 
 _VERIFIES = (
@@ -782,9 +796,12 @@ def test_the_front_door_is_closed_and_opened_with_its_cost_guard():
 
 
 def test_the_site_checks_go_to_the_private_address_while_a_tunnel_is_open():
-    for name in ("verify", "verify_api"):
+    for name in ("verify", "await_health"):
         body = _function(name)
         assert "site_curl -s" in body and "$(curl " not in body, name
+    # Both waits for /health are await_health's: the coordinator's too.
+    for name in ("verify_api", "ensure_coordinator"):
+        assert "await_health" in _function(name), name
     walk = _function("verify_sandbox_demos")
     assert '${SITE_CONNECT:+--connect "$SITE_CONNECT"}' in walk
     curl = _function("site_curl")

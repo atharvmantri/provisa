@@ -362,25 +362,36 @@ async def get_agent(request: Request, name: str) -> dict:
 
 @router.get("/agent-definitions")
 async def list_definitions(request: Request) -> dict:
+    """The agents of the domains the caller may define agents in, and the one Provisa ships, an
+    example whoever may define an agent anywhere reads and copies (REQ-2465)."""
     from provisa.api.app import state
-    from provisa.core.repositories import agent as agent_repo
 
     require_capability_request(request, AGENT_RW)
     within = right_reach(getattr(request.state, "identity", None), state, AGENT_RW)
     async with _db().acquire() as conn:
-        held = await agent_repo.list_all(conn)
+        held = await ask_your_data.all_held(conn, state.roles)
     usage = await usages(_db())  # REQ-2478
     return {
         "agents": [
-            {**_definition(request, a), "known": known_as_admin_reads(a["name"], True, usage)}
+            {
+                **_definition(request, a),
+                "known": known_as_admin_reads(a["name"], True, usage),
+                "shipped": a["name"] == ask_your_data.NAME,
+            }
             for a in held
-            if within is None or a["domain_id"] in within
+            if within is None or a["name"] == ask_your_data.NAME or a["domain_id"] in within
         ]
     }
 
 
 def _definition(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
-    return {**_answer(request, agent), "hints": as_admin_reads(agent)}
+    # The shipped agent works in every domain, "No domain" (the empty id) among them; a definition
+    # names none by an empty name (models.Agent), so it is read, drawn and copied without it.
+    others = [d for d in agent["other_domains"] if d]
+    return {
+        **_answer(request, {**agent, "other_domains": others}),
+        "hints": as_admin_reads(agent),
+    }
 
 
 @router.get("/agent-definitions/{name}")
@@ -456,7 +467,8 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
     """The page the definition would draw, for the live view beside its form; nothing is kept."""
     require_capability_request(request, AGENT_RW)
     agent = _checked(name, body)
-    require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
+    if name != ask_your_data.NAME:  # read as get_definition reads it
+        require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
     held = agent.model_dump()
     domains = list(dict.fromkeys([agent.domain_id, *agent.other_domains]))
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]

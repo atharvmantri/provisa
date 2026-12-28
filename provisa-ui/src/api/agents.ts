@@ -125,6 +125,8 @@ export interface AgentDefinition {
   hints: CommandHints;
   /** What the server knows of it from its calls; an agent not saved yet has none. */
   known?: KnownHints;
+  /** The agent Provisa ships: read and copied, never changed. */
+  shipped?: boolean;
 }
 
 /** Whether the agent has a page people open: one with results and no layout has none (REQ-2478). */
@@ -259,7 +261,7 @@ export function saveAgentSettings(
   return call("Agent settings", `agents/${at(name)}/settings`, "PUT", { values });
 }
 
-/** The definitions of the domains the caller may define agents in. */
+/** The definitions of the domains the caller may define agents in, and the shipped agent's. */
 export async function fetchAgentDefinitions(): Promise<AgentDefinition[]> {
   return (await call<{ agents: AgentDefinition[] }>("Agent definitions", "agent-definitions"))
     .agents;
@@ -272,6 +274,7 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   delete body.name;
   delete body.uri;
   delete body.known;
+  delete body.shipped;
   return body as Omit<AgentDefinition, "name" | "uri">;
 }
 
