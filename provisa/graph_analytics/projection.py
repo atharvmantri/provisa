@@ -339,10 +339,9 @@ async def project(
         (node, {"labels": carried, "properties": {}}) for node, carried in held.items()
     )
     orientations: dict[str, str] = {}
-    # Each (start label, type, end label) is read once: the model and the caller's graph session
-    # may each map it, and one read answers both. Whether the session maps it: a relationship of
-    # the session is read under each label of its node of several, and is held once.
-    reads: dict[tuple[str, str, str], bool] = {}
+    # Each (start label, type, end label) is read once, and which of the model and the caller's
+    # graph session map it: one read answers both.
+    reads: dict[tuple[str, str, str], tuple[bool, bool]] = {}
     for rm in caller.relationships.values():
         if rm.rel_type not in types:
             continue
@@ -358,9 +357,10 @@ async def project(
             caller.nodes[rm.target_label].label,
         )
         own = rm.via is not None and rm.via.catalog_name == SESSION_CATALOG
-        reads[ends] = reads.get(ends, False) or own
+        model, session = reads.get(ends, (False, False))
+        reads[ends] = (model or not own, session or own)
     seen: set[int] = set()
-    for (source_label, rel_type, target_label), own in reads.items():
+    for (source_label, rel_type, target_label), (model, own) in reads.items():
         kind, orientation = types[rel_type]
         orientations[kind] = orientation
         cypher = (
@@ -372,9 +372,13 @@ async def project(
             if row["source"] not in held or row["target"] not in held:
                 continue
             if own:
-                # A relationship of the session has its own negative id; one of the model's is
-                # read under one label pair alone.
+                # A relationship of the session (its id negative) is read under each label of a
+                # node of several, and held once. A read only the session maps answers the model's
+                # relationships too (an end of no label, a label the session gave model nodes):
+                # each is held where the model maps it.
                 rel_id = row["r"]["identity"]
+                if rel_id >= 0 and not model:
+                    continue
                 if rel_id < 0:
                     if rel_id in seen:
                         continue

@@ -101,6 +101,24 @@ async def test_a_type_the_model_and_the_session_both_hold(g):  # noqa: F811
     assert await _counts(g, own) == (3, 1)
 
 
+async def test_a_models_type_from_a_node_with_no_label(g):  # noqa: F811
+    """The session's TREATED_BY from a node of no label beside the model's three, each once."""
+    await g.run("MATCH (v:Vet {name: 'ada'}) CREATE ({name: 'max'})-[:TREATED_BY]->(v)")
+    assert await _counts(g, "CALL gds.graph.project('s', '*', '*')") == (6, 4)
+    assert await _counts(g, "CALL gds.graph.project('m', ['Pet', 'Vet'], 'TREATED_BY')") == (5, 3)
+
+
+async def test_a_models_type_from_a_label_the_session_gave_model_nodes(g):  # noqa: F811
+    """rex and fido marked Good, and a Good of the session's own TREATED_BY ada: each of the four
+    TREATED_BY once."""
+    await g.run("MATCH (p:Pet) WHERE p.name IN ['rex', 'fido'] SET p:Good")
+    await g.run("MATCH (v:Vet {name: 'ada'}) CREATE (:Good {name: 'max'})-[:TREATED_BY]->(v)")
+    every = "CALL gds.graph.project('s', ['Pet', 'Vet', 'Good'], 'TREATED_BY')"
+    assert await _counts(g, every) == (6, 4)
+    good = "CALL gds.graph.project('g', ['Good', 'Vet'], 'TREATED_BY')"
+    assert await _counts(g, good) == (5, 3)
+
+
 async def test_two_relationships_between_two_nodes_are_two(g):  # noqa: F811
     await g.run(
         "CREATE (a:Stop {name: 'a'}), (b:Stop {name: 'b'}), (a)-[:NEAR]->(b), (a)-[:NEAR]->(b)"
