@@ -1132,7 +1132,8 @@ def _spread_set_lists(assignments: list[exp.Expression], name: str) -> list[exp.
     its value, as PostgreSQL writes it, so every step after (the grant's columns, its check, the
     published names) reads each column set. A target that is not a column or a list of columns,
     and a list set to anything but a row of as many values, is refused by name (V006): what it
-    writes cannot be checked against the grant."""
+    writes cannot be checked against the grant. So is a qualified column (``SET a.b = 1``):
+    PostgreSQL reads it as the field ``b`` of the column ``a``, whatever the table goes by."""
     spread: list[exp.Expression] = []
     for assignment in assignments:
         if not isinstance(assignment, exp.EQ):
@@ -1162,6 +1163,13 @@ def _spread_set_lists(assignments: list[exp.Expression], name: str) -> list[exp.
                 "each column to its own value."
             )
         spread.extend(exp.EQ(this=c.copy(), expression=v.copy()) for c, v in zip(columns, values))
+    for assignment in spread:
+        if isinstance(assignment, exp.EQ) and assignment.this.args.get("table") is not None:
+            written = assignment.this.sql(dialect="postgres")
+            raise WriteNotAdmitted(
+                f"[V006] a write to {name!r} sets {written}: a SET item names its column alone, "
+                "with no table before it"
+            )
     return spread
 
 

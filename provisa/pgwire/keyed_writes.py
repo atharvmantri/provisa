@@ -37,11 +37,11 @@ the grant's rows, the role's read row rule and its U or D rule in its WHERE, so 
 row the role may not both read and write, whatever the first step read.
 
 A statement that reads the rows the write returns (``WITH w AS (<write> RETURNING ..) SELECT ..
-FROM w``) is answered as PostgreSQL answers it (lead decision 2026-12-19): a list over ``w`` alone
-is the write's own RETURNING (:func:`_returns_as_asked`); any other query over ``w`` -- a filter,
-a grouping, an aggregate, a window, an order, a limit, a rename of its columns -- is read in this
-process over the rows the write returned (:func:`answer`), each of them already in its served,
-masked form and inside the role's row rules. A query that reads any relation besides ``w`` and
+FROM w``) is answered as PostgreSQL answers it (lead decision 2026-12-19): a list of columns and
+stars over ``w`` alone is the write's own RETURNING (:func:`_returns_as_asked`); any other query
+over ``w`` -- a computed item, a filter, a grouping, an aggregate, a window, an order, a limit -- is
+read in this process over the rows the write returned (:func:`answer`), each of them already in its
+served, masked form and inside the role's row rules. A query that reads any relation besides ``w`` and
 CTEs over it alone is refused by name (V006): its other rows are not here to read."""
 
 # Requirements: REQ-039
@@ -101,7 +101,7 @@ class TwoStepWrite:
     def returned(self) -> list[str]:
         """The names of the columns the write returns (its served, masked RETURNING)."""
         returning = self.write.args.get("returning")
-        return [e.alias_or_name for e in returning.expressions] if returning is not None else []
+        return [_returned_name(e) for e in returning.expressions] if returning is not None else []
 
 
 def leads_with_a_write(tree: exp.Expr) -> bool:
@@ -130,8 +130,8 @@ def _reads(node: exp.Expr, name: str) -> bool:
 def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     """:func:`_split`, the write returning what the statement asked for (REQ-1366, REQ-039): where
     ``tree`` reads the rows the write returns (``WITH .., <w> AS (<write> RETURNING <served>)
-    SELECT .. FROM <w>``), a list over ``<w>`` alone is what the write returns, and any other
-    query over ``<w>`` is read over the rows it returns (:func:`_returns_as_asked`). ``tree`` is
+    SELECT .. FROM <w>``), a list of columns over ``<w>`` alone is what the write returns, and any
+    other query over ``<w>`` is read over the rows it returns (:func:`_returns_as_asked`). ``tree`` is
     not changed."""
     from provisa.compiler.write_admission import the_write
 
@@ -166,25 +166,61 @@ def _reads_its_rows_alone(tree: exp.Expr, found: exp.Expr) -> bool:
 
 def _returned_name(item: exp.Expr) -> str:
     """The name a RETURNING item is read by, as PostgreSQL names it: its alias, else a bare
-    column's name as PostgreSQL folds it (``RETURNING id`` is read as ``id``)."""
+    column's name as PostgreSQL folds it (``RETURNING id`` is read as ``id``), else the name it
+    gives what is computed (``RETURNING upper(id)`` is read as ``upper``)."""
     from provisa.compiler.cte_utils import folded_identifier
+    from provisa.transpiler.function_macros import column_name
 
     if isinstance(item, exp.Alias):
         return item.alias
     if isinstance(item, exp.Column) and isinstance(item.this, exp.Identifier):
         return folded_identifier(item.this)
-    return item.alias_or_name
+    return column_name(item)
+
+
+def _plainly_read(item: exp.Expr) -> bool:
+    """Whether ``item`` of a list is one column by its name, given another or not, or a star with
+    nothing taken from it or put in it: all the write's own RETURNING may stand for. Anything else
+    may read the row by a name that is not a column's -- ``COLUMNS(..)``, a star or the row itself
+    inside an expression, a lambda's parameter -- and there it would read the base table's."""
+    if isinstance(item, exp.Alias):
+        return isinstance(item.this, exp.Column) and isinstance(item.this.this, exp.Identifier)
+    star = item.this if isinstance(item, exp.Column) else item
+    if isinstance(star, exp.Star):
+        return not any(star.args.values())
+    return isinstance(item, exp.Column) and isinstance(star, exp.Identifier)
+
+
+def _name_items(query: exp.Expr) -> None:
+    """Name, in place, each unnamed computed item of ``query``'s list as PostgreSQL names it: an
+    engine names one by its text. One holding ``COLUMNS(..)`` may be several, each named by it."""
+    from provisa.transpiler.function_macros import column_name
+
+    if not isinstance(query, exp.Select):
+        return
+    for item in list(query.expressions):
+        if _plainly_read(item) or isinstance(item, exp.Alias) or _is_star(item):
+            continue
+        if item.find(exp.Columns) is None:
+            alias = exp.Alias(alias=exp.to_identifier(column_name(item), quoted=True))
+            item.replace(alias)
+            alias.set("this", item)
+
+
+def _is_star(item: exp.Expr) -> bool:
+    return isinstance(item.this if isinstance(item, exp.Column) else item, exp.Star)
 
 
 def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> None:
     """REQ-1366, REQ-039 (lead decision 2026-12-19: as PostgreSQL answers it): ``tree`` reads the
     rows ``found`` -- the write in its CTE, cut to ``two.write``, returning its served, masked
-    columns -- returns. Where it reads them as a list over the write's CTE alone (renamed by its
-    alias or not), ``two.write`` returns that list in place, each column of the rows written in
-    its served, masked form: what the statement reads, read on the rows it writes. A column of
-    them the role is not served is refused (V003), as it is not there to read.
+    columns -- returns. Where it reads them as a list of columns and stars (:func:`_plainly_read`)
+    over the write's CTE alone (renamed by its alias or not), ``two.write`` returns that list in
+    place, each column of the rows written in its served, masked form. A column of them the role is
+    not served is refused (V003), as it is not there to read.
 
-    Any other read of them -- a filter, a grouping, DISTINCT, an order, a limit, a set operation,
+    Any other read of them -- a computed item (the write's own RETURNING reads the base table, so
+    none is put there), a filter, a grouping, DISTINCT, an order, a limit, a set operation,
     a derived table, an aggregate or a window, a CTE over the write's, or no read of it at all --
     is the statement's own query, read in this process over the rows the write returns
     (``two.over``, :func:`answer`). A query that reads a relation besides the write's CTE and
@@ -197,6 +233,7 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
         relations_around,
         unregistered,
     )
+    from provisa.transpiler.function_macros import column_name
 
     write = two.write
     returning = write.args.get("returning")
@@ -224,6 +261,7 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
         # Over every row written at once, or reading a CTE of the statement: read over the rows.
         two.over = _rows_read(tree, found, name, columns, two)
         return
+    names = columns
     # ``FROM w AS x(a, b)`` reads w's first columns as a and b (PostgreSQL), the rest as named.
     columns = [folded_identifier(c) for c in renamed] + columns[len(renamed) :]
     values = [e.this if isinstance(e, exp.Alias) else e for e in returning.expressions]
@@ -251,6 +289,7 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
                 )
         return False
 
+    in_the_write = all(_plainly_read(item) for item in asked.expressions)
     listed: list[exp.Expr] = []
     for at, item in enumerate(list(asked.expressions)):
         star = isinstance(item, exp.Star) or (
@@ -259,10 +298,11 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
             and relation_named(item) is rows
         )
         if star:
-            # An item with no name (``RETURNING upper(old.c)``) is returned unnamed, named by
-            # PostgreSQL as the same RETURNING written in one step is.
+            # A computed item already read by the name PostgreSQL gives it is returned as it is.
             listed.extend(
-                exp.alias_(value.copy(), column, quoted=True) if column else value.copy()
+                exp.alias_(value.copy(), column, quoted=True)
+                if isinstance(value, exp.Column) or column != column_name(value)
+                else value.copy()
                 for column, value in zip(columns, values, strict=True)
             )
             continue
@@ -287,6 +327,10 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
                 in_place(column)
         value = asked.expressions[at]
         listed.append(exp.alias_(value, said, quoted=True) if said is not None else value)
+    if not in_the_write:
+        # Each of its columns is one the role reads: it is computed over the rows as served.
+        two.over = _rows_read(tree, found, name, names, two)
+        return
     write.set("returning", exp.Returning(expressions=listed))
 
 
@@ -380,6 +424,7 @@ def _rows_read(
         pending.extend(cte.this.find_all(exp.Table))
     at = [i for i, c in enumerate(with_.expressions) if any(c is k for k in kept)]
     query = tree.copy()
+    _name_items(query)
     own = query.args["with_"]
     ctes = [own.expressions[i] for i in at]
     query.set(

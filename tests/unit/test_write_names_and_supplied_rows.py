@@ -95,6 +95,51 @@ async def test_a_conflict_update_reads_no_value_a_trigger_supplies(shop, pg, rol
     assert shop.items() == _ITEMS
 
 
+# --- A column a SET names by a table
+
+_QUALIFIED = {
+    "conflict": "INSERT INTO shop.item AS note (id, pin) VALUES (2, DEFAULT)"
+    f"{_CONFLICT}note.pin = EXCLUDED.pin",
+    "conflict, its own name": f"{_SUPPLIED['default']}{_CONFLICT}item.pin = EXCLUDED.pin",
+    "conflict list": "INSERT INTO shop.item AS note (id, pin) VALUES (2, DEFAULT)"
+    f"{_CONFLICT}(note.pin, id) = (EXCLUDED.pin, EXCLUDED.id)",
+    "update": "UPDATE shop.item AS label SET label.note = 'x' WHERE id = 2",
+    "merge": "MERGE INTO shop.item AS label USING shop.tag AS t ON label.id = t.code_id "
+    "WHEN MATCHED THEN UPDATE SET label.note = 'x'",
+}
+
+
+@pytest.mark.parametrize("role", ["reader", "masked"])
+@pytest.mark.parametrize("sql", list(_QUALIFIED.values()), ids=list(_QUALIFIED))
+async def test_a_set_names_its_column_alone(shop, sql, role):  # noqa: F811
+    with pytest.raises(PermissionError, match="V006.*names its column alone"):
+        await shop.run(sql, role)
+    assert shop.items() == _ITEMS
+
+
+_COMPOSITE = [
+    "CREATE TYPE shop.pair AS (pin varchar, x varchar)",
+    "ALTER TABLE shop.item DROP COLUMN note",
+    "ALTER TABLE shop.item ADD COLUMN note shop.pair",
+]
+
+
+@pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
+@pytest.mark.parametrize("role", ["reader", "masked"])
+async def test_a_conflict_update_writes_no_field_named_as_a_column(shop, pg, role):  # noqa: F811
+    with psycopg.connect(pg.dsn, autocommit=True) as conn:
+        for statement in _COMPOSITE:
+            conn.execute(statement)
+        try:
+            before = shop.items()
+            with pytest.raises(PermissionError, match="V006"):
+                await shop.run(_QUALIFIED["conflict"], role)
+            assert shop.items() == before
+        finally:
+            conn.execute("DROP TABLE shop.item")
+            conn.execute("DROP TYPE shop.pair")
+
+
 @pytest.mark.parametrize("dialect", ["postgres", "duckdb"])
 def test_the_column_written_is_told_from_another_published_under_its_name(dialect):
     """``region`` is the stored ``ssn``'s published name, ``ssn`` the stored ``region``'s."""

@@ -119,7 +119,7 @@ def _governed(sql: str, *, two_steps: bool):
 async def _plan(sql: str, *, two_steps: bool, reads: list):
     from provisa.pgwire import _pipeline
 
-    async def _read(tree):
+    async def _read(tree, _values):
         reads.append(tree)
         return stand_in_plan(sources=frozenset({"shop"}), audit="its own")
 
@@ -176,7 +176,7 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
     )
     routed: list[tuple[str, list | None]] = []
 
-    async def _read(_tree):
+    async def _read(_tree, _values):
         return stand_in_plan(sources=frozenset({"shop"}), audit=None)
 
     async def _write(statement, values):
