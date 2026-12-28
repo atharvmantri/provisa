@@ -28,7 +28,14 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, http_cypher, http_graphql, http_sparql, otel_setup
+from provisa.api import (
+    build_after_answer,
+    http_cypher,
+    http_graphql,
+    http_rest,
+    http_sparql,
+    otel_setup,
+)
 from provisa.core import egress, model_epochs
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
@@ -44,7 +51,7 @@ class _Last(logging.Handler):
 
 
 # Why a read was not kept, in the server's log and in its state.
-for _front in ("http_graphql", "http_sql", "http_cypher", "http_sparql"):
+for _front in ("http_graphql", "http_sql", "http_cypher", "http_sparql", "http_rest"):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
@@ -75,6 +82,18 @@ async def _sparql_begun_where_kept(raw_request: Request, path: str, kind: Any) -
 
 
 http_sparql.begun = _sparql_begun_where_kept  # type: ignore[assignment]
+
+_begun_rest = http_rest.begun
+
+
+async def _rest_begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
+    """As :func:`_begun_where_kept`, of a REST read: none where KEPT_READS_NO_REST is set."""
+    if os.environ.get("KEPT_READS_NO_REST") == "1" or "baggage" in raw_request.headers:
+        return None
+    return await _begun_rest(raw_request, path, kind)
+
+
+http_rest.begun = _rest_begun_where_kept  # type: ignore[assignment]
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep

@@ -522,7 +522,7 @@ PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 
 
 ## 8. The core and its fronts
 
-The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second and Cypher over HTTP the third. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
+The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second, Cypher over HTTP the third, SPARQL the fourth and REST the fifth. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
 
 ### What the core does
 
@@ -668,6 +668,31 @@ What a SELECT of two variables over two rows, sent by GET, costs, server process
 | TSV | 2.22 ms | 0.28 ms | 393 | 10321 |
 
 One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The REST front
+
+`GET /data/rest/{domain}/{table}` is read by `rust/ops/http_graphql/src/rest.rs` and served by the statement path SQL's, Cypher's and SPARQL's use (`sql.rs`). `provisa/api/http_rest.py` keeps a read, through the `ObservedStatement` they share `[code]`. `tests/unit/test_http_rest_adapter.py` sends each request to both paths and compares the answers and the audit records.
+
+**What is kept.** A table's rows, its groups (`groupBy`) or its aggregate (`aggregate`), when it is one statement on one PostgreSQL source by the DIRECT route, under the rules of the SQL front for its role, its session values and its row bound.
+
+- **Its name** is its path and its query string as it was sent, with the `filter` apart: that is named by its text without the values the read binds. So where the `filter` stands, and how it is escaped, name no other read.
+- **Its values.** A filter's value under `eq`, `neq`, `gt`, `gte`, `lt` or `lte` is bound when it reaches the statement as a parameter and nowhere else. Python finds out as it does for a value written in a GraphQL text: it lowers and compiles the request again with two other values in its place, by the endpoint's own lowering (`rest.generator.rest_read_graphql`). Both sides number the values by one reader, `rest_filter`. The values of `like` and `in`, `limit`, `offset`, `orderBy`, `fields` and `params` stay in the name.
+- **Its answer** is `{"data": ...}`: the rows as objects, or the aggregate's own object, by the writer Python calls (`json_encoder::surfaces`). A to-one relationship that matched several rows is said in the header.
+- **Its span** names the query string of the request itself. The plan is kept from one caller's request, and holds none of that caller's values.
+
+**What stays Python's**, beyond the lists of section 7 and of the SQL front:
+
+| Request or read | Why |
+|---|---|
+| A write, a command under `/commands/`, HEAD | Not a table's read by GET |
+| An `Accept` of CSV, Parquet or Arrow, and a redirect | Another answer form |
+| `as_of` and `as_recorded` | Time travel is planned at each request |
+| A parameter the endpoint does not read (`domains`, `role`), or one sent twice | The middleware may read it, or Python takes the last |
+| A path or a parameter's name that is escaped, a byte that should have been, a `filter` that is not a JSON list of objects | Python reads it by rules of its own |
+| A read of a federated or an API source | Not one statement of PostgreSQL's |
+| An answer of the response cache | The endpoint keeps no encoded form of it |
+
+MEASURED_HERE
 
 ## 9. What each job can rely on
 

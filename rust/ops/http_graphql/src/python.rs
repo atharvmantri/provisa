@@ -1040,6 +1040,31 @@ mod here {
             Ok(Some(Self { open: Vec::new(), template, runs, cut_at, replicas, record, stats: None }))
         }
 
+        /// The answer of a REST read of a table, all but its last brace: its rows, or an aggregate
+        /// under the column named `alias` (`KeptField::of_rest`). `columns` and `to_one` as the
+        /// constructor's.
+        #[staticmethod]
+        #[pyo3(signature = (template, lender, columns, read, *, alias, to_one, cut_at, replicas, record))]
+        #[allow(clippy::too_many_arguments)]
+        fn of_rest(
+            template: Py<PyTemplate>,
+            lender: Py<PyLender>,
+            columns: &Bound<'_, PyAny>,
+            read: Vec<(u32, Kind)>,
+            alias: Option<String>,
+            to_one: HashMap<String, String>,
+            cut_at: Option<u64>,
+            replicas: Vec<ReplicaParts>,
+            record: Option<Py<PyAny>>,
+        ) -> PyResult<Self> {
+            let field = Arc::new(KeptField::of_rest(columns, alias, read)?);
+            let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
+            let encoder = Arc::new(Written { field, to_one });
+            let replicas = self::replicas(replicas);
+            let (open, runs) = (b"{\"data\":".to_vec(), Runner::Pg { lender, encoder });
+            Ok(Self { open, template, runs, cut_at, replicas, record, stats: None })
+        }
+
         /// A root field read from a SQLite `file` (REQ-2444) with `sql`, whose values are `$1`,
         /// `$2` ... as `template` holds them; the rest as the constructor's.
         #[staticmethod]
@@ -1187,7 +1212,7 @@ mod here {
             let Some(ask) = Ask::of(path, &headers, body) else {
                 return Ok(false);
             };
-            let bytes = PLAN_BYTES * fields.len() + body.len();
+            let bytes = PLAN_BYTES * fields.len() + path.len() + body.len();
             let mut fields = fields
                 .iter()
                 .map(|field| {
@@ -1222,7 +1247,7 @@ mod here {
                 None => Reads::Fields(fields),
                 Some((tail, constants, says_warnings, close)) => {
                     let (Some(read), true) = (fields.pop(), fields.is_empty()) else {
-                        return Err(PyValueError::new_err("a SQL, Cypher or SPARQL read is one statement's"));
+                        return Err(PyValueError::new_err("a SQL, Cypher, SPARQL or REST read is one statement's"));
                     };
                     let constants = constants.into_iter().map(|(name, text)| (name.into(), text.into())).collect();
                     let (tail, close) = (tail.into(), close.into());
@@ -1360,14 +1385,14 @@ mod here {
                 tables: tables.into(),
                 role_limit_ms,
                 served,
-                bytes: CACHED_BYTES + body.len(),
+                bytes: CACHED_BYTES + path.len() + body.len(),
             };
             let role = role.or(ask.headers.roles).unwrap_or_default();
             self.0.keep(&ask, role, Vec::new(), plan)
         }
     }
 
-    /// What follows a SQL, Cypher or SPARQL read's rows, the role's own values of the session
+    /// What follows a SQL, Cypher, SPARQL or REST read's rows, the role's own values of the session
     /// variables it reads, whether its document says its warnings, and its end.
     type StatementParts = (Vec<u8>, Vec<(String, String)>, bool, Vec<u8>);
 
@@ -1421,7 +1446,7 @@ mod here {
         home: Arc<str>,
         secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
-        answers: [Answers; 7],
+        answers: [Answers; 8],
         batch_rows: u64,
         dated: bool,
         access_log: bool,
@@ -1431,7 +1456,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, batch_rows, dated, access_log, rates))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, rest, batch_rows, dated, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -1442,6 +1467,7 @@ mod here {
             sql: &PyAnswers,
             cypher: &PyAnswers,
             sparql: [PyRef<'_, PyAnswers>; 4],
+            rest: &PyAnswers,
             batch_rows: u64,
             dated: bool,
             access_log: bool,
@@ -1463,6 +1489,7 @@ mod here {
                     xml.0.clone(),
                     csv.0.clone(),
                     tsv.0.clone(),
+                    rest.0.clone(),
                 ],
                 batch_rows,
                 dated,
@@ -1472,13 +1499,14 @@ mod here {
         }
     }
 
-    /// A template, the client's and the server's addresses, the Host and User-Agent sent, when it
-    /// began in nanoseconds since 1970, how many it took, how many each root field's read did, the
+    /// A template, the client's and the server's addresses, the Host, the User-Agent and a `GET`'s
+    /// query string as sent, when it began in nanoseconds since 1970, how many it took, how many each root field's read did, the
     /// rows answered, and for an answer of the response cache how many finding and writing it did.
     type TraceParts = (
         Py<PyAny>,
         (String, u16),
         (String, u16),
+        Option<String>,
         Option<String>,
         Option<String>,
         u64,
@@ -1646,6 +1674,7 @@ mod here {
                         address(seen.dialled),
                         seen.host.map(Into::into),
                         seen.agent.map(Into::into),
+                        seen.string.map(Into::into),
                         began,
                         seen.took.as_nanos() as u64,
                         seen.reads.iter().map(|d| d.as_nanos() as u64).collect(),
@@ -1682,6 +1711,17 @@ mod here {
     pub fn written(query: &str) -> Vec<(usize, usize)> {
         let chars = |to: usize| query[..to].chars().count();
         crate::written::written(query).into_iter().map(|at| (chars(at.start), chars(at.end))).collect()
+    }
+
+    /// The filter of the REST read `target` asks for, and where each value in it that a kept read
+    /// may bind stands, named by its number (rest.rs): the start and the end of its text, in
+    /// characters. None when the adapter reads no such request.
+    #[pyfunction]
+    pub fn rest_filter(target: &str) -> Option<(String, Vec<(usize, usize)>)> {
+        let (filter, written) = crate::rest::filter(target)?;
+        let chars = |to: usize| filter[..to].chars().count();
+        let written = written.into_iter().map(|at| (chars(at.start), chars(at.end))).collect();
+        Some((filter, written))
     }
 
     #[cfg(test)]
@@ -1885,6 +1925,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
         m.add_class::<here::PyAnswers>()?;
         m.add_function(wrap_pyfunction!(here::bindable, &m)?)?;
         m.add_function(wrap_pyfunction!(here::written, &m)?)?;
+        m.add_function(wrap_pyfunction!(here::rest_filter, &m)?)?;
     }
     Ok(m)
 }

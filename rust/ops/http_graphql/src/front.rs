@@ -52,6 +52,8 @@ pub struct Seen {
     pub dialled: SocketAddr,
     pub host: Option<Box<str>>,
     pub agent: Option<Box<str>>,
+    /// A `GET`'s query string, as this request sent it.
+    pub string: Option<Box<str>>,
     pub at: SystemTime,
     pub took: Duration,
     /// How long each root field's read took.
@@ -193,6 +195,7 @@ impl Named for Ask<'_> {
             Surface::Sql => Stage::Sql,
             Surface::Cypher => Stage::Cypher,
             Surface::Sparql => Stage::Sparql,
+            Surface::Rest => Stage::Rest,
         }
     }
 
@@ -286,9 +289,9 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    /// Each surface's, in the order of `Surface::ALL`; SPARQL's one for each form of its answer, in
-    /// the order of `sparql::Format`.
-    pub answers: [Answers; 7],
+    /// Each surface's: GraphQL's, SQL's, Cypher's, SPARQL's one for each form of its answer, in the
+    /// order of `sparql::Format`, and REST's.
+    pub answers: [Answers; 8],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
@@ -308,6 +311,7 @@ impl Front {
             Surface::Sql => &self.answers[1],
             Surface::Cypher => &self.answers[2],
             Surface::Sparql => &self.answers[3 + ask.body.sparql.map_or(0, |asked| asked.select.index())],
+            Surface::Rest => &self.answers[7],
         }
     }
 }
@@ -615,6 +619,20 @@ mod tests {
             by_id("5").replace("id }", "zone }"),
         ] {
             assert!(with(&other, |ask| org.find(ask, "r")).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_table_s_reads_that_differ_only_in_a_bound_filter_value_share_one_plan() {
+        let org = org();
+        let sent = |value: &str, limit: u8| {
+            format!(r#"/data/rest/s/o?filter=[{{"field":"id","comparator":"gt","value":{value}}}]&limit={limit}"#)
+        };
+        let find = |target: &str| org.find(&Ask::of(target, &[], b"").unwrap(), "r").is_some();
+        assert!(org.keep(&Ask::of(&sent("5", 1), &[], b"").unwrap(), "r", vec!["0".into()], plan()));
+        assert!(find(&sent("7", 1)));
+        for other in [sent("\"7\"", 1), sent("7.5", 1), sent("7", 2), sent("7", 1).replace("gt", "lt"), "/data/rest/s/o".into()] {
+            assert!(!find(&other), "{other}");
         }
     }
 

@@ -11,7 +11,7 @@ use ops_pgexec::RawResult;
 use pyo3::prelude::*;
 
 use crate::convert::Mode;
-use crate::field::FieldWriter;
+use crate::field::{self, FieldWriter};
 use crate::graph;
 use crate::nest::{Batch, Col};
 use crate::pgraw::PgRead;
@@ -32,12 +32,14 @@ const SPARQL_JSON: [i64; 3] = [25, 114, 3802];
 
 /// What the field answers.
 enum Shape {
-    /// Its rows, at most so many.
-    Rows(Option<usize>),
+    /// Its rows, at most so many, each at this nesting level.
+    Rows(Option<usize>, usize),
     /// The one row a primary key names, or null.
     One,
     /// An aggregate under this name.
     Aggregate(String),
+    /// A REST read's aggregate: the object under this name alone.
+    RestAggregate(String),
     /// A Cypher read's rows (graph.rs), with the numbers its nodes and relationships have.
     Graph(graph::Rows, Arc<graph::Numbers>),
     /// A SPARQL SELECT's or ASK's answer, the whole document (sparql.rs).
@@ -95,7 +97,7 @@ impl KeptField {
             mode: Mode::Response { integer, exact },
             row_id: None,
         };
-        Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None), columns: read, json: Vec::new() }
+        Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None, field::DEPTH), columns: read, json: Vec::new() }
     }
 
     /// The rows of a Cypher read, each column by its name and what it holds; None when one is of a
@@ -132,11 +134,22 @@ impl KeptField {
         read: Vec<(u32, Kind)>,
     ) -> PyResult<Self> {
         let shape = match (kind, alias) {
-            ("rows", None) => Shape::Rows(limit),
+            ("rows", None) => Shape::Rows(limit, field::DEPTH),
             ("one", None) => Shape::One,
             ("aggregate", Some(alias)) => Shape::Aggregate(alias),
             _ => return Err(pyo3::exceptions::PyValueError::new_err(format!("not a root field's shape: {kind:?}"))),
         };
+        Self::shaped(columns, shape, read)
+    }
+
+    /// What a REST read answers under `data`: its rows, or the aggregate named `alias`. `columns` as
+    /// `new`'s.
+    pub fn of_rest(columns: &Bound<'_, PyAny>, alias: Option<String>, read: Vec<(u32, Kind)>) -> PyResult<Self> {
+        let shape = alias.map_or(Shape::Rows(None, surfaces::REST_DEPTH), Shape::RestAggregate);
+        Self::shaped(columns, shape, read)
+    }
+
+    fn shaped(columns: &Bound<'_, PyAny>, shape: Shape, read: Vec<(u32, Kind)>) -> PyResult<Self> {
         let spec = spec_of(columns.extract::<Vec<ColumnTuple>>()?);
         let json = (0..).zip(&spec).filter(|(_, c)| matches!(c.mode, Mode::Json(_) | Mode::Built { .. })).map(|(j, _)| j).collect();
         Ok(Self { spec, shape, columns: read, json })
@@ -149,15 +162,15 @@ impl KeptField {
 
     /// Whether the answer is a list of rows.
     pub fn is_list(&self) -> bool {
-        matches!(self.shape, Shape::Rows(_) | Shape::Graph(..) | Shape::Sparql(_))
+        matches!(self.shape, Shape::Rows(..) | Shape::Graph(..) | Shape::Sparql(_))
     }
 
     /// Its next answer, begun. A timestamptz is read in `zone` (`Facts::zone`).
     pub fn open(self: Arc<Self>, zone: Option<&str>) -> KeptWriter {
         let state = match &self.shape {
-            Shape::Rows(limit) => State::Rows(Box::new(FieldWriter::open(self.spec.clone(), *limit))),
+            Shape::Rows(limit, depth) => State::Rows(Box::new(FieldWriter::open_at(self.spec.clone(), *limit, *depth))),
             Shape::One => State::One(Box::new(FieldWriter::open(self.spec.clone(), None)), Vec::new()),
-            Shape::Aggregate(_) => State::Aggregate(Vec::new()),
+            Shape::Aggregate(_) | Shape::RestAggregate(_) => State::Aggregate(Vec::new()),
             Shape::Graph(..) => State::Graph(0),
             Shape::Sparql(_) => State::Sparql(None),
         };
@@ -282,13 +295,17 @@ impl KeptWriter {
                 Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
             State::Aggregate(held) => {
-                let Shape::Aggregate(alias) = &self.field.shape else { unreachable!("an aggregate's state") };
                 let batches = if held.is_empty() {
                     Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
                 } else {
                     self.field.read(held, self.zone.as_deref())?
                 };
-                out.append(&mut surfaces::graphql_aggregate(&batches, &self.field.spec, alias)?);
+                let spec = &self.field.spec;
+                match &self.field.shape {
+                    Shape::Aggregate(alias) => out.append(&mut surfaces::graphql_aggregate(&batches, spec, alias)?),
+                    Shape::RestAggregate(alias) => surfaces::rest_aggregate(&batches, spec, alias, out)?,
+                    _ => unreachable!("an aggregate's state"),
+                }
                 Ok(KeptRows::default())
             }
             State::Graph(written) => {

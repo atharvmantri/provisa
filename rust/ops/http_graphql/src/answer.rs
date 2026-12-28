@@ -99,16 +99,14 @@ impl Adapter {
                 org,
                 line: front.access_log.then(|| LogLine {
                     client: from,
-                    method: if ask.body.sparql.is_some_and(|asked| asked.target.is_some()) { "GET" } else { "POST" },
-                    target: match ask.body.sparql.and_then(|asked| asked.target) {
-                        Some(query) => format!("{}?{query}", ask.surface.path()).into(),
-                        None => ask.surface.path().into(),
-                    },
+                    method: if ask.got { "GET" } else { "POST" },
+                    target: ask.target.into(),
                     status: 200,
                 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.headers.host.map(Into::into), ask.headers.agent.map(Into::into));
-                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
+                    let string = ask.target.split_once('?').map(|(_, string)| string.into());
+                    (tracer, Seen { client: from, dialled, host, agent, string, at, took: Duration::ZERO, reads, rows, cached })
                 }),
                 started,
             }),
