@@ -135,6 +135,7 @@ def lift(
     any other, as_of on one is refused. A refusal is a ``ValueError`` naming the relation."""
     from sqlglot import exp  # noqa: PLC0415
 
+    from provisa.compiler.join_groups import put_in_place  # noqa: PLC0415
     from provisa.mv.bitemporal import parse_as_of, parse_as_recorded, request_as_of  # noqa: PLC0415
 
     by_alias: dict[str, str] = {}
@@ -195,7 +196,7 @@ def lift(
         if not reference.alias:
             reference.set("alias", exp.TableAlias(this=exp.to_identifier(reference.name)))
         by_alias[alias] = at  # type: ignore[assignment]
-        node.replace(reference)
+        put_in_place(node, reference)
     if not by_alias:
         return plain(default)
     return Travel(default=default, by_alias=by_alias)

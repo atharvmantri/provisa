@@ -28,6 +28,7 @@ from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.rls import RuleNameUnanswered
 from provisa.compiler.rls_validate import validate_rls_predicate
 from provisa.compiler.sql_rewrite import lowered_to_physical
+from provisa.mv.time_travel import lift
 from provisa.mv.view_read import _lowered_definition
 from provisa.transpiler.row_sample import rows_sampled
 from provisa.transpiler.transpile import JoinGroupRefused
@@ -73,8 +74,14 @@ _FLAT = {
     " WHERE trips.fare > 15": [2],
     f"SELECT g.fare / 10 FROM {_GROUP} AS g": [2],
 }  # fmt: skip
-# Those with no flat form.
+_OUTER = "(s.trips t LEFT JOIN s.zones y ON y.id = t.id AND y.name = 'b')"
+# Those with no flat form, or with an outer join.
 _GROUPED = {
+    f"SELECT t.id FROM {_OUTER} WHERE y.id IS NOT NULL": [2],
+    f"SELECT t.id FROM ({_OUTER} JOIN s.zones z ON z.id = t.id) WHERE y.id IS NOT NULL": [2],
+    "SELECT t.id FROM ((s.trips t) LEFT JOIN s.zones y ON y.id = t.id AND y.name = 'b')"
+    " WHERE y.id IS NOT NULL": [2],
+    f"SELECT g.fare / 10 FROM {_OUTER} AS g WHERE g.name IS NOT NULL": [2],
     f"SELECT t.id FROM s.zones z LEFT JOIN {_GROUP} ON z.id = t.id WHERE t.id IS NOT NULL": [2],
     "SELECT t.id FROM s.zones z JOIN (s.trips t LEFT JOIN s.zones y ON y.id = t.id"
     " AND y.name = 'b') ON z.id = t.id WHERE y.id IS NOT NULL": [2],
@@ -242,3 +249,15 @@ def test_a_sampled_tables_filter_keeps_the_joins_of_its_group():
     assert [j.this.name for j in group.this.args["joins"]] == ["zones"]
     assert group.this.this.args.get("joins") is None
     assert "RAND" in tree.sql(dialect="clickhouse").upper()
+
+
+def test_a_table_read_at_a_time_keeps_the_joins_of_its_group():
+    sql = (
+        "SELECT p.id FROM (fin.payments(as_of => '2026-10-03') p JOIN s.zones y ON y.id = p.id)"
+        " WHERE p.id > 0"
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    lift(tree, lambda table: "bitemporal")
+    assert tree.sql(dialect="postgres") == (
+        "SELECT p.id FROM (fin.payments AS p JOIN s.zones AS y ON y.id = p.id) WHERE p.id > 0"
+    )

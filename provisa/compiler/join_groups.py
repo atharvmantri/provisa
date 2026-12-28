@@ -38,13 +38,15 @@ def groups_flattened(tree: exp.Expr) -> None:  # REQ-039
     """Write, IN PLACE, each unaliased join group of ``tree`` as the flat join it is: the first
     item of a FROM or of another group, whose joins associate left to right; and one on the right
     of an inner join, where that keeps its rows and what each name in it reads
-    (:func:`_spliced`). Any other is left as it stands."""
+    (:func:`_spliced`). Any other, one with an outer join among them, is left as it stands."""
     for group in reversed(list(tree.find_all(exp.Subquery))):  # the inner of nested ones first
         if not _bare_group(group):
             continue
         holder, first = group.parent, group.this
         if isinstance(holder, exp.Join) and holder.this is group:
             _spliced(holder, group)
+        elif _outer_joined(group):
+            continue  # ClickHouse's outer join gives 0 or '' where a row has no match, not NULL
         elif isinstance(holder, exp.From) and isinstance(holder.parent, exp.Select):
             select = holder.parent
             joins = [*_joins(first), *_joins(group), *_joins(select)]
@@ -67,12 +69,18 @@ def put_in_place(item: exp.Expr, relation: exp.Expr) -> None:  # REQ-039
 
 
 def groups_left(tree: exp.Expr) -> list[exp.Subquery]:
-    """Each unaliased join group that stands in a FROM or a join of ``tree``."""
+    """Each join group that stands in a FROM or a join of ``tree`` and ClickHouse does not read as
+    PostgreSQL does: one with no alias, and one with an outer join."""
     return [
         group
         for group in tree.find_all(exp.Subquery)
-        if isinstance(group.parent, (exp.From, exp.Join, exp.Subquery)) and _bare_group(group)
+        if isinstance(group.parent, (exp.From, exp.Join, exp.Subquery))
+        and (_bare_group(group) or (is_join_group(group) and _outer_joined(group)))
     ]
+
+
+def _outer_joined(group: exp.Subquery) -> bool:
+    return any(join.side for join in [*_joins(group.this), *_joins(group)])
 
 
 def _joins(item: exp.Expr) -> list[exp.Join]:
