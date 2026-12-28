@@ -22,10 +22,13 @@ import pytest
 import sqlglot
 
 import provisa.transpiler  # noqa: F401  (Provisa's dialects)
+from provisa.api.data import action_exec
+from provisa.compiler.names_table import context_names
+from provisa.core import region_admin
 from provisa.mv.models import MVStatus
 from provisa.mv.transform_view_rules import _projection, rule_inputs, table_reads
 from tests.unit import test_transform_view_read as ranked
-from tests.unit.test_stored_view_names import _DEPT, _View, engine  # noqa: F401
+from tests.unit.test_stored_view_names import _DEPT, _READER, _SAID, _View, engine  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -91,6 +94,9 @@ def test_a_call_whose_column_the_key_is_is_held_through_its_relationship(kind):
     assert 'EXISTS(SELECT 1 FROM fx.suppliers AS __rule_1 WHERE "__rule_1"."id"' in answered
 
 
+#: Select items that are several columns, or one of no name known, ``id`` among them.
+_SEVERAL_OF_ID = ("COLUMNS('^id$')", "COLUMNS(s.*)", "COLUMNS(c -> c = 'id')", "unnest(s)")
+
 _KEYED_ELSEWHERE = {
     "the key of a direct read": (
         f"SELECT s.id, q.score FROM fx.suppliers AS s JOIN {_CALL} AS q ON q.supplier_id <> s.id"
@@ -118,6 +124,13 @@ _KEYED_ELSEWHERE = {
     "two outputs of the key's name": (
         f"SELECT 1 AS id, r.score, r.supplier_id AS id FROM {_CALL} AS r"
     ),
+    **{
+        f"beside {item}": (
+            f"SELECT {item}, r.supplier_id AS id, r.score FROM fx.suppliers AS s "
+            f"JOIN {_CALL} AS r ON r.supplier_id <> s.id"
+        )
+        for item in _SEVERAL_OF_ID
+    },
 }
 
 
@@ -142,6 +155,175 @@ def test_a_resolver_s_star_over_its_call_is_held_through_its_relationship():
     gov.all_columns[2] = [("supplier_id", "integer"), ("score", "double")]
     answered = ranked._answered("SELECT supplier_id, score FROM clean_suppliers", state, gov)
     assert '"__rule_1"."id" = "clean_suppliers"."supplier_id"' in answered
+
+
+#: A command giving each row of ``s.dept``: its id, the id of another, and its title.
+_TITLES = {
+    "name": "titles",
+    "domain_id": "d",
+    "visible_to": [region_admin.ROLE, _READER],
+    "impl_kind": "code_command",
+    "kind": "query",
+    "arguments": [{"name": "t", "arg_kind": "table_ref"}],
+    "output_columns": [
+        {"name": "did", "type": "integer"},
+        {"name": "parent", "type": "integer"},
+        {"name": "score", "type": "text"},
+    ],
+}
+
+
+class _OverTitles(_View):
+    """``s.said`` over a call of ``titles``, its ``id`` related to that of ``s.dept``."""
+
+    def state(self, **rights):
+        st = super().state(**rights)
+        st.tracked_functions, st.tracked_webhooks, st.model_db = {"titles": _TITLES}, {}, None
+        st.relationships = [
+            {
+                "source_table_id": _DEPT,
+                "target_table_id": _SAID,
+                "source_column": "id",
+                "target_column": "id",
+                "via_table_id": None,
+                "target_function_name": None,
+            }
+        ]
+        st.names_table = context_names(st.contexts[region_admin.ROLE])
+        return st
+
+
+async def _over_titles(engine, monkeypatch, body):  # noqa: F811
+    """The view of ``body``, the engine it is built in and its stored columns."""
+    view = _OverTitles(monkeypatch, "no alias", body)
+    run = engine(view.columns)
+    run.execute(
+        "CREATE MACRO titles(t) AS TABLE SELECT id AS did, 1 AS parent, title AS score FROM s.dept"
+    )
+
+    async def rows(*_args, **_kwargs):
+        return [
+            {"did": 1, "parent": 1, "score": "raw-title"},
+            {"did": 2, "parent": 1, "score": "two-title"},
+        ]
+
+    monkeypatch.setattr(action_exec, "invoke_tracked_function", rows)
+    return view, run, await view.build(run, _RULE)
+
+
+_ID_AND_A = "SELECT v.id, v.a FROM s.said v"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("item", _SEVERAL_OF_ID)
+async def test_a_call_beside_an_item_of_several_columns_is_refused_under_a_row_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+    item,
+):
+    """The store gives the name ``id`` to the item's column, and another to the call's."""
+    view, run, stored = await _over_titles(
+        engine,
+        monkeypatch,
+        f"SELECT {item}, r.did AS id, r.score AS a "
+        "FROM s.dept s JOIN titles('s.dept') r ON r.did <> s.id",
+    )
+    assert "id_1" in stored
+    assert sorted(await view.read(run, stored, _ID_AND_A)) == [(1, "two-title"), (2, "raw-title")]
+    with pytest.raises(PermissionError, match=_UNHELD):
+        await view.read(run, stored, _ID_AND_A, rule=_RULE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT r.did AS id, r.score AS a FROM titles('s.dept') r",
+        "SELECT r.did AS id, r.score AS a FROM titles('s.dept') AS r(did, parent, score)",
+        "SELECT r.did AS id, r.score AS a FROM titles('s.dept') r, unnest([1]) t(u)",
+    ],
+    ids=["a call", "its columns named", "an unnest in FROM"],
+)
+async def test_a_call_whose_column_the_key_is_is_filtered_by_a_row_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+    body,
+):
+    view, run, stored = await _over_titles(engine, monkeypatch, body)
+    assert len(await view.read(run, stored, _ID_AND_A)) == 2
+    assert await view.read(run, stored, _ID_AND_A, rule=_RULE) == [(1, "raw-title")]
+
+
+_WITH_OTHER = "FROM s.other AS o(id, region) JOIN s.dept d ON d.id = o.id"
+_SEVERAL_OF_REGION = {
+    "an unnested struct": (
+        "SELECT d.id, unnest({'region': 'x'}), d.region, d.title AS a FROM s.dept d"
+    ),
+    "an unnested struct, named": (
+        "SELECT d.id, unnest({'region': 'x'}) AS region, d.region, d.title AS a FROM s.dept d"
+    ),
+    "an unnested row": f"SELECT unnest(o), d.region, d.title AS a {_WITH_OTHER}",
+    "COLUMNS of a table": f"SELECT COLUMNS(o.*), d.region, d.title AS a {_WITH_OTHER}",
+}
+_KEPT = "SELECT v.id, v.region, v.a FROM s.said v"
+
+
+async def _history(engine, monkeypatch, body):  # noqa: F811
+    view = _View(monkeypatch, "no alias", body, history=True, outputs=("id", "region", "a"))
+    run = engine(view.columns)
+    return view, run, await view.build(run, _RULE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("kind", _SEVERAL_OF_REGION)
+async def test_a_history_holding_an_item_of_several_columns_is_refused_under_a_row_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+    kind,
+):
+    """The store gives the name ``region`` to the item's column, and another to the table's."""
+    view, run, stored = await _history(engine, monkeypatch, _SEVERAL_OF_REGION[kind])
+    assert "region_1" in stored
+    assert len(await view.read(run, stored, _KEPT)) == 2
+    with pytest.raises(PermissionError, match=_UNHELD):
+        await view.read(run, stored, _KEPT, rule=_RULE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT d.id, d.region, d.title AS a FROM s.dept d",
+        f"SELECT d.id, d.region AS region, d.title AS a {_WITH_OTHER}",
+        "SELECT d.id, d.region, d.title AS a FROM s.dept d, unnest([1]) t(u)",
+    ],
+    ids=["one table", "another's columns named", "an unnest in FROM"],
+)
+async def test_a_history_holding_the_rule_s_column_is_filtered_by_it(
+    engine,  # noqa: F811
+    monkeypatch,
+    body,
+):
+    view, run, stored = await _history(engine, monkeypatch, body)
+    assert len(await view.read(run, stored, _KEPT)) == 2
+    assert await view.read(run, stored, _KEPT, rule=_RULE) == [(1, "raw-region", "raw-title")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+async def test_a_table_beside_one_whose_alias_names_its_columns_is_filtered(
+    engine,  # noqa: F811
+    monkeypatch,
+):
+    view = _View(monkeypatch, "no alias", f"SELECT d.id, clean(d.title) {_WITH_OTHER}")
+    run = engine(view.columns)
+    stored = await view.build(run, _RULE)
+    assert len(await view.read(run, stored)) == 2
+    assert await view.read(run, stored, rule=_RULE) == [("raw-title",)]
 
 
 _NAMED_ANEW = {

@@ -1336,6 +1336,12 @@ _ROUNDS = 50
 _MANY_COLUMNS = (exp.Columns, exp.Explode, exp.Unnest, exp.Aliases)
 
 
+def _gives_many(select: exp.Select) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether a select item of ``select``, no star, may be several columns: a store gives a name
+    two outputs share to the first, so no output is known to be stored under its own."""
+    return any(item.find(*_MANY_COLUMNS) is not None for item in select.expressions)
+
+
 def _named_too(
     named: Mapping[str, Lineage | None], item: _Relation
 ) -> Mapping[str, Lineage | None]:
@@ -1531,6 +1537,8 @@ def stored_beside(
         star.args.get("rename") or star.args.get("replace") for star in select.find_all(exp.Star)
     ):
         return None  # it gives a column's name to another, or to a computed value
+    if isinstance(select, exp.Select) and _gives_many(select):
+        return None
     relations = _relations(select) if isinstance(select, exp.Select) else []
     for table in select.find_all(exp.Table):
         own = (
@@ -2031,6 +2039,8 @@ def _given_to_keyed_call(
     joins = select.args.get("joins") or []
     if any(j.args.get("pivots") for j in joins):
         return set()  # what the join gives is reshaped, every relation of it
+    if _gives_many(select):
+        return set()
     lowered = {name.lower(): command for name, command in commands.items()}
     relations = _relations(select)
 
