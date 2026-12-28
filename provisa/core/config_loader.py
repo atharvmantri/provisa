@@ -2889,6 +2889,7 @@ def _validate_landing_ttl(config) -> None:  # REQ-1907
     amended 2026-09-30). A table that lands only because the engine cannot reach its source is
     judged on the read path (role_ttl.require_landing_ttl)."""
     from provisa.core.source_registry import is_live_only
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.federation.role_ttl import lands_from_config, missing_landing_ttl
 
     sources_by_id = {s.id: s for s in config.sources}
@@ -2928,7 +2929,7 @@ def _validate_landing_ttl(config) -> None:  # REQ-1907
             source.change_signal,
             table.cache_ttl,
             source.cache_ttl,
-            gated=source.freshness_gate,
+            gated=resolved_freshness_gate(source, table),
         )
         if err is not None:
             raise ValueError(f"table {table.table_name!r} (source {source.id!r}): {err}")

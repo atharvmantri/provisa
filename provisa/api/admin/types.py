@@ -648,6 +648,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     landing_filter: str | None = None
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
     read_wait: int | None = None
+    freshness_gate: bool | None = None  # REQ-860: NULL = inherit source
     change_signal: str | None = None  # REQ-929: override source change signal; None = inherit
     probe_query: str | None = None  # REQ-929: source-native freshness probe
     probe_type: str | None = None  # REQ-982: input-probe method; None = resolve per source class
@@ -1818,6 +1819,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     landing_filter: str | None = _kept_when_left_out()
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
     read_wait: int | None = _kept_when_left_out()
+    freshness_gate: bool | None = _kept_when_left_out()  # REQ-860: NULL = inherit source
     # REQ-1318: declarative metric-composed view definition; mutually exclusive with view_sql.
     # The server generates (and regenerates on metric change) the view SELECT from this spec.
     view_metrics: ViewMetricsInput | None = _kept_when_left_out()
