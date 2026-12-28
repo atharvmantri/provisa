@@ -507,7 +507,6 @@ def test_a_function_replaced_on_the_engine_is_the_next_reads(runtime, leases):
     assert [ran for _, ran in leases] == [True, True]
 
 
-@pytest.mark.parametrize("name", ["more rows", "another type"])
 def test_a_sources_own_error_is_told_in_its_words(runtime, leases, postgres):  # noqa: F811
     """The PostgreSQL extension throws it with no kind of DuckDB's."""
     with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
@@ -525,6 +524,7 @@ def test_a_sources_own_error_is_told_in_its_words(runtime, leases, postgres):  #
     assert "told_by_rust" in raised[1]
 
 
+@pytest.mark.parametrize("name", ["more rows", "another type"])
 def test_a_file_rewritten_under_a_kept_statement_is_read_anew(runtime, leases, tmp_path, name):
     file = tmp_path / "f.parquet"
     write = f"COPY (SELECT {{}}) TO '{file}' (FORMAT parquet)"

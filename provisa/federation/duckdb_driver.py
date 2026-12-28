@@ -30,7 +30,6 @@ from collections.abc import Generator, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-import duckdb
 import sqlglot.expressions as exp
 
 from provisa.codehost.duckdb_sql import engine_error
@@ -162,12 +161,7 @@ class Lease:
             driver._lib.provisa_driver_free(why)
         if outcome == _NOT_PREPARED:
             return None
-        failed = engine_error(OSError(told))
-        if isinstance(failed, OSError):
-            # What an extension throws in its own words, which DuckDB's C API opens with a kind of
-            # its own and the Python driver raises as they are.
-            failed = duckdb.Error(told.removeprefix("Invalid Error: "))
-        raise failed
+        raise engine_error(OSError(told))
 
     def interrupt(self) -> None:
         """Ends the statement running, from any thread; nothing once the lease is closed."""
