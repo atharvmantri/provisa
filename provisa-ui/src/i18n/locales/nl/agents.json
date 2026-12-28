@@ -4,7 +4,6 @@
     "filter": "Agents filteren…",
     "new": "Agent",
     "newHelp": "Definieer een agent: het domein, wie hem mag gebruiken en wat hem wordt verteld.",
-    "all": "Alle agents",
     "none": "Er is nog geen agent die u mag gebruiken.",
     "noneMatch": "Geen agent komt overeen met het filter.",
     "clearFilter": "Filter wissen",
@@ -235,6 +234,7 @@
     "image_measure": "Kolom met het getal",
     "imageCommand": "Commando",
     "imageCommandHint": "Een van de commando's van de agent, dat een afbeelding teruggeeft.",
-    "widget_image": "Afbeelding"
+    "widget_image": "Afbeelding",
+    "shippedNote": "Provisa levert deze agent als voorbeeld, dus hij kan niet worden gewijzigd. Dupliceer hem om een eigen agent te maken."
   }
 }

@@ -362,6 +362,10 @@ def _label_names(nm: "NodeMapping", labels: list[str]) -> bool:
 #: matched either way) and null where the relationship is absent.
 ENDPOINT_OF = "provisa_endpoint"
 
+#: Meta key on the row of a stage a node variable a WITH carries lowers to (resolve_variable): the
+#: variable's name, which the row's alias does not say -- several variables share one stage.
+VARIABLE_OF = "provisa_variable"
+
 #: A graph function read from the JSON of a path or relationship a list holds or a WITH carries
 #: (_element_part): its key in that JSON, and whether it is a list (JSON[]).
 _ELEMENT_PARTS: dict[str, tuple[str, bool]] = {
@@ -431,11 +435,16 @@ class TranslatorExprContext:
         # inside CTE ``alias`` — resolve to that qualified column. Returning the bare CTE table alias
         # instead makes the engine read the whole-row struct (rendered client-side as [object Object]).
         if meta is None and alias != name and name in self._t._cte_sources:
-            return _col(name, alias)
+            held = _col(name, alias)
+            held.meta[VARIABLE_OF] = name
+            return held
         # An UNWIND variable is its UNNEST's column, not the alias's whole row (a struct).
         if meta is None and alias in self._t._unwind_aliases:
             return _col(name, alias)
-        return exp.column(alias)
+        row = exp.column(alias)
+        if alias != name:
+            row.meta[VARIABLE_OF] = name
+        return row
 
     def _json_node_property(
         self, node: exp.Expression, name: str, labels: list[str]
@@ -1412,7 +1421,7 @@ class TranslatorExprContext:
         once -- MATCH (a:A), (b:X) counts a once per X; collect(x) is the list of the elements
         themselves, as RETURN x answers each, the rows where x is unbound left out. None where
         ``arg`` is no such variable."""
-        var = self._arg_var(arg)
+        var = arg.meta.get(VARIABLE_OF) or self._arg_var(arg)
         if fn == "count" and distinct:
             of = self._made_identity(arg)
             if of is not None:
@@ -1680,24 +1689,31 @@ class TranslatorExprContext:
             )
         if name == "type":
             if var in t._all_rels_rel_vars:
-                # A read of every relationship: the type its row's edge names.
-                return _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.type"))
-            named = t._rel_var_type_exprs.get(var)
-            if named is not None:
-                return named.copy()  # an alternation: the type its row's discriminator names
-            rel_type = t._rel_var_types.get(var)
-            if rel_type is None:
-                return None
-            absent = self.relationship_absent(var)
-            if absent is None:
-                return exp.Literal.string(rel_type)
-            # An OPTIONAL MATCH that matched none binds null, whose type is null.
-            if absent == exp.true():
-                return exp.Null()
-            return exp.Case(
-                ifs=[exp.If(this=absent, true=exp.Null())], default=exp.Literal.string(rel_type)
-            )
+                # A read of every relationship: the type its row's edge names, held beside it.
+                return t._edge_type(var)
+            return self.relationship_type(var)
         return None
+
+    def relationship_type(self, var: str) -> exp.Expression | None:
+        """type(r) of the relationship ``var`` a pattern of named types binds: its one type, the
+        type its row's discriminator names (an alternation), or null where an OPTIONAL MATCH
+        matched none; None for a variable no such pattern binds."""
+        t = self._t
+        named = t._rel_var_type_exprs.get(var)
+        if named is not None:
+            return named.copy()  # an alternation: the type its row's discriminator names
+        rel_type = t._rel_var_types.get(var)
+        if rel_type is None:
+            return None
+        absent = self.relationship_absent(var)
+        if absent is None:
+            return exp.Literal.string(rel_type)
+        # An OPTIONAL MATCH that matched none binds null, whose type is null.
+        if absent == exp.true():
+            return exp.Null()
+        return exp.Case(
+            ifs=[exp.If(this=absent, true=exp.Null())], default=exp.Literal.string(rel_type)
+        )
 
     @staticmethod
     def _element_fn(name: str, element: exp.Expression, known: bool = False) -> exp.Expression:
