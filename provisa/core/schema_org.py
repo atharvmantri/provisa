@@ -305,6 +305,7 @@ registered_tables = Table(
     Column("landing_filter", Text),
     # REQ-2224: what a read does with nothing landed (provisa.core.models.Table.read_wait).
     Column("read_wait", Integer),
+    Column("freshness_gate", Boolean),  # REQ-860: NULL = inherit source
     Column("gql_naming_convention", Text),
     Column("watermark_column", Text),
     Column("change_signal", Text),  # REQ-929: override source change signal; NULL = inherit

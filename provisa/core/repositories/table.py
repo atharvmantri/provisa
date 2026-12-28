@@ -954,6 +954,7 @@ async def _upsert(
         "arguments": dict(table.arguments) or None,  # REQ-2061
         "landing_filter": table.landing_filter,  # REQ-2062
         "read_wait": table.read_wait,  # REQ-2224
+        "freshness_gate": table.freshness_gate,  # REQ-860
         # REQ-1919: every setting a configuration can give a table is the store's to hold.
         "approval_hook": table.approval_hook,
         "mdm_mapping": table.mdm_mapping,  # REQ-2281
@@ -1026,6 +1027,7 @@ async def _upsert(
         "arguments",  # REQ-2061
         "landing_filter",  # REQ-2062
         "read_wait",  # REQ-2224
+        "freshness_gate",  # REQ-860
         "approval_hook",  # REQ-1919
         "mdm_mapping",  # REQ-2281
         "hot",
