@@ -33,15 +33,25 @@ when to read (:meth:`Travel.read_at`): a table a rule governance applies reads, 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.compiler.cte_utils import ColumnsOf
+
 #: The arguments time travel takes, by the names GraphQL's fields take them.
 ARGS = ("as_of", "as_recorded")
+
+#: What each numbered column of an ontology table (``term_history.NUMBERED_COLUMNS``) numbers: only
+#: ids of one numbering, at one instant, say anything of one another (REQ-1893, REQ-2401).
+NUMBERING: dict[str, dict[str, str]] = {
+    "_terms": {"id": "term"},
+    "_term_refs": {"id": "ref", "term_id": "term", "table_id": "table", "column_key": "column"},
+    "_term_edges": {"id": "edge", "from_term_id": "term", "to_term_id": "term"},
+}
 
 
 @dataclass(frozen=True)
@@ -334,9 +344,9 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
     one statement are read at one instant: a reference that says none (a relationship's, under a
     root field that said one) is read at the one the others say, and two instants are refused. One
     a rule governance applies reads is read as it is now (REQ-1893): the ids it gives are the live
-    glossary's, which no commit holds, so a rule comparing an id of a table read at an instant with
-    anything but that instant's ids -- what it reads of the ontology, of an ordinary table, or a
-    constant -- is refused (:func:`_refuse_ids_across_instants`)."""
+    glossary's, which no commit holds, so a rule, or the view it is on, comparing an id of a table read
+    at an instant with anything but an id of that instant -- what it reads of the ontology, of an
+    ordinary table, a constant, or a value it computes -- is refused (:func:`_refuse_ids_across_instants`)."""
     travel = as_travel(travel)
     if not travel.travels():
         return False
@@ -377,7 +387,9 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         raise ValueError(
             f"{', '.join(names)} keep their history as the model's commits: as_of is one instant"
         )
-    _refuse_ids_across_instants(tree, {id(node): rows[tid] for node, tid in found})
+    _refuse_ids_across_instants(
+        tree, {id(node): rows[tid] for node, tid in found}, _registered_columns(state, ctx)
+    )
     import asyncio  # noqa: PLC0415
     from datetime import UTC  # noqa: PLC0415
 
@@ -401,25 +413,70 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
     return True
 
 
-def _refuse_ids_across_instants(
-    tree: "exp.Expr", restated: Mapping[int, dict]
-) -> None:  # REQ-1893, REQ-2401
-    """Refuse ``tree`` where a rule governance applied compares an id of a table read at an
-    instant, each of ``restated`` (the registered row of each such reference, by its node's
-    ``id()``), with anything but an id of that instant: a constant, a value it reads, from an
-    ordinary table or from the ontology, which it reads as it is now. A commit numbers its rows for
-    itself (``term_history.NUMBERED_COLUMNS``), so the rule would judge one row by another's
-    rights. The refusal names the table the statement reads, never one the rule does."""
-    from sqlglot import exp  # noqa: PLC0415
+def _registered_columns(state: Any, ctx: Any) -> "ColumnsOf":
+    """The columns the model registers for a table named catalog-physical, matched in any case."""
+    from provisa.compiler.rls import AnyCaseNames, answering_names  # noqa: PLC0415
 
+    stored = {
+        row["id"]: answering_names([c["column_name"] for c in row["columns"]], {})
+        for row in getattr(state, "tables", None) or []
+    }
+    named = {
+        (m.catalog_name.lower(), m.schema_name.lower(), m.table_name.lower()): stored[m.table_id]
+        for m in ctx.tables.values()
+        if m.table_id in stored
+    }
+
+    def columns_of(table: "exp.Table") -> AnyCaseNames | None:
+        return named.get((table.catalog.lower(), table.db.lower(), table.name.lower()))
+
+    return columns_of
+
+
+@dataclass(frozen=True)
+class _Ids:
+    """What a value holds of a commit's ids: ``of``, the references read at an instant they are of
+    (each by its node's ``id()``; empty: none), and ``numbering``, what they number (one of
+    :data:`NUMBERING`'s) where the value is one of them unchanged. None: it holds none, or is
+    computed from one, or is not always one."""
+
+    of: frozenset[int] = frozenset()
+    numbering: str | None = None
+
+    def same_as(self, other: "_Ids") -> bool:
+        """Whether both are ids as they are, of one numbering: equal, or not, at every instant."""
+        return self.numbering is not None and self.numbering == other.numbering
+
+
+def _either(held: Iterable[_Ids]) -> _Ids:
+    """What a value that is one of ``held`` holds: an id unchanged only where each is one, of one
+    numbering."""
+    each = list(held)
+    numberings = {ids.numbering for ids in each}
+    return _Ids(
+        frozenset().union(*(ids.of for ids in each)),
+        numberings.pop() if len(numberings) == 1 else None,
+    )
+
+
+def _refuse_ids_across_instants(
+    tree: "exp.Expr", restated: Mapping[int, dict], columns_of: "ColumnsOf"
+) -> None:  # REQ-1893, REQ-2401
+    """Refuse ``tree`` where a rule governance applied is judged by an id of a table read at an
+    instant, each of ``restated`` (the registered row of each such reference, by its node's
+    ``id()``), in a way another instant's numbers would answer otherwise: a commit numbers its rows
+    for itself (``term_history.NUMBERED_COLUMNS``), so the rule would judge one row by another's
+    rights. An id is read the same at every instant where it is compared, for equality, with an id
+    of the same numbering, both as they are, or tested for NULL. Any other use of one in a rule is
+    refused, and any other comparison of one in the view a rule is on, whose rows it judges. The
+    refusal names the table the statement reads, never one the rule does. ``columns_of``: the
+    columns the model registers for a table."""
     from provisa.compiler.governed_relation import rule_conditions  # noqa: PLC0415
 
     for condition in rule_conditions(tree):
-        for column in condition.find_all(exp.Column):
-            held = _numbers_read(column, restated)
-            if not held or _of_instant(_compared_with(column, condition), column, restated):
-                continue
-            row = restated[min(held)]
+        misread = _RuleReads(condition, restated, columns_of).misread()
+        if misread:
+            row = restated[min(misread)]
             raise ValueError(
                 f"{row['domain_id']}.{row['table_name']}: as_of is not read here: a row rule "
                 "compares its ids with ids numbered otherwise, and each instant of the "
@@ -427,130 +484,450 @@ def _refuse_ids_across_instants(
             )
 
 
-def _compared_with(column: "exp.Expr", condition: "exp.Expr") -> "exp.Expr":
-    """The term of the rule ``condition`` that ``column`` stands in: the smallest that is a
-    condition of its own, within the rule. A query's output is no condition: the term is what
-    compares it (``2 IN (SELECT r.term_id ...)``), as is a CASE's operand of each WHEN."""
-    from sqlglot import exp  # noqa: PLC0415
+class _RuleReads:  # REQ-1893, REQ-2401
+    """What the rule ``condition`` reads of the ids of ``restated``: in itself, and in the view it
+    is on, the relation its own SELECT reads."""
 
-    node = column
-    while node is not condition:
-        parent = node.parent
-        assert parent is not None, "a rule's column is within its condition"
-        if isinstance(parent, (exp.Connector, exp.Not, exp.Where, exp.Having, exp.Join)):
-            break
-        if (
-            isinstance(parent, exp.If)
-            and node.arg_key == "this"
-            and isinstance(parent.parent, exp.Case)
-            and parent.parent.args.get("this") is None
-        ):
-            break
-        node = parent
-    return node
+    def __init__(
+        self, condition: "exp.Expr", restated: Mapping[int, dict], columns_of: "ColumnsOf"
+    ) -> None:
+        from sqlglot import exp  # noqa: PLC0415
 
+        self.condition, self.restated, self.columns_of = condition, restated, columns_of
+        self.select = condition.find_ancestor(exp.Select)
+        #: The references a relation that cannot be traced may hold ids of: all the rule's
+        #: SELECT reads.
+        self.within = self._under(condition if self.select is None else self.select)
 
-def _of_instant(term: "exp.Expr", column: "exp.Column", restated: Mapping[int, dict]) -> bool:
-    """Whether ``term`` compares ``column`` with nothing but ids of the instant it is read at:
-    beside it, only columns holding such ids, a NULL or a truth value, joined by operators. A
-    constant, a query and any value of another relation or of the session are numbered otherwise."""
-    from sqlglot import exp  # noqa: PLC0415
+    def misread(self) -> frozenset[int]:
+        """The references an id of which the rule is judged by otherwise than it may be."""
+        from sqlglot import exp  # noqa: PLC0415
 
-    pending = [term]
-    while pending:
-        node = pending.pop()
-        if node is column:
-            continue
+        from provisa.compiler.cte_utils import relations_of  # noqa: PLC0415
+
+        if not self.within:
+            return frozenset()
+        for column in self.condition.find_all(exp.Column):
+            held = self._column(column)
+            if held.of and not self._reads_alike(column, held):
+                return held.of
+        if self.select is None:
+            return frozenset()
+        for body in self._bodies(relations_of(self.select)):
+            for node in body.walk():
+                of = self._misread_by(node)
+                if of:
+                    return of
+        return frozenset()
+
+    def _bodies(self, relations: "list[exp.Expr]") -> "list[exp.Expr]":
+        """``relations`` with each CTE they read, through one another."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import cte_in_scope  # noqa: PLC0415
+
+        bodies = list(relations)
+        for body in bodies:  # grows as it is read
+            for table in body.find_all(exp.Table):
+                cte = cte_in_scope(table)
+                if cte is not None and not any(cte is found for found in bodies):
+                    bodies.append(cte)
+        return bodies
+
+    def _under(self, node: "exp.Expr") -> frozenset[int]:
+        """The references of ``restated`` that ``node`` reads."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        return frozenset(
+            id(table)
+            for body in self._bodies([node])
+            for table in body.find_all(exp.Table)
+            if id(table) in self.restated
+        )
+
+    # --- where an id may stand ---------------------------------------------------------------
+
+    def _reads_alike(self, column: "exp.Expr", held: _Ids) -> bool:
+        """Whether ``column``, holding ``held``, stands where every instant's numbers answer the
+        same: in an equality with an id of its numbering, or tested for NULL."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        node, parent = _out_of_parens(column)
+        if isinstance(parent, exp.Is):
+            return held.numbering is not None and isinstance(parent.expression, exp.Null)
+        if isinstance(parent, (exp.EQ, exp.NEQ, exp.NullSafeEQ, exp.NullSafeNEQ)):
+            other = parent.expression if node is parent.this else parent.this
+            return held.same_as(self._value(other))
+        return False
+
+    def _misread_by(self, node: "exp.Expr") -> frozenset[int]:
+        """The references an id of which ``node``, in the view the rule is on, compares otherwise
+        than it may: a column by where it stands, and what compares columns it does not write (a
+        join's USING, a set operation, a DISTINCT, an ORDER BY of a position)."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import relations_of  # noqa: PLC0415
+
         if isinstance(node, exp.Column):
-            if not _numbers_read(node, restated):
+            held = self._column(node)
+            alike = not held.of or self._reads_alike(node, held) or self._carried(node, held)
+            return frozenset() if alike else held.of
+        if isinstance(node, exp.Star) and isinstance(node.parent, exp.Select):
+            held = self._outputs(node.parent, frozenset())
+            return frozenset() if not held.of or self._carried(node, held) else held.of
+        if isinstance(node, exp.Join):
+            select = node.find_ancestor(exp.Select)
+            if select is None or not (node.args.get("using") or node.method == "NATURAL"):
+                return frozenset()
+            if node.method == "NATURAL":  # by every name the two sides share
+                return self._under(select)
+            return _either(
+                self._item(item, name.name, frozenset())
+                for name in node.args["using"]
+                for item in relations_of(select)
+            ).of
+        if isinstance(node, exp.SetOperation):
+            all_rows = isinstance(node, exp.Union) and not node.args.get("distinct")
+            return frozenset() if all_rows else self._not_alike(node)
+        if isinstance(node, exp.Select) and node.args.get("distinct"):
+            return self._not_alike(node)
+        if isinstance(node, exp.Group) and isinstance(node.parent, exp.Select):
+            return self._grouped_by_position(node, node.parent)
+        if isinstance(node, exp.Order) and isinstance(node.parent, exp.Query):
+            # A position, or ALL: the query's outputs, whichever they are.
+            keys = [_unwrapped(ordered.this) for ordered in node.expressions]
+            if any(
+                not key.find(exp.Column)
+                or (isinstance(key, exp.Column) and not key.table and key.name.lower() == "all")
+                for key in keys
+            ):
+                return self._outputs(node.parent, frozenset()).of
+        return frozenset()
+
+    def _grouped_by_position(self, group: "exp.Group", select: "exp.Select") -> frozenset[int]:
+        """The references an id of which ``group``, the GROUP BY of ``select``, groups by otherwise
+        than as it is, through an output it names by position or by ALL."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        if group.args.get("all"):
+            return self._not_alike(select)
+        keys = [_unwrapped(key) for key in group.expressions]
+        at = [int(key.this) - 1 for key in keys if isinstance(key, exp.Literal) and key.is_int]
+        if not at:
+            return frozenset()
+        positions = self._positions(select, frozenset())
+        if positions is None:
+            return self._outputs(select, frozenset()).of
+        grouped = [ids for n, ids in enumerate(positions) if n in at]
+        return frozenset().union(*(ids.of for ids in grouped if ids.numbering is None))
+
+    def _not_alike(self, query: "exp.Expr") -> frozenset[int]:
+        """The references an id of which ``query``, which compares its rows with one another,
+        compares with anything but an id of the same numbering."""
+        positions = self._positions(query, frozenset())
+        if positions is None:
+            return self._outputs(query, frozenset()).of
+        return frozenset().union(*(ids.of for ids in positions if ids.numbering is None))
+
+    def _carried(self, column: "exp.Expr", held: _Ids) -> bool:
+        """Whether ``column``, in the view the rule is on, is only carried: into an output of a
+        query of it, which :meth:`_output` reads on from, or grouped by as it is. Not where
+        something on the way compares it, decides by it, or answers rows from it, as a function of
+        no name sqlglot knows may."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        node, parent = _out_of_parens(column)
+        if isinstance(parent, exp.Group):
+            return held.numbering is not None and node.arg_key == "expressions"
+        while True:
+            node, parent = _out_of_parens(node)
+            if isinstance(parent, exp.In) and node is parent.args.get("query"):
+                positions = self._positions(node, frozenset())
+                return (
+                    positions is not None
+                    and len(positions) == 1
+                    and positions[0].same_as(self._value(parent.this))
+                )
+            if isinstance(parent, exp.In) and node is parent.this:
+                query = parent.args.get("query")
+                positions = None if query is None else self._positions(query, frozenset())
+                return positions is not None and len(positions) == 1 and held.same_as(positions[0])
+            if isinstance(parent, exp.Exists):  # whether there is a row, whatever it holds
+                return isinstance(node, exp.Query)
+            if isinstance(parent, exp.Select):
+                if node.arg_key != "expressions":
+                    return False
+                node = parent
+                while isinstance(node.parent, (exp.SetOperation, exp.Subquery)):
+                    if node.arg_key not in ("this", "expression"):
+                        return False
+                    node = node.parent
+                if isinstance(node.parent, (exp.From, exp.Join, exp.Lateral, exp.CTE)):
+                    return True
+                continue
+            if parent is None or isinstance(
+                parent,
+                (exp.Predicate, exp.Case, exp.If, exp.From, exp.Join, exp.Query, exp.Group),
+            ):
                 return False
-            continue
-        if isinstance(node, (exp.Query, exp.Literal, exp.Placeholder, exp.Parameter, exp.Var)):
-            return False
-        children = list(node.iter_expressions())
-        if not children and not isinstance(node, (exp.Null, exp.Boolean, exp.DataType)):
-            return False
-        pending.extend(children)
-    return True
+            if isinstance(parent, (exp.UDTF, exp.Explode, exp.GenerateSeries, exp.Anonymous)):
+                return False
+            node = parent
+
+    # --- what a value holds ------------------------------------------------------------------
+
+    def _value(self, value: "exp.Expr", read: frozenset[int] = frozenset()) -> _Ids:
+        """What ``value`` holds: a column, what it reads; any other, what it is computed from.
+        ``read``: the CTEs and the outputs being read, so one that reads itself is read once."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        value = _unwrapped(value)
+        if isinstance(value, exp.Column):
+            return self._column(value, read)
+        of = _either(self._column(c, read) for c in value.find_all(exp.Column)).of
+        for star in value.find_all(exp.Star):  # the outputs of a query in it
+            if star is not value and isinstance(star.parent, exp.Select):
+                of |= self._outputs(star.parent, read).of
+        return _Ids(of)
+
+    def _column(self, column: "exp.Column", read: frozenset[int] = frozenset()) -> _Ids:
+        """What ``column`` holds: of the relation its qualifier names, else of the nearest that
+        gives its name, and of an output of that name where one is read by it."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import (  # noqa: PLC0415
+            folded_identifier,
+            relation_gives,
+            relation_name,
+            relation_named,
+            relations_around,
+        )
+
+        if column.args.get("table") is not None:
+            item = relation_named(column)
+            if item is None:  # a name nothing here answers to
+                return _Ids(self.within)
+            if isinstance(column.this, exp.Star):
+                return _Ids(self._any_of(item, read).of)
+            return self._item(item, column.name, read)
+        found: list[_Ids] = []
+        for item in relations_around(column):
+            gives = relation_gives(item, column, self.columns_of, any_case=True)
+            if gives is not False:
+                found.append(self._item(item, column.name, read))
+            if gives:
+                found += self._outputs_named(column, read, ordered=True)
+                break
+        else:  # no relation is known to hold it: a relation's own name is its whole row
+            name = folded_identifier(column.this)
+            found += [
+                _Ids(self._any_of(item, read).of)
+                for item in relations_around(column)
+                if relation_name(item) == name
+            ]
+            found += self._outputs_named(column, read)
+        return _either(found)
+
+    def _outputs_named(
+        self, column: "exp.Column", read: frozenset[int], *, ordered: bool = False
+    ) -> list[_Ids]:
+        """What the outputs ``column`` may name hold: an ORDER BY reads its query's by name before
+        a relation's column (``ordered``: those alone), and an engine may let any other clause
+        read one where no relation gives the name."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        name, found = column.name.lower(), []
+        below, node = column, column.parent
+        while node is not None and node is not self.select:
+            if isinstance(node, exp.SetOperation) and below.arg_key == "order":
+                found.append(self._output(node, name, read))
+            elif isinstance(node, exp.Select) and (
+                below.arg_key == "order"
+                or (not ordered and below.arg_key not in ("from_", "with_"))
+            ):
+                found += [
+                    self._value(output, read | {id(output)})
+                    for output in node.expressions
+                    if isinstance(output, exp.Alias)
+                    and output is not below
+                    and id(output) not in read
+                    and output.alias.lower() == name
+                ]
+            below, node = node, node.parent
+        return found
+
+    def _item(self, item: "exp.Expr", name: str, read: frozenset[int]) -> _Ids:
+        """What the column ``name`` of the relation ``item`` holds, through each derived table and
+        CTE. A relation that cannot be traced holds ids of all the rule's SELECT reads. One a rule
+        reads holds none: it is read as it is now, and an id given to it is refused where it
+        stands."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import cte_in_scope  # noqa: PLC0415
+        from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
+
+        if reads_now(item):
+            return _Ids()
+        if item.args.get("pivots"):
+            return _Ids(self.within)
+        renamed = _names_columns(item)
+        if not isinstance(item, exp.Table):
+            query = item.this
+            if not isinstance(query, exp.Query):
+                return _Ids(self.within)
+        elif id(item) in self.restated:
+            of = frozenset({id(item)})
+            numbering = NUMBERING[self.restated[id(item)]["table_name"]].get(name.lower())
+            return _Ids(of) if renamed else _Ids(of, numbering) if numbering else _Ids()
+        elif not isinstance(item.this, exp.Identifier):  # a function's rows
+            return _Ids(self.within)
+        else:
+            cte = cte_in_scope(item)
+            if cte is None or id(cte) in read:
+                return _Ids()
+            query, read = cte.this, read | {id(cte)}
+            renamed = renamed or _names_columns(cte)
+        # ``t(a, b)``: named by position, so each of its outputs may be the one.
+        return self._outputs(query, read) if renamed else self._output(query, name, read)
+
+    def _any_of(self, item: "exp.Expr", read: frozenset[int]) -> _Ids:
+        """What any column of the relation ``item`` holds."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import cte_in_scope  # noqa: PLC0415
+        from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
+
+        if reads_now(item):
+            return _Ids()
+        if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
+            if id(item) in self.restated:
+                return _Ids(frozenset({id(item)}))
+            cte = cte_in_scope(item)
+            if cte is None or id(cte) in read:
+                return _Ids()
+            return self._outputs(cte.this, read | {id(cte)})
+        if isinstance(item.this, exp.Query):
+            return self._outputs(item.this, read)
+        return _Ids(self.within)
+
+    def _output(self, query: "exp.Expr", name: str, read: frozenset[int]) -> _Ids:
+        """What the output ``name`` of ``query`` holds, in each branch of a set operation. Where
+        the outputs do not say which it is, any of them may be."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        branches = _branches(query)
+        first = branches[0]
+        positions = self._positions(query, read)
+        if positions is not None:
+            assert isinstance(first, exp.Select), "a query of known outputs is of SELECTs"
+            named = [output.alias_or_name.lower() for output in first.expressions]
+            if name.lower() in named:
+                return positions[named.index(name.lower())]
+        elif len(branches) == 1 and isinstance(first, exp.Select):
+            return self._starred(first, name, read)
+        return self._outputs(query, read)
+
+    def _starred(self, select: "exp.Select", name: str, read: frozenset[int]) -> _Ids:
+        """What the output ``name`` of ``select``, one of whose outputs is a ``*``, holds."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import relation_gives  # noqa: PLC0415
+
+        column = exp.column(exp.to_identifier(name, quoted=True))
+        found: list[_Ids] = []
+        for output in select.expressions:
+            if not output.is_star:
+                if output.alias_or_name.lower() == name.lower():
+                    found.append(self._value(output, read))
+                continue
+            star = output.this if isinstance(output, exp.Column) else output
+            if any(star.args.values()):  # EXCEPT, REPLACE or RENAME
+                return self._outputs(select, read)
+            found += [
+                self._item(item, name, read)
+                for item in _items_of_star(select, output)
+                if relation_gives(item, column, self.columns_of, any_case=True) is not False
+            ]
+        return _either(found)
+
+    def _positions(self, query: "exp.Expr", read: frozenset[int]) -> list[_Ids] | None:
+        """What each output of ``query`` holds, by position, in every branch of a set operation.
+        None where they are not known by position: a ``*``, VALUES, a set operation by name."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        branches = _branches(query)
+        selects = [branch for branch in branches if isinstance(branch, exp.Select)]
+        if (
+            len(selects) < len(branches)
+            or len({len(select.expressions) for select in selects}) > 1
+            or any(output.is_star for select in selects for output in select.expressions)
+            or any(node.args.get("by_name") for node in query.find_all(exp.SetOperation))
+        ):
+            return None
+        return [
+            _either(self._value(output, read) for output in outputs)
+            for outputs in zip(*(select.expressions for select in selects), strict=True)
+        ]
+
+    def _outputs(self, query: "exp.Expr", read: frozenset[int]) -> _Ids:
+        """What any output of ``query`` holds, not said to be an id as it is."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        of: set[int] = set()
+        for branch in _branches(query):
+            if not isinstance(branch, exp.Select):
+                return _Ids(self.within)
+            for output in branch.expressions:
+                if output.is_star:
+                    for item in _items_of_star(branch, output):
+                        of |= self._any_of(item, read).of
+                of |= self._value(output, read).of
+        return _Ids(frozenset(of))
 
 
-def _numbers_read(
-    column: "exp.Column", restated: Mapping[int, dict], read: frozenset[int] = frozenset()
-) -> set[int]:
-    """The references of ``restated`` an id of which ``column`` holds: of the relation its
-    qualifier names, else of each of the nearest query's."""
-    from provisa.compiler.cte_utils import relation_named, relations_of  # noqa: PLC0415
-
-    if column.args.get("table") is not None:
-        item = relation_named(column)
-        items = [] if item is None else [item]
-    else:
-        items, node = [], column.parent
-        while node is not None and not items:
-            items, node = relations_of(node), node.parent
-    return {n for item in items for n in _numbers_of(item, column.name, restated, read)}
-
-
-def _numbers_of(
-    item: "exp.Expr", name: str, restated: Mapping[int, dict], read: frozenset[int]
-) -> set[int]:
-    """The references of ``restated`` an id of which the column ``name`` of the relation ``item``
-    holds, through each derived table and CTE (``read``: the CTEs being read, so a recursive one
-    is read once). A relation a rule reads holds none: it is read as it is now."""
+def _items_of_star(select: "exp.Select", star: "exp.Expr") -> "list[exp.Expr]":
+    """The relations ``star``, a ``*`` or ``t.*`` output of ``select``, stands for."""
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.compiler.cte_utils import (  # noqa: PLC0415
-        cte_in_scope,
-        relation_named,
-        relations_starred,
-    )
-    from provisa.compiler.governed_relation import reads_now  # noqa: PLC0415
-    from provisa.core.term_history import NUMBERED_COLUMNS  # noqa: PLC0415
+    from provisa.compiler.cte_utils import relation_named, relations_starred  # noqa: PLC0415
 
-    if reads_now(item):
-        return set()
-    query = item.this
-    if isinstance(item, exp.Table):
-        if id(item) in restated:
-            numbered = NUMBERED_COLUMNS[restated[id(item)]["table_name"]]
-            return {id(item)} if name.lower() in numbered else set()
-        cte = cte_in_scope(item)
-        if cte is None or id(cte) in read:
-            return set()
-        query, read = cte.this, read | {id(cte)}
-        renamed = item.alias_column_names or cte.alias_column_names
-    else:
-        renamed = item.alias_column_names
-    if not isinstance(query, exp.Query):
-        return set()
-    if renamed:  # ``t(a, b)``: named by position, so every id under it may be the one
-        return {id(table) for table in query.find_all(exp.Table) if id(table) in restated}
-    first, *others = _branches(query)
-    named = [projection.alias_or_name.lower() for projection in first.expressions]
-    at = named.index(name.lower()) if name.lower() in named else None
-    found: set[int] = set()
-    for select in (first, *others):
-        starred = any(projection.is_star for projection in select.expressions)
-        for position, projection in enumerate(select.expressions):
-            if projection.is_star:
-                source = relation_named(projection) if isinstance(projection, exp.Column) else None
-                for held in relations_starred(select) if source is None else [source]:
-                    found |= _numbers_of(held, name, restated, read)
-            elif position == at or (starred and projection.alias_or_name.lower() == name.lower()):
-                for column in projection.find_all(exp.Column):
-                    if not reads_now(column):
-                        found |= _numbers_read(column, restated, read)
-    return found
+    named = relation_named(star) if isinstance(star, exp.Column) else None
+    return relations_starred(select) if named is None else [named]
 
 
-def _branches(query: "exp.Expr") -> list["exp.Select"]:
-    """The SELECTs whose rows ``query`` answers: itself, or each branch of its set operation."""
+def _names_columns(item: "exp.Expr") -> bool:
+    """Whether the relation ``item`` names its columns by position, ``t(a, b)``."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    alias = item.args.get("alias")
+    return isinstance(alias, exp.TableAlias) and bool(alias.args.get("columns"))
+
+
+def _unwrapped(value: "exp.Expr") -> "exp.Expr":
+    """``value`` without its alias and the parentheses around it."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    while isinstance(value, (exp.Alias, exp.Paren)):
+        value = value.this
+    return value
+
+
+def _out_of_parens(node: "exp.Expr") -> "tuple[exp.Expr, exp.Expr | None]":
+    """``node``, or the outermost of the parentheses it stands in, and what holds that."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    while isinstance(node.parent, exp.Paren):
+        node = node.parent
+    return node, node.parent
+
+
+def _branches(query: "exp.Expr") -> "list[exp.Expr]":
+    """The queries whose rows ``query`` answers: itself, or each branch of its set operation."""
     from sqlglot import exp  # noqa: PLC0415
 
     query = query.unnest()
     if isinstance(query, exp.SetOperation):
         return [*_branches(query.this), *_branches(query.expression)]
-    assert isinstance(query, exp.Select), "a relation's query is a SELECT or a set operation"
     return [query]
 
 
