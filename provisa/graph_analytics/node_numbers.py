@@ -211,6 +211,20 @@ def _is_text(node: exp.Expr | None) -> bool:
     return isinstance(node, exp.Cast) and node.to.is_type(*exp.DataType.TEXT_TYPES)
 
 
+_JSON_TYPES = (exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+
+
+def _is_json(node: exp.Expr | None) -> bool:
+    """Whether ``node`` is a cast to JSON, or to a list of it: a returned map, or list of maps,
+    answered as its JSON (gql.translator._answer_maps)."""
+    if not isinstance(node, exp.Cast):
+        return False
+    to = node.to
+    if to.is_type(exp.DataType.Type.ARRAY) and to.expressions:
+        to = to.expressions[0]
+    return to.is_type(*_JSON_TYPES)
+
+
 def _alike(items: list[exp.Expr]) -> bool:
     """Whether a list's items are of one type once each id is a string: ids alone, or JSON."""
     return (
@@ -236,6 +250,7 @@ def _held_only(item: exp.Expr) -> bool:
                     and all(isinstance(e, exp.Array) for e in above.expressions)
                 )
                 or (_is_text(above) and node is number)
+                or _is_json(above)
                 or (isinstance(above, exp.Lambda) and above.this is node)
                 or _called(above) in _HOLDER_CALLS
                 or (_called(above) in _ITEM_CALLS and isinstance(node, exp.Lambda))

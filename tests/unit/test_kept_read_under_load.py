@@ -178,7 +178,7 @@ def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeyp
 
     def begun() -> http_graphql.Begun:
         asked = http_graphql._Asked("/data/sql", [], b"{}")
-        now = model_epochs.current(), model_epochs.sources_current()
+        now = model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
         return http_graphql.Begun(*now, asked, secured=False, records=[])
 
     assert keep(begun()) == 1

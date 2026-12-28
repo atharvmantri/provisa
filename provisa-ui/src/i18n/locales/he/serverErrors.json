@@ -336,7 +336,8 @@
       "view_not_permitted": "אין הרשאה לצפות בארגון זה",
       "org_id_sandbox_prefix": "מזהי ארגון שמתחילים ב־{{prefix}} שמורים לארגזי חול של הדגמה.",
       "no_suspension": "אין השעיה כזו בארגון זה",
-      "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם"
+      "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם",
+      "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}}; שינוי בארגון דורש אסימון שהונפק עבור prod."
     },
     "platform": {
       "control_plane_role_required": "נדרש מנהל פלטפורמה.",

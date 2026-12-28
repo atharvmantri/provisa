@@ -1059,9 +1059,14 @@ async def update_profile(body: ProfileUpdate, request: Request):
     """
     from provisa.api.app import state
 
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
     identity = getattr(request.state, "identity", None)
     if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    # REQ-1503: the profile is the account's, which a token issued for another environment than
+    # prod does not reach.
+    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
 
     def _norm(v: str | None) -> str | None:
         if v is None:
@@ -1108,6 +1113,7 @@ async def delete_account(request: Request, confirm: str | None = None):
     The removal itself is ``org_membership.remove_account`` — the one an administrator with the
     cross-org right uses too. The person's tokens for each org are revoked with the membership.
     """
+    from provisa.api.admin.env_rights import refuse_token_for_another
     from provisa.api.admin.orgs_router import _admin_pool, _org_model_db, _org_record_db
     from provisa.api.app import state
     from provisa.core.org_membership import AccountRemovalRefused, remove_account
@@ -1116,6 +1122,9 @@ async def delete_account(request: Request, confirm: str | None = None):
     user_id = getattr(identity, "user_id", None) if identity is not None else None
     if user_id in (None, "anonymous"):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    # REQ-1503: the account leaves every org with it, which a token issued for another
+    # environment than prod does not reach, as setting one's own password and leaving one org.
+    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
     if confirm != user_id:
         raise ApiError(
             400,
