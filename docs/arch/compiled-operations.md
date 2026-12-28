@@ -693,7 +693,15 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 | An answer nesting a list as long as the role's row limit lets one be: a to-many relationship's rows, a group's (`includeNodes`) | It may have been cut (REQ-005), which Python says |
 | An answer of the response cache | The endpoint keeps no encoded form of it |
 
-MEASURED_HERE
+What a read costs, server process only, on a macOS development host (2026-12-28), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it reads | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| Rows | 1.44 ms | 0.19 ms | 625 | 9522 |
+| Rows, a bound number in the filter | 1.62 ms | 0.21 ms | 574 | 10570 |
+| An aggregate | 1.05 ms | 0.14 ms | 843 | 11906 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
 
 ### The JSON:API and OData fronts
 
@@ -714,7 +722,14 @@ MEASURED_HERE
 | A read a replica's old copy may answer | The document says so before its rows |
 | An `Accept` or `Content-Type` of JSON:API's own type with a parameter, or an `Accept` that names any other type but `*/*` and `application/*` | Python negotiates it |
 
-MEASURED_DOCS
+What a read costs, server process only, on a macOS development host (2026-12-28), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it reads | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| JSON:API, a page with an included to-one resource | 1.55 ms | 0.15 ms | 538 | 7112 |
+| OData, a page with an expanded to-one row | 1.79 ms | 0.16 ms | 512 | 5877 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
 
 ## 9. What each job can rely on
 
