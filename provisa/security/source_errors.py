@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -61,9 +61,11 @@ from provisa.core.numeric_type import SIZE_NOT_HELD
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
+    driver_context,
     driver_sqlstate,
     exasol_error,
     from_engine,
+    postgres_error,
     raised_in,
     without_marks,
 )
@@ -1038,8 +1040,16 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
             # Under the mark with an SQLSTATE no form of Provisa's raises: a statement wrote it,
             # and what it wrote after it is not read.
             return _told_as(exc, PostgresError(_INTERNAL, ""), _words_of(_INTERNAL))
+        written = _written_raise(exc, marked, names.statement)
+        if written is not None:
+            return written
         # An error a catalog macro raised (pg_error.raising).
         return _told_as(exc, marked, _macro_said(marked))
+    raised = _of_a_form(_raised_by_provisa_raise(exc))
+    if raised is not None:
+        written = _written_raise(exc, raised, names.statement)
+        if written is not None:
+            return written
     if isinstance(exc, DatabasePostgresError):  # the same, its mark read already
         return _told_read(exc, names)
     diag = getattr(exc, "diag", None)
@@ -1930,6 +1940,203 @@ def _of_a_database(exc: Exception) -> bool:
         return exc.errno is None
     own = ("provisa", "fastapi", "starlette", "builtins", "asyncio", "concurrent", "sqlglot")
     return _root(exc) not in (*own, "socket", "ssl")
+
+
+def _written_raise(
+    exc: Exception, raised: PostgresError, statement: BoundStatement | None
+) -> Exception | None:
+    """The error that stands for ``exc`` where a form of Provisa's ``raised`` it in words
+    ``statement`` writes whole, as constants (REQ-2167): told in them, under their SQLSTATE. A
+    constant the statement writes says no more than the choice of error does (REQ-2087, REQ-2167,
+    amended 2026-12-26): a role's CASE already picks between errors row by row. A text a raise under
+    the same SQLSTATE could write from a row's value is told by its condition: telling its words
+    would say whether a row's value made it (review F1 of fix/r522-732922-1). None for any other
+    error. ``raised`` is read as :func:`_marked` reads it, or, on the control plane, as
+    :func:`_raised_by_provisa_raise` does: PL/pgSQL's provisa_raise's message has no mark, so it is
+    known by its context, and by the marked SQLSTATE beside it."""
+    if statement is None or statement.lowered is None or _raised_by_a_udf(exc):
+        return None
+    tree = statement.lowered
+    if _marked_unwritten(statement.text, tree, raised.sqlstate):
+        return None
+    written = _raises_written(tree)
+    if written is None or raised.sqlstate not in written:
+        return None
+    said = str(raised)
+    constants, opens = written[raised.sqlstate]
+    # Each side trimmed: an engine's message is read trimmed (pg_error.raised_in), so a row's
+    # raise whose value is blank writes its leading text trimmed.
+    if said not in constants or any(said.strip().startswith(lead) for lead in opens):
+        return None
+    return _told_as(exc, raised, said)
+
+
+#: What DuckDB's message says before the error where a Python UDF raised it
+#: (provisa.federation.duckdb_pg_scalars and its kin): the UDF writes its words from the values it
+#: is given, a row's among them, and the statement holds none of its raise (review 2, B).
+_RAISED_BY_A_UDF = "Python exception occurred while executing the UDF"
+
+
+def _raised_by_a_udf(exc: Exception) -> bool:
+    """Whether a Python UDF raised the marked error ``exc``."""
+    return _RAISED_BY_A_UDF in str(exc).partition(MARK)[0]
+
+
+def _marked_unwritten(text: str, tree: exp.Expr, sqlstate: str) -> bool:
+    """Whether the statement's ``text`` holds more marks of ``sqlstate`` than the lowered ``tree``
+    it was written from: a raise the generator wrote at emission
+    (semantic_dialect._duckdb_regexp_count), whose words are not read here (review 2, B)."""
+
+    def marks(texts: Iterable[str]) -> int:
+        return sum(
+            1
+            for each in texts
+            for mark in _MARKED_STATE.finditer(each)
+            if mark["sqlstate"] == sqlstate
+        )
+
+    literals = (literal.name for literal in tree.find_all(exp.Literal) if literal.is_string)
+    return marks([text]) > marks(literals)
+
+
+#: Where PostgreSQL places an error the control plane's provisa_raise raises, called by the
+#: statement itself (metadata_server_forms.RAISE_FUNCTIONS_SQL): its context names no other routine.
+_RAISED_BY_PROVISA_RAISE = re.compile(
+    r"PL/pgSQL function provisa_raise\(text,text(?:,text)?\) line \d+ at RAISE"
+)
+
+
+def _raised_by_provisa_raise(exc: Exception) -> PostgresError | None:
+    """PostgreSQL's error ``exc`` where provisa_raise raised it; None for any other, its own among
+    them, whose words can hold a row's value."""
+    context = driver_context(exc)
+    if context is None or _RAISED_BY_PROVISA_RAISE.fullmatch(context) is None:
+        return None
+    return postgres_error(exc)
+
+
+#: The first argument of the control plane's provisa_raise: the mark and the SQLSTATE
+#: (metadata_server_forms.marked_state).
+_MARKED_STATE = re.compile(rf"{re.escape(MARK)} (?P<sqlstate>[0-9A-Z]{{5}})")
+
+
+class _Raises(NamedTuple):
+    """The raises of a statement under one SQLSTATE: the messages it writes whole, as constants,
+    and the text each other raise's message starts with before its first part that is not a
+    string literal, trimmed ('' where nothing of it is known), which a row's value could carry on."""
+
+    constants: set[str]
+    opens: set[str]
+
+
+def _raises_written(tree: exp.Expr) -> dict[str, _Raises] | None:
+    """The raises calls in ``tree`` make under the mark, by SQLSTATE: a marked text, or
+    provisa_raise's marked SQLSTATE and its message. None in place of all where the statement
+    calls provisa_raise with no marked SQLSTATE: the control plane's drops the mark, so what that
+    call raises under any SQLSTATE is no different."""
+    written: dict[str, _Raises] = {}
+
+    def under(sqlstate: str) -> _Raises:
+        return written.setdefault(sqlstate, _Raises(set(), set()))
+
+    read: set[int] = set()  # the marked literals of the raises read here
+    for call in tree.find_all(exp.Anonymous):
+        texts = [_constant_text(argument) for argument in call.expressions]
+        for argument, text in zip(call.expressions, texts):
+            raised = None if text is None else raised_in(text)
+            if raised is not None:
+                under(raised.sqlstate).constants.add(str(raised))
+                read.update(id(literal) for literal in argument.find_all(exp.Literal))
+            elif text is None:
+                _read_open_raise(argument, under, read)
+        state = None if not texts or texts[0] is None else _MARKED_STATE.fullmatch(texts[0])
+        if state is None:
+            if call.name.lower() == "provisa_raise":
+                return None
+            continue
+        read.update(id(literal) for literal in call.expressions[0].find_all(exp.Literal))
+        if len(texts) < 2:
+            under(state["sqlstate"]).opens.add("")
+        elif texts[1] is not None:
+            under(state["sqlstate"]).constants.add(without_marks(texts[1]))
+            read.update(id(literal) for literal in call.expressions[1].find_all(exp.Literal))
+        else:
+            lead, literals = _leading_text(call.expressions[1])
+            under(state["sqlstate"]).opens.add(without_marks(lead).strip())
+            read.update(literals)
+    for literal in tree.find_all(exp.Literal):
+        if literal.is_string and id(literal) not in read:
+            for state in _MARKED_STATE.finditer(literal.name):
+                # A mark whose raise is not read here: any text under its SQLSTATE could be its.
+                under(state["sqlstate"]).opens.add("")
+    return written
+
+
+def _read_open_raise(argument: exp.Expr, under: Callable[[str], _Raises], read: set[int]) -> None:
+    """The raise ``argument`` makes where it is a marked text not written whole as constants:
+    the text its message starts with, under the SQLSTATE its leading mark names."""
+    lead, literals = _leading_text(argument)
+    marked = _MARKED_STATE.match(lead)
+    if marked is None:
+        return
+    rest = lead[marked.end() :]
+    # A message no leading text of is known, such as one after a mark and a value, could be any.
+    under(marked["sqlstate"]).opens.add(
+        without_marks(rest[2:]).strip() if rest.startswith(": ") else ""
+    )
+    read.update(literals)
+
+
+def _leading_text(node: exp.Expr) -> tuple[str, set[int]]:
+    """The string literals ``node`` is joined from up to its first other part, joined, and those
+    literals. A cast or a number is not taken: the engine can write it otherwise (review 2, A)."""
+    parts: list[exp.Expr] = []
+
+    def flatten(part: exp.Expr) -> None:
+        if isinstance(part, exp.Paren):
+            flatten(part.this)
+        elif isinstance(part, exp.DPipe):
+            flatten(part.this)
+            flatten(part.expression)
+        elif isinstance(part, exp.Concat):
+            for each in part.expressions:
+                flatten(each)
+        else:
+            parts.append(part)
+
+    flatten(node)
+    lead: list[str] = []
+    literals: set[int] = set()
+    for part in parts:
+        if not (isinstance(part, exp.Literal) and part.is_string):
+            break
+        lead.append(part.name)
+        literals.add(id(part))
+    return "".join(lead), literals
+
+
+def _constant_text(node: exp.Expr) -> str | None:
+    """The text ``node`` is when it is constants alone: literals, joined, and cast; None for any
+    other. A cast to a number of a whole number is written as that number; any text it gives that
+    is not the engine's is compared with what was raised, and differs from it."""
+    if isinstance(node, exp.Paren):
+        return _constant_text(node.this)
+    if isinstance(node, exp.Literal):
+        return node.name
+    if isinstance(node, exp.DPipe):
+        parts = [_constant_text(node.this), _constant_text(node.expression)]
+    elif isinstance(node, exp.Concat):
+        parts = [_constant_text(part) for part in node.expressions]
+    elif isinstance(node, (exp.Cast, exp.TryCast)):
+        inner = _constant_text(node.this)
+        if inner is not None and node.to.is_type(*exp.DataType.INTEGER_TYPES):
+            whole = re.fullmatch(r"\s*([+-]?\d+)\s*", inner)
+            return str(int(whole.group(1))) if whole else None
+        return inner
+    else:
+        return None
+    joined = [part for part in parts if part is not None]
+    return "".join(joined) if len(joined) == len(parts) else None
 
 
 def _own_values(statement: BoundStatement | None, raises_with: str) -> bool:
