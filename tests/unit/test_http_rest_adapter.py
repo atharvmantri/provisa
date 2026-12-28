@@ -31,7 +31,7 @@ import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit import test_http_sql_adapter as sql_adapter
-from tests.unit.test_http_cypher_adapter import _LINKS, _RELATIONSHIPS
+from tests.unit.test_http_cypher_adapter import _LINKS
 from tests.unit.test_http_cypher_adapter import _MODEL as _CYPHERS
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
@@ -53,21 +53,50 @@ from tests.unit.test_http_graphql_adapter import (
 from tests.unit.test_http_sql_adapter import _KINDS_COLUMNS, _LIMIT, _TABLES, _role, _rule, _table
 
 _KINDS = {**_table("kinds", _KINDS_COLUMNS), "enable_group_by": True}
+_STOPS_TABLE = """
+CREATE TABLE public.stops (
+    id integer PRIMARY KEY, booked integer, picked timestamptz, day date, fare numeric(10, 2),
+    ratio double precision, shared boolean, zone text);
+INSERT INTO public.stops VALUES
+    (1, 1, '2024-01-01 00:57:55+02', '2024-01-01', 17.70, 1.72, false, 'Ün"it\\'),
+    (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+    (3, 2, '1999-12-31 23:59:59.123456Z', '1999-12-31', -0.50, 1e-7, true, '')
+"""
+_STOPS = _table(
+    "stops",
+    {
+        "id": "integer",
+        "booked": "integer",
+        "picked": "timestamp with time zone",
+        "day": "date",
+        "fare": "decimal(10,2)",
+        "ratio": "double",
+        "shared": "boolean",
+        "zone": "varchar",
+    },
+)
+
+
+def _relationship(name: str, source: str, target: str, on: tuple[str, str], many: bool) -> dict:
+    return {
+        "id": f"{source}-{name}",
+        "source_table_id": source,
+        "target_table_id": target,
+        "source_column": on[0],
+        "target_column": on[1],
+        "cardinality": "one-to-many" if many else "many-to-one",
+        "graphql_alias": name,
+    }
+
+
 _MODEL: dict[str, Any] = {
-    "setup": _CYPHERS["setup"],
-    "tables": (*(t for t in _TABLES if t["table"] != "kinds"), _KINDS, _LINKS),
+    "setup": f"{_CYPHERS['setup']};{_STOPS_TABLE}",
+    "tables": (*(t for t in _TABLES if t["table"] != "kinds"), _KINDS, _LINKS, _STOPS),
     "relationships": [
-        *_RELATIONSHIPS,
+        _relationship("order", "stops", "orders", ("booked", "id"), many=False),
+        _relationship("links", "stops", "links", ("id", "trip_id"), many=True),
         # Two links share an order: a to-one path that matches several rows.
-        {
-            "id": "one-link",
-            "source_table_id": "orders",
-            "target_table_id": "links",
-            "source_column": "id",
-            "target_column": "order_id",
-            "cardinality": "many-to-one",
-            "graphql_alias": "one_link",
-        },
+        _relationship("link", "orders", "links", ("id", "order_id"), many=False),
     ],
 }
 
@@ -165,22 +194,18 @@ READS: dict[str, str] = {
     "other kinds of value": _target("parcels", orderBy=_BY_ID),
     "arrays, floats and moments": _target("kinds", orderBy=_BY_ID),
     "some fields": _target("orders", fields="region,id", orderBy=_BY_ID),
-    "a page": _target("trips", fields="id", orderBy=_order("id", "desc"), limit=1, offset=1),
+    "a page": _target("stops", fields="id", orderBy=_order("id", "desc"), limit=1, offset=1),
     "no row": _target("orders", ("id", "eq", 99)),
     "a bound number": _target("orders", ("id", "eq", 1)),
-    "bound text": _target("trips", ("zone", "neq", "x"), fields="id,zone", orderBy=_BY_ID),
-    "a list": _target("trips", ("id", "in", [1, 3]), fields="id", orderBy=_BY_ID),
+    "bound text": _target("stops", ("zone", "neq", "x"), fields="id,zone", orderBy=_BY_ID),
+    "a list": _target("stops", ("id", "in", [1, 3]), fields="id", orderBy=_BY_ID),
     "a pattern": _target("orders", ("region", "like", "e%"), orderBy=_BY_ID),
-    "a related row": _target("trips", fields="id,of_order.region", orderBy=_BY_ID),
-    "related rows": _target("trips", fields="id,linked.id", orderBy=_BY_ID),
-    "a to-one path of several rows": _target("orders", fields="id,one_link.toll", orderBy=_BY_ID),
-    "an aggregate": _target("trips", aggregate="count,max", fields="id,fare"),
+    "a related row": _target("stops", fields="id,order.region", orderBy=_BY_ID),
+    "an aggregate": _target("stops", aggregate="count,max", fields="id,fare"),
     "every aggregate": _target("orders", aggregate="true"),
-    "an aggregate of some": _target("trips", ("id", "gt", 1), aggregate="count"),
+    "an aggregate asked for barely": _target("orders") + "?aggregate",
+    "an aggregate of some": _target("stops", ("id", "gt", 1), aggregate="count"),
     "groups": _target("kinds", groupBy="owner", aggregate="count,sum", fields="team"),
-    "groups with their rows": _target(
-        "kinds", groupBy="owner", aggregate="count", includeNodes="id,team"
-    ),
 }
 
 
@@ -216,12 +241,9 @@ def test_the_reads_compared_hold_what_they_are_named_for(server):
     """So that no comparison above is of two empty answers."""
     assert [r["id"] for r in _data(_kept(server, READS["a page"]))] == [2]
     assert [r["id"] for r in _data(_kept(server, READS["a list"]))] == [1, 3]
-    assert _data(_kept(server, READS["a related row"]))[0]["of_order"] == {"region": "east"}
-    assert _data(_kept(server, READS["related rows"]))[0]["linked"]
-    several = _kept(server, READS["a to-one path of several rows"])
-    assert "one_link" in dict(several.headers)["x-provisa-warnings"]
+    assert _data(_kept(server, READS["a related row"]))[0]["order"] == {"region": "east"}
     assert _data(_kept(server, READS["an aggregate of some"])) == {"count": 2}
-    assert len(_data(_kept(server, READS["groups with their rows"]))) == 2
+    assert len(_data(_kept(server, READS["groups"]))) == 2
 
 
 # -- a filter's values ----------------------------------------------------------------------------
@@ -231,15 +253,15 @@ def test_the_reads_compared_hold_what_they_are_named_for(server):
     ("table", "field", "comparator", "values"),
     [
         ("orders", "id", "eq", [1, 2, 99, -2147483648]),
-        ("trips", "id", "gte", [1, 3, 0]),
-        ("trips", "id", "lt", [3, 1]),
-        ("trips", "zone", "eq", ["", "it's", "é\U0001f600", 'Ün"it\\']),
-        ("trips", "zone", "neq", ["a", "b\0c", "a\nb"]),
-        ("trips", "fare", "gt", [0, 18]),
-        ("trips", "day", "eq", ["2024-01-01", "1999-12-31", "no day"]),
-        ("trips", "picked_up", "lte", ["2024-01-01T00:00:00Z", "1999-01-01 00:00:00+02"]),
-        ("trips", "shared", "eq", ["true", "false"]),
-        ("trips", "id", "eq", ["1", "3", "x"]),
+        ("stops", "id", "gte", [1, 3, 0]),
+        ("stops", "id", "lt", [3, 1]),
+        ("stops", "zone", "eq", ["", "it's", "é\U0001f600", 'Ün"it\\']),
+        ("stops", "zone", "neq", ["a", "b\0c", "a\nb"]),
+        ("stops", "fare", "gt", [0, 18]),
+        ("stops", "day", "eq", ["2024-01-01", "1999-12-31", "no day"]),
+        ("stops", "picked", "lte", ["2024-01-01T00:00:00Z", "1999-01-01 00:00:00+02"]),
+        ("stops", "shared", "eq", ["true", "false"]),
+        ("stops", "id", "eq", ["1", "3", "x"]),
         ("parcels", "code", "eq", ["00000000-0000-0000-0000-000000000007", "x"]),
     ],
 )
@@ -268,8 +290,8 @@ def test_reads_that_differ_in_a_filters_value_are_each_answered_as_python_does(
     ("table", "field", "comparator", "first", "second"),
     [
         ("orders", "id", "eq", 1, 2),
-        ("trips", "id", "gt", 2, 1),
-        ("trips", "zone", "neq", "a", "b"),
+        ("stops", "id", "gt", 2, 1),
+        ("stops", "zone", "neq", "a", "b"),
     ],
 )
 def test_reads_that_differ_in_a_filters_value_share_one_plan(
@@ -286,7 +308,7 @@ def test_reads_that_differ_in_a_filters_value_share_one_plan(
 def test_two_values_of_one_filter_are_bound_each_in_its_place(server, plain):
     def of(low: int, high: int, zone: str) -> str:
         where = (("id", "gte", low), ("zone", "neq", zone), ("id", "lte", high))
-        return _target("trips", *where, fields="id", orderBy=_BY_ID)
+        return _target("stops", *where, fields="id", orderBy=_BY_ID)
 
     _stays_kept(server, of(1, 3, "a"))
     served = _state(server)["served"]
@@ -304,12 +326,35 @@ def test_the_last_of_two_values_for_one_comparison_is_the_one_read(server, plain
         assert _ask(server, of(*pair)) == _ask(plain, of(*pair)), pair
 
 
+def test_a_to_one_path_that_matched_several_rows_is_said_in_the_header(server, plain):
+    """Order 1 has one link and order 2 has two: the read is kept from the first's answer."""
+
+    def of(order: int) -> str:
+        return _target("orders", ("id", "eq", order), fields="id,link.toll")
+
+    _stays_kept(server, of(1))
+    served = _state(server)["served"]
+    several = _ask(server, of(2))
+    assert _state(server)["served"] == served + 1
+    assert "link" in dict(several.headers)["x-provisa-warnings"]
+    assert several == _ask(plain, of(2))
+
+
 # -- what stays Python's --------------------------------------------------------------------------
+
+
+#: Reads that nest a list, which the role's row limit bounds too (REQ-005): Python looks whether it
+#: was cut.
+_NESTED = (
+    _target("stops", fields="id,links.id", orderBy=_BY_ID),
+    _target("kinds", groupBy="owner", aggregate="count", includeNodes="id,team"),
+)
 
 
 @pytest.mark.parametrize(
     ("target", "how"),
     [
+        *((nested, {}) for nested in _NESTED),
         (_ROWS, {"accept": "text/csv"}),
         (_ROWS, {"accept": "application/vnd.apache.arrow.stream"}),
         (_ROWS, {"X-Provisa-Stats": "true"}),
@@ -333,7 +378,6 @@ def test_the_last_of_two_values_for_one_comparison_is_the_one_read(server, plain
 def test_what_only_python_answers_is_never_kept(server, plain, target, how):
     if how.get("method") == "HEAD":
         # An answer without its body: its head alone is read.
-        served = _state(server)["served"]
         _stays_kept(server, target)
         served = _state(server)["served"]
         assert _head(server, target) == _head(plain, target)
@@ -343,7 +387,16 @@ def test_what_only_python_answers_is_never_kept(server, plain, target, how):
     answer = _never_kept(server, target, **how)
     # The time split and the cache's age are each answer's own; so is an Arrow stream's framing.
     if not how.keys() & {"X-Provisa-Stats", "X-Provisa-Cache"}:
-        assert answer == pythons
+        assert _any_order(answer) == _any_order(pythons)
+
+
+def _any_order(answer: Answer) -> Answer:
+    """``answer`` with the methods of its Allow header sorted: Starlette names those of a set, in
+    each process's own order."""
+    headers = [
+        (k, ", ".join(sorted(v.split(", "))) if k == "allow" else v) for k, v in answer.headers
+    ]
+    return answer._replace(headers=headers)
 
 
 def _head(boot: WorkerBoot, target: str) -> bytes:
@@ -365,7 +418,7 @@ def test_a_post_to_a_kept_reads_path_is_refused_as_python_refuses_it(server, pla
     served = _state(server)["served"]
     refused = _ask(server, _ROWS, method="POST")
     assert refused.status == 405
-    assert refused == _ask(plain, _ROWS, method="POST")
+    assert _any_order(refused) == _any_order(_ask(plain, _ROWS, method="POST"))
     assert _state(server)["served"] == served
 
 
@@ -396,9 +449,10 @@ def test_a_write_is_read_by_the_next_request(server):
 
 
 def test_a_masked_role_and_a_ruled_one_read_their_own(server):
-    whole = _data(_kept(server, _ROWS))
+    target = _target("orders", fields="id,region", orderBy=_BY_ID)
+    whole = _data(_kept(server, target))
     assert len(whole) == 2 and {r["region"] for r in whole} == {"east", "west"}
-    part = _data(_kept(server, _ROWS, role="masked"))
+    part = _data(_kept(server, target, role="masked"))
     assert part == [{"id": 1, "region": "***"}]
 
 
@@ -446,7 +500,7 @@ def test_a_result_over_the_delivery_threshold_is_pythons(postgres):  # noqa: F81
     with _launched(postgres, "provisa_kept_rest_delivering", **_MODEL, env=env) as boot:
 
         def of(least: int) -> str:
-            return _target("trips", ("id", "gt", least), fields="id", orderBy=_BY_ID)
+            return _target("stops", ("id", "gt", least), fields="id", orderBy=_BY_ID)
 
         assert _kept(boot, of(1)) == _ask(boot, of(1), **_PYTHONS)
         served = _state(boot)["served"]
@@ -578,7 +632,7 @@ def traced(postgres):  # noqa: F811
         yield boot
 
 
-@pytest.mark.parametrize("name", ["rows", "every aggregate", "related rows"])
+@pytest.mark.parametrize("name", ["rows", "every aggregate", "a related row"])
 def test_a_kept_reads_span_and_metrics_are_pythons(traced, name):
     target = READS[name]
     path = target.partition("?")[0]
@@ -616,12 +670,12 @@ def test_a_kept_reads_span_names_its_own_filter_and_no_other_callers(traced):
     """The plan is one caller's; each request's span holds the query string it was sent with."""
 
     def of(zone: str) -> str:
-        return _target("trips", ("zone", "neq", zone), fields="id")
+        return _target("stops", ("zone", "neq", zone), fields="id")
 
     def url() -> str:
         time.sleep(1.5)
         with _connect(traced) as sock:
-            asked = "/test/signals?path=/data/rest/sales/trips&method=GET"
+            asked = "/test/signals?path=/data/rest/sales/stops&method=GET"
             seen = json.loads(_send(sock, "GET", asked, b"", {}).body)
         return seen["spans"][0]["attrs"]["http.url"]
 

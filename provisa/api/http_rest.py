@@ -62,10 +62,9 @@ class Lowered:
 
 
 @dataclass
-class ObservedRest(ObservedStatement):
-    """A REST read the Python pipeline answers, and what it was answered by."""
-
-    transport: ClassVar[str] = "rest"
+class ObservedTable(ObservedStatement):
+    """A table's read by GET the Python pipeline answers, and what it was answered by: REST's, and
+    JSON:API's and OData's (``provisa.api.http_documents``)."""
 
     def counted_as(self, plan: Any) -> str:
         return counted_as_asked(plan)
@@ -73,14 +72,20 @@ class ObservedRest(ObservedStatement):
     def timed_as(self) -> str:
         return self.transport
 
-    async def keep(self, raw_request: Request, state: Any, lowered: Lowered, response: Any) -> None:
+    async def keep_read(
+        self,
+        raw_request: Request,
+        state: Any,
+        response: Any,
+        read: Callable[[dict[str, Any]], Read],
+    ) -> None:
         """Keep the read just answered with ``response``, when another request of it is decided
-        the same way."""
+        the same way. ``read``: it as the adapter runs it, for its role."""
         from provisa.api.errors import SourceBeingRebuilt
         from provisa.compiler.directives import QueryDirectives
 
         async def kept(role: dict[str, Any]) -> Read:
-            return self._read(dict(raw_request.query_params), state, role, lowered)
+            return read(role)
 
         try:
             if len(self.ran) != 1:
@@ -104,19 +109,35 @@ class ObservedRest(ObservedStatement):
             kept_reads.Pythons,
             SourceBeingRebuilt,
         ) as why:  # REQ-1914: its source has moved since
-            log.debug("a REST read is not kept: %s", why)
+            log.debug("a %s read is not kept: %s", self.transport, why)
+
+    def check_statement(self, compiled: Any) -> None:
+        """Whether the rows of its one statement, on its source, are the whole of its answer's."""
+        if compiled.api_args or compiled.gql_remote_extra_selections:
+            raise kept_reads.Pythons("part of it is asked of an API")
+        if self.ran[0][0].list_limit is not None:
+            raise kept_reads.Pythons("a list of its rows may be cut")
+
+
+@dataclass
+class ObservedRest(ObservedTable):
+    """A REST read the Python pipeline answers, and what it was answered by."""
+
+    transport: ClassVar[str] = "rest"
+
+    async def keep(self, raw_request: Request, state: Any, lowered: Lowered, response: Any) -> None:
+        params = dict(raw_request.query_params)
+        read = functools.partial(self._read, params, state, lowered)
+        await self.keep_read(raw_request, state, response, read)
 
     def _read(
-        self, params: dict[str, str], state: Any, role: dict[str, Any], lowered: Lowered
+        self, params: dict[str, str], state: Any, lowered: Lowered, role: dict[str, Any]
     ) -> Read:
         from provisa.executor.json_encoders import plan_tuples, written_by
 
         plan, result = self.ran[0]
         compiled = lowered.compiled
-        if compiled.api_args or compiled.gql_remote_extra_selections:
-            raise kept_reads.Pythons("part of it is asked of an API")
-        if plan.list_limit is not None:
-            raise kept_reads.Pythons("a list of its rows may be cut")
+        self.check_statement(compiled)
         binding = self._binding(params, lowered)
         names = {
             place + 1: (name, binding.types[name]) for place, name in binding.variables[0].items()

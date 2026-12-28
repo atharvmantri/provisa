@@ -1,4 +1,4 @@
-// A kept SQL, Cypher, SPARQL or REST read answered: its one statement, and the document of POST /data/sql
+// A kept SQL, Cypher, SPARQL, REST, JSON:API or OData read answered: its one statement, and the document of POST /data/sql
 // (provisa/api/data/endpoint_dev.py) or POST /data/cypher (provisa/api/rest/cypher_router.py) around
 // its rows.
 

@@ -196,6 +196,8 @@ impl Named for Ask<'_> {
             Surface::Cypher => Stage::Cypher,
             Surface::Sparql => Stage::Sparql,
             Surface::Rest => Stage::Rest,
+            Surface::JsonApi => Stage::JsonApi,
+            Surface::OData => Stage::OData,
         }
     }
 
@@ -290,8 +292,8 @@ pub struct Front {
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
     /// Each surface's: GraphQL's, SQL's, Cypher's, SPARQL's one for each form of its answer, in the
-    /// order of `sparql::Format`, and REST's.
-    pub answers: [Answers; 8],
+    /// order of `sparql::Format`, REST's, JSON:API's and OData's.
+    pub answers: [Answers; 10],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
@@ -312,6 +314,8 @@ impl Front {
             Surface::Cypher => &self.answers[2],
             Surface::Sparql => &self.answers[3 + ask.body.sparql.map_or(0, |asked| asked.select.index())],
             Surface::Rest => &self.answers[7],
+            Surface::JsonApi => &self.answers[8],
+            Surface::OData => &self.answers[9],
         }
     }
 }

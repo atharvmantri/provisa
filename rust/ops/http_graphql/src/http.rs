@@ -3,6 +3,7 @@
 use crate::json;
 use crate::rest;
 use crate::sparql;
+use crate::whole;
 
 /// The most a request's body may hold for the adapter to read it.
 const MAX_BODY: u64 = 1024 * 1024;
@@ -21,6 +22,10 @@ pub enum Surface {
     Sparql,
     /// A table read over REST: a `GET`, whose path names the table.
     Rest,
+    /// A table, or one resource of it, over JSON:API: a `GET`.
+    JsonApi,
+    /// An entity set, or a navigation from an entity, over OData: a `GET`.
+    OData,
 }
 
 impl Surface {
@@ -30,7 +35,9 @@ impl Surface {
             "/data/sql" => Self::Sql,
             "/data/cypher" => Self::Cypher,
             "/data/sparql" => Self::Sparql,
-            table if rest::is_table(table) => Self::Rest,
+            path if rest::is_table(path) => Self::Rest,
+            path if whole::is_resource(path) => Self::JsonApi,
+            path if whole::is_entity_set(path) => Self::OData,
             _ => return None,
         })
     }
@@ -44,7 +51,7 @@ impl Surface {
         };
         let surface = Self::at(path)?;
         let asked = match surface {
-            Self::Rest => by_get,
+            Self::Rest | Self::JsonApi | Self::OData => by_get,
             Self::Sparql => by_get == string,
             Self::GraphQl | Self::Sql | Self::Cypher => !by_get && !string,
         };
@@ -265,20 +272,36 @@ impl<'a> Ask<'a> {
     }
 
     /// As `read`, from a request's target, its headers (names in any case) and its body apart: a
-    /// REST read, and a target with a query string, is a `GET`'s, any other a `POST`'s.
+    /// REST, JSON:API or OData read, and a target with a query string, is a `GET`'s, any other a `POST`'s.
     pub fn of(target: &'a str, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
         let (path, query) = match target.split_once('?') {
             Some((path, query)) => (path, Some(query)),
             None => (target, None),
         };
         let surface = Surface::at(path)?;
-        if surface == Surface::Rest {
-            let headers = Headers::of(sent, plain_json)?;
+        if matches!(surface, Surface::Rest | Surface::JsonApi | Surface::OData) {
+            let accepts = match surface {
+                Surface::JsonApi => whole::accepts_jsonapi,
+                Surface::OData => |_: &str| true, // it writes one form, whatever is accepted
+                _ => plain_json,
+            };
+            let headers = Headers::of(sent, accepts)?;
             // Its stats are Python's to collect.
             if headers.stats.is_some() || !body.is_empty() {
                 return None;
             }
-            return Some(Self { surface, target, got: true, headers, body: rest::body(target)? });
+            let body = match surface {
+                Surface::JsonApi => {
+                    let refused = |(name, value): &(&str, &str)| name.eq_ignore_ascii_case("content-type") && whole::may_be_refused(value);
+                    if sent.iter().any(refused) {
+                        return None;
+                    }
+                    whole::jsonapi(target)?
+                }
+                Surface::OData => whole::odata(target, headers.host)?,
+                _ => rest::body(target)?,
+            };
+            return Some(Self { surface, target, got: true, headers, body });
         }
         if surface == Surface::Sparql {
             let headers = Headers::of(sent, |_| true)?;
@@ -293,7 +316,7 @@ impl<'a> Ask<'a> {
         }
         let headers = Headers::of(sent, plain_json)?;
         let body = match surface {
-            Surface::Sparql | Surface::Rest => unreachable!("read above"),
+            Surface::Sparql | Surface::Rest | Surface::JsonApi | Surface::OData => unreachable!("read above"),
             Surface::GraphQl => json::body(body)?,
             // The stats of these are Python's to collect.
             Surface::Sql | Surface::Cypher if !says_json(sent) || headers.stats.is_some() => return None,

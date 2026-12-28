@@ -5,7 +5,7 @@
 // HTTP the third: SQL's, with a document and an encoder of its own (json_encoder's graph.rs).
 //
 // It answers a `POST` to `/data/graphql`, `/data/sql` or `/data/cypher`, a SPARQL query (sparql.rs) or a `GET` of a
-// REST table (rest.rs) whose plan is kept, on the listener's thread, without the GIL:
+// REST table (rest.rs), a JSON:API resource or an OData entity set (whole.rs) whose plan is kept, on the listener's thread, without the GIL:
 // the principal (ops_token), the plan (ops_plans), each root field's values (ops_bind), its
 // statement (ops_pgexec), its rows as JSON (json_encoder) and its audit records (ops_audit). A read
 // that opted into the response cache is answered by the answer kept there (ops_redis). It
@@ -28,6 +28,8 @@ mod http;
 mod json;
 #[cfg(unix)]
 mod rest;
+#[cfg(unix)]
+mod whole;
 #[cfg(unix)]
 mod sending;
 #[cfg(unix)]

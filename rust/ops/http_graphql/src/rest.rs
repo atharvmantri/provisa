@@ -35,13 +35,15 @@ pub fn is_table(path: &str) -> bool {
     let Some((domain, table)) = path.strip_prefix(PREFIX).and_then(|names| names.split_once('/')) else {
         return false;
     };
-    let plain = |name: &str| {
-        !name.is_empty()
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'~'))
-    };
-    plain(domain) && plain(table)
+    is_plain(domain) && is_plain(table)
+}
+
+/// Whether `name` is of characters no URL escapes.
+pub fn is_plain(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'~'))
 }
 
 /// The read `target` asks for, its document the target without its filter, then the filter; None
@@ -57,7 +59,8 @@ pub fn body(target: &str) -> Option<Body<'_>> {
     }
     let (mut query, mut said, mut filter) = (path.to_string(), Vec::new(), None);
     for pair in string.split('&').filter(|_| !string.is_empty()) {
-        let (name, value) = pair.split_once('=')?;
+        // One with no `=` is blank.
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         if said.contains(&name) {
             return None;
         }
@@ -172,6 +175,7 @@ mod tests {
         assert_eq!(same.query, body("/data/rest/s/o?limit=1&filter=[]").unwrap().query);
         assert_ne!(same.query, body("/data/rest/s/o?limit=1").unwrap().query);
         assert_eq!(body("/data/rest/s/o").unwrap().query, "/data/rest/s/o");
+        assert_eq!(body("/data/rest/s/o?aggregate").unwrap().query, "/data/rest/s/o?aggregate");
         assert_eq!(filter("/data/rest/s/o"), Some((String::new(), Vec::new())));
         assert_eq!(filter("/data/rest/s/o?filter="), Some((String::new(), Vec::new())));
     }
@@ -180,7 +184,6 @@ mod tests {
     fn what_python_reads_otherwise_is_python_s() {
         for string in [
             "?",
-            "?limit",
             "?limit=1&",
             "?limit=1&limit=1",
             "?filter=[]&filter=[]",

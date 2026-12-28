@@ -92,10 +92,20 @@ _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
 _SPARQL_PATH = "/data/sparql"
-#: What the path of each table read over REST begins with.
 REST_PATH = "/data/rest"
+JSONAPI_PATH = "/data/jsonapi"
+ODATA_PATH = "/data/odata"
+#: What the path of each table read by GET begins with, and the media type of its answer, as the
+#: route's Response names it, in the adapter's order.
+TABLE_MEDIA = {
+    REST_PATH: b"application/json",
+    JSONAPI_PATH: b"application/vnd.api+json",
+    ODATA_PATH: b"application/json;odata.metadata=minimal",
+}
+#: The paths of the reads asked by one document's POST.
+_POSTED = (_PATH, "/data/sql", "/data/cypher")
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql", "/data/cypher", _SPARQL_PATH, REST_PATH)
+_PATHS = (*_POSTED, _SPARQL_PATH, *TABLE_MEDIA)
 #: The media type of each form a SPARQL answer is written in, in the adapter's order
 #: (sparql_query.results.RESULT_FORMATS), as the route's Response names it.
 SPARQL_MEDIA = (
@@ -303,9 +313,8 @@ class _Serving:
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
-        graphql, sql, cypher, rest = (
-            self._answers_at(state, path) for path in _PATHS if path != _SPARQL_PATH
-        )
+        graphql, sql, cypher = (self._answers_at(state, path) for path in _POSTED)
+        tables = [self._answers_at(state, path, media) for path, media in TABLE_MEDIA.items()]
         sparql = [self._answers_at(state, _SPARQL_PATH, media) for media in SPARQL_MEDIA]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
@@ -319,7 +328,7 @@ class _Serving:
                 org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
                 self._front = None
             if self._front != front:
-                published = self._built(state, front, graphql, sql, cypher, sparql, rest)
+                published = self._built(state, front, graphql, sql, cypher, sparql, tables)
                 if published is None:
                     return False
                 self.adapter.publish(published)
@@ -394,8 +403,14 @@ class _Serving:
         CORS policy's."""
         from provisa.api.middleware.cors import headers_to
         from provisa.api.middleware.response_headers import WARNINGS_HEADER, request_headers
+        from provisa.api.odata.headers import odata_headers
 
-        own = [*self.facts.headers, *answer, *request_headers(state, path)]
+        own = [
+            *self.facts.headers,
+            *answer,
+            *odata_headers(path),
+            *request_headers(state, path),
+        ]
         if warned is not None:
             own.append((WARNINGS_HEADER, warned))
         return _parts(own), _parts(headers_to(_ORIGIN, own))
@@ -408,7 +423,7 @@ class _Serving:
         sql: http_graphql.Answers,
         cypher: http_graphql.Answers,
         sparql: list[http_graphql.Answers],
-        rest: http_graphql.Answers,
+        tables: list[http_graphql.Answers],
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -431,6 +446,7 @@ class _Serving:
             runtime = state.org_registry.get(org_id)
             if runtime is not None and runtime.model_stamp is not None:
                 orgs.append((org, runtime.model_stamp))
+        rest, jsonapi, odata = tables
         return http_graphql.Front(
             orgs,
             home=front.home,
@@ -441,6 +457,8 @@ class _Serving:
             cypher=cypher,
             sparql=sparql,
             rest=rest,
+            jsonapi=jsonapi,
+            odata=odata,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -979,7 +997,8 @@ ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application
 
 
 def answer_headers(media: bytes = b"application/json") -> list[tuple[bytes, bytes]]:
-    """Those of ``/data/sql``, ``/data/cypher``, ``/data/sparql`` and ``/data/rest``, whose document goes whole
+    """Those of ``/data/sql``, ``/data/cypher``, ``/data/sparql`` and
+    of each table read by GET, whose document goes whole
     behind its length, in ``media``."""
     return [(b"x-provisa-cache", b"MISS"), (b"content-length", LENGTH), (b"content-type", media)]
 
@@ -1011,7 +1030,7 @@ async def observe(raw_request: Request) -> Observed | None:
 
 
 async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B | None:
-    """The current request to ``path`` (or, for REST's, under it) as ``kind``, when the adapter may be given its next like:
+    """The current request to ``path`` (or, of a table read by GET, under it) as ``kind``, when the adapter may be given its next like:
     called before anything is decided for it. Binds the failure the adapter met, when it handed
     this request over."""
     if _serving is None or not _serving.serving:
@@ -1020,8 +1039,8 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
 
     scope = raw_request.scope
     by_get, string = scope["method"] == "GET", scope["query_string"]
-    if path == REST_PATH:
-        asked = by_get and scope["path"].startswith(f"{REST_PATH}/")
+    if path in TABLE_MEDIA:
+        asked = by_get and scope["path"].startswith(f"{path}/")
     else:
         # A SPARQL query may be asked with GET too, in its query string (SPARQL 1.1 Protocol).
         asked = scope["path"] == path and (

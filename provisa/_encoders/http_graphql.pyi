@@ -140,6 +140,20 @@ class Field:
         aggregate named ``alias``. The rest as the constructor's."""
 
     @staticmethod
+    def of_document(
+        template: Template,
+        lender: Lender[Any],
+        document: object,
+        read: list[tuple[int, int]],
+        *,
+        to_one: dict[str, str],
+        cut_at: int | None,
+        record: object | None,
+    ) -> Field:
+        """The whole answer of a JSON:API or OData read, written by ``document``
+        (``provisa._encoders.json.Document``). The rest as the constructor's."""
+
+    @staticmethod
     def by_python(
         open: bytes,
         template: Template,
@@ -426,7 +440,8 @@ class Front:
     answers; nothing of an answer is sent before they are read. ``graphql``, ``sql`` and
     ``cypher``: how the requests to ``/data/graphql``, ``/data/sql`` and ``/data/cypher`` are
     answered; ``sparql``: those to ``/data/sparql``, in each form of answer (JSON, XML, CSV,
-    TSV); ``rest``: those of a table under ``/data/rest``."""
+    TSV); ``rest``: those of a table under ``/data/rest``;
+        ``jsonapi`` and ``odata``: those under ``/data/jsonapi`` and ``/data/odata``."""
 
     def __new__(
         cls,
@@ -440,6 +455,8 @@ class Front:
         cypher: Answers,
         sparql: list[Answers],
         rest: Answers,
+        jsonapi: Answers,
+        odata: Answers,
         batch_rows: int,
         dated: bool,
         access_log: bool,

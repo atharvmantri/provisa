@@ -18,7 +18,7 @@ use crate::pgraw::PgRead;
 use crate::pyval::Error;
 pub use crate::pyval::P as Plain;
 pub use crate::rows::Kind;
-use crate::{sparql, spec_of, surfaces, ColumnTuple, Source};
+use crate::{sparql, spec_of, surfaces, ColumnTuple, Document, Source, Writes};
 
 /// The rows taken from the source at a time. A row with a list PostgreSQL wrote as JSON has no
 /// bound of its own, so few of those are.
@@ -40,6 +40,9 @@ enum Shape {
     Aggregate(String),
     /// A REST read's aggregate: the object under this name alone.
     RestAggregate(String),
+    /// A whole document of a JSON:API or OData read (`crate::Document`), and whether it is of one row,
+    /// which Python answers otherwise when there is none.
+    Document(Arc<Writes>, bool),
     /// A Cypher read's rows (graph.rs), with the numbers its nodes and relationships have.
     Graph(graph::Rows, Arc<graph::Numbers>),
     /// A SPARQL SELECT's or ASK's answer, the whole document (sparql.rs).
@@ -149,10 +152,18 @@ impl KeptField {
         Self::shaped(columns, shape, read)
     }
 
+    /// The document of a JSON:API or OData read.
+    pub fn of_document(document: &Document, read: Vec<(u32, Kind)>) -> Self {
+        Self::over(document.spec.clone(), Shape::Document(document.writes.clone(), document.of_one), read)
+    }
+
     fn shaped(columns: &Bound<'_, PyAny>, shape: Shape, read: Vec<(u32, Kind)>) -> PyResult<Self> {
-        let spec = spec_of(columns.extract::<Vec<ColumnTuple>>()?);
+        Ok(Self::over(spec_of(columns.extract::<Vec<ColumnTuple>>()?), shape, read))
+    }
+
+    fn over(spec: Vec<Col>, shape: Shape, read: Vec<(u32, Kind)>) -> Self {
         let json = (0..).zip(&spec).filter(|(_, c)| matches!(c.mode, Mode::Json(_) | Mode::Built { .. })).map(|(j, _)| j).collect();
-        Ok(Self { spec, shape, columns: read, json })
+        Self { spec, shape, columns: read, json }
     }
 
     /// The most rows a result given to `KeptWriter::push` may hold.
@@ -170,7 +181,7 @@ impl KeptField {
         let state = match &self.shape {
             Shape::Rows(limit, depth) => State::Rows(Box::new(FieldWriter::open_at(self.spec.clone(), *limit, *depth))),
             Shape::One => State::One(Box::new(FieldWriter::open(self.spec.clone(), None)), Vec::new()),
-            Shape::Aggregate(_) | Shape::RestAggregate(_) => State::Aggregate(Vec::new()),
+            Shape::Aggregate(_) | Shape::RestAggregate(_) | Shape::Document(..) => State::Whole(Vec::new()),
             Shape::Graph(..) => State::Graph(0),
             Shape::Sparql(_) => State::Sparql(None),
         };
@@ -182,8 +193,8 @@ enum State {
     Rows(Box<FieldWriter>),
     /// One object, written once it is known to be the only one.
     One(Box<FieldWriter>, Vec<u8>),
-    /// Computed from every row at once.
-    Aggregate(Vec<Arc<RawResult>>),
+    /// Written from every row at once.
+    Whole(Vec<Arc<RawResult>>),
     /// How many rows are written.
     Graph(u64),
     /// How many rows are written, once the document is begun.
@@ -195,7 +206,7 @@ pub struct KeptWriter {
     field: Arc<KeptField>,
     zone: Option<Box<str>>,
     state: State,
-    /// An aggregate's rows given as values (`push_values`).
+    /// The rows given as values of what is written from all of them (`push_values`).
     values: Vec<Vec<Vec<Plain<'static>>>>,
 }
 
@@ -234,7 +245,7 @@ impl KeptWriter {
                 let batches = self.field.read(std::slice::from_ref(rows), self.zone.as_deref())?;
                 held.append(&mut writer.push(&batches)?);
             }
-            State::Aggregate(held) => held.push(rows.clone()),
+            State::Whole(held) => held.push(rows.clone()),
             State::Graph(written) => {
                 let Shape::Graph(columns, numbers) = &self.field.shape else { unreachable!("a graph's state") };
                 if *written == 0 {
@@ -270,7 +281,7 @@ impl KeptWriter {
         match &mut self.state {
             State::Rows(writer) => out.append(&mut writer.push(&batches(columns)?)?),
             State::One(writer, held) => held.append(&mut writer.push(&batches(columns)?)?),
-            State::Aggregate(_) => self.values.push(columns),
+            State::Whole(_) => self.values.push(columns),
             State::Graph(..) | State::Sparql(_) => unreachable!("a graph is read from libpq alone"),
         }
         Ok(())
@@ -294,7 +305,7 @@ impl KeptWriter {
                 }
                 Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
-            State::Aggregate(held) => {
+            State::Whole(held) => {
                 let batches = if held.is_empty() {
                     Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
                 } else {
@@ -304,7 +315,13 @@ impl KeptWriter {
                 match &self.field.shape {
                     Shape::Aggregate(alias) => out.append(&mut surfaces::graphql_aggregate(&batches, spec, alias)?),
                     Shape::RestAggregate(alias) => surfaces::rest_aggregate(&batches, spec, alias, out)?,
-                    _ => unreachable!("an aggregate's state"),
+                    Shape::Document(_, true) if batches.iter().all(|b| b.rows == 0) => return Err(Unwritten::Python),
+                    Shape::Document(writes, _) => {
+                        let (mut body, truncated) = writes(&batches, spec)?;
+                        out.append(&mut body);
+                        return Ok(KeptRows { truncated, ..KeptRows::default() });
+                    }
+                    _ => unreachable!("written as its rows come"),
                 }
                 Ok(KeptRows::default())
             }

@@ -522,7 +522,7 @@ PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 
 
 ## 8. The core and its fronts
 
-The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second, Cypher over HTTP the third, SPARQL the fourth and REST the fifth. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
+The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second, Cypher over HTTP the third, SPARQL the fourth, REST the fifth, JSON:API the sixth and OData the seventh. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
 
 ### What the core does
 
@@ -690,9 +690,31 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 | A parameter the endpoint does not read (`domains`, `role`), or one sent twice | The middleware may read it, or Python takes the last |
 | A path or a parameter's name that is escaped, a byte that should have been, a `filter` that is not a JSON list of objects | Python reads it by rules of its own |
 | A read of a federated or an API source | Not one statement of PostgreSQL's |
+| A read that nests a list: a to-many relationship's rows, a group's (`includeNodes`) | The role's row limit bounds each list (REQ-005), and Python looks whether it was cut |
 | An answer of the response cache | The endpoint keeps no encoded form of it |
 
 MEASURED_HERE
+
+### The JSON:API and OData fronts
+
+`GET /data/jsonapi/{domain}/{table}` (and one resource, `/{id}` after it), and `GET /data/odata/{set}` (and a navigation, `{set}({key})/{name}`), are read by `rust/ops/http_graphql/src/whole.rs` and served by the same statement path. `provisa/api/http_documents.py` keeps a read, as `http_rest.py` does `[code]`. `tests/unit/test_http_documents_adapter.py` compares both paths.
+
+**What is kept.** A read of one statement, under the rules of the REST front: a page of resources with those it includes, one resource, an aggregate or groups; a page of an entity set with its expansions, or a navigation.
+
+- **Its name** is its target as it was sent, and for OData the `Host` too. The document's links repeat the query string, and OData's name the service by its host. So these reads bind no value: one that differs in a filter's value is kept apart.
+- **Its answer** is written by the document its router wrote it by (`json_encoder::Document`), which holds everything but the rows. Python's own answer is the same object given its batches, so there is one writer.
+
+**What stays Python's**, beyond the REST front's list:
+
+| Request or read | Why |
+|---|---|
+| `page[total]=true`, `$count` | Two statements |
+| `$top=0`, `$metadata`, the service document, `openapi.json` | No statement |
+| One resource, or a navigation, whose row is gone | Python answers 404 |
+| A read a replica's old copy may answer | The document says so before its rows |
+| An `Accept` or `Content-Type` of JSON:API's own type with a parameter, or an `Accept` that names any other type but `*/*` and `application/*` | Python negotiates it |
+
+MEASURED_DOCS
 
 ## 9. What each job can rely on
 

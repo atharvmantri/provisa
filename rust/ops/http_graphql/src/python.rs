@@ -1065,6 +1065,25 @@ mod here {
             Ok(Self { open, template, runs, cut_at, replicas, record, stats: None })
         }
 
+        /// The whole answer of a JSON:API or OData read (`json_encoder::Document`). `to_one` as the
+        /// constructor's.
+        #[staticmethod]
+        #[pyo3(signature = (template, lender, document, read, *, to_one, cut_at, record))]
+        fn of_document(
+            template: Py<PyTemplate>,
+            lender: Py<PyLender>,
+            document: &json_encoder::Document,
+            read: Vec<(u32, Kind)>,
+            to_one: HashMap<String, String>,
+            cut_at: Option<u64>,
+            record: Option<Py<PyAny>>,
+        ) -> Self {
+            let field = Arc::new(KeptField::of_document(document, read));
+            let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
+            let encoder = Arc::new(Written { field, to_one });
+            Self { open: Vec::new(), template, runs: Runner::Pg { lender, encoder }, cut_at, replicas: self::replicas(Vec::new()), record, stats: None }
+        }
+
         /// A root field read from a SQLite `file` (REQ-2444) with `sql`, whose values are `$1`,
         /// `$2` ... as `template` holds them; the rest as the constructor's.
         #[staticmethod]
@@ -1247,7 +1266,7 @@ mod here {
                 None => Reads::Fields(fields),
                 Some((tail, constants, says_warnings, close)) => {
                     let (Some(read), true) = (fields.pop(), fields.is_empty()) else {
-                        return Err(PyValueError::new_err("a SQL, Cypher, SPARQL or REST read is one statement's"));
+                        return Err(PyValueError::new_err("a read of any front but GraphQL's is one statement's"));
                     };
                     let constants = constants.into_iter().map(|(name, text)| (name.into(), text.into())).collect();
                     let (tail, close) = (tail.into(), close.into());
@@ -1392,7 +1411,7 @@ mod here {
         }
     }
 
-    /// What follows a SQL, Cypher, SPARQL or REST read's rows, the role's own values of the session
+    /// What follows the rows of a read of any front but GraphQL's, the role's own values of the session
     /// variables it reads, whether its document says its warnings, and its end.
     type StatementParts = (Vec<u8>, Vec<(String, String)>, bool, Vec<u8>);
 
@@ -1446,7 +1465,7 @@ mod here {
         home: Arc<str>,
         secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
-        answers: [Answers; 8],
+        answers: [Answers; 10],
         batch_rows: u64,
         dated: bool,
         access_log: bool,
@@ -1456,7 +1475,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, rest, batch_rows, dated, access_log, rates))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, rest, jsonapi, odata, batch_rows, dated, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -1468,6 +1487,8 @@ mod here {
             cypher: &PyAnswers,
             sparql: [PyRef<'_, PyAnswers>; 4],
             rest: &PyAnswers,
+            jsonapi: &PyAnswers,
+            odata: &PyAnswers,
             batch_rows: u64,
             dated: bool,
             access_log: bool,
@@ -1490,6 +1511,8 @@ mod here {
                     csv.0.clone(),
                     tsv.0.clone(),
                     rest.0.clone(),
+                    jsonapi.0.clone(),
+                    odata.0.clone(),
                 ],
                 batch_rows,
                 dated,

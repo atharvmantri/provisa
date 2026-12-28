@@ -31,6 +31,7 @@ from provisa import otel_compat
 from provisa.api import (
     build_after_answer,
     http_cypher,
+    http_documents,
     http_graphql,
     http_rest,
     http_sparql,
@@ -51,7 +52,14 @@ class _Last(logging.Handler):
 
 
 # Why a read was not kept, in the server's log and in its state.
-for _front in ("http_graphql", "http_sql", "http_cypher", "http_sparql", "http_rest"):
+for _front in (
+    "http_graphql",
+    "http_sql",
+    "http_cypher",
+    "http_sparql",
+    "http_rest",
+    "http_documents",
+):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
@@ -87,13 +95,14 @@ _begun_rest = http_rest.begun
 
 
 async def _rest_begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
-    """As :func:`_begun_where_kept`, of a REST read: none where KEPT_READS_NO_REST is set."""
+    """As :func:`_begun_where_kept`, of a table read by GET: none where KEPT_READS_NO_REST is set."""
     if os.environ.get("KEPT_READS_NO_REST") == "1" or "baggage" in raw_request.headers:
         return None
     return await _begun_rest(raw_request, path, kind)
 
 
 http_rest.begun = _rest_begun_where_kept  # type: ignore[assignment]
+http_documents.begun = _rest_begun_where_kept  # type: ignore[assignment]
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -308,10 +317,14 @@ async def _signals(request: Request) -> JSONResponse:
     """The server spans of the requests to ``path`` (GraphQL's when it names none) by ``method``
     (POST when it names none), newest first, and what was counted."""
     method = request.query_params.get("method", "POST")
-    name = f"{method} {request.query_params.get('path', '/data/graphql')}"
+    path = request.query_params.get("path", "/data/graphql")
     # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
     assert otel_setup.spans_handed_on()
-    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
+    spans = [
+        s
+        for s in otel_setup.span_buffer.recent()
+        if s["name"].split(" ")[0] == method and s["attrs"].get("http.target") == path
+    ]
     return JSONResponse({"spans": spans, "counted": _counted.given})
 
 
