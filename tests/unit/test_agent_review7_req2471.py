@@ -211,15 +211,62 @@ async def test_lists_loosened_and_restored_inside_one_run_withhold_its_words(
     assert SECRET not in json.dumps(said)
 
 
+async def test_lists_tightened_inside_one_run_and_left_tight_withhold_its_words(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    """Control: the lists tightened after the read and left so, with no save stamp moved: the
+    fingerprint differs, and the words are withheld."""
+    read = mcp_tools.run_sql
+
+    async def tightened_after_the_read(*args, **kwargs):
+        try:
+            return await read(*args, **kwargs)
+        finally:
+            desk.governance.entitlement_mask = _mask({"id"})
+
+    monkeypatch.setattr(mcp_tools, "run_sql", tightened_after_the_read)
+    await desk.approve()
+    model.script([("run_sql", {"sql": "SELECT * FROM sales.stock"})], f"Stock {SECRET}.")
+    await desk.fire()
+    [said] = [a for a in await desk.kept() if a["outcome"] == approvals.SAID]
+    assert said["withheld"] is True
+    assert SECRET not in json.dumps(said)
+
+
+async def test_a_trigger_on_a_name_spelled_otherwise_than_registered_is_refused(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+):
+    """Control (review 6, N6): ``PG.SALES.STOCK`` is not the registered ``pg.sales.stock``; the
+    trigger fails closed and the agent does nothing."""
+    await desk.approve()
+    model.script([("run_sql", {"sql": "SELECT * FROM sales.stock"})], "Done.")
+    record = await desk.fire(on_table="PG.SALES.STOCK")
+    assert record.outcome == "refused"
+    assert desk.ran == []
+
+
+class _Routed:
+    """A state that routes the governed model to the bound org's runtime, as AppState does."""
+
+    schema_boot_id = "boot"
+    schema_version = 3
+
+    def __init__(self, runtime: OrgRuntime) -> None:
+        self._runtime = runtime
+
+    def _active_runtime(self) -> OrgRuntime:
+        return self._runtime
+
+
 def test_a_save_put_in_force_at_once_moves_the_models_version():
     """``model_now`` reads the stamps a save of each SAVED_AT_ONCE part leaves on the model in
-    force: a save that restores what an earlier one loosened still moves it on."""
+    force of the bound org's runtime: a save that restores what an earlier one loosened still
+    moves it on, with no rebuild."""
     runtime = OrgRuntime(org_id="acme")
-    state = SimpleNamespace(
-        schema_boot_id="boot",
-        schema_version=3,
-        saved_at=runtime.served_model.saved_at,
-    )
+    state = _Routed(runtime)
     before = standing_approval.model_now(state)
     for part in SAVED_AT_ONCE - {"idp_entitlements"}:
         assert runtime.save_read({part: getattr(runtime.served_model, part)}, 5) is None
@@ -230,3 +277,4 @@ def test_a_save_put_in_force_at_once_moves_the_models_version():
         before = restored
     assert runtime.save_idp_lists("alice", None, 7) is None
     assert standing_approval.model_now(state) != before
+    assert state.schema_version == 3
