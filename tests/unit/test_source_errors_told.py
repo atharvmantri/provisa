@@ -977,16 +977,25 @@ def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
 
 
 @pytest.mark.parametrize(
-    ("sql", "rows"),
+    ("sql", "rows", "words"),
     [
-        ("SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t", "('abc')"),
-        ("SELECT extract(year FROM x) FROM t", "(TIMESTAMP 'infinity')"),
+        (
+            "SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t",
+            "('abc')",
+            "regexp_replace does not read this value",
+        ),
+        (
+            "SELECT extract(year FROM x) FROM t",
+            "(TIMESTAMP 'infinity')",
+            "extract() of an infinite value that is no literal has no form on duckdb",
+        ),
     ],
 )
-def test_a_refusal_by_name_over_a_table_is_told_by_its_condition(sql, rows):
-    """REQ-2236's refusal names a function, which a statement can choose by what a row holds."""
+def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
+    """REQ-2236's refusal names a function, and no value: a constant the statement writes, told in
+    its words wherever the statement reads (REQ-2087, REQ-2167, amended 2026-12-26)."""
     said = _raised_by_duckdb(sql, rows)
-    assert (said.sqlstate, str(said)) == ("0A000", "feature not supported (SQLSTATE 0A000)")
+    assert (said.sqlstate, str(said)) == ("0A000", words)
 
 
 def _size_refusal(column: str, table: str, data_type: str) -> str:

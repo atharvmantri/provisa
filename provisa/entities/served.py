@@ -50,6 +50,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.naming import domain_to_sql_name, junction_field_name, library_table_alias
+from provisa.compiler.stated_edges import STATED_BY
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
 from provisa.entities.model import ENTITIES_DOMAIN_ID, KEY_ROLE
@@ -405,10 +406,16 @@ def edge_relationships(
     listed = list(declarations)
     named = {e["name"] for e in entities}
     stated: dict[str, set[tuple[str, str, str]]] = {}
+    # What states each domain's edges of one type between two entities: each declaration's table
+    # and stating columns, which a role reads the edges by (``stated_edges.states_to``).
+    sources: dict[tuple[str, str, str, str], dict[tuple, dict]] = {}
     for d in listed:
-        stated.setdefault(d["domain_id"], set()).add(
-            (d["edge_type"], d["from_entity"], d["to_entity"])
-        )
+        key = (d["edge_type"], d["from_entity"], d["to_entity"])
+        stated.setdefault(d["domain_id"], set()).add(key)
+        source = {"table_id": d["table_id"], "stated_columns": list(d["stated_columns"])}
+        sources.setdefault((d["domain_id"], *key), {})[
+            (d["table_id"], tuple(d["stated_columns"]))
+        ] = source
     rels: list[dict] = []
     for domain_id in sorted(stated):
         edge_id = ids.get((EDGES, domain_id))
@@ -439,13 +446,14 @@ def edge_relationships(
                     name, domain_id, to_entity, several=reached[(name, from_entity)] > 1
                 ),
             )
-            rels.append(
-                rel.as_row(
-                    target_table_name=to_entity,
-                    via_table_name=EDGE_TABLE,
-                    naming_rules=naming_rules,
-                )
+            row = rel.as_row(
+                target_table_name=to_entity,
+                via_table_name=EDGE_TABLE,
+                naming_rules=naming_rules,
             )
+            # A role walks these edges only where it reads what states one of them.
+            row[STATED_BY] = list(sources[(domain_id, name, from_entity, to_entity)].values())
+            rels.append(row)
     return rels
 
 
