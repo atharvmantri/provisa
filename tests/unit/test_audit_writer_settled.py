@@ -11,7 +11,8 @@
 """No test leaves the next one a warning of the audit log (REQ-2410; tests/conftest.py
 ``_audit_writer_settled_between_tests``): neither a record its own store never took, which a stopped
 writer keeps in the data folder and the writer after it reports in every later health report, nor a
-process's writer that looked at that folder while the test had made it unusable."""
+file set aside there as damaged, nor a process's writer that looked at that folder while the test had
+made it unusable."""
 
 # Requirements: REQ-2410
 
@@ -43,7 +44,7 @@ def test_the_next_one(monkeypatch):
     async def still_there(_schema, _left):
         return False  # as an application whose control plane still has the org answers
 
-    assert not list(gap_files.folder().glob("*")), "records of the test before are kept"
+    assert gap_files.left_in(gap_files.folder()) == ({}, 0), "records of the test before are kept"
     looks = writer.AuditWriter(
         gap_files=gap_files.GapFiles(gap_files.folder(), lambda _schema: None, still_there),
         look_s=0.02,
@@ -65,7 +66,7 @@ def test_a_record_no_store_took_is_not_left_to_the_next_test(pytester: pytest.Py
 
     result.assert_outcomes(passed=2)
     assert writer.audit_writer().pending() == 0
-    assert not list(gap_files.folder().glob("*"))
+    assert gap_files.left_in(gap_files.folder()) == ({}, 0)
 
 
 _UNUSABLE = """
@@ -94,6 +95,36 @@ def test_the_next_one():
 def test_a_folder_a_test_made_unusable_is_not_reported_in_the_next_test(pytester: pytest.Pytester):
     pytester.makeconftest(_CONFTEST)
     pytester.makepyfile(test_unusable=_UNUSABLE)
+
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-p", "no:xdist")
+
+    result.assert_outcomes(passed=2)
+
+
+_DAMAGED = """
+from provisa.audit import gap_files, writer
+from provisa.audit.alerts import audit_warnings
+from tests.unit.test_audit_failure_level import _until
+
+
+def test_leaves_a_damaged_file():
+    folder = gap_files.folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "org_left.0.damaged").write_text("{")
+    writer.shutdown_audit_writer(0.0)
+    writer.start_audit_writer()  # it looks as it starts
+    _until(lambda: writer.kept_error() is not None)
+
+
+def test_the_next_one():
+    assert gap_files.left_in(gap_files.folder()) == ({}, 0)
+    assert audit_warnings() == []
+"""
+
+
+def test_a_file_set_aside_in_one_test_is_not_reported_in_the_next(pytester: pytest.Pytester):
+    pytester.makeconftest(_CONFTEST)
+    pytester.makepyfile(test_damaged=_DAMAGED)
 
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-p", "no:xdist")
 
