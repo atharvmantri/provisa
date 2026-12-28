@@ -23,8 +23,11 @@ catalog, the user, the password as the declared secret it is read from at each c
 value (provisa/codesource/credentials.py), and the tables. The tables come from the catalog's
 ``information_schema.columns`` (:func:`discover`), read at the save with the source's credential:
 each schema but ``information_schema`` (only the one ``database`` names, when it names one), every
-table its columns in their order. A table is the code's function of its own name, so two schemas
-holding a table of one name are refused by name: the source names its schema.
+table its columns in their order. A source that names its schema has each table as the code's
+function of the table's own name. A source that names only its catalog has each table as the
+function ``schema.table``, bound to its schema's relation (``@relation``, REQ-2486 (4)): the host
+lists it in that schema alone, under the table's name, so a table of one name in two schemas (a
+``tpch`` catalog's ``tiny.nation`` and ``sf1.nation``) is two tables, each read from its own.
 
 THE READS. A read's filters, order, limit and columns (its read context, REQ-2100) are compiled by
 :func:`compiled_read` into a Trino statement, a SQLGlot tree written in Trino's dialect (REQ-913),
@@ -55,7 +58,7 @@ if TYPE_CHECKING:
 #: The code's configuration: all a source's code directory holds.
 CONFIG_FILE = "trino_source.json"
 #: The fields the configuration gives; :func:`load_config` refuses one without any by name.
-CONFIG_FIELDS = ("server", "catalog", "user", "password", "tables")
+CONFIG_FIELDS = ("server", "catalog", "schema", "user", "password", "tables")
 #: The port the trino client reaches over https.
 TLS_PORT = 443
 #: A catalog's schema of its own metadata: never a schema of the source's tables.
@@ -162,24 +165,14 @@ def columns_statement(found: Coordinator) -> str:
     return tree.sql("trino")
 
 
-def tables_of(rows: list[tuple[str, str, str, str]]) -> dict[str, dict]:
-    """The tables ``rows`` (schema, table, column, Trino type) describe, by table name; two
-    schemas holding a table of one name are refused by name."""
+def tables_of(rows: list[tuple[str, str, str, str]], schema: str | None) -> dict[str, dict]:
+    """The tables ``rows`` (schema, table, column, Trino type) describe, by the function each is:
+    its table's name where the source names its ``schema``, else ``schema.table``."""
     tables: dict[str, dict] = {}
-    twice: set[str] = set()
-    for schema, table, column, data_type in rows:
-        held = tables.setdefault(table, {"schema": schema, "table": table, "columns": []})
-        if held["schema"] != schema:
-            twice.add(table)
-            continue
+    for held_in, table, column, data_type in rows:
+        name = table if schema is not None else f"{held_in}.{table}"
+        held = tables.setdefault(name, {"schema": held_in, "table": table, "columns": []})
         held["columns"].append({"name": column, "type": data_type})
-    if twice:
-        raise ConfigRefused(
-            "a Trino source's tables are named once in its catalog, and "
-            + ", ".join(sorted(twice))
-            + " are in more than one schema: name the schema in the source's database "
-            "('catalog/schema')"
-        )
     return dict(sorted(tables.items()))
 
 
@@ -216,15 +209,17 @@ async def discover(found: Coordinator, password: str | None) -> dict[str, dict]:
             if "nextUri" not in page:
                 break
             answer = await client.get(page["nextUri"])
-    return tables_of(rows)
+    return tables_of(rows, found.schema)
 
 
 def configuration(found: Coordinator, tables: dict[str, dict]) -> dict:
-    """The code's configuration: the coordinator, the user, the password as configured (its
-    reference, None where the source gives none) and the tables."""
+    """The code's configuration: the coordinator, the schema the source names (None: only its
+    catalog), the user, the password as configured (its reference, None where the source gives
+    none) and the tables."""
     return {
         "server": found.server,
         "catalog": found.catalog,
+        "schema": found.schema,
         "user": found.user,
         "password": found.password,
         "tables": tables,
@@ -244,7 +239,7 @@ def write_code(code_dir: Path, config: dict) -> Path:
     or a reference."""
     _checked(config)
     found = Coordinator(
-        config["server"], config["catalog"], None, config["user"], config["password"]
+        config["server"], config["catalog"], config["schema"], config["user"], config["password"]
     )
     held, _ = _held_password(found)
     written = dict(config)
@@ -316,10 +311,18 @@ def _table_export(config: dict, name: str, table: dict, row: str) -> dict:
         "rest": False,
         "type": {"kind": "ref", "name": "ReadContext"},
     }
+    from provisa.codesource.manifest import RELATION
+
+    # REQ-2486 (4): a source naming only its catalog binds each table to its schema's relation.
+    bound = (
+        []
+        if config["schema"] is not None
+        else [{"tag": RELATION, "text": json.dumps([table["schema"], table["table"]])}]
+    )
     return {
         "name": name,
         "tags": ["table"],
-        "tag_arguments": [],
+        "tag_arguments": bound,
         "description": f"{config['catalog']}.{table['schema']}.{table['table']}",
         "signatures": [
             {

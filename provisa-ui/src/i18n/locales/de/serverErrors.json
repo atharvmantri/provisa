@@ -631,7 +631,8 @@
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
       "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
-      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}"
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
+      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

@@ -192,6 +192,8 @@ async def plane(monkeypatch, control_plane):
         await store.create_entity(conn, region, by="u-entity_steward")
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
+    # None of the plane's tables is in a build: SERVED below says what a reader is served.
+    monkeypatch.setattr(appmod.state, "tables", [], raising=False)
     monkeypatch.setattr(appmod.state, "role_build_inputs", {"withdrawn_tables": []}, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
     # The columns the last build serves a role reaching the gleif domain.

@@ -631,7 +631,8 @@
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
       "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
-      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}"
+      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
+      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

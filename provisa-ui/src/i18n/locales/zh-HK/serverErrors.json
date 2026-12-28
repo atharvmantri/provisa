@@ -631,7 +631,8 @@
       "log_not_attached": "日誌未附加到資料來源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日誌現在歸資料來源 {{source}} 所有",
       "table_is_a_sources_log": "資料表 '{{name}}' 是資料來源 {{source}} 的日誌：請在該資料來源中關閉日誌",
-      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}"
+      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}",
+      "view_calls_agent": "未儲存：檢視 {{view}} 調用了代理 {{agent}}，而檢視不能調用代理。請在讀取該檢視的語句中詢問代理。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
