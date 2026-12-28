@@ -52,6 +52,7 @@ _ROLE = "org_admin"
 _ORG = "neo4j_login_e2e"
 _USER = "neo4j"
 _PASSWORD = f"graph-{uuid.uuid4().hex}"
+_VAULTED = "${secret:graph_login}"
 _WRONG = f"other-{uuid.uuid4().hex}"
 _LABEL = "LoginAdopter"
 _SEED = [(1, "Sara Kim"), (2, "Tom Evans"), (3, "Amy Zhao")]
@@ -254,6 +255,7 @@ def server(login_port, open_port, certificate, tmp_path_factory):
     )
     srv.start(timeout=240)
     try:
+        _secret(srv, "graph_login", _PASSWORD)
         yield srv
     finally:
         srv.stop_process()
@@ -389,14 +391,14 @@ def test_an_edit_moves_the_tables_already_registered(server, login_port, https_p
     """No table is registered again: the next read goes to the address just saved, and the login
     no longer to the old one; ticking HTTPS is such an edit."""
     with _listening(_old_answer) as (old_port, seen):
-        _saved(server, f"createSource({_form('moved-graph', old_port, _PASSWORD)})")
+        _saved(server, f"createSource({_form('moved-graph', old_port, _VAULTED)})")
         _register(server, "moved-graph", "moved_adopter")
         resp = _sql(server, "moved_adopter")
         assert resp.status_code == 200, resp.text
         assert resp.json()["data"]["sql"] == _OLD_ROWS
         assert seen
         for port, https in ((login_port, False), (https_port, True)):
-            _saved(server, f"updateSource({_form('moved-graph', port, _PASSWORD, https=https)})")
+            _saved(server, f"updateSource({_form('moved-graph', port, _VAULTED, https=https)})")
             seen.clear()
             resp = _sql(server, "moved_adopter")
             assert resp.status_code == 200, resp.text
@@ -405,7 +407,7 @@ def test_an_edit_moves_the_tables_already_registered(server, login_port, https_p
 
 
 def test_a_source_with_https_ticked_is_read_over_https(server, https_port):
-    _saved(server, f"createSource({_form('tls-graph', https_port, _PASSWORD, https=True)})")
+    _saved(server, f"createSource({_form('tls-graph', https_port, _VAULTED, https=True)})")
     previewed = _preview(server, "tls-graph")
     assert previewed["error"] is None, previewed
     assert previewed["rows"] == _ROWS
@@ -417,7 +419,7 @@ def test_a_source_with_https_ticked_is_read_over_https(server, https_port):
 
 def test_no_login_is_sent_to_a_http_address_with_https_ticked(server):
     with _listening(_old_answer) as (port, seen):
-        _saved(server, f"createSource({_form('plain-graph', port, _PASSWORD, https=True)})")
+        _saved(server, f"createSource({_form('plain-graph', port, _VAULTED, https=True)})")
         assert _preview(server, "plain-graph")["error"]
         _register(server, "plain-graph", "plain_adopter")
         assert _sql(server, "plain_adopter").status_code >= 400
