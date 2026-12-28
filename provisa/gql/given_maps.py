@@ -52,6 +52,8 @@ class MapKey:
     zone: str | None = None
     #: Some map gives it null.
     nulls: bool = False
+    #: A point, held as its list (spatial.SQL_TYPE): read back as the point it is.
+    point: bool = False
 
 
 def holds_map(value: object) -> bool:

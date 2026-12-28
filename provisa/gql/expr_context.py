@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import temporal, virtual
+from provisa.gql import spatial, temporal, virtual
 from provisa.gql.given_maps import MapKey, holds_map, holds_nothing, key_types
 from provisa.gql.label_map import (
     LABELS_COLUMN,
@@ -903,6 +903,10 @@ class TranslatorExprContext:
             # The zone it names, which a node it is written to keeps (REQ-2173, REQ-2176), as a
             # client's date time in a map keeps its own (given_maps.key_types).
             return MapKey(temporal.SQL_TYPES[kind], zone=self.temporal_zone(expr))
+        if kind == temporal.DURATION:
+            return MapKey(temporal.SQL_TYPES[kind])
+        if kind == spatial.POINT:
+            return MapKey(spatial.SQL_TYPE, point=True)
         if isinstance(expr, Property) and isinstance(expr.obj, Variable):
             registered = self.property_type(exp.column(expr.obj.name), expr.name)
             if registered is not None and _MAP_VALUE_TYPE.fullmatch(registered.strip()):
@@ -1338,6 +1342,8 @@ class TranslatorExprContext:
         from provisa.gql import temporal
 
         key = self.map_key(node)
+        if key is not None and key.point:
+            return spatial.POINT
         if key is not None:
             return temporal.kind_of_type(key.type) if key.type is not None else None
         if not isinstance(node.obj, Variable):

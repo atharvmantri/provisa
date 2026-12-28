@@ -187,11 +187,17 @@ async def write(
     alone, nor a SET, REMOVE or DELETE that reached nothing: replayed, either would write the
     model's rows. One that fails leaves the session as it was (:func:`undo`); model data it wrote
     before that stays written, and its error says so."""
+    from provisa.cypher.script import refuse_unwritten
+
     governed = done = False
 
     async def governed_write(text: str, values: dict[str, Any]) -> None:
         nonlocal governed, done
         governed = True
+        # The layer writes governed rows only beside the session's own part, which the script
+        # keeps: one it could not hold is refused before a model row is written. The session's
+        # part written before it is undone (undo), as a failed statement's is.
+        refuse_unwritten(statement, params)
         await run_write(text, values)
         done = True
 
@@ -424,9 +430,19 @@ async def _keep_statements(conn: Any, held: GraphSession) -> None:
     if held.cleared:
         await _forget(conn, held.user_id)
     if held.ran:
+        from provisa.encryption.runtime import encryption_service
+
+        sealed = encryption_service()
         await conn.execute_core(
             insert(statements).values(
-                [{"user_id": held.user_id, "statement": s, "params": p} for s, p in held.ran]
+                [
+                    {
+                        "user_id": held.user_id,
+                        "statement": sealed.encrypt(s.encode("utf-8")),
+                        "params": sealed.encrypt(json.dumps(p).encode("utf-8")),
+                    }
+                    for s, p in held.ran
+                ]
             )
         )
 
@@ -752,8 +768,18 @@ async def script(state: Any, user_id: str, claims: list[str]) -> str:
         .where(statements.c.user_id == user_id)
         .order_by(statements.c.id)
     )
+    from provisa.encryption.runtime import encryption_service
+
+    sealed = encryption_service()
     async with state.tenant_db.acquire() as conn:
-        return written((r.statement, r.params) for r in (await conn.read_alone(kept)).fetchall())
+        found = (await conn.read_alone(kept)).fetchall()
+    return written(
+        (
+            sealed.decrypt(bytes(r.statement)).decode("utf-8"),
+            json.loads(sealed.decrypt(bytes(r.params))),
+        )
+        for r in found
+    )
 
 
 # --- its end ------------------------------------------------------------------------------------
