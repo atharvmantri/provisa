@@ -80699,17 +80699,7 @@
   feature: roles-and-capabilities-join-guard
   priority: SHOULD
   type: behavioral
-  description: 'One endpoint, given any two registered tables, returns the valid paths that connect them,
-    and it is the only place paths are computed: the MCP server''s tool calls it and the relationship guard''s
-    refusal (REQ-1956) calls it, so the three never disagree. A path is a chain of registered relationships
-    leading from the first table to the second; each step names its relationship, the two tables it joins,
-    the join condition and its cardinality, so an agent can write the join without guessing. Only relationships
-    the caller''s role may traverse are walked, and only tables it may read appear on a path, so every returned
-    path is a join the relationship guard (REQ-603) accepts for that caller. Paths are returned shortest
-    first, up to a bound on length and on the number returned; the answer says when the bound cut it short.
-    Two tables with no path return an empty list, not an error. The two tables may be the same table: the
-    paths are then its registered self-relationships. (Amended 2026-11-06, CONSOLIDATED:) This requirement
-    now also carries REQ-1956: their text stands as part of this one, and each is marked superseded by it.'
+  description: 'One endpoint, given any two registered tables, returns the valid paths that connect them, and it is the only place paths are computed: the MCP server''s tool calls it and the relationship guard''s refusal (REQ-1956) calls it, so the three never disagree. A path is a chain of registered relationships leading from the first table to the second; each step names its relationship, the two tables it joins, the join condition and its cardinality, so an agent can write the join without guessing. Only relationships the caller''s role may traverse are walked, and only tables it may read appear on a path, so every returned path is a join the relationship guard (REQ-603) accepts for that caller. Paths are returned shortest first, up to a bound on length and on the number returned; the answer says when the bound cut it short. Two tables with no path return an empty list, not an error. The two tables may be the same table: the paths are then its registered self-relationships. (Amended 2026-11-06, CONSOLIDATED:) This requirement now also carries REQ-1956: their text stands as part of this one, and each is marked superseded by it. (Amended 2026-12-28, ANY SET OF TABLES; relates to REQ-2506:) The endpoint takes two or more registered tables. For more than two, an answer is a smallest set of in-between tables that connects all of them, with the relationships that join them, under the same role scope, order and stated bounds. The caller may also limit the walk to chosen domains. The SQL page''s Canvas, the MCP server''s tool and Polly all call this one path finder.'
   use_case: An agent asked for revenue by region finds how orders reach regions through customers before it writes
     the query, and does not try a join the guard would refuse.
   related_reqs:
@@ -99225,7 +99215,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: ui
   value: 'The Canvas and the SQL never disagree: whichever one the reader edits, the other shows the same query, and nothing written in SQL is lost by using the Canvas.'
-  description: 'Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard SQL page). SQL AND CANVAS STAY IN SYNC (relates to REQ-1321, REQ-1322, REQ-913). Today the SQL page''s Canvas writes SQL only when Generate is pressed (provisa-ui/src/pages/sql/JoinCanvas.tsx), and nothing reads SQL back into the Canvas. The SQL text becomes the one source, and the Canvas always shows it: (1) SQL to Canvas: on each edit the server parses the statement into its AST and returns what the Canvas can draw: the tables, the joins, the selected columns, and a metric with its chosen dimensions. A join that matches an approved relationship is drawn as one; a join that matches none is drawn dashed and marked as not an approved relationship. The UI never parses SQL itself. (2) Canvas to SQL as an edit, not a rewrite: adding or removing a table, ticking a column or drawing or removing a join changes only the FROM/JOIN clauses and the select list in the AST, and the server writes the statement back; every other part stays exactly as written (WHERE, GROUP BY, HAVING, ORDER BY, CTEs, window functions, comments and formatting outside the changed clauses). Generate is no longer needed. (3) What the Canvas cannot draw (CTEs, subqueries, UNION branches, expressions in the select list, WHERE and the like) is listed on the Canvas as also in the SQL, read only, and is never lost by a Canvas edit. (4) Metrics keep REQ-1322: a metric card emits the semantic query and the server compiler expands it; a statement detached to plain SQL shows its tables. (5) A statement that does not parse leaves the Canvas as it last was, with a note that the SQL has an error at the parser''s position, until it parses again. (Amended 2026-12-26, maintainer: THE JOIN TYPE IS EDITABLE. Each join line on the Canvas shows its join''s type (INNER, LEFT, RIGHT or FULL) and a menu that changes it; only that join''s own words change in the SQL, and every line of a composite key shows the one type. REMOVING THE LAST TABLE BLANKS THE SQL. It is no longer refused: the statement is removed, and the SQL is blank unless the text holds another statement, which stays as written.)'
+  description: 'Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard SQL page). SQL AND CANVAS STAY IN SYNC (relates to REQ-1321, REQ-1322, REQ-913). Today the SQL page''s Canvas writes SQL only when Generate is pressed (provisa-ui/src/pages/sql/JoinCanvas.tsx), and nothing reads SQL back into the Canvas. The SQL text becomes the one source, and the Canvas always shows it: (1) SQL to Canvas: on each edit the server parses the statement into its AST and returns what the Canvas can draw: the tables, the joins, the selected columns, and a metric with its chosen dimensions. A join that matches an approved relationship is drawn as one; a join that matches none is drawn dashed and marked as not an approved relationship. The UI never parses SQL itself. (2) Canvas to SQL as an edit, not a rewrite: adding or removing a table, ticking a column or drawing or removing a join changes only the FROM/JOIN clauses and the select list in the AST, and the server writes the statement back; every other part stays exactly as written (WHERE, GROUP BY, HAVING, ORDER BY, CTEs, window functions, comments and formatting outside the changed clauses). Generate is no longer needed. (3) What the Canvas cannot draw (CTEs, subqueries, UNION branches, expressions in the select list, WHERE and the like) is listed on the Canvas as also in the SQL, read only, and is never lost by a Canvas edit. (4) Metrics keep REQ-1322: a metric card emits the semantic query and the server compiler expands it; a statement detached to plain SQL shows its tables. (5) A statement that does not parse leaves the Canvas as it last was, with a note that the SQL has an error at the parser''s position, until it parses again. (Amended 2026-12-26, maintainer: THE JOIN TYPE IS EDITABLE. Each join line on the Canvas shows its join''s type (INNER, LEFT, RIGHT or FULL) and a menu that changes it; only that join''s own words change in the SQL, and every line of a composite key shows the one type. REMOVING THE LAST TABLE BLANKS THE SQL. It is no longer refused: the statement is removed, and the SQL is blank unless the text holds another statement, which stays as written.) (Amended 2026-12-28, relates to REQ-2506:) KEEP ONLY MATCHES, one checkbox for the whole Canvas, sets the type of every join at once: off (the default) LEFT, on INNER. The menu on each join line stays for exceptions.'
   scenario: 'Given the SQL page with SELECT i.status, p.price FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id WHERE p.price > 1000; When the reader switches to Canvas; Then inquiries and pets are drawn joined on the approved relationship with status and price ticked, and WHERE is listed as also in the SQL; When the reader ticks pets.breed_name on the Canvas; Then the SQL select list gains p.breed_name and the WHERE clause is unchanged.'
 - id: REQ-2430
   status: proposed
@@ -101169,3 +101159,36 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1319
   - REQ-2377
   - REQ-2474
+- id: REQ-2506
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: UI Explorer Pages
+  feature: explorers-query-pages
+  priority: SHOULD
+  type: ui
+  value: An analyst who does not know how tables relate sees the ways they connect, in plain words, before writing a query.
+  description: 'Maintainer 2026-12-25 (relates to REQ-2429, REQ-1955, REQ-1321): HOW DO THESE CONNECT? "take any set of arbitrary tables and determine what intermediate tables are needed to join them." On the SQL page''s Canvas: (1) Shift-click selects two or more tables. (2) With two or more selected, "How do these connect?" finds the smallest set of in-between tables that connects all of them, within the selected domains; if there is none, it says so. The answer comes from the one path finder of REQ-1955 and reads only the model: no query runs. (3) Routes are listed, each with a plain sentence saying what the connection means; pointing at one previews it on the Canvas. Tables already joined can be asked about too. (4) "Add these tables" puts the chosen route on the Canvas; nothing changes before that. (5) A table that has no join to the rest shows "Not connected" on its card, which says that every row is paired with every row until it is joined, and opens the same panel for that table and the rest of the Canvas. (6) "Keep only matches", a checkbox for the whole Canvas, is off by default: joins are LEFT; on, they are INNER. Dragging a table adds that table and its direct joins, as today.'
+  scenario: 'Given the SQL page''s Canvas holds pets and employees, which no approved relationship joins directly
+
+
+    When the analyst shift-clicks both and presses "How do these connect?"
+
+
+    Then the route pets, animal_breeds, assignments, employees is listed with a plain sentence and the SQL is unchanged
+
+
+    When the analyst presses "Add these tables"
+
+
+    Then the in-between tables are on the Canvas and the SQL joins all four with LEFT JOIN
+
+
+    When the analyst ticks "Keep only matches"
+
+
+    Then every join in the SQL is an INNER join'
+  related_reqs:
+  - REQ-1321
+  - REQ-1955
+  - REQ-2429
