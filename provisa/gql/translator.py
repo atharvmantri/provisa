@@ -113,6 +113,7 @@ from provisa.gql.translator_helpers import (
 )
 from provisa.compiler.sql_types import LeftOut
 from provisa.core.builtin_commands import json_outputs, path_outputs
+from provisa.gql.given_lists import inline_given_lists
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
@@ -177,6 +178,8 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     # anything else reads the statement.
     ast, left_out = leave_out(ast, label_map)
     ast = _null_bound_matches(_named_nodes(ast))
+    # REQ-2168: a list a WITH binds of the client's parameters is that list where it is read.
+    ast = inline_given_lists(ast, params)
     # REQ-2176: a path over the session's graph starts from its more selective end.
     from provisa.gql.traversal_order import reordered
 
