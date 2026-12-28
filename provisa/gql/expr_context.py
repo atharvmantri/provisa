@@ -1519,6 +1519,10 @@ class TranslatorExprContext:
         if args and isinstance(args[0], exp.Null):
             return exp.Null()  # nodes(null), length(null): null (openCypher)
         var = self._arg_var(args[0]) if args else None
+        if var is not None:
+            # A variable held under another name (a node a WITH carries as its rows) is lowered
+            # to that name, and says which variable it is.
+            var = args[0].meta.get(VARIABLE_OF, var)
         result = None
         if var is not None:
             result = self._graph_scalar_fn(name, var)
@@ -1537,8 +1541,7 @@ class TranslatorExprContext:
         ):
             # Of a node or relationship held as its JSON in a WITH's or an UNWIND's rows: the
             # properties it says.
-            held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
-            return held if name == "properties" else self._set_keys(held)
+            return self._properties_part(name, element)
         if result is None and name == "keys" and len(args) == 1:
             if element is not None and self._holds_json_map(element.name):
                 return _anon("JSON_KEYS", _anon("TO_JSON", args[0]))
@@ -1562,6 +1565,22 @@ class TranslatorExprContext:
         if result is None:
             raise NotImplementedError(f"graph function {name!r} unresolved for {var!r}")
         return result
+
+    def _properties_part(self, name: str, element: exp.Expression) -> exp.Expression:
+        """properties() or keys() of ``element``, a node or relationship held as its JSON."""
+        held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
+        return held if name == "properties" else self._set_keys(held)
+
+    def resolve_item_function(
+        self, name: str, item: exp.Expression, kind: str
+    ) -> exp.Expression | None:
+        if kind not in ("node", "rel"):
+            return None
+        if name in ("keys", "properties"):
+            return self._properties_part(name, item)
+        if name == ("labels" if kind == "node" else "type"):
+            return self._element_fn(name, item, known=True)
+        return None
 
     def resolve_node_id(
         self, name: str, var: str | None, lowered: exp.Expression

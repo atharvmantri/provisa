@@ -201,9 +201,32 @@ def _is_json_builder(node: exp.Expr) -> bool:
     )
 
 
+def _reads_text_of_json(node: exp.Expr) -> bool:
+    """Whether ``node`` answers text of the JSON it is given (its keys, a value's text or kind),
+    which holds no JSON itself."""
+    return isinstance(node, exp.JSONExtractScalar) or (
+        isinstance(node, exp.Anonymous)
+        and str(node.this).upper() in ("JSON_KEYS", "JSON_EXTRACT_SCALAR", "JSON_KIND")
+    )
+
+
 def _builds_json(expr: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """Whether ``expr`` builds a JSON value: a node, an edge or a path as the SELECT list holds it."""
-    return any(_is_json_builder(node) for node in expr.walk())
+    """Whether ``expr`` builds a JSON value: a node, an edge or a path as the SELECT list holds it.
+    One that reads text of a JSON value built for it (a session node's keys) is that text: two
+    rows of other columns may have the same."""
+    return any(_is_json_builder(node) for node in expr.walk(prune=_reads_text_of_json))
+
+
+def _lambda_item(node: exp.Expr) -> bool:
+    """Whether ``node`` names the parameter of a lambda it is in: an item, no column."""
+    if not isinstance(node, exp.Column) or node.table:
+        return False
+    above = node.find_ancestor(exp.Lambda)
+    while above is not None:
+        if any(p.name == node.name for p in above.expressions):
+            return True
+        above = above.find_ancestor(exp.Lambda)
+    return False
 
 
 def _json_type(value: exp.Expr, held: dict[tuple[str, str], str]) -> str | None:
@@ -353,7 +376,9 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:
     rows = _DistinctRows(held)
 
     def from_columns(node: exp.Expr) -> exp.Expr:
-        return rows.column(node) if isinstance(node, exp.Column) else node
+        return (
+            rows.column(node) if isinstance(node, exp.Column) and not _lambda_item(node) else node
+        )
 
     values = [
         p.unalias().copy().transform(from_columns) if builds else rows.read(p.unalias())
@@ -367,7 +392,7 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:
     def ordered_by(node: exp.Expr) -> exp.Expr:
         if node in by_value:
             return by_value[node].copy()
-        if not isinstance(node, exp.Column):
+        if not isinstance(node, exp.Column) or _lambda_item(node):
             return node
         if not node.table and node.name in by_name:
             # The name of a value returned: ORDER BY reads it alone, an expression its value.

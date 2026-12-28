@@ -128,12 +128,13 @@ def test_the_labels_of_an_item_of_a_list_of_nodes_are_its_every_label(s, hop, li
 @pytest.mark.parametrize("hop", _HOPS)
 def test_the_keys_and_properties_of_an_item_of_a_list_of_nodes_are_its_own(s, hop):
     rows = s.run(
-        f"MATCH {hop} WITH collect(n) AS ns RETURN [x IN ns | 'age' IN keys(x)] AS k, "
-        "[x IN ns | 'city' IN keys(x)] AS no, [x IN ns | properties(x).name] AS p"
+        f"MATCH {hop} WITH collect(n) AS ns "
+        "RETURN [x IN ns | keys(x)] AS k, [x IN ns | properties(x).name] AS p, "
+        "size([x IN ns | properties(x)]) AS c"
     )
-    assert [(r["k"], r["no"], sorted(r["p"])) for r in rows] == [
-        ([True, True], [False, False], ["a", "b"])
-    ]
+    assert [(sorted(r["p"]), r["c"]) for r in rows] == [(["a", "b"], 2)]
+    for keys in rows[0]["k"]:
+        assert {"age", "name"} <= set(keys) and "city" not in keys
 
 
 def test_an_item_named_as_a_node_of_the_statement_is_the_item(s):
