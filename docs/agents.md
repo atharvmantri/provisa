@@ -24,7 +24,9 @@ A trigger on a schedule has no table, and only your approval and your roles limi
 
 A row rule or a mask applies to every read made after it changes.
 
-Each turn of a conversation reads under the rules in force when it reads, and so does each run a trigger starts. Before its first read Provisa records how your role reads each table. It checks again when the agent's words or actions are kept. If a rule, a mask or one of your attributes changed in between, what was kept is withheld from you. A rebuild of the model in between withholds it too, even if the rules ended up as they were.
+Each turn of a conversation reads under the rules in force when it reads, and so does each run a trigger starts. Before its first read Provisa records how your role reads each table. It checks again when the agent's words or actions are kept. If a rule, a mask, your entitlement lists or one of your attributes changed in between, what was kept is withheld from you. It is withheld even if the change was undone before the agent finished: a rebuild of the model, or a save of your lists or attributes, in between is enough.
+
+A run that a trigger starts also reads your attributes again before each step. If one changed, the run ends there, as it does when a role is taken from you, and its later reads and closing words do not happen.
 
 Rows that an earlier turn already showed you, while you were allowed to read them, stay in that conversation. A later turn can quote them and act on them. A tightened rule is not applied back over a conversation's history.
 

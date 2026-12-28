@@ -25,13 +25,14 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from provisa.agents import approvals
-from provisa.agents.approvals import Action, Approval, Standing
+from provisa.agents.approvals import Action, Approval, ModelVersion, Standing
+from provisa.api.governed_model import SAVED_AT_ONCE, model_in_force
 from provisa.nl.scope import Scope
 
 if TYPE_CHECKING:
@@ -338,10 +339,19 @@ def reads_as_every(state: Any, role: str) -> str:
     return _reads_as_of(_governance(state, role), None, _values(state, role))
 
 
-def model_now(state: Any) -> tuple[str, int]:
-    """The model's version now: this process's start and its schema generation, which every
-    rebuild of the model moves on and never back (``app.next_schema_version``)."""
-    return (str(state.schema_boot_id), int(state.schema_version))
+def model_now(state: Any) -> ModelVersion:
+    """The model's version now: this process's start, its schema generation, which every rebuild
+    of the model moves on and never back (``app.next_schema_version``), and the ``build`` stamp
+    each part of SAVED_AT_ONCE was last saved at in the model in force. A save puts those parts
+    in force at once, without a rebuild (``OrgRuntime.save_read``), and its stamp only moves on:
+    lists loosened and restored before the rebuild move the version all the same (review 7,
+    N7-bis)."""
+    saved = model_in_force(state).saved_at
+    return (
+        str(state.schema_boot_id),
+        int(state.schema_version),
+        tuple(sorted((part, stamp) for part, stamp in saved.items() if part in SAVED_AT_ONCE)),
+    )
 
 
 def kept_read_as(state: Any, role: str, standing: Standing) -> str | None:
@@ -609,7 +619,7 @@ async def _made(
     request: Any,
     allowed: Callable[[], Awaitable[None]] | None,
     read_as: str | None,
-    model_at: tuple[str, int] | None,
+    model_at: ModelVersion | None,
 ) -> dict:
     """Run ``action``, whose row is ``kept`` with ``read_as``, and keep how it ended. The rows it
     touches are read and kept on its row before it runs, so a write that fails after it took
@@ -727,15 +737,17 @@ async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) ->
     now, is withdrawn or changed, or its person no longer acts as ``role``. Nobody is there to
     sign in again, so both are read again before each step of it (REQ-2471): an approval withdrawn
     or a role taken mid-run ends the run, and nothing after it, a read or the run's closing words,
-    is done or kept for them."""
+    is done or kept for them. So are the person's attributes: the run's reads resolve the values
+    bound at its start, so one changed since ends it too (review 7, B2)."""
     standing = agent.standing
     assert standing is not None and standing.approval is not None and not standing.attended
+    assert standing.attributes is not None  # bound by run_unattended, the one maker of a run
     approval = standing.approval
     await _unchanged(state, agent.name, approval)
     from provisa.api.org_resolve import OrgResolutionError
 
     try:
-        _, held = await _identity_of(state, request.state.active_org_id, approval)
+        identity, held = await _identity_of(state, request.state.active_org_id, approval)
     except OrgResolutionError as gone:
         raise NoApproval(
             f"{approval.person!r} is no longer of this org: {agent.name} does no more for them"
@@ -744,6 +756,21 @@ async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) ->
         raise NoApproval(
             f"{approval.person!r} no longer acts as {role!r}: {agent.name} does no more for them"
         )
+    if _attributes_of(state, identity) != standing.attributes:
+        # Which attribute, and its values, are not said: the trigger's record is shown to
+        # everyone who sees the trigger.
+        raise NoApproval(
+            f"the attributes of {approval.person!r} changed during the run: {agent.name} does no "
+            "more for them"
+        )
+
+
+def _attributes_of(state: Any, identity: "AuthIdentity") -> tuple[tuple[str, str], ...]:
+    """The attributes a run for ``identity`` binds (``principal_scope``), by name."""
+    from provisa.auth.derived_roles import principal_of
+
+    attributes, _held = principal_of(state, identity)
+    return tuple(sorted(attributes.items()))
 
 
 async def ask(state: Any, role: str, agent: "AgentTurn", given: Mapping[str, Any]) -> dict:
@@ -915,6 +942,9 @@ async def run_unattended(
         raise NoApproval(f"{person!r} has given {agent} no approval, so it does nothing by itself")
     identity, role = await _identity_of(state, org_id, approval)
     request = _request_of(identity, org_id, role)
+    # What principal_scope binds below, with no await between: still_acts compares it before
+    # each step (review 7, B2).
+    attributes = _attributes_of(state, identity)
     said = ""
     acting = current_acting_role.set(role)
     try:
@@ -930,7 +960,13 @@ async def run_unattended(
             served = await agent_at_mcp_address(request, agent)
             # How the role reads, and the model's version, before the run's first read (review 5,
             # B2; review 6, N7).
-            standing = Standing(approval, trigger_id, reads_as_every(state, role), model_now(state))
+            standing = Standing(
+                approval,
+                trigger_id,
+                reads_as_every(state, role),
+                model_now(state),
+                attributes=attributes,
+            )
             agent_turn = AgentTurn(served, standing=standing)
             turn = run_chat(
                 state,
@@ -960,17 +996,18 @@ async def run_unattended(
                 # and which role, and nothing the run read.
                 raise
             except Exception as ended:  # allow-ble: re-raised as RunFailed below; why it ended may quote what the run read, so it is kept for the person under the run's read_as
-                async with state.model_db.acquire() as conn:
-                    await approvals.keep(
-                        conn,
-                        agent,
-                        person,
-                        approvals.FAILED,
-                        said.strip(),
-                        trigger_id=trigger_id,
-                        read_as=kept_read_as(state, role, standing),
-                        error=str(ended) or type(ended).__name__,
-                    )
+                async with _kept_or_not(agent, person):
+                    async with state.model_db.acquire() as conn:
+                        await approvals.keep(
+                            conn,
+                            agent,
+                            person,
+                            approvals.FAILED,
+                            said.strip(),
+                            trigger_id=trigger_id,
+                            read_as=kept_read_as(state, role, standing),
+                            error=str(ended) or type(ended).__name__,
+                        )
                 raise RunFailed(
                     f"{agent} did not finish its run for {person!r}: why is kept with what it did"
                 ) from None
@@ -981,13 +1018,29 @@ async def run_unattended(
             read_as = kept_read_as(state, role, standing)
     finally:
         current_acting_role.reset(acting)
-    async with state.model_db.acquire() as conn:
-        await approvals.keep(
-            conn,
-            agent,
-            person,
-            approvals.SAID,
-            said.strip(),
-            trigger_id=trigger_id,
-            read_as=read_as,
-        )
+    async with _kept_or_not(agent, person):
+        async with state.model_db.acquire() as conn:
+            await approvals.keep(
+                conn,
+                agent,
+                person,
+                approvals.SAID,
+                said.strip(),
+                trigger_id=trigger_id,
+                read_as=read_as,
+            )
+
+
+@contextlib.asynccontextmanager
+async def _kept_or_not(agent: str, person: str) -> AsyncIterator[None]:
+    """Keep what a run did, or end it with :class:`RunFailed` saying only that it could not be
+    kept. The store's refusal quotes what it was given, the run's words, which quote what the
+    person's role read; the trigger's record, which everyone who sees the trigger sees, and the
+    log carry none of it (review 7, B1)."""
+    try:
+        yield
+    except Exception as refused:  # allow-ble: re-raised as RunFailed; the driver's text quotes the words it refused, so only its kind is logged
+        log.error("what %s did for %r could not be kept: %s", agent, person, type(refused).__name__)
+        raise RunFailed(
+            f"{agent} did not finish its run for {person!r}: what it did could not be kept"
+        ) from None

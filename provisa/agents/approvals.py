@@ -117,6 +117,11 @@ class Approval:
         return set(roles) <= set(self.roles)
 
 
+#: The model's version (``standing_approval.model_now``): this process's start, its schema
+#: generation, and the ``build`` stamp of each part a save puts in force at once.
+ModelVersion = tuple[str, int, tuple[tuple[str, int], ...]]
+
+
 @dataclass(frozen=True)
 class Standing:
     """How one turn of an agent stands with the approval of the person it acts for."""
@@ -129,10 +134,15 @@ class Standing:
     #: what the turn keeps is shown again only if it read the same when kept (review 5, B2). None
     #: where no approval is in force, and nothing is kept.
     read_as: str | None = None
-    #: The model's version then (``standing_approval.model_now``): one rebuilt by the time the
-    #: turn keeps what it says withholds it, as a rule loosened and restored in between leaves
-    #: ``read_as`` as it was (review 6, N7).
-    model_at: tuple[str, int] | None = None
+    #: The model's version then (``standing_approval.model_now``): one rebuilt, or a part of it a
+    #: save puts in force at once saved again, by the time the turn keeps what it says withholds
+    #: it, as a rule or a list loosened and restored in between leaves ``read_as`` as it was
+    #: (review 6, N7; review 7, N7-bis).
+    model_at: ModelVersion | None = None
+    #: In a run a trigger started, the person's attributes bound for it at its start
+    #: (``principal_of``), by name: one changed since ends the run before its next step (review 7,
+    #: B2). None in a conversation, whose requests bind their own.
+    attributes: tuple[tuple[str, str], ...] | None = None
 
     @property
     def attended(self) -> bool:

@@ -155,6 +155,7 @@ nav:
   - Security & Governance:
       - Access Model: access-model.md
       - Security Model: security.md
+      - Agents Under Your Approval: agents.md
       - Regions: regions.md
       - Secrets: secrets.md
       - Ontology: ontology.md
