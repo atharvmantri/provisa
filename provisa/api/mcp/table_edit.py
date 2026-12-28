@@ -172,6 +172,7 @@ def table_input(t: Any) -> Any:
         landing_filter=t.landing_filter or None,
         log=t.log,  # REQ-2451
         read_wait=t.read_wait,
+        freshness_gate=t.freshness_gate,
         load_protected=t.load_protected,
         off_peak_window=t.off_peak_window,
         off_peak_tz=t.off_peak_tz,

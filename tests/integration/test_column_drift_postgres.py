@@ -112,7 +112,9 @@ async def _drifts(table, listing, held=None) -> dict:
         ("s", "shop", "orders", c["column_name"]): Listed(c["listed_type"])
         for c in table["columns"]
     }
-    return (await column_drift.found([table], listing, held or {}, recorded)).drifts
+    return (
+        await column_drift.found([table], listing, held or {}, recorded, {"s": "postgresql"})
+    ).drifts
 
 
 async def test_only_an_altered_column_has_drifted(pg):
