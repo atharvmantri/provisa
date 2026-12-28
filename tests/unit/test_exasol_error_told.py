@@ -21,9 +21,9 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
-from provisa.core.pg_error import postgres_error, raised_text
+from provisa.core.pg_error import MARK, postgres_error, raised_text
 from provisa.pgwire.server import _sqlstate_of
-from provisa.security.source_errors import _words_of, told
+from provisa.security.source_errors import _CONVERTED, told
 from provisa.transpiler.bind_style import BoundStatement
 from tests.unit.pgwire.test_driver_sqlstate import _exasol_chain
 
@@ -66,7 +66,8 @@ def test_a_statement_of_its_own_values_is_told_exasol_s_code_and_text(shape, cod
     ("code", "text", "sqlstate", "words"),
     [
         ("22012", "data exception - division by zero", "22012", "division by zero"),
-        ("22018", _CAST, "22018", _words_of("22018")),
+        # A value a cast refused is told alike on every engine, its type and value unread.
+        ("22018", _CAST, "22018", _CONVERTED),
     ],
 )
 def test_a_statement_over_rows_is_told_exasol_s_code_by_its_condition(
@@ -90,6 +91,19 @@ def test_a_mark_in_the_statement_exasol_repeats_is_not_read(shape):
 
 @pytest.mark.parametrize("shape", [0, 1])
 def test_a_mark_exasol_raised_is_read(shape):
+    """Read where the statement sent writes the mark with its SQLSTATE: a form's provisa_raise."""
+    sql = f"SELECT CAST(provisa_raise('{MARK} 22003', 'input is out of range') AS INT) FROM t"
+    writes = BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql), of_a_role=True)
+    raised = raised_text("22003", "input is out of range")
+    err = told(_chains("22002", f"VM error: {raised}")[shape], writes)
+    assert (_sqlstate_of(err), str(err)) == ("22003", "input is out of range")
+
+
+@pytest.mark.parametrize("shape", [0, 1])
+def test_a_mark_exasol_raised_of_a_statement_writing_none_is_not_read(shape):
+    """A role's statement that writes no mark: the mark is a value's (a row's, raised by a
+    function of the source's), and Exasol's own code is told."""
     raised = raised_text("22003", "input is out of range")
     err = told(_chains("22002", f"VM error: {raised}")[shape], _READS)
-    assert (_sqlstate_of(err), str(err)) == ("22003", "input is out of range")
+    assert _sqlstate_of(err) == "38000"
+    assert "input is out of range" not in f"{err}{err!r}{err.args}"
