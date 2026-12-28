@@ -526,6 +526,31 @@ def test_an_answer_with_a_list_of_the_role_s_limit_is_pythons(server):
         _set(server, limits__default_row_limit=None)
 
 
+def test_a_list_of_the_role_s_limit_past_the_first_rows_read_is_pythons(server):
+    """The rows are read 32 at a time. The request's own limit is below the role's, so nothing but
+    the list itself says that the answer may be cut."""
+    target = _target("stops", fields="id,links.id", orderBy=_BY_ID, limit=35)
+    _set(server, limits__default_row_limit=40)
+    _write_source(server, "INSERT INTO public.stops (id) SELECT generate_series(101, 140)")
+    try:
+        _stays_kept(server, target)
+        assert len(_data(_ask(server, target))) == 35
+        _write_source(
+            server,
+            "INSERT INTO public.links (id, trip_id) SELECT n, 132 FROM generate_series(201, 240) n",
+        )
+        served = _state(server)["served"]
+        full = _ask(server, target)
+        assert _state(server)["served"] == served
+        assert full == _ask(server, target, **_PYTHONS)
+        assert _data(full)[34]["id"] == 132 and len(_data(full)[34]["links"]) == 40
+        assert "x-provisa-warnings" in dict(full.headers)
+    finally:
+        _write_source(server, "DELETE FROM public.links WHERE id > 200")
+        _write_source(server, "DELETE FROM public.stops WHERE id > 100")
+        _set(server, limits__default_row_limit=None)
+
+
 def test_a_result_over_the_delivery_threshold_is_pythons(postgres):  # noqa: F811
     env = {"PROVISA_REDIRECT_ENABLED": "true", "PROVISA_REDIRECT_THRESHOLD": "2"}
     with _launched(postgres, "provisa_kept_rest_delivering", **_MODEL, env=env) as boot:

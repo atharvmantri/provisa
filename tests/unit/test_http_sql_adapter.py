@@ -21,7 +21,8 @@ import socket
 import threading
 import time
 import urllib.parse
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import psutil
 import pytest
@@ -973,3 +974,14 @@ def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
                 f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
             )
     assert after[0] < 1.0
+
+
+def test_a_statement_that_answers_a_nested_list_s_rows_is_pythons():
+    """One written as the compiler writes a relationship's rows: its column has a shape for a kind
+    (PgRows.kinds), which the statement's encoder does not read."""
+    from provisa.api import http_sql, kept_reads
+
+    written = SimpleNamespace(names=["id", "links"], integers=[True, False], decimal_arrays=False)
+    result = SimpleNamespace(libpq_columns=[(23, 23), (25, object())])
+    with pytest.raises(kept_reads.Pythons, match="nested list"):
+        http_sql._field(None, result, None, None, [], cast(Any, written), None)

@@ -574,6 +574,10 @@ def _field(
         raise kept_reads.Pythons("two of its columns have one name")
     if written.decimal_arrays:
         raise kept_reads.Pythons("one of its columns is an array of decimals")
+    if any(not isinstance(kind, int) for _oid, kind in result.libpq_columns):
+        # Written as a compiled read is (transpiler.nested_reads.row_shapes): Python's rows hold
+        # its JSON, and the statement's encoder reads columns of a type alone.
+        raise kept_reads.Pythons("one of its columns is a nested list's rows")
     return http_graphql.Field.of_statement(
         b'{"data":{"sql":',
         template_of(statement, slots),
