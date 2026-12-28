@@ -14,6 +14,7 @@ import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
+import { PageLoading } from "../../components/PageLoading";
 import {
   fetchEntities,
   fetchEntity,
@@ -301,7 +302,7 @@ function EntitiesTab({
   }, [form, openId, close, closeForm]);
 
   if (error && !state) return <Alert color="red">{error}</Alert>;
-  if (!state) return <Text>{t("entitiesPage.loading")}</Text>;
+  if (!state) return <PageLoading message={t("entitiesPage.loading")} />;
 
   const shown = shownBy(state.entities, narrowings);
   const panelTitle =
