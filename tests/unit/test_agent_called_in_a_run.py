@@ -11,7 +11,8 @@
 """REQ-2471, REQ-2478: an agent a run a trigger started calls is held to that run's approval.
 
 Whichever way it is called, what its person withdrew or lost is looked at before each of its steps,
-as before each step of the run itself.
+as before each step of the run itself, and once more as it has answered: a statement that takes its
+rows from the agent is made after that.
 """
 
 # Requirements: REQ-2471, REQ-2478
@@ -19,6 +20,7 @@ as before each step of the run itself.
 from __future__ import annotations
 
 import pytest
+import sqlglot
 from sqlalchemy import delete, update
 
 from provisa.agents import approvals
@@ -29,6 +31,7 @@ from provisa.api.mcp import tools as mcp_tools
 from provisa.core import command_hints
 from provisa.core.repositories import agent as agent_repo
 from provisa.core.schema_org import agents, user_role_assignments
+from provisa.pgwire._pipeline import _localize_inline_commands
 from tests.unit.improvement_news import no_improvement_news  # noqa: F401
 from tests.unit.test_agent_standing_approval import ROWS, desk  # noqa: F401
 from tests.unit.test_agents_chat_page import model  # noqa: F401
@@ -79,11 +82,41 @@ async def _by_graphql(state) -> None:
 STATEMENTS = {"sql": _by_sql, "cypher": _by_cypher, "graphql": _by_graphql}
 
 
+def _act(sql: str) -> tuple[str, dict]:
+    return (approvals.ACT, {"covered_by": "Reorder stock when it is short", "sql": sql})
+
+
+#: The steps of the run whose statement takes rows from the agent, and what is made up to the
+#: agent's last answer: the orders it read, and the read of the rows an UPDATE will change.
+TAKES_ROWS = {
+    "INSERT": (
+        _act("INSERT INTO sales.orders (id, status) SELECT 9, r.text FROM refund_desk('q') AS r"),
+        [1],
+    ),
+    "UPDATE": (
+        _act(
+            "UPDATE sales.orders SET status = 'x' WHERE status IN "
+            "(SELECT r.text FROM refund_desk('q') AS r)"
+        ),
+        [1, "SELECT", 1],
+    ),
+    "SELECT": (
+        (
+            "run_sql",
+            {"sql": "SELECT o.id, r.text FROM sales.orders AS o CROSS JOIN refund_desk('q') AS r"},
+        ),
+        [1],
+    ),
+}
+
+
 @pytest.fixture
 async def run(desk, model, monkeypatch):  # noqa: F811
     """Fire sales_desk's trigger. By itself it reads orders 1 and 2; else refund_desk, called
-    ``how``, reads them. ``lost`` is taken from alice as the first of them is read. The agents
-    begun, the orders read and the trigger's record."""
+    ``how``, reads them; called by a statement that takes its rows (TAKES_ROWS), it reads order 1
+    alone. ``lost`` is taken from alice as the first of them is read, or as the last read before
+    that statement is. The agents begun, the orders read and the statements made, in turn, and the
+    trigger's record."""
     for name, value in vars(_state()).items():
         if name not in vars(desk.state):
             setattr(desk.state, name, value)
@@ -93,7 +126,7 @@ async def run(desk, model, monkeypatch):  # noqa: F811
     command_hints._held.clear()
     command_hints._written.clear()
     real, run_chat = mcp_tools.run_sql, chat_mod.run_chat
-    reads: list[int] = []
+    reads: list[int | str] = []
     begun: list[str] = []
 
     async def _lose(lost: str) -> None:
@@ -117,7 +150,15 @@ async def run(desk, model, monkeypatch):  # noqa: F811
         kept = dict(desk.state.tracked_functions)
         desk.state.tracked_functions = kept | {a["name"]: command_of(a, kept) for a in stored}
 
+        lost_at = TAKES_ROWS[how][1] if how in TAKES_ROWS else [1]
+
         async def run_sql(state, role, sql, **given):
+            if "refund_desk" in sql:
+                # As the pipeline does: the agents a statement names answer, then it is made.
+                tree = sqlglot.parse_one(sql, read="postgres")
+                assert await _localize_inline_commands(tree, role, state)
+                reads.append(sql.split(" ", 1)[0])
+                return {"row_count": len(ROWS), **await real(state, role, sql, **given)}
             order = int(sql.rsplit(" ", 1)[-1])
             if order == 0:
                 await STATEMENTS[how](state)
@@ -125,7 +166,7 @@ async def run(desk, model, monkeypatch):  # noqa: F811
                 reads.append(order)
             # The count a read says beside its rows, which desk's own stand-in leaves out.
             answer = {"row_count": len(ROWS), **await real(state, role, sql, **given)}
-            if reads == [1]:
+            if reads == lost_at:
                 await _lose(lost)
             return answer
 
@@ -136,8 +177,9 @@ async def run(desk, model, monkeypatch):  # noqa: F811
             "sales_desk": {
                 "itself": both,
                 **dict.fromkeys(("command", "plan"), ([called], "Told.")),
+                **{verb: ([step], "Done.") for verb, (step, _) in TAKES_ROWS.items()},
             }.get(how, ([_read(0)], "Told.")),
-            "refund_desk": both,
+            "refund_desk": ([_read(1)], "open") if how in TAKES_ROWS else both,
         }
 
         def started(*args, **given):
@@ -170,4 +212,19 @@ async def test_a_step_after_it_is_lost_is_not_made(run, how, lost):
     begun, reads, record = await run(how, lost)
     assert begun == ["sales_desk"] + ["refund_desk"] * (how != "itself")
     assert reads == [1]
+    assert record.outcome == "refused"
+
+
+@pytest.mark.parametrize("how", TAKES_ROWS)
+async def test_with_nothing_lost_a_statement_takes_the_agents_rows(run, how):
+    _begun, reads, record = await run(how, "nothing")
+    assert reads == [*TAKES_ROWS[how][1], how]
+    assert (record.outcome, record.error) == ("succeeded", None)
+
+
+@pytest.mark.parametrize("lost", ["approval", "role", "attribute"])
+@pytest.mark.parametrize("how", TAKES_ROWS)
+async def test_a_statement_is_not_made_when_it_is_lost_as_the_agent_answers(run, how, lost):
+    _begun, reads, record = await run(how, lost)
+    assert reads == TAKES_ROWS[how][1]
     assert record.outcome == "refused"
