@@ -114,6 +114,7 @@ const CREATED: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
   measured_by: [],
   curatable: true,
 };
