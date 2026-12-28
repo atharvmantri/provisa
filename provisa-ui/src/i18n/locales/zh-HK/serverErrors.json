@@ -336,7 +336,8 @@
       "view_not_permitted": "不允許檢視此組織",
       "org_id_sandbox_prefix": "以 {{prefix}} 開頭的組織 ID 保留給示範沙盒。",
       "no_suspension": "此組織中沒有這樣的暫停",
-      "suspension_target": "請指定恰好一個要解除的暫停：一個權杖或一個人員"
+      "suspension_target": "請指定恰好一個要解除的暫停：一個權杖或一個人員",
+      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的；更改組織需要為 prod 簽發的權杖。"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理員。",
