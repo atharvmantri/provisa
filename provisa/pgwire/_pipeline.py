@@ -3321,7 +3321,10 @@ async def _govern_on_view(
             governed, sql=sql, lifted=_lifted, session_vars=session_vars, reading=parsed
         )
     # REQ-2253: asked per call -- the domain filter's selection is not part of the key.
-    refuse_outside(state, governed.table_ids)
+    from provisa.audit.pipeline import write_refusals_recorded
+
+    with write_refusals_recorded(sql, governed.role_id, governed.parsed, governed.gov_ctx, state):
+        refuse_outside(state, governed.table_ids)  # REQ-1386
     # REQ-1176: a fresh provenance stamp per use: a kept statement is every caller's, and the stamp
     # ring is bounded and a kept statement outlives it.
     return dataclasses.replace(
@@ -6194,8 +6197,11 @@ class _AuditedDrain:
             self._complete(200)
             raise
         except BaseException as exc:
-            # REQ-1044: a stream ended at its tier ceiling is the tier's refusal, recorded as such.
-            self._complete(402 if getattr(exc, "status_code", None) == 402 else 500)
+            # REQ-1044: a stream ended at its tier ceiling is the tier's refusal, recorded as such;
+            # REQ-1386: a refusal as a refusal.
+            from provisa.audit.pipeline import failed_status
+
+            self._complete(failed_status(exc))
             raise
         self._rows += self._rows_in(batch)
         return batch
@@ -6460,7 +6466,10 @@ async def finalize_audit(
     if cache_hit:
         commit_start(plan.audit)  # REQ-2410: a kept answer ran nothing, and is given once recorded
     plan.audit_written = True
-    from provisa.audit.pipeline import write_audit
+    from provisa.audit.pipeline import outcome_recorded_above, write_audit
+
+    if plan.audit is not None and outcome_recorded_above(plan.audit, status_code):
+        return  # REQ-1386: one refusal is one row, the running statement's or the request's
 
     _audit, _route, _outcome = _audit_outcome(
         plan,
@@ -6584,12 +6593,14 @@ async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
     then what the statement does to a temporary table of its session with the rows (REQ-615)."""
     try:
         result = await _execute_plan_with_secrets(plan, state)
-    except BaseException:
+    except BaseException as exc:
         # REQ-2410: the log holds that this statement started, so it gets its outcome wherever it
         # failed: waking its engine and landing what it reads come before the terminal's own
         # record. One the terminal has recorded is not written again.
         if plan.audit is not None and plan.audit.start is not None:
-            await finalize_audit(plan, 500, state)
+            from provisa.audit.pipeline import failed_status
+
+            await finalize_audit(plan, failed_status(exc), state)
         raise
     finally:
         if plan.scratch:
@@ -6892,12 +6903,15 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
     _t0 = _time.perf_counter()
     # REQ-074/REQ-1386: one audit row per executed statement, with the terminal's real outcome —
     # written here rather than in each transport, so no surface can omit it.
+    from provisa.audit.context import statement_running
+    from provisa.audit.pipeline import failed_status
     from provisa.federation.live_concurrency import acquire_plan_permits
 
     try:
         # REQ-1909: a capped source this plan reads live is held to its concurrency cap for the
         # whole execution; acquiring fails the statement (audited below) once the deadline passes.
-        with acquire_plan_permits(state, plan):
+        # REQ-1386: a step it governs and runs there (a kept write's reads) is refused as it is.
+        with acquire_plan_permits(state, plan), statement_running():
             # REQ-1448: a dial that reached nothing can mean the coordinator moved while this
             # process held its address. Only re-resolving says which, and only a shard that
             # actually moved earns the second dispatch — the executor's own retries cannot help
@@ -6937,7 +6951,7 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
         if not_json is not None:
             await finalize_audit(plan, 422, state)
             raise not_json from exc
-        await finalize_audit(plan, 500, state)
+        await finalize_audit(plan, failed_status(engine_exc), state)  # REQ-1386: refused, 403
         raise
     try:
         result = _apply_output_cap(plan, result)
@@ -7220,9 +7234,11 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
     if await _models_changed(kept.embedded, state) is not None:
         return None  # REQ-2002: it is governed with them as they are now
     # REQ-2253: asked per call, of an answer already kept too: the selection is not in the key.
+    from provisa.audit.pipeline import write_refusals_recorded
     from provisa.security.selected_domains import refuse_outside
 
-    refuse_outside(state, kept.table_ids)
+    with write_refusals_recorded(kept.audit_text, role_id, kept.parsed, kept.gov_ctx, state):
+        refuse_outside(state, kept.table_ids)  # REQ-1386
     from provisa.audit.pipeline import begin_audit
     from provisa.cache.middleware import check_cache
 
@@ -7874,7 +7890,9 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
         # REQ-2404: the deadline cancels this wait for the engine, which records no failed read, so
         # neither does a kept read the deadline ended: the request's own record tells the timeout.
         if exc is not ended:
-            await finalize_audit(plan, 500, state)
+            from provisa.audit.pipeline import failed_status
+
+            await finalize_audit(plan, failed_status(exc), state)
         raise
     stream = permits.wrap_stream(stream)
     return PlanRows(
@@ -7910,7 +7928,9 @@ async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") 
     except BaseException as exc:
         permits.release()
         if isinstance(exc, Exception):
-            await finalize_audit(plan, 500, state)
+            from provisa.audit.pipeline import failed_status
+
+            await finalize_audit(plan, failed_status(exc), state)
         raise
 
     async def _fetched() -> AsyncIterator[list[tuple]]:
@@ -7962,7 +7982,9 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     except BaseException as exc:
         permits.release()
         if isinstance(exc, Exception):
-            await finalize_audit(plan, 500, state)
+            from provisa.audit.pipeline import failed_status
+
+            await finalize_audit(plan, failed_status(exc), state)
         raise
 
     async def _fetched() -> AsyncIterator[list[tuple]]:
@@ -8044,9 +8066,9 @@ async def _drained(
                 yield batch
         except Exception as exc:
             # REQ-1044: a stream ended at its tier ceiling is the tier's refusal (402).
-            await finalize_audit(
-                plan, 402 if getattr(exc, "status_code", None) == 402 else 500, state
-            )
+            from provisa.audit.pipeline import failed_status
+
+            await finalize_audit(plan, failed_status(exc), state)
             raise
     finally:
         closed = close()
@@ -9314,7 +9336,14 @@ async def _approval_stage(
                 refused = str(unheld)
     if refused is not None:
         await write_denial(  # REQ-1386
-            sql, role_id, tree, gov_ctx, state, approval_remembered=resp.remembered
+            sql,
+            role_id,
+            tree,
+            gov_ctx,
+            state,
+            # Rows given as values have no statement to read their table from: it is named.
+            named=table_ids if tree is None else (),
+            approval_remembered=resp.remembered,
         )
         raise ApprovalDenied(refused)
     return rules, resp.remembered, True
@@ -9364,7 +9393,7 @@ async def approved_kept_read(
     if rules:
         from provisa.audit.pipeline import write_denial
 
-        await write_denial(what, role_id, None, gov_ctx, state)  # REQ-1386
+        await write_denial(what, role_id, None, gov_ctx, state, named=sorted(columns))  # REQ-1386
         raise ApprovalDenied(_NOT_ON_ENTITY_ROWS)
 
 

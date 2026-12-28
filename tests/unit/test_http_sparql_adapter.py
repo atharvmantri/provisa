@@ -652,7 +652,12 @@ def _answered_sparql() -> Any:
 
     asked = http_graphql._Asked("/data/sparql", [], b"")
     observed = http_sparql.ObservedSparql(
-        model_epochs.current(), model_epochs.sources_current(), asked, secured=False, records=[]
+        model_epochs.current(),
+        model_epochs.sources_current(),
+        model_epochs.tables_current(),
+        asked,
+        secured=False,
+        records=[],
     )
     model = object()
     observed.compiled = SimpleNamespace(form="SELECT", empty=False, empty_row=None, admitted=())

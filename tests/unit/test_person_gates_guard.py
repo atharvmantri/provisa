@@ -63,6 +63,8 @@ RIGHT_GATES = frozenset(
 NAMED_GATES = frozenset(
     {
         "require_org_settings",
+        "require_org_wide_settings",
+        "_require_account_management",
         "require_platform_settings",
         "require_deployment_settings",
         "require_observability",

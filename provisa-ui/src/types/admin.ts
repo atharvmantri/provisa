@@ -629,6 +629,7 @@ export interface RegisteredTable {
   fileGlob?: string | null; // REQ-788: one logical table over a glob of files (files sources only)
   arguments?: Record<string, unknown> | null; // REQ-2061: an API's arguments fixed for every read
   landingFilter?: string | null; // REQ-2062: the predicate its replica's rows pass
+  freshnessGate?: boolean | null; // REQ-860: null = inherit source
   readWait?: number | null; // REQ-2224: seconds a read waits with nothing landed; 0 answers no rows
   sourceFileColumn?: string | null; // REQ-788: optional column carrying each row's file path
   importSet?: string | null; // REQ-1954: a ServiceNow table's import set; null: inserts go direct

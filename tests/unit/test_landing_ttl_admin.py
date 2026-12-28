@@ -131,7 +131,13 @@ def _mutation(db: Database):
 
 
 def _t(signal, ttl, **kw) -> TableTtl:
-    flags = dict(materialize=False, row_materialize=False, replicate=None, load_protected=None)
+    flags = dict(
+        materialize=False,
+        row_materialize=False,
+        replicate=None,
+        load_protected=None,
+        freshness_gate=None,
+    )
     flags.update(kw)
     return TableTtl("public", "orders", signal, ttl, **flags)
 
@@ -1045,3 +1051,19 @@ def test_kind_lands_pins_code_and_builtin_types_per_engine(monkeypatch, engine_k
 
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
     assert kind_lands(kind) is lands
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "probe", "kafka"])
+@pytest.mark.parametrize("own", [True, False, None])
+async def test_a_tables_own_guarantee_is_saved_whatever_its_change_signal(
+    control_plane, signal, own
+):
+    """REQ-860: the guarantee is a setting a table may state; none is refused at save."""
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+
+    async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            table = _t(signal, 60, freshness_gate=own)
+            got = await landing_ttl_refusal(conn, "s", source=_s("ttl", None), table=table)
+    assert got is None
