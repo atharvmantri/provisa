@@ -1212,7 +1212,8 @@
       "no_widget": "{{name}} 的頁面沒有區塊 {{at}}",
       "no_source": "{{name}} 頁面的區塊 {{at}} 不從自己的數據源讀取行",
       "value_refused": "頁面值被拒絕：{{reason}}",
-      "widget_refused": "此小工具的數據被拒絕：{{reason}}"
+      "widget_refused": "此小工具的數據被拒絕：{{reason}}",
+      "plan_not_fixed": "無法固定計劃：{{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",

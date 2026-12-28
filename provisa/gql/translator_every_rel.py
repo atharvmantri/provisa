@@ -38,7 +38,12 @@ import sqlglot.expressions as exp
 
 from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
-from provisa.gql.translator_union import key_names
+from provisa.gql.translator_union import (
+    READS_NOTHING,
+    CarriedUnion,
+    key_names,
+    typed_stage_name,
+)
 from provisa.gql.translator_types import CypherTranslateError
 
 if TYPE_CHECKING:
@@ -92,6 +97,9 @@ class _EveryRelMixin:  # mixin for _Translator
         _held_end_conditions: list[exp.Expression]
         _union_arms: dict[str, list[NodeMapping]]
         _union_types: dict[str, NodeMapping]
+        _carried_unions: dict[str, CarriedUnion]
+        _typed_reads: dict[str, dict[str, tuple[CarriedUnion, NodeMapping]]]
+        _typed_stages: dict[str, tuple[str, dict[str, tuple[CarriedUnion, NodeMapping]]]]
         _cte_sources: set[str]
         _lateral_bound: set[str]
 
@@ -252,10 +260,12 @@ class _EveryRelMixin:  # mixin for _Translator
         of that table, never on a value two tables are compared by (REQ-603). None for a node held
         any other way, or by an OPTIONAL MATCH, whose one null row is no type's."""
         var = node.variable
-        if var is None or var in self._cte_sources or var in self._lateral_bound:
+        if var is None or var in self._lateral_bound:
             return None
         if var in self._union_types:
             return self._union_types[var]
+        if var in self._cte_sources:
+            return self._read_carried_as_one_type(var, from_expr, joins)
         parts = self._held_parts(var)
         if not parts and (var not in self._domain_nodes or var not in self._union_arms):
             return None
@@ -271,6 +281,48 @@ class _EveryRelMixin:  # mixin for _Translator
         nm = self._choose(arms)
         earlier = arms[: arms.index(nm)]
         read.set("this", self._build_domain_union(var, self._domain_nodes[var], nm, earlier).this)
+        self._union_types[var] = nm
+        return nm
+
+    def carries_union(self, node: "NodePattern") -> bool:
+        """Whether ``node`` is a node of no one type a WITH carries as its union's columns, which
+        this stage may read as one of its types (_read_carried_as_one_type)."""
+        var = node.variable
+        return var is not None and var in self._cte_sources and var in self._carried_unions
+
+    def _read_carried_as_one_type(
+        self,
+        var: str,
+        from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        joins: "list[dict]",
+    ) -> "NodeMapping | None":
+        """The one type this reading of the stage reads ``var`` as, a node of no one type a WITH
+        carries (CarriedUnion): the stage is read once per type, each reading reading the WITH's
+        rows of its type (of_one_type) under the WITH's name, so the hop from it is joined on that
+        type's key along that type's relationships, as a hop from a node the stage draws is
+        (_read_as_one_type). None for a node carried any other way, or read where the stage does
+        not read the WITH's rows (an OPTIONAL MATCH's)."""
+        held = self._carried_unions.get(var)
+        if held is None:
+            return None
+        reads = [from_expr, *(j["table"] for j in joins if j["join_type"] != "LEFT")]
+        read = next(
+            (
+                r
+                for r in reads
+                if isinstance(r, exp.Table) and not r.db and r.alias_or_name == held.stage
+            ),
+            None,
+        )
+        if read is None:
+            return None
+        nm = self._choose(list(held.arms))
+        picks = {**self._typed_reads.get(held.stage, {}), var: (held, nm)}
+        name = typed_stage_name(held.stage, picks)
+        self._typed_reads = {**self._typed_reads, held.stage: picks}
+        self._typed_stages = {**self._typed_stages, name: (held.stage, picks)}
+        read.set("alias", exp.TableAlias(this=exp.to_identifier(held.stage)))
+        read.set("this", exp.to_identifier(name))
         self._union_types[var] = nm
         return nm
 
@@ -321,7 +373,9 @@ class _EveryRelMixin:  # mixin for _Translator
                 return None
             return self._node_alias(node, nm, as_source=as_source), nm
         if var in self._union_types:
-            return var, self._union_types[var]
+            # Read under its own name where the stage draws it; under its WITH's, carried.
+            held_in = self._var_table[var][0] if var in self._cte_sources else var
+            return held_in, self._union_types[var]
         if var in self._all_rels_node_vars or var in self._domain_nodes:
             return None
         held = self._var_table.get(var)
@@ -534,6 +588,10 @@ class _EveryRelMixin:  # mixin for _Translator
                 tgt_keys=keyed[1],
                 path_var=clause.variable,
             )
+            if union.this.meta.get(READS_NOTHING) and any(keyed):
+                # No relationship the hop can be: it matches no row, a held end's key compared
+                # with nothing (whose null an engine reads as text, never as the key's type).
+                inner, outer = [], [exp.false()]
         for var in new_vars:
             self._domain_nodes.pop(var, None)
             self._var_table[var] = (var, None)
@@ -558,10 +616,16 @@ class _EveryRelMixin:  # mixin for _Translator
             (self._var_table[v][0] for v in held_vars if v in sources and v in self._var_table),
             None,
         )
-        if replaceable and clause.optional and carried is not None:
+        typed_carried = any(
+            k and node.variable in sources and node.variable in self._union_types
+            for k, (node, _held, _nm, _first) in zip(keyed, ends, strict=True)
+        )
+        if replaceable and carried is not None and (clause.optional or typed_carried):
             # An OPTIONAL MATCH from a node a WITH carries: that WITH's rows, each kept whether
-            # or not the hop matches from it (REQ-347).
-            from_expr = exp.Table(this=exp.to_identifier(carried))
+            # or not the hop matches from it (REQ-347). A hop from a node of no one type it
+            # carries joins its rows of the type read (_read_carried_as_one_type) on its key.
+            if from_expr is None or from_expr.alias_or_name != carried:
+                from_expr = exp.Table(this=exp.to_identifier(carried))
             replaceable = False
         if replaceable:
             self._held_end_conditions.extend(inner + outer)

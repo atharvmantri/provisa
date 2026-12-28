@@ -1212,7 +1212,8 @@
       "no_widget": "The page of {{name}} has no block {{at}}",
       "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
       "value_refused": "A page value was refused: {{reason}}",
-      "widget_refused": "The data of this widget was refused: {{reason}}"
+      "widget_refused": "The data of this widget was refused: {{reason}}",
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

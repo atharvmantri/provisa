@@ -1212,7 +1212,8 @@
       "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
       "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
       "value_refused": "Une valeur de la page a été refusée : {{reason}}",
-      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}"
+      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}",
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

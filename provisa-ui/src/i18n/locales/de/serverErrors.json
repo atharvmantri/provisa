@@ -1212,7 +1212,8 @@
       "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
       "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
       "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
-      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}"
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
+      "plan_not_fixed": "Der Plan lässt sich nicht festlegen: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

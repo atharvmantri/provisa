@@ -917,3 +917,65 @@ async def test_an_import_shows_its_text_before_it_is_saved(
         assert "sales" not in {
             r[0] for r in (await conn.execute_core(select(domains.c.id))).fetchall()
         }
+
+
+# --- fixing the plan (REQ-2479) -------------------------------------------------------------------
+
+
+def _answered(sql: str, text: str) -> list[dict[str, Any]]:
+    """A run of sales_desk that answered: one statement, then the results it gave."""
+    returned = '{"rows": [{"region": "north", "total": 1}], "total_rows": 1, "truncated": false}'
+    update = {"shows": "s", "changed": "c", "results": {"sales": 1, "summary": text}}
+    return [
+        {"role": "user", "content": "How is the north?"},
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "run_sql", "input": {"sql": sql}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": f"Step 1\n{returned}"}
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "u", "name": "update_results", "input": update}],
+        },
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "u", "content": "ok"}]},
+    ]
+
+
+async def test_fixing_the_plan_shows_the_steps_of_a_run_and_keeps_nothing(org):
+    contract = {
+        "ask": [{"name": "region", "type": "text", "required": True}],
+        "results": [{"name": "sales", "type": "rows"}, {"name": "summary", "type": "text"}],
+    }
+    await _save("sales_steward", contract=contract)
+    body = agents_admin.FixPlanBody(
+        messages=_answered("SELECT total FROM orders WHERE region = 'north'", "In north."),
+        asked={"region": "north"},
+    )
+    shown = await agents_admin.fix_plan(_request("sales_steward"), "sales_desk", body)
+    assert shown["plan"] == [
+        {
+            "name": "sales",
+            "does": "query",
+            "sql": "SELECT total FROM orders WHERE region = $1",
+            "params": [{"ask": "region"}],
+            "limit": None,
+            "offset": None,
+            "gives": "sales",
+        },
+        {"name": "summary", "does": "text", "text": "In ${region}.", "gives": "summary"},
+    ]
+    assert shown["notes"] == []
+    held = await _held(org)
+    assert held is not None and held["plan"] == [{"name": "answer", "does": "model"}]
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.fix_plan(_request("finance_steward"), "sales_desk", body)
+    assert refused.value.status_code == 403
+    gave_none = agents_admin.FixPlanBody(messages=body.messages[:3], asked={"region": "north"})
+    with pytest.raises(ApiError) as unfixed:
+        await agents_admin.fix_plan(_request("sales_steward"), "sales_desk", gave_none)
+    assert (unfixed.value.status_code, unfixed.value.code) == (422, "agents.plan_not_fixed")

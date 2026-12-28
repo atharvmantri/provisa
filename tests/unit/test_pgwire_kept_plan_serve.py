@@ -254,6 +254,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         audit_again=lambda: (None, None),
         stamp=_pipeline._mint_stamp(),
         approval_asked=False,
+        shared=True,
     )
     fields.update(kw)
     return _pipeline._Plan(**fields)
@@ -274,6 +275,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         {"reads_session": True},
         {"audit_again": None},
         {"approval_asked": True},
+        {"shared": False},
     ],
 )
 def test_only_a_plain_read_is_kept(planning, more):

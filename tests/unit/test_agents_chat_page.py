@@ -552,6 +552,21 @@ async def test_the_chats_one_route_runs_a_turn_as_the_agent_it_names(desk, ran):
     assert ran[1]["agent"] is None and ran[1]["domains"] is None
 
 
+async def test_the_values_of_its_ask_sent_with_a_message_start_it_with_them(desk, ran):
+    # REQ-2479: an agent with a fixed plan runs its steps for them; without them it is the chat's.
+    asking = {**CONTRACT, "ask": [{"name": "region", "type": "text", "required": True}]}
+    await desk.store(contract=asking)
+    answer = await desk.post(agent="vault", asked={"region": "north"})
+    assert answer.status_code == 200, answer.text
+    assert ran[0]["agent"].asked == {"question": "How are sales?", "region": "north"}
+    await desk.post(agent="vault")
+    assert ran[1]["agent"].asked is None
+    refused = await desk.post(agent="vault", asked={"region": None})
+    assert (refused.status_code, refused.json()["code"]) == (400, "agents.call_refused")
+    assert (await desk.post(agent="vault", asked=["north"])).status_code == 400
+    assert len(ran) == 2
+
+
 @pytest.mark.parametrize(("chosen", "within"), [(["sales", "finance"], ["sales"]), ([], [])])
 async def test_domains_chosen_narrow_the_agents_and_never_widen_them(desk, ran, chosen, within):
     await desk.post(agent="vault", domains=chosen)

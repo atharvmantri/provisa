@@ -1212,7 +1212,8 @@
       "no_widget": "לדף של {{name}} אין בלוק {{at}}",
       "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
       "value_refused": "ערך של הדף נדחה: {{reason}}",
-      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}"
+      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
+      "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
+from pydantic import TypeAdapter
+
 from provisa.agents import mcp_address, widgets
 from provisa.agents.contract import (
     AgentContract,
@@ -56,6 +58,7 @@ from provisa.agents.contract import (
     ways_to_name,
 )
 from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
+from provisa.agents.plan import PlanStep, is_fixed
 
 UPDATE_RESULTS = "update_results"
 
@@ -271,6 +274,10 @@ class AgentTurn:
     #: The image each command returned in this answer, the last one of each. Its bytes are kept
     #: here and never pass through the model (REQ-2478).
     pictures: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: The values of its ask this turn was started with, each checked against the contract; None
+    #: for a message of its chat, which carries none. An agent with a fixed plan runs it for them
+    #: (REQ-2479).
+    asked: Mapping[str, Any] | None = None
     #: Whether a query or a program called it (:class:`CalledTurn`) and no person reads its chat.
     called: ClassVar[bool] = False
 
@@ -285,6 +292,18 @@ class AgentTurn:
     @property
     def layout(self) -> list[LayoutBlock]:
         return [LayoutBlock.model_validate(b) for b in self.served.agent["layout"]]
+
+    def _plan(self) -> list[PlanStep]:
+        return TypeAdapter(list[PlanStep]).validate_python(self.served.agent["plan"])
+
+    def _plan_fixed(self) -> bool:
+        return is_fixed(self._plan())
+
+    def fixed_plan(self) -> list[PlanStep] | None:
+        """The steps it runs for the values of its ask, when its plan is fixed and it was started
+        with them; None when the model answers (REQ-2479)."""
+        steps = self._plan()
+        return steps if self.asked is not None and is_fixed(steps) else None
 
     def keeps_results(self) -> bool:
         """Whether there is a Results view for a message to change."""
@@ -396,6 +415,13 @@ class AgentTurn:
         agent = self.served.agent
         if agent["purpose"]:
             told.append(f"Your purpose: {agent['purpose']}")
+        if self.asked is None and self._plan_fixed():
+            told.append(
+                "YOUR PLAN IS FIXED: a start with the values of your ask runs its steps, and no "
+                "model decides them. This message is outside that plan. Answer it as you would "
+                "otherwise, and begin your answer by saying, in a few words of the person's "
+                "language, that it is outside your plan. Nothing you do changes the plan."
+            )
         if self.keeps_results():
             told.append(self._told_of_results(agent["update_when"]))
         if self.context is not None:

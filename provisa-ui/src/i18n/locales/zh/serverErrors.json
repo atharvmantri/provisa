@@ -1212,7 +1212,8 @@
       "no_widget": "{{name}} 的页面没有区块 {{at}}",
       "no_source": "{{name}} 页面的区块 {{at}} 不从自己的数据源读取行",
       "value_refused": "页面值被拒绝：{{reason}}",
-      "widget_refused": "此小组件的数据被拒绝：{{reason}}"
+      "widget_refused": "此小组件的数据被拒绝：{{reason}}",
+      "plan_not_fixed": "无法固定计划：{{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

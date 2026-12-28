@@ -1212,7 +1212,8 @@
       "no_widget": "{{name}} के पेज में ब्लॉक {{at}} नहीं है",
       "no_source": "{{name}} के पेज का ब्लॉक {{at}} अपने किसी स्रोत से पंक्तियाँ नहीं पढ़ता",
       "value_refused": "पेज का एक मान अस्वीकार किया गया: {{reason}}",
-      "widget_refused": "इस विजेट का डेटा अस्वीकार किया गया: {{reason}}"
+      "widget_refused": "इस विजेट का डेटा अस्वीकार किया गया: {{reason}}",
+      "plan_not_fixed": "योजना तय नहीं की जा सकती: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "सुधार का अनुरोध करने के लिए साइन इन करें।",

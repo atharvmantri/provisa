@@ -1212,7 +1212,8 @@
       "no_widget": "A página de {{name}} não tem o bloco {{at}}",
       "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
       "value_refused": "Um valor da página foi recusado: {{reason}}",
-      "widget_refused": "Os dados deste widget foram negados: {{reason}}"
+      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
+      "plan_not_fixed": "O plano não pode ser fixado: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Entre para pedir uma correção.",
