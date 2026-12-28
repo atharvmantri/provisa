@@ -231,13 +231,14 @@ def test_a_relationship_is_created_between_the_nodes_a_where_matches(server, db,
         b=str(ids["two"]),
     )
     assert _links(db) == {(1, 2)}
-    # A condition relating both ends, and a quantifier over a list the client gives.
+    # Ends related by a relationship are read together, with a quantifier over a list the
+    # client gives: the link back.
     write(
-        "MATCH (a:Items), (b:Items) WHERE a.name = 'three' AND b.id < a.id "
-        "AND any(x IN $names WHERE x = b.name) CREATE (b)<-[:LINKS]-(a)",
-        names=["one", "hidden", "nobody"],
+        "MATCH (a:Items)-[:LINKS]->(b:Items) WHERE a.name = 'one' "
+        "AND any(x IN $names WHERE x = b.name) CREATE (b)-[:LINKS]->(a)",
+        names=["two", "nobody"],
     )
-    assert _links(db) == {(1, 2), (3, 1)}
+    assert _links(db) == {(1, 2), (2, 1)}
     # A row the writer's row rule hides is no end: by its number, or among others.
     write(
         "MATCH (a:Items), (b:Items) WHERE id(a) = $a AND b.name IN ['two', 'three'] "
@@ -248,15 +249,31 @@ def test_a_relationship_is_created_between_the_nodes_a_where_matches(server, db,
         "MATCH (a:Items {name: 'two'}) MATCH (b:Items) WHERE b.name IN ['hidden', 'three'] "
         "CREATE (a)-[:LINKS]->(b)"
     )
-    assert _links(db) == {(1, 2), (3, 1), (2, 3)}
+    assert _links(db) == {(1, 2), (2, 1), (2, 3)}
     # A masked column is compared as its mask, never as the value it masks.
     write("MATCH (a:Items), (b:Items) WHERE a.code = 'c3' AND b.id = 1 CREATE (a)-[:LINKS]->(b)")
-    assert _links(db) == {(1, 2), (3, 1), (2, 3)}
+    assert _links(db) == {(1, 2), (2, 1), (2, 3)}
     write(
-        "MATCH (a:Items), (b:Items) WHERE a.code = 'xxx' AND a.id = 2 AND b.id = 1 "
+        "MATCH (a:Items), (b:Items) WHERE a.code = 'xxx' AND a.id = 3 AND b.id = 1 "
         "CREATE (a)-[:LINKS]->(b)"
     )
-    assert _links(db) == {(1, 2), (3, 1), (2, 3), (2, 1)}
+    assert _links(db) == {(1, 2), (2, 1), (2, 3), (3, 1)}
+
+
+@pytest.mark.parametrize("surface", ["http", "bolt"])
+def test_ends_a_read_may_not_join_are_refused_by_name(server, db, surface):
+    """Two tables a condition other than an approved relationship's equality relates are no read
+    the role is served (V002), so the write that would read them is refused, writing nothing."""
+    statement = "MATCH (a:Items), (b:Items) WHERE b.id < a.id CREATE (a)-[:LINKS]->(b)"
+    if surface == "http":
+        status, refused = _http(server, statement)
+        assert (status, refused["code"]) == (403, "cypher.access_violations"), refused
+    else:
+        from neo4j.exceptions import Forbidden
+
+        with pytest.raises(Forbidden, match="V002"):
+            _bolt(server, statement)
+    assert _links(db) == set()
 
 
 def test_a_role_without_the_write_right_creates_no_relationship(server, db):
