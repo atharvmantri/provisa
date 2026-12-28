@@ -46,7 +46,11 @@ from provisa.core.schema_admin import (
     orgs,
     user_org_memberships,
 )
-from provisa.api.admin._platform_guard import platform_rights, refuse_token_for_another_env
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    platform_rights,
+    refuse_token_for_another_env,
+)
 from provisa.security.rights import can_act_cross_org
 
 log = logging.getLogger(__name__)
@@ -58,22 +62,34 @@ router = APIRouter(prefix="/admin/orgs", tags=["admin"])
 _provisioning_tasks: set[concurrent.futures.Future[None]] = set()
 
 
+def _is_dev_mode(request: Request) -> bool:  # REQ-1265
+    """Whether the caller is the one caller of a deployment with no sign-in configured. Under a
+    configured sign-in a user id is only a name, whatever word a directory gives as one."""
+    if not is_anonymous(request):
+        return False
+    from provisa.api.app import state
+
+    return not state.auth_middleware_active
+
+
+def _acts_cross_org(request: Request) -> bool:  # REQ-1297, REQ-1337
+    """Whether the caller acts with ``cross_org``, read by :func:`platform_rights` from the roles
+    the request ACTS as (REQ-1602), never every role held."""
+    identity = getattr(request.state, "identity", None)
+    return identity is not None and can_act_cross_org(platform_rights(identity))
+
+
 def _require_platform_admin(request: Request) -> None:  # REQ-042, REQ-125, REQ-1297
     """Raise 403 unless the caller acts with ``cross_org`` — the right over org lifecycle
-    (REQ-1337), read by :func:`platform_rights` from the roles the request ACTS as (REQ-1602),
-    never every role held. Dev mode (anonymous) is allowed."""
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
-        return  # dev mode — no auth configured
-    if not can_act_cross_org(platform_rights(identity)):
+    (REQ-1337). Dev mode (no sign-in configured) is allowed."""
+    if not _is_dev_mode(request) and not _acts_cross_org(request):
         raise ApiError(403, "orgs.platform_admin_required", "platform_admin required")
 
 
 def _caller_user_id(request: Request) -> str | None:
-    """The authenticated user id, or None in dev/no-auth mode (anonymous)."""
+    """The authenticated user id, or None in dev mode (no sign-in configured)."""
     identity = getattr(request.state, "identity", None)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
-    return None if user_id in (None, "anonymous") else user_id
+    return None if identity is None or _is_dev_mode(request) else identity.user_id
 
 
 async def _org_record_db(org_id: str) -> Database:  # REQ-1305, REQ-1922
@@ -734,9 +750,8 @@ async def begin_provisioning(org_id: str) -> bool:  # REQ-1476
 
 @router.get("/{org_id}/status")
 async def org_status(org_id: str, request: Request):  # REQ-1266
-    # Poll target for the onboarding UI. Visible to the org creator or a platform admin.
-    identity = getattr(request.state, "identity", None)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
+    """Poll target for the onboarding UI, served to the org's creator and a platform admin.
+    Everyone else gets one answer, whichever org the path names."""
     async with _admin_pool().acquire() as conn:
         result = await conn.execute_core(
             select(
@@ -749,13 +764,13 @@ async def org_status(org_id: str, request: Request):  # REQ-1266
             ).where(orgs.c.id == org_id)
         )
         row = result.fetchone()
+    caller = _caller_user_id(request)
+    is_creator = row is not None and caller is not None and row._mapping["created_by"] == caller
+    if not (is_creator or _is_dev_mode(request) or _acts_cross_org(request)):
+        raise ApiError(403, "orgs.view_not_permitted", "Not permitted to view this org")
     if row is None:
         raise ApiError(404, "orgs.not_found", "Org not found")
-    record = dict(row._mapping)
-    if user_id not in (None, "anonymous") and record["created_by"] not in (None, user_id):
-        if not can_act_cross_org(platform_rights(identity)):
-            raise ApiError(403, "orgs.view_not_permitted", "Not permitted to view this org")
-    return record
+    return dict(row._mapping)
 
 
 @router.put("/{org_id}")
