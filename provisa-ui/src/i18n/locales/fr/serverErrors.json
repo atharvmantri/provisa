@@ -336,7 +336,8 @@
       "view_not_permitted": "Vous n'êtes pas autorisé à consulter cette organisation",
       "org_id_sandbox_prefix": "Les identifiants d'organisation commençant par {{prefix}} sont réservés aux bacs à sable de démo.",
       "no_suspension": "Aucune suspension de ce type dans cette organisation",
-      "suspension_target": "Nommez exactement une suspension à lever : un jeton ou une personne"
+      "suspension_target": "Nommez exactement une suspension à lever : un jeton ou une personne",
+      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} ; une modification de l'organisation en demande un émis pour prod."
     },
     "platform": {
       "control_plane_role_required": "Un administrateur de la plateforme est requis.",
