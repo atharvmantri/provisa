@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request
@@ -40,8 +41,8 @@ from provisa.api.admin.entities_router import (
 )
 from provisa.api.errors import ApiError
 from provisa.entities.model import EntityRefused
-from provisa.entities.text import decisions, found
-from provisa.entities.text.builtin import TYPES, is_builtin
+from provisa.entities.text import decisions, found, type_entities
+from provisa.entities.text.builtin import BY_ENTITY, TYPES
 from provisa.entities.text.matcher import TextScanUnavailable
 from provisa.entities.text.scanner import TextScanFailed
 from provisa.entities.text.ner import (
@@ -73,14 +74,15 @@ def _by(request: Request) -> str | None:
 
 
 def _settings_view(settings: Any, names: list[str], can_edit: bool) -> dict:
-    """Each type as its built-in text entity (``text_<type>``), the model's labels it gathers,
-    its handling and the table-based entity it also resolves against; the table-based entities
-    it may resolve against."""
+    """Each type: its entity key (``text_<type>``), the entity in service whose rows its names are
+    (none before a name is added), the model's labels it gathers, its handling and the entities it
+    also resolves against; the entities it may resolve against."""
     return {
         "types": [
             {
                 "type": t.key,
                 "entity": t.entity,
+                "own": settings.own.get(t.key),
                 "labels": list(t.labels),
                 "handling": settings.types[t.key].handling,
                 "resolve_against": list(settings.types[t.key].resolve_against),
@@ -139,9 +141,11 @@ async def put_settings(request: Request) -> dict:
     }
     pool = await _pool()
     async with pool.acquire() as conn:
-        names = [e["name"] for e in await store.list_entities(cast("Connection", conn))]
+        c = cast("Connection", conn)
+        names = [e["name"] for e in await store.list_entities(c)]
+        own = await type_entities.in_service(c)
     try:
-        settings = parse_settings(block, names)
+        settings = replace(parse_settings(block, names), own=own)
     except SettingRefused as exc:
         error = ApiError(400, exc.code, str(exc))
         error.params = dict(exc.params)
@@ -359,15 +363,44 @@ def _choices(settings: TextScanSettings) -> dict[str, dict]:
         elif entity is not None:
             expected = {"decision": decisions.ADD, "entities": [entity]}
         out[t.entity] = {
+            "own": settings.own.get(t.key),
             "against": [{"entity": e, "open": e in settings.open} for e in setting.resolve_against],
             "expected": expected,
         }
     return out
 
 
+async def _undecided(conn: "Connection", allowed: "frozenset[str] | None") -> list[dict]:
+    """REQ-2282 (amended 2026-12-27, NAME ALREADY TAKEN): each type whose names wait because a term
+    of its plain name exists, the terms of that name the caller reads that a steward may use, and
+    the name a separate one would take."""
+    from provisa.core.glossary import readable_term
+
+    return [
+        {
+            "type": t.key,
+            "entity": t.entity,
+            "name": t.term_name,
+            "separate": t.separate_name,
+            "terms": [
+                {
+                    "term_id": c.term_id,
+                    "name": c.name,
+                    "domains": sorted(c.domains),
+                    "is_entity": c.is_entity,
+                    "open": c.open,
+                }
+                for c in await type_entities.candidates(conn, t)
+                if readable_term(allowed, c.domains)
+            ],
+        }
+        for t in await type_entities.undecided(conn)
+    ]
+
+
 @router.get("/found-values")
 async def list_found_values(request: Request) -> dict:
-    """The names the model found for the text entities: approved ones (marked found by the
+    """The names the model found, by type: approved ones (marked found by the
     model) and those waiting for review, each with its count and examples. REQ-2281 (amended
     2026-12-14): a found name records no text it was found in, so they are shown only to a steward
     who reads every text column one may have come from (scanned now or at a build) whole, once the
@@ -386,11 +419,13 @@ async def list_found_values(request: Request) -> dict:
         reads = await kept_reads(c, request.state.role)
         texts = await found_texts(c) if steward and rows else []
         settings = await load_settings(c) if steward else None
+        undecided = await _undecided(c, allowed_domains_request(request)) if steward else []
     shown = [r for r in rows if steward and reads.found_name(r, texts)]
     await reads.approved("FOUND VALUES")
     return {
         "can_decide": steward,
         "choices": {} if settings is None else _choices(settings),
+        "undecided": undecided,
         "hidden_count": len(rows) - len(shown),
         "values": [
             {
@@ -419,11 +454,11 @@ async def list_found_values(request: Request) -> dict:
 @router.post("/found-values/decide")
 async def decide_found_values(request: Request) -> dict:
     """Decide the found names ``items``, all of them or, where one is refused, none (REQ-2282,
-    amended 2026-12-26). ``decision``: ``keep`` (a row of its type's text entity), ``reject``,
+    amended 2026-12-26). ``decision``: ``keep`` (a row of its type's own entity), ``reject``,
     ``add`` (a row of each of ``entities``) or ``alias`` (of ``canonical``, a name of
     ``entity``)."""
-    from provisa.api._entity_tables import after_grounding_change, refresh_in_background
-    from provisa.api._entity_text import load_settings
+    from provisa.api._entity_tables import after_grounding_change
+    from provisa.api._entity_text import load_settings, terms_changed
 
     _require_steward(request)
     body = await request.json()
@@ -438,6 +473,7 @@ async def decide_found_values(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
+        held = await type_entities.in_service(c)
         try:
             async with conn.transaction():
                 if decision in (decisions.KEEP, decisions.REJECT):
@@ -461,11 +497,54 @@ async def decide_found_values(request: Request) -> dict:
             raise ApiError(404, "entity_text.value_not_found", str(exc)) from exc
         except EntityRefused as exc:
             raise await _refused_to(request, c, exc) from exc
+        made = held != await type_entities.in_service(c)
     # REQ-2282: a name kept or given is a hub row or an alias once the hubs are refreshed, and the
-    # next scan links its mentions. The schema is rebuilt before a table-based entity holds one, so
-    # its row is judged by the texts it came from from the start (REQ-2281).
-    if all(is_builtin(e) for e in changed):
-        refresh_in_background(changed)
-    else:
-        await after_grounding_change(changed)
+    # next scan links its mentions. The schema is rebuilt before an entity holds one, so its row is
+    # judged by the texts it came from from the start (REQ-2281).
+    await after_grounding_change(changed)
+    if made:
+        await terms_changed()
     return {"decided": len(names)}
+
+
+@router.post("/types/choose")
+async def choose_type_entity(request: Request) -> dict:
+    """A steward's one choice for a type whose plain name another term holds (REQ-2282, amended
+    2026-12-27, NAME ALREADY TAKEN): its names are rows of the existing term ``term_id``'s entity,
+    or, with none given, of a separate one named for its origin. The names that waited follow the
+    type's setting."""
+    from provisa.api._entity_tables import after_grounding_change
+    from provisa.api._entity_text import load_settings, terms_changed
+    from provisa.core.glossary import readable_term
+
+    _require_steward(request)
+    body = await request.json()
+    t = BY_ENTITY.get(str(body.get("entity")))
+    term_id = body.get("term_id")
+    if t is None or not (term_id is None or type(term_id) is int):
+        raise ApiError(
+            400,
+            "entity_text.bad_choice",
+            "A choice names a type of name found in text and the id of the term to use, or none",
+        )
+    allowed = allowed_domains_request(request)
+    by = _by(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        readable = {
+            x.term_id
+            for x in await type_entities.candidates(c, t)
+            if readable_term(allowed, x.domains)
+        }
+        try:
+            if term_id is not None and term_id not in readable:
+                raise type_entities.not_offered(t, term_id)
+            async with conn.transaction():
+                entity = await type_entities.choose(c, t, term_id, by=by)
+                changed = await decisions.follow(c, await load_settings(c))
+        except EntityRefused as exc:
+            raise await _refused_to(request, c, exc) from exc
+    await after_grounding_change({entity, *changed})
+    await terms_changed()
+    return {"entity": entity}

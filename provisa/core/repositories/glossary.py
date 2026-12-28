@@ -1638,6 +1638,7 @@ class _TermGraph:
         terms: dict[int, dict],
         edges: list[tuple[int, int, str]],
         metric_grounds: "dict[int, list[str]] | None" = None,
+        found_in_text: "frozenset[int]" = frozenset(),
     ):
         self.terms = terms
         self.edges = edges
@@ -1645,6 +1646,9 @@ class _TermGraph:
         # term, by name. They root the term for its grounding only, never its ``rooted`` flag:
         # the term is still a Concept (REQ-2141), and settling its refs is unchanged.
         self.metric_grounds = metric_grounds or {}
+        # REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): the terms whose entity holds names
+        # found in text, a source like any other. They root the term as a metric does.
+        self.found_in_text = found_in_text
 
     def remove(self, term_id: int) -> None:
         self.terms.pop(term_id, None)
@@ -1761,7 +1765,18 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
         terms,
         [(r.from_term_id, r.to_term_id, r.rel_type) for r in edge_rows],
         await metric_groundings_of(conn),
+        await _found_in_text(conn),
     )
+
+
+async def _found_in_text(conn: "Connection") -> frozenset[int]:
+    """The terms whose entity in service holds the names found in text of a type (REQ-2282)."""
+    from provisa.core.schema_org import entities
+
+    stmt = select(entities.c.term_id).where(
+        entities.c.text_type.is_not(None) & entities.c.retired.is_(False)
+    )
+    return frozenset(r.term_id for r in (await conn.execute_core(stmt)).fetchall())
 
 
 async def metric_groundings_of(conn: "Connection") -> dict[int, list[str]]:
@@ -1832,9 +1847,10 @@ async def _metric_table_refs(conn: "Connection") -> list[dict]:
 
 def _rooted(graph: _TermGraph) -> set[int]:
     """The terms holding data for grounding (REQ-1387): those holding a column, a value or a
-    table, and those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM)."""
+    table, those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM), and those whose
+    entity holds names found in text (REQ-2281, amended 2026-12-27, ONE KIND OF ENTITY)."""
     return {tid for tid, node in graph.terms.items() if node["rooted"]} | {
-        tid for tid in graph.metric_grounds if tid in graph.terms
+        tid for tid in (*graph.metric_grounds, *graph.found_in_text) if tid in graph.terms
     }
 
 
@@ -2849,16 +2865,20 @@ async def _mark_retired(
     from provisa.core.schema_org import entities
 
     in_service = (entities.c.term_id == term_id) & entities.c.retired.is_(False)
-    entity = (await conn.execute_core(select(entities.c.name).where(in_service))).fetchone()
+    entity = (
+        await conn.execute_core(select(entities.c.name, entities.c.text_type).where(in_service))
+    ).fetchone()
     if entity is not None:
         await conn.execute_core(
             update(entities)
             .where(in_service)
             .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
         )
-        from provisa.entities.store import resolve_no_longer_against
+        from provisa.entities.store import ignore_text_type, resolve_no_longer_against
 
         await resolve_no_longer_against(conn, entity.name, by=by)
+        if entity.text_type is not None:  # REQ-2282 (amended 2026-12-27, RETIRING)
+            await ignore_text_type(conn, entity.text_type, by=by)
     if successor is not None:
         await add_edge(conn, successor, term_id, "REPLACES")
     model_change.name(  # REQ-1524
@@ -2921,7 +2941,12 @@ async def retire_due(conn: "Connection", today: "date") -> list[int]:
     (REQ-2146). Returns the ids retired."""
     due = (
         await conn.execute_core(
-            select(glossary_terms.c.id, glossary_terms.c.name)
+            select(
+                glossary_terms.c.id,
+                glossary_terms.c.name,
+                glossary_terms.c.status_reason,
+                glossary_terms.c.status_by,
+            )
             .where(glossary_terms.c.deprecation_asserted & ~glossary_terms.c.retired)
             .where(glossary_terms.c.retire_on <= today)
         )
@@ -2935,17 +2960,7 @@ async def retire_due(conn: "Connection", today: "date") -> list[int]:
                 r.name,
             )
             continue
-        await conn.execute_core(
-            update(glossary_terms)
-            .where(glossary_terms.c.id == r.id)
-            .values(
-                retired=True,
-                approved=False,
-                deprecation_asserted=False,
-                status_at=func.now(),
-                changed_at=_now(),
-            )
-        )
+        await _mark_retired(conn, r.id, reason=r.status_reason, successor=None, by=r.status_by)
         retired.append(r.id)
     return retired
 

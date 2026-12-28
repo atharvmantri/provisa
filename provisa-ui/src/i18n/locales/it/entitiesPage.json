@@ -237,7 +237,15 @@
       "suggested": "Suggerimento: {{what}}",
       "aliasTarget": "{{entity}} (alias di {{name}})",
       "filterPlaceholder": "Filtra nomi",
-      "noMatch": "Nessun nome trovato corrisponde al filtro."
+      "noMatch": "Nessun nome trovato corrisponde al filtro.",
+      "choiceTitle": "Scegli l'entità per {{type}}",
+      "choiceWhy": "Esiste già un termine chiamato \"{{name}}\", quindi questi nomi attendono una scelta.",
+      "choiceHelp": "I nomi diventano record dell'entità del termine esistente o di un termine separato. La scelta si fa una volta sola e le scansioni successive la seguono. Un'entità chiusa non accetta nuovi record.",
+      "choiceLabel": "Termine",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), chiusa",
+      "choiceSeparate": "Nuovo termine: {{name}}",
+      "chosen": "I nomi di questo tipo sono ora record di {{entity}}."
     },
     "definedTitle": "Definito in",
     "newTitle": "Nuova entità",
@@ -251,6 +259,10 @@
     "pickCreateNamed": "Crea il termine \"{{name}}\" nel glossario",
     "linkCount_many": "{{count}} di collegamenti",
     "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
-    "goldenRelationships": "Relazioni create con essa:"
+    "goldenRelationships": "Relazioni create con essa:",
+    "definitionGenerated": "Generata",
+    "textSource": "nomi trovati nel testo",
+    "textSourceOf": "I nomi trovati nel testo analizzato sono record di questa entità: {{type}}.",
+    "textHandling": "Come vengono gestiti i nomi trovati nel testo"
   }
 }
