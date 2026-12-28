@@ -87,3 +87,15 @@ def test_anonymous_passes_the_stores_check():
         ),
         ["stores"],
     )
+
+
+@pytest.mark.parametrize("section", ["stores", "regions"])
+def test_a_token_imports_the_platforms_sections_from_prod_alone(section):  # REQ-1503
+    """As the platform's own regions and storage routes answer it."""
+    request = _request("p", "platform_admin")
+    request.state.identity.credential_env = "dev"
+    with pytest.raises(ApiError) as err:
+        ir._require_rights_of(request, [section])
+    assert (err.value.status_code, err.value.code) == (403, "orgs.token_addresses_another")
+    request.state.identity.credential_env = "prod"
+    ir._require_rights_of(request, [section])
