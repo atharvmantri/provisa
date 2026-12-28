@@ -976,30 +976,6 @@ def stored_views_read(tree: "exp.Expr", state: Any) -> tuple[str, ...]:  # REQ-1
     return tuple(sorted(mv_id for mv_id in read if mv_id is not None))
 
 
-def kept_rows_over(
-    relations: Collection[tuple[str, str, str]], state: Any
-) -> "list[exp.Table]":  # REQ-2401
-    """The table that keeps the rows of each view built from one of ``relations`` (each its
-    catalog, schema and name in lower case), directly or through another view: in this region, or
-    the copy of the region that builds it."""
-    from sqlglot import exp  # noqa: PLC0415
-
-    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
-
-    builds = [mv for mv in state.mv_registry.all() if mv.view is not None]
-    definitions, below = _read_through(builds, state)
-    own = _own_definitions(builds, state, definitions)
-    kept: list[exp.Table] = []
-    for mv in builds:
-        bodies = [own[mv.view], *(definitions[nested] for nested in below[mv.view])]
-        read = (table for body in bodies for table in _input_tables(body))
-        if not any((t.catalog.lower(), t.db.lower(), t.name.lower()) in relations for t in read):
-            continue
-        copy = _home_copy(mv.view, state)
-        kept.extend([mv.stored_table()] if copy is None else parsed_view(copy).find_all(exp.Table))
-    return kept
-
-
 def answered_views(
     tree: "exp.Expr", view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
 ) -> "exp.Expr":  # REQ-135, REQ-913
