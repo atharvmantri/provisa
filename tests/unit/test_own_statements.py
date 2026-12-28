@@ -80,21 +80,24 @@ def routed(monkeypatch):
     return ran
 
 
-def _governed_step(governed):
-    """The key read's step as the ``routed`` terminal takes it: the governed statement's, of the
-    tables the read is of, not routed (``routed`` binds no caps and lowers it itself)."""
+async def _governed_step(governed):
+    """``governed`` as it is, and the key read's step as the ``routed`` terminal takes it: the
+    governed statement's, of the tables the read is of, not routed (``routed`` binds no caps and
+    lowers it itself)."""
 
     async def step(key, table_ids):
         return _pipeline._step(governed, key, parsed=key.copy(), memo={}, table_ids=table_ids)
 
-    return step
+    return governed, step
 
 
 async def _keys(column: str, stepped) -> list:
-    """What ``IN (SELECT <column> FROM s.cheap)`` gives an operation's parameter; ``stepped`` makes
-    the key read's step of the governed statement (``_pipeline._key_reader``'s ``route``)."""
+    """What ``IN (SELECT <column> FROM s.cheap)`` gives an operation's parameter. ``stepped``
+    gives the governed statement as it is routed, and the key read's step of it
+    (``_pipeline._key_reader``'s ``route``)."""
     governed = await _pipeline.govern_statement(f"SELECT c.{column} FROM s.cheap c", "analyst")
     assert SOURCE_NAME in governed.tree.sql(dialect="postgres")
+    governed, step = await stepped(governed)
     # The governed statement's own tree, with what governance marked on it, as the binder reads it.
     values = governed.tree.copy()
     values.set("limit", None)
@@ -103,9 +106,7 @@ async def _keys(column: str, stepped) -> list:
     bound = bind_parameters(read, [], _TYPES)
     (join,) = bound.joins
 
-    read = _pipeline._key_reader(
-        governed.table_ids, governed.gov_ctx, app_mod.state, stepped(governed)
-    )
+    read = _pipeline._key_reader(governed.table_ids, governed.gov_ctx, app_mod.state, step)
     return await materialization._join_keys(join, governed.ctx, read)
 
 

@@ -28,6 +28,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 import provisa.api.app as app_mod
+from provisa.api.governed_model import governed_on
 from provisa.cache.store import NoopCacheStore
 from provisa.compiler.approval_filter import filter_rules, narrowed
 from provisa.compiler.governed_relation import SOURCE_NAME
@@ -230,25 +231,29 @@ def run(monkeypatch):
     return _run
 
 
-def _routed_step(governed):
-    """The key read's step routed as ``route_governed`` routes it (its ``_key_reader``), so the
-    ``run`` terminal is handed a plan: the hook was asked when ``governed`` was governed."""
+async def _routed_step(governed):
+    """``governed`` as the approval hook lets it run, its filter applied, as ``_route_bounded``
+    asks it; and the key read's step routed as ``route_governed`` routes it (its ``_key_reader``),
+    so the ``run`` terminal is handed a plan."""
+    with governed_on(app_mod.state, governed.surface, governed.role_id, governed.sql):
+        approved, _remembered, asked = await _pipeline._approved(governed, app_mod.state, None)
 
     async def step(key, table_ids):
-        return await _pipeline.route_governed(
-            _pipeline._step(
-                governed,
-                key,
-                sql=key.sql(dialect="postgres"),
-                parsed=key.copy(),
-                comment_params=None,
-                memo={},
-                table_ids=table_ids,
-            ),
-            approval_asked=True,
-        )
+        with governed_on(app_mod.state, approved.surface, approved.role_id, approved.sql):
+            return await _pipeline.route_governed(
+                _pipeline._step(
+                    approved,
+                    key,
+                    sql=key.sql(dialect="postgres"),
+                    parsed=key.copy(),
+                    comment_params=None,
+                    memo={},
+                    table_ids=table_ids,
+                ),
+                approval_asked=asked,
+            )
 
-    return step
+    return approved, step
 
 
 @pytest.mark.asyncio
