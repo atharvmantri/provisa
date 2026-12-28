@@ -32,7 +32,7 @@ from provisa.transpiler.transpile import transpile
 from provisa.mv.registry import MVRegistry
 from provisa.mv.transform_view_rules import RowRuleUnheld
 from provisa.pgwire import _pipeline
-from tests.unit.test_stored_view_names import _READER, _View, engine  # noqa: F401
+from tests.unit.test_stored_view_names import _DEPT, _READER, _View, engine  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -357,6 +357,18 @@ _RESHAPED_UNDER_A_RULE = {
         "JOIN (SELECT * FROM s.dept UNPIVOT (region FOR n IN (region, title))) p ON d.id = p.id",
         "\"region\" <> 'two-region'",
     ),
+    # Stored rows a column transform makes, a CTE of the table unpivoted beside the table.
+    "a cte unpivoted beside the table, transformed": (
+        "WITH c AS (SELECT id, title, region FROM s.dept) SELECT d.id, clean(p.region) "
+        "FROM s.dept d JOIN (SELECT * FROM c UNPIVOT (region FOR n IN (region, title))) p "
+        "ON d.id = p.id",
+        "\"region\" <> 'two-region'",
+    ),
+    "unpivot beside the table, transformed": (
+        "SELECT d.id, clean(p.region) FROM s.dept d "
+        "JOIN (SELECT * FROM s.dept UNPIVOT (region FOR n IN (region, title))) p ON d.id = p.id",
+        "\"region\" <> 'two-region'",
+    ),
     "unpivot, grouped": (
         "SELECT count(*) AS id, region AS a FROM s.dept "
         "UNPIVOT (region FOR n IN (region, title)) GROUP BY region",
@@ -387,6 +399,70 @@ async def test_a_row_rule_is_not_read_through_a_reshape(
     read = "SELECT v.region FROM s.said v" if star else "SELECT v.a FROM s.said v"
     with pytest.raises(RowRuleUnheld, match="PIVOT or an UNPIVOT"):
         await view.read(run, stored, read, rule=rule)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("history", [False, True], ids=["stored", "history"])
+async def test_a_row_rule_is_not_read_through_a_view_that_reshapes(
+    engine,  # noqa: F811
+    monkeypatch,
+    history,
+):
+    """The table is read beside a view of it that unpivots it: the rule on it is held by
+    neither."""
+    view = _View(
+        monkeypatch,
+        "no alias",
+        "SELECT d.id, clean(p.q) FROM s.dept d JOIN s.plain p ON d.id = p.id",
+        history=history,
+        inner={},
+        inner_body=(
+            "SELECT id, region AS p, region AS q FROM s.dept "
+            "UNPIVOT (region FOR n IN (region, title))"
+        ),
+    )
+    view.ruled = _DEPT
+    rule = "\"region\" <> 'two-region'"
+    run = engine(view.columns)
+    stored = await view.build(run, rule)
+    with pytest.raises(RowRuleUnheld, match="PIVOT or an UNPIVOT"):
+        await view.read(run, stored, rule=rule)
+
+
+_TABLES = {"s.dept": _DEPT, "s.other": 3}
+_UNPIVOTED = "UNPIVOT (region FOR n IN (region, title))"
+
+
+@pytest.mark.parametrize(
+    "definition, views",
+    [
+        (f"SELECT id, region FROM s.dept {_UNPIVOTED}", {}),
+        (
+            "WITH c AS (SELECT id, title, region FROM s.dept) SELECT d.key, p.region "
+            f"FROM s.other d JOIN (SELECT * FROM c {_UNPIVOTED}) p ON d.key = p.id",
+            {},
+        ),
+        # Held by the join: what the join gives is reshaped.
+        (f"SELECT d.id, region FROM s.dept d JOIN s.other o ON d.id = o.key {_UNPIVOTED}", {}),
+        (
+            "SELECT d.key, p.q FROM s.other d JOIN s.plain p ON d.key = p.id",
+            {"s.plain": f"SELECT id, region AS q FROM s.dept {_UNPIVOTED}"},
+        ),
+    ],
+    ids=["own", "cte", "join", "view"],
+)
+def test_a_reshaped_table_is_told_and_is_no_rule_input(definition, views):
+    from provisa.mv.transform_view_rules import reshaped_tables, rule_inputs
+
+    assert _DEPT in reshaped_tables(definition, _TABLES, views, {})
+    assert _DEPT not in {table_id for _, table_id in rule_inputs(definition, _TABLES)}
+
+
+def test_a_table_read_as_it_is_is_not_reshaped():
+    from provisa.mv.transform_view_rules import reshaped_tables
+
+    assert reshaped_tables("SELECT id, region FROM s.dept", _TABLES, {}, {}) == set()
 
 
 #: Plain view bodies whose FROM items carry title into the select list's ``a``.

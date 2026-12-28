@@ -151,21 +151,56 @@ def reshaped_tables(
     views: Mapping[str, str],
     commands: Mapping[str, dict],
 ) -> set[int]:
-    """Every registered table whose rows a PIVOT or an UNPIVOT of ``definition`` reshapes: what
-    the FROM item it turns reads (:func:`tables_read`), all a join it turns reads. No output of the
-    definition is a column of such a table as it is, so no row rule on one is read through it
-    (REQ-039, amended 2026-12-26)."""
+    """Every registered table whose rows a PIVOT or an UNPIVOT reshapes in ``definition`` or in a
+    view it reads, at any depth: what the FROM item it turns reads (:func:`tables_read`), a CTE it
+    names read through the CTE's body, and all a join it turns reads. No output of the definition
+    is a column of such a table as it is, so no row rule on one is read through it (REQ-039,
+    amended 2026-12-26)."""
+    from provisa.mv.view_read import view_names  # noqa: PLC0415
+
+    names = view_names(views, table_map)
     found: set[int] = set()
-    for pivot in parsed_view(definition).find_all(exp.Pivot):
-        turned = pivot.parent
-        if pivot.arg_key != "pivots" or turned is None:
-            continue  # a PIVOT standing as a statement is refused (served_statements)
-        if isinstance(turned, exp.Join):
-            assert turned.parent is not None  # a join stands in its SELECT
-            read = turned.parent.sql(dialect="postgres")
-        else:
-            read = exp.select("*").from_(turned.copy()).sql(dialect="postgres")
-        found |= tables_read(read, table_map, views, commands)
+    pending, seen = [definition], set()
+    while pending:
+        tree = parsed_view(pending.pop())
+        for table in physical_tables(tree):
+            if (view := view_of(table, views, names)) is not None and view not in seen:
+                seen.add(view)
+                pending.append(views[view])
+        for pivot in tree.find_all(exp.Pivot):
+            if pivot.arg_key != "pivots":
+                continue  # a PIVOT standing as a statement is refused (served_statements)
+            found |= tables_read(_turned_read(pivot), table_map, views, commands)
+    return found
+
+
+def _turned_read(pivot: exp.Pivot) -> str:
+    """A statement reading what ``pivot`` turns: the FROM item it follows, or the whole SELECT of
+    a join it follows, under every WITH around it, so a CTE it names is read through its body."""
+    turned = pivot.parent
+    assert turned is not None  # a PIVOT after a relation stands on it
+    if isinstance(turned, exp.Join):
+        select = turned.find_ancestor(exp.Select)
+        assert select is not None  # a join stands in a SELECT
+        read = select.copy()
+    else:
+        read = exp.select("*").from_(turned.copy())
+    ctes = [
+        cte.copy()
+        for scope in _ancestors(turned)
+        if (around := scope.args.get("with_")) is not None
+        for cte in around.expressions
+    ]
+    if ctes:
+        read.set("with_", exp.With(expressions=ctes))
+    return read.sql(dialect="postgres")
+
+
+def _ancestors(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    found: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    while node.parent is not None:
+        node = node.parent
+        found.append(node)
     return found
 
 
