@@ -109,7 +109,12 @@ export function RowsChart({
           <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
         </>
       ) : (
-        <ResultTable result={rows} />
+        <ResultTable
+          result={rows}
+          madeBy={result.made_by}
+          kept={choice.table}
+          onChoose={(table) => choose({ table })}
+        />
       )}
       <PartOfRows result={result} />
     </Stack>
