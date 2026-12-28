@@ -120,6 +120,27 @@ def _nothing_cached(store):
         _emptied(store.url(database))
 
 
+def test_the_store_is_emptied_however_long_its_server_takes_to_answer(store):
+    """Unit run 52239112523: the store's server, one command at a time, answered a SCAN of
+    ``_emptied`` after more than the 5 s redis-py 8 waits unless told otherwise, and a test's setup
+    failed on a limit no one chose."""
+    url = store.url(7)
+    redis.Redis.from_url(url).set("answer", "1")
+    taken = threading.Event()
+
+    def busy() -> None:
+        with store._turn:  # another client's command, as long as the runner makes it
+            taken.set()
+            time.sleep(6.0)
+
+    holder = threading.Thread(target=busy)
+    holder.start()
+    taken.wait()
+    _emptied(url)
+    holder.join()
+    assert redis.Redis.from_url(url).keys() == []
+
+
 def _cached(query: str) -> str:
     """``query`` asking for the response cache."""
     if query.startswith("query("):
