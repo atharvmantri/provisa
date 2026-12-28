@@ -4,7 +4,6 @@
     "filter": "Filtrer les agents…",
     "new": "Agent",
     "newHelp": "Définir un agent : son domaine, qui peut l'utiliser et ce qui lui est indiqué.",
-    "all": "Tous les agents",
     "none": "Il n'y a pas encore d'agent que vous puissiez utiliser.",
     "noneMatch": "Aucun agent ne correspond au filtre.",
     "clearFilter": "Effacer le filtre",
@@ -235,6 +234,7 @@
     "image_measure": "Colonne contenant le nombre",
     "imageCommand": "Commande",
     "imageCommandHint": "L'une des commandes de l'agent, qui renvoie une image.",
-    "widget_image": "Image"
+    "widget_image": "Image",
+    "shippedNote": "Provisa fournit cet agent comme exemple ; il ne peut pas être modifié. Dupliquez-le pour créer le vôtre."
   }
 }

@@ -345,7 +345,8 @@ def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(s
 
 def _http_values(boot, statement: str) -> list[dict]:
     status, read = _cypher(boot, statement)
-    assert status == 200, read
+    # As text, so pytest shows the whole answer (its SQL) rather than a shortened repr.
+    assert status == 200, json.dumps(read)
     return read["rows"]
 
 
@@ -421,14 +422,19 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
         # REQ-394: the id of a node read by no label is its number, as at a hop's end.
         any_node = "MATCH (n) WHERE n.name IN ['ann', 'bo'] RETURN n.name AS n, id(n) AS i"
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
+        ((held,),) = (r.values() for r in values(server, "MATCH (p:Star) RETURN labels(p) AS l"))
+        assert "Star" in held, held
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
-            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
+            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b, labels(a) AS of"
             # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
             # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
             read_rows = values(server, read)
-            assert all(type(i) is int for r in read_rows for i in r.values()), read_rows
+            assert all(type(r[k]) is int for r in read_rows for k in ("a", "b")), read_rows
             own = [r for r in read_rows if values is _bolt_values or r["a"] in ids.values()]
-            assert own == [{"a": ids["bo"], "b": ids["ann"]}], (walk, read_rows)
+            # REQ-2176: the end of a hop of no type has every label the session holds for it.
+            assert [{**r, "of": sorted(r["of"])} for r in own] == [
+                {"a": ids["bo"], "b": ids["ann"], "of": sorted(held)}
+            ], (walk, read_rows)
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
