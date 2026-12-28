@@ -45,7 +45,7 @@ async def source_row(conn: "Connection", source_id: str) -> dict[str, Any] | Non
             sources.c.port,
             sources.c.database,
             sources.c.mapping,
-            sources.c.username,  # REQ-2138: a sparql source's credential, as held
+            sources.c.username,  # REQ-2138, REQ-295: the source's credential, as held
             sources.c.password_ref,
         ).where(sources.c.id == source_id)
     )
@@ -513,6 +513,8 @@ async def persist_query_api_registration(
             port=row["port"],
             database=row["database"],
             base_url=None,
+            username=row["username"],
+            password=row["password_ref"],
             table_name=model.table_name,
             query_template=model.query_template,
             columns=model.columns,

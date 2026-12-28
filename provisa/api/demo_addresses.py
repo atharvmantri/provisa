@@ -188,6 +188,8 @@ async def _move_api_sources(conn: Connection, schema: str, declared: dict[str, S
                 port=source.port,
                 database=source.database,
                 base_url=source.base_url,
+                username=source.username,
+                password=source.password,
             )[1].base_url
         if want is not None and want != base_url:
             await conn.execute_core(update(api).where(api.c.id == source_id).values(base_url=want))

@@ -26,7 +26,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from provisa.api.errors import ApiError
+from provisa.api_source.openapi_endpoint import store_openapi_auth
 from provisa.api_source.persist import persist_api_source
+from provisa.core.secrets import note_entered
+from provisa.neo4j.persist import neo4j_auth
 from provisa.neo4j.source import (
     Neo4jSourceConfig,
     build_api_source,
@@ -51,7 +54,7 @@ class Neo4jSourceRequest(BaseModel):
     port: int = 7474
     database: str = "neo4j"
     use_https: bool = False
-    # Optional basic auth; prefer ApiAuth in production
+    # The login, each part a value or a ${provider:name} reference; none when both are left out
     username: str | None = None
     password: str | None = None
 
@@ -64,17 +67,20 @@ class Neo4jPreviewRequest(BaseModel):
 async def register_neo4j_source(body: Neo4jSourceRequest, request: Request):  # REQ-295
     """Register a Neo4j source."""
     require_capability_request(request, "source_registration")
+    note_entered({"username": body.username, "password": body.password})  # REQ-2087
     # Issue #345: this read `request.app.state` (Starlette's per-request State, which has none of
     # provisa's attributes, so `model_db` was always missing and every call answered 503). Provisa's
     # app-state singleton is imported directly, as grpc_remote_router does since REQ-1742.
     from provisa.api.app import state
     from provisa.api.org_runtime import count_source_moves, saved_to_its_end
 
+    auth = neo4j_auth(body.username, body.password)
     cfg = Neo4jSourceConfig(
         source_id=body.source_id,
         host=body.host,
         port=body.port,
         database=body.database,
+        auth=auth,
         use_https=body.use_https,
     )
     api_source = build_api_source(cfg)
@@ -82,8 +88,13 @@ async def register_neo4j_source(body: Neo4jSourceRequest, request: Request):  # 
     async def _save() -> dict[str, str]:
         """Store the source, and have this worker follow it."""
         # REQ-1668: the source is a control-plane row, not a process-lifetime dict entry.
-        async with _control_plane(state).acquire() as conn:
+        async with _control_plane(state).acquire() as conn, conn.transaction():
             await persist_api_source(conn, api_source)
+            # REQ-295, REQ-686: this route writes no ``sources`` row, so its login is kept here,
+            # as entered and encrypted; one registered again without a login keeps none.
+            await store_openapi_auth(
+                conn, api_source.id, None if auth is None else auth.model_dump()
+            )
         # REQ-1914: a source registered again at another address is refused to the model in force
         # before its reads go there, and until the model read with it is.
         await count_source_moves(state, _control_plane(state))

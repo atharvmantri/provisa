@@ -1136,6 +1136,8 @@ async def _handle_neo4j_table(conn: "Connection", tbl: Table, src: Source) -> No
         port=src.port,
         database=src.database,
         base_url=src.base_url or None,  # as written; resolved at each call
+        username=src.username,  # REQ-295: the login, as written too
+        password=src.password,
         table_name=tbl.table_name,
         query_template=tbl.query_template,
         columns=tbl.columns,

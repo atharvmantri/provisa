@@ -26,17 +26,34 @@ from provisa.api_source.persist import (
     persist_api_endpoint,
     persist_api_source,
 )
+from provisa.core.auth_models import ApiAuthBasic
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.neo4j.source import Neo4jSourceConfig
 
 
+def neo4j_auth(username: str | None, password: str | None) -> ApiAuthBasic | None:  # REQ-295
+    """The login a neo4j source holds, each part as entered (a value or a ``${provider:name}``
+    reference, resolved at each call). None when the source gives neither part."""
+    if not username and not password:
+        return None
+    return ApiAuthBasic(username=username or "", password=password or "")
+
+
 def neo4j_config_from_source(
-    *, source_id: str, host: str, port: int, database: str, base_url: str | None
+    *,
+    source_id: str,
+    host: str,
+    port: int,
+    database: str,
+    base_url: str | None,
+    username: str | None,
+    password: str | None,
 ) -> "tuple[Neo4jSourceConfig, ApiSource]":  # REQ-1668
     """The connection config and api_sources record for a ``neo4j`` Source row. ``base_url``
-    (when the row carries one) is the endpoint verbatim; otherwise ``http://host:port``."""
+    (when the row carries one) is the endpoint verbatim; otherwise ``http://host:port``.
+    ``username`` and ``password``: the row's login, as held (:func:`neo4j_auth`)."""
     from provisa.neo4j.source import Neo4jSourceConfig, build_api_source
 
     cfg = Neo4jSourceConfig(
@@ -44,6 +61,7 @@ def neo4j_config_from_source(
         host=host,
         port=port,
         database=database,
+        auth=neo4j_auth(username, password),
         use_https=(base_url or "").startswith("https://"),
     )
     api_source = build_api_source(cfg)
@@ -60,6 +78,8 @@ async def persist_neo4j_table(  # REQ-1668
     port: int,
     database: str,
     base_url: str | None,
+    username: str | None,
+    password: str | None,
     table_name: str,
     query_template: str,
     columns: list,
@@ -67,11 +87,19 @@ async def persist_neo4j_table(  # REQ-1668
 ) -> "tuple[ApiSource, ApiEndpoint]":
     """Persist one Cypher-backed table: its source's api_sources row and its api_endpoints row.
     The ONE write both registration surfaces (config load, the registerTable mutation) call.
+    The login stays on the source's own row (``api_source.loader`` reads it there) and is not
+    copied into ``api_sources``.
     Returns the records so the caller can mirror them into live state."""
     from provisa.neo4j.source import build_endpoint
 
     cfg, api_source = neo4j_config_from_source(
-        source_id=source_id, host=host, port=port, database=database, base_url=base_url
+        source_id=source_id,
+        host=host,
+        port=port,
+        database=database,
+        base_url=base_url,
+        username=username,
+        password=password,
     )
     endpoint = build_endpoint(
         cfg, table_name, query_template, api_columns_from_config(columns), ttl
