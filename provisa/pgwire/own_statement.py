@@ -15,9 +15,8 @@ pipeline statements of its own that hold such names, each written from a stateme
 
 - a client's catalog statement, addressed to the meta domain (``catalog_route.address``), whose
   forms of PostgreSQL's functions read relations of their own;
-- the read of a parameter's values (``api.data.materialization``) and the reads of a kept mutation
-  (``kept_mutations``), cut out of a governed statement: a view's own rules stand in it under
-  governance's names.
+- the reads of a kept mutation (``kept_mutations``), cut out of a governed statement: a view's own
+  rules stand in it under governance's names.
 
 Such a statement is handed on as its tree, each reserved name in it marked as Provisa's
 (:func:`own_tree`), and is never judged again as a client's text would be. Every other rule holds
