@@ -1092,7 +1092,9 @@ class EntityGroundingConfig(BaseModel):  # REQ-2281
     """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
     (alias, else table name, as a relationship names it), the column, the role, the key space (an
     identifier's kind) and a delimited alias column's separator. ``term`` names a narrower term (a
-    kind of the entity's) the column grounds instead; unset, the entity's own. No grounding is an
+    kind of the entity's) the column grounds instead; unset, the entity's own. The role
+    ``withdrawn`` is a column a person set Not a source (REQ-2281 amended 2026-12-08): unset, its
+    ``term`` is the one the column is grounded to. No grounding is an
     attribute (REQ-2281 amended 2026-12-07): an entity's attributes come from its term."""
 
     table: str

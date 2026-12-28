@@ -38,6 +38,7 @@ from provisa.entities.model import (
     ENTITIES_DOMAIN_ID,
     KEY_ROLE,
     SUPERSEDED_ROLES,
+    WITHDRAWN_ROLE,
 )
 
 if TYPE_CHECKING:
@@ -134,6 +135,13 @@ async def _ground(
             entity,
             f"column {grounding.column!r} of table {grounding.table!r} is grounded to no term",
         )
+    if grounding.role == WITHDRAWN_ROLE:
+        # REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded where the
+        # column is grounded.
+        if grounding.term is not None and held != target:
+            await groundings.move_grounding(conn, table_id, grounding.column, target)
+        await groundings.remove_role(conn, table_id, grounding.column, by=None)
+        return
     if held != target:
         await groundings.move_grounding(conn, table_id, grounding.column, target)
     await groundings.confirm_role(
