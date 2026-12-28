@@ -54,6 +54,8 @@ def groups_flattened(tree: exp.Expr) -> None:  # REQ-039
             first.set("joins", None)
             group.replace(first)
             select.set("joins", joins)
+        elif isinstance(first, exp.Lateral):
+            continue  # its joins stand on the parentheses about it (put_in_place)
         elif isinstance(holder, (exp.From, exp.Subquery)) and holder.this is group:
             first.set("joins", [*_joins(first), *_joins(group)])
             group.replace(first)
@@ -74,12 +76,14 @@ def put_in_place(item: exp.Expr, relation: exp.Expr) -> None:  # REQ-039
 
 def groups_left(tree: exp.Expr) -> list[exp.Subquery]:
     """Each join group that stands in a FROM or a join of ``tree`` and ClickHouse does not read as
-    PostgreSQL does: one with no alias, and one of a FROM that holds an outer join."""
+    PostgreSQL does: one with no alias, and one of a FROM that holds an outer join, or a comma
+    and a NATURAL JOIN."""
     return [
         group
         for group in tree.find_all(exp.Subquery)
         if isinstance(group.parent, (exp.From, exp.Join, exp.Subquery))
-        and (_bare_group(group) or (is_join_group(group) and _beside_outer_join(group)))
+        and is_join_group(group)
+        and (_bare_group(group) or _beside_outer_join(group) or _by_shared_names(group))
     ]
 
 

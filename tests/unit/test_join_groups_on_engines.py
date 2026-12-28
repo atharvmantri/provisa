@@ -29,7 +29,7 @@ import sqlglot.expressions as exp
 from chdb.session import Session
 
 from provisa.codehost import residual
-from provisa.compiler.join_groups import put_in_place
+from provisa.compiler.join_groups import groups_flattened, put_in_place
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.transpiler.transpile import JoinGroupRefused
 from tests.embedded_pg import own_database
@@ -204,6 +204,11 @@ _KEYED = "(s.trips t JOIN (SELECT id AS k, name FROM s.zones) y ON y.k = t.id)"
             "refused",
         ),
         (
+            f"(SELECT 1 AS part) z, {_KEYED} AS t NATURAL JOIN"
+            " (SELECT id AS part, fare FROM s.trips) w, (SELECT 'n' AS name) y",
+            "refused",
+        ),
+        (
             f"{_KEYED}, (SELECT 1 AS one) z NATURAL JOIN (SELECT 1 AS one, id AS k FROM s.zones) w",
             "refused",
         ),
@@ -276,17 +281,17 @@ async def test_a_code_sources_statement_reads_what_postgres_reads(
     assert kept == pg(f"{_READ} WHERE {rule}") == [(2,), (5,)]
 
 
+@pytest.mark.parametrize("where", ["", " WHERE name = 'b'"])
 @pytest.mark.parametrize("alias", ["", " AS g"])
-def test_a_code_sources_function_is_given_no_limit_for_a_table_joined_in_a_group(alias):
-    sql = (
-        f"SELECT name, fare FROM (s.trips t JOIN s.zones y ON y.id = t.id AND y.name = 'b'){alias}"
-        " WHERE name = 'b' LIMIT 1"
-    )
-    tree = sqlglot.parse_one(sql, read="postgres")
-    given = residual.read_context(tree, "trips", ["id", "fare", "name"])
-    assert given["limit"] is None
-    assert given["filters"] == []
-    assert "fare" in given["columns"]
+@pytest.mark.parametrize(("table", "column"), [("trips", "fare"), ("zones", "name")])
+def test_a_code_sources_function_is_given_no_limit_for_a_table_joined_in_a_group(
+    table, column, alias, where
+):
+    group = "(s.trips t JOIN s.zones y ON y.id = t.id AND y.name = 'b')"
+    selected = "g.name, g.fare" if alias else "name, fare"
+    sql = f"SELECT {selected} FROM {group}{alias}{where} LIMIT 1"
+    given = residual.read_context(sqlglot.parse_one(sql, read="postgres"), table, ["id", column])
+    assert given == {"filters": [], "order_by": [], "limit": None, "columns": ["id", column]}
 
 
 # --- a relation put in a table's place ------------------------------------------------------- #
@@ -304,6 +309,8 @@ def test_a_relation_that_takes_no_joins_keeps_those_of_the_table(relation):
     )
     put_in_place(next(t for t in tree.find_all(exp.Table) if t.name == "other"), given)
     names = [("a",), ("b",)] if "VALUES" in relation else [("b",)]
+    assert _duckdb(tree.sql(dialect="duckdb")) == names
+    groups_flattened(tree)
     assert _duckdb(tree.sql(dialect="duckdb")) == names
 
 

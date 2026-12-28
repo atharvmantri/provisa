@@ -368,8 +368,8 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
     if select is None:
         return empty
     names = {read.alias_or_name, read.name}
-    # A parenthesised join's first table holds the joins, or has the parentheses about it.
-    grouped = isinstance(read.parent, exp.Subquery) or bool(read.args.get("joins"))
+    # A table of a parenthesised join has its parentheses about it, inside the SELECT.
+    grouped = isinstance(read.find_ancestor(exp.Subquery, exp.Select), exp.Subquery)
     alone = not (grouped or select.args.get("joins"))
 
     def own(column: exp.Expr) -> str | None:
