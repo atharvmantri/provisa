@@ -390,8 +390,7 @@ def api(monkeypatch) -> SimpleNamespace:
         async def __aexit__(self, *_exc):
             return False
 
-    async def _pool():
-        return _Pool()
+    served.model_db = _Pool()  # what the real _get_pool reads
 
     async def _registered(_conn, source_id, schema_name, table_name):
         assert (source_id, schema_name, table_name) == ("api", "openapi", "getTallies")
@@ -403,7 +402,6 @@ def api(monkeypatch) -> SimpleNamespace:
     async def _no_tags(_conn, _source_type, _table):
         return SimpleNamespace(columns={})
 
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
     monkeypatch.setattr("provisa.core.registration_tags.offered_by", _no_tags)
     monkeypatch.setattr(table_repo, "registered_columns", _registered)
     return SimpleNamespace(calls=calls)
