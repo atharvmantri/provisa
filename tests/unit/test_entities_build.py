@@ -1153,6 +1153,12 @@ def test_a_similar_name_is_a_scored_candidate_never_merged(con, named):
     # REQ-2372: similarity 11/12 is the near_90 band, half of m, against the frequency of the
     # candidate's name (one of three name rows).
     assert fuzzy[0][4] == pytest.approx(_score(DECLARED_M * 0.5, 1 / 3))
+    # A suggested match is none of the record's: its table is no source of it (REQ-2281).
+    assert _sources(con) == [
+        ("Acme Widget", "vendors", "vendors.vname"),
+        ("Acme Widgets", "customers", "customers.name"),
+        ("Zenith Partners", "vendors", "vendors.vname"),
+    ]
 
 
 def test_no_threshold_writes_no_candidates(con, named):
