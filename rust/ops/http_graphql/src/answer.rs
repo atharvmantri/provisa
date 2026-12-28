@@ -11,7 +11,7 @@ use ops_pgexec::Failure;
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, judged, pending, record, Client, Fault, Judged, Limits, Pending, Ready, Short, Source, Why};
+use crate::core::{bind, judged, pending, record, Client, Fault, Hold, Judged, Limits, Pending, Ready, Short, Source, Why};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -236,7 +236,22 @@ impl Adapter {
             .ok_or(Short::Python(Why::Value))?;
         // Whether a row limit cut the answer is said in its head, once every row is read: one that
         // may be cut is held whole. Python keeps none whose rows may pass a batch.
-        let mut source = Source::new(front.batch_rows, fields.iter().any(|field| field.cut_at.is_some()));
+        let may_cut = fields.iter().any(|field| field.cut_at.is_some());
+        let mut source = Source::new(front.batch_rows, may_cut);
+        // Rows sent before the records are handed over are recorded whatever becomes of the audit
+        // queue meanwhile: an answer a list may begin before its last row is read keeps room for
+        // each of its records first, and is Python's when the queue keeps none (nothing is sent).
+        // By field, then the request's.
+        let mut rooms: Vec<Option<Box<dyn Hold>>> = Vec::new();
+        if !may_cut && fields.iter().any(|field| field.run.is_list()) {
+            let recorders = fields.iter().map(|field| field.recorder.as_deref()).chain([plan.served.recorder.as_deref()]);
+            for recorder in recorders {
+                rooms.push(match recorder {
+                    Some(recorder) => Some(recorder.hold().ok_or(Short::Python(Why::Unrecorded))?),
+                    None => None,
+                });
+            }
+        }
         // Python's own path reads every value root (an aggregate's map, a `_by_pk` row) before it
         // writes anything of the answer, in the document's order, and only then each list
         // (endpoint._answer_of_parts): a value root's failure is the request's, however many rows
@@ -278,7 +293,7 @@ impl Adapter {
                 ran.push(Ran { stats, elapsed, rows: said.rows, joined: said.joined });
             }
             reads[at] = Some(read.duration);
-            owed.push((field.recorder.as_deref(), read));
+            owed.push((at, field.recorder.as_deref(), read));
         }
         source.hold(holds);
         sending.text.extend_from_slice(b"{\"data\":{");
@@ -339,7 +354,7 @@ impl Adapter {
                 ran.push(Ran { stats, elapsed, rows, joined });
             }
             reads[at] = Some(read.duration);
-            owed.push((field.recorder.as_deref(), read));
+            owed.push((at, field.recorder.as_deref(), read));
             if !whole {
                 break;
             }
@@ -353,10 +368,12 @@ impl Adapter {
         // record holds the text it was sent.
         let query_text = recorder.map(|_| ask.body.query.as_ref().into());
         let request = Pending { replicas, query_text, ..pending(&caller, started, 200, Some(rows)) };
-        owed.push((recorder, request));
+        owed.push((fields.len(), recorder, request));
         let recording = Instant::now();
-        for (recorder, pending) in owed {
-            if let Some(recorder) = recorder {
+        for (at, recorder, pending) in owed {
+            if let Some(held) = rooms.get_mut(at).and_then(Option::take) {
+                held.record(pending);
+            } else if let Some(recorder) = recorder {
                 match record(recorder, pending) {
                     Ok(()) => {}
                     Err(Short::Python(_)) if sending.begun => whole = false,

@@ -36,6 +36,16 @@ pub trait Recorder: Send + Sync {
     /// Never waits: a full queue drops the record and counts it (REQ-2410, Best effort; at
     /// Guaranteed no read is this adapter's). False: nothing drains the queue.
     fn record(&self, record: Pending) -> bool;
+
+    /// Room for one record of a request whose answer may be sent in part before its records are
+    /// handed over: once rows are sent, their record is owed whatever becomes of the queue. None
+    /// when nothing drains the queue now.
+    fn hold(&self) -> Option<Box<dyn Hold>>;
+}
+
+/// A record's room in its queue (`Recorder::hold`). Dropped unused, nothing is owed.
+pub trait Hold: Send {
+    fn record(self: Box<Self>, record: Pending);
 }
 
 /// What a read begun at `begun` and finished now is recorded with.

@@ -122,8 +122,14 @@ impl<C> Bounded<C> {
             state = wait(&self.room, state, until);
             state.held -= 1;
         }
-        state.records.push_back(record);
         state.progress.accepted += 1;
+        self.queued(state, record, haste);
+        Ok(())
+    }
+
+    /// Queues `record`, already counted as accepted, and wakes the writer when it sleeps for it.
+    fn queued(&self, mut state: MutexGuard<'_, State<C>>, record: Record<C>, haste: Haste) {
+        state.records.push_back(record);
         let enough = |wanted: usize| match haste {
             Haste::Wake => wanted,
             Haste::None => self.limits.batch.min(self.limits.capacity),
@@ -136,7 +142,19 @@ impl<C> Bounded<C> {
         if wake {
             self.arrived.notify_one();
         }
-        Ok(())
+    }
+
+    /// Room for one record a request will hand over once some of its answer has been sent: the
+    /// record is accepted now, so the writer counts it pending (it does not end, and a flush waits
+    /// for it), and `Held::record` queues it whatever has become of the queue since. None when the
+    /// queue is not open: nothing would drain the record.
+    pub fn hold(self: &Arc<Self>) -> Option<Held<C>> {
+        let mut state = self.lock();
+        if state.phase != Phase::Open {
+            return None;
+        }
+        state.progress.accepted += 1;
+        Some(Held { queue: Some(Arc::clone(self)) })
     }
 
     /// Waits until `target` records are settled; false at `until`.
@@ -164,6 +182,29 @@ impl<C> Bounded<C> {
         }
         state.wanted = None;
         state
+    }
+}
+
+/// A record's room in the queue (`Bounded::hold`). Let go unused, it is settled: nothing is owed.
+pub struct Held<C> {
+    queue: Option<Arc<Bounded<C>>>,
+}
+
+impl<C> Held<C> {
+    /// Queues the record it held room for: after a close too, and past the queue's capacity, which
+    /// it was not counted against.
+    pub fn record(mut self, record: Record<C>, haste: Haste) {
+        let queue = self.queue.take().expect("a hold is used once");
+        queue.queued(queue.lock(), record, haste);
+    }
+}
+
+impl<C> Drop for Held<C> {
+    fn drop(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            queue.lock().progress.settled += 1;
+            queue.settled.notify_all();
+        }
     }
 }
 
@@ -377,6 +418,45 @@ mod tests {
         assert!(!queue.open());
         assert_eq!(numbers(&queue.drain(1, LONG)), [2]);
         assert_eq!(queue.progress().accepted, 1);
+    }
+
+    #[test]
+    fn a_held_record_is_taken_after_the_queue_closes_and_kept_pending_until_then() {
+        let queue = queue(1, 10, Duration::ZERO);
+        let constant = Arc::new(7);
+        let held = queue.hold().expect("an open queue keeps room");
+        // Counted as accepted: the writer ends, and a flush returns, only once it is dealt with.
+        assert_eq!(queue.progress().pending(), 1);
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap(); // its room is not the queue's
+        queue.close();
+        assert!(queue.hold().is_none(), "a closed queue keeps no more room");
+        let refused = queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap_err();
+        assert!(matches!(refused.1, Refused::NotRunning));
+        held.record(Record::Parts(Arc::clone(&constant), event(3)), Haste::Wake);
+        assert_eq!(numbers(&queue.drain(10, SOON)), [1, 3]);
+        assert_eq!(queue.progress().accepted, 2);
+        queue.settle(2);
+        assert_eq!(queue.progress().pending(), 0);
+    }
+
+    #[test]
+    fn a_hold_let_go_unused_is_settled() {
+        let queue = queue(10, 10, Duration::ZERO);
+        drop(queue.hold().expect("an open queue keeps room"));
+        assert_eq!(queue.progress().pending(), 0);
+        assert!(queue.flush(Instant::now()));
+        assert!(queue.drain(10, Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn a_queue_not_yet_open_keeps_no_room() {
+        let queue = Arc::new(Bounded::<usize>::new(Limits {
+            capacity: 1,
+            batch: 1,
+            batch_wait: SOON,
+            no_deadline_wait: SOON,
+        }));
+        assert!(queue.hold().is_none());
     }
 
     #[test]

@@ -13,7 +13,7 @@ mod bounded;
 #[cfg(feature = "python")]
 pub mod python;
 
-pub use bounded::Bounded;
+pub use bounded::{Bounded, Held};
 
 /// The queue's fixed bounds: writer.py's constants, which Python hands over when it starts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
