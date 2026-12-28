@@ -55,6 +55,27 @@ WITHOUT_LISTS = frozenset(
     }
 )
 
+#: The most values one statement may bind on a dialect whose driver binds each on the server, as
+#: its documentation says (REQ-2168). A statement of more is sent its lists' elements written in it.
+#: The others' drivers write each value into the text (PyMySQL, Snowflake's, PyHive, PyAthena's
+#: default, Trino's EXECUTE IMMEDIATE) or document no such limit (Druid, SingleStore).
+MOST_BOUND = {
+    # SQL Server, Maximum capacity specifications: "Parameters per stored procedure 2,100".
+    "tsql": 2100,
+    # sqlite.org/limits.html, SQLITE_MAX_VARIABLE_NUMBER: 32766 from SQLite 3.32.0.
+    "sqlite": 32766,
+    # Redshift, PREPARE: "The maximum number of parameters is 32767."
+    "redshift": 32767,
+    # Db2 11.5, SQL and XML limits: host variable references in a dynamic SQL statement.
+    "db2": 32767,
+    # SAP HANA, KBA 3040627: "exceeds maximum number of parameters, 32767".
+    "saphana": 32767,
+}
+
+#: The most expressions one IN list may hold. Oracle, Expression Lists: "no more than 1000
+#: expressions" (65535 from Oracle AI Database 26ai). A longer list is several lists, joined.
+MOST_LISTED = {"oracle": 1000}
+
 #: Those of them that hold UUIDs as a type. The others' UUIDs are text, as the client gives them.
 _WITH_UUIDS = frozenset({"trino", "presto", "athena", "tsql"})
 
@@ -126,10 +147,32 @@ def _plain_time(
 def with_elements(
     tree: exp.Expr,
     values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    dialect: str,
 ) -> tuple[exp.Expr, tuple[object, ...]] | None:
     """A copy of ``tree`` with each of its comparisons with a bound list written of that list's
-    elements, and the values it then binds; None where ``values`` hold no list and no null."""
+    elements, and the values it then binds; None where ``values`` hold no list and no null.
+
+    Each element is a bound value of its own, unless the statement would then bind more than the
+    dialect's driver takes (:data:`MOST_BOUND`): then each is written as a literal."""
+    written = _with_elements(tree, values, dialect, literal=False)
+    most = MOST_BOUND.get(dialect)
+    if written is None or most is None:
+        return written
+    # Each placeholder a driver is sent binds a value, a parameter read twice twice.
+    if sum(1 for _ in written[0].find_all(exp.Parameter)) <= most:
+        return written
+    return _with_elements(tree, values, dialect, literal=True)
+
+
+def _with_elements(
+    tree: exp.Expr,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+    dialect: str,
+    *,
+    literal: bool,
+) -> tuple[exp.Expr, tuple[object, ...]] | None:
     bound = list(values)
+    most_listed = MOST_LISTED.get(dialect)
 
     def told(form: exp.Expr, value: object, every: bool) -> exp.Expr:  # object-ok: bound
         if value is None:
@@ -143,10 +186,19 @@ def with_elements(
         to = _to_the_microsecond(held.to.expressions[0]) if isinstance(held, exp.Cast) else None
         elements: list[exp.Expr] = []
         for element in value:
-            bound.append(element if to is None else _plain_time(element, to))
-            node: exp.Expr = exp.Parameter(this=exp.Literal.number(len(bound)))
+            sent = element if to is None else _plain_time(element, to)
+            if literal:
+                node: exp.Expr = exp.convert(sent)
+            else:
+                bound.append(sent)
+                node = exp.Parameter(this=exp.Literal.number(len(bound)))
             elements.append(node if to is None else exp.Cast(this=node, to=to.copy()))
         membership = isinstance(form, exp.NEQ if every else exp.EQ)
+        if membership and most_listed is not None and len(elements) > most_listed:
+            # x IN (a, b) is x IN (a) OR x IN (b), by SQL's null rules as by Cypher's.
+            lists = [elements[i : i + most_listed] for i in range(0, len(elements), most_listed)]
+            each = [of_elements(form, every, True, listed) for listed in lists]
+            return exp.Paren(this=(exp.and_ if every else exp.or_)(*each, copy=False))
         return of_elements(form, every, membership, elements)
 
     wrap = with_lists_told(values, lambda v: v is None or isinstance(v, (list, tuple)), told)

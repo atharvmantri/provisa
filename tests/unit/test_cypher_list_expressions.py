@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
 from typing import Any
 
 import pytest
@@ -30,6 +31,7 @@ from tests.integration.worker_boot_harness import WorkerBoot
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap, NodeMapping
 from provisa.gql.translator import cypher_to_sql
+from provisa.transpiler import bound_lists
 from provisa.transpiler.transpile import lowered_statement
 from tests.unit.test_cypher_in_list_parameter import (
     _CODE,
@@ -215,3 +217,60 @@ def test_a_dialect_that_holds_no_list_is_sent_none(dialect, query):
     )
     assert "ANY" not in bound.text.upper()
     assert not any(isinstance(v, list) for v in bound.values)
+
+
+_KEPT = 'SELECT "id" FROM "t" WHERE {}'
+
+
+def _bound_list(dialect: str, test: str, values: list[Any]):
+    return lowered_statement(_KEPT.format(test), dialect, generated=True).bound(
+        _DRIVERS[dialect], values
+    )
+
+
+@pytest.mark.parametrize(("dialect", "most"), sorted(bound_lists.MOST_BOUND.items()))
+def test_a_list_past_what_a_driver_binds_is_written_in_the_statement(dialect, most):
+    """A statement that would bind more values than its driver takes (each driver's documented
+    limit) is sent its list's elements as literals; one within it, as values."""
+    within = _bound_list(dialect, '"id" = ANY($1) AND "n" > $2', [list(range(most - 1)), 7])
+    assert len([v for v in within.values if v is not None]) == most
+    past = _bound_list(dialect, '"id" = ANY($1) AND "n" > $2', [list(range(most)), 7])
+    assert [v for v in past.values if v is not None] == [7]
+    assert f", {most - 1})" in past.text
+    assert "ANY" not in past.text.upper()
+
+
+@pytest.mark.parametrize(
+    ("test", "joined"), [('"id" = ANY($1)', " OR "), ('"id" <> ALL($1)', " AND ")]
+)
+def test_an_oracle_list_past_a_thousand_is_several_lists(test, joined):
+    """Oracle takes no more than 1000 expressions in one IN list (before 26ai)."""
+    bound = _bound_list("oracle", test, [list(range(2500))])
+    assert bound.text.count(" IN (") == 3
+    assert bound.text.count(joined) >= 2
+    assert all(len(listed.split(",")) <= 1000 for listed in bound.text.split(" IN (")[1:])
+
+
+def test_sqlite_answers_a_list_past_what_its_driver_binds():
+    listed = [*range(4, 40000), 3, None]
+    bound = _bound_list("sqlite", '"id" = ANY($1) OR "n" = ANY($1)', [listed])
+    assert bound.values in ((), (None,))
+    with sqlite3.connect(":memory:") as conn:
+        conn.execute("CREATE TABLE t (id INTEGER, n INTEGER)")
+        conn.executemany("INSERT INTO t VALUES (?, ?)", [(1, 1), (2, None), (3, 3)])
+        rows = conn.execute(bound.text, bound.values).fetchall()
+    conn.close()
+    assert rows == [(3,)]
+
+
+@pytest.mark.parametrize(("matched", "route"), _ROUTES)
+def test_a_list_past_what_a_driver_binds_is_answered(server, matched, route):  # noqa: F811
+    """32767 values: past SQLite's 32766 (its driver's limit), each read where the list is."""
+    listed = [*range(4, 32770), 3, None]
+    for query, expected in (
+        (f"MATCH {matched} WHERE t.id IN $v RETURN t.id AS id ORDER BY id", [3]),
+        (f"WITH $v AS v MATCH {matched} WHERE NOT t.id IN v + $w RETURN t.id AS id", []),
+    ):
+        given = {"v": listed, "w": [1]}
+        assert _http(server, query, given) == expected
+        assert _bolt(server, query, given) == expected
