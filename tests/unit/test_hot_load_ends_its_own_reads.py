@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 
 from provisa.api import http_graphql
 from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, _Place
@@ -105,6 +106,9 @@ class _Org:
 
     def end_tables(self, table_ids: list[int]) -> None:
         self.ended.append(table_ids)
+
+    def __len__(self) -> int:
+        return 0  # none kept: a change of the one epoch publishes nothing to it
 
 
 def test_the_adapter_ends_the_reads_of_the_changed_table_in_every_org(monkeypatch):
@@ -270,10 +274,23 @@ def test_a_kept_read_of_another_table_is_served_while_a_hot_table_changes(server
         assert _served_by_the_adapter(server, _ORDERS_READ), change
 
 
-def test_a_kept_read_of_the_table_ends_as_its_hot_rows_change(server):
-    assert _hot(server, "drop", table="hubs") == []
-    _stays_kept(server, _HUBS_READ)  # read from its source while it is held nowhere
+def test_a_read_of_the_hot_table_is_pythons_and_answers_the_rows_loaded_last(server):
+    """A statement given the table's rows held hot is never kept: each is Python's, which asks
+    whether a write has been made since they were read (REQ-231). A read of it while it is held
+    nowhere loads it again (REQ-236: a table declared hot is held for every read), which ends any
+    read of it kept meanwhile."""
     assert _hot(server, "refresh") == ["hubs"]
-    # Decided again: a statement given its rows held hot is not kept.
-    assert not _served_by_the_adapter(server, _HUBS_READ)
     _never_kept(server, _HUBS_READ)
+    assert _hot(server, "drop", table="hubs") == []
+    assert _ask(server, _HUBS_READ).status == 200
+    _until(lambda: _hot(server, "look") == ["hubs"])
+    _never_kept(server, _HUBS_READ)
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(sa.text("UPDATE public.hubs SET city = 'Rochester' WHERE id = 2"))
+        try:
+            assert _hot(server, "refresh") == ["hubs"]
+            assert b"Rochester" in _never_kept(server, _HUBS_READ).body
+        finally:
+            conn.execute(sa.text("UPDATE public.hubs SET city = 'Buffalo' WHERE id = 2"))
+    engine.dispose()
