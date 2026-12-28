@@ -25,8 +25,9 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import replace
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -65,6 +66,37 @@ class NotKept(RuntimeError):
     """What an action's row was to keep, the rows it touches or how it ended, could not be kept.
     The store's refusal quotes what it was given, rows the person's role read, so it is told,
     kept and logged by this fixed text alone (REQ-2471, review 8, B2)."""
+
+
+@dataclass(frozen=True)
+class UnattendedRun:
+    """A run a trigger started: the agent it is of, how it stands with its person's approval, the
+    role it acts as and what stands for its request."""
+
+    agent: str
+    standing: Standing
+    role: str
+    request: Any
+
+
+#: The run a trigger started that the work at hand is part of, None outside one. Bound, as the
+#: person is, for all the run does: an agent it calls, by whatever language, is held to it too
+#: (REQ-2471, REQ-2478).
+_RUN: ContextVar[UnattendedRun | None] = ContextVar("provisa_unattended_run", default=None)
+
+
+@contextlib.contextmanager
+def _at_work(run: UnattendedRun) -> Iterator[None]:
+    token = _RUN.set(run)
+    try:
+        yield
+    finally:
+        _RUN.reset(token)
+
+
+def in_unattended_run() -> bool:
+    """Whether the work at hand is part of a run a trigger started."""
+    return _RUN.get() is not None
 
 
 def source_of(agent: str) -> str:
@@ -715,7 +747,7 @@ async def act(
         if standing.attended:
             await _unchanged(state, agent.name, approval)
         else:
-            await still_acts(state, role, agent, request)
+            await still_acts(state)
 
     await allowed()
     # What it says, its statement and its error may quote any table the turn read.
@@ -754,37 +786,40 @@ async def _unchanged(state: Any, agent: str, approval: Approval) -> None:
         raise NoApproval("the person has withdrawn or changed the approval: do no more by it")
 
 
-async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) -> None:
+async def still_acts(state: Any) -> None:
     """In a run a trigger started, :class:`NoApproval` when the approval it runs under, as stored
-    now, is withdrawn or changed, or its person no longer acts as ``role``. Nobody is there to
-    sign in again, so both are read again before each step of it (REQ-2471): an approval withdrawn
-    or a role taken mid-run ends the run, and nothing after it, a read or the run's closing words,
-    is done or kept for them. So is everything else bound from their identity at its start, their
-    attributes and their identity provider's lists: the run's reads resolve what was bound then,
-    so any of it changed since ends it too (review 7, B2; review 8, B1)."""
-    standing = agent.standing
-    assert standing is not None and standing.approval is not None and not standing.attended
+    now, is withdrawn or changed, or its person no longer acts as its role. The run is the one
+    bound, whichever agent takes the step: one it calls has no approval of its own (REQ-2478).
+    Nobody is there to sign in again, so both are read again before each step of it (REQ-2471): an
+    approval withdrawn or a role taken mid-run ends the run, and nothing after it, a read or the
+    run's closing words, is done or kept for them. So is everything else bound from their identity
+    at its start, their attributes and their identity provider's lists: the run's reads resolve
+    what was bound then, so any of it changed since ends it too (review 7, B2; review 8, B1)."""
+    run = _RUN.get()
+    assert run is not None  # a step with nobody there is one of a run
+    standing, role = run.standing, run.role
+    assert standing.approval is not None and not standing.attended
     assert standing.bound is not None  # bound by run_unattended, the one maker of a run
     approval = standing.approval
-    await _unchanged(state, agent.name, approval)
+    await _unchanged(state, run.agent, approval)
     from provisa.api.org_resolve import OrgResolutionError
 
     try:
-        identity, held = await _identity_of(state, request.state.active_org_id, approval)
+        identity, held = await _identity_of(state, run.request.state.active_org_id, approval)
     except OrgResolutionError as gone:
         raise NoApproval(
-            f"{approval.person!r} is no longer of this org: {agent.name} does no more for them"
+            f"{approval.person!r} is no longer of this org: {run.agent} does no more for them"
         ) from gone
     if held != role:
         raise NoApproval(
-            f"{approval.person!r} no longer acts as {role!r}: {agent.name} does no more for them"
+            f"{approval.person!r} no longer acts as {role!r}: {run.agent} does no more for them"
         )
     from provisa.entitlements.lists import EntitlementClaimError
 
     # Which attribute or list, and its values, are not said: the trigger's record is shown to
     # everyone who sees the trigger.
     changed = NoApproval(
-        f"what {approval.person!r} may read changed during the run: {agent.name} does no more "
+        f"what {approval.person!r} may read changed during the run: {run.agent} does no more "
         "for them"
     )
     try:
@@ -1011,55 +1046,55 @@ async def run_unattended(
                 model_now(state),
                 bound=bound,
             )
-            agent_turn = AgentTurn(served, standing=standing)
-            turn = run_chat(
-                state,
-                role,
-                [
-                    {
-                        "role": "user",
-                        "content": approvals.started_by(trigger_id, fired_by, given),
-                    }
-                ],
-                max_iterations=_ROUNDS,
-                request=request,
-                domains=sorted(served.scope()),
-                agent=agent_turn,
-            )
-            try:
-                async with contextlib.aclosing(turn) as events:
-                    async for event in events:
-                        if event["type"] == "error":
-                            raise RuntimeError(event["error"])
-                        if event["type"] == "text":
-                            if event.get("unanswered"):
-                                raise RuntimeError(event["text"].strip())
-                            said += event["text"]
-            except PermissionError:
-                # An approval withdrawn or a role taken (NoApproval, _identity_of): it says who
-                # and which role, and nothing the run read.
-                raise
-            except Exception as ended:  # allow-ble: re-raised as RunFailed below; why it ended may quote what the run read, so it is kept for the person under the run's read_as
-                async with _kept_or_not(agent, person):
-                    async with state.model_db.acquire() as conn:
-                        await approvals.keep(
-                            conn,
-                            agent,
-                            person,
-                            approvals.FAILED,
-                            said.strip(),
-                            trigger_id=trigger_id,
-                            read_as=kept_read_as(state, role, standing),
-                            error=str(ended) or type(ended).__name__,
-                        )
-                raise RunFailed(
-                    f"{agent} did not finish its run for {person!r}: why is kept with what it did"
-                ) from None
-            # A role taken after the run's last step: its closing words are not kept for them.
-            await still_acts(state, role, agent_turn, request)
-            # Inside the person's scope, as the run's first fingerprint was taken: their mask and
-            # values are bound.
-            read_as = kept_read_as(state, role, standing)
+            with _at_work(UnattendedRun(agent, standing, role, request)):
+                turn = run_chat(
+                    state,
+                    role,
+                    [
+                        {
+                            "role": "user",
+                            "content": approvals.started_by(trigger_id, fired_by, given),
+                        }
+                    ],
+                    max_iterations=_ROUNDS,
+                    request=request,
+                    domains=sorted(served.scope()),
+                    agent=AgentTurn(served, standing=standing),
+                )
+                try:
+                    async with contextlib.aclosing(turn) as events:
+                        async for event in events:
+                            if event["type"] == "error":
+                                raise RuntimeError(event["error"])
+                            if event["type"] == "text":
+                                if event.get("unanswered"):
+                                    raise RuntimeError(event["text"].strip())
+                                said += event["text"]
+                except PermissionError:
+                    # An approval withdrawn or a role taken (NoApproval, _identity_of): it says who
+                    # and which role, and nothing the run read.
+                    raise
+                except Exception as ended:  # allow-ble: re-raised as RunFailed below; why it ended may quote what the run read, so it is kept for the person under the run's read_as
+                    async with _kept_or_not(agent, person):
+                        async with state.model_db.acquire() as conn:
+                            await approvals.keep(
+                                conn,
+                                agent,
+                                person,
+                                approvals.FAILED,
+                                said.strip(),
+                                trigger_id=trigger_id,
+                                read_as=kept_read_as(state, role, standing),
+                                error=str(ended) or type(ended).__name__,
+                            )
+                    raise RunFailed(
+                        f"{agent} did not finish its run for {person!r}: why is kept with what it did"
+                    ) from None
+                # A role taken after the run's last step: its closing words are not kept for them.
+                await still_acts(state)
+                # Inside the person's scope, as the run's first fingerprint was taken: their mask and
+                # values are bound.
+                read_as = kept_read_as(state, role, standing)
     finally:
         current_acting_role.reset(acting)
     async with _kept_or_not(agent, person):

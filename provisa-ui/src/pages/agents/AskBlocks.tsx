@@ -128,12 +128,15 @@ function DomainsChip({
   domains,
   chosen,
   onChange,
+  saves,
   disabled,
   testId,
 }: {
   domains: string[];
   chosen: string[];
   onChange: (domains: string[]) => void;
+  /** Whether a choice is saved as it is made. */
+  saves: boolean;
   disabled: boolean;
   testId: string;
 }) {
@@ -150,6 +153,7 @@ function DomainsChip({
         domains={domains}
         checkedDomains={new Set(chosen)}
         onToggle={(d) => onChange(toggled(chosen, d))}
+        saves={saves}
       />
     </ListChip>
   );
@@ -211,6 +215,7 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
           domains={setting.options}
           chosen={chosen}
           onChange={set}
+          saves
           disabled={disabled}
           testId={testId}
         />
@@ -262,6 +267,7 @@ export function DomainsBlock({ of, inBox = false }: BlockProps & { inBox?: boole
         domains={of.offer.domains}
         chosen={chosen}
         onChange={of.onDomains}
+        saves={false}
         disabled={of.held}
         testId="agent-domains"
       />

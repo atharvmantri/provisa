@@ -414,6 +414,7 @@ async def land(
         async with conn.transaction():
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
+                await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
             await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
@@ -426,6 +427,18 @@ async def land(
             ]
         ) from refused
     return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
+
+
+async def _remove_parts_of_agents(
+    conn: "Connection", incoming: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]]
+) -> None:
+    """Remove what goes with each agent this load removes, as deleting it does: what people
+    approved for it and set of it are for that agent, not the next of its name (REQ-2471)."""
+    from provisa.core.repositories.integrity import ObjectRef, remove_parts
+
+    for path in sorted(current.keys() - incoming.keys()):
+        if table_of(path) == "agents":
+            await remove_parts(conn, ObjectRef("agent", _name_of(path)[0]))
 
 
 async def _refuse_taken_by_agent_triggers(
