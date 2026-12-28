@@ -25,7 +25,6 @@
     "chartOf": "{{category}} के अनुसार {{measure}}",
     "chartMeasure": "संख्या",
     "chartCategory": "के अनुसार",
-    "chartNeeds": "कोई चार्ट नहीं: इसके लिए एक संख्यात्मक कॉलम चाहिए जो कुंजी न हो, और एक अन्य कॉलम जिसके अनुसार उसे दिखाया जाए",
     "routeDirect": "प्रत्यक्ष",
     "routeEngine": "फ़ेडरेटेड",
     "routeCache": "कैश से",

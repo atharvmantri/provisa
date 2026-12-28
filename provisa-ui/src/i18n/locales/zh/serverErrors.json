@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "时间范围 {{range}} 不是数字后接 s、m、h 或 d 的形式,例如 1h。",
       "defined_table_engine_reads_live": "此引擎通过自己的连接器读取 {{source_type}},不支持定义的表。请从列表中选择表。",
       "defined_table_registered": "此数据源的表 {{table}} 已注册。",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "请选择至少一个系统所映射到的表。",
       "mdm_rule_stale": "提出此建议后，表或其实体已更改：{{what}} 现已不存在。请重新运行发现。",
-      "mdm_sql_refused": "无法读取 SQL：{{reason}}"
+      "mdm_sql_refused": "无法读取 SQL：{{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "对模型的请求失败：{{reason}}",
@@ -610,7 +610,6 @@
       "domain_stewards_saved": "已保存域 '{{domain}}' 的数据管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
       "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。",
-      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
@@ -632,7 +631,8 @@
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
       "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
-      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}"
+      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
+      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -1211,7 +1211,8 @@
       "in_use": "未删除：{{reason}}",
       "call_refused": "代理 {{name}}：{{reason}}",
       "call_failed": "代理 {{name}} 没有给出答案：{{reason}}",
-      "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列"
+      "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列",
+      "plan_not_fixed": "无法固定计划：{{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

@@ -40,6 +40,7 @@ const offer = (name: string, chatPage: boolean, shipped = false) => ({
   uri: "",
   shipped,
 });
+const DEFINED = [{ name: "ask_your_data", shipped: true }, { name: "sales_desk" }];
 let offered: ReturnType<typeof offer>[];
 let asked: string[];
 
@@ -54,7 +55,7 @@ beforeEach(() => {
     asked.push(String(url));
     const body = String(url).endsWith("/admin/mcp-server")
       ? { enabled: true, url: "https://acme/mcp" }
-      : { agents: String(url).endsWith("/agent-definitions") ? [{ name: "sales_desk" }] : offered };
+      : { agents: String(url).endsWith("/agent-definitions") ? DEFINED : offered };
     return new Response(JSON.stringify(body), { status: 200 });
   });
 });

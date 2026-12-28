@@ -16,7 +16,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
-  Anchor,
   Button,
   Code,
   Group,
@@ -62,6 +61,7 @@ import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
 import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
+import { BackToAgents } from "./BackToAgents";
 import {
   AgentBlocks,
   askedWithin,
@@ -324,15 +324,15 @@ export function AgentOpen({
     <>
       <WorkSurfaceHeader
         open={
-          <Group gap="xs" wrap="nowrap">
-            <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
-              {t("agents.all")}
-            </Anchor>
-            <Text component="h1" size="lg" fw={600} m={0} truncate title={purpose ?? undefined}>
-              {title}
-            </Text>
-            <RoutePageHelp placement="own" />
-          </Group>
+          <Stack gap={0} align="flex-start">
+            <BackToAgents />
+            <Group gap="xs" wrap="nowrap" maw="100%">
+              <Text component="h1" size="lg" fw={600} m={0} truncate title={purpose ?? undefined}>
+                {title}
+              </Text>
+              <RoutePageHelp placement="own" />
+            </Group>
+          </Stack>
         }
         status={
           busy
