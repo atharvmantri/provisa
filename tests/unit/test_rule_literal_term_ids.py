@@ -46,36 +46,60 @@ def _book(stood) -> None:
     stood.con.execute("INSERT INTO pg.public.book VALUES (2, 'b', 'r')")
 
 
+_ALPHA, _ZETA = [("alpha",)], [("zeta",)]
+
+
 @pytest.mark.parametrize("glossary", ["read", "kept"])
 @pytest.mark.parametrize(
-    "rule",
+    ("rule", "now"),
     [
-        "term_id = 2",
-        "2 = term_id",
-        "term_id IN (2, 3)",
-        "term_id BETWEEN 2 AND 3",
-        "NOT term_id <> 2",
-        "CAST(term_id AS VARCHAR) = '2'",
-        "COALESCE(term_id, 0) = 2 OR column_name = 'none'",
-        "term_id IN (SELECT b.id FROM sales.book AS b)",
-        "term_id = (SELECT MAX(b.id) FROM sales.book AS b)",
-        "EXISTS (SELECT 1 FROM sales.book AS b WHERE b.id = term_id)",
-        "term_id = ANY (SELECT b.id FROM sales.book AS b)",
+        ("term_id = 2", _ALPHA),
+        ("2 = term_id", _ALPHA),
+        ("term_id IN (2, 3)", _ALPHA),
+        ("term_id BETWEEN 2 AND 3", _ALPHA),
+        ("NOT term_id <> 2", _ALPHA),
+        ("CAST(term_id AS VARCHAR) = '2'", _ALPHA),
+        ("COALESCE(term_id, 0) = 2 OR column_name = 'none'", _ALPHA),
+        ("term_id = 2 AND column_name <> 'none'", _ALPHA),
+        ("(term_id = 2)", _ALPHA),
+        ("CASE 2 WHEN term_id THEN TRUE ELSE FALSE END", _ALPHA),
+        ("term_id IN (SELECT b.id FROM sales.book AS b)", _ALPHA),
+        ("term_id = (SELECT MAX(b.id) FROM sales.book AS b)", _ALPHA),
+        ("EXISTS (SELECT 1 FROM sales.book AS b WHERE b.id = term_id)", _ALPHA),
+        ("term_id = ANY (SELECT b.id FROM sales.book AS b)", _ALPHA),
+        ("2 IN (SELECT term_id FROM sales.book AS b)", _ALPHA),
+        ("1 IN (SELECT term_id FROM ontology._terms AS t WHERE t.status = 'approved')", _ZETA),
+        (
+            "term_id IN (SELECT a.id FROM sales.approved AS a) AND column_name <> 'none'",
+            _ZETA,
+        ),
     ],
 )
 async def test_an_instants_ids_compared_with_ids_numbered_otherwise_are_refused(
     stand,  # noqa: F811
     commit,  # noqa: F811
     rule,
+    now,
     glossary,
 ):
     stood = stand("versioned", on=REFS, rule=rule, glossary=glossary, book=True)
     _book(stood)
-    assert await stood.rows("compiled", _REFS) == [("alpha",)]
+    assert await stood.rows("compiled", _REFS) == now
     for sql in _SHAPES:
         with pytest.raises(ValueError, match=_REFUSED) as no:
             await stood.rows("compiled", sql, _default("as_of"))
         assert "book" not in str(no.value) and "_terms" not in str(no.value)
+
+
+async def test_a_statements_own_comparison_of_an_instants_ids_is_answered(
+    stand,  # noqa: F811
+    commit,  # noqa: F811
+):
+    """Only what a rule compares is judged: the client's constant is of the instant it reads."""
+    stood = stand("versioned", on=REFS, rule="column_name <> 'none'", glossary="read")
+    sql = f"{_REFS} WHERE r.term_id = 2"
+    assert await stood.rows("compiled", sql) == _ALPHA
+    assert await stood.rows("compiled", sql, _default("as_of")) == _ZETA
 
 
 @pytest.mark.parametrize(

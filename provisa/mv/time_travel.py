@@ -335,7 +335,8 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
     root field that said one) is read at the one the others say, and two instants are refused. One
     a rule governance applies reads is read as it is now (REQ-1893): the ids it gives are the live
     glossary's, which no commit holds, so a rule comparing an id of a table read at an instant with
-    what it reads of the ontology is refused (:func:`_refuse_ids_across_instants`)."""
+    anything but that instant's ids -- what it reads of the ontology, of an ordinary table, or a
+    constant -- is refused (:func:`_refuse_ids_across_instants`)."""
     travel = as_travel(travel)
     if not travel.travels():
         return False
@@ -428,15 +429,22 @@ def _refuse_ids_across_instants(
 
 def _compared_with(column: "exp.Expr", condition: "exp.Expr") -> "exp.Expr":
     """The term of the rule ``condition`` that ``column`` stands in: the smallest that is a
-    condition of its own, within the rule."""
+    condition of its own, within the rule. A query's output is no condition: the term is what
+    compares it (``2 IN (SELECT r.term_id ...)``), as is a CASE's operand of each WHEN."""
     from sqlglot import exp  # noqa: PLC0415
 
     node = column
     while node is not condition:
         parent = node.parent
         assert parent is not None, "a rule's column is within its condition"
-        stops = (exp.Connector, exp.Not, exp.Where, exp.Having, exp.Join, exp.Query)
-        if isinstance(parent, stops) or (isinstance(parent, exp.If) and node.arg_key == "this"):
+        if isinstance(parent, (exp.Connector, exp.Not, exp.Where, exp.Having, exp.Join)):
+            break
+        if (
+            isinstance(parent, exp.If)
+            and node.arg_key == "this"
+            and isinstance(parent.parent, exp.Case)
+            and parent.parent.args.get("this") is None
+        ):
             break
         node = parent
     return node
