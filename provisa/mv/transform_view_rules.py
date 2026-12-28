@@ -1895,27 +1895,6 @@ def command_inputs(
     return found
 
 
-def command_reads(
-    definition: str, table_map: Mapping[str, int], commands: Mapping[str, dict]
-) -> Counter[int]:
-    """How many times a code command the definition calls is given each registered table: one
-    for each table argument of each call naming it (:func:`command_inputs`)."""
-    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
-    from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
-
-    lowered = {name.lower(): command for name, command in commands.items()}
-    found: Counter[int] = Counter()
-    for call in parsed_view(definition).find_all(exp.Table):
-        command = _command_of(call, lowered)
-        if command is None:
-            continue
-        for table in command_table_arguments(call, command):
-            table_id = table_id_of(table, table_map)
-            if table_id is not None:
-                found[table_id] += 1
-    return found
-
-
 def view_keys(
     view_table_id: int, given: Mapping[int, str], relationships: Iterable[dict]
 ) -> dict[int, tuple[str, str, str]]:
@@ -2155,7 +2134,6 @@ def reader_rows(
             )
             filtered[grouped.table_id] += 1
     given = command_inputs(definition, gov.table_map, commands)
-    given_reads = command_reads(definition, gov.table_map, commands)
     keys = view_keys(view_table_id, given, state.relationships)
     for table_id, (name, input_column, view_column) in sorted(keys.items()):
         # REQ-2131 (amended b0823d303a), REQ-2249: a bridge's rows are filtered by the reader's
@@ -2165,7 +2143,8 @@ def reader_rows(
             filters.append(
                 _related_filter(rule, name, table_id, input_column, view_column, held, gov)
             )
-            filtered[table_id] += given_reads[table_id]  # each call it is given to
+            # One relationship ties one read the command is given to the view's key.
+            filtered[table_id] += 1
     reads = table_reads(definition, gov.table_map, views, commands)
     inputs = set(reads)
     named: dict[int, _Named] = {}
