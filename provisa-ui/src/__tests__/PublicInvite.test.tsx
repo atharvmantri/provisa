@@ -129,7 +129,9 @@ describe("the public sandbox invite", () => {
     await boot(`http://localhost:3000/register?invite=${PUBLIC}`);
     await waitFor(
       () =>
-        expect(left.to).toHaveBeenCalledWith("http://localhost:3000/demos/starthere?for=own-data&from=direct"),
+        expect(left.to).toHaveBeenCalledWith(
+          "http://localhost:3000/demos/starthere?for=own-data&from=direct",
+        ),
       SLOW,
     );
   }, 60000);
