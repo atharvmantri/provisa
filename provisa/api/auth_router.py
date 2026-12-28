@@ -20,6 +20,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import delete, func, insert, select, update
 
+from provisa.api.admin._platform_guard import refuse_token_for_another_env
 from provisa.api.errors import ApiError
 from provisa.auth.models import verified_email
 from provisa.auth.scram_store import write_verifier
@@ -229,6 +230,7 @@ async def acknowledge_join(body: AcknowledgeJoinRequest, request: Request):
     identity = getattr(request.state, "identity", None)
     if identity is None:
         raise ApiError(401, "auth.required", "Authentication required")
+    refuse_token_for_another_env(request)
     assert state.admin_db is not None
     await acknowledge_membership(state.admin_db, identity.user_id, body.org_id)
     return {"org_id": body.org_id, "acknowledged": True}
@@ -431,6 +433,7 @@ async def claim_bootstrap(request: Request):  # REQ-1290
     identity = getattr(request.state, "identity", None)
     if identity is None:
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    refuse_token_for_another_env(request)
 
     # Bootstrap mode needs the platform plane for its singleton lock — the middleware asserts the
     # same. A missing admin_db here is a wiring fault, not a state to paper over.
@@ -650,6 +653,7 @@ async def accept_auto_join(request: Request, body: AcceptAutoJoinBody):  # REQ-1
     from provisa.api.auto_join import join_org_automatically
     from provisa.core.org_membership import suppress_auto_join
 
+    refuse_token_for_another_env(request)
     offers = await _auto_join_offers(request)
     chosen = next((o for o in offers if o["org_id"] == body.org_id), None)
     if chosen is None:
@@ -678,6 +682,7 @@ async def decline_auto_join(request: Request):  # REQ-1568
     from provisa.api.app import state
     from provisa.core.org_membership import suppress_auto_join
 
+    refuse_token_for_another_env(request)
     offers = await _auto_join_offers(request)
     identity = request.state.identity
     admin_db = state.admin_db
@@ -744,6 +749,7 @@ async def register(body: RegisterRequest, request: Request):
         from provisa.core.request_context import current_org
         from provisa.security.rights import Capability
 
+        refuse_token_for_another_env(request)  # as creating one at /admin/users does
         right = Capability.USER_MANAGEMENT.value
         # A right is held in an org. On a deployment of many, a request that names none acts in
         # none (/auth/ is served without one), so its caller holds user_management nowhere.
@@ -892,6 +898,7 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
         raise ApiError(
             401, "auth.redeem_auth_required", "Authentication required to redeem an invite"
         )
+    refuse_token_for_another_env(request)
     user_id = identity.user_id
 
     import datetime
@@ -1007,6 +1014,7 @@ async def delete_sandbox_account(request: Request):
     user_id = getattr(identity, "user_id", None) if identity is not None else None
     if user_id in (None, "anonymous"):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    refuse_token_for_another_env(request)
 
     admin_db = state.admin_db
     assert admin_db is not None
@@ -1059,14 +1067,12 @@ async def update_profile(body: ProfileUpdate, request: Request):
     """
     from provisa.api.app import state
 
-    from provisa.api.admin.env_rights import refuse_token_for_another
-
     identity = getattr(request.state, "identity", None)
     if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1503: the profile is the account's, which a token issued for another environment than
     # prod does not reach.
-    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
+    refuse_token_for_another_env(request)
 
     def _norm(v: str | None) -> str | None:
         if v is None:
@@ -1113,7 +1119,6 @@ async def delete_account(request: Request, confirm: str | None = None):
     The removal itself is ``org_membership.remove_account`` — the one an administrator with the
     cross-org right uses too. The person's tokens for each org are revoked with the membership.
     """
-    from provisa.api.admin.env_rights import refuse_token_for_another
     from provisa.api.admin.orgs_router import _admin_pool, _org_model_db, _org_record_db
     from provisa.api.app import state
     from provisa.core.org_membership import AccountRemovalRefused, remove_account
@@ -1124,7 +1129,7 @@ async def delete_account(request: Request, confirm: str | None = None):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1503: the account leaves every org with it, which a token issued for another
     # environment than prod does not reach, as setting one's own password and leaving one org.
-    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
+    refuse_token_for_another_env(request)
     if confirm != user_id:
         raise ApiError(
             400,
