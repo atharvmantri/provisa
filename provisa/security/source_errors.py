@@ -2075,6 +2075,8 @@ def _raises_written(tree: exp.Expr) -> dict[str, _Raises] | None:
     provisa_raise's marked SQLSTATE and its message. None in place of all where the statement
     calls provisa_raise with no marked SQLSTATE: the control plane's drops the mark, so what that
     call raises under any SQLSTATE is no different."""
+    from provisa.transpiler.pg_forms_types import REFUSED
+
     written: dict[str, _Raises] = {}
 
     def under(sqlstate: str) -> _Raises:
@@ -2107,13 +2109,17 @@ def _raises_written(tree: exp.Expr) -> dict[str, _Raises] | None:
             read.update(literals)
     for cast in tree.find_all(exp.Cast):
         # A form raises by a cast to an integer too, of a text that is none (form_templates.fails):
-        # it always fails, so nothing reads the text after it. One a value is part of is left to
-        # the marks below.
+        # it always fails, so nothing reads the text after it. Only a refusal by name is read, whose
+        # words name a function. Any other can quote its argument, which can be a constant of a row
+        # rule, a session value or a view body: it is left to the marks below, as is one a value is
+        # part of.
         if isinstance(cast, exp.TryCast) or not cast.to.is_type(*exp.DataType.INTEGER_TYPES):
             continue
         text = _constant_text(cast.this)
         raised = None if text is None else raised_in(text)
-        if raised is not None:
+        if raised is None or raised.sqlstate != "0A000":
+            continue
+        if str(raised).endswith(f" {REFUSED}"):
             under(raised.sqlstate).constants.add(str(raised))
             read.update(id(literal) for literal in cast.this.find_all(exp.Literal))
     for literal in tree.find_all(exp.Literal):
