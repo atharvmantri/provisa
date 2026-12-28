@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import duckdb
 
+from provisa.federation.duckdb_driver import Answered, RustDriver
 from provisa.federation.duckdb_extensions import load_extension
 import sqlglot.expressions as exp
 
@@ -80,6 +81,7 @@ from provisa.federation.runtime_support import (
     close_cursor,
     columns_from_describe,
     open_cursor,
+    take_shielded,
 )
 
 from provisa.transpiler.transpile import written
@@ -572,6 +574,11 @@ def _read_by_pg_scanner(source_type: str) -> bool:
 
 
 class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
+    #: REQ-2404: the Rust driver of the kept reads (:meth:`drive_kept_reads`), None where it did not
+    #: load or no read was kept yet; and whether it was asked for.
+    _driver: RustDriver | None = None
+    _driver_asked = False
+
     def __init__(
         self, *, materialize_dsn: str | None = None, store_engine: Any | None = None
     ) -> None:
@@ -711,6 +718,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # Re-entrant: a dropped result the collector ends on a thread inside it closes its cursor.
         self._cursors_lock = threading.RLock()
         self._closed = False
+        self._driver_lock = threading.Lock()  # one drive_kept_reads at a time
 
     # -- source exposure -------------------------------------------------------
 
@@ -742,6 +750,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 cur.execute(sql, params)
         finally:
             close_cursor(cur)
+
+    def _detach_database(self, alias: str) -> None:
+        """DETACH ``alias``, once no statement the Rust driver keeps prepared may hold on to it."""
+        if self._driver is not None:
+            self._driver.forget_statements()
+        self._on_instance(f"DETACH {ident(alias)}")
 
     def _load_extension(self, extension: str) -> None:
         """load_extension on a cursor of its own (:meth:`_on_instance`): a LOAD and its SET
@@ -908,7 +922,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if alias not in self._unreachable:  # else it is detached already (_set_aside_unreachable)
             retired = alias in self._raw_attach_ddl and self._catalog_gate.retire(alias)
             if not retired:
-                self._on_instance(f"DETACH {ident(alias)}")
+                self._detach_database(alias)
         for base in [b for b, named in self._attached_as.items() if named == alias]:
             del self._attached_as[base]
         self._unreachable.pop(alias, None)
@@ -960,7 +974,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     )
                     self._on_instance(probe.limit(0).sql("duckdb", normalize_functions=False))
                 except duckdb.IOException as exc:
-                    self._on_instance(f"DETACH {ident(alias)}")
+                    self._detach_database(alias)
                     self._raw_attached.discard(alias)
                     self._unreachable[alias] = self._raw_attach_ddl[alias]
                     gone.append(alias)
@@ -1351,7 +1365,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     yield
                     return
                 with request_deadline.holding(
-                    lambda: self._on_instance(f"DETACH {ident(raw_alias)}"),
+                    lambda: self._detach_database(raw_alias),
                     lambda: self._on_instance(self._raw_attach_ddl[raw_alias]),
                 ):
                     yield
@@ -2070,6 +2084,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 cur.execute(_duck_sql(created))
             finally:
                 cur.unregister(reg_name)
+            if self._driver is not None:
+                # A statement kept prepared would hold the copy just replaced in memory.
+                self._driver.forget_statements()
             if is_replicas_schema(schema):
                 self._index_replica_vectors(cur, target, f"{schema}__{table}")
         finally:
@@ -2237,6 +2254,91 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         (not the shared connection) keeps concurrent worker-thread queries from corrupting each
         other's fetch state. Consumers that call ``.rows`` still get the full list — the buffering
         is then explicit at their call site."""
+        return self._run_sync(statement, None)
+
+    def drive_kept_reads(self, connections: int) -> None:
+        """REQ-2404: load the Rust driver into this engine's database, once, with as many
+        ``connections`` as threads run its kept reads. DuckDB lends the database only while it
+        loads the driver, so the pool keeps the size it is opened with: a read past it (the
+        setting raised since) is run by the Python driver (:meth:`_driven`)."""
+        with self._driver_lock:
+            if self._driver_asked:
+                return
+            cur = open_cursor(self._con)
+            try:
+                self._driver = RustDriver.load(cur, connections)
+            finally:
+                close_cursor(cur)
+            self._driver_asked = True
+
+    def run_kept(self, statement: BoundStatement) -> ResultStream:
+        """:meth:`run_sync` of a kept read, its DuckDB call made by the Rust driver where it can
+        be (REQ-2404)."""
+        return self._run_sync(statement, self._driver)
+
+    def _driven(
+        self, driver: RustDriver, sql: str, params: list[object] | None
+    ) -> tuple[Any, Any, Answered] | None:
+        """``sql`` run by the Rust driver: its lent connection, the Arrow reader over it and the
+        result it answered last, of the same shape. None where the Python driver is to run it, nothing having been
+        answered: a statement it has not described yet (the C API tells no declared type's text),
+        whose result was a long one, or has another shape since; one of a session's own TimeZone, which is set on a
+        cursor; a value only it binds; one DuckDB refuses to prepare, which it is then told in the
+        Python driver's own words; and one that finds every connection lent."""
+        last = driver.answered(sql)
+        if last is None or told_as(sql, _tz_name, "DuckDB") is not None:
+            return None
+        values = driver.bound(params or [])
+        if values is None:
+            return None
+        lease = take_shielded(driver.lease)
+        reader = None
+        try:
+            if lease.lent:
+                with self._cursors_lock:
+                    self._cursors.add(lease)
+                with request_deadline.cancel_on_deadline(lease.interrupt):
+                    with named_write_conflict():
+                        reader = lease.run(sql, values)
+                if reader is not None and not reader.schema.equals(
+                    last.schema, check_metadata=True
+                ):
+                    reader.close()
+                    reader = None
+        finally:
+            if reader is None:
+                self._close_cursor(lease)
+        return None if reader is None else (lease, reader, last)
+
+    def _read_by_python(
+        self, sql: str, params: list[object] | None, live_http: bool
+    ) -> tuple[Any, Any, list[str]] | None:
+        """``sql`` run by the Python driver: its private cursor, the Arrow reader over it and the
+        columns' declared types; None where it answers no columns."""
+        cur = self._open_cursor(live_http=live_http, sql=sql)
+        try:
+            with request_deadline.cancel_on_deadline(cur.interrupt):
+                # The statement as a relation: DuckDB 2.0's DB-API result hands its Arrow
+                # reader over only once it has computed the whole result, so a later batch's
+                # error would be raised here, not as that batch is read.
+                with named_write_conflict():
+                    rel = cur.sql(sql, params=params)
+                # DuckDB binds the relation again each time its description is read: read once,
+                # here, before the result is open and an attach may be replaced (_CatalogGate).
+                described = rel.description
+                reader = rel.to_arrow_reader(_ARROW_STREAM_BATCH_ROWS) if described else None
+        except BaseException:
+            # No stream will own the cursor: it is closed here (REQ-1905).
+            self._close_cursor(cur)
+            raise
+        if reader is None:
+            self._close_cursor(cur)
+            return None
+        # DuckDB's description carries each column's declared DuckDBPyType ("BIGINT",
+        # "DECIMAL(18,2)"), even for a zero-row result — the pgwire Describe relies on it.
+        return cur, reader, [str(d[1]) for d in described]
+
+    def _run_sync(self, statement: BoundStatement, driver: RustDriver | None) -> ResultStream:
         # The read gate is held until the stream drains, not just past execute(): the rows are pulled
         # from the cursor lazily, so the scan is still live and a rebuild mid-drain would empty it.
         with self._catalog_gate.read() as hold:
@@ -2244,40 +2346,36 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             duck_sql, params, live_http = self._prepared(
                 statement, deadline_s=request_deadline.remaining()
             )
-            cur = self._open_cursor(live_http=live_http, sql=duck_sql)
-            try:
-                with request_deadline.cancel_on_deadline(cur.interrupt):
-                    # The statement as a relation: DuckDB 2.0's DB-API result hands its Arrow
-                    # reader over only once it has computed the whole result, so a later batch's
-                    # error would be raised here, not as that batch is read.
-                    with named_write_conflict():
-                        rel = cur.sql(duck_sql, params=params)
-                    # DuckDB binds the relation again each time its description is read: read once,
-                    # here, before the result is open and an attach may be replaced (_CatalogGate).
-                    described = rel.description
-                    reader = rel.to_arrow_reader(_ARROW_STREAM_BATCH_ROWS) if described else None
-            except BaseException:
-                # No stream will own the cursor: it is closed here (REQ-1905).
-                self._close_cursor(cur)
-                raise
-            if reader is None:
-                self._close_cursor(cur)
-                return QueryResult(rows=[], column_names=[])
+            # A ClickHouse read over HTTP needs its cursor's own settings (_open_cursor).
+            if live_http:
+                driver = None
+            answered: Answered | None = None
+            driven = None if driver is None else self._driven(driver, duck_sql, params)
+            if driven is not None:
+                cur, reader, answered = driven
+                types = answered.types
+            else:
+                read = self._read_by_python(duck_sql, params, live_http)
+                if read is None:
+                    return QueryResult(rows=[], column_names=[])
+                cur, reader, types = read
+                if driver is not None:
+                    answered = driver.described(duck_sql, reader.schema, types)
             with self._opened_stream(cur, reader, hold) as stream:
 
                 def _close(*_: Any) -> None:
                     stream.end()
 
-                # DuckDB's description carries each column's declared DuckDBPyType ("BIGINT",
-                # "DECIMAL(18,2)"), even for a zero-row result — the pgwire Describe relies on it.
-                types = [str(d[1]) for d in described]
                 # REQ-2194: the engine's Arrow batches, never its DB-API rows. A consumer that reads
                 # rows has each batch turned into them as it pulls it (duckdb_arrow.engine_rows); an
                 # engine error met in a later batch is PostgreSQL's own
                 # (duckdb_arrow.answered_batches).
+                batches = stream.batches()
+                if answered is not None:
+                    batches = answered.counted(batches)
                 return ArrowStreamResult(
                     reader.schema,
-                    answered_batches(stream.ends_with(stream.batches())),
+                    answered_batches(stream.ends_with(batches)),
                     types,
                     to_rows=engine_rows,
                     on_close=_close,
@@ -2419,7 +2517,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def _let_retired_go(self, alias: str) -> None:
         """Detach an attach kept for the results open at its replacement, the last of them ended."""
-        self._on_instance(f"DETACH {ident(alias)}")
+        self._detach_database(alias)
         self._let_file_go(alias)
 
     def close(self) -> None:
@@ -2437,7 +2535,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # in a process-wide registry that only a DETACH empties, so a close alone leaves the
             # pool's sessions signed in to the server for the life of the process (R511-S6A).
             for raw_alias in sorted(self._raw_attached):
-                self._on_instance(f"DETACH {ident(raw_alias)}")
+                self._detach_database(raw_alias)
                 self._raw_attached.discard(raw_alias)
             for raw_alias in list(self._file_holders):
                 self._let_file_go(raw_alias)
@@ -2460,6 +2558,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         deadline = time.monotonic() + _CLOSE_WAIT_S
         while True:
             try:
+                # The Rust driver's connections first: one still lent holds the instance open.
+                if self._driver is not None and self._driver.close():
+                    raise duckdb.ResourceInUseException(
+                        "a statement of the engine's Rust driver is still running"
+                    )
                 self._con.close()
                 return
             except duckdb.ResourceInUseException:

@@ -27,6 +27,7 @@ from pathlib import Path
 from provisa.federation.duckdb_extensions import (
     BundledExtensionsMissing,
     CORE_EXTENSION_WHEELS,
+    DRIVER_EXTENSION,
     EXT_PACKAGE,
     EXT_PACKAGE_RELEASE,
     EXTENSION_REPOSITORIES,
@@ -133,6 +134,13 @@ def install_patched(fetch: Fetcher = pip_download) -> None:
             extension, anchor = patched.from_wheel(
                 name, wheels[0], raw_version, platform, Path(scratch) / "extracted"
             )
+            # REQ-2404: the Rust driver of the engine's kept reads rides in the same part, known to
+            # the same anchor. A release from before it has none: those reads are Python's.
+            if patched.carries(DRIVER_EXTENSION, wheels[0], raw_version, platform):
+                built, _ = patched.from_wheel(
+                    DRIVER_EXTENSION, wheels[0], raw_version, platform, Path(scratch) / "driver"
+                )
+                patched.install(DRIVER_EXTENSION, built, anchor, ext_dir, repositories)
             patched.install(name, extension, anchor, ext_dir, repositories, requirement)
             print(f"  [OK  ] {name} from {requirement}")
 
