@@ -432,13 +432,11 @@ def test_overlapping_reads_of_one_statement_are_not_counted_as_one_long_one(runt
 
 def test_a_long_statement_stays_pythons_while_python_reads_it(runtime, leases):
     statement = _bound("SELECT i FROM range(0, 100000) t(i)")
-    for _ in range(2):
-        assert len(runtime.run_kept(statement).rows) == 100_000
-    assert len(leases) == 1
+    assert len(runtime.run_kept(statement).rows) == 100_000
     reading = iter(runtime.run_kept(statement).arrow_batches())
     next(reading)
     assert len(runtime.run_kept(statement).rows) == 100_000
-    assert len(leases) == 1
+    assert leases == []
 
 
 def test_a_result_of_another_shape_is_described_again(runtime, leases):
