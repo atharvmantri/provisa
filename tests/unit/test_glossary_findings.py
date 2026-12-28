@@ -369,8 +369,8 @@ async def test_the_findings_read_each_tables_key_targets_once(control_plane, mon
 @pytest.mark.asyncio
 async def test_settling_the_key_refs_reads_each_tables_identifiers_once(control_plane, monkeypatch):
     """A configuration load settles the key refs at every relationship and identifier tag it
-    writes. Each settling asked for each table's identifiers three times over, a fifth of the
-    statements of a demo's load."""
+    writes. Each settling asked for each table's identifiers three times over: 7,000 of the
+    41,900 statements of the Start Here demo's load."""
     things = ("pet", "vet", "clinic", "owner", "breed")
     async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
         async with db.acquire() as conn:
