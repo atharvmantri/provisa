@@ -64,6 +64,7 @@ import { useDrawnPage } from "./useDrawnPage";
 import { LANGUAGE_NAMES } from "./languages";
 import { ImageSourceFields } from "./ImageSourceFields";
 import { RolesField } from "./RolesField";
+import { StepsFields } from "./StepsFields";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
@@ -969,6 +970,9 @@ export function AgentFields(props: FieldsProps) {
     <>
       <FormSection id="command">
         <DefinitionFields {...props} />
+      </FormSection>
+      <FormSection id="steps">
+        <StepsFields agent={props.agent} onChange={props.onChange} />
       </FormSection>
       <FormSection id="instructions">
         <InstructionFields {...props} />

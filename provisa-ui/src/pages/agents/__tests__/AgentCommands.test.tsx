@@ -13,7 +13,7 @@
 // layout is edited beside a live view of the page.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentDefinition } from "../../../api/agents";
+import type { AgentDefinition, AgentStep } from "../../../api/agents";
 import { navDomains } from "../../../test-utils/navDomains";
 import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import { EMPTY_AGENT, asSaved } from "../agentDraft";
@@ -69,6 +69,8 @@ const api = vi.hoisted(() => ({
   saveAgentDefinition: vi.fn(),
   previewAgentPage: vi.fn(),
   fetchAgentWidgets: vi.fn(),
+  fetchModelProviders: vi.fn(),
+  fetchProviderModels: vi.fn(),
 }));
 vi.mock("../../../api/agents", async (original) => ({
   ...(await original<typeof import("../../../api/agents")>()),
@@ -98,6 +100,30 @@ const PLAIN = [
   { widget: "question_box", width: "whole", parameters: { placeholder: "" } },
   { widget: "text", width: "whole", parameters: { result: "answer" } },
 ];
+/** A plan no model decides: a query of the asked region, a command given its figure, a text. */
+const FIXED: AgentStep[] = [
+  {
+    name: "sales",
+    does: "query",
+    sql: "SELECT region, total FROM sales WHERE region = $1",
+    params: [{ ask: "region" }],
+    limit: { setting: "depth" },
+    gives: null,
+  },
+  {
+    name: "churn",
+    does: "command",
+    command: "of_churn",
+    arguments: { above: { step: "sales", column: "total" }, unit: "%" },
+    gives: "drivers",
+  },
+  {
+    name: "summary",
+    does: "text",
+    text: "${region} sold {{sales[region=${region}].total}}.",
+    gives: "summary",
+  },
+];
 let stored: AgentDefinition[];
 
 beforeEach(() => {
@@ -119,6 +145,8 @@ beforeEach(() => {
     },
     contract: { ask: [], results: [{ name: "answer", type: "text", description: "" }] },
   }));
+  api.fetchModelProviders.mockResolvedValue(["gateway", "openai"]);
+  api.fetchProviderModels.mockReset().mockResolvedValue(["gpt-x", "gpt-y"]);
   api.fetchAgentWidgets.mockResolvedValue([
     {
       name: "heading",
@@ -303,6 +331,90 @@ describe("agents on the Commands page", () => {
         skills: [{ name: "month_end", files: { "SKILL.md": "Close the month." } }],
       }),
     );
+  });
+
+  it("shows the one step of an agent that reasons: the model, what it is given and returns", async () => {
+    stored = [
+      {
+        ...SHIPPED,
+        contract: {
+          ask: [{ name: "region", type: "text", default: null, options: [], required: true }],
+          results: [{ name: "answer", type: "text", description: "" }],
+        },
+      } as AgentDefinition,
+    ];
+    open("/commands?command=agent%3Aask_your_data");
+    fireEvent.click(await screen.findByTestId("agent-section-steps"));
+    const step = screen.getByTestId("agent-step-0");
+    expect(step).toHaveTextContent("Step 1: answer");
+    expect(step).toHaveTextContent("Done byThe model");
+    expect(step).toHaveTextContent("ModelThe organization's model");
+    expect(step).toHaveTextContent("InputsYour questionregion, asked with the question");
+    expect(step).toHaveTextContent("Resultanswer");
+    expect(screen.queryByTestId("agent-step-1")).toBeNull();
+  });
+
+  it("shows the steps of a fixed plan in order, each with its inputs and its result", async () => {
+    stored = [{ ...DESK, plan: FIXED }];
+    open("/commands?command=agent%3Asales_desk");
+    fireEvent.click(await screen.findByTestId("agent-section-steps"));
+    const [query, command, text] = [0, 1, 2].map((i) => screen.getByTestId(`agent-step-${i}`));
+    expect(query).toHaveTextContent("Done byA query");
+    expect(query).toHaveTextContent("SELECT region, total FROM sales WHERE region = $1");
+    expect(query).toHaveTextContent("$1: region, asked with the question");
+    expect(query).toHaveTextContent("Rows at most: The setting depth");
+    expect(query).toHaveTextContent("ResultRows for the steps after it");
+    expect(command).toHaveTextContent("Commandof_churn");
+    expect(command).toHaveTextContent("above: total from step sales, row 1");
+    expect(command).toHaveTextContent('unit: "%"');
+    expect(command).toHaveTextContent("Resultdrivers");
+    expect(text).toHaveTextContent("region, asked with the questionFigures from sales");
+    expect(text).toHaveTextContent("Resultsummary");
+  });
+
+  it("keeps the steps of an agent when something else in it is changed", async () => {
+    stored = [{ ...DESK, plan: FIXED }];
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    fireEvent.click(await screen.findByTestId("agent-section-instructions"));
+    fireEvent.change(screen.getByTestId("agent-instructions"), {
+      target: { value: "Use net sales." },
+    });
+    save();
+    await waitFor(() =>
+      expect(api.saveAgentDefinition).toHaveBeenCalledWith({
+        ...DESK,
+        plan: FIXED,
+        instructions: "Use net sales.",
+      }),
+    );
+  });
+
+  it("names the provider and model of a model step, and goes back to the organization's", async () => {
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    fireEvent.click(await screen.findByTestId("agent-section-steps"));
+    expect(screen.queryByTestId("agent-step-0-model")).toBeNull();
+    fireEvent.click(screen.getByTestId("agent-step-0-provider"));
+    fireEvent.click(await screen.findByRole("option", { name: "openai", hidden: true }));
+    expect(api.fetchProviderModels).toHaveBeenCalledWith("openai");
+    fireEvent.change(await screen.findByTestId("agent-step-0-model"), {
+      target: { value: "gpt-y " },
+    });
+    save();
+    const plan = [{ name: "answer", does: "model", provider: "openai", model: "gpt-y" }];
+    await waitFor(() => expect(api.saveAgentDefinition).toHaveBeenCalledWith({ ...DESK, plan }));
+    fireEvent.click(await screen.findByTestId("agent-section-steps"));
+    expect(await screen.findByText("openai · gpt-y")).toBeInTheDocument();
+  });
+
+  it("says why a provider lists no models, and still takes a model's name", async () => {
+    api.fetchProviderModels.mockRejectedValue(new Error("enter the model name directly"));
+    stored = [{ ...DESK, plan: [{ name: "answer", does: "model", provider: "old", model: "m" }] }];
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    fireEvent.click(await screen.findByTestId("agent-section-steps"));
+    expect(await screen.findByText("enter the model name directly")).toBeInTheDocument();
+    // A provider no longer set up is still shown as the one it names.
+    expect(screen.getByTestId("agent-step-0-provider")).toHaveValue("old");
+    expect(screen.getByTestId("agent-step-0-model")).toHaveValue("m");
   });
 
   it("lays the page out beside a live view, starting from the plain page", async () => {

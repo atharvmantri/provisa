@@ -404,6 +404,25 @@ def _definition(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+@router.get("/agent-models")
+async def list_model_providers(request: Request) -> dict:
+    """The providers a model step may name (REQ-2479): those the organization has set up, their
+    names alone, for whoever may define an agent."""
+    from provisa.api.admin.ai_models_router import providers_set_up
+
+    require_capability_request(request, AGENT_RW)
+    return {"providers": await providers_set_up()}
+
+
+@router.get("/agent-models/{provider}")
+async def list_provider_models(request: Request, provider: str) -> dict:
+    """The models ``provider`` serves the organization, for the same people."""
+    from provisa.api.admin.ai_models_router import models_of
+
+    require_capability_request(request, AGENT_RW)
+    return {"provider": provider, "models": await models_of(provider)}
+
+
 @router.get("/agent-definitions/{name}")
 async def get_definition(request: Request, name: str) -> dict:
     """An agent's definition, for whoever may define agents in its domain. The shipped agent is of

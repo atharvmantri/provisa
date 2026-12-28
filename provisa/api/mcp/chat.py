@@ -2323,11 +2323,21 @@ async def _llm_configured(state: Any) -> tuple[bool, str]:
     default env var), but against the acting org's resolved config (mcp_tools.effective_config)
     rather than the deployment file alone — see _resolve_vendor. No fallback model guess for a
     non-Anthropic vendor (CLAUDE.md): the admin must name one explicitly in AI Models settings."""
+    vendor = await _resolve_vendor(state)
+    usable, reason = await vendor_usable(state, vendor)
+    if not usable:
+        return False, reason
+    if vendor != "anthropic" and not await _resolve_model(state):
+        return False, f"no model is set for vendor {vendor!r}"
+    return True, ""
+
+
+async def vendor_usable(state: Any, vendor: str) -> tuple[bool, str]:
+    """Whether the acting org has what a call to ``vendor`` needs (a named vendor's key, or a
+    custom endpoint's key and address), and what is missing when it has not."""
     import os
 
     cfg = await _effective_config(state)
-    vendor = await _resolve_vendor(state)
-
     endpoints = {
         ep["id"]: ep for ep in (cfg.get("ai_endpoints", []) or []) if ep.get("enabled", True)
     }
@@ -2363,9 +2373,6 @@ async def _llm_configured(state: Any) -> tuple[bool, str]:
             sdk_config(vendor, {"api_key": await _vendor_key(state, vendor)})
         except AiKeyRequired as refused:
             return False, str(refused)
-
-    if vendor != "anthropic" and not await _resolve_model(state):
-        return False, f"no model is set for vendor {vendor!r}"
     return True, ""
 
 
@@ -2399,6 +2406,14 @@ async def _resolve_model(state: Any) -> str | None:
     if isinstance(op_cfg, dict) and op_cfg.get("model"):
         return str(op_cfg["model"])
     return "claude-opus-4-8" if await _resolve_vendor(state) == "anthropic" else None
+
+
+async def _turn_model(state: Any, agent: AgentTurn | None) -> str | None:
+    """The model of this turn: the one the ``agent``'s model step names with its provider
+    (REQ-2479), which nothing set for the organization or the deployment replaces; else the
+    organization's."""
+    named = None if agent is None else agent.model_named()
+    return await _resolve_model(state) if named is None else named[1]
 
 
 #: What a run_sql result says when it carries no file: the model may claim a download only from a
@@ -4063,7 +4078,7 @@ async def _run_chat_anthropic(
     client = AsyncAnthropic(
         **sdk_config("anthropic", {"api_key": await _vendor_key(state, "anthropic")})
     )
-    model = await _resolve_model(state)
+    model = await _turn_model(state, agent)
     assert model is not None  # _llm_configured() guarantees this for vendor == "anthropic"
     convo = polly_tool_ids.accepted_ids(_without_openai_items(convo), "anthropic", model)
     refused = await _budget_refusal(budget, model)
@@ -4466,7 +4481,7 @@ async def _run_chat_aisuite(
     ``helper``: this conversation is a helper's (REQ-2470), not the person's."""
     from aisuite.provider import ProviderFactory
 
-    model = await _resolve_model(state)
+    model = await _turn_model(state, agent)
     assert model is not None  # _llm_configured() guarantees this
     model_id, provider_configs = await _resolve_aisuite_routing(state, vendor, model)
     provider_key, model_name = model_id.split(":", 1)
@@ -4863,7 +4878,11 @@ async def run_chat(
             yield event
         return
 
-    configured, reason = await _llm_configured(state)
+    # REQ-2479: the provider the agent's model step names; the organization's when it names none.
+    named = None if agent is None else agent.model_named()
+    configured, reason = await (
+        _llm_configured(state) if named is None else vendor_usable(state, named[0])
+    )
     if not configured:
         yield {
             "type": "error",
@@ -4872,8 +4891,13 @@ async def run_chat(
                     (
                         "Polly isn't configured yet"
                         if agent is None
-                        else f"The agent {agent.name} cannot answer in the chat yet: no AI model is "
-                        "configured"
+                        else f"The agent {agent.name} cannot answer in the chat yet: "
+                        + (
+                            "no AI model is configured"
+                            if named is None
+                            else f"its model step names the provider {named[0]!r}, which is not "
+                            "set up"
+                        )
                     )
                     + (f" ({reason})" if reason else "")
                     + ". Set a vendor, model, and API key in Settings, then try again."
@@ -4884,7 +4908,7 @@ async def run_chat(
         yield {"type": "done"}
         return
 
-    vendor = await _resolve_vendor(state)
+    vendor = await _resolve_vendor(state) if named is None else named[0]
     # A reply that was stopped or failed before it said anything comes back as a blank assistant
     # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
     convo: list[Any] = [m for m in messages if not _said_nothing(m)]

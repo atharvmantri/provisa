@@ -58,7 +58,7 @@ from provisa.agents.contract import (
     ways_to_name,
 )
 from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
-from provisa.agents.plan import PlanStep, is_fixed
+from provisa.agents.plan import PlanStep, is_fixed, model_named
 
 UPDATE_RESULTS = "update_results"
 
@@ -295,6 +295,10 @@ class AgentTurn:
 
     def _plan(self) -> list[PlanStep]:
         return TypeAdapter(list[PlanStep]).validate_python(self.served.agent["plan"])
+
+    def model_named(self) -> tuple[str, str] | None:
+        """The provider and model its model step names (REQ-2479); None, the organization's."""
+        return model_named(self._plan())
 
     def _plan_fixed(self) -> bool:
         return is_fixed(self._plan())
