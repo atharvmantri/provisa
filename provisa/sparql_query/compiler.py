@@ -544,6 +544,46 @@ def _no_calls(group: _Group, what: str) -> None:
         )
 
 
+def _joins_by_required(group: _Group, alternatives: list[_Group]) -> None:
+    """An OPTIONAL holding a UNION is read as ``group`` joined with each alternative: exact while
+    each joins ``group`` by what its required patterns bind. A variable only an earlier OPTIONAL
+    binds is unbound where that one matched nothing, and so joins any; a BIND to a variable
+    ``group`` binds already is no extension of it."""
+    held = _scope_vars(group)
+    optional_only = held - _certain_vars(group)
+    for alternative in alternatives:
+        if (_pattern_vars(alternative) | set(alternative.aliases.values())) & optional_only:
+            raise SparqlRefused(
+                "An OPTIONAL holding a UNION that joins by a variable only an earlier OPTIONAL "
+                "binds is not supported"
+            )
+        if {var for var, _ in alternative.binds} & held:
+            raise SparqlRefused(
+                "An OPTIONAL holding a UNION that BINDs a variable the pattern before it binds is "
+                "not supported"
+            )
+
+
+def _unbound(alternative: _Group) -> _Group:
+    """An OPTIONAL's alternative as the pattern a solution it did not extend has no match of: its
+    BINDs bind nothing a NOT EXISTS keeps, so they are dropped, unless its FILTERs (an EXISTS or
+    NOT EXISTS too) or its triples read them."""
+    bound = {var for var, _ in alternative.binds}
+    if any(bound & _expr_vars(f) for f in alternative.filters) or any(
+        bound & _all_vars(t) for t in (*alternative.present, *alternative.absent)
+    ):
+        raise SparqlRefused(
+            "An OPTIONAL holding a UNION whose FILTER reads a variable a BIND of it binds is "
+            "not supported"
+        )
+    if bound & _pattern_vars(alternative):
+        raise SparqlRefused(
+            "An OPTIONAL holding a UNION whose pattern reads a variable a BIND of it binds is "
+            "not supported"
+        )
+    return dataclasses.replace(alternative, binds=[], asked=True)
+
+
 def _pattern_vars(group: _Group) -> set[str]:
     return {str(t) for triple in group.triples for t in triple if _is_var(t)} | group.columns()
 
@@ -635,16 +675,18 @@ def _tested_against(
     condition: Any,
     scope: set[str],
     certain: set[str],
+    given: dict[Any, Any],
     names: Iterator[int],
     outer: frozenset[str],
 ) -> bool:
     """Put the FILTER EXISTS or FILTER NOT EXISTS ``condition`` on ``group``, read against the
-    solutions binding ``scope``, each binding ``certain``: SPARQL 1.1 (18.6) puts each term the
-    solution binds in its pattern, and reads every other variable of the pattern as its own.
+    solutions binding ``scope``, each binding ``certain`` and holding the terms ``given``: SPARQL
+    1.1 (18.6) puts each term the solution binds in its pattern, and reads every other variable of
+    the pattern as its own.
     False where the group then has no solution."""
     kind = condition.name.removeprefix("Builtin_")
     inner = _one_pattern(condition.graph, kind, names, outer | scope)
-    inner = _substituted(_localized(inner, scope | outer, names), _constants(group))
+    inner = _substituted(_localized(inner, scope | outer, names), given)
     if any(isinstance(s, RdfLiteral) for s, _, _ in inner.triples):
         return kind != "EXISTS"  # a literal is no subject: the pattern never matches
     if _of_its_own_triples(inner, group):
@@ -674,6 +716,36 @@ def _certain_vars(group: _Group) -> set[str]:
 
 
 _EXISTS_KINDS = ("Builtin_EXISTS", "Builtin_NOTEXISTS")
+
+
+def _extending(
+    optional: _Group,
+    group: _Group,
+    conditions: list[Any],
+    names: Iterator[int],
+    outer: frozenset[str],
+) -> _Group | None:
+    """The OPTIONAL's pattern ``optional`` (one alternative of a UNION in it) as it extends each
+    solution of ``group``: a term the group gives a variable is the OPTIONAL's too, and its FILTER,
+    ``conditions``, is read over both (SPARQL 1.1, 18.5 LeftJoin). None where it never matches."""
+    given = _constants(group)
+    opt = _reopened(_substituted(optional, given), names) if given else optional
+    if any(isinstance(s, RdfLiteral) for s, _, _ in opt.triples):
+        return None  # a literal is no subject
+    if not conditions:
+        return opt
+    opt = dataclasses.replace(
+        opt, filters=list(opt.filters), present=list(opt.present), absent=list(opt.absent)
+    )
+    scope = _scope_vars(group) | _scope_vars(opt)
+    certain = _certain_vars(group) | _certain_vars(opt)
+    given = {**_constants(opt), **given}
+    for condition in conditions:
+        if getattr(condition, "name", None) not in _EXISTS_KINDS:
+            opt.filters.append(condition)
+        elif not _tested_against(opt, condition, scope, certain, given, names, outer):
+            opt.filters.append(RdfLiteral(False))  # its EXISTS never holds
+    return opt
 
 
 def _alternatives(
@@ -711,7 +783,9 @@ def _alternatives(
             holds = True
             for condition in _conjuncts(p.expr):
                 if getattr(condition, "name", None) in _EXISTS_KINDS:
-                    holds = _tested_against(g, condition, scope, certain, names, outer) and holds
+                    given = _constants(g)
+                    tested = _tested_against(g, condition, scope, certain, given, names, outer)
+                    holds = tested and holds
                 else:
                     g.filters.append(condition)
             if holds:
@@ -744,38 +818,31 @@ def _alternatives(
         return groups
     if name == "LeftJoin":
         optional = _alternatives(p.p2, names, outer)
-        if len(optional) != 1:
-            raise SparqlRefused("An OPTIONAL holding a UNION is not supported")
-        _no_calls(optional[0], "OPTIONAL")
+        for o in optional:
+            _no_calls(o, "OPTIONAL")
         conditions = (
             _conjuncts(p.expr)
             if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter"
             else []
         )
-        groups = _alternatives(p.p1, names, outer)
-        for g in groups:
-            # The OPTIONAL extends each solution of the group: a term the group gives a variable
-            # is the OPTIONAL's too, and its FILTER is read over both (SPARQL 1.1, 18.5 LeftJoin).
-            given = _constants(g)
-            opt = _reopened(_substituted(optional[0], given), names) if given else optional[0]
-            if any(isinstance(s, RdfLiteral) for s, _, _ in opt.triples):
-                continue  # a literal is no subject: the OPTIONAL never matches
-            if conditions:
-                opt = dataclasses.replace(
-                    opt,
-                    filters=list(opt.filters),
-                    present=list(opt.present),
-                    absent=list(opt.absent),
-                )
-                scope = _scope_vars(g) | _scope_vars(opt)
-                certain = _certain_vars(g) | _certain_vars(opt)
-                for condition in conditions:
-                    if getattr(condition, "name", None) not in _EXISTS_KINDS:
-                        opt.filters.append(condition)
-                    elif not _tested_against(opt, condition, scope, certain, names, outer):
-                        opt.filters.append(RdfLiteral(False))  # its EXISTS never holds
-            g.optionals.append(opt)
-        return groups
+        extended, alone = [], []
+        for g in _alternatives(p.p1, names, outer):
+            placed = [
+                opt
+                for o in optional
+                if (opt := _extending(o, g, conditions, names, outer)) is not None
+            ]
+            if len(placed) > 1:
+                # An OPTIONAL holding a UNION (SPARQL 18.5, LeftJoin): each solution extended by
+                # each alternative it joins, and alone where it joins none of them.
+                _joins_by_required(g, placed)
+                extended.extend(_copied(g).joined(_copied(opt)) for opt in placed)
+                scope = _scope_vars(g) | outer
+                g.absent.extend(_localized(_unbound(opt), scope, names) for opt in placed)
+            else:
+                g.optionals.extend(placed)
+            alone.append(g)
+        return [*extended, *alone]
     if name == "Graph":
         # REQ-2135 (amended 2026-11-23): a GRAPH pattern reads a session graph's objects alone.
         if not isinstance(p.term, URIRef):
