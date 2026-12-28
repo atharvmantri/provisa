@@ -20,15 +20,23 @@ holding the same trips."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from typing import Any
 
 import pytest
 
 from tests.integration.worker_boot_harness import WorkerBoot
+from provisa.cypher.parser import parse_cypher
+from provisa.gql.label_map import CypherLabelMap, NodeMapping
+from provisa.gql.translator import cypher_to_sql
+from provisa.transpiler.transpile import lowered_statement
 from tests.unit.test_cypher_in_list_parameter import (
+    _CODE,
+    _DRIVERS,
     _HELD,
     _ROUTES,
+    _as_json,
     _found,
     _sent,
     postgres,  # noqa: F401 -- a fixture
@@ -50,8 +58,9 @@ def _appended(listed: list[Any] | None, element: Any) -> list[Any] | None:
     return None if listed is None else [*listed, element]
 
 
-#: (the test, the list it tests against for $v and $w).
-_TESTS: list[tuple[str, Any]] = [
+#: (the statement around the test, the list it tests against for $v and $w, the test). ``{m}``
+#: is the match, ``{t}`` the test.
+_TESTS: list[tuple[str, Any, str]] = [
     ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w: v, "t.id IN v"),
     ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3]), "t.id IN $v + [3]"),
     ("MATCH {m} WHERE {t}", lambda v, w: _joined([3], v), "t.id IN [3] + $v"),
@@ -59,7 +68,11 @@ _TESTS: list[tuple[str, Any]] = [
     ("MATCH {m} WHERE {t}", lambda v, w: _appended(v, 3), "t.id IN $v + 3"),
     ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3], w), "t.id IN $v + [3] + $w"),
     ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3]), "t.id IN v + [3]"),
-    ("WITH $v + $w AS v MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN v"),
+    ("WITH $v + $w AS l MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN l"),
+    ("MATCH {m} WITH t, $v AS v WHERE {t}", lambda v, w: v, "t.id IN v"),
+    ("WITH $v AS v MATCH {m} WITH t, v WHERE {t}", lambda v, w: v, "t.id IN v"),
+    ("WITH [1, 3] AS l MATCH {m} WHERE {t}", lambda v, w: [1, 3], "t.id IN l"),
+    ("WITH $v AS l MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN l + $w"),
 ]
 
 
@@ -90,7 +103,9 @@ def _bolt(boot: WorkerBoot, query: str, given: dict[str, Any]) -> list[int] | st
 
 @pytest.mark.parametrize(("matched", "route"), _ROUTES)
 @pytest.mark.parametrize("negated", [False, True], ids=["in", "not in"])
-@pytest.mark.parametrize(("shape", "listed", "test"), _TESTS, ids=[t for _, _, t in _TESTS])
+@pytest.mark.parametrize(
+    ("shape", "listed", "test"), _TESTS, ids=[f"{s} {t}" for s, _, t in _TESTS]
+)
 def test_a_list_held_or_built_is_answered(  # noqa: PLR0913
     server,  # noqa: F811 -- the fixture imported above
     matched,
@@ -114,3 +129,89 @@ def test_a_list_held_or_built_is_answered(  # noqa: PLR0913
             if not answered == over_bolt == expected:
                 wrong.append((v, w, expected, answered, over_bolt))
     assert not wrong, json.dumps(wrong, default=str)[:4000]
+
+
+#: (column, $v, $w): a list of each kind the trips hold, and another to join to it.
+_TYPED: list[tuple[str, list[Any], list[Any]]] = [
+    ("zone", ['Ün"it\\'], ["", None]),
+    ("distance", [1.72], [1]),
+    ("code", [_CODE], [None]),
+    ("day", [dt.date(2024, 1, 1)], [dt.date(1999, 12, 31)]),
+]
+
+
+@pytest.mark.parametrize(("matched", "route"), _ROUTES)
+@pytest.mark.parametrize("negated", [False, True], ids=["in", "not in"])
+def test_a_list_of_each_kind_held_or_built_is_answered(server, matched, route, negated):  # noqa: F811
+    wrong = []
+    for column, v, w in _TYPED:
+        if "t:Trips" not in matched and column not in ("zone", "distance"):
+            continue  # the rides hold no codes and no days
+        for shape, listed in (
+            ("WITH $v AS v MATCH {m} WHERE {t} IN v", v),
+            ("MATCH {m} WHERE {t} IN $v + $w", v + w),
+        ):
+            test = f"t.{column}"
+            query = (
+                shape.format(m=matched, t=f"NOT {test}" if negated else test)
+                + " RETURN t.id AS id ORDER BY id"
+            )
+            if negated:
+                query = query.replace(f"NOT {test} IN {shape.split(' IN ')[1]}", "")
+                query = shape.format(m=matched, t=test).replace(" WHERE ", " WHERE NOT ")
+                query += " RETURN t.id AS id ORDER BY id"
+            expected = [
+                id_
+                for id_, value in _HELD[column].items()
+                if _found(value, listed) is (not negated)
+            ]
+            given = {"v": _as_json(v), "w": _as_json(w)}
+            answered = _http(server, query, given)
+            over_bolt = _bolt(server, query, {"v": v, "w": w})
+            if not answered == over_bolt == expected:
+                wrong.append((query, expected, answered, over_bolt))
+    assert not wrong, json.dumps(wrong, default=str)[:4000]
+
+
+_PEOPLE = CypherLabelMap(
+    nodes={
+        "Person": NodeMapping(
+            label="Person",
+            type_name="Person",
+            domain_label=None,
+            table_label="Person",
+            table_id=1,
+            source_id="pg-main",
+            id_column="id",
+            pk_columns=[],
+            catalog_name="postgresql",
+            schema_name="public",
+            table_name="persons",
+            properties={"age": "age"},
+        )
+    },
+    relationships={},
+)
+
+
+@pytest.mark.parametrize("dialect", sorted(_DRIVERS))
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (p:Person) WITH p, $v AS v WHERE p.age IN v RETURN p.age",
+        "WITH $v AS v MATCH (p:Person) WITH p, v WHERE NOT p.age IN v RETURN p.age",
+        "MATCH (p:Person) WHERE p.age IN $v + [3] + $w RETURN p.age",
+        "WITH $v + $w AS v MATCH (p:Person) WHERE p.age IN v RETURN p.age",
+    ],
+)
+def test_a_dialect_that_holds_no_list_is_sent_none(dialect, query):
+    """Each dialect that compares with no list is sent the elements of a list held or built, never
+    the list: its driver could bind none."""
+    params = {"v": [1, None], "w": [2]}
+    tree, names, _ = cypher_to_sql(parse_cypher(query), _PEOPLE, params)
+    said = tree.sql(dialect="postgres")
+    bound = lowered_statement(said, dialect, generated=True).bound(
+        _DRIVERS[dialect], [params[n] for n in names]
+    )
+    assert "ANY" not in bound.text.upper()
+    assert not any(isinstance(v, list) for v in bound.values)
