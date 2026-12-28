@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
       "defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
       "defined_table_registered": "Table {{table}} of this source is already registered.",
+      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Choose the table at least one system maps to.",
       "mdm_rule_stale": "The table or its entity changed since this was suggested: {{what}} is not there now. Run discovery again.",
-      "mdm_sql_refused": "The SQL cannot be read: {{reason}}",
-      "bi_refused": "{{reason}}"
+      "mdm_sql_refused": "The SQL cannot be read: {{reason}}"
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",
@@ -610,6 +610,7 @@
       "domain_stewards_saved": "Domain '{{domain}}' stewards saved",
       "table_has_dependents": "Table '{{name}}' is still read or referred to by other objects: retire or change them first",
       "file_types_differ": "The pattern {{glob}} matches files of more than one type ({{types}}); the files of one table must all be one type.",
+      "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view.",
       "table_not_in_graphql": "{{table}} is not exposed in any role's compiled GraphQL schema",
       "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema",
       "relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first.",
@@ -631,8 +632,7 @@
       "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
       "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
-      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",
-      "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view."
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -1197,21 +1197,22 @@
       "database_unavailable": "The control plane is not reachable",
       "not_found": "No agent named {{name}}",
       "no_chat_page": "The agent {{name}} has no chat page",
-      "name_taken": "Not saved: {{reason}}",
+      "site_not_listed": "The agent {{name}} may not be embedded in {{site}}: its owners list the sites it may be embedded in",
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
       "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
-      "no_widget": "The page of {{name}} has no block {{at}}",
-      "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
-      "value_refused": "A page value was refused: {{reason}}",
-      "widget_refused": "The data of this widget was refused: {{reason}}",
+      "name_taken": "Not saved: {{reason}}",
       "no_page": "The agent {{name}} has no page: it is called as a command",
       "uses_itself": "Not saved: the agent would use itself: {{circle}}",
       "in_use": "Not deleted: {{reason}}",
       "call_refused": "The agent {{name}}: {{reason}}",
       "call_failed": "The agent {{name}} gave no answer: {{reason}}",
       "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
+      "no_widget": "The page of {{name}} has no block {{at}}",
+      "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
+      "value_refused": "A page value was refused: {{reason}}",
+      "widget_refused": "The data of this widget was refused: {{reason}}",
       "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
     },
     "improvement_request": {
