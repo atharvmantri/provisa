@@ -354,7 +354,7 @@ _RESHAPED_UNDER_A_RULE = {
     # The table read again, unreshaped, beside its reshaped read.
     "unpivot beside the table": (
         "SELECT d.id, p.region AS a FROM s.dept d "
-        "JOIN s.dept UNPIVOT (region FOR n IN (region, title)) p ON d.id = p.id",
+        "JOIN (SELECT * FROM s.dept UNPIVOT (region FOR n IN (region, title))) p ON d.id = p.id",
         "\"region\" <> 'two-region'",
     ),
     "unpivot, grouped": (

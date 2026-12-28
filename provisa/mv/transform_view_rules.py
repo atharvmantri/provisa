@@ -124,20 +124,48 @@ def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportP
 def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str, int]]:
     """(alias, table id) of each registered table the definition's rows are rows of: a table its
     own FROM or a join reads, when it is a projection (:func:`_projection`). A table read anywhere
-    else -- inside a derived table, a subquery, another view -- is none of these."""
+    else -- inside a derived table, a subquery, another view -- is none of these, nor is one a
+    PIVOT or an UNPIVOT reshapes: its rows and columns are not the table's (REQ-039, amended
+    2026-12-26), so a rule on it is held by none of the definition's outputs."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
     select = parsed_view(definition)
     if not _projection(select):
         return []
     assert isinstance(select, exp.Select)  # _projection admits only a SELECT
+    if any(j.args.get("pivots") for j in select.args.get("joins") or []):
+        return []  # what the join gives is reshaped, every relation of it
     found: list[tuple[str, int]] = []
     for relation in _relations(select):
-        if not isinstance(relation, exp.Table):
+        if not isinstance(relation, exp.Table) or relation.args.get("pivots"):
             continue
         table_id = table_id_of(relation, table_map)
         if table_id is not None:
             found.append((relation.alias_or_name, table_id))
+    return found
+
+
+def reshaped_tables(
+    definition: str,
+    table_map: Mapping[str, int],
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+) -> set[int]:
+    """Every registered table whose rows a PIVOT or an UNPIVOT of ``definition`` reshapes: what
+    the FROM item it turns reads (:func:`tables_read`), all a join it turns reads. No output of the
+    definition is a column of such a table as it is, so no row rule on one is read through it
+    (REQ-039, amended 2026-12-26)."""
+    found: set[int] = set()
+    for pivot in parsed_view(definition).find_all(exp.Pivot):
+        turned = pivot.parent
+        if pivot.arg_key != "pivots" or turned is None:
+            continue  # a PIVOT standing as a statement is refused (served_statements)
+        if isinstance(turned, exp.Join):
+            assert turned.parent is not None  # a join stands in its SELECT
+            read = turned.parent.sql(dialect="postgres")
+        else:
+            read = exp.select("*").from_(turned.copy()).sql(dialect="postgres")
+        found |= tables_read(read, table_map, views, commands)
     return found
 
 
@@ -1390,7 +1418,11 @@ def stored_beside(
         return None
     relations = _relations(select) if isinstance(select, exp.Select) else []
     for table in select.find_all(exp.Table):
-        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        own = (
+            any(table is r for r in relations)
+            and not table.args.get("pivots")
+            and table_id_of(table, gov.table_map) == table_id
+        )
         read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
         if not own and table_id in tables_read(read, gov.table_map, views, commands):
             return None
@@ -1406,7 +1438,11 @@ def stored_beside(
             other = (
                 table_id_of(relation, gov.table_map) if isinstance(relation, exp.Table) else None
             )
-            renamed_or_more = _named_columns(relation) or relation.args.get("joins")
+            renamed_or_more = (
+                _named_columns(relation)
+                or relation.args.get("joins")
+                or relation.args.get("pivots")
+            )
             if other is None or starred is None or other in view_ids or renamed_or_more:
                 starred = None
                 continue
@@ -1725,7 +1761,11 @@ def _named_rows(
         return None
     relations = _relations(select)
     for table in select.find_all(exp.Table):
-        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        own = (
+            any(table is r for r in relations)
+            and not table.args.get("pivots")
+            and table_id_of(table, gov.table_map) == table_id
+        )
         read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
         if not own and table_id in tables_read(read, gov.table_map, views, commands):
             return None
@@ -1969,6 +2009,16 @@ def reader_rows(
     # A history keeps no input column beside the view's own (``history``).
     kept = [] if history else kept_inputs(definition, gov.table_map, roles_rules(state))
     kept_set = {(alias, column) for alias, _, column in kept}
+    reshaped = sorted(
+        t
+        for t in reshaped_tables(definition, gov.table_map, views, commands) - whole
+        if t in gov.rls_rules
+    )
+    if reshaped:
+        raise RowRuleUnheld(
+            f"[V003] This role's row rule on table {_table_name(reshaped[0], gov)!r} cannot "
+            f"filter view {view!r}: the view reshapes its rows with a PIVOT or an UNPIVOT"
+        )
     filters: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     filtered: set[int] = set()
     for alias, table_id in rule_inputs(definition, gov.table_map):
