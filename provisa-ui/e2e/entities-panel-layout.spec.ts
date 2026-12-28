@@ -50,6 +50,8 @@ const PARTY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: 0.02,
   // REQ-2374: the route always sends both; null blocks by the roles' defaults.
   blocking_keys: null,

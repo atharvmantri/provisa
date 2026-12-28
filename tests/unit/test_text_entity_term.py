@@ -371,10 +371,10 @@ async def test_the_created_terms_name_is_not_searched_for_and_its_names_are(note
         (("k1", "northgate veterinary"),),
     )
     found_in = await _scan(f"An invoice of the organization {_NORTHGATE}")
-    assert [(m.key.kind, m.surface) for m in found_in.mentions if m.key.kind != TABLE] == [
+    assert {(m.key.kind, m.surface) for m in found_in.mentions if m.key.kind != TABLE} == {
         (TERM, "invoice"),
         (ENTITY, _NORTHGATE),
-    ]
+    }
     assert not [m for m in found_in.mentions if m.surface == "organization"]
 
 

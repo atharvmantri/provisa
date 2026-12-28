@@ -413,6 +413,7 @@ describe("the mentions of a record in text", () => {
     );
     // Its names were found in text alone: it has no source record.
     expect(screen.queryByTestId("entity-record-sources")).toBeNull();
+    expect(screen.queryByTestId("entity-record-lineage")).toBeNull();
   });
 
   it("says a reader can read no text naming it", async () => {

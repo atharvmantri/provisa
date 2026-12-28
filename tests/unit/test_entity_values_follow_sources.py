@@ -427,7 +427,17 @@ async def test_a_text_untagged_while_it_is_scanned_judges_the_names_found_in_it(
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
     monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_entities)
+
+    async def told():
+        did.append("terms")
+
+    async def no_hub(_state, _name):
+        return (), ()
+
     monkeypatch.setattr(_entity_text, "_serve_new_link_tables", serve)
+    monkeypatch.setattr(_entity_text, "terms_changed", told)
+    # The entity made for the name has no hub until it is refreshed.
+    monkeypatch.setattr(_entity_text, "_hub_rows", no_hub)
 
     source = _entity_text.EngineTextSource(appmod.state)
     await source.settle(text, [Proposal("text_person", "Ada Lovelace", 0.9, REVIEW, (0, 12))])
@@ -444,4 +454,4 @@ async def test_a_text_untagged_while_it_is_scanned_judges_the_names_found_in_it(
     async with appmod.state.model_db.acquire() as conn:
         assert (ids["customers"], "email") in await found.found_texts(conn)
     await _entity_text._after_scan(appmod.state, source)
-    assert did == ["rebuild", ("refresh", {"text_organization"}, False), "serve"]
+    assert did == ["rebuild", ("refresh", {"organization"}, False), "terms", "serve"]

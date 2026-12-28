@@ -413,14 +413,25 @@ async def test_the_rules_are_read_again_once_a_names_text_is_known(texts, monkey
 
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_entities)
     monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
+
+    async def no_hub(_state, _name):
+        return (), ()
+
+    async def told():
+        did.append("terms")
+
     monkeypatch.setattr(_entity_text, "_serve_new_link_tables", nothing)
+    # The entity made for the name has no hub until it is refreshed.
+    monkeypatch.setattr(_entity_text, "_hub_rows", no_hub)
+    monkeypatch.setattr(_entity_text, "terms_changed", told)
     async with appmod.state.model_db.acquire() as conn:
         await _a_name_of_no_text(conn)
     source = _entity_text.EngineTextSource(appmod.state)
     await source.settle(texts, [Proposal("text_person", "Ada Lovelace", 0.9, ADD, (0, 12))])
     await _entity_text._after_scan(appmod.state, source)
-    # The hub holds the name as its text writes it before any role is shown it.
-    assert did == [{"person"}, "rules"]
+    # A name of no known text is no hub row, so the rule judging it by its text is read first and
+    # the hub holds it, as that text writes it, only then.
+    assert did == ["rules", {"person"}, "terms"]
 
 
 @pytest.mark.asyncio
@@ -478,8 +489,9 @@ async def test_a_clone_withholds_a_name_of_no_recorded_text_as_its_original_does
                 "entity_row_keys",
             ):
                 await conn.execute(f"CREATE TABLE cloned.{table} (LIKE {table} INCLUDING DEFAULTS)")
-            # The model copy carries the entities.
-            await conn.execute("CREATE TABLE cloned.entities AS TABLE entities")
+            # The model copy carries the entities and their terms.
+            for table in ("entities", "glossary_terms"):
+                await conn.execute(f"CREATE TABLE cloned.{table} AS TABLE {table}")
             await copy_found_texts(conn, "org_default", "cloned")
             # The clone alone: the original holds no name any more, and only the clone is read.
             await conn.execute_core(text_entity_names.delete())
@@ -670,7 +682,7 @@ async def test_a_text_no_name_was_found_in_is_recorded_with_the_views_of_a_built
         monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
         await views.sync(conn)
     stamps = await config_stamp.read(appmod.state.model_db)
-    await views._record_sources(appmod.state, "text_person", ())
+    await views._record_sources(appmod.state, "person", ())
     assert await config_stamp.read(appmod.state.model_db) == stamps
 
 

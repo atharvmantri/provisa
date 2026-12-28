@@ -276,13 +276,16 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
 
   const items = useMemo(() => found?.values ?? [], [found]);
   const position = useMemo(() => new Map(items.map((n, i) => [keyOf(n), i])), [items]);
-  const expectedOf = (n: FoundName) =>
-    stateOf(n) === "waiting" ? (found?.choices[n.entity].expected ?? null) : null;
+  // No name of these types can be added before the choice of their entity.
+  const undecided = new Set(found?.undecided.map((u) => u.entity));
+  const expectedOf = (n: FoundName) => {
+    if (stateOf(n) !== "waiting") return null;
+    const expected = found?.choices[n.entity].expected ?? null;
+    return expected?.decision === "keep" && undecided.has(n.entity) ? null : expected;
+  };
   /** The entity the names of its type are records of, or the type before it has one. */
   const typeName = (n: FoundName) =>
     found?.choices[n.entity].own ?? t(`entityTextScan.type.${typeOf(n)}`);
-  // No name of these types can be added before the choice of their entity.
-  const undecided = new Set(found?.undecided.map((u) => u.entity));
   /** What a name is now, or what is suggested for it. */
   const resolvedOf = (n: FoundName): string => {
     if (n.resolved_to.length > 0)
@@ -380,8 +383,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
     const out = new Map<string, [FoundName[], FoundNameDecision]>();
     for (const n of selected) {
       const expected = expectedOf(n);
-      if (expected === null || (expected.decision === "keep" && undecided.has(n.entity)))
-        return null;
+      if (expected === null) return null;
       const held = out.get(n.entity);
       if (held) held[0].push(n);
       else out.set(n.entity, [[n], expected]);

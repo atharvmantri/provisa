@@ -323,6 +323,7 @@ describe("FoundNamesReview", () => {
     render(<FoundNamesReview onSettings={onSettings} />);
     await pick(0);
     expect(screen.queryByTestId("found-names-accept")).toBeNull();
+    expect(screen.getByTestId("found-names-resolved-0")).toHaveTextContent(/^$/);
     expect(screen.getByTestId("found-names-keep")).toBeDisabled();
     expect(screen.getByTestId("found-names-choice-save-place")).toBeDisabled();
     await userEvent.click(screen.getByTestId("found-names-choice-term-place"));

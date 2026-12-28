@@ -529,15 +529,14 @@ export function RecordView({
         hrefOf={hrefOf}
       />
     );
+  // A record named in text alone has no source record, and so no lineage from one.
+  const textOnly = record.sources.length === 0 && record.text_type !== null;
   return (
     <PanelBody data-testid="entity-record">
       <GoldenRecord record={record} onAdopted={reload} />
-      {/* A record named in text alone has no source record. */}
-      {(record.sources.length > 0 || record.text_type === null) && (
-        <SourceRecords record={record} />
-      )}
+      {!textOnly && <SourceRecords record={record} />}
       {(record.mentions.length > 0 || record.text_type !== null) && <Mentions record={record} />}
-      <Lineage record={record} />
+      {!textOnly && <Lineage record={record} />}
       <PanelSection title={t("entityRecord.related")} data-testid="entity-record-related">
         {related}
       </PanelSection>

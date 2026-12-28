@@ -103,7 +103,7 @@ describe("TextScanSettingsForm", () => {
     // title, and each field's behind its own (?); none is prose on the page.
     const intro = screen.getByRole("img", { name: /statistical model \(spaCy\)/ });
     expect(intro.getAttribute("aria-label")).toMatch(
-      /Each type it detects is an entity of its own/,
+      /The first name added to a type makes a glossary term, such as Person, and an entity/,
     );
     expect(intro.closest(".panel-section__title")).toHaveTextContent("Entity types");
     expect(screen.queryByText(/statistical model \(spaCy\)/)).toBeNull();
