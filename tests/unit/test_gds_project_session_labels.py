@@ -91,11 +91,14 @@ async def test_the_asterisk_takes_a_node_with_no_label(g):  # noqa: F811
     assert await _counts(g, "CALL gds.graph.project('t', 'Stop', 'NEAR')") == (2, 1)
 
 
-async def test_a_type_both_hold_is_read_once(g):  # noqa: F811
-    """A TREATED_BY the session made beside the model's three: four, none counted twice."""
-    await g.run("MATCH (p:Pet {name: 'tom'}), (v:Vet {name: 'ada'}) CREATE (p)-[:TREATED_BY]->(v)")
-    call = "CALL gds.graph.project('s', ['Pet', 'Vet'], 'TREATED_BY')"
-    assert await _counts(g, call) == (5, 4)
+async def test_a_type_the_model_and_the_session_both_hold(g):  # noqa: F811
+    """A TREATED_BY the session made from a stray of its own to ada, beside the model's three."""
+    await g.run("MATCH (v:Vet {name: 'ada'}) CREATE (:Stray {name: 'max'})-[:TREATED_BY]->(v)")
+    both = "CALL gds.graph.project('s', ['Pet', 'Vet', 'Stray'], 'TREATED_BY')"
+    assert await _counts(g, both) == (6, 4)
+    assert await _counts(g, "CALL gds.graph.project('m', ['Pet', 'Vet'], 'TREATED_BY')") == (5, 3)
+    own = "CALL gds.graph.project('o', ['Stray', 'Vet'], 'TREATED_BY')"
+    assert await _counts(g, own) == (3, 1)
 
 
 async def test_two_relationships_between_two_nodes_are_two(g):  # noqa: F811
@@ -188,7 +191,7 @@ async def test_community(g):  # noqa: F811
 
 
 async def test_similarity(g):  # noqa: F811
-    """a and fido... each pet of ada's shares its one neighbour; a stop shares none with a pet."""
+    """rex and fido share their one neighbour, ada; no other two nodes share one."""
     await g.run(_STOPS)
     await g.run(_MIXED)
     names = await _names(g)

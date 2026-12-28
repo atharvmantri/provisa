@@ -1124,3 +1124,65 @@ def test_an_imputed_relationship_ends_at_the_nodes_as_they_are_shown(server):
                 )
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_native_projection_takes_the_sessions_own_labels_and_types(server, rows):
+    """REQ-2448, REQ-2174: gds.graph.project takes the labels and relationship types the session
+    made beside the model's, as gds.graph.project.cypher does, and an algorithm of each family runs
+    on it: bo IS_BOSS ann; ann and bo each ROAD to stop a, and a ROAD to stop b."""
+    try:
+        rows(
+            server,
+            "MATCH (ann:People {name: 'ann'}), (bo:People {name: 'bo'}) "
+            "CREATE (ann)-[:ROAD]->(a:Stop {name: 'a'})-[:ROAD]->(:Stop {name: 'b'}), "
+            "(bo)-[:ROAD]->(a)",
+        )
+        (made,) = rows(
+            server,
+            "CALL gds.graph.project('mix', ['People', 'Stop'], ['IS_BOSS', 'ROAD']) "
+            "YIELD nodeCount, relationshipCount",
+        )
+        assert made == {"nodeCount": 4, "relationshipCount": 4}
+        (own,) = rows(
+            server,
+            "CALL gds.graph.project('own', {Halt: {label: 'Stop'}}, {WAY: {type: 'ROAD'}}) "
+            "YIELD nodeCount, relationshipCount",
+        )
+        assert own == {"nodeCount": 2, "relationshipCount": 1}
+        ranked = {
+            r["name"]: r["score"]
+            for r in rows(
+                server,
+                "CALL gds.pageRank.stream('mix') YIELD nodeId, score "
+                "RETURN gds.util.asNode(nodeId).name AS name, score",
+            )
+        }
+        assert set(ranked) == {"ann", "bo", "a", "b"}
+        assert max(ranked, key=ranked.__getitem__) == "b"
+        parts = rows(
+            server,
+            "CALL gds.wcc.stream('mix') YIELD componentId "
+            "RETURN count(DISTINCT componentId) AS parts",
+        )
+        assert parts == [{"parts": 1}]
+        alike = {
+            (r["a"], r["b"]): r["similarity"]
+            for r in rows(
+                server,
+                "CALL gds.nodeSimilarity.stream('mix') YIELD node1, node2, similarity "
+                "RETURN gds.util.asNode(node1).name AS a, gds.util.asNode(node2).name AS b, "
+                "similarity",
+            )
+        }
+        assert alike == {("ann", "bo"): 0.5, ("bo", "ann"): 0.5}
+        walked = rows(
+            server,
+            "MATCH (s:People {name: 'bo'}), (t:Stop {name: 'b'}) "
+            "CALL gds.shortestPath.dijkstra.stream('mix', {sourceNode: s, targetNodes: t}) "
+            "YIELD nodeIds, totalCost "
+            "RETURN [i IN nodeIds | gds.util.asNode(i).name] AS names, totalCost",
+        )
+        assert walked == [{"names": ["bo", "a", "b"], "totalCost": 2.0}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
