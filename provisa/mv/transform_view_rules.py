@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -1384,7 +1385,19 @@ def tables_read(
     it reads (each view's own table among them: its rules hold on its rows) and as the tables a
     code command it calls is given (REQ-2249). A view among ``owned`` is its own table alone: what
     it reads is the system's (REQ-2282). A CTE is none of them, whatever it is named."""
-    from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
+    return set(table_reads(definition, table_map, views, commands, owned))
+
+
+def table_reads(
+    definition: str,
+    table_map: Mapping[str, int],
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    owned: Collection[str] = (),
+) -> Counter[int]:
+    """How many times ``definition`` reads each table :func:`tables_read` names: each reference to
+    it, each reference inside a view it reads (once for each read of the view) and each call of a
+    command it is given to. A CTE's body is read where it is written."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
@@ -1393,24 +1406,28 @@ def tables_read(
 
     lowered = {name.lower(): command for name, command in commands.items()}
     names = view_names(views, table_map)
-    found: set[int] = set()
-    pending, seen = [definition], set()
-    while pending:
-        tables = physical_tables(parsed_view(pending.pop()))
+    of_view: dict[str, Counter[int]] = {}
+
+    def reads(sql: str, within: frozenset[str]) -> Counter[int]:
+        found: Counter[int] = Counter()
+        tables = physical_tables(parsed_view(sql))
         while tables:
             table = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
                 tables += command_table_arguments(table, command)
             elif (view := view_of(table, views, names)) is not None:
-                if view not in seen:
-                    seen.add(view)
-                    if view not in owned:
-                        pending.append(views[view])
-                    if (own := view_table_id(view, table_map)) is not None:
-                        found.add(own)
+                if (own := view_table_id(view, table_map)) is not None:
+                    found[own] += 1
+                if view in owned or view in within:
+                    continue
+                if view not in of_view:
+                    of_view[view] = reads(views[view], within | {view})
+                found.update(of_view[view])
             elif (table_id := table_id_of(table, table_map)) is not None:
-                found.add(table_id)
-    return found
+                found[table_id] += 1
+        return found
+
+    return reads(definition, frozenset())
 
 
 def _named_columns(relation: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -1878,6 +1895,27 @@ def command_inputs(
     return found
 
 
+def command_reads(
+    definition: str, table_map: Mapping[str, int], commands: Mapping[str, dict]
+) -> Counter[int]:
+    """How many times a code command the definition calls is given each registered table: one
+    for each table argument of each call naming it (:func:`command_inputs`)."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
+
+    lowered = {name.lower(): command for name, command in commands.items()}
+    found: Counter[int] = Counter()
+    for call in parsed_view(definition).find_all(exp.Table):
+        command = _command_of(call, lowered)
+        if command is None:
+            continue
+        for table in command_table_arguments(call, command):
+            table_id = table_id_of(table, table_map)
+            if table_id is not None:
+                found[table_id] += 1
+    return found
+
+
 def view_keys(
     view_table_id: int, given: Mapping[int, str], relationships: Iterable[dict]
 ) -> dict[int, tuple[str, str, str]]:
@@ -2057,7 +2095,9 @@ def reader_rows(
             f"filter view {view!r}: the view reshapes its rows with a PIVOT or an UNPIVOT"
         )
     filters: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
-    filtered: set[int] = set()
+    # Each read of a table its rule filters, counted: a table read beside it a second time (a
+    # derived table, a LATERAL, a CTE, a view) is read unfiltered there.
+    filtered: Counter[int] = Counter()
     for alias, table_id in rule_inputs(definition, gov.table_map):
         rule = gov.rls_rules.get(table_id)
         if rule is None:
@@ -2069,7 +2109,6 @@ def reader_rows(
             }
             lacking = [c for c, output in beside.items() if output is None]
             if lacking and table_id in whole:
-                filtered.add(table_id)
                 continue
             if lacking:
                 raise RowRuleUnheld(
@@ -2078,7 +2117,7 @@ def reader_rows(
                 )
             kept_as = {c: output for c, output in beside.items() if output is not None}
             filters.append(_reader_filter(rule, alias, table_id, held, gov, kept_as))
-            filtered.add(table_id)
+            filtered[table_id] += 1
             continue
         missing = [c for c in columns if (alias, c) not in kept_set]
         if missing:
@@ -2089,7 +2128,7 @@ def reader_rows(
         if stored is None or any(rule_input(alias, c) not in stored for c in columns):
             raise ViewAwaitsRuleRebuild(view)
         filters.append(_reader_filter(rule, alias, table_id, held, gov))
-        filtered.add(table_id)
+        filtered[table_id] += 1
     grouped = _grouped(definition, gov) if history else None
     if grouped is not None and grouped.table_id not in whole:
         rule = gov.rls_rules.get(grouped.table_id)
@@ -2114,8 +2153,9 @@ def reader_rows(
             filters.append(
                 _reader_filter(rule, grouped.alias, grouped.table_id, held, gov, kept_as)
             )
-            filtered.add(grouped.table_id)
+            filtered[grouped.table_id] += 1
     given = command_inputs(definition, gov.table_map, commands)
+    given_reads = command_reads(definition, gov.table_map, commands)
     keys = view_keys(view_table_id, given, state.relationships)
     for table_id, (name, input_column, view_column) in sorted(keys.items()):
         # REQ-2131 (amended b0823d303a), REQ-2249: a bridge's rows are filtered by the reader's
@@ -2125,8 +2165,9 @@ def reader_rows(
             filters.append(
                 _related_filter(rule, name, table_id, input_column, view_column, held, gov)
             )
-            filtered.add(table_id)
-    inputs = tables_read(definition, gov.table_map, views, commands)
+            filtered[table_id] += given_reads[table_id]  # each call it is given to
+    reads = table_reads(definition, gov.table_map, views, commands)
+    inputs = set(reads)
     named: dict[int, _Named] = {}
     for table_id in sorted(inputs - whole):
         if not held_names(gov, table_id):
@@ -2156,12 +2197,16 @@ def reader_rows(
                 else exp.false()
                 for source in rows.sources
             ]
-    for table_id in sorted(inputs - filtered - whole):
-        if table_id in gov.rls_rules:
+    for table_id in sorted(inputs - whole):
+        if table_id in gov.rls_rules and reads[table_id] > filtered[table_id]:
             raise PermissionError(
                 f"[V003] This role's row rule on table {_table_name(table_id, gov)!r} cannot "
                 f"filter view {view!r}: "
-                "its stored rows carry no values of that table's columns"
+                + (
+                    "it reads that table again where its stored rows carry no values of its columns"
+                    if filtered[table_id]
+                    else "its stored rows carry no values of that table's columns"
+                )
             )
 
     if history:
