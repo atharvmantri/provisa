@@ -2578,16 +2578,19 @@ export interface TableRoutes {
 }
 
 /** REQ-1955: how registered tables connect, fewest in-between tables first
- * (POST /data/table-routes). Read from the model: no query runs. */
+ * (GET /data/table-routes). Read from the model: no query runs. */
 export async function fetchTableRoutes(
   ask: { tables: number[]; domains: string[] | null; joined: number[][] },
   signal?: AbortSignal,
 ): Promise<TableRoutes> {
-  const resp = await fetch(`${API_BASE_RAW}/data/table-routes`, {
-    method: "POST",
+  const query = new URLSearchParams(ask.tables.map((id) => ["tables", String(id)]));
+  // No domain at all is said by one empty name: left out, every domain is meant.
+  if (ask.domains !== null)
+    (ask.domains.length === 0 ? [""] : ask.domains).forEach((d) => query.append("domains", d));
+  ask.joined.forEach((places) => query.append("joined", places.join(",")));
+  const resp = await fetch(`${API_BASE_RAW}/data/table-routes?${query.toString()}`, {
     signal,
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(ask),
+    headers: { Accept: "application/json" },
   });
   if (!resp.ok) throw new Error(await refusal(resp, "fetchTableRoutes"));
   return (await resp.json()) as TableRoutes;

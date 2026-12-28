@@ -392,20 +392,21 @@ def test_keep_only_matches_writes_every_join_and_leaves_a_cross_join():
 
 async def test_the_endpoint_answers_for_the_acting_role_and_refuses_one_table(monkeypatch):
     from provisa.api.app import state
-    from provisa.api.data.endpoint_canvas import TableRoutesRequest, table_routes_endpoint
+    from provisa.api.data.endpoint_canvas import table_routes_endpoint
     from provisa.api.errors import ApiError
 
     model = _chain("a", "x", "b")
     monkeypatch.setattr(state, "contexts", {"analyst": model.ctx}, raising=False)
     request = SimpleNamespace(state=SimpleNamespace(role="analyst"))
-    answer = await table_routes_endpoint(request, TableRoutesRequest(tables=[1, 3]), None)
+    answer = await table_routes_endpoint(request, tables=[1, 3], x_provisa_role=None)
     assert [t["name"] for t in answer["routes"][0]["tables"]] == ["shop.a", "shop.x", "shop.b"]
     assert (answer["cut"], answer["maxBetween"]) == (False, MAX_BETWEEN)
-    empty = await table_routes_endpoint(
-        request, TableRoutesRequest(tables=[1, 3], domains=["other"]), None
-    )
-    assert empty["routes"] == []
-    for refused in ({"tables": [1]}, {"tables": [1, 99]}, {"tables": [1, 3], "joined": [[5]]}):
+    for within in (["other"], [""]):
+        empty = await table_routes_endpoint(
+            request, tables=[1, 3], domains=within, x_provisa_role=None
+        )
+        assert empty["routes"] == []
+    for refused in ({"tables": [1]}, {"tables": [1, 99]}, {"tables": [1, 3], "joined": ["0,5"]}):
         with pytest.raises(ApiError) as said:
-            await table_routes_endpoint(request, TableRoutesRequest(**refused), None)
+            await table_routes_endpoint(request, **refused, x_provisa_role=None)
         assert said.value.status_code == 400

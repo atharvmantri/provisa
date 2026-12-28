@@ -247,7 +247,6 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     // The SQL page's Canvas (REQ-2429): a statement read and rewritten, nothing run.
     "fetchSqlCanvas",
     "editSqlCanvas",
-    "fetchTableRoutes",
     "nlToSql",
     "executeQuery",
     "fetchNlExamples",

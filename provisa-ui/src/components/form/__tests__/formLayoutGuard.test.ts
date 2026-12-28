@@ -86,7 +86,6 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "components/SqlModelingModal.tsx": "the toolbar of the modeling workbench",
   "pages/sql/ColumnFilterMenu.tsx": "the filter popover of a result column",
   "pages/sql/JoinCanvas.tsx": "join pickers on the SQL canvas",
-  "pages/sql/MetricCanvasCard.tsx": "the dimension ticks of a metric's card on the SQL canvas",
   "pages/sql/ResultsGrid.tsx": "paging and filter controls of the result grid",
   "pages/sql/SqlEditorPanel.tsx": "the SQL editor toolbar",
   "pages/SqlPage.tsx": "the SQL page toolbar",

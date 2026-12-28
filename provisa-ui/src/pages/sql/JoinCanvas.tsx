@@ -9,11 +9,11 @@
 // permission from the copyright holder.
 
 import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { Check, ChevronDown, Network, X } from "lucide-react";
-import { ActionIcon, Button, Checkbox, Menu, Text } from "@mantine/core";
+import { Network, Sigma, X } from "lucide-react";
+import { ActionIcon, Button, Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { buildSemanticMetricSql } from "./sqlHelpers";
-import { MetricCanvasCard } from "./MetricCanvasCard";
+import { JoinLabel } from "./JoinLabel";
 import { ConnectPanel, type ConnectAsk } from "./ConnectPanel";
 import { drawnAliases, isOnCanvas, placeRoute, type Box, type Point } from "./tableRoutes";
 import { Tip } from "../../components/Tip";
@@ -24,68 +24,128 @@ import {
   fetchSqlCanvas,
   type SqlCanvasEdit,
   type SqlCanvasModel,
-  type SqlJoinType,
   type TableRoute,
 } from "../../api/admin";
-import type { JoinCanvasProps } from "./types";
+import type { CanvasMetric, JoinCanvasProps } from "./types";
+import type { Metric } from "../../types/admin";
+import { dimensionLabel } from "../metrics/metricQueries";
 
-const JOIN_TYPES: SqlJoinType[] = ["inner", "left", "right", "full"];
-
-/** REQ-2429: a join's type on its line, and the menu that changes it. The types are named by
- * their SQL words, each with the rows it keeps: left and right are the statement's, not where the
- * cards sit. */
-function JoinTypeMenu({
-  id,
-  type,
-  joined,
-  disabled,
-  onChoose,
+// REQ-1322: metric card on the canvas. Distinct accent styling; checkboxes pick
+// the dimensions the semantic query groups by. The UI never generates joins or
+// aggregation for metrics — the server compiler is the single generator (REQ-1321) —
+// and never works out a metric's dimensions: it lists the server's (REQ-1319).
+function MetricCanvasCard({
+  cm,
+  metric,
+  onMove,
+  onRemove,
+  selectedDims,
+  onToggleDim,
 }: {
-  id: string;
-  type: SqlJoinType;
-  joined: string;
-  disabled: boolean;
-  onChoose: (type: SqlJoinType) => void;
+  cm: CanvasMetric;
+  metric: Metric;
+  onMove: (x: number, y: number) => void;
+  onRemove: () => void;
+  selectedDims: Set<string>;
+  onToggleDim: (dim: string) => void;
 }) {
   const { t } = useTranslation();
+  const dragRef = useRef<{ mx: number; my: number; cx: number; cy: number } | null>(null);
+  const handleHeaderMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragRef.current = { mx: e.clientX, my: e.clientY, cx: cm.x, cy: cm.y };
+    const onMove_ = (ev: MouseEvent) => {
+      if (!dragRef.current) return;
+      onMove(
+        dragRef.current.cx + ev.clientX - dragRef.current.mx,
+        dragRef.current.cy + ev.clientY - dragRef.current.my,
+      );
+    };
+    const onUp = () => {
+      dragRef.current = null;
+      document.removeEventListener("mousemove", onMove_);
+      document.removeEventListener("mouseup", onUp);
+    };
+    document.addEventListener("mousemove", onMove_);
+    document.addEventListener("mouseup", onUp);
+  };
   return (
-    <Menu position="bottom" withinPortal transitionProps={{ duration: 0 }}>
-      <Menu.Target>
-        <Button
-          size="compact-xs"
-          variant="subtle"
-          fz="0.66rem"
-          rightSection={<ChevronDown size={10} />}
-          disabled={disabled}
-          aria-label={t("sqlJoinCanvas.changeJoinType", { type: type.toUpperCase() })}
-          data-testid={`canvas-join-type-${id}`}
+    <div
+      data-testid={`canvas-metric-card-${metric.name}`}
+      style={{
+        position: "absolute",
+        left: cm.x,
+        top: cm.y,
+        width: CARD_W + 40,
+        background: "var(--surface)",
+        border: "2px solid var(--accent)",
+        borderRadius: "6px",
+        boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
+        zIndex: 10,
+        userSelect: "none",
+      }}
+    >
+      <div
+        onMouseDown={handleHeaderMouseDown}
+        style={{
+          height: CARD_HEADER_H,
+          background: "var(--accent)",
+          color: "#fff",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "0.3rem",
+          padding: "0 8px",
+          borderRadius: "3px 3px 0 0",
+          cursor: "grab",
+        }}
+      >
+        <Sigma size={12} aria-hidden style={{ flexShrink: 0 }} />
+        <Text
+          span
+          c="inherit"
+          fz="0.78rem"
+          fw={600}
+          style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
         >
-          {type.toUpperCase()}
-        </Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        {JOIN_TYPES.map((offered) => (
-          <Menu.Item
-            key={offered}
-            aria-current={offered === type}
-            leftSection={
-              <Check size={12} style={{ visibility: offered === type ? "visible" : "hidden" }} />
-            }
-            onClick={() => {
-              if (offered !== type) onChoose(offered);
-            }}
-            data-testid={`canvas-join-type-option-${offered}`}
-          >
-            <Text fz="0.75rem" ff="monospace">
-              {`${offered.toUpperCase()} JOIN`}
-            </Text>
-            <Text fz="0.7rem" c="var(--text-muted)">
-              {t(`sqlJoinCanvas.joinKeeps.${offered}`, { table: joined })}
-            </Text>
-          </Menu.Item>
+          {metric.name}
+        </Text>
+        <ActionIcon
+          type="button"
+          variant="transparent"
+          size="xs"
+          c="rgba(255,255,255,0.7)"
+          aria-label={t("sqlJoinCanvas.removeMetric", { metricName: metric.name })}
+          data-testid="canvas-metric-card-remove"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onRemove}
+        >
+          <X size={11} />
+        </ActionIcon>
+      </div>
+      <div style={{ maxHeight: 240, overflowY: "auto", padding: "0.3rem 0.5rem" }}>
+        <Text component="div" fz="0.62rem" c="var(--text-muted)" mb={4}>
+          {t("sqlJoinCanvas.dimensionsHeading")}
+        </Text>
+        {metric.dimensions.length === 0 && (
+          <Text component="div" fz="0.68rem" c="var(--text-muted)" style={{ opacity: 0.6 }}>
+            {t("sqlJoinCanvas.noDimensions")}
+          </Text>
+        )}
+        {metric.dimensions.map((dim) => (
+          <Checkbox
+            key={dim}
+            size="xs"
+            label={dimensionLabel(dim)}
+            checked={selectedDims.has(dim)}
+            onChange={() => onToggleDim(dim)}
+            data-testid={`canvas-metric-dim-${metric.name}-${dim}`}
+            styles={{ label: { fontSize: "0.68rem", fontFamily: "monospace" } }}
+            mb={2}
+          />
         ))}
-      </Menu.Dropdown>
-    </Menu>
+      </div>
+    </div>
   );
 }
 
@@ -722,72 +782,25 @@ export function JoinCanvas({
                 {/* eslint-enable react-hooks/refs */}
               </svg>
 
-              {lines.map(({ id, join, fp, tp }) => {
-                const mid = bezierMid(fp, tp);
-                return (
-                  <div
-                    key={`label-${id}`}
-                    style={{
-                      position: "absolute",
-                      left: mid.x,
-                      top: mid.y,
-                      transform: "translate(-50%, -50%)",
-                      zIndex: 20,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "0.25rem",
-                      background: "var(--surface)",
-                      border: `1px ${join.approved ? "solid" : "dashed"} var(--border)`,
-                      borderRadius: "12px",
-                      padding: "2px 6px",
-                      fontSize: "0.68rem",
-                      boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
-                    }}
-                  >
-                    {!join.approved && (
-                      <Text
-                        span
-                        fz="0.66rem"
-                        c="var(--warning, #d08000)"
-                        data-testid={`canvas-join-unapproved-${id}`}
-                      >
-                        {t("sqlJoinCanvas.notApproved")}
-                      </Text>
-                    )}
-                    {join.type !== null && (
-                      <JoinTypeMenu
-                        id={id}
-                        type={join.type}
-                        joined={join.joined}
-                        disabled={blocked}
-                        onChoose={(type) =>
-                          void edit({ op: "setJoinType", alias: join.joined, type })
-                        }
-                      />
-                    )}
-                    <ActionIcon
-                      type="button"
-                      variant="transparent"
-                      size="xs"
-                      c="var(--text-muted)"
-                      aria-label={t("sqlJoinCanvas.removeJoin")}
-                      data-testid={`canvas-join-remove-${id}`}
-                      disabled={blocked}
-                      onClick={() =>
-                        void edit({
-                          op: "removeJoin",
-                          fromAlias: join.fromAlias,
-                          fromColumn: join.fromColumn,
-                          toAlias: join.toAlias,
-                          toColumn: join.toColumn,
-                        })
-                      }
-                    >
-                      <X size={11} />
-                    </ActionIcon>
-                  </div>
-                );
-              })}
+              {lines.map(({ id, join, fp, tp }) => (
+                <JoinLabel
+                  key={`label-${id}`}
+                  id={id}
+                  join={join}
+                  at={bezierMid(fp, tp)}
+                  disabled={blocked}
+                  onChoose={(type) => void edit({ op: "setJoinType", alias: join.joined, type })}
+                  onRemove={() =>
+                    void edit({
+                      op: "removeJoin",
+                      fromAlias: join.fromAlias,
+                      fromColumn: join.fromColumn,
+                      toAlias: join.toAlias,
+                      toColumn: join.toColumn,
+                    })
+                  }
+                />
+              ))}
 
               {metric !== null && metricDef && (
                 <MetricCanvasCard
