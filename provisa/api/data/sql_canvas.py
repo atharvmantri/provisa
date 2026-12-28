@@ -409,6 +409,39 @@ def _owner(
     return held[0]
 
 
+def _sole_reader(
+    item: exp.Expr, relations: list[_Relation], ctx: CompilationContext
+) -> _Relation | None:
+    """The one registered table whose columns select item ``item`` reads: its card holds the item.
+    None for an item that reads no column, several tables, a name its table does not hold, or
+    holds a subquery."""
+    if item.find(exp.Query) is not None:
+        return None
+    owners: list[_Relation] = []
+    for col in item.find_all(exp.Column):
+        owner = _owner(col, relations, ctx)
+        if owner is None or owner.table_id is None:
+            return None
+        if not isinstance(col.this, exp.Star) and _stored(ctx, owner, col.name) is None:
+            return None
+        owners.append(owner)
+    if not owners or any(o is not owners[0] for o in owners):
+        return None
+    return owners[0]
+
+
+def _expression(owner: _Relation, item: exp.Expr) -> dict:
+    """Select item ``item`` as a row of its table's card: the name it is selected as (none where
+    the statement gives none), what it reads (a renamed column by its name alone), and its SQL."""
+    inner = item.unalias()
+    return {
+        "alias": owner.alias,
+        "name": item.alias if isinstance(item, exp.Alias) else None,
+        "reads": inner.name if isinstance(inner, exp.Column) else inner.sql(dialect=DIALECT),
+        "sql": item.sql(dialect=DIALECT),
+    }
+
+
 def _approved_keys(ctx: CompilationContext) -> list[tuple[int, int, list[tuple[str, str]]]]:
     """Each registered relationship key as (table, table, its registered column pairs,
     lowercased), in both directions."""
@@ -533,6 +566,7 @@ def _empty_canvas() -> dict[str, Any]:
         "tables": [],
         "joins": [],
         "columns": [],
+        "expressions": [],
         "star": [],
         "metric": None,
         "also": [],
@@ -556,7 +590,8 @@ def _clauses_also(select: exp.Select, skip: frozenset[str] = frozenset()) -> lis
 
 def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     """What the Canvas draws of ``sql``: ``{"tables", "joins", "columns", "star", "metric",
-    "also", "editable", "error"}``. A statement that does not parse answers its ``error``
+    "also", "editable", "error"}``, and its ``expressions``: each select item that is no plain
+    column and reads one table alone. A statement that does not parse answers its ``error``
     (message, line, column) alone: the Canvas keeps what it last drew."""
     out = _empty_canvas()
     error = parse_error(sql)
@@ -616,6 +651,10 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
             if owner is not None and stored is not None:
                 columns.append({"alias": owner.alias, "column": stored})
                 continue
+        reader = _sole_reader(e, relations, ctx)
+        if reader is not None:
+            out["expressions"].append(_expression(reader, e))
+            continue
         also.append(_also("select", e))
     out["columns"], out["star"] = columns, star
     keys = _approved_keys(ctx)
@@ -842,6 +881,7 @@ def _remove_table(sql: str, ctx: CompilationContext, alias: str) -> str:
             i
             for i, e in enumerate(tree.expressions)
             if _reads_only(e, alias)
+            or _sole_reader(e, relations, ctx) is relations[index]
             or (isinstance(e, exp.Column) and isinstance(e.this, exp.Star) and e.table == alias)
         ],
     )
@@ -870,6 +910,17 @@ def _toggle_column(sql: str, ctx: CompilationContext, alias: str, column: str) -
         return _splice(sql, [(s, e, written)])
     at = layout.items[-1][1]
     return _splice(sql, [(at, at, f", {written}")])
+
+
+def _remove_expression(sql: str, ctx: CompilationContext, alias: str, written: str) -> str:
+    """The select list without the expression ``written`` (as :func:`canvas_of` told its SQL) of
+    ``alias``'s card; one of several alike."""
+    tree, layout, relations = _drawn(sql, ctx)
+    rel = relations[_relation_index(relations, alias)]
+    for i, e in enumerate(tree.expressions):
+        if e.sql(dialect=DIALECT) == written and _sole_reader(e, relations, ctx) is rel:
+            return _splice(sql, _items_removed(layout, [i]))
+    raise CanvasEditRefused(f"{written} is not in the select list")
 
 
 def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
@@ -946,6 +997,7 @@ def _set_join_type(sql: str, ctx: CompilationContext, alias: str, kind: str) -> 
 def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
     """``sql`` with one Canvas ``edit`` applied to its FROM/JOIN clauses and select list:
     ``addTable`` (tableId), ``removeTable`` (alias), ``toggleColumn`` (alias, column),
+    ``removeExpression`` (alias, its card's table; sql, the expression as the Canvas was told it),
     ``addJoin`` / ``removeJoin`` (fromAlias, fromColumn, toAlias, toColumn), ``setJoinType``
     (alias, the table the join brings in; type); on a metric query
     (REQ-1322) ``toggleDimension`` (dimension), and ``removeStatement``, which removes the drawn
@@ -957,6 +1009,8 @@ def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
         return _remove_table(sql, ctx, edit["alias"])
     if op == "toggleColumn":
         return _toggle_column(sql, ctx, edit["alias"], edit["column"])
+    if op == "removeExpression":
+        return _remove_expression(sql, ctx, edit["alias"], edit["sql"])
     if op in ("addJoin", "removeJoin"):
         return _join_edit(sql, ctx, edit, op == "addJoin")
     if op == "setJoinType":

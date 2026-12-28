@@ -203,7 +203,7 @@ def test_a_self_join_draws_each_alias_as_its_own_table():
 def test_what_the_canvas_cannot_draw_is_listed_as_also_in_the_sql():
     sql = (
         "WITH recent AS (SELECT * FROM pet_store.inquiries) "
-        "SELECT p.price, upper(p.breed_name) AS b, row_number() OVER (ORDER BY p.price) AS n "
+        "SELECT p.price, upper(p.breed_name) || r.status AS b, count(*) AS n "
         "FROM pet_store.pets p JOIN recent r ON r.pet_id = p.id "
         "WHERE p.price > 1 GROUP BY p.price HAVING count(*) > 1 ORDER BY p.price LIMIT 5"
     )
@@ -211,6 +211,95 @@ def test_what_the_canvas_cannot_draw_is_listed_as_also_in_the_sql():
     for kind in ("cte", "relation", "select", "where", "group", "having", "order", "limit"):
         assert kind in kinds, kind
     assert kinds.count("select") == 2
+
+
+RENAMED = (
+    'SELECT "p"."id" AS "pet_id", "p"."breed_name" AS "breed", i.status, "i"."id" AS "inquiry_id" '
+    'FROM "pet_store"."inquiries" AS "i" '
+    'JOIN "pet_store"."pets" AS "p" ON "p"."id" = "i"."pet_id" AND "i"."status" IS NULL'
+)
+
+
+def test_an_expression_that_reads_one_table_is_a_row_of_its_card():
+    canvas = _canvas(RENAMED)
+    assert canvas["expressions"] == [
+        {"alias": "p", "name": "pet_id", "reads": "id", "sql": '"p"."id" AS "pet_id"'},
+        {
+            "alias": "p",
+            "name": "breed",
+            "reads": "breed_name",
+            "sql": '"p"."breed_name" AS "breed"',
+        },
+        {"alias": "i", "name": "inquiry_id", "reads": "id", "sql": '"i"."id" AS "inquiry_id"'},
+    ]
+    assert canvas["columns"] == [{"alias": "i", "column": "status"}]
+    assert canvas["also"] == [{"kind": "on", "sql": '"i"."status" IS NULL'}]
+
+
+def test_an_expression_with_no_name_or_unqualified_columns_is_a_row_too():
+    canvas = _canvas(
+        "SELECT upper(breed_name), row_number() OVER (ORDER BY p.price) AS n, count(p.*) AS held "
+        "FROM pet_store.pets p JOIN pet_store.inquiries i ON p.id = i.pet_id"
+    )
+    assert [(e["alias"], e["name"], e["reads"]) for e in canvas["expressions"]] == [
+        ("p", None, "UPPER(breed_name)"),
+        ("p", "n", "ROW_NUMBER() OVER (ORDER BY p.price)"),
+        ("p", "held", "COUNT(p.*)"),
+    ]
+    assert canvas["also"] == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "count(*) AS n",
+        "1 AS one",
+        "p.price + i.id AS both",
+        "id AS either",
+        "p.nothing AS unknown",
+        "(SELECT max(v.pet_id) FROM pet_store.visits v WHERE v.pet_id = p.id) AS last",
+    ],
+)
+def test_an_expression_no_one_table_owns_stays_listed(item):
+    canvas = _canvas(
+        f"SELECT {item} FROM pet_store.pets p JOIN pet_store.inquiries i ON p.id = i.pet_id"
+    )
+    assert canvas["expressions"] == []
+    assert [a["kind"] for a in canvas["also"]] == ["select"]
+
+
+def test_unticking_expressions_removes_each_from_the_select_list_alone():
+    first, second, _third = _canvas(RENAMED)["expressions"]
+    # Both told of the statement as drawn, the second made on what the first left.
+    one = _edit(RENAMED, op="removeExpression", alias="p", sql=first["sql"])
+    two = _edit(one, op="removeExpression", alias="p", sql=second["sql"])
+    assert one == RENAMED.replace('"p"."id" AS "pet_id", ', "")
+    assert two == one.replace('"p"."breed_name" AS "breed", ', "")
+
+
+def test_unticking_the_only_expression_leaves_star_and_one_of_two_alike_the_other():
+    only = "SELECT p.id AS x FROM pet_store.pets p"
+    gone = _edit(only, op="removeExpression", alias="p", sql="p.id AS x")
+    assert gone == "SELECT * FROM pet_store.pets p"
+    twice = "SELECT p.id AS x, p.id AS x FROM pet_store.pets p"
+    assert _edit(twice, op="removeExpression", alias="p", sql="p.id AS x") == only
+
+
+def test_an_expression_no_longer_in_the_statement_is_refused():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    with pytest.raises(CanvasEditRefused):
+        _edit(SCENARIO, op="removeExpression", alias="p", sql="p.id AS x")
+
+
+def test_removing_a_table_takes_its_expressions_with_it():
+    after = _edit(
+        "SELECT i.status, upper(breed_name) AS b, p.id AS x FROM pet_store.inquiries i "
+        "JOIN pet_store.pets p ON p.id = i.pet_id",
+        op="removeTable",
+        alias="p",
+    )
+    assert after == "SELECT i.status FROM pet_store.inquiries i"
 
 
 def test_a_union_is_drawn_read_only_with_its_other_branch_listed():
