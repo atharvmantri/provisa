@@ -24,6 +24,12 @@ import pytest
 from dateutil.relativedelta import relativedelta
 
 from provisa.compiler.params import ParametersDoNotFit
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.test_approval_hook_holds import two  # noqa: F401
+from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+from tests.unit.test_row_rule_table_names_fix_16 import _planned
+from tests.unit.test_row_rule_table_names_review_15 import elsewhere  # noqa: F401
+from tests.unit.test_rule_tables_outside_the_surface import _writable
 from tests.unit.test_write_reads_governed import _ITEMS, _OTHER_ID, pg, shop  # noqa: F401
 
 _NOTES = [r[3] for r in _ITEMS]
@@ -175,3 +181,35 @@ async def test_the_sessions_user_is_never_this_processs(across, item):
     with pytest.raises(PermissionError, match="V006.*(current|session)_user"):
         await _run(across, f"{_ONE}{item}")
     assert _notes(across) == _NOTES
+
+
+_ACROSS = "WHERE o.id IN (SELECT p.id FROM sales.payments AS p)"
+
+
+@pytest.mark.parametrize("user", ["current_user", "session_user"])
+@pytest.mark.parametrize(
+    "write",
+    [
+        f"UPDATE sales.orders AS o SET note = {{}} {_ACROSS}",
+        f"UPDATE sales.orders AS o SET note = 'x' {_ACROSS} AND o.note = {{}}",
+        f"DELETE FROM sales.orders AS o {_ACROSS} AND o.note = {{}}",
+    ],
+    ids=["set", "update where", "delete where"],
+)
+async def test_the_engines_user_is_never_written_or_compared_as_the_sources(
+    elsewhere,  # noqa: F811
+    write,
+    user,
+):
+    """The keys and new values of a write across sources are read by the engine, as its own user."""
+    _writable(elsewhere, "id > 0", "grant rows")
+    plan, _seen, _capture = await _planned(elsewhere, write.format("'me'"))
+    assert plan.keyed_write[0].read is not None
+    with pytest.raises(PermissionError, match=f"V006.*{user}"):
+        await _planned(elsewhere, write.format(user))
+
+
+@pytest.mark.parametrize("shop", ["duckdb"], indirect=True)
+async def test_a_write_to_a_duckdb_source_writes_the_sessions_user(across):
+    await _run(across, _ONE.replace("'x'", "current_user") + "id")
+    assert _notes(across) == ["duckdb", *_NOTES[1:]]

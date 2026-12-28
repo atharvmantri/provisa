@@ -539,18 +539,21 @@ def check_values(two: TwoStepWrite, params: list | None) -> None:
         _read_over(two.over, [], params, [])
 
 
-def refuse_session_user(two: TwoStepWrite) -> None:
-    """Refuse by name (V006) a query over the rows the write returns that asks who the session's
-    user is: read in this process it would be told this process's, not the source's."""
-    if two.over is None:
-        return
-    asked = two.over.query.find(exp.CurrentUser, exp.SessionUser)
-    if asked is not None:
-        name = "session_user" if isinstance(asked, exp.SessionUser) else "current_user"
-        raise PermissionError(
-            f"[V006] a write to {_target_name(two.write)!r} written in two steps is read over the "
-            f"rows it returns in this process, which cannot tell the source's {name}"
-        )
+def refuse_session_user(two: TwoStepWrite, *, across: bool) -> None:
+    """Refuse by name (V006) a write that asks who the session's user is where its source is not
+    what answers: in the query over the rows it returns, read in this process, and, ``across``
+    sources, in its key read, which the engine reads: each would be told its own user."""
+    read = [two.over.query] if two.over is not None else []
+    if across and two.read is not None:
+        read.append(two.read)
+    for query in read:
+        asked = query.find(exp.CurrentUser, exp.SessionUser)
+        if asked is not None:
+            name = "session_user" if isinstance(asked, exp.SessionUser) else "current_user"
+            raise PermissionError(
+                f"[V006] a write to {_target_name(two.write)!r} written in two steps reads {name} "
+                "where its source does not answer it"
+            )
 
 
 def _value(value: Any) -> exp.Expr:

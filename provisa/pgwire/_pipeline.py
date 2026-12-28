@@ -4659,7 +4659,7 @@ async def _keyed_write_plan(
             )
     two = split(tree, key, dict(gov_ctx.all_columns[table_id]))
     if state.source_dialects.get(target_source) != "duckdb":
-        refuse_session_user(two)
+        refuse_session_user(two, across=bool(elsewhere))
     if elsewhere:
         # The terms reading another source were applied by the key read; the target cannot read
         # those tables, so the write by key does not carry them, and holds instead each target
