@@ -1244,9 +1244,8 @@ def _client_instrumentation_ends_with_its_module():
     module's instrumentation is undone when the module is done."""
     yield
     from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
-    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-    for client in (GrpcInstrumentorClient(), HTTPXClientInstrumentor()):
+    for client in (GrpcInstrumentorClient(),):
         if client.is_instrumented_by_opentelemetry:
             client.uninstrument()
 
