@@ -4668,6 +4668,7 @@ def _read_returned(
     returned by the write too, governed, under a name of governance's own."""
     reads = reads_of(tree)
     returning = write.args["returning"]
+    _name_computed(returning)
     served = _served_returning(target, tid, gov_ctx)
     write.set("returning", served)
     alias = _alias_for(target)
@@ -4722,6 +4723,32 @@ def _read_returned(
     tree.set("with_", led)
     keep_reads(led, reads)
     return tree
+
+
+def _keep_as_written(returning: exp.Returning) -> None:
+    """Keep each unnamed computed item of ``returning`` as the statement wrote it, on the item,
+    before governance names or replaces a column in it (:func:`_name_computed`)."""
+    for item in returning.expressions:
+        if not isinstance(item, (exp.Alias, exp.Column, exp.Star, exp.Columns)):
+            item.meta[_AS_WRITTEN] = item.copy()
+
+
+def _name_computed(returning: exp.Returning) -> None:
+    """Alias, in place, each unnamed computed item of ``returning`` by the name PostgreSQL gives
+    it as the statement wrote it: an engine that names a column by its text would answer
+    governance's own names in it (REQ-039)."""
+    from provisa.transpiler.function_macros import column_name
+
+    for item in returning.expressions:
+        written = item.meta.pop(_AS_WRITTEN, None)
+        if written is None:
+            continue
+        for col in written.find_all(exp.Column):
+            if isinstance(col.this, exp.Identifier):
+                col.set("this", exp.to_identifier(folded_identifier(col.this), quoted=True))
+        alias = exp.Alias(alias=exp.to_identifier(column_name(written), quoted=True))
+        item.replace(alias)
+        alias.set("this", item)
 
 
 def _returned_as_carried(
@@ -4965,7 +4992,8 @@ def _keyed_write(
 def _govern_conflict(reads: _WriteReads) -> None:
     """``INSERT ... ON CONFLICT DO UPDATE`` may read the row it inserts (``EXCLUDED``) and
     constants, never the existing row: any other name is refused, so no conflict update reads a
-    value the role is not served (REQ-039)."""
+    value the role is not served (REQ-039). A column the role reads masked is, as one it is not
+    served is (:func:`_as_exposed`), read into itself alone (:data:`_INTO_ITSELF`)."""
     conflict = reads.write.args.get("conflict")
     if conflict is None:
         return
@@ -4990,6 +5018,15 @@ def _govern_conflict(reads: _WriteReads) -> None:
                 raise PermissionError(
                     f"[V003] ON CONFLICT DO UPDATE may read EXCLUDED and constants, not the "
                     f"existing row's {'.'.join(said)!r}"
+                )
+            assert isinstance(node, exp.Column)  # any other is refused above
+            if _INTO_ITSELF in node.meta:
+                continue
+            physical = node.meta.get(_REGISTERED)
+            if physical is None or (reads.tid, physical) in reads.gov_ctx.masking_rules:
+                raise PermissionError(
+                    f"[V003] ON CONFLICT DO UPDATE may write EXCLUDED's {_said(node)!r}, which the "
+                    "role does not read as it is, into that column alone"
                 )
 
 
@@ -5027,9 +5064,13 @@ def _target_column(target: exp.Table, col: exp.Column, tid: int, gov_ctx: Govern
 
 #: On a column a write reads of its target: the registered column it is.
 _REGISTERED = trusted_mark("provisa_registered_column")
-#: On a column of the row an INSERT ... ON CONFLICT supplies (``EXCLUDED``), one the INSERT lists:
-#: the registered column it is. Its value is the caller's own, never a stored one.
-_SUPPLIED = trusted_mark("provisa_supplied_column")
+#: On a column of the row an INSERT ... ON CONFLICT supplies (``EXCLUDED``) that is the whole value
+#: its own column is set to (``SET c = EXCLUDED.c``): the registered column it is. It is read
+#: nowhere else, so a role not served it may write it. In any other place it is read: the value may
+#: be the column's default or a trigger's, not the caller's.
+_INTO_ITSELF = trusted_mark("provisa_written_into_itself")
+#: On an unnamed item of a write's RETURNING: the item as the statement wrote it, which names it.
+_AS_WRITTEN = trusted_mark("provisa_returning_item")
 #: On a column of the target a write names, renamed to the registered column it reads: the name
 #: the statement wrote, which an error about it names.
 _SAID = trusted_mark("provisa_said_name")
@@ -5095,21 +5136,11 @@ def _name_target_columns(reads: _WriteReads) -> None:
     there, one another relation of the write may have, and one the table registers no column by."""
     write, tid, gov_ctx = reads.write, reads.tid, reads.gov_ctx
     stored = bool(write.meta.get(STORED_NAMES))
-    supplied: set[str] = set()
     if isinstance(write.this, exp.Schema):
         for listed in write.this.expressions:
             physical = _registered_as(listed, tid, gov_ctx, stored)
             if physical is not None and physical != listed.name:
                 listed.replace(exp.Identifier(this=physical, quoted=True))
-            supplied.add(listed.name if physical is None else physical)
-    elif isinstance(write, exp.Insert) and isinstance(write.expression, exp.Values):
-        # No list: each row gives every column in its order, where it has a value for each.
-        every = [c for c, _ in gov_ctx.all_columns.get(tid, [])]
-        rows = write.expression.expressions
-        if rows and all(
-            isinstance(r, exp.Tuple) and len(r.expressions) == len(every) for r in rows
-        ):
-            supplied.update(every)
     assigned = {id(c) for part in _parts_assigned(write) for c in part.find_all(exp.Column)}
     for col in list(write.find_all(exp.Column)):
         if not isinstance(col.this, exp.Identifier):
@@ -5132,10 +5163,17 @@ def _name_target_columns(reads: _WriteReads) -> None:
         _name_as_registered(reads, col, stored)
         if written:
             col.meta.pop(_REGISTERED, None)
-        elif inserted and col.meta.get(_REGISTERED) in supplied:
-            # The value the INSERT supplies for the column: the caller's own, read from no row,
-            # as a SET of a literal is (REQ-039). An unlisted one is a default or a preset.
-            col.meta[_SUPPLIED] = col.meta.pop(_REGISTERED)
+    conflict = write.args.get("conflict")
+    for item in conflict.expressions if conflict is not None else []:
+        # Named above, both sides: ``SET c = EXCLUDED.c``.
+        value = item.expression if isinstance(item, exp.EQ) else None
+        if (
+            isinstance(value, exp.Column)
+            and folded(value.table) == "excluded"
+            and isinstance(item.this, exp.Column)
+            and value.meta.get(_REGISTERED) == item.this.name
+        ):
+            value.meta[_INTO_ITSELF] = value.meta.pop(_REGISTERED)
 
 
 def _parts_assigned(write: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -5165,7 +5203,7 @@ def _as_exposed(tree: exp.Expr, tid: int, gov_ctx: GovernanceContext) -> None:  
     for col in tree.find_all(exp.Column):
         physical = col.meta.pop(_REGISTERED, None)
         if physical is None:
-            physical = col.meta.pop(_SUPPLIED, None)
+            physical = col.meta.pop(_INTO_ITSELF, None)
             if physical is None:
                 continue
         elif not _served(gov_ctx, tid, physical):
@@ -5954,7 +5992,9 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
 
 def _refuse_whole_rows_beside(reads: _WriteReads, returning: exp.Returning) -> None:
     """Refuse (V006) the target's whole row in a RETURNING that reads another relation, or old or
-    new, too: the rows written carry their key, or those rows, there (:func:`_read_returned`)."""
+    new, too: the rows written carry their key, or those rows, there (:func:`_read_returned`). So
+    is a star or COLUMNS inside an expression (V003), which reads every column of them."""
+    _refuse_unnamed_reads(reads.write, returning)
     rows = {folded(_alias_for(reads.target)), folded(reads.target.name)}
     for node, parts in _names_read(returning):
         starred = _is_star(node) and node.parent is not returning
@@ -6016,6 +6056,8 @@ def _govern_write(
         named, _listed = _target(write)  # pyright: ignore[reportArgumentType]
         named_id = _table_id_for_node(named, gov_ctx)
         if named_id is not None:  # None: refused by admission
+            if write.args.get("returning") is not None:
+                _keep_as_written(write.args["returning"])
             _parameter_fields(_WriteReads(write, named, named_id, gov_ctx))
             _name_target_columns(_WriteReads(write, named, named_id, gov_ctx))
     # The CTEs of the statement the write reads where it stands in one of them.

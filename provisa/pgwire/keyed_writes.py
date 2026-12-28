@@ -419,7 +419,11 @@ def answer(
     of stage 2's key-set CTE (:attr:`RowsRead.keys`)."""
     if two.over is None:
         return two.returned, rows
-    return _read_over(two.over, rows, params, _brought_rows(two, keys))
+    from provisa.security.source_errors import source_errors
+
+    # The rows are the source's: an error over them is told as a source's is, with no value.
+    with source_errors(of_a_role=True):
+        return _read_over(two.over, rows, params, _brought_rows(two, keys))
 
 
 def _brought_rows(two: TwoStepWrite, keys: list[tuple] | None) -> list[tuple]:

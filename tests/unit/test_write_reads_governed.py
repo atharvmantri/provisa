@@ -631,12 +631,13 @@ _UPSERT = (
 
 
 async def test_a_conflict_update_writes_a_value_the_insert_supplies_of_a_column_not_served(shop):
-    """``pin`` is the caller's own in EXCLUDED, as it is in ``SET pin = 'k'``."""
+    """``pin`` is written into itself alone: in EXCLUDED it may be a default or a trigger's."""
     run, items = shop.run, shop.items
     await run(f"{_UPSERT}pin = EXCLUDED.pin", "reader")
-    await run(f"{_UPSERT}note = EXCLUDED.pin || EXCLUDED.note", "reader")
+    with pytest.raises(PermissionError, match="V003"):
+        await run(f"{_UPSERT}note = EXCLUDED.pin || EXCLUDED.note", "reader")
     held = {r[0]: r for r in items()}
-    assert held[2] == (2, "b", "a", "kn", "k")
+    assert held[2] == (2, "b", "a", "n2", "k")
     assert [held[i] for i in (1, 3)] == [_ITEMS[0], _ITEMS[2]]
 
 
