@@ -37,6 +37,7 @@ from provisa.entities.text.matcher import MODEL, Detected
 from provisa.entities.text.ner import ADD, IGNORE, REVIEW, SETTINGS_KEY, Proposal
 from provisa.entities.text.patterns import ENTITY, TABLE, TERM
 from provisa.entities.text.scope import ScanTarget
+from tests.role_state import RoleState
 from tests.unit.test_entities_router import (  # noqa: F401
     _create,
     _request,
@@ -189,12 +190,10 @@ async def test_mcp_lists_it_as_any_other_entity(notes, monkeypatch):
     async def no_types(_conn, _request):
         return []
 
-    monkeypatch.setattr(appmod.state, "contexts", {"entity_steward": None}, raising=False)
     monkeypatch.setattr(entity_tools, "_types_read", no_types)
     await _found(notes, _ORG, _NORTHGATE)
-    listed = await entity_tools.list_entities(
-        appmod.state, "entity_steward", _request("entity_steward")
-    )
+    state = RoleState(contexts={"entity_steward": object()}, model_db=appmod.state.model_db)
+    listed = await entity_tools.list_entities(state, "entity_steward", _request("entity_steward"))
     [entity] = [e for e in listed["entities"] if e["name"] == "organization"]
     assert entity["text_type"] == "organization" and entity["definition"]
 
