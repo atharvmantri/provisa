@@ -630,7 +630,8 @@ async def _made(
     """Run ``action``, whose row is ``kept`` with ``read_as``, and keep how it ended. The rows it
     touches are read and kept on its row before it runs, so a write that fails after it took
     effect keeps them; a rule changed since the row was kept withholds them and the row (review 5,
-    B2). ``allowed``, when given, is awaited after that read and just before the change runs: an
+    B2), and so does one changed by the time it fails, whose error the row keeps (review 9, B1).
+    ``allowed``, when given, is awaited after that read and just before the change runs: an
     approval withdrawn while the rows were read stops it (REQ-2471, review 4). None when the
     person's own answer is the yes. ``model_at`` is the model's version ``read_as`` was taken at
     (:func:`model_now`): one rebuilt since withholds the rows (review 6, N7). A store refusal of
@@ -638,6 +639,11 @@ async def _made(
     (review 8, B2)."""
     from provisa.api.mcp.chat import tool_error
     from provisa.audit.context import audit_identity_scope
+
+    def reads_still() -> bool:
+        # A model rebuilt since ``model_at`` withholds what is kept, as a rule loosened and
+        # restored meanwhile leaves the fingerprint as it was (review 6, N7).
+        return reads_as_every(state, role) == read_as and model_now(state) == model_at
 
     earlier = None
     try:
@@ -650,15 +656,11 @@ async def _made(
                 assert sql is not None  # only a statement reads
                 sql = pinned(sql, action.key, rows)
                 keys = len(rows)
-                now = reads_as_every(state, role)
-                # A model rebuilt since ``model_at`` withholds them, as a rule loosened and
-                # restored while they were read leaves the fingerprint as it was (review 6, N7).
-                same = now == read_as and model_now(state) == model_at
                 refused = NotKept("the rows it touches could not be kept, so it was not made")
                 async with _stored_or(refused, agent, person):
                     async with state.model_db.acquire() as conn:
                         await approvals.read_before(
-                            conn, kept, earlier, read_as=now if same else None
+                            conn, kept, earlier, read_as=read_as if reads_still() else None
                         )
             if allowed is not None:
                 await allowed()
@@ -666,7 +668,12 @@ async def _made(
     except Exception as exc:
         async with _stored_or(NotKept("it failed, and why could not be kept"), agent, person):
             async with state.model_db.acquire() as conn:
-                await approvals.ended(conn, kept, approvals.FAILED, error=tool_error(exc))
+                # The error may quote what was read while a rule was changed (review 9, B1). A role
+                # taken meanwhile reads nothing as it was, which still_read_as answers.
+                same = still_read_as(state, role, read_as) and reads_still()
+                await approvals.ended(
+                    conn, kept, approvals.FAILED, error=tool_error(exc), withheld=not same
+                )
         raise
     made = NotKept("the change was made, but that it was could not be kept: do not make it again")
     async with _stored_or(made, agent, person):

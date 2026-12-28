@@ -216,8 +216,8 @@ async def test_rows_read_in_a_loosened_window_are_not_in_the_error_when_their_ke
 ):
     """A rule is lifted for the read of the rows the write touches and restored after it (the
     model rebuilt by each change), and a value read holds a NUL, which the store refuses. The
-    rows' own withholding never lands, so nothing of them may reach the action's row, which is
-    shown under the read_as taken before the read, or the model."""
+    rows' own withholding never lands, so nothing of them may reach the action's row, which its
+    failure withholds (review 9), or the model."""
     east = sqlglot.parse_one("region = 'east'")
     desk.governance.rls_rules[1] = east
     read = mcp_tools.run_sql
@@ -243,8 +243,10 @@ async def test_rows_read_in_a_loosened_window_are_not_in_the_error_when_their_ke
     await desk.say()
     [did] = await desk.kept()
     assert did["outcome"] == "failed"
-    assert "SECRET" not in did["error"]
-    assert "UntranslatableCharacter" not in did["error"]
+    assert did["withheld"] is True and did["error"] is None  # a rule changed while it ran
+    [row] = await _kept_rows(desk)
+    assert "SECRET" not in row.error
+    assert "UntranslatableCharacter" not in row.error
     told = json.dumps(model.calls()[-1].messages, default=str)
     assert "SECRET" not in told
 

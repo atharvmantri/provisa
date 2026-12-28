@@ -423,13 +423,20 @@ async def read_before(
 
 
 async def ended(
-    conn: "Connection", action_id: str, outcome: str, *, error: str | None = None
+    conn: "Connection",
+    action_id: str,
+    outcome: str,
+    *,
+    error: str | None = None,
+    withheld: bool = False,
 ) -> None:
-    """Keep how the action ``action_id`` ended; the earlier values read before it stay."""
+    """Keep how the action ``action_id`` ended; the earlier values read before it stay.
+    ``withheld``: how its role reads changed before it ended, so ``error`` may quote what the
+    role does not read, and the row is withheld from every read (its ``read_as`` is None)."""
     await conn.execute_core(
         update(agent_own_actions)
         .where(agent_own_actions.c.id == action_id)
-        .values(outcome=outcome, error=error)
+        .values(outcome=outcome, error=error, **({"read_as": None} if withheld else {}))
     )
 
 
