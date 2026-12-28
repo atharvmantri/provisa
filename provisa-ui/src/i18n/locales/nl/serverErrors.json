@@ -336,7 +336,8 @@
       "view_not_permitted": "Geen toestemming om deze organisatie te bekijken",
       "org_id_sandbox_prefix": "Organisatie-id's die met {{prefix}} beginnen, zijn gereserveerd voor demo-sandboxes.",
       "no_suspension": "Geen zodanige opschorting in deze organisatie",
-      "suspension_target": "Noem precies één op te heffen opschorting: een token of een persoon"
+      "suspension_target": "Noem precies één op te heffen opschorting: een token of een persoon",
+      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}}; een wijziging aan de organisatie vraagt er een die voor prod is uitgegeven."
     },
     "platform": {
       "control_plane_role_required": "Een platformbeheerder is vereist.",

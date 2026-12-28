@@ -25,7 +25,9 @@ read and to keep again. Any read of which something else decides is left to Pyth
 
 WHAT ENDS A KEPT READ. ``provisa.core.model_epochs``: one number, moved after every change to
 anything a read is decided under. The adapter is told at once, and serves no read kept under
-another. What changes with no write in this process is looked at by :meth:`_Serving._tend`.
+another. What changes with no write in this process is looked at by :meth:`_Serving._tend`. What is
+known of a source ends the reads run on that source alone, and the rows held hot of a table for
+every read the reads of that table alone (each kept with the tables it reads).
 
 WHAT THE ADAPTER LEAVES TO PYTHON, done by one thread (:meth:`_Serving._tend`): connections for
 psycopg's pool to close, the access log, the metered egress, the requests' spans and metrics, and
@@ -164,6 +166,12 @@ class _Front:
     secured: bool
 
 
+def _under_now() -> tuple[int, int, int]:
+    """The numbers a read is decided under, as they stand: ``Begun``'s ``generation``, ``sources``
+    and ``tables``."""
+    return model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
+
+
 class _Serving:
     """This process's adapter: one, however many sockets its servers listen on."""
 
@@ -205,7 +213,7 @@ class _Serving:
         self._unannounced = None
         self._glossaries = {}
         self._open = True
-        model_epochs.watch(self._moved, self._sources_moved)
+        model_epochs.watch(self._moved, self._sources_moved, self._tables_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -245,6 +253,13 @@ class _Serving:
             if org is not None:
                 org.end_sources(list(source_ids))
 
+    def _tables_moved(self, table_ids: Collection[int]) -> None:
+        """The rows held hot of these tables for every read have changed: the reads of them end, in
+        every org (REQ-2404)."""
+        with self._lock:
+            for org in self._orgs.values():
+                org.end_tables(list(table_ids))
+
     @property
     def serving(self) -> bool:
         return self._open
@@ -256,13 +271,13 @@ class _Serving:
             return True
         with self._lock:
             return (
-                self._refused_under == (model_epochs.current(), model_epochs.sources_current())
+                self._refused_under == _under_now()
                 and request.refused(org_id, role) in self._refused
             )
 
     def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
-        under = (observed.generation, observed.sources)
+        under = (observed.generation, observed.sources, observed.tables)
         with self._lock:
             if self._refused_under != under or len(self._refused) >= _ENTRIES:
                 self._refused.clear()
@@ -279,7 +294,8 @@ class _Serving:
         **kept: Any,
     ) -> bool:
         """Keep a read decided under ``observed.generation``, unless something has moved since, or
-        what is known of a source has (``observed.sources``: of which is not asked, it is rare).
+        what is known of a source has (``observed.sources``: of which is not asked, it is rare), or
+        the rows held hot of a table for every read have (``observed.tables``: as rare).
         ``read``: the variables it binds and its fields, or of one the response cache answers,
         that cache, the key and what its front keeps such a read by (``Begun.hit_keeper``)."""
         from provisa.auth.wiring import resolve_default_org_id
@@ -291,6 +307,8 @@ class _Serving:
             if not self._open or model_epochs.current() != observed.generation:
                 return False
             if model_epochs.sources_current() != observed.sources:
+                return False
+            if model_epochs.tables_current() != observed.tables:
                 return False
             org = self._orgs.get(org_id)
             if org is None:
@@ -713,6 +731,7 @@ class Begun:
 
     generation: int
     sources: int  # model_epochs.sources_current, before anything was decided
+    tables: int  # model_epochs.tables_current, before anything was decided
     asked: _Asked
     secured: bool
     records: list[AuditRecord]
@@ -870,6 +889,7 @@ class Observed(Begun):
                 limit_s=self.limit_s,
                 record=self.records[-1],
                 trace=trace,
+                tables=_tables_read(self.fields),
                 **more,
             )
 
@@ -1010,6 +1030,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     observed = kind(
         generation=generation,
         sources=model_epochs.sources_current(),
+        tables=model_epochs.tables_current(),
         asked=_Asked(_target(scope), headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
@@ -1063,6 +1084,19 @@ def _check_request(directives: Any, *, cached: bool) -> None:
         directives = replace(directives, cache_opt_in=False, cache_ttl=None)
     if directives != QueryDirectives():
         raise kept_reads.Pythons("it says how it is to be answered")
+
+
+def _tables_read(fields: list[Any]) -> list[int]:
+    """Every registered table and view the fields read: those each names, its views unexpanded,
+    and those its governed statement reads (``served_plan.tables_read``). A change of the rows held
+    hot of one for every read ends the kept read (REQ-2404)."""
+    from provisa.pgwire.served_plan import tables_read
+
+    read: dict[int, None] = {}
+    for answered in fields:
+        read.update(dict.fromkeys(answered.compiled.table_ids))
+        read.update(dict.fromkeys(tables_read(answered.plan)))
+    return list(read)
 
 
 def _check_plan(answered: Any, state: Any) -> None:
