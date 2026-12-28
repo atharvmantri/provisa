@@ -118,7 +118,7 @@ async function openEdit(hints: Record<string, string>): Promise<HTMLElement> {
 }
 
 async function savedEdit(): Promise<Record<string, string>> {
-  await userEvent.click(screen.getByTestId("sources-submit"));
+  await userEvent.click(screen.getByRole("button", { name: /save/i }));
   await waitFor(() => expect(updateSource).toHaveBeenCalledTimes(1));
   return hintsOf(updateSource.mock.calls[0]);
 }

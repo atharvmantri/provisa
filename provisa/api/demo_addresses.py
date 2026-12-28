@@ -188,6 +188,7 @@ async def _move_api_sources(conn: Connection, schema: str, declared: dict[str, S
                 port=source.port,
                 database=source.database,
                 base_url=source.base_url,
+                hints=source.federation_hints,
                 username=source.username,
                 password=source.password,
             )[1].base_url

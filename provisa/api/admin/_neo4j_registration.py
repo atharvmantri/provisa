@@ -49,7 +49,8 @@ async def preview_neo4j(conn: "Connection", source_id: str, cypher: str) -> "Que
         host=row["host"],
         port=row["port"],
         database=row["database"],
-        base_url=None,
+        base_url=row["base_url"],
+        hints=row["federation_hints"],
         username=row["username"],
         password=row["password_ref"],
     )

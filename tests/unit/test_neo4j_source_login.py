@@ -71,6 +71,8 @@ def _row(username: str = "", password: str = "") -> dict:
         "mapping": {},
         "username": username,
         "password_ref": password,
+        "base_url": None,
+        "federation_hints": {},
     }
 
 
@@ -96,6 +98,7 @@ def _read(username: str, password: str):
         port=7474,
         database="neo4j",
         base_url=None,
+        hints={},
         username=username,
         password=password,
     )

@@ -32,6 +32,8 @@ _SRC = {
     "database": "neo4j",
     "username": "",
     "password_ref": "",
+    "base_url": None,
+    "federation_hints": {},
 }
 
 

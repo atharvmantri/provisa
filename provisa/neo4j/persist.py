@@ -18,7 +18,8 @@ startup by ``api_source.loader.load_api_sources`` like every other API-backed ta
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from provisa.api_source.models import ApiEndpoint, ApiSource
 from provisa.api_source.persist import (
@@ -48,13 +49,15 @@ def neo4j_config_from_source(
     port: int,
     database: str,
     base_url: str | None,
+    hints: Mapping[str, str] | None,
     username: str | None,
     password: str | None,
 ) -> "tuple[Neo4jSourceConfig, ApiSource]":  # REQ-1668
     """The connection config and api_sources record for a ``neo4j`` Source row. ``base_url``
-    (when the row carries one) is the endpoint verbatim; otherwise ``http://host:port``.
+    (when the row carries one) is the endpoint verbatim; otherwise ``http://host:port``,
+    or ``https://`` where its ``hints`` say so (:func:`provisa.neo4j.source.uses_https`).
     ``username`` and ``password``: the row's login, as held (:func:`neo4j_auth`)."""
-    from provisa.neo4j.source import Neo4jSourceConfig, build_api_source
+    from provisa.neo4j.source import Neo4jSourceConfig, build_api_source, uses_https
 
     cfg = Neo4jSourceConfig(
         source_id=source_id,
@@ -62,12 +65,29 @@ def neo4j_config_from_source(
         port=port,
         database=database,
         auth=neo4j_auth(username, password),
-        use_https=(base_url or "").startswith("https://"),
+        use_https=uses_https(source_id, hints),
     )
     api_source = build_api_source(cfg)
     if base_url:
         api_source = api_source.model_copy(update={"base_url": base_url})
     return cfg, api_source
+
+
+def edited_address(
+    held: Mapping[str, Any], host: str, port: int, hints: dict[str, str]
+) -> tuple[str | None, dict[str, str]]:  # REQ-295
+    """The ``base_url`` and hints a form's save of the ``held`` row stores. The form shows a host, a
+    port and whether HTTPS is used, never ``base_url``, which overrides all three: a save that
+    changes any of them is the new address, so ``base_url`` goes; one that changes none keeps it."""
+    from provisa.neo4j.source import USE_HTTPS, uses_https
+
+    base_url = held["base_url"]
+    if not base_url:
+        return None, hints
+    shown = (held["host"], held["port"], base_url.startswith("https://"))
+    if (host, port, uses_https(held["id"], hints)) != shown:
+        return None, hints
+    return base_url, {k: v for k, v in hints.items() if k != USE_HTTPS}
 
 
 async def persist_neo4j_table(  # REQ-1668
@@ -78,6 +98,7 @@ async def persist_neo4j_table(  # REQ-1668
     port: int,
     database: str,
     base_url: str | None,
+    hints: Mapping[str, str] | None,
     username: str | None,
     password: str | None,
     table_name: str,
@@ -98,6 +119,7 @@ async def persist_neo4j_table(  # REQ-1668
         port=port,
         database=database,
         base_url=base_url,
+        hints=hints,
         username=username,
         password=password,
     )

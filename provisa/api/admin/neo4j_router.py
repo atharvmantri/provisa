@@ -11,9 +11,12 @@
 """Admin routes for Neo4j source registration (Phase AO).
 
 Endpoints:
-  POST /admin/sources/neo4j            — register a Neo4j source
-  POST /admin/sources/neo4j/{id}/preview — preview a Cypher query (sample rows)
-  POST /admin/sources/neo4j/{id}/tables  — register a table (runs preview+validate)
+  POST /admin/sources/neo4j              — register a Neo4j source's address and login
+  POST /admin/sources/neo4j/{id}/preview — preview a Cypher query (sample rows) on a source
+                                           ``createSource`` or the configuration registered
+
+A table is registered with the ``registerTable`` mutation, its Cypher as ``queryTemplate``
+(provisa/api/admin/_query_api_registration.py).
 """
 
 # Requirements: REQ-295, REQ-296, REQ-298, REQ-299

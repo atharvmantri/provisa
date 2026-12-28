@@ -587,6 +587,16 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
         return self
 
     @model_validator(mode="after")
+    def _neo4j_address_is_said_once(self) -> "Source":  # REQ-295
+        """A Neo4j source's ``use_https`` is refused when saved unless it is true or false, or
+        beside a ``base_url``, whose scheme says the same thing."""
+        if self.type == SourceType.neo4j:
+            from provisa.neo4j.source import check_address
+
+            check_address(self.id, self.base_url, self.federation_hints)
+        return self
+
+    @model_validator(mode="after")
     def _native_port_is_a_clickhouse_port(self) -> "Source":  # REQ-1870, issue #432
         """A source's ``federation_hints.native_port`` is refused when saved unless the source is
         ClickHouse and the value is a TCP port. A reference stands for its value here; what it
