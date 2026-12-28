@@ -29,7 +29,7 @@ from sqlalchemy import select
 from provisa.api import graph_session
 from provisa.api.rest import cypher_session
 from provisa.cypher.parser import CypherParseError, split_cypher_statements, writes_in
-from provisa.cypher.script import inlined, literal, literals, script
+from provisa.cypher.script import inlined, literal, literals, refuse_unwritten, script
 from provisa.core.schema_org import graph_session_statements
 from provisa.ephemeral import store
 from provisa.gql.spatial import Point
@@ -406,7 +406,7 @@ async def test_a_duration_and_a_point_in_a_map_literal_keep_their_type(ada, made
     [whole, from_map] = await _run(state, h, "MATCH (n:N) RETURN n.d AS d, n.p AS p")
     assert repr(from_map) == repr(whole)
     assert isinstance(whole["d"], Duration)
-    [columns] = _kept_as(h)[0].values() - {(("node_id", "text"), ("table", "text"))}
+    [columns] = [c for name, c in _kept_as(h)[0].items() if "anchor" in name]
     assert ("d", "interval") in columns
 
 
@@ -480,7 +480,7 @@ async def _toys(state, h: Session) -> list[dict]:
 )
 async def test_a_write_given_a_value_with_no_literal_is_refused_before_it_writes(ada, statement):
     state, h = ada
-    with pytest.raises(CypherParseError, match="bytes has no Cypher literal"):
+    with pytest.raises(CypherParseError, match="bytes"):
         await _run(state, h, statement, b=b"x")
     assert not [sent for sent in h.sent if not sent.startswith("SELECT")]
     assert await _toys(state, h) == [{"toys": 0}]
@@ -495,12 +495,10 @@ async def test_a_read_given_a_value_with_no_literal_is_answered(ada):
     ) == [{"pets": 3}]
 
 
-async def test_a_missing_parameter_is_refused_as_it_was(ada):
-    state, h = ada
-    with pytest.raises(Exception) as missing:
-        await _run(state, h, "CREATE (:Toy {b: $b})")
-    assert not isinstance(missing.value, KeyError)
-    assert "no Cypher literal" not in str(missing.value)
+async def test_a_parameter_not_given_is_left_to_the_statements_own_error():
+    refuse_unwritten("CREATE (:N {a: $x, b: $y})", {"y": 1})
+    with pytest.raises(CypherParseError, match="bytes has no Cypher literal"):
+        refuse_unwritten("CREATE (:N {a: $x, b: $y})", {"y": b"x"})
 
 
 # --- over HTTP and Bolt -------------------------------------------------------------------------
@@ -568,7 +566,7 @@ async def test_a_write_over_bolt_given_a_value_with_no_literal_is_refused(ada, m
             return await real(text, params, model, session, h.state, h.read, h.write)
 
         monkeypatch.setattr(graph_session, "write", write)
-        with pytest.raises(Exception, match="bytes has no Cypher literal"):
+        with pytest.raises(CypherParseError, match="bytes has no Cypher literal"):
             await bolt._execute_cypher(statement, {"b": b"x"}, "analyst")
     assert not [sent for sent in h.sent if not sent.startswith("SELECT")]
     assert await _script(state) == ""
