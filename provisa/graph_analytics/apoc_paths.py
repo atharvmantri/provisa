@@ -34,12 +34,10 @@ from decimal import Decimal
 from typing import Any
 
 from provisa.api.errors import ApiError
-from provisa.compiler import temp_tables
-from provisa.ephemeral import seam
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.graph_analytics import nodes
 from provisa.graph_analytics.path_values import path_of
-from provisa.graph_analytics.projection import caller_graph, configured, quoted, read
+from provisa.graph_analytics.projection import caller_graph_now, configured, quoted, read
 
 _OUT, _IN = "out", "in"
 #: Nodes whose relationships one statement reads.
@@ -127,7 +125,7 @@ class Reading:
         """Read the steps out of each of ``ids``; the nodes they lead to that were not read
         before."""
         # With the relationships of the caller's graph session, each between two labels it holds.
-        graph = seam.label_map(caller_graph(self.state, self.role), temp_tables.current())
+        graph = caller_graph_now(self.state, self.role)
         by_label: dict[str, list[int]] = defaultdict(list)
         for i in ids:
             self.steps[i] = []

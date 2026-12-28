@@ -38,7 +38,11 @@ from pydantic import BaseModel
 from provisa.agents.contract import AgentContract, AgentSetting, LayoutBlock
 from provisa.agents.skills import Skill
 from provisa.api.admin.agents_admin import require_agents_importable
-from provisa.api.admin._platform_guard import is_anonymous, platform_rights
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    platform_rights,
+    refuse_token_for_another_env,
+)
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
@@ -151,6 +155,8 @@ def _has_import_right(
 
 
 def _require_rights_of(request: Request, declared: list[str]) -> None:
+    if any(PLATFORM_RIGHTS.intersection(SECTION_RIGHTS[s]) for s in declared):
+        refuse_token_for_another_env(request)  # REQ-1503: as require_deployment_settings does
     held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
     missing = sorted(
         {
