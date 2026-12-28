@@ -46,6 +46,7 @@ def _table(source_id="s1"):
         schema_name="public",
         table_name="events",
         change_signal=None,
+        freshness_gate=None,
         watermark_column=None,
         probe_type=None,
         landing_filter=None,

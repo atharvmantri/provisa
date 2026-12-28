@@ -775,6 +775,7 @@ async def register_table(
                         model.row_materialize,
                         model.replicate,
                         model.load_protected,
+                        model.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
