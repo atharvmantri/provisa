@@ -216,5 +216,7 @@ def test_the_declared_golden_records_are_built_with_the_hub(server):
     assert [(v["domain_id"], v["table_name"]) for v in listed["views"]] == [
         ("billing", "golden_party")
     ]
+    # What the server did about the view, shown when the read below fails.
+    print("\n".join(x for x in server.log_text().splitlines() if "party" in x or "mv" in x.lower()))
     hub = _sql(server, "SELECT hub_key FROM entities.party")
     assert _sql(server, "SELECT hub_key FROM billing.golden_party") == hub
