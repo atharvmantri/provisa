@@ -90,7 +90,8 @@ async def _entity(conn: "Connection", name: str) -> dict:
 async def golden_records(request: Request, name: str) -> dict:
     """The materialized views made from entity ``name``: each with its domain, who made it, when
     and its refresh interval. One in a domain the caller cannot reach is counted, never named.
-    ``domains``: those the caller may adopt them in."""
+    ``domains``: those the caller may adopt them in. ``built``: whether the entity has records to
+    adopt, as adopting asks it: the stored hub, which outlives a restart."""
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -137,6 +138,7 @@ async def golden_records(request: Request, name: str) -> dict:
         ],
         "hidden_count": len(made) - len(shown),
         "domains": _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID]),
+        "built": await _records_stand(name),
     }
 
 
@@ -215,20 +217,24 @@ async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
         )
 
 
-async def _require_built(entity: dict) -> None:
-    """The record view reads the entity's hub and values table, which its first refresh builds:
-    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+async def _records_stand(name: str) -> bool:
+    """Whether entity ``name`` has records to adopt: its hub and values views each registered
+    (REQ-2281, amended 2026-12-01), each one's stored table standing, whichever process built it."""
     from provisa.api._entity_tables import entity_store
     from provisa.api.app import state
     from provisa.entities.served import HUB, VALUES, hub_table, served_ids, values_table
 
-    name = entity["name"]
     registered = served_ids(state.tables)
+    if (HUB, name) not in registered or (VALUES, name) not in registered:
+        return False
     store = entity_store(state, f"records of {name}")
-    built = (HUB, name) in registered and (VALUES, name) in registered
-    for view in (hub_table(name), values_table(name)) if built else ():
-        built = built and await store.exists(view)
-    if not built:
+    return await store.exists(hub_table(name)) and await store.exists(values_table(name))
+
+
+async def _require_built(entity: dict) -> None:
+    """The record view reads the entity's hub and values table, which its first refresh builds:
+    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+    if not await _records_stand(entity["name"]):
         raise ApiError(
             409,
             "entity.not_built",
