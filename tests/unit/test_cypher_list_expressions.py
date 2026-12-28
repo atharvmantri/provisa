@@ -1,0 +1,116 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3b7f6a52-0d4e-4c55-9a71-6f1e2c8d9b40
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Cypher's ``x IN`` a list a WITH holds, and ``x IN`` a list built with ``+``, answer over HTTP and
+Bolt, read on a source directly and on the engine, with Neo4j's null rules (REQ-2168): null IN a
+list is null but for an empty one, a value not found in a list holding a null is null, and a null
+list, or a list + null list, is null.
+
+The launch is test_cypher_in_list_parameter's: one PostgreSQL source and one SQLite source, each
+holding the same trips."""
+
+# Requirements: REQ-2168
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from tests.integration.worker_boot_harness import WorkerBoot
+from tests.unit.test_cypher_in_list_parameter import (
+    _HELD,
+    _ROUTES,
+    _found,
+    _sent,
+    postgres,  # noqa: F401 -- a fixture
+    server,  # noqa: F401 -- a fixture
+)
+
+#: The lists the client gives: each also as the null list.
+_GIVEN: list[list[Any] | None] = [[1], [2, 99], [], [1, None], [None], None]
+
+
+def _joined(*parts: list[Any] | None) -> list[Any] | None:
+    """The parts as one list, as Cypher's + makes it: null where any is null."""
+    if any(p is None for p in parts):
+        return None
+    return [v for p in parts for v in p]  # type: ignore[union-attr]  # none is None, above
+
+
+def _appended(listed: list[Any] | None, element: Any) -> list[Any] | None:
+    return None if listed is None else [*listed, element]
+
+
+#: (the test, the list it tests against for $v and $w).
+_TESTS: list[tuple[str, Any]] = [
+    ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w: v, "t.id IN v"),
+    ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3]), "t.id IN $v + [3]"),
+    ("MATCH {m} WHERE {t}", lambda v, w: _joined([3], v), "t.id IN [3] + $v"),
+    ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN $v + $w"),
+    ("MATCH {m} WHERE {t}", lambda v, w: _appended(v, 3), "t.id IN $v + 3"),
+    ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3], w), "t.id IN $v + [3] + $w"),
+    ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3]), "t.id IN v + [3]"),
+    ("WITH $v + $w AS v MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN v"),
+]
+
+
+def _in(value: Any, listed: list[Any] | None) -> bool | None:
+    return None if listed is None else _found(value, listed)
+
+
+def _expected(listed: list[Any] | None, wanted: bool) -> list[int]:
+    return [id_ for id_ in _HELD["id"] if _in(id_, listed) is wanted]
+
+
+def _http(boot: WorkerBoot, query: str, given: dict[str, Any]) -> list[int] | tuple[int, Any]:
+    status, document = _sent(boot, "/data/cypher", {"query": query, "params": given})
+    return [row["id"] for row in document["rows"]] if status == 200 else (status, document)
+
+
+def _bolt(boot: WorkerBoot, query: str, given: dict[str, Any]) -> list[int] | str:
+    from neo4j import GraphDatabase
+    from neo4j.exceptions import Neo4jError
+
+    uri = f"bolt://127.0.0.1:{boot.ports['bolt']}"
+    with GraphDatabase.driver(uri, auth=("org_admin", "")) as driver, driver.session() as session:
+        try:
+            return [row["id"] for row in session.run(query, given)]
+        except Neo4jError as refused:
+            return str(refused)
+
+
+@pytest.mark.parametrize(("matched", "route"), _ROUTES)
+@pytest.mark.parametrize("negated", [False, True], ids=["in", "not in"])
+@pytest.mark.parametrize(("shape", "listed", "test"), _TESTS, ids=[t for _, _, t in _TESTS])
+def test_a_list_held_or_built_is_answered(  # noqa: PLR0913
+    server,  # noqa: F811 -- the fixture imported above
+    matched,
+    route,
+    negated,
+    shape,
+    listed,
+    test,
+):
+    wrong = []
+    for v in _GIVEN:
+        for w in [[2], None] if "$w" in shape + test else [[2]]:
+            query = (
+                shape.format(m=matched, t=f"NOT {test}" if negated else test)
+                + " RETURN t.id AS id ORDER BY id"
+            )
+            given = {"v": v, "w": w}
+            expected = _expected(listed(v, w), not negated)
+            answered = _http(server, query, given)
+            over_bolt = _bolt(server, query, given)
+            if not answered == over_bolt == expected:
+                wrong.append((v, w, expected, answered, over_bolt))
+    assert not wrong, json.dumps(wrong, default=str)[:4000]
