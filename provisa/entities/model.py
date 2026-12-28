@@ -108,7 +108,8 @@ SUPERSEDED_ROLES: frozenset[str] = frozenset({RETIRED_ROLE, ATTRIBUTE_ROLE})
 #: REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the stored role of a grounding a person set
 #: Not a source. It is no grounding role a person confirms: the column is never an attribute of the
 #: entity and never feeds its build (even on a table of its Class) until a role is confirmed again,
-#: which replaces it (:func:`provisa.entities.groundings.remove_role`).
+#: which replaces it (:func:`provisa.entities.groundings.remove_role`), or Attribute is chosen, which
+#: removes it (amended 2026-12-27, :func:`provisa.entities.groundings.keep_as_attribute`).
 WITHDRAWN_ROLE = "withdrawn"
 
 #: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column

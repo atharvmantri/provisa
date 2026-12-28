@@ -232,6 +232,19 @@ def audit_graphql_request(
     key = (str(state.schema_boot_id), int(state.schema_version), role_id, query)
     from provisa.audit.provenance import enforced_for_request
 
+    refused = outcome is not None and outcome.refusal_left and not ok
+    if refused:
+        # REQ-1386: a statement of the request was refused, and this row is its denial, whatever
+        # the client is answered for it (a complexity guard's 413): policy_denials reads 403s.
+        status_code = 403
+    # The tables a refused statement read, which a field naming no table (``_entities``, a command
+    # field) does not give from the document.
+    named = tuple(outcome.refused_tables) if refused and outcome is not None else ()
+
+    def _table_ids() -> tuple[int, ...]:
+        ids = _kept_table_ids(key, ctx)
+        return ids + tuple(t for t in dict.fromkeys(named) if t not in ids)
+
     # The request's fields were governed one by one; what the role's governance enforces on the
     # tables the request read is built on the writer's thread from inputs captured now.
     summary = enforced_for_request(state, role_id, surface)
@@ -243,10 +256,10 @@ def audit_graphql_request(
             role_id=role_id,
             query_text=query,
             language="graphql",
-            table_ids=lambda: _kept_table_ids(key, ctx),
+            table_ids=_table_ids,
             started=started,
             model_stamp=state.model_stamp,
-            enforced=lambda: summary(_kept_table_ids(key, ctx)),
+            enforced=lambda: summary(_table_ids()),
             approval_remembered=outcome is not None and outcome.approval_remembered,
             start=start,
         ),

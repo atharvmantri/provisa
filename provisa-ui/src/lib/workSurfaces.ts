@@ -31,7 +31,6 @@ export const WORK_SURFACES: Readonly<Record<string, readonly string[]>> = {
     "pages/QueryPage.tsx",
     "pages/GraphPage.tsx",
     "pages/SqlPage.tsx",
-    "pages/NlPage.tsx",
     "pages/GrpcPage.tsx",
     "pages/JsonApiPage.tsx",
     "pages/ODataPage.tsx",
@@ -65,6 +64,11 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
   "pages/tables/ProfileRunsModal.tsx": {
     surface: "the ontology and graph views",
     control: "a profile run's plots: terrain, relations map, joint cloud and drift strata",
+  },
+  "components/agent-widgets/EntityWidgets.tsx": {
+    surface: "the ontology and graph views",
+    control:
+      "an agent page's record and graph widgets: one record, and its related records (REQ-2465)",
   },
   "pages/context/RecordView.tsx": {
     surface: "the ontology and graph views",

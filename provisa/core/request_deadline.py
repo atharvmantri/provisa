@@ -487,10 +487,18 @@ class Deadline:
 
     ``transport`` and ``setting`` are what its expiry names (REQ-1905): the transport the request
     arrived on and the operator setting the timeout comes from. A deadline that names neither is
-    a budget inside a request (:func:`within`), whose owner words its own error."""
+    a budget inside a request (:func:`within`), whose owner words its own error.
+
+    ``ends_at_stop``: whether :func:`expire_all` ends it. False for work that is no request's and
+    that the process finishes, or ends itself, as it stops."""
 
     def __init__(
-        self, timeout: float, *, transport: str | None = None, setting: str | None = None
+        self,
+        timeout: float,
+        *,
+        transport: str | None = None,
+        setting: str | None = None,
+        ends_at_stop: bool = True,
     ) -> None:
         self.timeout = timeout
         self.expires = time.monotonic() + timeout
@@ -528,8 +536,9 @@ class Deadline:
                 self.outer._inner.add(self)
                 if self.outer._ended is not None:  # it was ended while this one was made
                     self._ended, self.expires = self.outer._ended, time.monotonic()
-        with _live_lock:
-            _live.add(self)
+        if ends_at_stop:
+            with _live_lock:
+                _live.add(self)
         # Watched from creation: expiry is acted on whatever the request is doing at that moment.
         _watchdog.watch(self)
 
@@ -1189,13 +1198,28 @@ def request(transport: str) -> contextlib.AbstractContextManager[Deadline]:
     return _Scope(open_request(transport), every_failure=True, stops=True)
 
 
-def within(timeout: float) -> contextlib.AbstractContextManager[Deadline]:
+def no_later(timeout: float, *, transport: str, setting: str) -> Deadline:
+    """A deadline of ``timeout`` seconds, named by ``transport`` and ``setting``, that ends no
+    later than the one bound now: work a request does in parts of their own keeps what is left of
+    the request's time, never a fresh budget (REQ-2478). Where the bound deadline ends first, the
+    new one ends with it and names the timeout it is part of. Not bound."""
+    outer = _current.get()
+    if outer is None or outer.remaining() >= timeout:
+        return Deadline(timeout, transport=transport, setting=setting)
+    dl = Deadline(outer.remaining(), transport=outer.transport, setting=outer.setting)
+    dl.timeout = outer.timeout  # what its expiry names: the timeout whose rest it is
+    return dl
+
+
+def within(
+    timeout: float, *, ends_at_stop: bool = True
+) -> contextlib.AbstractContextManager[Deadline]:
     """Bind a deadline of ``timeout`` seconds for the enclosed work (the tighter of this and any
-    enclosing deadline wins)."""
+    enclosing deadline wins). ``ends_at_stop``: as :class:`Deadline` says."""
     outer = _current.get()
     if outer is not None and outer.remaining() <= timeout:
         return contextlib.nullcontext(outer)
-    return _Scope(Deadline(timeout), every_failure=False, stops=True)
+    return _Scope(Deadline(timeout, ends_at_stop=ends_at_stop), every_failure=False, stops=True)
 
 
 @contextlib.contextmanager
@@ -1253,10 +1277,11 @@ async def to_its_end[T](work: Coroutine[Any, Any, T], *, uncharged: float = 0.0)
 
 
 @contextlib.asynccontextmanager
-async def timing_out(dl: Deadline) -> AsyncGenerator[None]:
+async def timing_out(dl: Deadline) -> AsyncGenerator[asyncio.Timeout]:
     """``asyncio.timeout`` at ``dl``'s expiry, moving when its clock stops and starts
     (:func:`clock_stopped`): the coroutine timer of a request whose deadline is ``dl``. A timer set
-    once would cut off a wait that deadline has stopped its clock for."""
+    once would cut off a wait that deadline has stopped its clock for. Yields the timer, whose
+    ``expired()`` tells its own ``TimeoutError`` from one raised inside it."""
     loop = asyncio.get_running_loop()
     timer = asyncio.timeout_at(loop.time() + dl.remaining())
     entered = True
@@ -1272,7 +1297,7 @@ async def timing_out(dl: Deadline) -> AsyncGenerator[None]:
         dl._followers.append(moved)  # noqa: SLF001
     try:
         async with timer:
-            yield
+            yield timer
     finally:
         entered = False
         with dl._lock:  # noqa: SLF001

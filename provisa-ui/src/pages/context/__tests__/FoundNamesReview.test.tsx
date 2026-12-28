@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "../../../test-utils/render";
+import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 import userEvent from "@testing-library/user-event";
 import type { FoundName, FoundNames } from "../../../api/entityText";
 
@@ -23,6 +24,12 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
 }));
 const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
 vi.mock("../../../lib/notifySuccess", () => toast);
+
+const picker = vi.hoisted(() => ({ findHubRows: vi.fn() }));
+vi.mock("../../../api/entityInstances", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/entityInstances")>()),
+  ...picker,
+}));
 
 import { FoundNamesReview } from "../FoundNamesReview";
 
@@ -35,11 +42,25 @@ const name = (display_value: string, entity: string, more: Partial<FoundName>): 
   examples: [display_value],
   approved: false,
   rejected: false,
+  alias_of: null,
+  resolved_to: [],
   ...more,
 });
 
 const FOUND: FoundNames = {
   can_decide: true,
+  choices: {
+    text_organization: { against: [], expected: { decision: "keep" } },
+    text_law: { against: [], expected: { decision: "keep" } },
+    text_person: {
+      against: [
+        { entity: "vet", open: true },
+        { entity: "employee", open: false },
+        { entity: "customer", open: true },
+      ],
+      expected: null,
+    },
+  },
   hidden_count: 2,
   values: [
     name("Cat 2", "text_organization", { approved: true }),
@@ -57,9 +78,69 @@ beforeEach(() => {
   api.decideFoundNames.mockResolvedValue({ decided: 1 });
 });
 
+const onSettings = vi.fn();
+
 describe("FoundNamesReview", () => {
+  it("narrows by status and by name, counting each, and selects only what is shown", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await pick(0);
+    expect(screen.getByTestId("found-names-counts")).toHaveTextContent("Waiting");
+    await userEvent.click(within(screen.getByTestId("found-names-counts")).getByText(/^Waiting/));
+    expect(screen.getByTestId("found-names-item-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("found-names-item-0")).toBeNull();
+    expect(screen.queryByTestId("found-names-bulk")).toBeNull();
+    await userEvent.type(screen.getByPlaceholderText("Filter names"), "zzz");
+    await userEvent.click(await screen.findByTestId("found-names-empty-action"));
+    expect(await screen.findByTestId("found-names-item-0")).toBeInTheDocument();
+  });
+
+  it("finds each name by every text its row shows", async () => {
+    api.fetchFoundNames.mockResolvedValue({
+      ...FOUND,
+      choices: {
+        ...FOUND.choices,
+        text_person: {
+          against: [{ entity: "vet", open: true }],
+          expected: { decision: "add", entities: ["vet"] },
+        },
+      },
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await screen.findByTestId("found-names-item-0");
+    await expectFilterFindsEveryCell(screen.getByTestId("found-names-filter"), () =>
+      screen.getByTestId("found-names-table"),
+    );
+  });
+
+  it("offers the scan settings while no name is found", async () => {
+    api.fetchFoundNames.mockResolvedValue({ ...FOUND, values: [] });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.click(await screen.findByTestId("found-names-empty-action"));
+    expect(onSettings).toHaveBeenCalled();
+  });
+
+  it("counts the names by state above the list, and a state chosen narrows it (REQ-2277 rule 12)", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    const counts = await screen.findByTestId("found-names-counts");
+    expect(within(counts).getByTestId("found-names-counts-total")).toHaveTextContent("3");
+    expect(within(counts).getByTestId("found-names-counts-waiting")).toHaveTextContent("1");
+    await userEvent.click(within(counts).getByText("Rejected"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^found-names-state-/).map((c) => c.textContent)).toEqual([
+        "Rejected",
+      ]),
+    );
+  });
+
+  it("the filter box narrows the list to the names it matches", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.type(await screen.findByTestId("found-names-filter"), "lovelace");
+    await waitFor(() => expect(screen.queryByTestId("found-names-item-0")).toBeNull());
+    expect(screen.getByTestId("found-names-item-2")).toHaveTextContent("Ada Lovelace");
+  });
+
   it("lists every found name with its status, those waiting first", async () => {
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     const waiting = await screen.findByTestId("found-names-item-2");
     expect(waiting).toHaveTextContent("Ada Lovelace");
     expect(waiting).toHaveTextContent("Person (from text)");
@@ -73,44 +154,159 @@ describe("FoundNamesReview", () => {
     expect(screen.queryByTestId("found-names-bulk")).toBeNull();
   });
 
-  it("approves the names selected and reads the list again", async () => {
-    render(<FoundNamesReview />);
+  it("keeps the names selected as their type and reads the list again", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
     await pick(2);
-    await userEvent.click(screen.getByTestId("found-names-approve"));
+    // Its type resolves against several entities, one open: nothing is suggested.
+    expect(screen.queryByTestId("found-names-accept")).toBeNull();
+    await userEvent.click(screen.getByTestId("found-names-keep"));
     await waitFor(() =>
       expect(api.decideFoundNames).toHaveBeenCalledWith(
         [{ entity: "text_person", norm_value: "ada lovelace" }],
-        true,
+        { decision: "keep" },
       ),
     );
     await waitFor(() => expect(api.fetchFoundNames).toHaveBeenCalledTimes(2));
-    expect(toast.notifySuccess).toHaveBeenCalledWith("Names approved: 1.");
+    expect(toast.notifySuccess).toHaveBeenCalledWith("Names decided: 1.");
+  });
+
+  it("suggests the one open entity of a type and accepts it", async () => {
+    api.fetchFoundNames.mockResolvedValue({
+      ...FOUND,
+      choices: {
+        ...FOUND.choices,
+        text_person: {
+          against: [{ entity: "vet", open: true }],
+          expected: { decision: "add", entities: ["vet"] },
+        },
+      },
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    expect(await screen.findByTestId("found-names-resolved-2")).toHaveTextContent("Suggested: vet");
+    await pick(2);
+    await userEvent.click(screen.getByTestId("found-names-accept"));
+    await waitFor(() =>
+      expect(api.decideFoundNames).toHaveBeenCalledWith(
+        [{ entity: "text_person", norm_value: "ada lovelace" }],
+        { decision: "add", entities: ["vet"] },
+      ),
+    );
+  });
+
+  it("adds a name to several open entities, never a closed one", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await pick(2);
+    await userEvent.click(screen.getByTestId("found-names-add"));
+    expect(screen.getByTestId("found-names-apply")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("found-names-add-entities"));
+    expect(screen.queryByRole("option", { name: "employee", hidden: true })).toBeNull();
+    await userEvent.click(await screen.findByRole("option", { name: "vet", hidden: true }));
+    await userEvent.click(await screen.findByRole("option", { name: "customer", hidden: true }));
+    await userEvent.click(screen.getByTestId("found-names-apply"));
+    await waitFor(() =>
+      expect(api.decideFoundNames).toHaveBeenCalledWith(
+        [{ entity: "text_person", norm_value: "ada lovelace" }],
+        { decision: "add", entities: ["vet", "customer"] },
+      ),
+    );
+  });
+
+  it("makes a name an alias of an entity's row, a closed entity's too", async () => {
+    picker.findHubRows.mockResolvedValue({
+      rows: [{ entity: "employee", key: "k1", name: "Ada King" }],
+      more: false,
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await pick(2);
+    await userEvent.click(screen.getByTestId("found-names-alias"));
+    await userEvent.click(screen.getByTestId("found-names-alias-entity"));
+    await userEvent.click(await screen.findByRole("option", { name: "employee", hidden: true }));
+    await userEvent.click(screen.getByTestId("found-names-alias-row"));
+    await userEvent.click(await screen.findByRole("option", { name: "Ada King", hidden: true }));
+    await userEvent.click(screen.getByTestId("found-names-apply"));
+    await waitFor(() =>
+      expect(api.decideFoundNames).toHaveBeenCalledWith(
+        [{ entity: "text_person", norm_value: "ada lovelace" }],
+        { decision: "alias", entity: "employee", canonical: "Ada King" },
+      ),
+    );
+  });
+
+  it("makes a name an alias of another kept as the same type", async () => {
+    api.fetchFoundNames.mockResolvedValue({
+      ...FOUND,
+      values: [
+        name("Cat 2", "text_organization", { approved: true }),
+        name("Category 2", "text_organization", {}),
+      ],
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await pick(1);
+    await userEvent.click(screen.getByTestId("found-names-alias"));
+    await userEvent.click(screen.getByTestId("found-names-alias-name"));
+    await userEvent.click(await screen.findByRole("option", { name: "Cat 2", hidden: true }));
+    await userEvent.click(screen.getByTestId("found-names-apply"));
+    await waitFor(() =>
+      expect(api.decideFoundNames).toHaveBeenCalledWith(
+        [{ entity: "text_organization", norm_value: "category 2" }],
+        { decision: "alias", entity: "text_organization", canonical: "cat 2" },
+      ),
+    );
+  });
+
+  it("says what each decided name resolves to", async () => {
+    api.fetchFoundNames.mockResolvedValue({
+      ...FOUND,
+      values: [
+        name("Ada", "text_person", {
+          resolved_to: [{ entity: "vet" }, { entity: "employee", canonical: "Ada King" }],
+        }),
+        name("Cat 2", "text_organization", { approved: true }),
+        name("Category 2", "text_organization", { approved: true, alias_of: "cat 2" }),
+      ],
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    expect(await screen.findByTestId("found-names-resolved-0")).toHaveTextContent(
+      "vet, employee (alias of Ada King)",
+    );
+    expect(screen.getByTestId("found-names-state-0")).toHaveTextContent("Added");
+    expect(screen.getByTestId("found-names-resolved-1")).toHaveTextContent(
+      /^Organization \(from text\)$/,
+    );
+    expect(screen.getByTestId("found-names-resolved-2")).toHaveTextContent(
+      "Organization (from text) (alias of Cat 2)",
+    );
   });
 
   it("rejects a name the scan added at once", async () => {
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     await pick(0);
     await userEvent.click(screen.getByTestId("found-names-reject"));
     await waitFor(() =>
       expect(api.decideFoundNames).toHaveBeenCalledWith(
         [{ entity: "text_organization", norm_value: "cat 2" }],
-        false,
+        { decision: "reject" },
       ),
     );
   });
 
   it("shows why a decision was refused and keeps the selection", async () => {
     api.decideFoundNames.mockRejectedValue(new Error("No found value"));
-    render(<FoundNamesReview />);
+    render(<FoundNamesReview onSettings={onSettings} />);
     await pick(2);
-    await userEvent.click(screen.getByTestId("found-names-approve"));
+    await userEvent.click(screen.getByTestId("found-names-keep"));
     expect(await screen.findByTestId("found-names-problem")).toHaveTextContent("No found value");
     expect(screen.getByTestId("found-names-bulk")).toBeInTheDocument();
   });
 
   it("tells a reader who is no steward that stewards decide", async () => {
-    api.fetchFoundNames.mockResolvedValue({ can_decide: false, hidden_count: 3, values: [] });
-    render(<FoundNamesReview />);
+    api.fetchFoundNames.mockResolvedValue({
+      can_decide: false,
+      choices: {},
+      hidden_count: 3,
+      values: [],
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
     expect(await screen.findByTestId("found-names-readonly")).toBeInTheDocument();
     expect(screen.queryByTestId("found-names-table")).toBeNull();
   });

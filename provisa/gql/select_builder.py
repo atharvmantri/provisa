@@ -225,11 +225,8 @@ def path_edge_json(
         ),
         expression=tgt_id_cast,
     )
-    own_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        safe=True,
-        this=exp.DPipe(safe=True, this=src_id_cast.copy(), expression=exp.Literal.string("-")),
-        expression=tgt_id_cast.copy(),
-    )
+    # Its identity: two relationships of two types between the same rows are two (REQ-394).
+    own_id: exp.Expression = identity.copy()  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if via is not None and via[1].identity_column is not None:
         # REQ-2176: an edge of its own row is named by it, as a bare edge is.
         identity = via_column(via[0], via[1].identity_column)
@@ -332,6 +329,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _path_steps: dict[str, tuple[list, list]]
     _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
+    _split_carried: dict[str, tuple[str, list[str]]]
     _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _lm: CypherLabelMap
     _rel_var_types: dict
@@ -813,11 +811,11 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 table=exp.Identifier(this=table_alias),
             )
             tbl_col.meta[LABELS_OF_STAR] = self._one_shape
-            if alias or table_alias != expr_text:
+            # The node's mapping, whatever name the statement gives it.
+            tbl_col.meta[NODE_OF_STAR] = var_info[1]
+            if alias or table_alias != expr_text or expr_text in self._split_carried:
                 # A node a WITH carries is a row of that WITH, beside what else it carries: named
                 # by its variable, it is the node (graph_rewriter) and not every column carried.
-                # The node's mapping rides on the star, for a name the RETURN gives it.
-                tbl_col.meta[NODE_OF_STAR] = var_info[1]
                 return exp.alias_(tbl_col, alias or expr_text)
             return tbl_col
         if expr_text in getattr(self, "_union_columns", {}):
@@ -866,6 +864,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if zone is not None:
                 parsed = temporal.returned_in_zone(parsed, zone)
                 self._graph_vars[name.lower()] = GraphVarKind.ZONED
+        key = self._temporal_context().map_key(expr)
+        if name and key is not None and key.mixed and isinstance(expr, Property):
+            # Integers and floats: each as the map gives it, not both as the float they are
+            # computed with.
+            parsed = self._temporal_context().map_key_json(self._parse_expr(expr.obj), expr.name)
+            self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
         _prop_m = _variable_property(expr)
         if _prop_m:
             _var, _prop = _prop_m
@@ -993,8 +997,9 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         passthrough_vars = getattr(self, "_passthrough_vars", set())
 
         for item in return_clause.items:
-            expr = item.expression
-            alias = item.alias
+            # properties(m) of a map is the map m, answered as m is, under the name written.
+            expr = self._temporal_context().map_itself(item.expression)
+            alias = item.alias if expr is item.expression else item.alias or item.name.strip()
             is_bare = isinstance(expr, Variable)
             expr_text = expr.name if isinstance(expr, Variable) else ""
 

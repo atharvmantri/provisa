@@ -17,13 +17,16 @@
       "webhook_exists": "ה-webhook '{{name}}' כבר קיים",
       "mask_constant_not_text": "מסכה קבועה על עמודה שאינה טקסט נקראת כ-NULL; ניתן לשמור רק NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
-      "system_command_not_found": "'{{name}}' אינה פקודת מערכת"
+      "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
+      "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
+      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
       "embedding_library_missing": "מודל ההטמעה {{model}} משתמש בספק {{provider}}, שדורש את התוספת {{extra}} (המודול {{module}} אינו מותקן): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "מודל וקטורי {{model}}: {{field}} חייב להיות מספר שלם גדול מאפס",
-      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false"
+      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false",
+      "vector_model_price_invalid": "מודל וקטורי {{model}}: price_per_million_tokens חייב להיות מספר גדול מאפס או שווה לו"
     },
     "ai": {
       "key_required": "ל-{{vendor}} אין מפתח. הגדירו מפתח תחת ניהול, מודלי AI.",
@@ -215,7 +218,11 @@
       "defined_table_value_type_unreadable": "מנוע זה אינו יכול לקרוא ערכי Redis מסוג {{value_type}}; הוא יכול לקרוא hash ו-string.",
       "defined_table_range_invalid": "טווח הזמן {{range}} אינו מספר שאחריו s, m, h או d, למשל 1h.",
       "defined_table_engine_reads_live": "מנוע זה קורא את {{source_type}} דרך המחבר שלו, שאין בו טבלאות מוגדרות. בחרו את הטבלה מהרשימה.",
-      "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה."
+      "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה.",
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "יש לבחור את הטבלה שלפחות מערכת אחת ממופה אליה.",
+      "mdm_rule_stale": "הטבלה או הישות שלה השתנו מאז ההצעה: {{what}} כבר לא שם. יש להריץ את הגילוי שוב.",
+      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "הבקשה למודל נכשלה: {{reason}}",
@@ -224,7 +231,8 @@
     },
     "environments": {
       "in_use": "{{count}} פריטים עדיין מפנים אל {{env}}. יש להסיר או לשנות כל אחד מהם ואז למחוק שוב.",
-      "owner_not_member": "{{user}} יצר את הסביבה {{env}} אך אינו חבר ב-{{org}}; פעולה בה כבעלים מחייבת חברות."
+      "owner_not_member": "{{user}} יצר את הסביבה {{env}} אך אינו חבר ב-{{org}}; פעולה בה כבעלים מחייבת חברות.",
+      "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}} ואינו יכול לפעול על {{env}}."
     },
     "front_door": {
       "coordinator_waking": "הסביבה מופעלת. היא תהיה מוכנה בעוד כחמש דקות.",
@@ -328,7 +336,8 @@
       "view_not_permitted": "אין הרשאה לצפות בארגון זה",
       "org_id_sandbox_prefix": "מזהי ארגון שמתחילים ב־{{prefix}} שמורים לארגזי חול של הדגמה.",
       "no_suspension": "אין השעיה כזו בארגון זה",
-      "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם"
+      "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם",
+      "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}}; שינוי בארגון דורש אסימון שהונפק עבור prod."
     },
     "platform": {
       "control_plane_role_required": "נדרש מנהל פלטפורמה.",
@@ -602,6 +611,7 @@
       "domain_stewards_saved": "ה-Stewards של התחום '{{domain}}' נשמרו",
       "table_has_dependents": "הטבלה '{{name}}' עדיין נקראת או מוזכרת על ידי אובייקטים אחרים: יש להוציא אותם משימוש או לשנות אותם תחילה",
       "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג.",
+      "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה.",
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
@@ -622,7 +632,8 @@
       "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
-      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -748,7 +759,8 @@
       "undefined_variable_properties": "{{clause}} קורא את {{variable}}, ששום דבר במשפט אינו קושר: משתנה נקשר בתבנית MATCH, ב-WITH, ב-UNWIND או ב-CALL. קשורים כאן: {{bound}}. האם התכוונתם ל-{{suggestions}}? כל אחד מהם קשור לתווית שיש לה מאפיין {{variable}}.",
       "non_finite_number": "התשובה מכילה מספר ש-JSON אינו יכול לייצג: {{column}} הוא {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat ו-toBoolean של ערך שעשוי לא להיות ניתן להמרה דורשים PostgreSQL 16 ומעלה במנוע זה.",
-      "relationship_unread": "לא ניתן היה לקרוא קשר, ולכן הקשתות שלו אינן מוצגות: {{statement}}: {{reason}}"
+      "relationship_unread": "לא ניתן היה לקרוא קשר, ולכן הקשתות שלו אינן מוצגות: {{statement}}: {{reason}}",
+      "_modelPartKept": "נתוני המודל שהצהרה זו כתבה לפני שנכשלה נשמרים; מה שכתבה במפגש הגרף בוטל."
     },
     "requests": {
       "approver_outside_domains": "הזכות שלכם לאשר קשרים אינה מגיעה לאף דומיין שהבקשה הזו נוגעת בו ({{domains}})",
@@ -1189,7 +1201,20 @@
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט"
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "site_not_listed": "לא ניתן להטמיע את הסוכן {{name}} באתר {{site}}: הבעלים שלו קובעים באילו אתרים מותר להטמיע אותו",
+      "name_taken": "לא נשמר: {{reason}}",
+      "no_page": "לסוכן {{name}} אין דף: קוראים לו כפקודה",
+      "uses_itself": "לא נשמר: הסוכן היה משתמש בעצמו: {{circle}}",
+      "in_use": "לא נמחק: {{reason}}",
+      "call_refused": "הסוכן {{name}}: {{reason}}",
+      "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
+      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה",
+      "no_widget": "לדף של {{name}} אין בלוק {{at}}",
+      "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
+      "value_refused": "ערך של הדף נדחה: {{reason}}",
+      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
+      "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
@@ -1208,6 +1233,17 @@
     },
     "nl": {
       "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
+    },
+    "dashboard": {
+      "unknown_period": "אין תקופה {{period}}: בחרו 24h, 7d או 30d."
+    },
+    "entity_text": {
+      "bad_decision": "יש לבחור מה לעשות בשם אחד לפחות: להוסיף אותו, להפוך אותו לכינוי, להשאיר אותו או לדחות אותו.",
+      "entity_not_listed": "{{type}} אינו מזוהה מול הישות {{entity}}.",
+      "entity_closed": "הישות {{entity}} סגורה: רק המקורות המוסמכים שלה מוסיפים לה שורות.",
+      "name_never_matches": "{{name}} לעולם לא יתאים לישות {{entity}}: כללי השמות שלה או השמות שהוחרגו ממנה מונעים זאת.",
+      "alias_of_no_row": "{{name}} אינו שורה בפני עצמה ב-{{entity}}, ולכן שום שם אינו יכול להיות כינוי שלו.",
+      "alias_of_other_type": "רק שם של {{entity}} יכול להיות כינוי של אחת השורות שלה."
     }
   }
 }

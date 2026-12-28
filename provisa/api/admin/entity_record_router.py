@@ -81,14 +81,6 @@ async def _link_domains(request: Request, sources: list[dict]) -> list[str]:
     )
 
 
-async def _hub_built(name: str) -> bool:
-    from provisa.api.app import state
-    from provisa.api.mcp.entity_tools import _built
-    from provisa.entities.served import HUB
-
-    return name in await _built(state, HUB)
-
-
 @router.get("/{name}/records")
 async def records(request: Request, name: str) -> dict:
     """What the Records tab shows before a search, each counted under the caller's own rights: the
@@ -96,7 +88,8 @@ async def records(request: Request, name: str) -> dict:
     (``review``: None for a caller who decides none). ``built``: false before the entity's first
     build, when it has no records to count."""
     from provisa.api.admin.entity_alias_review_router import suggested
-    from provisa.api.mcp.entity_tools import _domain_table, _hub
+    from provisa.api.app import state
+    from provisa.api.mcp.entity_tools import _domain_table, _hub, hub_built
     from provisa.entities.served import link_table
 
     _require_reader(request)
@@ -106,7 +99,7 @@ async def records(request: Request, name: str) -> dict:
         conn = cast("Connection", acquired)
         await _entity(conn, name)
         sources = await groundings.entity_sources(conn, name)
-    if not await _hub_built(name):
+    if not await hub_built(state, name):
         return {"built": False, "records": 0, "source_rows": 0, "review": None}
     [(held,)] = await _governed(record_view.records_sql(_hub(name)), role)
     rows = 0
@@ -515,9 +508,10 @@ def _detail(value: Any) -> Any:
 
 async def _hub_row(name: str, key: str, role: str) -> dict:
     """The hub row ``key`` as ``role`` reads it; refused by name where there is none."""
-    from provisa.api.mcp.entity_tools import _hub
+    from provisa.api.app import state
+    from provisa.api.mcp.entity_tools import _hub, hub_built
 
-    if await _hub_built(name):
+    if await hub_built(state, name):
         for row in await _governed(record_view.hub_sql(_hub(name), key), role):
             return dict(zip(record_view.HUB_READ, row, strict=True))
     raise ApiError(404, "entity.record_not_found", f"No {name} record {key!r}", name=name, key=key)

@@ -55,6 +55,8 @@ import { GroundingRolesFields } from "../../components/entities/GroundingRolesFi
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
 import {
+  ATTRIBUTE,
+  ATTRIBUTE_CHOICE,
   UNDECIDED,
   cleanChoice,
   groundingKey,
@@ -207,7 +209,11 @@ export function EntityEditForm({
         if (next === null) {
           await withdrawGroundingRole(g.table_id, g.column_name);
         } else {
-          const done = await confirmGroundingRole(g.table_id, g.column_name, cleanChoice(next));
+          const done = await confirmGroundingRole(
+            g.table_id,
+            g.column_name,
+            next === ATTRIBUTE ? ATTRIBUTE_CHOICE : cleanChoice(next),
+          );
           if (done.requested !== undefined) requested += 1;
         }
       }

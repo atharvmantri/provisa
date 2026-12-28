@@ -50,6 +50,7 @@ import {
   type KeyValueSettings,
 } from "../../api/admin";
 import { isInternalDomain } from "../../lib/internalDomains";
+import { useNumberSeparators } from "../../lib/numberSeparators";
 import { useViewDomains } from "../../lib/viewDomains";
 import { MultiSelect, type MultiSelectOption } from "../MultiSelect";
 import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
@@ -155,6 +156,7 @@ function CountField({
   step: number;
   onChange: (value: number) => void;
 }) {
+  const separators = useNumberSeparators();
   return (
     <FormField size="medium" hint={hint}>
       <NumberInput
@@ -166,7 +168,7 @@ function CountField({
         }}
         min={1}
         step={step}
-        thousandSeparator=","
+        {...separators}
         clampBehavior="strict"
         allowDecimal={false}
         allowNegative={false}

@@ -528,6 +528,43 @@ async def test_retiring_the_term_retires_its_entity(control_plane, monkeypatch):
         assert _blocks(await store_model(conn)) == []
 
 
+async def test_names_found_in_text_no_longer_resolve_against_a_retired_entity(
+    control_plane, monkeypatch
+):
+    """REQ-2282: the org's text_scan setting names entities in service, so retiring one takes it
+    out of the setting, and the setting still loads. The rest of the setting is as it was."""
+    from provisa.api._entity_text import load_settings
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.core.schema_org import org_settings
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _raw({"groundings": [ENTITY["groundings"][2]]}))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        types_set = {
+            "person": {"handling": "review", "resolve_against": ["party"]},
+            "organization": {"handling": "add", "resolve_against": "party"},
+            "place": {"handling": "ignore", "resolve_against": []},
+        }
+        block = {"types": types_set, "placement": "server", "budget": {"server": 7}}
+        await conn.execute_core(insert(org_settings).values(key="text_scan", value=block))
+        assert (await load_settings(conn)).types["person"].resolve_against == ("party",)
+        successor = await glossary_repo.create_abstract_term(
+            conn, "counterparty", domains={"entities"}
+        )
+        await glossary_repo.retire_term(
+            conn, entity["term_id"], reason="merged", successor=successor, by="u-curator"
+        )
+        settings = await load_settings(conn)
+        assert {k: settings.types[k].handling for k in types_set} == {
+            "person": "review",
+            "organization": "add",
+            "place": "ignore",
+        }
+        assert all(not s.resolve_against for s in settings.types.values())
+        assert settings.budget == 7
+
+
 def _request(body: dict | None = None) -> Any:
     identity = types.SimpleNamespace(
         user_id="u-steward", roles=["steward"], acting_roles=["steward"]

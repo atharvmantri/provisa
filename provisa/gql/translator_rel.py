@@ -202,6 +202,8 @@ class _RelJoinMixin:  # mixin for _Translator
         # translator_every_rel._EveryRelMixin
         def _every_rel_hop(self, *args: Any, **kwargs: Any) -> exp.Expression | None: ...
 
+        def carries_union(self, node: NodePattern) -> bool: ...
+
         def _is_value_node(self, node: _NodePattern) -> bool: ...
 
         def _named_type(self, node: _NodePattern) -> NodeMapping | None: ...
@@ -716,7 +718,8 @@ class _RelJoinMixin:  # mixin for _Translator
             src_table_ref = src_alias
 
         primary_rm, primary_bwd = candidates[0]
-        _src_alias = src_alias
+        # A node a WITH carries is read where the WITH holds it, as the joins read it.
+        _src_alias = src_alias and src_table_ref
         _tgt_alias = tgt_alias
         # _make_rel_join derives orientation from labels for non-self-ref rels; mirror that
         # here so the captured edge's start/end nodes match the emitted join.
@@ -860,6 +863,9 @@ class _RelJoinMixin:  # mixin for _Translator
             not replaceable
             or held_target
             or len(nodes) > 2
+            # From a node of no one type a WITH carries: joined to the WITH's rows of one type.
+            or self.carries_union(src_node)
+            or self.carries_union(tgt_node)
             or bool(
                 rel.variable
                 and (rel.variable in self._all_rels_rel_vars or rel.variable in self._rel_var_types)

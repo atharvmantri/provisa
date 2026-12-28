@@ -326,7 +326,8 @@ def test_a_distinct_over_json_alone_compares_jsonb(query: str) -> None:
         assert not isinstance(value, (exp.JSONObject, exp.JSONExtract, exp.Anonymous)), value.sql(
             "postgres"
         )
-        if isinstance(value, exp.Column):
+        if isinstance(value, exp.Column) and not value.name.endswith("__type"):
+            # An edge's type beside it is text, compared as it is.
             assert value.table not in ("_all_rels", "n", "_t"), value.sql("postgres")
             assert (value.table, value.name) != ("b", "__node"), value.sql("postgres")
 
