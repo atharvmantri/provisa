@@ -120,7 +120,8 @@ def with_inherited_read_columns(row: dict, spec: BitemporalSpec) -> dict:
             **({} if name == RECORDED_AT else {"read_from": read_from[name]}),
         }
         for name in READ_COLUMNS
-        if name not in held
+        # A time read from an output the view does not register is not registered either.
+        if name not in held and read_from[name] in held
     ]
     return row
 
@@ -136,20 +137,16 @@ def read_time_masks(
     mask, and a fake (``faked``: the columns a test environment fakes), is made for the valid
     time's own values and leaves them completely masked."""
     lists = {(table_id, column): masks for table_id, column, masks, _type in masked}
-    whole = {"type": "constant", "value": None}
+    from provisa.mv.bitemporal import masks_of_time
+
     out = []
     for table in tables:
         for column in table["columns"]:
             clock = (table["id"], column.get("read_from"))
             if clock in faked:
-                masks = [{"to": None, "mask": whole}]
+                masks = [{"to": None, "mask": {"type": "constant", "value": None}}]
             elif clock in lists:
-                masks = [
-                    entry
-                    if entry["mask"] is None or entry["mask"]["type"] == "truncate"
-                    else {**entry, "mask": whole}
-                    for entry in lists[clock]
-                ]
+                masks = masks_of_time(lists[clock])
             else:
                 continue
             out.append((table["id"], column["column_name"], masks, column["data_type"]))

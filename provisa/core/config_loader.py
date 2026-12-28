@@ -362,9 +362,7 @@ def views_as_tables(raw: dict) -> dict:
             from provisa.mv.bitemporal import with_read_columns
 
             entry["columns"] = with_read_columns(
-                entry["columns"],
-                list(entry["business_key"]),
-                entry.get("recorded_time"),
+                entry["columns"], entry.get("valid_time"), entry.get("recorded_time")
             )
         tables.append(entry)
     return raw
