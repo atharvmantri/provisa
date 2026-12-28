@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 6edb6e8b-3ebc-4747-b199-b11900ed4b52
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The descriptors a test process holds open that are not regular files: sockets, pipes, an event
 loop's epoll, eventfd and io_uring. A test process past 1,024 of them fails in every later test
 whose client waits with select() (redis-py does), so a test that starts servers checks that it
