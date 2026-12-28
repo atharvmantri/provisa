@@ -593,10 +593,6 @@ async def test_an_agent_trigger_acts_for_who_saved_it(desk, monkeypatch):
     from provisa.api.admin import schema_mutation_ops as ops
     from provisa.core.repositories import scheduled_trigger as triggers
 
-    async def _pool():
-        return desk.db
-
-    monkeypatch.setattr("provisa.api.admin._table_ops._get_pool", _pool)
     monkeypatch.setattr(ops, "reschedule_org_triggers", AsyncMock())
     desk.state.tables = []
     identity = _identity("alice", "viewer")

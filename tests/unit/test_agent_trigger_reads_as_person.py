@@ -130,10 +130,6 @@ async def test_an_agent_trigger_is_saved_only_on_a_table_the_persons_role_reads(
 ):
     from provisa.api.admin import schema_mutation_ops as ops
 
-    async def _pool():
-        return desk.db
-
-    monkeypatch.setattr("provisa.api.admin._table_ops._get_pool", _pool)
     monkeypatch.setattr(ops, "reschedule_org_triggers", AsyncMock())
     columns = [{"column_name": "id", "is_primary_key": True}]
     desk.state.tables = [
