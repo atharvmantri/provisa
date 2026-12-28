@@ -166,6 +166,18 @@ def test_each_refused_push_is_one_denial(ingest, monkeypatch):
     assert recorded == [(403, said, [], "analyst")]
 
 
+def test_a_push_the_hook_denies_is_one_denial_naming_its_table(ingest, monkeypatch):
+    """REQ-1386: the hook's denial is recorded by the approval stage, as for any write."""
+    recorded: list[tuple] = []
+
+    async def _write(pending, status, *_args, **_named):
+        recorded.append((status, pending.query_text, pending.table_ids, pending.role_id))
+
+    monkeypatch.setattr("provisa.audit.pipeline.write_audit", _write)
+    assert ingest.push(_Hook(approved=False), _EAST).status_code == 403
+    assert recorded == [(403, "INGEST pushed.events", [9], "analyst")]
+
+
 def test_a_table_the_hook_does_not_cover_is_not_asked_for(ingest):
     ingest.tables = {1: True}
     hook = _Hook(approved=False)

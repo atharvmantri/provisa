@@ -14,10 +14,15 @@ message, each carrying the SQLSTATE; ``from_engine`` reads that back as the erro
 reports.
 
 A database's message can quote any text of a statement and any value of a row, so the mark Provisa
-raises with holds a secret of this process (REQ-2087): only what holds it was raised by Provisa. The
-statement is written, run and answered in one process, and the functions an engine raises with are
-that process's own (DuckDB's), so no other needs it. No answer, log, span or record shows it
-(``domain_policy.without_key_marks``)."""
+raises with holds a secret of this process (REQ-2087), and a client's own words are not read as
+Provisa's by chance. The statement is written, run and answered in one process, and the functions an
+engine raises with are that process's own (DuckDB's), so no other needs it. It is taken out of what
+Provisa writes of a statement (``domain_policy.without_key_marks``), and a client can know it all
+the same: a source keeps the text of the statements it ran, and a table over that history serves it
+as a value of a row. The rule holds for a client that knows it: whoever wrote the mark, what is told
+of a marked error over a row is a fixed sentence of ``security.raised_sentences``, with nothing in
+it a statement writes, or its condition's name (``security.source_errors``). Such a client can choose
+which of them is told, and no more."""
 
 # Requirements: REQ-2087, REQ-2167
 
@@ -28,9 +33,9 @@ import secrets
 
 from provisa.security.redaction import note_live_credential
 
-#: What nobody but this process can write in a message: new in each, and in no text that leaves it.
-#: Starts with a letter: ClickHouse raises by casting the message to Int32, and its error leaves out
-#: a text whose leading digits are more than one holds.
+#: What tells this process's mark from any other text: new in each. A client can have read it in a
+#: source's own history of statements. Starts with a letter: ClickHouse raises by casting the
+#: message to Int32, and its error leaves out a text whose leading digits are more than one holds.
 _SECRET = note_live_credential(
     "error_mark", secrets.choice("abcdef") + secrets.token_hex(16)[1:], platform=True
 )
@@ -104,8 +109,10 @@ def from_engine(error: Exception) -> PostgresError | None:
     """The PostgreSQL error a ``raising`` call raised; None for any other engine error, for one
     whose only mark is in the statement the engine's message repeats, and for one cut before its
     end. An error told already (``security.source_errors``) has no mark: its SQLSTATE is its own
-    (:func:`postgres_error`)."""
-    return raised_in(str(error))
+    (:func:`postgres_error`). Of pyexasol's error, Exasol's message alone: its verbose text adds
+    the statement, whose marks a form wrote and did not raise."""
+    exasol = exasol_error(error)
+    return raised_in(str(error) if exasol is None else exasol.message)
 
 
 def raised_in(said: str) -> PostgresError | None:
@@ -132,7 +139,7 @@ _POSTGRES_OF_EXASOL = {
 }
 
 
-def _exasol_error(error: BaseException):
+def exasol_error(error: BaseException):
     """pyexasol's error Exasol answered a request with, carrying its sqlCode and text; None for
     any other error."""
     from pyexasol.exceptions import ExaRequestError
@@ -145,12 +152,9 @@ def driver_sqlstate(error: BaseException) -> str | None:
     asyncpg's and psycopg 3's error name it ``sqlstate``; psycopg2's (the pg engine's driver,
     provisa.federation.pg_runtime) names it ``pgcode`` and repeats it on its diagnostics;
     pyexasol's (under Exasol's websocket DBAPI driver, whose own error is empty) names Exasol's
-    sqlCode ``code``, read as PostgreSQL's code for it."""
-    exasol = _exasol_error(error)
-    if exasol is not None:
-        # An Exasol code with no PostgreSQL counterpart listed is reported as the code Exasol
-        # stated, never replaced by a guess (REQ-2167; maintainer's accepted option 2026-12-04).
-        return _POSTGRES_OF_EXASOL.get(exasol.code, exasol.code)
+    sqlCode ``code``, read as PostgreSQL's code for it. An error ``security.source_errors`` told
+    names its SQLSTATE ``sqlstate``, before any code its driver's held: pyexasol's of a form's raise
+    is told under the form's SQLSTATE."""
     detail = getattr(error, "diag", None)
     for code in (
         getattr(error, "sqlstate", None),
@@ -159,13 +163,18 @@ def driver_sqlstate(error: BaseException) -> str | None:
     ):
         if isinstance(code, str) and len(code) == 5:
             return code
+    exasol = exasol_error(error)
+    if exasol is not None:
+        # An Exasol code with no PostgreSQL counterpart listed is reported as the code Exasol
+        # stated, never replaced by a guess (REQ-2167; maintainer's accepted option 2026-12-04).
+        return _POSTGRES_OF_EXASOL.get(exasol.code, exasol.code)
     return None
 
 
 def _driver_message(error: BaseException) -> str:
     """The text the driver's error carries: Exasol's own (pyexasol's verbose str adds the
     connection's details), PostgreSQL's primary message, else the error's."""
-    exasol = _exasol_error(error)
+    exasol = exasol_error(error)
     if exasol is not None:
         return exasol.message
     detail = getattr(error, "diag", None)

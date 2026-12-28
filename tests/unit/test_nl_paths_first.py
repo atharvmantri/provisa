@@ -386,8 +386,10 @@ def test_a_selection_naming_no_table_says_so_and_never_substitutes_every_table(r
     from provisa.api.data.endpoint_dev import _run_table_selection
 
     nodes = {
-        "Pets": type("N", (), {"domain_id": "pet-store", "table_name": "pets"})(),
-        "Suppliers": type("N", (), {"domain_id": "pet-store", "table_name": "suppliers"})(),
+        "Pets": type("N", (), {"domain_id": "pet-store", "table_name": "pets", "parameters": ()})(),
+        "Suppliers": type(
+            "N", (), {"domain_id": "pet-store", "table_name": "suppliers", "parameters": ()}
+        )(),
     }
     with _selector(reply):
         selected = asyncio.run(

@@ -1527,9 +1527,11 @@ async def read_crosswalk_refusals(
 ) -> list[dict]:
     """REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the rows of the MDM crosswalk
     tables naming ``entity_name`` that are not applied, in the observation tables of ``domains``
-    (each a crosswalk table's domain) that stand in the store: each with its table, why
-    (``crosswalk.REFUSALS``), the record it names and its master id. Read as the system; the
-    caller names only the domains its reader reaches."""
+    (each a crosswalk table's domain) that stand in the store: each with the entity it names, its
+    table, why (``crosswalk.REFUSALS``), the record it names and its master id. ``entity_name``'s
+    build also lists the rows naming no entity in service where it is the one that lists them
+    (``crosswalk.Crosswalk.entities``): each with the entity it names as written, None where it
+    names none. Read as the system; the caller names only the domains its reader reaches."""
     out: list[dict] = []
     for domain_id in domains:
         table = obs_table(domain_id)
@@ -1540,25 +1542,26 @@ async def read_crosswalk_refusals(
                 store,
                 table,
                 (
+                    "norm_value",
                     "source_table",
                     "key_space",
                     "raw_value",
                     "canonical",
                 ),
                 and_all([_of_entity(entity_name), eq(col("role"), lit(REFUSED_ROLE))]),
-                ("source_table", "key_space", "raw_value", "canonical"),
+                ("source_table", "key_space", "raw_value", "canonical", "norm_value"),
             )
         )
         out.extend(
             {
-                "entity": entity_name,
+                "entity": named,
                 "domain_id": domain_id,
                 "table_name": table_name,
                 "reason": reason,
                 "record": record,
                 "master_id": master_id,
             }
-            for table_name, reason, record, master_id in rows
+            for named, table_name, reason, record, master_id in rows
         )
     return out
 

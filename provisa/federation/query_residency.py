@@ -35,7 +35,8 @@ A build that fails is recorded on the replica and fails the query with the build
 the query never reads what the failed build left (REQ-1661, amended 2026-09-30). A read does
 not ask again until the build's retry wait (``replica_state.RetryPolicy``) has passed.
 
-Only a source with ``freshness_gate`` waits for a refresh of a replica it already holds (REQ-860,
+Only a table whose reads are guaranteed fresh (``freshness_gate``, its own value else its source's)
+waits for a refresh of a replica it already holds (REQ-860,
 amended 2026-11-09). Without the guarantee the reader is answered from the current copy, and the
 refresh it asked for runs in the background.
 """
@@ -115,8 +116,9 @@ def replica_rule(source: Any, table: Any, reader_role: str | None) -> Any:
     (REQ-1907)."""
     from provisa._encoders.freshness import Rule
     from provisa.federation.role_ttl import effective_ttl, never_expires
+    from provisa.freshness.source_gate import reads_gated
 
-    if source.freshness_gate:
+    if reads_gated(source, table):
         return Rule.python()
     if never_expires(table, source) or change_signal_of(table, source) in (
         _PUSH_SIGNALS | _PROBE_SIGNALS | _TRIGGER_SIGNALS
@@ -141,10 +143,10 @@ def freshness_verdict(
     from provisa.federation.role_ttl import require_landing_ttl
 
     require_landing_ttl(table, source)
-    if source.freshness_gate:
-        from provisa.freshness.source_gate import gate_source, source_subject
+    from provisa.freshness.source_gate import gate_source, reads_gated, source_subject
 
-        return gate_source(source, source_subject(stamp, ok=ok), now).is_fresh
+    if reads_gated(source, table):
+        return gate_source(source, source_subject(stamp, ok=ok), now, table).is_fresh
     if change_signal_of(table, source) in _PUSH_SIGNALS | _PROBE_SIGNALS | _TRIGGER_SIGNALS:
         return True
     return None
@@ -472,6 +474,7 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
     reached refuses the read naming the region (``query.home_region_unavailable``)."""
     from provisa.core import process_region, request_deadline
     from provisa.federation import replica_state
+    from provisa.federation.replica_converge import filter_digest
 
     region = state.foreign_regions[home]  # bound with the org: a table names a selected region
     # REQ-1921: the replica this calling region reads, its own in the home region's store.
@@ -482,7 +485,11 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
         for_region=process_region.region(),
     )
     asked = _HomeAsk(
-        key, _home_columns(state, region, table), state.model_stamp, replica_state.retry_policy()
+        key,
+        _home_columns(state, region, table),
+        filter_digest(table.landing_filter),
+        state.model_stamp,
+        replica_state.retry_policy(),
     )
     record = await _ask_home(region, table, home, asked)
     if _home_answers(record, asked):
@@ -527,6 +534,8 @@ class _HomeAsk:
     key: ReplicaKey
     #: The columns a build there would land for this model; None while one has no resolved type.
     columns: list[tuple[str, str]] | None
+    #: The landing filter it would land under (``replica_converge.filter_digest``).
+    kept_by: str | None
     stamp: int | None  #: the stamp of the model the read runs under
     retry: RetryPolicy
 
@@ -554,7 +563,7 @@ def _home_answers(record: Any, asked: _HomeAsk) -> bool:
         and record.exists
         and record.retired_at is None
         and record.last_error is None
-        and answers_model(record, asked.columns, stamp=asked.stamp)
+        and answers_model(record, asked.columns, asked.kept_by, stamp=asked.stamp)
     )
 
 
@@ -1009,7 +1018,7 @@ async def ensure_resident(
     from provisa.federation.replica_routing import live_while_building
     from provisa.federation.replica_state_view import view_for
     from provisa.federation.role_ttl import never_expires, require_landing_ttl
-    from provisa.freshness.source_gate import gate_source, source_subject
+    from provisa.freshness.source_gate import gate_source, reads_gated, source_subject
 
     # What a replicated source's replica is written into: the engine's own store, or (Trino) the
     # store it reads through its connector. The plan asks for it only for a source the
@@ -1062,7 +1071,7 @@ async def ensure_resident(
         check does not report it fresh (REQ-1907; the whole gate is ``is_stale_of``). The plan
         applies the rest: a load-protected table that has a replica is never rebuilt by a read
         (REQ-1141: its refresh is the runner's alone)."""
-        if source.freshness_gate and record is not None and record.partial:
+        if reads_gated(source, table) and record is not None and record.partial:
             # A replica read while its first build fills it holds only the parts landed so
             # far. A source whose reads are gated on freshness promises more than that: its
             # reader waits for the pass in progress, as for any build.
@@ -1078,14 +1087,14 @@ async def ensure_resident(
         resident = state_ is not None and state_["last_refresh_at"] is not None
         return _plan(source, is_stale, lambda sid: resident)
 
-    def _asks_probe(source: Any, key_: ReplicaKey, record: Any) -> bool:
+    def _asks_probe(source: Any, table: Any, key_: ReplicaKey, record: Any) -> bool:
         """REQ-855, REQ-860: whether a read that finds the copy past its reader's tolerance asks
         the source's probe before it asks for a build: the source's reads are gated on a probe,
         and the copy can answer the read and has the token it was built from. A copy that is
         missing, unusable, failed or already being rebuilt is one to build, whatever a probe
         says."""
         return (
-            gated_by_probe(source)
+            gated_by_probe(source, table)
             and record is not None
             and record.source_token is not None
             and record.build_state == replica_state.IDLE
@@ -1093,11 +1102,11 @@ async def ensure_resident(
             and view.serves(org_id, key_, record)
         )
 
-    def _verified_since(source: Any, key_: ReplicaKey, record: Any) -> bool:
+    def _verified_since(source: Any, table: Any, key_: ReplicaKey, record: Any) -> bool:
         """Whether a probe asked since this read began found the copy unchanged (REQ-855): that
         answer is this read's, whatever its TTL, and so is one another reader of a burst got."""
         return (
-            _asks_probe(source, key_, record)
+            _asks_probe(source, table, key_, record)
             and record.verified_at is not None
             and record.verified_at >= asked_at
         )
@@ -1113,7 +1122,7 @@ async def ensure_resident(
         subject = source_subject(
             record.current_at.timestamp(), token=token, baseline=record.source_token
         )
-        return asked if gate_source(source, subject, asked.timestamp()).is_fresh else None
+        return asked if gate_source(source, subject, asked.timestamp(), table).is_fresh else None
 
     def _may_ask(source: Any, table: Any, key_: ReplicaKey, record: Any) -> bool:
         """REQ-2031: whether a read asks for a build at all. Of a table that never expires, only
@@ -1142,7 +1151,7 @@ async def ensure_resident(
         await _request(conn, key_, record)
         return await replica_state.read(conn, key_)
 
-    def _old_copy_serves(source: Any, key_: ReplicaKey, record: Any) -> bool:
+    def _old_copy_serves(source: Any, table: Any, key_: ReplicaKey, record: Any) -> bool:
         """REQ-860 (amended 2026-12-14): whether a read of a replica whose last build failed is
         answered from the last completed copy, with a warning, while the build is retried
         (``replica_state.RetryPolicy``) and without waiting for it. Only without the freshness
@@ -1152,7 +1161,7 @@ async def ensure_resident(
         did not end (``ReplicaRecord.written_in_place``: a first build that failed part way, or
         a refresh that kept parts in place, may have left a copy of two builds)."""
         return (
-            not source.freshness_gate
+            not reads_gated(source, table)
             and not refuses_after_failure(source)
             and record is not None
             and record.last_error is not None
@@ -1161,14 +1170,14 @@ async def ensure_resident(
             and not record.written_in_place
         )
 
-    def _answers_while_refreshing(source: Any, key_: ReplicaKey, record: Any) -> bool:
+    def _answers_while_refreshing(source: Any, table: Any, key_: ReplicaKey, record: Any) -> bool:
         """Whether a read of a replica past its freshness is answered from the copy it holds
         while the refresh runs (REQ-860): the source gives no freshness guarantee and there is a
         built copy this engine can read and the model can use. A copy whose last build failed is
         :func:`_old_copy_serves`'s, answered with a warning (``last_error`` lasts until a build
         completes)."""
         return (
-            not source.freshness_gate
+            not reads_gated(source, table)
             and record is not None
             and record.last_error is None
             and record.exists_in(_store())
@@ -1223,7 +1232,7 @@ async def ensure_resident(
         if verdict == freshness.OLD_WARNED:
             _read_old_copy(key, record)
             return True
-        if source.freshness_gate:
+        if reads_gated(source, table):
             known, record = view.known(org_id, key)
             if known and not _stale(source, table, record):
                 _read_from(key, record)
@@ -1254,7 +1263,7 @@ async def ensure_resident(
                 org_id, key, source, t, platform=backend.dialect, stamp=state.model_stamp
             )
             rule = replica_rule(source, t, reader_role)
-            if source.freshness_gate:
+            if reads_gated(source, t):
                 facts_decide = False  # judged by its own predicate, on every read (REQ-860)
             judged.append(
                 JudgedReplica(view.facts(org_id), key, rule, protected_of[source.id], _store())
@@ -1272,7 +1281,7 @@ async def ensure_resident(
                     # Another reader of this process re-read it while this one waited.
                     continue
                 known, record = view.known(org_id, key)
-                if known and _verified_since(source, key, record):
+                if known and _verified_since(source, t, key, record):
                     _read_from(key, record)  # another reader's probe answered this one too
                     continue
                 if not (known and _joins(record, view.age(org_id, key))):
@@ -1282,7 +1291,7 @@ async def ensure_resident(
                         if _judged(source, t, key, rule):
                             # What the process did not know: the copy answers as it stands.
                             continue
-                        probed = _stale(source, t, record) and _asks_probe(source, key, record)
+                        probed = _stale(source, t, record) and _asks_probe(source, t, key, record)
                         if not probed:
                             record = await _request_if_stale(conn, source, t, key, record)
                     if probed:
@@ -1295,14 +1304,14 @@ async def ensure_resident(
                             else:
                                 record = await _request_if_stale(conn, source, t, key, record)
                     view.read(org_id, key, record)
-                    if _verified_since(source, key, record):
+                    if _verified_since(source, t, key, record):
                         _read_from(key, record)
                         continue
             if not _stale(source, t, record):
                 _read_from(key, record)
                 continue
             failed = record is not None and record.build_state == replica_state.FAILED
-            if failed and _old_copy_serves(source, key, record):
+            if failed and _old_copy_serves(source, t, key, record):
                 # In the retry wait: answered at once from the copy it holds, with a warning.
                 _read_old_copy(key, record)
                 refreshing = True
@@ -1321,12 +1330,12 @@ async def ensure_resident(
                 # answer from (_old_copy_serves): the read fails with the build's own error. It
                 # never reads what the failed build left.
                 raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
-            if _old_copy_serves(source, key, record):
+            if _old_copy_serves(source, t, key, record):
                 # The retry of a failed build is requested or running: not waited for.
                 _read_old_copy(key, record)
                 refreshing = True
                 continue
-            if _answers_while_refreshing(source, key, record):
+            if _answers_while_refreshing(source, t, key, record):
                 _read_from(key, record)
                 refreshing = True
                 continue

@@ -17,6 +17,14 @@ import type { AgentBlock } from "../../../api/agents";
 import { removeStored } from "../../../lib/browserStorage";
 import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 
+// In-memory idb-keyval, where a conversation is kept.
+const idb = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("idb-keyval", () => ({
+  get: vi.fn(async (k: string) => idb.get(k)),
+  set: vi.fn(async (k: string, v: unknown) => void idb.set(k, v)),
+  del: vi.fn(async (k: string) => void idb.delete(k)),
+  keys: vi.fn(async () => [...idb.keys()]),
+}));
 const auth = vi.hoisted(() => ({ capabilities: ["chat"] as string[] }));
 vi.mock("../../../context/AuthContext", async (original) => ({
   ...(await original<typeof import("../../../context/AuthContext")>()),
@@ -47,6 +55,7 @@ const OFFER = {
   suggestedQuestions: ["How did May go?"],
   chatPage: true,
   uri: "provisa://acme/sales/agents/sales_desk",
+  shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown> = {}): AgentBlock => ({
   widget,
@@ -66,6 +75,7 @@ const SETTING = {
   default: 10,
   options: [],
   setter: "person",
+  fixed: false,
   value: 10,
 };
 
@@ -83,7 +93,7 @@ let turns: Turn[];
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code });
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json(status);
+  if (url.endsWith("/admin/mcp/chat/status?agent=sales_desk")) return json(status);
   if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions")) return json({ agents: definitions });
   if (url.endsWith("/admin/agents/sales_desk"))
@@ -141,6 +151,7 @@ const version = (amount: number, changed: string, summary = "Steady.") => ({
         columns: ["region", "amount"],
         value: [{ region: "east", amount }],
         made_by: {
+          call: "c1",
           tool: "run_sql",
           statement: "SELECT 1",
           command: null,
@@ -158,6 +169,7 @@ const DONE = { type: "done" };
 
 beforeEach(() => {
   removeStored("agents.view.sales_desk");
+  idb.clear();
   auth.capabilities = ["chat"];
   page = { settings: [SETTING], page: "own", views: ["results", "chat"], layout: LAYOUT };
   status = { configured: true, reason: "" };

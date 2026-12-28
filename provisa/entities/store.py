@@ -30,7 +30,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy import delete, func, literal_column, select, update
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
@@ -318,11 +318,75 @@ async def list_entities(conn: "Connection") -> list[dict]:
     return [_entity_row(r) for r in rows]
 
 
+async def resolve_no_longer_against(conn: "Connection", name: str, *, by: str | None) -> None:
+    """REQ-2282: entity ``name`` has left service, so no type of name found in text resolves
+    against it in the org's ``text_scan`` setting, which names entities in service alone."""
+    from provisa.core.schema_org import org_settings
+    from provisa.entities.text.ner import SETTINGS_KEY, without_entity
+
+    held = org_settings.c.key == SETTINGS_KEY
+    row = (await conn.execute_core(select(org_settings.c.value).where(held))).fetchone()
+    if row is None:
+        return  # the org set none: every type is at its default, resolving against no entity
+    left = without_entity(row.value, name)
+    if left != row.value:
+        await conn.execute_core(
+            update(org_settings)
+            .where(held)
+            .values(value=left, updated_by=by, updated_at=func.now())
+        )
+
+
 async def _require(conn: "Connection", name: str) -> dict:
     entity = await get_entity(conn, name)
     if entity is None:
         raise EntityRefused(f"No entity {name!r}", "entity.not_found", name=name)
     return entity
+
+
+async def row_name(conn: "Connection", name: str, value: str) -> str | None:
+    """``value`` as entity ``name`` would hold it as a row's name; None where its name rules leave
+    nothing of it or it is a negative alias, so no row can have it."""
+    entity = await entity_for_build(conn, name)
+    norm = await normalize_value(conn, entity.name_rules, value)
+    return None if norm in entity.negative_aliases else norm
+
+
+async def add_value_sources(
+    conn: "Connection", name: str, ref: str, columns: Iterable[tuple[int, str]]
+) -> None:
+    """REQ-2281 (WHO SEES AN ENTITY'S VALUES): record ``columns`` (table id, column) as what
+    entity ``name``'s values of source ``ref`` were read from, before it holds one."""
+    held = (await _require(conn, name))["value_sources"]
+    new = [
+        {"ref": ref, "table_id": table_id, "column_name": column}
+        for table_id, column in sorted(set(columns))
+    ]
+    added = [r for r in new if r not in held]
+    if added:
+        await conn.execute_core(
+            update(entities).where(entities.c.name == name).values(value_sources=[*held, *added])
+        )
+
+
+async def refuse_chained(conn: "Connection", items: list[dict[str, str]]) -> None:
+    """Refuse a decision that leaves a canonical name it picked an alias itself: ``items`` each
+    name an ``entity``, an ``alias`` and its ``canonical`` name, already written."""
+    for name in sorted({i["entity"] for i in items}):
+        entity = await entity_for_build(conn, name)
+        for i in items:
+            if i["entity"] != name:
+                continue
+            canonical = await normalize_value(conn, entity.name_rules, i["canonical"])
+            if canonical in entity.aliases:
+                raise EntityRefused(
+                    f"{i['canonical']!r} is itself an alias of entity {name!r}, so it can not be "
+                    f"the canonical name of {i['alias']!r}",
+                    "entity.canonical_is_alias",
+                    entity=name,
+                    canonical=i["canonical"],
+                    alias=i["alias"],
+                )
 
 
 async def record_value_sources(conn: "Connection", name: str, held: Iterable[str]) -> None:
@@ -360,7 +424,7 @@ async def record_value_sources(conn: "Connection", name: str, held: Iterable[str
         entity,
         await entity_sources(conn, name),
         tables,
-        (),  # only a built-in text entity holds found names (plans.load_plans), recorded above
+        (),  # the texts its names found in text came from were recorded as they were given to it
     )
     recorded = [
         {"ref": ref, "table_id": table_id, "column_name": column}

@@ -69,6 +69,9 @@ KIND_DIRS: dict[str, str] = {
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
     "agents": "agents",  # REQ-2465
+    # REQ-1003: a trigger is a definition of the model, so it travels in the tree: a load clears
+    # every table of its scope and writes back what the tree holds.
+    "scheduled_triggers": "triggers",
 }
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
@@ -240,7 +243,8 @@ def _assignments_for(
         carried["owner_role_id"] = row["role_id"]
         carried["owner_metric_name"] = row["metric_name"]
         carried["owner_agent_name"] = row["agent_name"]  # REQ-2465: an AGENT tag's, the agent's
-        carried["owner_domain_id"] = None
+        # REQ-1375 (amended 2026-12-08): a DOMAIN tag's file is the domain's (domain.yaml).
+        carried["owner_domain_id"] = row["domain_id"] if row["object_type"] == "domain" else None
         carried["owner_rule_tag_id"] = None
         if row["rls_rule_id"] is not None:
             # A ROW RULE tag is written where its rule is, beside it: the file of the rule's
@@ -307,7 +311,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 rls_by_domain.get(row["id"], []),
                 table="rls_rules",
             ),
-            tags=Child(  # REQ-2208: tags on the domain's row rules
+            tags=Child(  # the domain's own tags, and (REQ-2208) its row rules'
                 "at",
                 OWNER_KEYS,
                 tagged_by_domain.get(row["id"], []),
@@ -615,6 +619,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         (org.materialized_views, "id"),
         (org.stores, "id"),  # REQ-1922: one file per store (its URL stays behind, a binding)
         (org.org_regions, "id"),  # REQ-1921: one file per region the org selects
+        (org.scheduled_triggers, "id"),  # REQ-1003: one file per trigger
     ):
         for row in await _rows(conn, table, schema):
             tree[kind_path(KIND_DIRS[table.name], row[key])] = entity(table.name, row)

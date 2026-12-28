@@ -14,6 +14,7 @@ terms -- so each query is checked by what it returns."""
 
 # Requirements: REQ-2135, REQ-2141
 
+import collections
 import dataclasses
 
 import math
@@ -1230,9 +1231,313 @@ def test_exists_beside_another_filter_is_read_as_well(con):
     assert [r["n"] for r in rows] == ["Bo"]
 
 
+def _pairs(rows: list[dict], a: str, b: str) -> list[tuple]:
+    return sorted(((r[a], r[b]) for r in rows), key=lambda t: (t[0], t[1] is None, t[1]))
+
+
+@pytest.mark.parametrize(
+    ("test", "kept"),
+    [("FILTER EXISTS", {"Ann": 2}), ("FILTER NOT EXISTS", {"Bo": 3}), ("MINUS", {"Bo": 3})],
+)
+def test_an_exists_inside_an_optional_is_read(con, test, kept):
+    """Ann knows Bo, who knows Cy; Bo knows Cy, who knows no one. The OPTIONAL binds ?k only where
+    its EXISTS, NOT EXISTS or MINUS holds, and every person answers once."""
+    rows = _answer(
+        con,
+        f"SELECT ?n ?k WHERE {{ ?s p:name ?n OPTIONAL {{ ?s rel:KNOWS ?k {test} "
+        "{ ?k rel:KNOWS ?j } } }",
+    )
+    want = [(n, _person(kept[n]) if n in kept else None) for n in ("Ann", "Bo", "Cy", "Di")]
+    assert _pairs(rows, "n", "k") == want
+
+
+def test_an_exists_inside_an_optional_keeps_one_row_per_unmatched_solution(con):
+    """Acme employs Ann (41) and Bo (35), Beta employs Cy (29), Corp no one: only Ann is over 40."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?s WHERE { ?c c:name ?n OPTIONAL { ?s rel:WORKS_AT ?c "
+        "FILTER EXISTS { ?s p:age ?a FILTER(?a > 40) } } }",
+    )
+    assert _pairs(rows, "n", "s") == [("Acme", _person(1)), ("Beta", None), ("Corp", None)]
+
+
+def test_an_optional_filter_of_an_exists_and_a_condition_reads_both(con):
+    """Ann (41) and Bo (35) are over 30 and know someone; Cy (29) is not over 30."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?s WHERE { ?c c:name ?n OPTIONAL { ?s rel:WORKS_AT ?c ; p:age ?a "
+        "FILTER(?a > 30 && EXISTS { ?s rel:KNOWS ?k }) } }",
+    )
+    assert _pairs(rows, "n", "s") == [
+        ("Acme", _person(1)),
+        ("Acme", _person(2)),
+        ("Beta", None),
+        ("Corp", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("test", "unmatched"),
+    [
+        ("FILTER EXISTS", ["Cy", "Di"]),
+        ("FILTER NOT EXISTS", ["Ann", "Bo"]),
+        ("MINUS", ["Ann", "Bo"]),
+    ],
+)
+def test_an_exists_inside_an_optional_variable_predicate_is_read(con, test, unmatched):
+    """The OPTIONAL reads each predicate of ?s where ?s knows someone (Ann, Bo), or where it
+    knows no one (Cy, Di); the others answer it unmatched."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ ?s ?p ?o {test} {{ ?s rel:KNOWS ?k }} }} "
+        "FILTER(!BOUND(?p)) }",
+    )
+    assert sorted(r["n"] for r in rows) == unmatched
+
+
+@pytest.mark.parametrize(
+    ("test", "counts"),
+    [("FILTER EXISTS", {"Ann": 7, "Bo": 7}), ("FILTER NOT EXISTS", {"Cy": 6, "Di": 4})],
+)
+def test_an_exists_beside_an_optional_variable_predicate_is_read(con, test, counts):
+    """A solution per triple of ?s, its two classes each one: Ann and Bo know someone and have an
+    age and an employer (7 each), Cy has an age and an employer (6), Di neither (4)."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ ?s ?p ?o }} {test} {{ ?s rel:KNOWS ?k }} }}",
+    )
+    assert collections.Counter(r["n"] for r in rows) == counts
+
+
+@pytest.mark.parametrize(
+    ("test", "names"),
+    [
+        ("FILTER EXISTS", ["Ann"]),
+        ("FILTER NOT EXISTS", ["Bo", "Cy", "Di"]),
+        ("MINUS", ["Bo", "Cy", "Di"]),
+    ],
+)
+def test_an_exists_reads_the_term_a_values_row_in_the_group_gives(con, test, names):
+    """VALUES inside the group gives ?k Bo before the FILTER reads it: only Ann knows Bo."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ VALUES ?k {{ <{_person(2)}> }} ?s p:name ?n "
+        f"{test} {{ ?s rel:KNOWS ?k }} }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+@pytest.mark.parametrize(
+    ("test", "names"), [("FILTER EXISTS", ["Ann", "Bo"]), ("FILTER NOT EXISTS", ["Cy", "Di"])]
+)
+def test_an_exists_does_not_read_a_values_row_after_the_group(con, test, names):
+    """A VALUES after the WHERE joins its solutions once the FILTER has read them (SPARQL 1.1,
+    18.2.4.3): ?k is unbound in the EXISTS, which holds of anyone who knows someone."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s rel:KNOWS ?k }} }} "
+        f"VALUES ?k {{ <{_person(2)}> }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+@pytest.mark.parametrize(
+    ("test", "names"), [("FILTER EXISTS", ["Ann"]), ("FILTER NOT EXISTS", ["Cy"])]
+)
+def test_an_exists_reads_the_subject_a_values_row_after_the_group_gives(con, test, names):
+    """VALUES ?s gives Ann and Cy, each still the EXISTS's ?s: Ann knows someone, Cy no one."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s rel:KNOWS ?x }} }} "
+        f"VALUES ?s {{ <{_person(1)}> <{_person(3)}> }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+def test_minus_reads_the_subject_a_values_row_in_the_group_gives(con):
+    """VALUES ?s gives Ann and Cy; Ann knows someone, so MINUS removes her."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ VALUES ?s {{ <{_person(1)}> <{_person(3)}> }} ?s p:name ?n "
+        "MINUS { ?s rel:KNOWS ?k } }",
+    )
+    assert [r["n"] for r in rows] == ["Cy"]
+
+
+def test_an_exists_does_not_read_a_variable_a_later_pattern_binds(con):
+    """The FILTER reads the group's solutions alone: ?k in the EXISTS is its own, not the ?k the
+    joined group binds (SPARQL 1.1, 18.6). Only Ann knows someone (Bo) who knows someone (Cy); Ann
+    does not know Cy, yet the EXISTS holds of her."""
+    rows = _answer(
+        con,
+        "SELECT ?n WHERE { { ?s p:name ?n FILTER EXISTS { ?s rel:KNOWS ?k } } "
+        "{ ?s rel:KNOWS ?m . ?m rel:KNOWS ?k } }",
+    )
+    assert [r["n"] for r in rows] == ["Ann"]
+
+
+def test_an_exists_reads_each_values_row_with_its_own_object(con):
+    """Each VALUES row opens its own constant object of the EXISTS's variable predicate: Ann (41)
+    and Bo (35) have an age and know someone, so ?k Bo and ?k Cy are each known by someone."""
+    rows = _answer(
+        con,
+        "SELECT ?m WHERE { ?k p:name ?m FILTER EXISTS { ?s p:age ?g ; ?q ?k } } "
+        f"VALUES ?k {{ <{_person(2)}> <{_person(3)}> }}",
+    )
+    assert sorted(r["m"] for r in rows) == ["Bo", "Cy"]
+
+
+@pytest.mark.parametrize(
+    ("test", "names"),
+    [
+        ("FILTER EXISTS", ["Ann", "Cy", "Di"]),
+        ("FILTER NOT EXISTS", ["Bo"]),
+        ("MINUS", ["Bo", "Cy", "Di"]),
+    ],
+)
+def test_a_variable_only_an_optional_binds_is_the_patterns_own_where_unbound(con, test, names):
+    """?k is Bo for Ann (Bo knows Cy), Cy for Bo (Cy knows no one), unbound for Cy and Di. Where
+    it is unbound an EXISTS reads it as its own, which someone matches (SPARQL 1.1, 18.6), and a
+    MINUS shares no variable, removing nothing (18.5)."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ ?s rel:KNOWS ?k }} "
+        f"{test} {{ ?k rel:KNOWS ?j }} }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+def test_a_minus_sharing_a_bound_variable_beside_an_unbound_one_reads_the_bound_one(con):
+    """MINUS shares ?s and ?k with the solutions. Ann's ?k (Bo) works at her employer: removed.
+    Bo's ?k (Cy) does not: kept. Cy's ?k is unbound, so ?s alone decides, and Cy works somewhere:
+    removed. Di works nowhere: kept."""
+    rows = _answer(
+        con,
+        "SELECT ?n WHERE { ?s p:name ?n OPTIONAL { ?s rel:KNOWS ?k } "
+        "MINUS { ?s rel:WORKS_AT ?c . ?k rel:WORKS_AT ?c } }",
+    )
+    assert sorted(r["n"] for r in rows) == ["Bo", "Di"]
+
+
+def test_a_minus_whose_optional_binds_a_variable_of_the_group_is_refused_by_name(con):
+    with pytest.raises(SparqlRefused, match="A MINUS whose OPTIONAL binds a variable"):
+        _answer(
+            con,
+            "SELECT ?n WHERE { ?s p:name ?n ; p:age ?a "
+            "MINUS { ?s rel:KNOWS ?k OPTIONAL { ?k p:age ?a } } }",
+        )
+
+
+def test_an_optional_whose_subject_a_bind_makes_a_literal_matches_nothing(con):
+    rows = _answer(
+        con, 'SELECT ?n ?a WHERE { ?s p:name ?n BIND("x" AS ?v) OPTIONAL { ?v p:age ?a } }'
+    )
+    assert _pairs(rows, "n", "a") == [("Ann", None), ("Bo", None), ("Cy", None), ("Di", None)]
+
+
+@pytest.mark.parametrize(("test", "count"), [("FILTER EXISTS", 4), ("FILTER NOT EXISTS", 0)])
+def test_an_exists_holding_of_every_row_keeps_each(con, test, count):
+    rows = _answer(con, f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s a ?c }} }}")
+    assert len(rows) == count
+
+
 def test_in_an_empty_list_holds_of_nothing(con):
     """``IN ()`` is false and ``NOT IN ()`` true (SPARQL 1.1, 17.4.1.9): rdflib reads the empty
     list as rdf:nil, a list of no item."""
     assert _answer(con, "SELECT ?n WHERE { ?s p:name ?n FILTER(?n IN ()) }") == []
     rows = _answer(con, "SELECT ?n WHERE { ?s p:name ?n FILTER(?n NOT IN ()) }")
     assert sorted(r["n"] for r in rows) == ["Ann", "Bo", "Cy", "Di"]
+
+
+#: The W3C SPARQL 1.1 syntax-query tests of FILTER EXISTS / NOT EXISTS over the open pattern
+#: (syntax-not-exists-01..03, syntax-exists-01/02), each with whether it keeps every triple.
+_EXISTS_OF_THE_OPEN_PATTERN = {
+    "syntax-not-exists-01": ("SELECT * { ?s ?p ?o FILTER(NOT EXISTS{?s ?p ?o}) }", False),
+    "syntax-not-exists-02": ("SELECT * { ?s ?p ?o FILTER NOT EXISTS{?s ?p ?o} }", False),
+    "syntax-not-exists-03": ("SELECT * { ?s ?p ?o FILTER(true && NOT EXISTS{?s ?p ?o}) }", False),
+    "syntax-exists-01": ("SELECT * { ?s ?p ?o FILTER(EXISTS{?s ?p ?o}) }", True),
+    "syntax-exists-02": ("SELECT * { ?s ?p ?o FILTER EXISTS{?s ?p ?o} }", True),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_EXISTS_OF_THE_OPEN_PATTERN))
+def test_an_exists_of_the_group_own_triple_reads_no_subject_rows(name, monkeypatch):
+    """``?s ?p ?o FILTER EXISTS { ?s ?p ?o }``: each solution of the group matches its own
+    pattern, so EXISTS keeps every triple and NOT EXISTS none, reading nothing again -- over a
+    table with no registered key too, whose subject's rows a read past the lone triple joins,
+    which the guard refuses (V002). The ontology's table of each table is such a table, and every
+    role reads it (REQ-2135, REQ-2167)."""
+    from tests.unit import test_sparql_variable_predicate_positions as positions
+
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", positions.BASE)
+    query, kept = _EXISTS_OF_THE_OPEN_PATTERN[name]
+    model = positions._model(keyed=False)
+    everything = model.answer("SELECT * { ?s ?p ?o }")
+    assert everything
+    compiled = compile_sparql(query, model.vocab, model.graph)
+    if not kept:
+        assert compiled.empty and compiled.empty_row is None
+        return
+    sql, _ = model.semantic_sql(query)
+    assert [v.message for v in model.violations(sql) if v.code == "V002"] == []
+    names = ("s", "p", "o")
+    assert positions._rows(model.answer(query), *names) == positions._rows(everything, *names)
+
+
+# --- a class term over several tables (REQ-2163): a property only some of them have ----------
+
+#: Person and Company are both of the class term "Party"; each column keeps its own IRI.
+_PARTY = Grounding(class_terms={"Person": "Party", "Company": "Party"})
+
+
+def test_an_optional_property_of_one_table_leaves_the_other_tables_rows(con):
+    """The query a class term's pill writes: a column per property of every table it grounds."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?a ?cn WHERE { ?s a term:Party . OPTIONAL { ?s p:name ?n } "
+        "OPTIONAL { ?s p:age ?a } OPTIONAL { ?s c:name ?cn } } LIMIT 25",
+        _PARTY,
+    )
+    assert sorted((r["n"] or "", r["a"] or 0, r["cn"] or "") for r in rows) == [
+        ("", 0, "Acme"),
+        ("", 0, "Beta"),
+        ("", 0, "Corp"),
+        ("Ann", 41, ""),
+        ("Bo", 35, ""),
+        ("Cy", 29, ""),
+        ("Di", 0, ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    "optionals, answered",
+    [
+        ("OPTIONAL { ?s p:name ?n } FILTER(!BOUND(?n))", [None] * 3),
+        ("OPTIONAL { ?s p:name ?n } FILTER(?n = 'Ann')", ["Ann"]),
+        ("OPTIONAL { ?s p:name ?n } OPTIONAL { ?s c:name ?n }", "Acme Ann Beta Bo Corp Cy Di"),
+        ("OPTIONAL { ?s p:name ?n ; ?p ?o FILTER(?o = 41) }", [None] * 6 + ["Ann"]),
+        ("OPTIONAL { ?s rel:WORKS_AT ?c . ?c c:name ?n }", [None] * 4 + ["Acme", "Acme", "Beta"]),
+    ],
+)
+def test_what_an_optional_with_no_class_to_match_binds_is_unbound(con, optionals, answered):
+    rows = _answer(con, f"SELECT ?n WHERE {{ ?s a term:Party . {optionals} }}", _PARTY)
+    expected = answered.split() if isinstance(answered, str) else answered
+    assert sorted(r["n"] or "" for r in rows) == sorted(n or "" for n in expected)
+
+
+@pytest.mark.parametrize(
+    "tested, count",
+    [
+        ("FILTER EXISTS { ?s p:name ?n }", 4),
+        ("FILTER NOT EXISTS { ?s p:name ?n }", 3),
+        ("MINUS { ?s p:age 41 }", 6),
+    ],
+)
+def test_a_tested_pattern_with_no_class_to_match_never_matches(con, tested, count):
+    rows = _answer(con, f"SELECT ?s WHERE {{ ?s a term:Party . {tested} }}", _PARTY)
+    assert len(rows) == count
+
+
+def test_an_optional_whose_nodes_could_be_of_several_classes_is_still_refused(con):
+    with pytest.raises(SparqlRefused, match="could be of several classes"):
+        _answer(con, "SELECT ?x WHERE { ?s a term:Party . OPTIONAL { ?x a term:Party } }", _PARTY)

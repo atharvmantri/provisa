@@ -299,6 +299,9 @@ class Grounding:
     #: An attribute read through this table's lookup of another: ``column_name`` is then the
     #: referencing column.
     lookup: Lookup | None = None
+    #: REQ-2378: a computed column's expression over its table's stored columns, which the source
+    #: holds no column of; None for a stored column.
+    formula: exp.Expr | None = None
 
     @property
     def source_ref(self) -> str:
@@ -735,15 +738,25 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
         if first.dating_column is None
         else cast(func("max", quoted_col(first.dating_column)), "TIMESTAMP")
     )
+    # REQ-2378: a computed column is read by its expression, under its name, as a stored one is.
+    formulas = {g.column_name: g.formula for g in groundings if g.formula is not None}
+
+    def value(column: str) -> exp.Expr:
+        formula = formulas.get(column)
+        return quoted_col(column) if formula is None else formula.copy()
+
     rows = select(
         [
-            *(quoted_col(c) for c in columns),
+            *(
+                exp.alias_(value(c), c, quoted=True) if c in formulas else quoted_col(c)
+                for c in columns
+            ),
             aliased(dated, "seen_at"),
             aliased(row_key_expr(entity.name, first.table_name, first.key_columns), "row_key"),
         ],
         first.table_ref.copy(),
     )
-    rows.set("group", exp.Group(expressions=[quoted_col(c) for c in columns]))
+    rows.set("group", exp.Group(expressions=[value(c) for c in columns]))
 
     def observed(
         column: str,
@@ -1413,7 +1426,8 @@ class Resolution:
                 "role": lit(REFUSED_ROLE),
                 "key_space": lit(DISAGREE),
                 "raw_value": c("k.canonical"),
-                "norm_value": c("k.canonical"),
+                # The entity the refused row names (crosswalk.refused_observations).
+                "norm_value": lit(self.entity.name),
                 "canonical": c("k.norm_value"),
             }
             out.append(
@@ -3154,9 +3168,6 @@ class Resolution:
         hub = self.targets.hub_table(e.name)
         ts = cast(lit(self.now), "TIMESTAMP")
 
-        def staged() -> exp.Select:
-            return query([c("hub_key")], self._t("hub"))
-
         def unheld_by(table: exp.Table) -> exp.Not:
             """No row of ``table`` has the hub row's key. NOT EXISTS, never NOT IN, which
             PostgreSQL reads once per hub row where the keys outgrow its memory for hashing."""
@@ -3167,20 +3178,12 @@ class Resolution:
         sets: list[tuple[str, exp.Expr]] = [
             ("last_seen", ts),
             ("retired", boolean(False)),
-            *(
-                (
-                    name,
-                    exp.Subquery(
-                        this=query(
-                            [c(f"s.{name}")],
-                            self._t("hub", "s"),
-                            where=eq(c("s.hub_key"), col_of(hub, "hub_key")),
-                        )
-                    ),
-                )
-                for name in shown
-            ),
+            *((name, c(f"s.{name}")) for name in shown),
         ]
+        # One joined update: each staged row brought to its hub row by the join, never by a
+        # subquery a hub row, which PostgreSQL runs once per hub row over the whole stage.
+        restaged = update(hub.copy(), sets, eq(c("s.hub_key"), col_of(hub, "hub_key")))
+        restaged.set("from_", exp.From(this=self._t("hub", "s")))
         added = query(
             [
                 *_cs(*(f"s.{name}" for name in ("hub_key", *shown))),
@@ -3201,7 +3204,7 @@ class Resolution:
             # REQ-2394: a row under a key no identity holds is of no build that keys hub rows as
             # this one does: a derived row, replaced, never served under that key again.
             delete(hub.copy(), unheld_by(self._held(HUB_KEYS))),
-            update(hub.copy(), sets, in_query(col("hub_key"), staged())),
+            restaged,
             update(
                 hub.copy(),
                 [("retired", boolean(True))],

@@ -13,9 +13,11 @@ Rules:
   V005 – Masked columns must not appear in WHERE or HAVING clauses (prevents plaintext inference).
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
-          engine's internals or its host filesystem, not governed data.
+          engine's internals or its host filesystem, not governed data. Nor does a statement the
+          role wrote name a registered table's row type (row_types).
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
-          of one of the product's own (transpiler.server_functions).
+          of one of the product's own (transpiler.server_functions), or of ``fail`` with more
+          than one argument, which names the error it raises.
   V008 – No name of Provisa's own (``_provisa_...``) for a table, a column, a CTE or an output.
 
 Security model / layer responsibilities:
@@ -64,6 +66,7 @@ from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.name_binding import NameNotBound, bind_written_columns
 from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, model_columns
+from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
@@ -560,6 +563,7 @@ def _violations(
     violations: list[ValidationViolation] = []
     violations += _check_registered_relations(tree, gov_ctx, ctx, table_functions, view_commands)
     violations += _check_unreadable_shapes(tree, gov_ctx)
+    violations += _check_row_types(tree, gov_ctx, ctx)
 
     tables = table_indexes(ctx)
     domain_access: list[str] = role["domain_access"]
@@ -642,9 +646,15 @@ def _postgres_own(tbl: exp.Table) -> bool:
 
 
 def _client_call(target: exp.Expr, table_functions: Collection[str]) -> bool:
-    """Whether the call ``target`` is, by its name, one of ``table_functions``."""
+    """Whether the call ``target`` is, by its name, one of ``table_functions``. PostgreSQL's own
+    is matched as PostgreSQL reads the name: quoted, exactly, so ``"JSONB_EACH"`` is another
+    function."""
     if isinstance(target, exp.Anonymous):
-        return target.name.lower() in table_functions
+        name = target.name.lower()
+        quoted = isinstance(target.this, exp.Identifier) and target.this.quoted
+        if quoted and target.name != name and name in _postgres_functions():
+            return False
+        return name in table_functions
     written = _TYPED_TABLE_FUNCTIONS.get(type(target))
     return written is not None and written in table_functions
 
@@ -929,6 +939,22 @@ def _check_registered_relations(  # REQ-001, REQ-266
                 ValidationViolation("V006", f"Relation {ref!r} is not a registered table")
             )
     return violations
+
+
+def _check_row_types(  # REQ-039
+    tree: exp.Expr, gov_ctx: GovernanceContext, ctx: CompilationContext
+) -> list[ValidationViolation]:
+    """V006 for each registered table's row type a role's own statement names
+    (:func:`~provisa.compiler.row_types.row_types_named`). A statement a surface built casts to
+    its columns' own types, and a view's body is its administrator's: neither is the role's. The
+    refusal does not say what the type is of: the table may be one the role is not to know of."""
+    if not gov_ctx.role_wrote:
+        return []
+    return [
+        ValidationViolation("V006", f"Type {node.sql(dialect='postgres')} is not served")
+        for node in row_types_named(tree, ctx)
+        if not _in_view_body(node)
+    ]
 
 
 def _check_unreadable_shapes(  # REQ-039
@@ -1444,6 +1470,8 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
             tbl_ref = col.table
             col_name = col.name
             if _names_no_relation(col, scopes):
+                if _reads_a_returned_row(col):
+                    continue  # the target's row, governed as the target (stage2._returned_rows)
                 violations.append(_no_relation_violation(col))
                 continue
             if col_name in SERVED_WITH_EVERY_TABLE:
@@ -1902,6 +1930,21 @@ def _names_no_relation(col: exp.Column, scopes: dict[int, set[str]]) -> bool:  #
     return True
 
 
+def _reads_a_returned_row(col: exp.Column) -> bool:  # REQ-039
+    """Whether ``col``, qualified by a name no relation round it goes by, reads ``old`` or ``new``
+    of a write whose RETURNING it stands in: the row before the write or after it (PostgreSQL
+    18), which no FROM names."""
+    said = col.args.get("table")
+    if not isinstance(said, exp.Identifier) or col.args.get("db") is not None:
+        return False
+    if (said.name if said.quoted else said.name.lower()) not in ("old", "new"):
+        return False
+    returning = col.find_ancestor(exp.Returning)
+    return returning is not None and isinstance(
+        returning.parent, (exp.Update, exp.Delete, exp.Insert, exp.Merge)
+    )
+
+
 def _no_relation_violation(col: exp.Column) -> ValidationViolation:
     written = col.sql(dialect="postgres")
     return ValidationViolation(
@@ -1944,7 +1987,12 @@ def _check_xml_mappings(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-216
 _NOT_SERVED = {
     "server": "it reads or acts on its server, outside the tables a statement is governed by",
     "own": "it is the product's own",
+    "named": "with more than one argument it raises an error under a name the statement chooses",
 }
+#: A function that raises an error of the code its first argument gives (Trino's ``fail(code,
+#: message)``): the name of that error is what a source's error is told by, so a statement could
+#: choose it by a row's value.
+_NAMES_ITS_ERROR = "fail"
 
 
 def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-001
@@ -1958,7 +2006,8 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
     the product's own inside a view's body is governance's (a mask on the view's own table,
     mv.view_read._with_own_rules) or the administrator's, marked where it was expanded
     (``view_expand.VIEW_MARK``), which no statement a role writes can name. The XML mappings are
-    refused by their own rule (:func:`_check_xml_mappings`)."""
+    refused by their own rule (:func:`_check_xml_mappings`). ``fail`` with more than one argument is
+    refused wherever it is called: it raises an error under the name its code gives."""
     names_a_table = any(
         isinstance(tbl.this, exp.Identifier) and not names_a_cte_in_scope(tbl)
         for tbl in tree.find_all(exp.Table)
@@ -1971,6 +2020,8 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
             continue
         if why is not None and name not in MAPPINGS:
             refused[name] = why
+        elif name == _NAMES_ITS_ERROR and len(call.expressions) > 1:
+            refused[name] = "named"
     return [
         ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
         for name, why in sorted(refused.items())

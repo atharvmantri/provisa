@@ -37,6 +37,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveAgentDefinition",
     "previewAgentPage",
     "deleteAgentDefinition",
+    // A data widget's rows, read (REQ-2465); an answer put on an agent's page.
+    "fetchWidgetRows",
+    "addAnswerToPage",
   ],
   // The access reviews.
   "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
@@ -154,8 +157,6 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "components/graph/useSparqlExplorer.ts": ["askTriples"],
   // A translated query.
   "components/graph3d/ontologyCypher.ts": ["cypherAsSparql"],
-  // A chat turn; what its tools change is read again by pollyWrites.ts.
-  "hooks/useMcpChat.ts": ["streamOnce"],
   // Wakes the engine.
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.
@@ -194,6 +195,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
+    // The SQL of a suggested view and its counts: read, not saved.
+    "chooseMdmReadings",
+    "previewMdmMapping",
     // People, their accounts and roles, and the orgs.
     "updateProfile",
     "deleteSandboxAccount",
@@ -240,9 +244,11 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "runSqlEach",
     "explainSql",
     "convertSql",
+    // The SQL page's Canvas (REQ-2429): a statement read and rewritten, nothing run.
+    "fetchSqlCanvas",
+    "editSqlCanvas",
     "nlToSql",
     "executeQuery",
-    "submitNlQuery",
     "fetchNlExamples",
     "importOssie", // proposals; each accepted one is registered by its own mutation
     "checkMasks",
@@ -255,6 +261,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveDiscoveryScoreFilter",
     "saveDiscoveryThreshold",
     "clearRejectedCandidates",
+    // A table defined in its source's mapping (REQ-2234), refused once registered: registering it
+    // afterwards is what changes a table.
+    "defineSourceTable",
     // The deployment's settings.
     "setFederationEngine",
     "setOrgEngine",

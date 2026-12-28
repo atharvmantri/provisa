@@ -144,6 +144,8 @@ class SourceDescriptor:
     runs_with_write: bool = False
     #: The write statement forms its own SQL refuses, beside its route's (REQ-1981, REQ-2000).
     write_refused_forms: frozenset[str] = frozenset()
+    #: Which of ``order`` (ORDER BY) and ``limit`` its own UPDATE and DELETE take (REQ-2074).
+    write_row_bounds: frozenset[str] = frozenset()
 
     # --- What its configuration takes ------------------------------------------------------
     #: Each table carries the query that produces its rows (REQ-1668, REQ-1683).
@@ -176,6 +178,10 @@ class SourceDescriptor:
     #: ``federation_hints``, which say its brand), no tags for a source of no brand. None: the
     #: type carries no brand that supplies any.
     brand_tags: Callable[[Any, Any], Any] | None = None
+    #: REQ-2495: the models of a BI tool it reads, for discovery to propose from:
+    #: ``module:callable``, the callable ``async (state, source_id) -> tuple[BIModel, ...]``
+    #: (provisa/discovery/bi_model.py). None: it reads no BI model.
+    bi_models: str | None = None
 
 
 def _declaring_modules() -> list[str]:

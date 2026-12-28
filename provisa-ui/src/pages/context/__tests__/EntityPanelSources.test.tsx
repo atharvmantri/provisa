@@ -10,7 +10,7 @@
 // form keeps the field so a steward can add them).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "../../../test-utils/render";
+import { render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, TermGrounding } from "../../../api/entities";
 
@@ -97,6 +97,7 @@ const EMAIL: TermGrounding = {
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  attribute: false,
   references: null,
 };
 
@@ -304,5 +305,61 @@ describe("EntityPanel Sources tab", () => {
     await userEvent.click(screen.getByTestId("entity-edit-party"));
     const form = await screen.findByTestId("entity-edit-form");
     expect(within(form).getByLabelText("Canonical sources")).toBeInTheDocument();
+  });
+});
+
+describe("the Attribute choice (REQ-2281)", () => {
+  it("offers Attribute for a column left out and sends it once chosen (REQ-2281)", async () => {
+    // Amended 2026-12-27, ATTRIBUTE IS A CHOICE.
+    const SPECIALTY = {
+      ...EMAIL,
+      table_id: 3,
+      table_name: "vets",
+      column_name: "specialty",
+      role: null,
+      key_space: null,
+      suggested: { role: "name", key_space: null },
+      source: false,
+      not_a_source: "withdrawn",
+      attribute: true,
+    } as const;
+    const CLINIC = {
+      ...SPECIALTY,
+      column_name: "clinic",
+      not_a_source: "role_unconfirmed" as const,
+    };
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...PARTY,
+      can_edit: true,
+      groundings: [EMAIL, SPECIALTY, CLINIC],
+    });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    api.confirmGroundingRole.mockResolvedValue({ entities: ["party"] });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
+    await user.click(await screen.findByTestId("entity-edit-party"));
+    const kept = "Attribute (value kept, not matched)";
+    const role = await screen.findByTestId("entity-edit-role-3.specialty");
+    expect(role).toHaveValue("Leave out");
+    expect(screen.getByTestId("entity-edit-role-3.clinic")).toHaveValue(kept);
+    await user.click(role);
+    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
+    expect(
+      within(listbox as HTMLElement)
+        .getAllByRole("option", { hidden: true })
+        .map((o) => o.textContent),
+    ).toEqual(["Name", "Identifier", "Alias", kept, "Leave out"]);
+    await user.click(
+      within(listbox as HTMLElement).getByRole("option", { name: kept, hidden: true }),
+    );
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
+    expect(api.confirmGroundingRole.mock.calls).toEqual([
+      [3, "specialty", { role: "attribute", key_space: null, separator: null }],
+    ]);
+    expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
   });
 });

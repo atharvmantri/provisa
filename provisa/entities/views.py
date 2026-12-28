@@ -547,6 +547,15 @@ def _order(table_name: str) -> tuple[int, str]:
 
 
 async def sync(conn: "Connection") -> bool:
+    """:func:`_sync`, a change of the model whoever runs the build: a save's or a load's scope is
+    joined, and a worker reloading another's change opens its own (REQ-1524)."""
+    from provisa.core import model_change
+
+    async with model_change.scope("entity views follow the model"):
+        return await _sync(conn)
+
+
+async def _sync(conn: "Connection") -> bool:
     """Register each entity view the model declares, and remove each it no longer declares. A
     view registered with the same definition, alias and domain keeps its registration, its grants
     brought to the org's role set (:func:`_regrant`). True when a registration or a grant

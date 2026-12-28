@@ -93,7 +93,9 @@
     "crosswalkTitle": "未套用的 MDM 對照列",
     "crosswalkCount": "未套用的列",
     "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，{{record}}",
+    "crosswalkRowNoEntity": "{{domain}} 中無實體：{{table}}，{{record}}",
     "crosswalkReason": {
+      "unknown_entity": "未指向任何在用的實體（主 ID {{master}}）",
       "no_master_id": "沒有主 ID",
       "unknown_table": "沒有該名稱的資料表為此實體提供資料（主 ID {{master}}）",
       "unknown_columns": "資料表中沒有這些欄（主 ID {{master}}）",

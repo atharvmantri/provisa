@@ -69,10 +69,11 @@ from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._logs_source import logs_notes
-from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+from provisa.api.admin._metric_compile import MetricCheck, metric_refusal, table_save_reads
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
 from provisa.compiler.metric_expand import MetricNotCompiled
@@ -2845,7 +2846,10 @@ def _validate_source_load_management(input: SourceInput) -> "MutationResult | No
             "max_live_concurrency must be 1 or more (leave it empty for no cap; to stop live "
             "reads use replicate 0 (always) or load_protected)",
         )
-    if input.type == "postgresql" and _engine_name() == "duckdb":
+    from provisa.federation.connector_duckdb import PG_FORK_TYPES
+
+    # REQ-2488: a fork read through the postgres scanner has its pool sized as PostgreSQL's.
+    if (input.type == "postgresql" or input.type in PG_FORK_TYPES) and _engine_name() == "duckdb":
         # REQ-1909: the DuckDB engine divides the cap over the workers' connection pools, so a cap
         # below the worker count is refused here, at save, rather than at the next attach.
         from provisa.federation.connector_duckdb import PoolCapBelowWorkers, pg_pool_max_connections
@@ -3479,6 +3483,21 @@ async def _set_table_withdrawn(
     )
 
 
+def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
+    """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
+    is written from it (Trino, Elasticsearch); None for another."""
+    from provisa.codesource.builtin import reached_of
+
+    row = {
+        "host": input.host,
+        "port": input.port,
+        "database": input.database,
+        "username": input.username,
+        "password_ref": password_ref,
+    }
+    return reached_of(input.type, row)
+
+
 async def _set_source_withdrawn(
     info: StrawberryInfo, source_id: str, withdrawn: bool, region: str | None
 ) -> MutationResult:  # REQ-1921
@@ -3999,8 +4018,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             return _join_refusal
         # A source created here is given no address of its own: SourceInput carries none (a
         # configuration's is on its row, written into its code at its first build).
-        _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267
-            input.id, input.type, _mapping, input.path, base_url=None
+        _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267, REQ-2486
+            input.id,
+            input.type,
+            _mapping,
+            input.path,
+            base_url=None,
+            reached=_reached(input, password_ref),
         )
         if _code_refusal is not None:
             return _code_refusal
@@ -4431,6 +4455,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _stored_mapping,
                 input.path,
                 base_url=existing["base_url"],
+                reached=_reached(input, password_ref),  # REQ-2486
             )
             if _code_refusal is not None:
                 return _code_refusal
@@ -5772,7 +5797,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _read_at is None:
             return version_missing(input)  # REQ-2307
         from provisa.api.admin._left_out import keep_left_out, null_setting, register_left_out
-        from provisa.api.admin._table_ops import land_transform_view
+        from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
         from provisa.api.admin._table_settings import null_refused
         from provisa.core.repositories import table as table_repo
 
@@ -5791,6 +5816,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             register_left_out(input)
         else:
             _kept_metrics = keep_left_out(input, _stored)
+        _pivot_refused = await write_out_pivots(pool, input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
         columns, _col_err = await _build_columns_for_input(pool, input)
         if _col_err is not None:
@@ -5842,7 +5870,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)
                 async with _conn.transaction():
-                    _compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                    # REQ-2438: the metrics that read the table, by its names before and after.
+                    _compiled = await MetricCheck.begin(
+                        _conn,
+                        await table_save_reads(
+                            _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                        ),
+                    )
                     from provisa.api.admin.domain_guard import (
                         require_current_domain,
                         require_move_rules,
@@ -6009,6 +6043,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model.row_materialize,
                             model.replicate,
                             model.load_protected,
+                            model.freshness_gate,
                         ),
                     )
                     if _ttl_refusal is not None:
@@ -6142,6 +6177,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=str(_shape),
                                 code=_shape.code,
                                 params=dict(_shape.params),
+                            )
+                        )
+                    except ViewCallsAgent as _calls:
+                        # REQ-2478: a view calls no agent; refused at save, naming both.
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False,
+                                message=str(_calls),
+                                code=_calls.code,
+                                params=dict(_calls.params),
                             )
                         )
                     except table_repo.ViewLoopRefused as _loop:
@@ -7428,6 +7473,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.row_materialize,
                     registered_tables.c.replicate,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             _t_row = _t.fetchone()
@@ -7444,6 +7490,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         _t_row.row_materialize,
                         _t_row.replicate,
                         _t_row.load_protected,
+                        _t_row.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -7622,6 +7669,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.materialize,
                     registered_tables.c.row_materialize,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             row = _row.fetchone()
@@ -7645,6 +7693,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     row.row_materialize,
                     replicate,
                     row.load_protected,
+                    row.freshness_gate,
                 ),
             )
             if _refusal is not None:

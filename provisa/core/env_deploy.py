@@ -734,8 +734,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 _rule_owner(None, domain, None, None),
                 domain_id=domain,
             )
-            rows["tag_assignments"].extend(  # REQ-2208: tags on the domain's row rules
-                _tags(nested["tags"], path, problems, rule_ids=domain_rules, rules_only=True)
+            rows["tag_assignments"].extend(  # its own tags, and (REQ-2208) its row rules'
+                _tags(nested["tags"], path, problems, domain_id=domain, rule_ids=domain_rules)
             )
 
         elif table == "registered_tables":
@@ -1017,8 +1017,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions -- a flat kind keyed by its
-            # path.
+            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # by its path.
             key = "name" if table == "metrics" else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags
@@ -1047,6 +1047,10 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     if not_a_tree is not None:
         problems.append(not_a_tree)
     problems.extend(_rights_in_two_rules(rows["rls_rules"]))  # REQ-2188
+    from provisa.core.repositories.agent import AgentCircle, circle_of
+
+    uses = {a["name"]: a["commands"] for a in rows["agents"] if a}  # REQ-2478
+    problems.extend(str(AgentCircle(c)) for n in sorted(uses) if (c := circle_of(uses, n)))
     if problems:
         raise DeployError(problems)
     return rows
@@ -1127,14 +1131,16 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
     role_id: str | None = None,
     metric_name: str | None = None,
     agent_name: str | None = None,
+    domain_id: str | None = None,
     rule_ids: dict[str, int] | None = None,
     rules_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Nested tag entries back into ``tag_assignments`` rows.
 
     REQ-2208: ``#rule:<role>:<rights>`` names one of the file's row rules (``rule_ids``, by that
-    fragment); ``rules_only`` is a file whose only taggable parts are its row rules (a domain's, a
-    tag's).
+    fragment); ``rules_only`` is a file whose only taggable parts are its row rules (a tag's).
+    REQ-1375 (amended 2026-12-08): a domain's file carries the domain's own tags beside its row
+    rules'.
 
     ``on`` is REQ-1385's fragment and says which PART of the entity carries the tag; its absence
     says the entity itself does. ``object_key`` is recomputed rather than read, because the stored
@@ -1165,12 +1171,27 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
                 f"it a tag may be on are its row rules (#rule:)"
             )
             continue
+        if domain_id is not None and fragment is not None:
+            problems.append(
+                f"{path!r} carries a tag on {fragment!r}, but the only parts of a domain a "
+                f"fragment can name are its row rules (#rule:); a domain tag is on the domain itself"
+            )
+            continue
         whole = (role_id, metric_name, agent_name)
         if any(w is not None for w in whole) and fragment is not None:
             problems.append(
                 f"{path!r} carries a tag on {fragment!r}, but a role, a metric or an agent has no "
                 f"parts a fragment can name; its tag is on it itself"
             )
+            continue
+        if domain_id is not None:  # REQ-1375 (amended 2026-12-08)
+            body |= {
+                "object_type": "domain",
+                "domain_id": domain_id,
+                "object_key": f"domain:{domain_id}",
+            }
+            body.setdefault("base_tag_id", body["tag_id"])
+            out.append(body)
             continue
         if agent_name is not None:  # REQ-2465
             body |= {

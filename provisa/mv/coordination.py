@@ -221,6 +221,29 @@ def _of_another(definition_version: str) -> "ColumnElement[bool]":
     return or_(held.is_(None), held.not_in(_of_definition(definition_version)))
 
 
+def _log_of(definition_version: str) -> "ColumnElement[bool]":
+    """Whether the record names ``definition_version``'s SQL, whatever versions of its sources it
+    names (``Definition.version``: the part before ``:``): what a bitemporal view's log is of
+    (REQ-2131). A source moved to another place or account gives its rows another definition, and
+    leaves the columns of the versions logged before the view's (REQ-1914)."""
+    own = definition_version.split(":", 1)[0]
+    held = _mvt.c.materialized_definition_version
+    return or_(
+        held.in_(_of_definition(own)),
+        *(
+            held.startswith(f"{mark}{own}:", autoescape=True)
+            for mark in ("", _BUILDING, _UNFINISHED)
+        ),
+    )
+
+
+def _log_of_another(definition_version: str) -> "ColumnElement[bool]":
+    """Whether the record names no definition, or another SQL than ``definition_version``'s
+    (:func:`_log_of`)."""
+    held = _mvt.c.materialized_definition_version
+    return or_(held.is_(None), ~_log_of(definition_version))
+
+
 async def claim_refresh(
     store: Database,
     mv_id: str,
@@ -296,7 +319,7 @@ async def claim_refresh(
                 else_=literal(f"{_BUILDING}{definition_version}"),
             ),
             # REQ-2131: nor is it known from when its log holds the definition's versions.
-            log_since=case((_of_another(definition_version), null()), else_=_mvt.c.log_since),
+            log_since=case((_log_of_another(definition_version), null()), else_=_mvt.c.log_since),
         )
     )
     async with store.acquire() as conn:
@@ -478,7 +501,7 @@ async def record_build(
             # REQ-2131: what is known of the log is known of the definition recorded, no other.
             await conn.execute_core(
                 update(_mvt)
-                .where(_mvt.c.mv_id == mv_id, _of_another(definition_version))
+                .where(_mvt.c.mv_id == mv_id, _log_of_another(definition_version))
                 .values(log_since=None)
             )
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
@@ -520,13 +543,13 @@ async def stored_version(store: Database, mv_id: str) -> str | None:
 async def log_since(store: Database, mv_id: str, definition_version: str) -> str | None:
     """From when the log of ``mv_id`` holds the versions of ``definition_version`` (REQ-2131), by
     this region's record: the append stamp of its first build (ISO 8601), or ``LOG_WHOLE``; None
-    when the record does not say, or says it of another definition."""
+    when the record does not say, or says it of another definition's SQL (:func:`_log_of`)."""
     async with store.acquire() as conn:
         row = (
             await conn.execute_core(
                 select(_mvt.c.log_since).where(
                     _mvt.c.mv_id == mv_id,
-                    _mvt.c.materialized_definition_version.in_(_of_definition(definition_version)),
+                    _log_of(definition_version),
                 )
             )
         ).first()
@@ -542,7 +565,8 @@ async def begin_log(store: Database, mv_id: str, definition_version: str) -> Non
         update(_mvt)
         .where(_mvt.c.mv_id == mv_id, _of_another(definition_version))
         .values(
-            materialized_definition_version=unfinished_build(definition_version), log_since=None
+            materialized_definition_version=unfinished_build(definition_version),
+            log_since=case((_log_of_another(definition_version), null()), else_=_mvt.c.log_since),
         )
     )
     async with store.acquire() as conn:

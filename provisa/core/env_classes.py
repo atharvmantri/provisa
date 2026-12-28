@@ -172,6 +172,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "mv_refresh_log",
         "mv_delta_ledger",
         "relationship_candidates",
+        # REQ-2495: what this environment's BI sources proposed, until a person decides on each.
+        "bi_proposals",
         # REQ-413: this environment's discovery runs and their progress.
         "discovery_runs",
         # REQ-413: what each of those runs read, shown and left out.
@@ -226,6 +228,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "code_source_llm_usage",
         # REQ-1174: what this environment's roles spent of their LLM budgets.
         "role_llm_usage",
+        # REQ-2478: what the calls of this environment's commands took.
+        "command_usage",
         # REQ-2106: what this environment's code sources cached and indexed for themselves.
         "code_source_cache",
         "code_source_vectors",
@@ -279,6 +283,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "object_versions",
         # REQ-1914: the workers reading this environment's model.
         "source_watchers",
+        # REQ-231: the writes made in this environment, as its own workers find them.
+        "table_write_marks",
         # REQ-1914: what this environment's engine catalogs were made of.
         "engine_attaches",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.

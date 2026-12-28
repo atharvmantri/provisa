@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { createTheme, InputWrapper, type MantineColorsTuple } from "@mantine/core";
+import { createTheme, InputWrapper, Loader, type MantineColorsTuple } from "@mantine/core";
+import { ProvisaLoader } from "../components/ProvisaLoader";
 import { BRAND, SCALES } from "./palette";
 
 // Every scale comes from the palette, so the graph tokens (which cannot import Mantine) and the
@@ -27,6 +28,11 @@ export const theme = createTheme({
   // Respect the OS reduced-motion setting for all Mantine transitions (REQ-1013).
   respectReducedMotion: true,
   components: {
+    // REQ-1430: Provisa's own spinner, registered once as the Loader type, so the page loader,
+    // a loading button and every inline Loader draw it without each use naming it.
+    Loader: Loader.extend({
+      defaultProps: { loaders: { ...Loader.defaultLoaders, provisa: ProvisaLoader }, type: "provisa" },
+    }),
     // Nothing sits between a field's label and its control: an explanation is below the control,
     // before the error. Set once here so no form can place it otherwise.
     InputWrapper: InputWrapper.extend({

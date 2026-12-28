@@ -15,7 +15,7 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable};
+use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable, Teller};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
@@ -118,6 +118,8 @@ pub struct Statement {
     /// The role's own value of each session variable the statement reads, for a caller whose
     /// session holds none of that name.
     pub constants: Vec<(Box<str>, Box<str>)>,
+    /// The document's end: its last brace, or nothing where its rows' encoder writes it all.
+    pub close: Box<[u8]>,
 }
 
 /// What answers a kept read.
@@ -190,6 +192,7 @@ impl Named for Ask<'_> {
             Surface::GraphQl => Stage::GraphQl,
             Surface::Sql => Stage::Sql,
             Surface::Cypher => Stage::Cypher,
+            Surface::Sparql => Stage::Sparql,
         }
     }
 
@@ -209,6 +212,9 @@ impl Named for Ask<'_> {
         }
         if let Some((paged, given)) = self.body.sql {
             digester.part(b'p', &[paged.into(), given.into()]);
+        }
+        if let Some(asked) = &self.body.sparql {
+            digester.part(b'r', &asked.parts());
         }
         digester.finish()
     }
@@ -280,8 +286,9 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    /// Each surface's, in the order of `Surface::ALL`.
-    pub answers: [Answers; 3],
+    /// Each surface's, in the order of `Surface::ALL`; SPARQL's one for each form of its answer, in
+    /// the order of `sparql::Format`.
+    pub answers: [Answers; 7],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
@@ -293,11 +300,14 @@ pub struct Front {
 }
 
 impl Front {
-    pub fn answers(&self, surface: Surface) -> &Answers {
-        match surface {
+    /// How `ask` is answered. A SPARQL read is kept only of a request whose SELECT and ASK are
+    /// answered in one form, or of a SELECT (provisa/api/http_sparql.py): the SELECT's is its own.
+    pub fn answers(&self, ask: &Ask<'_>) -> &Answers {
+        match ask.surface {
             Surface::GraphQl => &self.answers[0],
             Surface::Sql => &self.answers[1],
             Surface::Cypher => &self.answers[2],
+            Surface::Sparql => &self.answers[3 + ask.body.sparql.map_or(0, |asked| asked.select.index())],
         }
     }
 }
@@ -306,7 +316,9 @@ impl Front {
 #[derive(Debug, PartialEq, Eq)]
 pub struct LogLine {
     pub client: SocketAddr,
-    pub path: &'static str,
+    pub method: &'static str,
+    /// As it was sent, its query string with it.
+    pub target: Box<str>,
     pub status: u16,
 }
 
@@ -325,6 +337,8 @@ pub struct Adapter {
     log: Mutex<Vec<LogLine>>,
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
+    /// Says what is told of a statement that failed part way.
+    pub(crate) teller: Arc<dyn Teller>,
     egress: Meter,
     /// Each org's sources a kept read's statement was sent to since Python last took them: each
     /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
@@ -333,7 +347,7 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    pub fn new(secret: &str) -> Self {
+    pub fn new(secret: &str, teller: Arc<dyn Teller>) -> Self {
         Self {
             front: RwLock::new(None),
             hosts: Mutex::default(),
@@ -344,6 +358,7 @@ impl Adapter {
             passes: Passes::default(),
             log: Mutex::default(),
             cut: Mutex::default(),
+            teller,
             egress: Meter::default(),
             answered: Mutex::default(),
             stopping: Notify::new(),
@@ -474,6 +489,7 @@ mod tests {
             epochs: Arc::new(epochs()),
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
             role_limit_ms: None,
             served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None, sessions: None },
             bytes: 0,
@@ -486,11 +502,11 @@ mod tests {
 
     fn with<T>(query: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
         let sent = body(query);
-        then(&Ask::of(Surface::GraphQl, &[], sent.as_bytes()).unwrap())
+        then(&Ask::of("/data/graphql", &[], sent.as_bytes()).unwrap())
     }
 
     fn asked<T>(sent: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
-        then(&Ask::of(Surface::Sql, &[("content-type", "application/json")], sent.as_bytes()).unwrap())
+        then(&Ask::of("/data/sql", &[("content-type", "application/json")], sent.as_bytes()).unwrap())
     }
 
     #[test]
@@ -610,9 +626,18 @@ mod tests {
         assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
     }
 
+    /// Of an adapter whose statements do not fail.
+    struct Silent;
+
+    impl Teller for Silent {
+        fn told(&self, _failure: crate::core::Untold) -> Option<String> {
+            None
+        }
+    }
+
     #[test]
     fn each_source_a_statement_was_sent_to_is_taken_once() {
-        let adapter = Adapter::new("s");
+        let adapter = Adapter::new("s", Arc::new(Silent));
         let (org, other): (Arc<str>, Arc<str>) = ("o".into(), "p".into());
         for (at, source) in [(&org, "a"), (&org, "a"), (&org, "b"), (&other, "a"), (&org, "")] {
             adapter.asked(at, &source.into());
