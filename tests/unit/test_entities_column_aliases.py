@@ -138,6 +138,9 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
                 def fetchall(self):
                     return []
 
+                def scalar(self):
+                    return None
+
             return _Rows()
 
     monkeypatch.setattr(store, "list_entities", list_entities)
