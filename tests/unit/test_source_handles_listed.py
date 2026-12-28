@@ -333,6 +333,7 @@ _REMOTE_READ = {
     ("api/admin/schema_helpers.py", "_ensure_openapi_spec"): _HOLDS,
     ("api/admin/schema_helpers.py", "_openapi_operations"): _OFFERS,
     ("api/admin/schema_mutation.py", "_delete_source_row"): _HOLDS,
+    ("api/admin/schema_mutation_ops.py", "register_table"): _OFFERS,
     ("api/admin/schema_query.py", "_introspect_available_columns"): _OFFERS,
     ("api/admin/schema_query.py", "_remote_source_columns"): _OFFERS,
     ("api/app.py", "_rebuild_schemas_impl"): _OFFERS,

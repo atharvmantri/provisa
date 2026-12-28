@@ -130,7 +130,7 @@ for (const width of [1280, 1900]) {
     expect(saved.status(), await saved.text()).toBe(200);
 
     let turn = 0;
-    await page.route("**/admin/mcp/chat/status", (route) =>
+    await page.route("**/admin/mcp/chat/status*", (route) =>
       route.fulfill({ json: { configured: true, reason: "" } }),
     );
     await page.route("**/admin/mcp/chat", (route) => {
@@ -169,7 +169,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("agent-shipped")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("agent-edit")).toHaveCount(0);
     await shot("shipped-read");
-    for (const section of ["instructions", "page"]) {
+    for (const section of ["steps", "instructions", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
       if (section === "page") {
         await expect(
@@ -182,7 +182,7 @@ for (const width of [1280, 1900]) {
     await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
     await expect(page.getByTestId("agent-read")).toBeVisible({ timeout: 60_000 });
     await shot("agent-read");
-    for (const section of ["instructions", "contract", "page"]) {
+    for (const section of ["steps", "instructions", "contract", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
       if (section === "page") {
         await expect(
@@ -193,7 +193,7 @@ for (const width of [1280, 1900]) {
     }
     await page.goto("/agents");
     await page.getByTestId(`agent-${NAME}-edit`).click();
-    for (const section of ["command", "instructions", "contract", "page"]) {
+    for (const section of ["command", "steps", "instructions", "contract", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
       if (section === "page") {
         await expect(page.getByTestId("agent-layout-block-0")).toBeVisible();
@@ -212,6 +212,52 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales", {
       timeout: 60_000,
     });
+    // REQ-2479: a model step names its provider and model, and a fixed plan shows each of its steps.
+    await page.route("**/admin/agent-models", (route) =>
+      route.fulfill({ json: { providers: ["anthropic", "openai"] } }),
+    );
+    await page.route("**/admin/agent-models/openai", (route) =>
+      route.fulfill({ json: { provider: "openai", models: ["gpt-5.4", "gpt-5.4-mini"] } }),
+    );
+    await page.getByTestId("agent-edit").click();
+    await page.getByTestId("agent-section-steps").click();
+    await page.getByTestId("agent-step-0-provider").click();
+    await page.getByRole("option", { name: "openai" }).click();
+    await page.getByTestId("agent-step-0-model").fill("gpt-5.4-mini");
+    await page.keyboard.press("Escape");
+    await shot("agent-step-model");
+    await page.getByTestId("agent-save").click();
+    await expect(page.getByTestId("agent-step-0")).toContainText("openai · gpt-5.4-mini", {
+      timeout: 60_000, // the save rebuilds the model first, as above
+    });
+    await shot("agent-step-model-read");
+    const definition = `${BACKEND_URL}/admin/agent-definitions/${NAME}`;
+    const {
+      name: _name,
+      uri: _uri,
+      ...body
+    } = await (await request.get(definition, { headers })).json();
+    const plan = [
+      {
+        name: "sales",
+        does: "query",
+        sql: "SELECT region, amount FROM sales WHERE month > current_date - $1",
+        params: [{ ask: "months" }],
+        gives: "sales",
+      },
+      {
+        name: "summary",
+        does: "text",
+        text: "Over ${months} months the west sold {{sales[region=west].amount}}.",
+        gives: "summary",
+      },
+    ];
+    const fixed = await request.put(definition, { headers, data: { ...body, plan } });
+    expect(fixed.status(), await fixed.text()).toBe(200);
+    await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
+    await page.getByTestId("agent-section-steps").click();
+    await expect(page.getByTestId("agent-step-1")).toBeVisible({ timeout: 60_000 });
+    await shot("agent-steps-fixed");
     const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
     });
