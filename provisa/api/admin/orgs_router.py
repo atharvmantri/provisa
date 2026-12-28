@@ -46,7 +46,7 @@ from provisa.core.schema_admin import (
     orgs,
     user_org_memberships,
 )
-from provisa.api.admin._platform_guard import platform_rights
+from provisa.api.admin._platform_guard import platform_rights, refuse_token_for_another_env
 from provisa.security.rights import can_act_cross_org
 
 log = logging.getLogger(__name__)
@@ -364,6 +364,7 @@ class AddMemberBody(BaseModel):
 
 @router.get("/")
 async def list_orgs(request: Request):  # REQ-042, REQ-059
+    refuse_token_for_another_env(request)  # REQ-1503: the platform's organizations
     _require_platform_admin(request)
     pool = _admin_pool()
     async with pool.acquire() as conn:
@@ -597,6 +598,7 @@ async def create_org(body: CreateOrgBody, request: Request):  # REQ-042, REQ-059
         created_by = None
     if identity is not None and created_by is None:
         raise ApiError(401, "orgs.auth_required_create", "Authentication required to create an org")
+    refuse_token_for_another_env(request)  # REQ-1503: the account's act, not an environment's
 
     _validate_new_org_id(body.id)
     _validate_org_policy(
@@ -1303,8 +1305,10 @@ async def retry_provisioning(org_id: str, request: Request):  # REQ-1315
     ready one would drop a live schema, and retrying one still provisioning would race the task
     already running.
     """
-
+    from provisa.api.admin.env_rights import refuse_token_for_another
     from provisa.core.org_provisioning import deprovision_org
+
+    refuse_token_for_another(request, org_id)  # REQ-1503: a change to the organization itself
 
     caller = _caller_user_id(request)
     async with _admin_pool().acquire() as conn:
