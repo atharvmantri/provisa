@@ -44,6 +44,7 @@ from provisa.compiler.governed_relation import (
     read_through,
     reads_now,
 )
+from provisa.compiler.join_groups import groups_flattened
 from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -642,6 +643,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
+    groups_flattened(tree)  # the steps after this read a SELECT's relations off its FROM and joins
     quoted_aliases: set[str] = set()
 
     def _rewrite(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -747,13 +749,10 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             sample=node.args.get("sample"),
             # TRUNCATE ONLY t: without it PostgreSQL empties the tables that inherit from t too.
             only=node.args.get("only") if truncated else None,
+            # The JOINs the parser hangs on the ref: those of a join group it is the first item
+            # of, of ``a JOIN b JOIN c ON .. ON ..`` (``c`` on ``b``), of an UPDATE's FROM.
+            joins=node.args.get("joins"),
         )
-        if isinstance(node.parent, exp.Join):
-            # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
-            # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
-            # refused, stage2.parenthesised_join_tables) are not carried: ClickHouse reads a name
-            # of the group as the row's, and serves rows the rule excludes.
-            new_tbl.set("joins", node.args.get("joins"))
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl

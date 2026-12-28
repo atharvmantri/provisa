@@ -41,6 +41,7 @@ from provisa.compiler.cte_utils import (
     table_read,
     unregistered,
 )
+from provisa.compiler.join_groups import is_join_group
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
 
@@ -1219,6 +1220,19 @@ def _qualified_predicate(
     return pred
 
 
+def _refuse_listed_groups(rule: Rule) -> None:  # REQ-039, REQ-263
+    """Refused (:class:`RuleNameUnanswered`): a column alias list on a join group. It names the
+    group's columns by their places in the physical tables, which may hold columns the model does
+    not register."""
+    for item in rule.find_all(exp.Subquery):
+        if item.alias_column_names and is_join_group(item):
+            raise RuleNameUnanswered(
+                f"Row rule: {item.alias!r} gives a parenthesised join a list of column names, "
+                "which a rule cannot read. Give each table an alias instead, and name its columns "
+                "by it"
+            )
+
+
 def qualified_filter(
     rule: Rule,
     alias: str,
@@ -1249,6 +1263,7 @@ def qualified_filter(
     saves applies (REQ-1676).
     """
     refuse_unresolved_tables(rule)
+    _refuse_listed_groups(rule)
     pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:

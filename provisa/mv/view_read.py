@@ -1102,6 +1102,8 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
     from sqlglot import exp  # noqa: PLC0415
 
     catalog = lowered_view_catalog(state)
+    from provisa.compiler.join_groups import put_in_place  # noqa: PLC0415
+
     for node in list(tree.find_all(exp.Table)):
         view = view_of(node, reads, view_catalog=catalog)
         if view is None:
@@ -1112,7 +1114,9 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
             continue
         log, spec = reads[view]
         read = view_read(log, spec, AsOf.from_key(at))
-        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+        put_in_place(
+            node, exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias)))
+        )
     return tree
 
 
@@ -1262,6 +1266,8 @@ async def read_stored_view_tree(
             raise PermissionError(f"[V003] Column {column.name!r} is not visible to this role")
     changed = False
     names = view_names(views, gov.table_map)
+    from provisa.compiler.join_groups import put_in_place  # noqa: PLC0415
+
     for node in list(tree.find_all(exp.Table)):
         view = view_of(node, views, names)
         if view is None:
@@ -1304,6 +1310,8 @@ async def read_stored_view_tree(
             without=withheld,
         )
         alias = node.alias_or_name
-        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+        put_in_place(
+            node, exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias)))
+        )
         changed = True
     return changed

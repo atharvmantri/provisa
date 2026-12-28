@@ -291,8 +291,8 @@ async def test_a_governed_statement_keeps_the_rows_a_rule_over_a_group_keeps(mon
 
 
 @pytest.mark.asyncio
-async def test_clickhouse_serves_nothing_under_a_rule_over_a_group(monkeypatch, clickhouse):
+async def test_clickhouse_keeps_the_rows_a_rule_over_a_group_keeps(monkeypatch, clickhouse):
     for sql in _STATEMENTS:
-        for rule in _OVER_A_GROUP:
+        for rule, kept in _OVER_A_GROUP.items():
             text = _written(await _physical(monkeypatch, sql, rule), "clickhouse")
-            assert _on_clickhouse(clickhouse, text) is None, (sql, rule)
+            assert _on_clickhouse(clickhouse, text) == kept, (sql, rule)

@@ -326,6 +326,8 @@ def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
     surface."""
     import sqlglot.expressions as exp
 
+    from provisa.compiler.join_groups import put_in_place
+
     for node in list(tree.find_all(exp.Table)):
         columns = no_rows.columns.get(node.name)
         if columns is None:
@@ -340,7 +342,7 @@ def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
                 for name, type_ in columns
             )
         ).where(exp.false())
-        node.replace(empty.subquery(exp.to_identifier(node.alias_or_name, quoted=True)))
+        put_in_place(node, empty.subquery(exp.to_identifier(node.alias_or_name, quoted=True)))
     return tree
 
 

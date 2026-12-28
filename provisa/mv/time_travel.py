@@ -393,10 +393,14 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         )
     except ValueError as exc:
         raise ValueError(f"{', '.join(names)}: {exc}") from exc
+    from provisa.compiler.join_groups import put_in_place  # noqa: PLC0415
+
     for node, tid in found:
         alias = node.alias or node.name
         read = _restated_rows(rows[tid], restated[rows[tid]["table_name"]])
-        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+        put_in_place(
+            node, exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias)))
+        )
     return True
 
 

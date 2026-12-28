@@ -2840,6 +2840,29 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
+class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
+    """A parenthesised join group with no flat form, on ClickHouse. It would read a name of the
+    group's (``trips.fare``) as a column of a relation around the statement."""
+
+    sqlstate = "0A000"  # feature_not_supported
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this parenthesised join has no form on ClickHouse: write the join without the "
+            "parentheses, or as a subquery with an alias"
+        )
+
+
+def _groups_unparenthesised(tree: exp.Expr) -> None:  # REQ-039, REQ-263
+    """Each join group of ``tree`` with no alias as the flat join it is, in place, or refused:
+    ClickHouse reads one as ``(SELECT * FROM ..)``."""
+    from provisa.compiler.join_groups import groups_flattened, groups_left
+
+    groups_flattened(tree)
+    if groups_left(tree):
+        raise JoinGroupRefused
+
+
 def _lowered(
     tree: exp.Expr,
     said: str,
@@ -2867,6 +2890,8 @@ def _lowered(
         from provisa.transpiler.polyfill.instants import refuse_past_range
 
         refuse_past_range(said, tree)
+        _groups_unparenthesised(tree)
+        said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
     # From here each step's mention test reads what the steps before it wrote (REQ-913:

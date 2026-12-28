@@ -47,6 +47,7 @@ from provisa.compiler.governed_relation import (
     keep_each_read,
     names_read_of,
 )
+from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.rls import (
     UNRESOLVED,
     AnyCaseNames,
@@ -2330,8 +2331,10 @@ def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceCo
                 stored.append(exp.alias_(_extracted(read_from, keys), physical, quoted=True))
             else:
                 stored.append(_source_column(gov_ctx, tid, physical, alias))
-        read = exp.select(*stored).from_(_plain(node, alias))
-        node.replace(_derived(read, alias))
+        base = _plain(node, alias)
+        base.set("joins", None)
+        read = exp.select(*stored).from_(base)
+        put_in_place(node, _derived(read, alias))
 
 
 def _same_table(node: exp.Table, tbl: exp.Table) -> bool:
