@@ -107,8 +107,10 @@ def records(server):
 
 def _emptied(url: str) -> None:
     """The store at ``url`` holding no answer. Its write marks stay: rows held hot whose mark is
-    gone are read again before they answer (REQ-231)."""
-    held = redis.Redis.from_url(url)
+    gone are read again before they answer (REQ-231). Its server answers one command at a time,
+    as long as the runner makes each take: no limit of redis-py's own (5 s) is put on the answer,
+    and a server that never answers is dumped by faulthandler_timeout."""
+    held = redis.Redis.from_url(url, socket_timeout=None)
     for key in held.scan_iter("*"):
         if not key.startswith(MARK_PREFIX.encode()):
             held.delete(key)
