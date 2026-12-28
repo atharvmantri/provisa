@@ -24,7 +24,7 @@ import type { MadeDetail, ResultsVersion } from "../../hooks/useMcpChat";
 import { getStored, setStored } from "../../lib/browserStorage";
 import { explorerHandoff } from "../../lib/explorerHandoff";
 import { NOT_APPLICABLE, TARGETS, type Target } from "../nl/answer";
-import { ResultTable } from "../nl/ResultTable";
+import { ResultTable, type MadeBy } from "../nl/ResultTable";
 import type { BlockProps } from "./AgentBlocks";
 import { readable } from "./agentPage";
 import { EXPLORER_ROUTES, LANGUAGE_NAMES } from "./languages";
@@ -136,7 +136,16 @@ function OneQuery({
           {query}
         </Text>
       )}
-      {query !== null && made?.result != null && <ResultTable result={made.result} />}
+      {query !== null && made?.result != null && (
+        <ResultTable
+          result={made.result}
+          // The rows say themselves whether they were cut (capped_rows).
+          madeBy={{
+            statement: query,
+            ...(made.result as Pick<MadeBy, "total_rows" | "truncated">),
+          }}
+        />
+      )}
     </Stack>
   );
 }
