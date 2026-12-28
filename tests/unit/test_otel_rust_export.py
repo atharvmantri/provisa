@@ -527,6 +527,7 @@ def test_a_refusal_is_said_when_the_time_runs_out_in_a_later_try(
     _record()
     assert switch.force_flush(20_000)
     assert len(received.headers) == 2
+    switch.exports.recorded()["internal"].report()
     [said] = [r.getMessage() for r in caplog.records if "not reaching" in r.getMessage()]
     assert answer in said
     assert "no answer within 1s" in said
