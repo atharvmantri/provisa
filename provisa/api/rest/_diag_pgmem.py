@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 53a905a0-6e3f-48b2-a2ba-c6fdc6798504
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """DIAG open-as-query-pg-memory (temporary): which statement grows a control-plane backend.
 
 Every 0.5 s: each PostgreSQL backend's private memory (RssAnon) and its pg_stat_activity row. One
