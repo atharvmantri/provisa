@@ -198,6 +198,7 @@ async def test_only_its_name_domain_and_roles_are_required(org):
         "update_when": None,
         "views": [],
         "hints": {},  # none declared (REQ-2478)
+        "sites": [],
         # An agent that reasons is a plan of one step done by the model (REQ-2479).
         "plan": [{"name": "answer", "does": "model"}],
     }

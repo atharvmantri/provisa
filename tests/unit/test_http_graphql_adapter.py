@@ -32,6 +32,7 @@ import psycopg
 import pytest
 import sqlalchemy as sa
 
+from provisa.encryption.service import NullEncryption
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
@@ -340,11 +341,20 @@ def _query_log(boot: WorkerBoot, on: bool) -> None:
     _set(boot, audit__query_log=on)
 
 
+def _read_text(row: dict[str, Any]) -> dict[str, Any]:
+    """``row`` with its statement's text in place of the stored form of it. The server sets no
+    ``encryption.provider``, so it stores the text with the passthrough service (REQ-684)."""
+    stored = row.pop("query_text_enc")
+    row["query_text"] = NullEncryption().decrypt(bytes(stored)).decode("utf-8")
+    return row
+
+
 class Records:
     """The audit rows written since the last look."""
 
-    #: What differs between two runs of one request.
-    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "query_text_enc", "logged_at")
+    #: What differs between two runs of one request. The text is compared as it was written:
+    #: ``query_text_enc`` is read back as ``query_text``.
+    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "logged_at")
 
     def __init__(self, boot: WorkerBoot) -> None:
         assert boot.workers == 1, "each worker writes its own records, and one is asked for them"
@@ -379,7 +389,7 @@ class Records:
             time.sleep(0.05)
         assert len(rows) == count, rows
         self._seen = rows[-1]["id"]
-        return [{k: v for k, v in r.items() if k not in self._ITS_OWN} for r in rows]
+        return [_read_text({k: v for k, v in r.items() if k not in self._ITS_OWN}) for r in rows]
 
     def settled(self) -> None:
         """Everything written by now is seen."""
@@ -715,6 +725,27 @@ def test_texts_that_differ_only_in_a_value_written_in_them_share_one_read(server
     after = _state(server)
     assert after["kept"] == before["kept"]
     assert after["served"] == before["served"] + len(values)
+
+
+def test_a_request_served_from_a_read_kept_for_another_value_is_recorded_with_its_own_text(
+    server, records
+):
+    """The request's own record holds the text it was sent: a read kept for ``id: 1`` that answers
+    ``id: 3`` records ``id: 3``, as Python's own path does, and never the first caller's value."""
+    form = "{ trips_by_pk(id: VALUE) { id } }"
+    _query_log(server, True)
+    _kept(server, form.replace("VALUE", "1"))
+    records.settled()
+    sent = form.replace("VALUE", "3")
+    served = _state(server)["served"]
+    assert _ask(server, sent).status == 200
+    assert _state(server)["served"] == served + 1
+    kept = records.take(2)
+    assert _ask(server, sent, **_PYTHONS).status == 200
+    pythons = records.take(2)
+    assert [r["query_text"] for r in pythons].count(sent) == 1, pythons
+    assert [r["query_text"] for r in kept].count(sent) == 1, kept
+    assert kept == pythons
 
 
 #: A date, a timestamp and a UUID compared with a column of their type, on a root field and on a

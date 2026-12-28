@@ -123,7 +123,7 @@ mod here {
     use crate::core::Stopped;
     use crate::{
         json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field,
-        FieldStats, FileRead, Front, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
+        FieldStats, FileRead, Front, Hold, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
         Started, Statement, Statements, StatsPiece, Teller, Thrown, Tracer, Untold, Unwritten, Why, Writing,
     };
 
@@ -782,21 +782,44 @@ mod here {
         Ok(Some(Arc::new(Records { queue: queue.0.clone(), constant: Arc::new(constant), haste })))
     }
 
+    fn event(record: Pending) -> Event {
+        Event {
+            user_id: record.user_id,
+            status: record.status,
+            duration_ms: record.duration.as_millis() as u64,
+            logged_at: record.at,
+            trace_id: None,
+            rows: record.rows,
+            region: None,
+            cache_age: record.cache_age,
+            cache_reads: record.cache_reads,
+            replicas: record.replicas,
+            query_text: record.query_text,
+        }
+    }
+
     impl Recorder for Records {
         fn record(&self, record: Pending) -> bool {
-            let event = Event {
-                user_id: record.user_id,
-                status: record.status,
-                duration_ms: record.duration.as_millis() as u64,
-                logged_at: record.at,
-                trace_id: None,
-                rows: record.rows,
-                region: None,
-                cache_age: record.cache_age,
-                cache_reads: record.cache_reads,
-                replicas: record.replicas,
-            };
-            self.queue.accept_or_drop(&self.constant, event, self.haste).is_ok()
+            self.queue.accept_or_drop(&self.constant, event(record), self.haste).is_ok()
+        }
+
+        fn hold(&self) -> Option<Box<dyn Hold>> {
+            let held = self.queue.hold()?;
+            Some(Box::new(Owed { held, constant: self.constant.clone(), haste: self.haste }))
+        }
+    }
+
+    /// A record's room in the queue, and the constant part it completes.
+    struct Owed {
+        held: ops_audit::Held<Py<PyAny>>,
+        constant: Arc<Py<PyAny>>,
+        haste: Haste,
+    }
+
+    impl Hold for Owed {
+        fn record(self: Box<Self>, record: Pending) {
+            let Owed { held, constant, haste } = *self;
+            held.record(constant, event(record), haste);
         }
     }
 

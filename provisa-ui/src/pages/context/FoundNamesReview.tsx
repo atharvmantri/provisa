@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Group, Stack, Table, Text } from "@mantine/core";
+import { PageLoading } from "../../components/PageLoading";
 import {
   decideFoundNames,
   fetchFoundNames,
@@ -298,7 +299,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
       {problem}
     </Alert>
   );
-  if (found === null) return alert || <Text>{t("entitiesPage.loading")}</Text>;
+  if (found === null) return alert || <PageLoading message={t("entitiesPage.loading")} />;
 
   const suggested = suggestions();
   // A choice of entity is offered only where every selected name's type resolves against it.
