@@ -649,6 +649,19 @@ def test_a_code_command_views_rows_are_filtered_through_its_relationship_to_the_
     assert state.federation_engine.probes == []  # no kept column is read
 
 
+def test_a_table_read_again_beside_the_command_it_is_given_to_is_refused():
+    """The relationship filters the rows the command's call returns, not a second read of the
+    table it is given: that read's rows are every supplier's, and the view is refused."""
+    definition = (
+        "SELECT r.supplier_id AS id, r.score FROM rank_suppliers('fx.suppliers') AS r "
+        "JOIN (SELECT * FROM fx.suppliers) AS p ON p.id <> r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    with pytest.raises(PermissionError, match="V003.*fx.suppliers"):
+        _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
+
+
 def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
     """id is the view's key to suppliers.id: a mask on another suppliers column masks score,
     which the command computed from the whole table, and leaves id in clear."""
