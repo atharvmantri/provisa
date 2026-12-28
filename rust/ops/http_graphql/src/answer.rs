@@ -348,8 +348,12 @@ impl Adapter {
         // first field not read, so each stays beside its own statement.
         let reads: Vec<Duration> = reads.into_iter().map_while(|read| read).collect();
         source.done();
-        let request = Pending { replicas, ..pending(&caller, started, 200, Some(rows)) };
-        owed.push((plan.served.recorder.as_deref(), request));
+        let recorder = plan.served.recorder.as_deref();
+        // A value written in the text is bound in the read kept for another text: the request's
+        // record holds the text it was sent.
+        let query_text = recorder.map(|_| ask.body.query.as_ref().into());
+        let request = Pending { replicas, query_text, ..pending(&caller, started, 200, Some(rows)) };
+        owed.push((recorder, request));
         let recording = Instant::now();
         for (recorder, pending) in owed {
             if let Some(recorder) = recorder {

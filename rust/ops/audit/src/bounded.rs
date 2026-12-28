@@ -293,6 +293,7 @@ mod tests {
             cache_age: None,
             cache_reads: None,
             replicas: Vec::new(),
+            query_text: None,
         }
     }
 

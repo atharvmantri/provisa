@@ -795,6 +795,7 @@ mod here {
                 cache_age: record.cache_age,
                 cache_reads: record.cache_reads,
                 replicas: record.replicas,
+                query_text: record.query_text,
             };
             self.queue.accept_or_drop(&self.constant, event, self.haste).is_ok()
         }

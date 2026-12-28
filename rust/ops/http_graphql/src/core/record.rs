@@ -25,6 +25,10 @@ pub struct Pending {
     pub cache_reads: Option<Box<str>>,
     /// The replicas the rows were read from.
     pub replicas: Vec<ops_audit::Replica>,
+    /// Of a request's own record, the text it was sent, when the read it was answered from was
+    /// kept for another text (ops_audit::Event::query_text). None for a statement's record, which
+    /// holds the statement the plan keeps.
+    pub query_text: Option<Box<str>>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.
@@ -45,6 +49,7 @@ pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<
         cache_age: None,
         cache_reads: None,
         replicas: Vec::new(),
+        query_text: None,
     }
 }
 

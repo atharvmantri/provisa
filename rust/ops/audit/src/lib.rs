@@ -56,6 +56,10 @@ pub struct Event {
     pub cache_reads: Option<Box<str>>,
     /// The replicas it was answered from, in place of the constant part's; empty: it reads none.
     pub replicas: Vec<Replica>,
+    /// The text the request was sent, in place of the constant part's; None: the constant part's
+    /// is the request's own. A GraphQL read kept for one text answers each text that differs from
+    /// it only in a value written in it, and its record holds the text it was sent.
+    pub query_text: Option<Box<str>>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the

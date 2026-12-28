@@ -85,6 +85,7 @@ impl PyEvent {
             cache_age,
             cache_reads: cache_reads.map(Into::into),
             replicas: Vec::new(),
+            query_text: None,
         })
     }
 }
@@ -111,6 +112,9 @@ fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> P
     fields.set_item(intern!(py, "row_count"), event.rows)?;
     if let Some(region) = &event.region {
         fields.set_item(intern!(py, "region"), &**region)?;
+    }
+    if let Some(text) = &event.query_text {
+        fields.set_item(intern!(py, "query_text"), &**text)?;
     }
     if event.cache_age.is_some() || !event.replicas.is_empty() {
         let replicas: Vec<_> = event
