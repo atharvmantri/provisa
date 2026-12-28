@@ -9,10 +9,11 @@
 // permission from the copyright holder.
 
 // REQ-1430 (amended 2026-12-26, A PROVISA SPINNER): the theme registers the Provisa loader as
-// Mantine's Loader type, so every Loader, the page loader and a loading button draw the Provisa
-// mark in the theme colour, and reduced motion makes it pulse instead of spin.
+// Mantine's Loader type, so a Loader draws the Provisa mark in the theme colour, and reduced motion
+// makes it pulse instead of spin. (Amended 2026-12-28, SMALL SPINNERS ARE THE STANDARD ONE): below
+// the medium size, and inside a loading button or icon button, it is Mantine's standard loader.
 
-import { Button, Loader } from "@mantine/core";
+import { ActionIcon, Button, Loader } from "@mantine/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "../../test-utils/render";
 import { PageLoading } from "../PageLoading";
@@ -53,30 +54,57 @@ describe("the Provisa loader", () => {
 
   it("keeps Mantine's root class so size and colour come from --loader-size and --loader-color", () => {
     prefersReduced(false);
-    inTheme(<Loader size="xs" color="red" data-testid="l" />);
+    inTheme(<Loader size="lg" color="red" data-testid="l" />);
     const root = screen.getByTestId("l");
+    expect(root).toHaveAttribute("data-provisa-loader");
     expect(root.className).toContain(Loader.classes.root);
     expect(root.style.getPropertyValue("--loader-size")).not.toBe("");
     expect(root.style.getPropertyValue("--loader-color")).not.toBe("");
   });
 
-  it("pulses instead of spinning when motion is reduced", async () => {
+  it.each([undefined, "md", 56])("pulses at size %s when motion is reduced", async (size) => {
     prefersReduced(true);
-    inTheme(<Loader data-testid="l" />);
+    inTheme(<Loader size={size} data-testid="l" />);
     await waitFor(() => expect(screen.getByTestId("l")).toHaveAttribute("data-motion", "pulse"));
   });
 
-  it("is what the page loader and a loading button show", () => {
+  it.each(["md", "lg", "xl", 36, 56, "36px", "3rem"])("is drawn at size %s", (size) => {
     prefersReduced(false);
-    const { container } = inTheme(
-      <>
-        <PageLoading message="Loading sources" />
-        <Button loading>Save</Button>
-      </>,
-    );
+    inTheme(<Loader size={size} data-testid="l" />);
+    const root = screen.getByTestId("l");
+    expect(root).toHaveAttribute("data-provisa-loader");
+    expect(root).not.toHaveClass(Loader.classes.ovalLoader);
+  });
+
+  it.each(["xs", "sm", 10, 14, 35, "14px", "2rem"])(
+    "gives way to the standard loader at size %s, which keeps its size and colour",
+    (size) => {
+      prefersReduced(false);
+      inTheme(<Loader size={size} color="red" data-testid="l" />);
+      const root = screen.getByTestId("l");
+      expect(root).not.toHaveAttribute("data-provisa-loader");
+      expect(root).toHaveClass(Loader.classes.root, Loader.classes.ovalLoader);
+      expect(root.style.getPropertyValue("--loader-size")).not.toBe("");
+      expect(root.style.getPropertyValue("--loader-color")).not.toBe("");
+    },
+  );
+
+  it("is what the page loader shows", () => {
+    prefersReduced(false);
+    inTheme(<PageLoading message="Loading sources" />);
     expect(
       screen.getByTestId("page-loading").querySelector("[data-provisa-loader]"),
     ).not.toBeNull();
-    expect(container.querySelector("button [data-provisa-loader]")).not.toBeNull();
+  });
+
+  it.each([
+    ["button", <Button loading>Save</Button>],
+    ["icon button", <ActionIcon loading aria-label="Refresh" />],
+  ])("gives way to the standard loader in a loading %s", (_name, control) => {
+    prefersReduced(false);
+    inTheme(control);
+    const button = screen.getByRole("button");
+    expect(button.querySelector("[data-provisa-loader]")).toBeNull();
+    expect(button.querySelector(`.${Loader.classes.ovalLoader}`)).not.toBeNull();
   });
 });
