@@ -819,7 +819,7 @@ mod here {
     impl Hold for Owed {
         fn record(self: Box<Self>, record: Pending) {
             let Owed { held, constant, haste } = *self;
-            held.record(ops_audit::Record::Parts(constant, event(record)), haste);
+            held.record(constant, event(record), haste);
         }
     }
 

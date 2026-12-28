@@ -482,7 +482,163 @@ pub(crate) type Caller = crate::core::Caller<Served>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
     use ops_bind::{Bind, Binder, Coerce, Slot, Style, Template, Written};
+    use ops_pgexec::Cancelled;
+    use ops_plans::{Destination, Epochs, ModelVersion, Room};
+    use tokio::sync::mpsc;
+
+    use crate::core::{Cancel, Hold, Part, Recorder, Run, Started, Statements, Teller, Untold};
+    use crate::front::{Answers, Field, Org, Written as Pieces};
+    use crate::rate::Rates;
+
+    /// The audit queue as a request sees it: closed once the client has been sent part of the
+    /// answer, as when the writer is let go or stops while rows are on their way.
+    #[derive(Default)]
+    struct Audit {
+        closed: AtomicBool,
+        records: Mutex<Vec<Pending>>,
+    }
+
+    struct Recording(Arc<Audit>);
+
+    impl Recorder for Recording {
+        fn record(&self, record: Pending) -> bool {
+            if self.0.closed.load(Ordering::SeqCst) {
+                return false;
+            }
+            self.0.records.lock().unwrap().push(record);
+            true
+        }
+
+        fn hold(&self) -> Option<Box<dyn Hold>> {
+            let open = !self.0.closed.load(Ordering::SeqCst);
+            open.then(|| Box::new(Recording(self.0.clone())) as Box<dyn Hold>)
+        }
+    }
+
+    impl Hold for Recording {
+        fn record(self: Box<Self>, record: Pending) {
+            self.0.records.lock().unwrap().push(record);
+        }
+    }
+
+    /// Two rows Python's driver gives, the first of them past a part of an answer.
+    struct Rows;
+
+    struct Ended;
+
+    impl Cancel for Ended {
+        fn cancel(&self, _why: Cancelled) {}
+
+        fn untaken(&self) -> bool {
+            false
+        }
+    }
+
+    impl Statements for Rows {
+        fn start(&self, _values: Vec<Value>, until: Instant) -> Option<Started> {
+            let (give, parts) = mpsc::channel(2);
+            let mut first = b"[".to_vec();
+            first.resize(70_000, b' ');
+            give.try_send(Part::Text(first, 2)).unwrap();
+            let (warnings, joined) = (Vec::new(), Vec::new());
+            give.try_send(Part::Done { text: b"1,2]".to_vec(), read: 2, rows: 2, warnings, joined }).unwrap();
+            Some(Started { parts, run: Box::new(Ended), taken_by: until })
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+    }
+
+    /// Takes everything, and closes the audit queue at the first part it is sent.
+    struct Closing(Arc<Audit>, Vec<u8>);
+
+    impl Client for Closing {
+        async fn left(&mut self) {
+            std::future::pending::<()>().await;
+        }
+
+        async fn send(&mut self, bytes: &[u8]) -> bool {
+            self.1.extend_from_slice(bytes);
+            self.0.closed.store(true, Ordering::SeqCst);
+            true
+        }
+    }
+
+    struct Silent;
+
+    impl Teller for Silent {
+        fn told(&self, _failure: Untold) -> Option<String> {
+            None
+        }
+    }
+
+    fn epochs() -> Epochs {
+        let model = ModelVersion { boot: "b".into(), schema: 1 };
+        Epochs { model, governance: 1, replicas: 1, hot: 1, views: 1, sources: 1, engine: 1 }
+    }
+
+    #[tokio::test]
+    async fn rows_sent_before_the_audit_queue_closes_are_recorded() {
+        let audit = Arc::new(Audit::default());
+        let recorder = || Some(Arc::new(Recording(audit.clone())) as Arc<dyn Recorder>);
+        let written = Written::new(&["SELECT 1"], &[], Style::Dollar, 0, None, None).unwrap();
+        let field = Field {
+            open: (*b"\"a\":").into(),
+            template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
+            run: Run::Python { statements: Arc::new(Rows), list: true },
+            cut_at: None,
+            replicas: Vec::new(),
+            recorder: recorder(),
+            stats: None,
+        };
+        let plan = Kept {
+            epochs: Arc::new(epochs()),
+            valid_until: None,
+            destination: Destination { source_id: "s".into(), pool: "s".into() },
+            role_limit_ms: None,
+            served: Served { reads: Reads::Fields(vec![field]), rate: None, recorder: recorder(), tracer: None, sessions: None },
+            bytes: 0,
+        };
+        let body = r#"{"query":"{ a { id } }"}"#;
+        let request = format!(
+            "POST /data/graphql HTTP/1.1\r\nHost: a.example\r\nX-Provisa-Role: r\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let org = Arc::new(Org::new("o".into(), Room { entries: 16, bytes: 1 << 20 }));
+        org.publish(&epochs());
+        assert!(org.keep(&Ask::read(request.as_bytes()).unwrap(), "r", Vec::new(), plan));
+        let pieces = || Pieces { own: Arc::new([]), to_origin: Arc::new([]) };
+        let answers = Answers { timeout: Duration::from_secs(5), headers: pieces(), hit: pieces(), warned: pieces() };
+        let adapter = Adapter::new("s", Arc::new(Silent));
+        adapter.publish(Some(Front {
+            secured: None,
+            home: "o".into(),
+            orgs: HashMap::from([("o".into(), (org, 0))]),
+            anonymous: "nobody".into(),
+            answers: std::array::from_fn(|_| answers.clone()),
+            dated: false,
+            batch_rows: 1,
+            access_log: false,
+            rates: Arc::new(Rates::default()),
+        }));
+
+        let mut client = Closing(audit.clone(), Vec::new());
+        let at: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let Outcome::Answer(answer) = adapter.answer(request.as_bytes(), (at, at), false, &mut client).await else {
+            panic!("the adapter answered");
+        };
+        assert!(!client.1.is_empty(), "part of the answer was sent first");
+        assert!(answer.whole);
+        let records = audit.records.lock().unwrap();
+        assert_eq!(records.iter().map(|record| record.rows).collect::<Vec<_>>(), [Some(2), Some(2)]);
+        assert_eq!(records[1].query_text.as_deref(), Some("{ a { id } }"));
+    }
 
     #[test]
     fn a_value_written_in_the_text_is_bound_as_its_own() {

@@ -26,6 +26,8 @@ struct State<C> {
     wanted: Option<usize>,
     /// Callers held by a full queue.
     held: usize,
+    /// Records requests keep room for (`Bounded::hold`), not handed over yet.
+    holds: u64,
 }
 
 /// What was dropped, by the plan's constant part (its address: the `Arc` is held), the caller and
@@ -62,6 +64,7 @@ impl<C> Bounded<C> {
                 progress: Progress::default(),
                 wanted: None,
                 held: 0,
+                holds: 0,
             }),
             arrived: Condvar::new(),
             room: Condvar::new(),
@@ -144,17 +147,44 @@ impl<C> Bounded<C> {
         }
     }
 
-    /// Room for one record a request will hand over once some of its answer has been sent: the
-    /// record is accepted now, so the writer counts it pending (it does not end, and a flush waits
-    /// for it), and `Held::record` queues it whatever has become of the queue since. None when the
-    /// queue is not open: nothing would drain the record.
+    /// Room for one record a request will hand over once some of its answer has been sent:
+    /// `Held::record` takes it as `accept_or_drop` would, but after a close too. Until then the
+    /// record is counted in `pending`, so a writer that is let go does not end before it comes, and
+    /// one that stops keeps it as missing. None when the queue is not open: nothing would drain it.
     pub fn hold(self: &Arc<Self>) -> Option<Held<C>> {
         let mut state = self.lock();
         if state.phase != Phase::Open {
             return None;
         }
-        state.progress.accepted += 1;
+        state.holds += 1;
         Some(Held { queue: Some(Arc::clone(self)) })
+    }
+
+    /// The records accepted and not yet settled, with those requests keep room for.
+    pub fn pending(&self) -> u64 {
+        let state = self.lock();
+        state.progress.pending() + state.holds
+    }
+
+    /// Counts `event`, dropped at a full queue, with the others of its plan and caller.
+    fn drop_counted(&self, constant: Arc<C>, event: Event) {
+        let key = (
+            Arc::as_ptr(&constant) as usize,
+            event.user_id.clone(),
+            event.status < 400,
+        );
+        let mut tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = tally.entry(key).or_insert_with(|| Dropped {
+            constant,
+            user_id: event.user_id,
+            served: event.status < 400,
+            count: 0,
+            first: event.logged_at,
+            last: event.logged_at,
+        });
+        entry.count += 1;
+        entry.first = entry.first.min(event.logged_at);
+        entry.last = entry.last.max(event.logged_at);
     }
 
     /// Waits until `target` records are settled; false at `until`.
@@ -191,19 +221,27 @@ pub struct Held<C> {
 }
 
 impl<C> Held<C> {
-    /// Queues the record it held room for: after a close too, and past the queue's capacity, which
-    /// it was not counted against.
-    pub fn record(mut self, record: Record<C>, haste: Haste) {
+    /// Hands over the record it kept room for: accepted, or dropped and counted when the queue is
+    /// open and full (REQ-2410, Best effort); accepted once the queue has closed, for the writer
+    /// still drains it.
+    pub fn record(mut self, constant: Arc<C>, event: Event, haste: Haste) {
         let queue = self.queue.take().expect("a hold is used once");
-        queue.queued(queue.lock(), record, haste);
+        let mut state = queue.lock();
+        state.holds -= 1;
+        if state.phase == Phase::Open && state.records.len() >= queue.limits.capacity {
+            drop(state);
+            queue.drop_counted(constant, event);
+            return;
+        }
+        state.progress.accepted += 1;
+        queue.queued(state, Record::Parts(constant, event), haste);
     }
 }
 
 impl<C> Drop for Held<C> {
     fn drop(&mut self) {
         if let Some(queue) = self.queue.take() {
-            queue.lock().progress.settled += 1;
-            queue.settled.notify_all();
+            queue.lock().holds -= 1;
         }
     }
 }
@@ -225,23 +263,7 @@ impl<C: Send + Sync> Queue<C> for Bounded<C> {
         let (Record::Parts(constant, event), Refused::Full { .. }) = *refused else {
             return Err(Refused::NotRunning);
         };
-        let key = (
-            Arc::as_ptr(&constant) as usize,
-            event.user_id.clone(),
-            event.status < 400,
-        );
-        let mut tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = tally.entry(key).or_insert_with(|| Dropped {
-            constant,
-            user_id: event.user_id,
-            served: event.status < 400,
-            count: 0,
-            first: event.logged_at,
-            last: event.logged_at,
-        });
-        entry.count += 1;
-        entry.first = entry.first.min(event.logged_at);
-        entry.last = entry.last.max(event.logged_at);
+        self.drop_counted(constant, event);
         Ok(())
     }
 
@@ -421,31 +443,49 @@ mod tests {
     }
 
     #[test]
-    fn a_held_record_is_taken_after_the_queue_closes_and_kept_pending_until_then() {
-        let queue = queue(1, 10, Duration::ZERO);
+    fn a_held_record_is_taken_after_the_queue_closes_and_counted_pending_until_then() {
+        let queue = queue(2, 10, Duration::ZERO);
         let constant = Arc::new(7);
         let held = queue.hold().expect("an open queue keeps room");
-        // Counted as accepted: the writer ends, and a flush returns, only once it is dealt with.
-        assert_eq!(queue.progress().pending(), 1);
-        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap(); // its room is not the queue's
+        // Pending, so a writer that is let go waits for it, but not accepted: a flush does not.
+        assert_eq!(queue.pending(), 1);
+        assert_eq!(queue.progress().accepted, 0);
+        assert!(queue.flush(Instant::now()));
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
         queue.close();
         assert!(queue.hold().is_none(), "a closed queue keeps no more room");
         let refused = queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap_err();
         assert!(matches!(refused.1, Refused::NotRunning));
-        held.record(Record::Parts(Arc::clone(&constant), event(3)), Haste::Wake);
+        held.record(Arc::clone(&constant), event(3), Haste::Wake);
         assert_eq!(numbers(&queue.drain(10, SOON)), [1, 3]);
         assert_eq!(queue.progress().accepted, 2);
+        assert_eq!(queue.pending(), 2);
         queue.settle(2);
-        assert_eq!(queue.progress().pending(), 0);
+        assert_eq!(queue.pending(), 0);
+        assert_eq!(queue.dropped(), 0);
     }
 
     #[test]
-    fn a_hold_let_go_unused_is_settled() {
+    fn a_held_record_finding_the_open_queue_full_is_dropped_and_counted() {
+        let queue = queue(1, 10, Duration::ZERO);
+        let constant = Arc::new(7);
+        let held = queue.hold().expect("an open queue keeps room");
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        held.record(Arc::clone(&constant), event(3), Haste::Wake);
+        assert_eq!(queue.dropped(), 1);
+        assert_eq!(queue.pending(), 1);
+        assert_eq!(numbers(&queue.drain(10, SOON)), [1]);
+    }
+
+    #[test]
+    fn a_hold_let_go_unused_leaves_nothing_owed() {
         let queue = queue(10, 10, Duration::ZERO);
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
         drop(queue.hold().expect("an open queue keeps room"));
-        assert_eq!(queue.progress().pending(), 0);
-        assert!(queue.flush(Instant::now()));
-        assert!(queue.drain(10, Duration::ZERO).is_empty());
+        assert_eq!(queue.pending(), 1);
+        // The record accepted before it is still waited for.
+        assert!(!queue.flush(Instant::now()));
+        assert_eq!(numbers(&queue.drain(10, Duration::ZERO)), [1]);
     }
 
     #[test]

@@ -246,10 +246,11 @@ impl PyQueue {
         self.0.settle(n);
     }
 
-    /// The records accepted and not yet settled.
+    /// The records accepted and not yet settled, with those an adapter's requests keep room for
+    /// (`Bounded::hold`): a writer ends only once they are in.
     #[getter]
     fn pending(&self) -> u64 {
-        self.0.progress().pending()
+        self.0.pending()
     }
 
     /// Waits until every record accepted before the call is settled. False on timeout.
