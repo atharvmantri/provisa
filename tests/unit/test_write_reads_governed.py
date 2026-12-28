@@ -274,7 +274,9 @@ _ITEMS = [(1, "a", "b", "n1", "p1"), (2, "b", "a", "n2", "p2"), (3, "c", "c", "n
 _HIDDEN = {"reader": {"pin"}, "blind": {"pin", "title"}, "masked": set()}
 
 
-def _registered(table_id: int, name: str, columns: dict[str, str | None]) -> dict[str, Any]:
+def _registered(
+    table_id: int, name: str, columns: dict[str, str | None], refused: list[str]
+) -> dict[str, Any]:
     return {
         "id": table_id,
         "source_id": "shop",
@@ -295,12 +297,15 @@ def _registered(table_id: int, name: str, columns: dict[str, str | None]) -> dic
         "write_grants": [g for r in _HIDDEN for g in grants_over(r, list(columns)).values()],
         "write_ops": ["delete", "insert", "update"],
         "write_returns_rows": True,
-        "write_refused_forms": [],
+        "write_refused_forms": refused,
     }
 
 
-def _state(kind: str, pool: SourcePool) -> Any:
-    tables = [_registered(_TABLE_ID, "item", _ITEM), _registered(_OTHER_ID, "tag", _TAG)]
+def _state(kind: str, pool: SourcePool, refused: list[str]) -> Any:
+    tables = [
+        _registered(_TABLE_ID, "item", _ITEM, refused),
+        _registered(_OTHER_ID, "tag", _TAG, refused),
+    ]
     types = {
         t["id"]: [
             ColumnMetadata(
@@ -353,6 +358,19 @@ def _state(kind: str, pool: SourcePool) -> Any:
 @pytest.fixture(params=["postgresql", "duckdb"])
 def shop(request, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
     """A function that runs a statement as a role by the pipeline, and one that reads the items."""
+    return _shop(request.param, [], embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
+
+
+@pytest.fixture(params=["postgresql", "duckdb"])
+def shop_by_keys(request, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
+    """:func:`shop` on a source refusing a write led by WITH: a write beside another relation is
+    written in two steps by its key (pgwire/keyed_writes.py)."""
+    return _shop(
+        request.param, ["with_write"], embedded_postgres, pg, tmp_path, bind_org, monkeypatch
+    )
+
+
+def _shop(kind, refused, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
     import provisa.api.app as app_mod
     from provisa.api.data import table_written
     from provisa.pgwire import governed_plan
@@ -360,20 +378,20 @@ def shop(request, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
 
     bind_org("org-a")
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
-    on_pg, path = request.param == "postgresql", str(tmp_path / "rows.duckdb")
+    on_pg, path = kind == "postgresql", str(tmp_path / "rows.duckdb")
     with psycopg.connect(pg.dsn, autocommit=True) if on_pg else duckdb.connect(path) as conn:
         for statement in _CREATE:
             conn.execute(statement)
     pool = SourcePool()
     where = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
     name = pg.database if on_pg else path
-    state = _state(request.param, pool)
+    state = _state(kind, pool, refused)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
 
     @contextlib.asynccontextmanager
     async def served():
         """The model's state, its source open while it is used."""
-        await pool.add("shop", request.param, *where, name, ROLE, PASSWORD, made_at=0)
+        await pool.add("shop", kind, *where, name, ROLE, PASSWORD, made_at=0)
         try:
             with patch.object(table_written, "after_table_written", AsyncMock()):
                 yield state
@@ -393,7 +411,7 @@ def shop(request, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
         with engine_memory.connect(path, read_only=True) as conn:
             return conn.execute(read).fetchall()
 
-    return SimpleNamespace(run=run, items=items, served=served, kind=request.param)
+    return SimpleNamespace(run=run, items=items, served=served, kind=kind)
 
 
 _CONDITIONS = [
@@ -544,7 +562,6 @@ async def test_a_name_reads_one_column_in_a_select_and_a_write(shop, more):
     [
         "UPDATE shop.item AS t SET note = (t).pin",
         "UPDATE shop.item AS t SET note = t::text",
-        "UPDATE shop.item SET note = pin.upper()",
         "UPDATE shop.item AS t SET note = 'x' WHERE CAST(row_to_json(t) AS text) LIKE '%p2%'",
         "DELETE FROM shop.item AS t WHERE CAST(t AS text) LIKE '%p2%'",
         "DELETE FROM shop.item AS t WHERE t.\"PIN\" = 'p2'",
@@ -560,14 +577,23 @@ async def test_the_pipeline_writes_nothing_read_from_an_unserved_value(shop, sql
     except Exception:  # noqa: BLE001 -- refused by governance or by the source, either way unwritten
         assert items() == _ITEMS
     else:
-        # Answered, it wrote no row away and changed none but by what the role reads: ``pin`` as
-        # its mask (DuckDB reads ``pin.upper()`` as ``upper(pin)``), never a stored pin.
         held = {r[0]: r for r in items()}
-        pins = {r[4].lower() for r in _ITEMS}
-        for row in _ITEMS:
-            kept = held.get(row[0])
-            assert kept is not None and kept[:3] == row[:3] and kept[4] == row[4]
-            assert kept[3] == row[3] or kept[3].lower() not in pins, kept
+        assert all(held.get(r[0]) == r for r in _ITEMS)
+
+
+@pytest.mark.parametrize("role", ["reader", "masked"])
+async def test_the_pipeline_reads_a_dotted_call_as_the_role_reads_its_column(shop, role):
+    """DuckDB reads ``pin.upper()`` as ``upper(pin)``: refused where ``pin`` is not served, its
+    mask where it is masked. PostgreSQL reads ``pin`` as a schema, which has no ``upper``."""
+    run, items = shop.run, shop.items
+    sql = "UPDATE shop.item SET note = pin.upper()"
+    if shop.kind == "duckdb" and role == "masked":
+        await run(sql, role)
+        assert items() == [(*r[:3], "M", r[4]) for r in _ITEMS]
+        return
+    with pytest.raises(Exception, match="V003" if shop.kind == "duckdb" else "pin"):
+        await run(sql, role)
+    assert items() == _ITEMS
 
 
 async def test_returning_beside_another_table_by_the_pipeline(shop):
@@ -658,7 +684,9 @@ _ALONE = [
     "UPDATE sales.customer AS t SET region = 'z' WHERE {}",
     "DELETE FROM sales.customer AS t WHERE {}",
 ]
-_FROM = "UPDATE sales.customer AS t SET region = 'z' FROM hr.badge AS b WHERE t.id = b.id AND {}"
+_BESIDE_WHERE = (
+    "UPDATE sales.customer AS t SET region = 'z' FROM hr.badge AS b WHERE t.id = b.id AND {}"
+)
 #: Each place, a call written after its argument there, and the same call written before it. The
 #: badge has a region too, so beside it the customer's is named as t's.
 _DOTTED = [
@@ -671,9 +699,9 @@ _DOTTED = [
             ("t.region.upper().lower() = 'w'", "lower(upper(t.region)) = 'w'"),
         )
     ),
-    (_FROM, "t.region.upper() = 'W'", "upper(t.region) = 'W'"),
-    (_FROM, "b.code.upper() = 'B2'", "upper(b.code) = 'B2'"),
-    (_FROM, "code.upper() = 'B2'", "upper(code) = 'B2'"),
+    (_BESIDE_WHERE, "t.region.upper() = 'W'", "upper(t.region) = 'W'"),
+    (_BESIDE_WHERE, "b.code.upper() = 'B2'", "upper(b.code) = 'B2'"),
+    (_BESIDE_WHERE, "code.upper() = 'B2'", "upper(code) = 'B2'"),
 ]
 
 
@@ -772,22 +800,25 @@ def test_returning_star_beside_a_natural_join_is_refused():
 # --- RETURNING beside another relation, written in two steps
 
 
-def _in_two_steps(engine, governed: str, tables=_TABLES) -> list[tuple]:
+def _in_two_steps(
+    engine, governed: str, tables=_TABLES, key: str = "BIGINT", by: tuple = ("id",)
+) -> list[tuple]:
     """What ``governed`` answers written in two steps by the target's key, the route of a source
-    refusing a write led by WITH (pgwire/keyed_writes.py), on ``engine`` over ``tables``."""
+    refusing a write led by WITH (pgwire/keyed_writes.py), on ``engine`` over ``tables``; on
+    DuckDB ``id`` of the type ``key``; written by the key ``by``."""
     import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.pgwire.keyed_writes import answer, split, writes
     from provisa.transpiler.transpile import transpile
 
-    two = split(sqlglot.parse_one(governed, read="postgres"), ["id"])
+    two = split(sqlglot.parse_one(governed, read="postgres"), list(by))
     if not isinstance(engine, _Duck):
         return engine.written(governed, tables, two_steps=True).returned
     with duckdb.connect() as con:
         for name, rows in tables.items():
             con.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
-            kinds = ", ".join(f"{c} {'BIGINT' if c == 'id' else 'VARCHAR'}" for c in rows[0])
+            kinds = ", ".join(f"{c} {key if c == 'id' else 'VARCHAR'}" for c in rows[0])
             con.execute(f"CREATE TABLE {name} ({kinds})")
             con.executemany(
                 f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})",
@@ -796,9 +827,11 @@ def _in_two_steps(engine, governed: str, tables=_TABLES) -> list[tuple]:
 
         def run(statement, values):
             tree = statement.copy()
+            bound = []
             for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
-                node.replace(exp.convert(values[int(node.name) - 1]))
-            return con.execute(transpile(tree, "duckdb", generated=False)).fetchall()
+                bound.append(values[int(node.name) - 1])
+                node.replace(exp.Placeholder())
+            return con.execute(transpile(tree, "duckdb", generated=False), bound).fetchall()
 
         keys = run(two.read, []) if two.read is not None else None
         out = [r for st, v in writes(two, keys) for r in run(st, v)]
@@ -869,3 +902,115 @@ def test_returning_beside_another_relation_in_two_steps_does_the_same_whatever_i
     governed = apply_governance(sql, gov)
     seen = [sorted(_in_two_steps(engine, governed, t), key=repr) for t in (_TABLES, _OTHER)]
     assert seen[0] == seen[1] and seen[0]
+
+
+# --- The grant is judged on the column a published name reads
+
+
+def _swapped() -> Any:
+    """``name`` is published as ``region`` and ``region`` as ``label``; the role may write ``id``
+    and the stored ``name`` alone."""
+    gov = _gov(dialect="postgres")
+    gov.published[1] = {"region": "name", "label": "region"}
+    gov.published_name = {(1, "name"): "region", (1, "region"): "label"}
+    for operation in ("insert", "update"):
+        gov.write_grants[1][operation]["columns"] = ["id", "name"]
+    return gov
+
+
+@pytest.mark.parametrize(
+    "sql,written",
+    [
+        ("UPDATE sales.customer SET region = 'x'", 'SET "name" = '),
+        ("INSERT INTO sales.customer (id, region) VALUES (9, 'x')", '("id", "name")'),
+        (
+            "INSERT INTO sales.customer (id, region) VALUES (2, 'x') ON CONFLICT (id) "
+            "DO UPDATE SET region = EXCLUDED.region",
+            'SET "name" = EXCLUDED."name"',
+        ),
+    ],
+)
+def test_a_write_is_granted_by_the_column_its_published_name_reads(sql, written):
+    assert written in apply_governance(sql, _swapped())
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE sales.customer SET label = 'x'",
+        "INSERT INTO sales.customer (id, label) VALUES (9, 'x')",
+        "INSERT INTO sales.customer (id, region) VALUES (2, 'x') ON CONFLICT (id) "
+        "DO UPDATE SET label = EXCLUDED.region",
+    ],
+)
+def test_a_write_of_a_column_the_grant_leaves_out_is_refused_by_any_name(sql):
+    with pytest.raises(PermissionError, match="write access to column 'region'"):
+        apply_governance(sql, _swapped())
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "duckdb"])
+def test_a_conflict_update_without_a_list_reads_what_each_row_gives(dialect):
+    head = "INSERT INTO sales.customer VALUES "
+    written = apply_governance(
+        f"{head}(2, 'n', 'k', 'r') ON CONFLICT (id) DO UPDATE SET ssn = EXCLUDED.ssn",
+        _gov(dialect=dialect),
+    )
+    assert "SET ssn = EXCLUDED.ssn" in written
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(
+            f"{head}(2, 'n') ON CONFLICT (id) DO UPDATE SET region = EXCLUDED.ssn",
+            _gov(dialect=dialect),
+        )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM sales.customer AS t USING hr.badge AS b WHERE t.id = b.id RETURNING *",
+        f"{_BESIDE.replace('region', 'name')}hr.badge AS b WHERE t.id = b.id RETURNING *",
+    ],
+    ids=["delete using", "update from"],
+)
+def test_returning_beside_another_relation_in_two_steps_by_a_key_of_two_columns(engine, sql):
+    gov = _gov(dialect=_dialect(engine))
+    gov.pk_columns[1] = ["id", "region"]
+    governed = apply_governance(sql, gov)
+    one = sorted(engine.written(governed, _TABLES).returned, key=repr)
+    two = _in_two_steps(engine, governed, by=("id", "region"))
+    assert sorted(two, key=repr) == one and one
+
+
+def test_returning_beside_another_relation_in_two_steps_by_a_uuid_key():
+    import uuid
+
+    ids = {i: str(uuid.UUID(int=i)) for i in range(1, 5)}
+    tables = {n: [{**r, "id": ids[r["id"]]} for r in rows] for n, rows in _TABLES.items()}
+    sql = "DELETE FROM sales.customer AS t USING hr.badge AS b WHERE t.id = b.id RETURNING *"
+    rows = _in_two_steps(_Duck(), apply_governance(sql, _gov(dialect="duckdb")), tables, "UUID")
+    assert sorted((str(r[0]), *r[1:3], str(r[3]), *r[4:]) for r in rows) == [
+        (ids[i], "M", "w", ids[i], f"b{i}", "e") for i in (2, 3)
+    ]
+
+
+@pytest.mark.parametrize(
+    "sql,returned,written",
+    [
+        (
+            "UPDATE shop.item AS i SET note = 'x' FROM shop.tag AS t WHERE i.id = t.id RETURNING *",
+            [(1, "a", "b", "x", 1, "t1"), (2, "b", "a", "x", 2, "t2")],
+            [(1, "a", "b", "x", "p1"), (2, "b", "a", "x", "p2"), _ITEMS[2]],
+        ),
+        (
+            "DELETE FROM shop.item AS i USING shop.tag AS t WHERE i.id = t.id RETURNING *",
+            [(1, "a", "b", "n1", 1, "t1"), (2, "b", "a", "n2", 2, "t2")],
+            [_ITEMS[2]],
+        ),
+    ],
+    ids=["update from", "delete using"],
+)
+async def test_the_pipeline_returns_star_beside_another_relation_written_by_its_key(
+    shop_by_keys, sql, returned, written
+):
+    names, rows = await shop_by_keys.run(sql)
+    assert (names, sorted(rows)) == (["id", "region", "label", "note", "code_id", "code"], returned)
+    assert shop_by_keys.items() == written

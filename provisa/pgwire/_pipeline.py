@@ -4540,18 +4540,23 @@ def _returning_reads(tree: Any, gov_ctx: Any) -> set[int]:  # REQ-1366
     """The registered tables the RETURNING read of the wrapped write ``tree`` reads
     (``WITH .., <w> AS (<write> RETURNING ..) SELECT <list> FROM <w>``): those its own parts read
     and those of every CTE of the statement they read, in turn. The write's own CTE gives the
-    target's rows and nothing else: what the write reads is not the list's."""
+    target's rows and nothing else: what the write reads is not the list's. Nor is what stage 2's
+    key-set CTE reads: the key read reads it, and gives the list its rows (keyed_writes.answer)."""
     import sqlglot.expressions as exp
 
     from provisa.compiler.cte_utils import ctes_read
     from provisa.compiler.stage2 import read_table_ids
     from provisa.compiler.write_admission import the_write
+    from provisa.core.domain_policy import KEY_MARK
 
     returned = tree.copy()
     write = the_write(returned)
     assert write is not None and write is not returned, "a wrapped write stands in a CTE"
     write.replace(exp.select(exp.Literal.number(1)))
     with_ = returned.args.get("with_")
+    for cte in with_.expressions if with_ is not None else []:
+        if cte.alias == f"{KEY_MARK}k":
+            cte.this.replace(exp.select(exp.Literal.number(1)))
     parts = [part for part in returned.iter_expressions() if part is not with_]
     reached = [ctes_read(part, with_) for part in parts] if with_ is not None else []
     # Each WITH of CTEs read leads a statement of its own, so a CTE reading one before it reads

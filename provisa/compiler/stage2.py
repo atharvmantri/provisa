@@ -5102,6 +5102,14 @@ def _name_target_columns(reads: _WriteReads) -> None:
             if physical is not None and physical != listed.name:
                 listed.replace(exp.Identifier(this=physical, quoted=True))
             supplied.add(listed.name if physical is None else physical)
+    elif isinstance(write, exp.Insert) and isinstance(write.expression, exp.Values):
+        # No list: each row gives every column in its order, where it has a value for each.
+        every = [c for c, _ in gov_ctx.all_columns.get(tid, [])]
+        rows = write.expression.expressions
+        if rows and all(
+            isinstance(r, exp.Tuple) and len(r.expressions) == len(every) for r in rows
+        ):
+            supplied.update(every)
     assigned = {id(c) for part in _parts_assigned(write) for c in part.find_all(exp.Column)}
     for col in list(write.find_all(exp.Column)):
         if not isinstance(col.this, exp.Identifier):
