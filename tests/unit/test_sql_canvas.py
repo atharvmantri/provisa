@@ -114,10 +114,10 @@ def _canvas(sql: str) -> dict:
     return canvas_of(sql, _ctx())
 
 
-def _edit(sql: str, **edit) -> str:
+def _edit(statement: str, /, **edit) -> str:
     from provisa.api.data.sql_canvas import edit_statement
 
-    return edit_statement(sql, _ctx(), edit)
+    return edit_statement(statement, _ctx(), edit)
 
 
 def _only_inserted(before: str, after: str, inserted: str) -> None:
