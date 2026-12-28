@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Group, NumberInput, Text } from "@mantine/core";
+import { PageLoading } from "../../components/PageLoading";
 import {
   TEXT_SCAN_HANDLINGS,
   TEXT_SCAN_PLACEMENTS,
@@ -144,7 +145,7 @@ export function TextScanSettingsForm() {
     return problem ? (
       <Alert color="red">{problem}</Alert>
     ) : (
-      <Text>{t("entityTextScan.loading")}</Text>
+      <PageLoading message={t("entityTextScan.loading")} />
     );
   const readOnly = !held.can_edit;
   const entityOptions = held.entities.map((name) => ({ value: name, label: name }));

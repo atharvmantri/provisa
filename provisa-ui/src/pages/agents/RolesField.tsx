@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: b6b56116-32ec-4d57-a351-df95eb004ec3
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+import { useTranslation } from "react-i18next";
+import { ReadRow } from "../../components/form/FormLayout";
+import { useFormRead } from "../../components/form/formRead";
+import { MultiSelect } from "../../components/MultiSelect";
+import { RestrictedToCell } from "../../components/RestrictedToCell";
+import { RestrictedToInherited } from "../../components/RestrictedToInherited";
+import type { RoleNode } from "../../components/restrictedToRoles";
+import { withChosen } from "./agentDraft";
+
+/** Who may use the agent: read, the topmost roles, each opening to those inheriting from it; edited,
+ *  the roles chosen and how many more those admit (REQ-2365, as every role list). */
+export function RolesField({
+  value,
+  onChange,
+  choices,
+  roles,
+}: {
+  value: string[];
+  onChange: (roles: string[]) => void;
+  /** The ids that can be chosen, and the roles as they inherit. */
+  choices: readonly string[];
+  roles: readonly RoleNode[];
+}) {
+  const { t } = useTranslation();
+  if (useFormRead())
+    return (
+      <ReadRow
+        label={t("agents.roles")}
+        value={<RestrictedToCell entries={value} roles={roles} testId="agent-roles" showDefault />}
+      />
+    );
+  return (
+    <>
+      <MultiSelect
+        label={t("agents.roles")}
+        required
+        options={withChosen(choices, value)}
+        value={value}
+        onChange={onChange}
+      />
+      <RestrictedToInherited value={value} roles={roles} testId="agent-roles-inherited" />
+    </>
+  );
+}

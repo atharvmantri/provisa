@@ -57,8 +57,11 @@ vi.mock("../../../api/actions", async (original) => ({
 }));
 vi.mock("../../../api/admin", async (original) => ({
   ...(await original<typeof import("../../../api/admin")>()),
-  fetchOrgRoles: vi.fn(async () => [{ id: "seller" }, { id: "steward" }]),
+  fetchOrgRoles: vi.fn(async () => roles.list),
   fetchMcpServer: vi.fn(async () => ({ enabled: true, url: "https://acme/mcp" })),
+}));
+const roles = vi.hoisted(() => ({
+  list: [] as { id: string; parents?: string[] }[],
 }));
 const api = vi.hoisted(() => ({
   fetchAgentDefinitions: vi.fn(),
@@ -101,6 +104,7 @@ beforeEach(() => {
   auth.capabilities = ["agent_rw", "chat"];
   navDomains.reset();
   stored = [DESK, HEADLESS];
+  roles.list = [{ id: "seller" }, { id: "steward" }];
   api.fetchAgentDefinitions.mockImplementation(async () => stored);
   api.saveAgentDefinition.mockReset().mockImplementation(async (a: AgentDefinition) => {
     stored = [...stored.filter((s) => s.name !== a.name), a];
@@ -358,6 +362,19 @@ describe("agents on the Commands page", () => {
     expect(read).toHaveTextContent("Answers questions about sales");
     fireEvent.click(screen.getByTestId("command-duplicate-agent"));
     expect(await screen.findByTestId("agent-name")).toHaveValue("sales_desk_copy");
+  });
+});
+
+describe("who may use it", () => {
+  it("reads as the topmost roles, each opening to the roles that inherit from it", async () => {
+    roles.list = [{ id: "seller" }, { id: "steward", parents: ["seller"] }];
+    stored = [{ ...DESK, roles: ["seller", "steward"] }];
+    open("/commands?command=agent%3Asales_desk");
+    const shown = await screen.findByTestId("agent-roles");
+    expect(within(shown).getByTestId("agent-roles-chip-seller")).toBeInTheDocument();
+    expect(within(shown).queryByText("steward")).toBeNull();
+    fireEvent.click(within(shown).getByTestId("agent-roles-more-seller"));
+    expect(within(shown).getByTestId("agent-roles-inherited-seller-steward")).toBeInTheDocument();
   });
 });
 
