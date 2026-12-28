@@ -152,14 +152,16 @@ def cypher_to_sql(  # REQ-345, REQ-347, REQ-352
     params: dict[str, Any],
     *,
     one_shape: bool = False,
+    answers: bool = True,
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:
     """Translate CypherAST to SQLGlot Select. ``one_shape``: ``ast`` is a part of a distinct UNION
-    (_Translator._one_shape).
+    (_Translator._one_shape). ``answers``: its rows are a statement's answer, not rows another
+    statement reads (_Translator._answers).
 
     Returns (sql_ast, ordered_param_names, graph_vars).
     """
     sql_ast, ordered, graph_vars, _left_out = translate_cypher(
-        ast, label_map, params, one_shape=one_shape
+        ast, label_map, params, one_shape=one_shape, answers=answers
     )
     return sql_ast, ordered, graph_vars
 
@@ -170,6 +172,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     params: dict[str, Any],
     *,
     one_shape: bool = False,
+    answers: bool = True,
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind], tuple[LeftOut, ...]]:
     """:func:`cypher_to_sql`, with the relationships left out for the reader (gql.left_out): a
     kept translation records them, server-side."""
@@ -183,6 +186,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     ast = reordered(ast, label_map)
     translator = _Translator(ast, label_map, params)
     translator._one_shape = one_shape or any(not is_all for _, is_all in ast.union_parts)
+    translator._answers = answers
     sql_ast, ordered, graph_vars = translator.translate()
     return quote_keywords(sql_ast), ordered, graph_vars, left_out
 
@@ -676,6 +680,72 @@ def _holds_json_maps(e: exp.Expression) -> bool:
     return False
 
 
+def _json_maps_shape(e: exp.Expression) -> str | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``e`` answers a map literal ("map"), a list of them ("list"), or neither (None), as
+    :func:`_holds_json_maps` reads it."""
+    if not _holds_json_maps(e):
+        return None
+    while isinstance(e, (exp.Alias, exp.Paren)):
+        e = e.this
+    if isinstance(e, exp.Case):
+        results = [i.args["true"] for i in e.args.get("ifs") or []] + [e.args.get("default")]
+        return next(
+            _json_maps_shape(r) for r in results if r is not None and not isinstance(r, exp.Null)
+        )
+    called = str(e.this).upper() if isinstance(e, exp.Anonymous) else None
+    return "map" if isinstance(e, exp.Map) or called == "MAP" else "list"
+
+
+def _branches(result: exp.Expression) -> list[exp.Select]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Each SELECT a UNION puts together, or ``result`` itself."""
+    if isinstance(result, exp.Union):
+        return [*_branches(result.this), *_branches(result.expression)]
+    return [result] if isinstance(result, exp.Select) else []
+
+
+def _defined(select: exp.Select, e: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """What a column ``select`` reads from a WITH's rows, a CALL { }'s or a subquery's is built
+    of, followed back to where it is built; ``e`` itself where it is built in ``select``."""
+    while isinstance(e, exp.Column) and e.table:
+        found = _column_source(select, e.table, e.name)
+        if found is None:
+            return e
+        select, e = found
+    return e
+
+
+def _column_source(
+    select: exp.Select, table: str, column: str
+) -> "tuple[exp.Select, exp.Expression] | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The SELECT the rows ``select`` names ``table`` are, and its column ``column``: a CTE of the
+    statement, or a subquery of its FROM or a join; through a ``t.*`` of another such. None where
+    ``table`` is a table of a source."""
+    root = select
+    while root.parent is not None:
+        root = root.parent
+    ctes = {cte.alias_or_name: cte.this for cte in root.find_all(exp.CTE)}
+    read = [select.args.get("from_"), *(select.args.get("joins") or [])]
+    for node in (source.this for source in read if source is not None):
+        if node.alias_or_name != table:
+            continue
+        while isinstance(node, (exp.Lateral, exp.Subquery)):
+            node = node.this
+        if isinstance(node, exp.Table):
+            node = ctes.get(node.name)
+        if not isinstance(node, exp.Select):
+            return None
+        for projection in node.expressions:
+            if projection.alias_or_name == column and not isinstance(projection, exp.Star):
+                return node, (projection.this if isinstance(projection, exp.Alias) else projection)
+        for projection in node.expressions:
+            if isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star):
+                found = _column_source(node, projection.table, column)
+                if found is not None:
+                    return found
+        return None
+    return None
+
+
 def refuse_unregistered_relationship_types(ast: CypherAST, label_map: CypherLabelMap) -> None:
     """REQ-603: refuse a statement whose MATCH names a relationship type that is not registered.
 
@@ -1163,6 +1233,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # reads it (by its label, or as one of several): the parts of a UNION that removes
         # duplicates are compared by it.
         self._one_shape = False
+        # Whether this translation's rows are a statement's answer (translate_cypher), whose maps
+        # are answered as their JSON (_mark_json_maps), rather than rows an enclosing statement
+        # reads as maps (a COLLECT { }, a CALL { }, a statement read as parts).
+        self._answers = False
         self._params = params
         # variable_name → (alias, NodeMapping | None)
         self._var_table: dict[str, tuple[str, NodeMapping | None]] = {}
@@ -1710,7 +1784,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _read_parts(self, parts: CypherAST) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """REQ-2135: the rows of ``parts`` as this statement's FROM, each of its columns a variable
         of the statement."""
-        sql, params, graph_vars = cypher_to_sql(parts, self._lm, self._params)
+        sql, params, graph_vars = cypher_to_sql(parts, self._lm, self._params, answers=False)
         for p in params:
             if p not in self._param_seen:
                 self._param_order.append(p)
@@ -2328,31 +2402,54 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if self._collected_map(i.expression) in self._map_unwind_vars
             or (isinstance(i.expression, Variable) and i.expression.name in self._map_array_vars)
         }
-        for projection in select.expressions:
+        for at, projection in enumerate(select.expressions):
             name = projection.alias_or_name
             if not name or name.lower() in self._graph_vars or name.startswith(_KEY_PREFIX):
                 continue
             held = projection.this if isinstance(projection, exp.Alias) else projection
             if name.lower() in element_lists:
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
-            elif name.lower() in map_lists:
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
-            elif _holds_json_maps(projection):
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
+            elif (shape := self._maps_shape(select, held, name.lower() in map_lists)) is not None:
+                if self._answers:
+                    self._answer_maps(result, at, name, shape)
             elif isinstance(held, exp.Column) and held.name in self._json_list_vars:
                 # A list of several types a WITH carries: each item its JSON.
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
-            elif isinstance(held, exp.Column) and held.name in self._map_unwind_vars:
-                # A map an UNWIND gives, answered as its JSON: each value as the value it is, where
-                # one engine holds the map's values as their JSON (DuckDB) and another as values
-                # (PostgreSQL's jsonb, transpile.postgres_maps).
-                as_json = exp.Cast(this=held.copy(), to=exp.DataType.build("JSON"))
-                projection.replace(exp.alias_(as_json, name, quoted=True))
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
             elif _is_json_list(projection) or self._lists_union_values(projection):
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif _json_valued(projection, self._json_value_vars) == "value":
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
+
+    def _maps_shape(self, select: exp.Select, held: exp.Expression, map_list: bool) -> str | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Whether a returned column holds a map ("map") or a list of maps ("list"), or neither
+        (None): a map literal, a map projection or a CASE of one, a list of them or collect() of
+        one, as the column is built or as the WITH, CALL { } or parts it reads built it; a map an
+        UNWIND gives; a list of the maps an UNWIND gives, collected."""
+        if map_list:
+            return "list"
+        if isinstance(held, exp.Column) and held.name in self._map_unwind_vars:
+            return "map"
+        return _json_maps_shape(_defined(select, held))
+
+    def _answer_maps(
+        self, result: "exp.Select | exp.Union", at: int, name: str, shape: str
+    ) -> None:
+        """Answer the column ``at`` of ``result``'s rows, named ``name``, as its JSON: a map as one
+        JSON value, a list of maps as a list of them, each decoded once (GraphVarKind.JSON_VALUE,
+        JSON_LIST). A map's values are each its JSON on one engine (DuckDB, Trino's MAP of JSON)
+        and the values themselves on another (PostgreSQL's jsonb, transpile.postgres_maps): as
+        JSON, each is the value it is on every engine. Cast to jsonb, which PostgreSQL's DISTINCT,
+        UNION and GROUP BY compare (its json has no equality), and DuckDB and Trino write as JSON;
+        PostgreSQL casts no jsonb[] to jsonb, so a list is a list of jsonb. Each branch of a UNION
+        alike, so its columns are of one type."""
+        to = "JSONB" if shape == "map" else "JSONB[]"
+        for branch in _branches(result):
+            projection = branch.expressions[at]
+            held = projection.this if isinstance(projection, exp.Alias) else projection
+            as_json = exp.Cast(this=held.copy(), to=exp.DataType.build(to))
+            projection.replace(exp.alias_(as_json, name, quoted=True))
+        kind = GraphVarKind.JSON_VALUE if shape == "map" else GraphVarKind.JSON_LIST
+        self._graph_vars[name.lower()] = kind
 
     def _collects_json_keys(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a collect() of a value held as its JSON (REQ-2448): a map, or a key
@@ -3491,13 +3588,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if bare is not None and (bare in self._carried_paths or bare in self._path_vars):
                 # From here on the path is the column its WITH carries, not its pattern.
                 carried_paths.add(key)
+            carries_maps = bare is not None and bare in self._map_array_vars
+            # A name this WITH binds again is a list of maps only as this WITH binds it.
+            self._map_array_vars.discard(key)
             if key in split:
                 # Read as its own row of the carried columns, under its own name.
                 new_var_table[key] = (key, split[key])
             elif bare is not None and bare in self._var_table:
                 original_meta = self._var_table[bare][1]
                 new_var_table[key] = (cte_name, original_meta)
-                if bare in self._map_array_vars:
+                if carries_maps:
                     self._map_array_vars.add(key)
             else:
                 new_var_table[key] = (cte_name, None)
