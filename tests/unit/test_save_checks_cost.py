@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from provisa.api.admin import schema_mutation, schema_mutation_ops
 from provisa.compiler import metric_expand
@@ -136,6 +137,59 @@ async def test_a_metric_reading_no_registered_table_is_compiled(model, counted):
     assert made.success, made.message
     # No table here is named so: it does not compile, as saved nor as it was.
     assert counted.compiled == Counter({"seen": 2})
+
+
+async def test_a_metric_reading_a_name_an_entity_view_answers_to_is_compiled(model, counted):  # noqa: F811
+    """The view is the build's to derive from the model: any save may change it."""
+    from sqlalchemy import insert
+
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.schema_org import domains, registered_tables, sources
+
+    async with model.acquire() as conn:
+        if (
+            await conn.execute_core(select(sources.c.id).where(sources.c.id == DERIVED_SOURCE_ID))
+        ).first() is None:
+            await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+        await conn.execute_core(insert(domains).values(id="links"))
+        await conn.execute_core(
+            insert(registered_tables).values(
+                source_id=DERIVED_SOURCE_ID,
+                domain_id="links",
+                schema_name="entity",
+                table_name="refund_links",
+                alias="refunds",
+            )
+        )
+    await _hold(model, refunded="SUM(refunds.amount)")
+    counted.compiled.clear()
+    made = await schema_mutation_ops.register_table(_info(), _table("fees", _column("id")))
+    assert made.success, made.message
+    assert counted.compiled == Counter({"refunded": 1})
+
+
+async def test_a_save_of_a_table_a_class_is_grounded_in_compiles_every_metric(model, counted):  # noqa: F811
+    """The Class table the build derives from it is the save's too, whatever its name."""
+    from sqlalchemy import insert, update
+
+    from provisa.core.schema_org import glossary_terms, registered_tables
+
+    async with model.acquire() as conn:
+        term = (
+            await conn.execute_core(
+                insert(glossary_terms).values(name="Booking").returning(glossary_terms.c.id)
+            )
+        ).scalar_one()
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.table_name == "orders")
+            .values(class_term_id=term)
+        )
+    await _hold(model, refunded="SUM(refunds.amount)")
+    counted.compiled.clear()
+    made = await _update(model, _orders())
+    assert made.success, made.message
+    assert counted.compiled == Counter({"refunded": 1})
 
 
 # --- what a table save refuses, unchanged --------------------------------------------------------
@@ -281,14 +335,15 @@ async def test_sources_of_two_kinds_are_listed_through_an_engine_each(engines):
 
 def _map_spec() -> dict:
     """A spec whose one operation, declared a query, answers a map whose keys and values it does
-    not type: what columns it has is read off an answer of the API when it is registered."""
+    not type: what columns it has is read off an answer of the API when it is registered. (A map
+    whose values are typed, as petstore's getInventory, is read as status and count rows.)"""
     answer = {"type": "object", "additionalProperties": True}
     return {
         "openapi": "3.0.0",
         "paths": {
-            "/store/inventory": {
+            "/tallies": {
                 "get": {
-                    "operationId": "getInventory",
+                    "operationId": "getTallies",
                     "x-provisa-kind": "query",
                     "responses": {"200": {"content": {"application/json": {"schema": answer}}}},
                 }
@@ -339,7 +394,7 @@ def api(monkeypatch) -> SimpleNamespace:
         return _Pool()
 
     async def _registered(_conn, source_id, schema_name, table_name):
-        assert (source_id, schema_name, table_name) == ("api", "openapi", "getInventory")
+        assert (source_id, schema_name, table_name) == ("api", "openapi", "getTallies")
         return [
             {"column_name": name, "data_type": "text", "description": None}
             for name in ("ok", "late")
@@ -354,13 +409,13 @@ def api(monkeypatch) -> SimpleNamespace:
     return SimpleNamespace(calls=calls)
 
 
-def _inventory(**over: Any) -> dict:
+def _tallies(**over: Any) -> dict:
     from tests.unit.test_json_column_drift import _column
 
     return {
         "source_id": "api",
         "schema_name": "openapi",
-        "table_name": "getInventory",
+        "table_name": "getTallies",
         "query_template": None,
         "view_sql": None,
         "columns": [
@@ -377,11 +432,11 @@ async def test_the_column_check_calls_no_api_to_list_a_tables_columns(api):
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
 
     drifts, first = await column_drift.found(
-        [_inventory()], resolve_available_columns_metadata, {}, {}, {"api": "openapi"}
+        [_tallies()], resolve_available_columns_metadata, {}, {}, {"api": "openapi"}
     )
     assert api.calls == []
     assert drifts == {}
-    registered = await resolve_available_columns_metadata("api", "openapi", "getInventory")
+    registered = await resolve_available_columns_metadata("api", "openapi", "getTallies")
     assert {key[3]: listed for key, listed in first.items()} == {
         c.name: Listed(c.native_type or c.data_type, c.listed_by) for c in registered
     }
@@ -390,6 +445,6 @@ async def test_the_column_check_calls_no_api_to_list_a_tables_columns(api):
 async def test_registering_a_map_still_asks_the_api_its_columns(api):
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
 
-    columns = await resolve_available_columns_metadata("api", "openapi", "getInventory")
+    columns = await resolve_available_columns_metadata("api", "openapi", "getTallies")
     assert [c.name for c in columns] == ["ok", "late"]
-    assert api.calls == ["https://api.test/store/inventory"]
+    assert api.calls == ["https://api.test/tallies"]

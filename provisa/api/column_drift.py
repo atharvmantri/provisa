@@ -91,8 +91,8 @@ async def found(
     ``recorded`` of it; what is ``held`` of a table whose source did not answer. Sources are asked
     beside each other, so one that is down delays no other but those its engine lists beside it:
     the sources of one kind (``kinds``, each source's type) are listed through one engine instance,
-    each table after another. No API is called to list a table's columns
-    (``schema_query.listing_without_calls``)."""
+    each table after another. An OpenAPI operation answering an untyped map is listed without
+    calling it (``schema_query.listing_without_calls``)."""
     from provisa.api.admin.schema_query import listing_without_calls
 
     by_kind: dict[str, dict[str, list[Mapping[str, Any]]]] = {}
@@ -249,12 +249,10 @@ async def settle_column_drift(state: Any) -> None:
     asked = [table for table in _asked(state) if table["source_id"] not in synthetic]
     # Before they are listed: one whose driver comes up meanwhile may have been listed by the engine.
     down = {t["source_id"] for t in asked if driver_down(state, t["source_id"])}
+    # With the tables asked: a source removed while they are listed is still of its kind.
+    kinds = {t["source_id"]: state.source_types[t["source_id"]] for t in asked}
     now, first = await found(
-        asked,
-        resolve_available_columns_metadata,
-        runtime.column_drift,
-        recorded,
-        state.source_types,
+        asked, resolve_available_columns_metadata, runtime.column_drift, recorded, kinds
     )
     # Such a source's types are recorded by the first check that finds its driver up.
     first = {key: listed for key, listed in first.items() if key[0] not in down}

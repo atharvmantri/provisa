@@ -100,30 +100,45 @@ async def _model_of(conn: "Connection") -> _Model:
 
 async def table_save_reads(
     conn: "Connection", source_id: str, schema_name: str, table_name: str, alias: str | None
-) -> frozenset[str]:
+) -> frozenset[str] | None:
     """Every name a metric may read the table a save writes by: as it is stored before the save
-    and as the save names it."""
+    and as the save names it. None for a table a Class is grounded in (REQ-2163): the Class table
+    the build derives from it, whatever its name, is the save's too."""
     from provisa.compiler.metric_dimensions import table_names
-    from provisa.core.repositories.table import get_by_name
+    from provisa.core.schema_org import registered_tables as t
 
     names = table_names({"table_name": table_name, "alias": alias})
-    stored = await get_by_name(conn, source_id, schema_name, table_name)
-    if stored is not None:
-        names |= table_names({"table_name": table_name, "alias": stored["alias"]})
-    return frozenset(names)
+    stored = (
+        await conn.execute_core(
+            select(t.c.alias, t.c.class_term_id).where(
+                t.c.source_id == source_id,
+                t.c.schema_name == schema_name,
+                t.c.table_name == table_name,
+            )
+        )
+    ).fetchone()
+    if stored is None:
+        return frozenset(names)
+    if stored.class_term_id is not None:
+        return None
+    return frozenset(names | table_names({"table_name": table_name, "alias": stored.alias}))
 
 
 async def _plain_table_names(conn: "Connection") -> set[str]:
-    """The names of every registered table of a source, withdrawn and retired ones among them: a
-    name outside them is an entity view's (REQ-2281), a Class's (REQ-2163) or none."""
+    """The names only registered tables of a source answer to: a name an entity view (REQ-2281)
+    or a Class (REQ-2163) answers to, or none, is the build's to derive."""
     from provisa.compiler.metric_dimensions import table_names
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.core.schema_org import registered_tables as t
 
-    rows = await conn.execute_core(
-        select(t.c.table_name, t.c.alias).where(t.c.source_id != DERIVED_SOURCE_ID)
-    )
-    return {name for r in rows.fetchall() for name in table_names(dict(r._mapping))}
+    rows = (
+        await conn.execute_core(
+            select(t.c.source_id, t.c.table_name, t.c.alias).where(t.c.retired.is_(False))
+        )
+    ).fetchall()
+    plain = {n for r in rows if r.source_id != DERIVED_SOURCE_ID for n in table_names(r._mapping)}
+    derived = {n for r in rows if r.source_id == DERIVED_SOURCE_ID for n in table_names(r._mapping)}
+    return plain - derived
 
 
 def _reading(
