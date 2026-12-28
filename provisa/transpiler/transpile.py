@@ -1042,6 +1042,32 @@ def _duckdb_steps(tree: exp.Expr, said: str, generated: bool) -> exp.Expr:
     return tree
 
 
+#: The keywords DuckDB reads as a column where one goes by that name, each with the call that gives
+#: the same value: what a select list names a column by is read before the keyword's own value.
+_KEYWORD_CALLS: dict[type[exp.Expr], tuple[str, str]] = {
+    exp.CurrentTimestamp: ("current_timestamp", "get_current_timestamp"),
+    exp.CurrentDate: ("current_date", "current_date"),
+    exp.CurrentTime: ("current_time", "get_current_time"),
+    exp.Localtimestamp: ("localtimestamp", "current_localtimestamp"),
+    exp.Localtime: ("localtime", "current_localtime"),
+    exp.SessionUser: ("session_user", "session_user"),
+    exp.CurrentCatalog: ("current_catalog", "current_catalog"),
+}
+
+_KEYWORD_SAID = re.compile(r"\b(?:current_|localtime|session_user)", re.IGNORECASE)
+
+
+def _keywords_as_calls(tree: exp.Expr) -> None:  # REQ-039
+    """Write each keyword of :data:`_KEYWORD_CALLS` as its call, in place, where ``tree`` names a
+    column by it: DuckDB refuses ``current_date AS "current_date"``, the name PostgreSQL gives that
+    item, and reads the 1 in ``SELECT 1 AS "current_date", current_date``."""
+    named = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+    for node in list(tree.find_all(*_KEYWORD_CALLS)):
+        keyword, call = _KEYWORD_CALLS[type(node)]
+        if keyword in named:
+            node.replace(exp.Anonymous(this=call))
+
+
 def _duckdb_literals(said: str, tree: exp.Expr) -> exp.Expr:
     """:func:`pg_literals.postgres_literals_tree`, walked where ``said`` may hold its work."""
     if _LITERALS_SAID.search(said) is None:  # REQ-913: walk-test, decides only the walk
@@ -3085,6 +3111,9 @@ def _lowered(
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.
         for name in tree.find_all(exp.Identifier):
             name.set("quoted", True)
+    # REQ-913: walk-test, decides only the walk
+    if target_dialect == "duckdb" and _KEYWORD_SAID.search(said):
+        _keywords_as_calls(tree)
     _tells_no_mark(said, tree, target_dialect)
     return tree, identify
 
