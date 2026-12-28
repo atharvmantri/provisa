@@ -238,3 +238,26 @@ async def test_a_graphql_mutation_refused_while_it_runs_answers_403(monkeypatch,
     with pytest.raises(HTTPException) as answered:
         await mutations._handle_mutation(None, None, SimpleNamespace(source_types={}), None, "r")
     assert answered.value.status_code == status
+
+
+@pytest.mark.asyncio
+async def test_a_kept_answer_outside_the_selected_domains_is_one_denial(governed, recorded):
+    """A request whose pre-key names a kept answer is asked the selection before it is served."""
+    from provisa.security.selected_domains import within
+
+    mod = governed.mod
+    statement = await mod.govern_statement(_READ, "analyst")
+    recorded.clear()
+    kept = object.__new__(mod._PreKeyed)
+    for name, value in {
+        "audit_text": _READ,
+        "parsed": statement.parsed,
+        "gov_ctx": statement.gov_ctx,
+        "table_ids": statement.table_ids,
+        "embedded": None,
+    }.items():
+        object.__setattr__(kept, name, value)
+    pending = SimpleNamespace(cached=lambda: kept)
+    with within(frozenset({"hr"})), pytest.raises(PermissionError, match="outside"):
+        await mod._pre_keyed_plan(pending, governed.state, "analyst")
+    _one_read_denial(recorded)

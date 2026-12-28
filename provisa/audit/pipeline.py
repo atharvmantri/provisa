@@ -506,13 +506,13 @@ async def write_denial(
         # REQ-1877: the statement refused is a shape's proof, which no caller sent; the caller's own
         # is governed next, and its refusal is the one recorded.
         return
-    if refusal_recorded_above():
-        # One refusal is one row: the statement this is a step of, or the request it is part of
-        # (``/data/graphql``), records it on its own row as a 403.
-        return
     table_ids = list(named)
     if tree is not None and gov_ctx is not None:
         table_ids = resolve_table_ids(tree, gov_ctx)
+    if refusal_recorded_above(table_ids):
+        # One refusal is one row: the statement this is a step of, or the request it is part of
+        # (``/data/graphql``), records it on its own row as a 403.
+        return
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     text, language = _audited_text(identity, query_text, language)
@@ -581,4 +581,7 @@ def outcome_recorded_above(pending: PendingAudit, status_code: int) -> bool:
     """Whether a statement's refusal (403) is recorded by the record above it, not on its own row
     (:func:`provisa.audit.context.refusal_recorded_above`). A statement whose start is in the log
     (REQ-2410) writes its outcome whatever is above it."""
-    return status_code == 403 and pending.start is None and refusal_recorded_above()  # noqa: PLR2004 - HTTP Forbidden
+    if status_code != 403 or pending.start is not None:  # noqa: PLR2004 - HTTP Forbidden
+        return False
+    tables = () if callable(pending.table_ids) else pending.table_ids
+    return refusal_recorded_above(tables)

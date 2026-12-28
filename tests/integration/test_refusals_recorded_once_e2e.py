@@ -262,9 +262,10 @@ def _env_call(boot, method: str, path: str, body=None, env: str | None = None) -
         return exc.code, exc.read().decode()
 
 
-#: An INSERT naming no key column: admitted, and refused as it is kept. Only the raw-SQL path keeps
-#: a Reversible environment's mutations (pipeline.route_governed): a GraphQL one is written to the
-#: source, so it is not refused here.
+#: An INSERT naming no key column: admitted, and refused as it is kept. Over GraphQL the same INSERT
+#: is written to the source, past the environment, which REQ-1942 forbids: a defect of its own,
+#: reported apart (only pipeline.route_governed keeps a Reversible environment's mutations). Until
+#: it is fixed no GraphQL write here is refused while it runs.
 _KEPT_WRITES = {
     "sql_http": ("/data/sql", {"sql": "INSERT INTO sales.orders (region) VALUES ('north')"}),
 }
