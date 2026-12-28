@@ -32,7 +32,7 @@ for (const width of [1280, 1900]) {
     await page.waitForSelector(".cm-content", { timeout: 30000 });
     await typeSql(page, LOOSE);
     const tabs = page.getByTestId("sql-page-top-tabs");
-    await tabs.getByText("Canvas", { exact: true }).click();
+    await tabs.getByText("canvas", { exact: true }).click();
 
     const card = (alias: string) => page.getByTestId(`canvas-table-card-${alias}`);
     await expect(card("employees").getByTestId("canvas-table-card-not-connected")).toBeVisible();
@@ -51,16 +51,16 @@ for (const width of [1280, 1900]) {
     await shot("preview");
 
     const editor = page.locator(".cm-content").first();
-    await tabs.getByText("SQL", { exact: true }).click();
+    await tabs.getByText("sql", { exact: true }).click();
     await expect(editor).toHaveText(LOOSE, { useInnerText: true });
-    await tabs.getByText("Canvas", { exact: true }).click();
+    await tabs.getByText("canvas", { exact: true }).click();
 
     await route.getByRole("button", { name: "Add these tables" }).click();
     await expect(card("animal_breeds")).toBeVisible();
     await expect(card("assignments")).toBeVisible();
     await expect(page.getByTestId("canvas-table-card-not-connected")).toHaveCount(0);
     await shot("added");
-    await tabs.getByText("SQL", { exact: true }).click();
+    await tabs.getByText("sql", { exact: true }).click();
     await expect(editor).toContainText("LEFT JOIN shelter.employees ON");
     expect((await editor.innerText()).match(/LEFT JOIN/g)).toHaveLength(3);
     // The statement the Canvas wrote answers with rows: a LEFT JOIN keeps every pet.
@@ -70,9 +70,9 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("sql-results-error")).toHaveCount(0);
     expect(await page.locator(".sql-results-table tbody tr").count()).toBeGreaterThan(0);
 
-    await tabs.getByText("Canvas", { exact: true }).click();
+    await tabs.getByText("canvas", { exact: true }).click();
     await page.getByTestId("join-canvas-only-matches").check();
-    await tabs.getByText("SQL", { exact: true }).click();
+    await tabs.getByText("sql", { exact: true }).click();
     await expect(editor).not.toContainText("LEFT JOIN");
     expect((await editor.innerText()).match(/\bJOIN\b/g)).toHaveLength(3);
   });
