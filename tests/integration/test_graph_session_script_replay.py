@@ -124,7 +124,7 @@ def test_a_duration_and_a_point_in_rows_and_a_map_replay_as_they_were_given(serv
     text = _http(server, "GET", "/data/cypher/session/script").text
     assert "$rows" not in text and "$map" not in text
     _http(server, "DELETE", "/data/cypher/session")
-    assert _held(server) == {label: [] for label in _LABELS}
+    assert _http(server, "GET", "/data/cypher/session").json()["empty"]
     for statement in split_cypher_statements(text):
         _bolt(server, statement)
 
