@@ -4705,7 +4705,7 @@ async def _run_keyed_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-039
         written += result.rowcount if result.rowcount is not None else len(result.rows)
     # The statement's answer over the rows written: its own query over them, where it reads them
     # in one (keyed_writes.answer, REQ-039).
-    names, answered = answer(two, returned, plan.exec_params)
+    names, answered = answer(two, returned, plan.exec_params, rows)
     return QueryResult(rows=answered, column_names=names, rowcount=written)
 
 

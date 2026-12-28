@@ -67,6 +67,11 @@ class RowsRead:
     name: str
     #: The names of the columns of the rows written, in order, as the query reads them.
     columns: list[str]
+    #: The key read's rows the query reads beside them, under the name of stage 2's key-set CTE
+    #: (the columns of the relations an UPDATE ... FROM or DELETE ... USING reads beside its
+    #: target, held there by key): the names of its columns the query reads, in order (the key
+    #: read gives their values, :attr:`TwoStepWrite.brought`). Empty: it reads none.
+    keys: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -82,8 +87,11 @@ class TwoStepWrite:
     key: list[exp.Column] = field(default_factory=list)
     #: The columns an UPDATE sets, in order, as the key read gives their new values.
     columns: list[str] = field(default_factory=list)
+    #: The columns of stage 2's key-set CTE the statement's query reads beside the rows written
+    #: (:attr:`RowsRead.keys`), in order: the key read gives each one's value after the new values.
+    brought: list[str] = field(default_factory=list)
     #: The target columns the terms :func:`kept_where` took out read, in order: the key read gives
-    #: each one's value after the new values, and the write by key holds the live row to it.
+    #: each one's value after the brought ones, and the write by key holds the live row to it.
     held: list[str] = field(default_factory=list)
     #: The statement's query over the rows written, read over them in this process
     #: (:func:`answer`). None: what the write returns is the statement's answer.
@@ -197,7 +205,7 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
     name = _target_name(write)
     columns = _columns_read(found, returning)
     if not _reads_its_rows_alone(tree, found):
-        two.over = _rows_read(tree, found, name, columns)
+        two.over = _rows_read(tree, found, name, columns, two)
         return
     assert isinstance(tree, exp.Select)
     asked = tree.copy()
@@ -214,7 +222,7 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
         )
     ):
         # Over every row written at once, or reading a CTE of the statement: read over the rows.
-        two.over = _rows_read(tree, found, name, columns)
+        two.over = _rows_read(tree, found, name, columns, two)
         return
     # ``FROM w AS x(a, b)`` reads w's first columns as a and b (PostgreSQL), the rest as named.
     columns = [folded_identifier(c) for c in renamed] + columns[len(renamed) :]
@@ -319,13 +327,18 @@ def _within(node: exp.Expr, ancestor: exp.Expr) -> bool:
     return False
 
 
-def _rows_read(tree: exp.Expr, found: exp.Expr, name: str, columns: list[str]) -> RowsRead:
+def _rows_read(
+    tree: exp.Expr, found: exp.Expr, name: str, columns: list[str], two: TwoStepWrite
+) -> RowsRead:
     """``tree``'s query over the rows ``found``, the write in its CTE, returns: ``tree`` without
     the write's CTE, the CTEs it does not read, or the WITH where none is left, the write's CTE's
     name reading the rows written (:func:`answer`). Every relation it reads is the write's CTE or
     a CTE reading only that in turn: one that reads anything else -- a table, a view, a CTE over
-    one -- is refused by name (V006), its rows not being here; so is a second write."""
+    one -- is refused by name (V006), its rows not being here; so is a second write. Stage 2's
+    key-set CTE, where the write is keyed by it, is the key read's rows: the columns of it the
+    query reads are read with the keys (:func:`_bring`)."""
     from provisa.compiler.cte_utils import cte_in_scope, folded_identifier
+    from provisa.core.domain_policy import KEY_MARK
 
     written = found.parent
     assert isinstance(written, exp.CTE)
@@ -336,11 +349,20 @@ def _rows_read(tree: exp.Expr, found: exp.Expr, name: str, columns: list[str]) -
             "a query over the rows it returns"
         )
     kept: list[exp.CTE] = []
+    keyed: exp.CTE | None = None
     pending = [t for t in tree.find_all(exp.Table) if not _within(t, with_)]
     while pending:
         table = pending.pop()
         cte = cte_in_scope(table)
         if cte is written:
+            continue
+        if (
+            cte is not None
+            and cte.parent is with_
+            and cte.alias == f"{KEY_MARK}k"
+            and two.read is not None
+        ):
+            keyed = cte  # REQ-039: the key read's rows, read with the keys
             continue
         if cte is None:
             raise PermissionError(
@@ -365,19 +387,57 @@ def _rows_read(tree: exp.Expr, found: exp.Expr, name: str, columns: list[str]) -
         exp.With(expressions=ctes, recursive=own.args.get("recursive")) if ctes else None,
     )
     return RowsRead(
-        query=query, name=folded_identifier(written.args["alias"].this), columns=columns
+        query=query,
+        name=folded_identifier(written.args["alias"].this),
+        columns=columns,
+        keys=[] if keyed is None else _bring(query, keyed.alias, two),
     )
 
 
+def _bring(query: exp.Query, keyed: str, two: TwoStepWrite) -> list[str]:
+    """The columns of stage 2's key-set CTE ``keyed`` that ``query`` reads, each read by the key
+    read after the new values (:attr:`TwoStepWrite.brought`): what the relations an UPDATE ...
+    FROM or DELETE ... USING reads beside its target give, governed there, of each row it keys.
+    The query reads them joined to the rows written, by key, so none is answered for a row the
+    write did not write."""
+    assert two.read is not None
+    for column in query.find_all(exp.Column):
+        if column.table == keyed and column.name not in two.brought:
+            two.brought.append(column.name)
+    for name in two.brought:
+        two.read.select(exp.column(name, table=keyed, quoted=True), copy=False)
+    return list(two.brought)
+
+
 def answer(
-    two: TwoStepWrite, rows: list[tuple], params: list | None
+    two: TwoStepWrite, rows: list[tuple], params: list | None, keys: list[tuple] | None
 ) -> tuple[list[str], list[tuple]]:
     """The statement's answer, its column names and rows, over ``rows``, the rows the write
     returned: those rows, where the write's RETURNING is the answer; else the statement's query
-    over them (``two.over``), read in this process with its ``$n`` bound to ``params``."""
+    over them (``two.over``), read in this process with its ``$n`` bound to ``params``. ``keys``:
+    the key read's rows (None where the write needs no key read), which give what the query reads
+    of stage 2's key-set CTE (:attr:`RowsRead.keys`)."""
     if two.over is None:
         return two.returned, rows
-    return _read_over(two.over, rows, params)
+    return _read_over(two.over, rows, params, _brought_rows(two, keys))
+
+
+def _brought_rows(two: TwoStepWrite, keys: list[tuple] | None) -> list[tuple]:
+    """The values of :attr:`TwoStepWrite.brought` in ``keys``, the key read's rows: one row a key,
+    the first read for it, as :func:`writes` writes it."""
+    if not two.brought:
+        return []
+    assert keys is not None, "a query reading the key-set CTE is answered with the key read's rows"
+    width = len(two.key)
+    start = width + (len(two.columns) if isinstance(two.write, exp.Update) else 0)
+    seen: set[tuple] = set()
+    out: list[tuple] = []
+    for row in keys:
+        if tuple(row[:width]) in seen:
+            continue
+        seen.add(tuple(row[:width]))
+        out.append(tuple(row[start : start + len(two.brought)]))
+    return out
 
 
 def check_over(two: TwoStepWrite) -> None:
@@ -389,7 +449,7 @@ def check_over(two: TwoStepWrite) -> None:
     import duckdb
 
     try:
-        _read_over(two.over, [], None)
+        _read_over(two.over, [], None, [])
     except duckdb.Error as refused:
         raise PermissionError(
             f"[V006] the statement's query over the rows a write to {_target_name(two.write)!r} "
@@ -398,11 +458,12 @@ def check_over(two: TwoStepWrite) -> None:
 
 
 def _read_over(
-    over: RowsRead, rows: list[tuple], params: list | None
+    over: RowsRead, rows: list[tuple], params: list | None, keys: list[tuple]
 ) -> tuple[list[str], list[tuple]]:
     """``over``'s query read over ``rows`` in an in-memory DuckDB of this process, under the
-    deployment's cap (core.engine_memory). ``params`` None binds each ``$n`` as NULL: the
-    query is only being checked (:func:`check_over`)."""
+    deployment's cap (core.engine_memory), and ``keys``, the values of :attr:`RowsRead.keys`, under
+    the key-set CTE's name. ``params`` None binds each ``$n`` as NULL: the query is only being
+    checked (:func:`check_over`)."""
     import pyarrow as pa
 
     from provisa.core.engine_memory import connect
@@ -423,6 +484,14 @@ def _read_over(
     con = connect()
     try:
         con.register(over.name, table)
+        if over.keys:
+            from provisa.core.domain_policy import KEY_MARK
+
+            brought = pa.Table.from_arrays(
+                [pa.array([row[at] for row in keys]) for at in range(len(over.keys))],
+                names=over.keys,
+            )
+            con.register(f"{KEY_MARK}k", brought)
         # REQ-913: the one render of the lowered tree, for this process's DuckDB.
         cursor = con.execute(written(duckdb_lowered(query, generated=False), "duckdb"))
         names = [d[0] for d in cursor.description or []]
@@ -616,7 +685,7 @@ def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, 
     sets = len(two.columns) if isinstance(two.write, exp.Update) else 0
     groups: dict[tuple, list[tuple]] = {}
     for row in once:
-        held = tuple(row[width + sets :])
+        held = tuple(row[width + sets + len(two.brought) :])
         assert len(held) == len(two.held), "the key read gives each held column's value"
         changes = tuple(zip(two.columns, row[width : width + sets], strict=True)) if sets else ()
         groups.setdefault((changes, held), []).append(row)

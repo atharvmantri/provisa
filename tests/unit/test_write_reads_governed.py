@@ -40,7 +40,15 @@ from tests.embedded_pg import PASSWORD, ROLE
 from tests.governed_pg import governed_database
 from tests.pgwire_pg_model import build_state
 from tests.sql_text import apply_governance
-from tests.unit.test_merge_target_columns import _OTHER, _TABLES, _dialect, _Duck, _gov, _seen
+from tests.unit.test_merge_target_columns import (
+    _OTHER,
+    _TABLES,
+    _after,
+    _dialect,
+    _Duck,
+    _gov,
+    _seen,
+)
 from tests.write_governance import grants_over
 
 _FAKED = MaskingRule(MaskType.fake, fake="name")
@@ -552,8 +560,14 @@ async def test_the_pipeline_writes_nothing_read_from_an_unserved_value(shop, sql
     except Exception:  # noqa: BLE001 -- refused by governance or by the source, either way unwritten
         assert items() == _ITEMS
     else:
+        # Answered, it wrote no row away and changed none but by what the role reads: ``pin`` as
+        # its mask (DuckDB reads ``pin.upper()`` as ``upper(pin)``), never a stored pin.
         held = {r[0]: r for r in items()}
-        assert all(held.get(r[0]) == r for r in _ITEMS)
+        pins = {r[4].lower() for r in _ITEMS}
+        for row in _ITEMS:
+            kept = held.get(row[0])
+            assert kept is not None and kept[:3] == row[:3] and kept[4] == row[4]
+            assert kept[3] == row[3] or kept[3].lower() not in pins, kept
 
 
 async def test_returning_beside_another_table_by_the_pipeline(shop):
@@ -580,3 +594,278 @@ async def test_a_graphql_mutation_names_the_columns_its_fields_are(shop):
         answer = await _handle_mutation(document, ctx, state, None, "reader")
     assert list(answer["data"].values()) == [{"affected_rows": 1}]
     assert [r[0] for r in shop.items()] == [1, 3]
+
+
+# --- What a conflict update reads of the row it inserts, and the names its errors give
+
+_UPSERT = (
+    "INSERT INTO shop.item (id, pin, note) VALUES (2, 'k', 'n') ON CONFLICT (id) DO UPDATE SET "
+)
+
+
+async def test_a_conflict_update_writes_a_value_the_insert_supplies_of_a_column_not_served(shop):
+    """``pin`` is the caller's own in EXCLUDED, as it is in ``SET pin = 'k'``."""
+    run, items = shop.run, shop.items
+    await run(f"{_UPSERT}pin = EXCLUDED.pin", "reader")
+    await run(f"{_UPSERT}note = EXCLUDED.pin || EXCLUDED.note", "reader")
+    held = {r[0]: r for r in items()}
+    assert held[2] == (2, "b", "a", "kn", "k")
+    assert [held[i] for i in (1, 3)] == [_ITEMS[0], _ITEMS[2]]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "INSERT INTO shop.item (id, note) VALUES (2, 'n') ON CONFLICT (id) DO UPDATE "
+        "SET note = EXCLUDED.pin",
+        "INSERT INTO shop.item (id, note) VALUES (2, 'n') ON CONFLICT (id) DO UPDATE "
+        "SET note = 'x' WHERE EXCLUDED.pin IS NULL",
+    ],
+)
+async def test_a_conflict_update_reads_no_column_not_served_the_insert_does_not_supply(shop, sql):
+    run, items = shop.run, shop.items
+    with pytest.raises(PermissionError, match="V003"):
+        await run(sql, "reader")
+    assert items() == _ITEMS
+
+
+def _published(dialect: str) -> Any:
+    gov = _gov(dialect=dialect)
+    gov.published[1] = {"tax_id": "ssn", "zone": "region"}
+    gov.published_name = {(1, "ssn"): "tax_id", (1, "region"): "zone"}
+    return gov
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "duckdb"])
+@pytest.mark.parametrize(
+    "tail,said",
+    [
+        ("SET zone = customer.zone", "existing row's 'customer.zone'"),
+        ("SET zone = 'a' WHERE customer.zone = 'b'", "existing row's 'customer.zone'"),
+        ("SET zone = EXCLUDED.tax_id", "Column 'tax_id' is not visible"),
+        ("SET zone = 'a' WHERE customer.tax_id = 'b'", "Column 'tax_id' is not visible"),
+    ],
+)
+def test_a_conflict_update_is_refused_by_the_names_it_was_written_with(dialect, tail, said):
+    sql = f"INSERT INTO sales.customer (id, zone) VALUES (2, 'k') ON CONFLICT (id) DO UPDATE {tail}"
+    with pytest.raises(PermissionError, match=f"V003.*{said}"):
+        apply_governance(sql, _published(dialect))
+
+
+# --- A call written after its argument, a lambda's parameter, and a join's columns, on DuckDB
+
+_ALONE = [
+    "UPDATE sales.customer AS t SET region = 'z' WHERE {}",
+    "DELETE FROM sales.customer AS t WHERE {}",
+]
+_FROM = "UPDATE sales.customer AS t SET region = 'z' FROM hr.badge AS b WHERE t.id = b.id AND {}"
+#: Each place, a call written after its argument there, and the same call written before it. The
+#: badge has a region too, so beside it the customer's is named as t's.
+_DOTTED = [
+    *(
+        (place, dotted, called)
+        for place in _ALONE
+        for dotted, called in (
+            ("t.region.upper() = 'W'", "upper(t.region) = 'W'"),
+            ("region.upper() = 'W'", "upper(region) = 'W'"),
+            ("t.region.upper().lower() = 'w'", "lower(upper(t.region)) = 'w'"),
+        )
+    ),
+    (_FROM, "t.region.upper() = 'W'", "upper(t.region) = 'W'"),
+    (_FROM, "b.code.upper() = 'B2'", "upper(b.code) = 'B2'"),
+    (_FROM, "code.upper() = 'B2'", "upper(code) = 'B2'"),
+]
+
+
+@pytest.mark.parametrize("place,dotted,called", _DOTTED)
+def test_a_dotted_call_on_duckdb_reads_a_served_column_as_its_call_does(place, dotted, called):
+    gov = _gov(dialect="duckdb")
+    assert _after(_Duck(), place.format(dotted), gov) == _after(_Duck(), place.format(called), gov)
+
+
+def test_a_dotted_call_on_duckdb_reads_the_unaliased_target_by_its_name():
+    gov = _gov(dialect="duckdb")
+    head = "UPDATE sales.customer SET region = 'z' WHERE "
+    assert _after(_Duck(), head + "customer.region.upper() = 'W'", gov) == _after(
+        _Duck(), head + "upper(customer.region) = 'W'", gov
+    )
+
+
+def test_a_dotted_call_reads_a_masked_column_as_its_mask():
+    sql = "UPDATE sales.customer AS t SET region = t.name.upper() || '.' || name.lower()"
+    assert {r[3] for r in _after(_Duck(), sql, _gov(dialect="duckdb"))} == {"M.m"}
+
+
+@pytest.mark.parametrize("call", ["t.ssn.upper()", "ssn.upper()", "t.ssn.upper().lower()"])
+def test_a_dotted_call_on_a_column_not_served_is_refused(call):
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(
+            f"UPDATE sales.customer AS t SET region = 'z' WHERE {call} = 'X2'",
+            _gov(dialect="duckdb"),
+        )
+
+
+_LAMBDAS = [
+    "len(list_filter([t.region], x -> x = 'w')) = 1",
+    "list_transform([{'a': 'q'}], x -> x.a)[1] = 'q'",
+    "list_transform(['q'], x -> x.upper())[1] = 'Q'",
+    # ``secret`` is a column of the table the model does not know: the parameter is read.
+    "list_transform([{'v': 'q'}], secret -> secret.v)[1] = 'q'",
+]
+
+
+@pytest.mark.parametrize("read", _LAMBDAS)
+def test_a_lambda_reads_its_own_parameter(read):
+    sql = f"UPDATE sales.customer AS t SET region = 'z' WHERE {read}"
+    after = _seen(_Duck(), sql, _gov(dialect="duckdb"), _with_a_field(_TABLES))
+    assert after != "refused" and {r for _, r in after[0]} == {"z"}
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["not served", "masked"])
+@pytest.mark.parametrize(
+    "read",
+    [
+        "list_transform([{'v': 'q'}], secret -> secret.v)[1] = 'x2'",
+        "list_transform([{'v': 'q'}], t -> t.ssn)[1] = 'x2'",
+        "list_transform([{'a': 'q'}], ssn -> ssn.a)[1] = 'x2'",
+        "t.secret.v.upper() = 'X2'",
+        "secret.v.upper() = 'X2'",
+        "t.secret.upper() IS NULL",
+        "t.ssn.upper() = 'X2'",
+        "t.name.upper() = 'S2'",
+    ],
+)
+@pytest.mark.parametrize("place", list(_PLACES.values()), ids=list(_PLACES))
+def test_a_call_or_lambda_does_the_same_whatever_the_role_does_not_read_holds(place, read, hidden):
+    sql = place.format(r=read)
+
+    def seen(tables):
+        return _seen(_Duck(), sql, _gov(hidden=hidden, dialect="duckdb"), tables)
+
+    assert seen(_with_a_field(_TABLES)) == seen(_with_a_field(_OTHER))
+
+
+_BESIDE = "UPDATE sales.customer AS t SET region = 'z' FROM "
+
+
+@pytest.mark.parametrize(
+    "joined",
+    [
+        "hr.badge AS a ASOF JOIN hr.badge AS c ON a.id >= c.id",
+        "hr.badge AS a ASOF LEFT JOIN hr.badge AS c ON a.id >= c.id",
+    ],
+)
+def test_returning_star_beside_an_asof_join_returns_every_column(joined):
+    sql = f"{_BESIDE}{joined} WHERE t.id = a.id AND a.id = c.id RETURNING *"
+    done = _Duck().written(apply_governance(sql, _gov(dialect="duckdb")), _TABLES)
+    assert sorted(done.returned) == [
+        (i, "M", "z", i, f"b{i}", "e", i, f"b{i}", "e") for i in (2, 3)
+    ]
+
+
+def test_returning_star_beside_a_natural_join_is_refused():
+    sql = f"{_BESIDE}hr.badge AS a NATURAL JOIN hr.badge AS c WHERE t.id = a.id RETURNING *"
+    with pytest.raises(PermissionError, match="V006"):
+        apply_governance(sql, _gov(dialect="duckdb"))
+
+
+# --- RETURNING beside another relation, written in two steps
+
+
+def _in_two_steps(engine, governed: str, tables=_TABLES) -> list[tuple]:
+    """What ``governed`` answers written in two steps by the target's key, the route of a source
+    refusing a write led by WITH (pgwire/keyed_writes.py), on ``engine`` over ``tables``."""
+    import sqlglot
+    import sqlglot.expressions as exp
+
+    from provisa.pgwire.keyed_writes import answer, split, writes
+    from provisa.transpiler.transpile import transpile
+
+    two = split(sqlglot.parse_one(governed, read="postgres"), ["id"])
+    if not isinstance(engine, _Duck):
+        return engine.written(governed, tables, two_steps=True).returned
+    with duckdb.connect() as con:
+        for name, rows in tables.items():
+            con.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
+            kinds = ", ".join(f"{c} {'BIGINT' if c == 'id' else 'VARCHAR'}" for c in rows[0])
+            con.execute(f"CREATE TABLE {name} ({kinds})")
+            con.executemany(
+                f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})",
+                [list(r.values()) for r in rows],
+            )
+
+        def run(statement, values):
+            tree = statement.copy()
+            for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
+                node.replace(exp.convert(values[int(node.name) - 1]))
+            return con.execute(transpile(tree, "duckdb", generated=False)).fetchall()
+
+        keys = run(two.read, []) if two.read is not None else None
+        out = [r for st, v in writes(two, keys) for r in run(st, v)]
+        return answer(two, out, None, keys)[1]
+
+
+_SEMI = "WITH s AS (SELECT a.id, a.code FROM hr.badge AS a SEMI JOIN hr.badge AS c ON a.id = c.id) "
+_STEPS = {
+    "update from, star": f"{_BESIDE}hr.badge AS b WHERE t.id = b.id RETURNING *",
+    "delete using, star": (
+        "DELETE FROM sales.customer AS t USING hr.badge AS b WHERE t.id = b.id RETURNING *"
+    ),
+    "update from, named": f"{_BESIDE}hr.badge AS b WHERE t.id = b.id RETURNING b.code, t.name",
+    "update from, computed": (
+        f"{_BESIDE}hr.badge AS b WHERE t.id = b.id RETURNING t.id || b.code AS q, b.region AS r"
+    ),
+    "many rows beside one": (f"{_BESIDE}hr.badge AS b WHERE b.id >= t.id RETURNING t.id, t.region"),
+    "read in a query of its own": (
+        f"WITH w AS ({_BESIDE}hr.badge AS b WHERE t.id = b.id RETURNING t.id, b.code) "
+        "SELECT code, id FROM w ORDER BY id DESC"
+    ),
+}
+
+
+@pytest.mark.parametrize("sql", list(_STEPS.values()), ids=list(_STEPS))
+@pytest.mark.parametrize("rules", [None, {1: "id <> 2"}], ids=["every row", "a row rule"])
+def test_returning_beside_another_relation_in_two_steps_answers_as_in_one(engine, sql, rules):
+    gov = _gov(dialect=_dialect(engine), rules=rules)
+    one = engine.written(apply_governance(sql, gov), _TABLES).returned
+    two = _in_two_steps(engine, apply_governance(sql, gov))
+    if "ORDER BY" not in sql:
+        one, two = sorted(one, key=repr), sorted(two, key=repr)
+    assert two == one and two
+    if rules:  # the other relation's values of a row the write may not write are not answered
+        assert all("b2" not in row for row in two)
+
+
+_DUCK_STEPS = {
+    "asof join, star": (
+        f"{_BESIDE}hr.badge AS a ASOF JOIN hr.badge AS c ON a.id >= c.id "
+        "WHERE t.id = a.id AND a.id = c.id RETURNING *"
+    ),
+    "cte with a semi join, star": f"{_SEMI}{_BESIDE}s WHERE t.id = s.id RETURNING *",
+    "cte with a semi join, delete": (
+        f"{_SEMI}DELETE FROM sales.customer AS t USING s WHERE t.id = s.id RETURNING *"
+    ),
+}
+
+
+@pytest.mark.parametrize("sql", list(_DUCK_STEPS.values()), ids=list(_DUCK_STEPS))
+def test_returning_star_beside_a_duckdb_join_in_two_steps_answers_as_in_one(sql):
+    gov = _gov(dialect="duckdb")
+    one = _Duck().written(apply_governance(sql, gov), _TABLES).returned
+    two = _in_two_steps(_Duck(), apply_governance(sql, gov))
+    assert sorted(two, key=repr) == sorted(one, key=repr) and two
+
+
+@pytest.mark.parametrize("hidden", [True, False], ids=["not served", "masked"])
+def test_returning_beside_another_relation_in_two_steps_does_the_same_whatever_is_not_read(
+    engine, hidden
+):
+    sql = f"{_BESIDE}hr.badge AS b WHERE t.id = b.id RETURNING *, b.pin AS p"
+    gov = _gov(hidden=hidden, dialect=_dialect(engine))
+    if hidden:
+        with pytest.raises(PermissionError, match="V003"):
+            apply_governance(sql, gov)
+        sql = sql.replace(", b.pin AS p", "")
+    governed = apply_governance(sql, gov)
+    seen = [sorted(_in_two_steps(engine, governed, t), key=repr) for t in (_TABLES, _OTHER)]
+    assert seen[0] == seen[1] and seen[0]
