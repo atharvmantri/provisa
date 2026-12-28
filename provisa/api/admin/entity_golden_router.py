@@ -88,10 +88,16 @@ async def _entity(conn: "Connection", name: str) -> dict:
 
 @router.get("/{name}/golden")
 async def golden_records(request: Request, name: str) -> dict:
+    """The materialized views an entity's records were adopted as, and ``built``: whether it has
+    records to adopt, as adopting asks it: the stored ones, which outlive a restart."""
+    listed = await adopted(request, name)
+    return {**listed, "built": await _records_stand(name)}
+
+
+async def adopted(request: Request, name: str) -> dict:
     """The materialized views made from entity ``name``: each with its domain, who made it, when
     and its refresh interval. One in a domain the caller cannot reach is counted, never named.
-    ``domains``: those the caller may adopt them in. ``built``: whether the entity has records to
-    adopt, as adopting asks it: the stored hub, which outlives a restart."""
+    ``domains``: those the caller may adopt them in."""
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -138,7 +144,6 @@ async def golden_records(request: Request, name: str) -> dict:
         ],
         "hidden_count": len(made) - len(shown),
         "domains": _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID]),
-        "built": await _records_stand(name),
     }
 
 
