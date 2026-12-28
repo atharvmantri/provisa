@@ -69,6 +69,9 @@ _LISTS: list[tuple[str, list[Any] | None, list[int], list[int]]] = [
     ("t.id = ANY($1)", [1, 2.5], [1], [2, 3]),
     ("t.id <> ALL($1)", [1], [2, 3], [1]),
     ("t.id > ANY($1)", [1, 2], [2, 3], [1]),
+    # SQL Server binds no more than 2100 values: as many, bound; one more, written (REQ-2168).
+    ("t.id = ANY($1)", [*range(4, 2103), 1], [1], [2, 3]),
+    ("t.id = ANY($1)", [*range(4, 2104), 1, None], [1], []),
 ]
 
 
