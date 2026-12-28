@@ -533,7 +533,7 @@ relationships:
 - alias: HAS_RECORD
   cardinality: one-to-one
   id: employee-directory-to-employees
-  relation_kind: related
+  relation_kind: identity
   source_column: id
   source_table_id: employee_directory
   target_column: id
