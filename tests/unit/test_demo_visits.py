@@ -17,6 +17,10 @@ the sandboxes the deployment opens itself to check its demos."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import threading
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -104,6 +108,56 @@ async def test_a_visit_that_cannot_be_counted_still_opens_the_demo(
     assert answer.json()["token"] == "tok"
     assert "not counted" in caplog.text
     assert "no such table" in caplog.text
+
+
+@contextlib.contextmanager
+def _locked(plane, seconds: float) -> Iterator[None]:
+    """demo_visits locked against every other connection for ``seconds``."""
+    held = threading.Event()
+
+    def hold() -> None:
+        with plane.engine().begin() as conn:
+            conn.execute(sa.text("LOCK TABLE demo_visits IN ACCESS EXCLUSIVE MODE"))
+            held.set()
+            time.sleep(seconds)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(10)
+        yield
+    finally:
+        holder.join()
+
+
+async def test_a_locked_table_does_not_hold_the_demo_open(plane, post, caplog):
+    with _locked(plane, 6):
+        began = time.monotonic()
+        answer = await post("?from=hn")
+        took = time.monotonic() - began
+    assert answer.status_code == 200
+    assert took < 4
+    assert "not counted" in caplog.text
+    assert (await post("?from=hn")).status_code == 200
+    assert len(_visits(plane)) == 1  # the next open is counted: the pool still serves
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        lambda: demo_visits.record_open(VISITOR_ORG, "sonnets", "hn"),
+        lambda: demo_visits.record_query(VISITOR_ORG),
+        lambda: demo_visits.forget_old(),
+    ],
+    ids=["record_open", "record_query", "forget_old"],
+)
+async def test_each_statement_gives_up_on_a_locked_table(plane, statement):
+    with _locked(plane, 6):
+        began = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await statement()
+        took = time.monotonic() - began
+    assert took < 4
 
 
 async def test_a_visit_is_deleted_after_twelve_months(plane):

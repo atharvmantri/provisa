@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, insert, update
 
+from provisa.core import request_deadline
 from provisa.core.schema_admin import demo_visits
 
 #: A link's label, or the host of the site that held it: a short plain word, which no email address
@@ -27,18 +28,22 @@ from provisa.core.schema_admin import demo_visits
 CAME_FROM = r"^[A-Za-z0-9._-]{1,64}$"
 #: How long a visit is kept (maintainer 2026-12-28: 12 months), as the privacy page says.
 KEPT = timedelta(days=365)
+#: The most seconds one statement here may take, a wait for a locked table included: the count
+#: must not hold up a demo that is opening, a control thread or the housekeeping pass.
+AT_MOST_S = 1.0
 
 
 async def record_open(org_id: str, demo: str, came_from: str) -> None:
     """A visitor's sandbox ``org_id`` of ``demo`` was opened from the demo page."""
     from provisa.api.admin.orgs_router import _admin_pool
 
-    async with _admin_pool().acquire() as conn:
-        await conn.execute_core(
-            insert(demo_visits).values(
-                org_id=org_id, demo=demo, came_from=came_from, opened_at=datetime.now(UTC)
+    with request_deadline.within(AT_MOST_S):
+        async with _admin_pool().acquire() as conn:
+            await conn.execute_core(
+                insert(demo_visits).values(
+                    org_id=org_id, demo=demo, came_from=came_from, opened_at=datetime.now(UTC)
+                )
             )
-        )
 
 
 async def record_query(org_id: str) -> None:
@@ -46,19 +51,21 @@ async def record_query(org_id: str) -> None:
     opened itself has no visit, and nothing is written."""
     from provisa.api.admin.orgs_router import _admin_pool
 
-    async with _admin_pool().acquire() as conn:
-        await conn.execute_core(
-            update(demo_visits)
-            .where(demo_visits.c.org_id == org_id, demo_visits.c.queried_at.is_(None))
-            .values(queried_at=datetime.now(UTC))
-        )
+    with request_deadline.within(AT_MOST_S):
+        async with _admin_pool().acquire() as conn:
+            await conn.execute_core(
+                update(demo_visits)
+                .where(demo_visits.c.org_id == org_id, demo_visits.c.queried_at.is_(None))
+                .values(queried_at=datetime.now(UTC))
+            )
 
 
 async def forget_old() -> None:
     """Delete the visits older than :data:`KEPT`."""
     from provisa.api.admin.orgs_router import _admin_pool
 
-    async with _admin_pool().acquire() as conn:
-        await conn.execute_core(
-            delete(demo_visits).where(demo_visits.c.opened_at < datetime.now(UTC) - KEPT)
-        )
+    with request_deadline.within(AT_MOST_S):
+        async with _admin_pool().acquire() as conn:
+            await conn.execute_core(
+                delete(demo_visits).where(demo_visits.c.opened_at < datetime.now(UTC) - KEPT)
+            )
