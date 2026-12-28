@@ -143,7 +143,8 @@ async function entityRoutes(page: Page, saved: object[]) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: ["crm"] } }),
+    (route) =>
+      route.fulfill({ json: { views: [], hidden_count: 0, domains: ["crm"], built: true } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/references",

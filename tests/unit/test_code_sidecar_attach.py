@@ -130,6 +130,8 @@ def test_a_postgres_engine_attaches_a_dev_sources_sidecar_through_postgres_fdw(i
     assert details["attach_ddl"][-1] == (
         f'IMPORT FOREIGN SCHEMA "default" FROM SERVER "{server}" INTO "{details["local_schema"]}"'
     )
+    # Its foreign tables are never ANALYZEd: the host does not answer pg_relation_size.
+    assert details["never_analyzed"] is True
 
 
 def test_clickhouse_mounts_a_dev_sources_sidecar_through_its_postgresql_engine(isolated):
