@@ -115,6 +115,8 @@ async def desk(org, monkeypatch):  # noqa: F811
     state.multitenancy = False
     state.org_registry = OrgRegistry()
     state.user_attributes = {}
+    # The stamps of the parts a save puts in force at once, as the model in force holds them.
+    state.saved_at = {}
     state.settings_overrides = {"derived_roles": []}
     state.auth_config = {"assignments_source": "provisa", "default_role": "nobody"}
     signs_in = {"alice"}
