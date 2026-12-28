@@ -44,7 +44,6 @@ Requirements: REQ-665, REQ-666, REQ-667, REQ-668, REQ-670, REQ-2176
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
@@ -379,7 +378,7 @@ def _parse_relate(m: re.Match) -> WriteAST:
     if rest:
         # A WHERE, a relationship or a node with no map among them: read through the graph IR as
         # a MERGE's leading MATCHes are, each set of related patterns a read of its own.
-        matched, apart = _relate_reads(m.string, lead.strip())
+        matched, apart = _relate_reads(m.string, lead.strip(), (left, right))
     bound = [n.variable for n in matched]
     for variable in (left, right):
         if bound.count(variable) != 1:
@@ -400,7 +399,7 @@ def _parse_relate(m: re.Match) -> WriteAST:
 
 
 def _relate_reads(
-    query: str, lead: str
+    query: str, lead: str, ends: tuple[str, str]
 ) -> tuple[list[MatchedNode], list[tuple[str, frozenset[str]]]]:
     """The leading MATCHes of a relationship CREATE that hold a WHERE (or a pattern other than a
     labelled node with a property map), read through the graph IR: each node they bind, with its
@@ -427,7 +426,6 @@ def _relate_reads(
             f"{lead!r} is not. A Cypher write takes one of these forms: {WRITE_FORMS}"
         )
     labels: dict[str, str] = {}
-    unlabelled: list[str] = []
     for step in lead_steps:
         assert isinstance(step, MatchStep)
         for match in step.matches:
@@ -443,13 +441,15 @@ def _relate_reads(
                     f"patterns: {lead!r} is not"
                 )
             for node in pattern.nodes:
-                if not node.variable:
-                    continue
-                if node.labels:
+                if node.variable in ends and node.label_alternation:
+                    raise CypherWriteParseError(
+                        f"a relationship CREATE writes a row of the junction its type names "
+                        f"between rows of its ends' tables: ({node.variable}) is matched with a "
+                        "choice of labels, so its table is not one. Match it with its one label"
+                    )
+                if node.variable and node.labels:
                     labels.setdefault(node.variable, ":".join(node.labels))
-                else:
-                    unlabelled.append(node.variable)
-    for variable in unlabelled:
+    for variable in ends:
         if variable not in labels:
             raise CypherWriteParseError(
                 f"a relationship CREATE writes a row of the junction its type names between rows "
@@ -1177,13 +1177,15 @@ class _MatchedRowWhere:
     rows of its label's table, named bare. Its properties are the table's columns, a ``$name`` a
     parameter ``bind_write_params`` binds; anything reading a graph is refused by name."""
 
-    def __init__(self, variable: str, mapping: NodeMapping, items: Collection[str] = ()) -> None:
+    def __init__(
+        self, variable: str, mapping: NodeMapping, items: dict[str, str] | None = None
+    ) -> None:
         self._variable = variable
         self._mapping = mapping
         # The variables of the lists the WHERE reads (a quantifier's, a comprehension's, a
         # reduce's and its accumulator), each renamed by _items_renamed to a name of its own, so
-        # each stands only within its own body.
-        self._items = frozenset(items)
+        # each stands only within its own body: each new name to the name the client wrote.
+        self._items = items or {}
 
     def _refused(self, what: str) -> CypherWriteParseError:
         return CypherWriteParseError(
@@ -1205,7 +1207,8 @@ class _MatchedRowWhere:
 
     def resolve_property(self, obj: exp.Expression, name: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if not (isinstance(obj, exp.Var) and self._is_matched(obj.name)):
-            raise self._refused(f"a property of {obj.sql(dialect='postgres')}")
+            said = obj.sql(dialect="postgres")
+            raise self._refused(f"a property of {self._items.get(said, said)}")
         return _read_column_expr(self._mapping, name)
 
     def property_is_table_column(self, obj: exp.Expression, name: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1343,16 +1346,17 @@ class _MatchedRowWhere:
 _ITEM_NAME = "provisa_item_"
 
 
-def _items_renamed(node: Any, names: dict[str, str], made: list[str]) -> Any:
+def _items_renamed(node: Any, names: dict[str, str], made: dict[str, str]) -> Any:
     """``node`` with the variable of each quantifier, comprehension and reduce in it renamed, in
-    its body, to a name of its own (``made``, each new name in turn). A write names its table's
+    its body, to a name of its own (``made``: each new name to the one written). A write names its table's
     columns bare, so an item named as a column (``any(name IN $names WHERE name = n.name)``)
     would otherwise be read as that column in the lambda."""
     from provisa.gql.expr_ast import CypherExpr, ListComprehension, Quantifier, Reduce, Variable
 
     def fresh(var: str) -> str:
-        made.append(f"{_ITEM_NAME}{len(made)}")
-        return made[-1]
+        name = f"{_ITEM_NAME}{len(made)}"
+        made[name] = var
+        return name
 
     def of(value: Any, scope: dict[str, str]) -> Any:
         if isinstance(value, CypherExpr):
@@ -1394,7 +1398,7 @@ def _where_condition(where_expr: str, variable: str, mapping: NodeMapping) -> ex
     from provisa.gql.translator import _timestamp_literal
     from provisa.gql.translator_helpers import _rewrite_cypher_fn_node
 
-    items: list[str] = []
+    items: dict[str, str] = {}
     tree = _items_renamed(parse_expression(where_expr), {}, items)
     lowered = ExprLowering(_MatchedRowWhere(variable, mapping, items)).lower(tree)
     return lowered.transform(_rewrite_cypher_fn_node).transform(_timestamp_literal)
@@ -1586,11 +1590,9 @@ class WriteTranslator:
     def matched_reads(self, ast: WriteAST, provided: dict[str, Any]) -> list[tuple[str, dict]]:
         """One read per node the leading MATCH binds, or per set of patterns its WHERE relates --
         the nodes the role reads that its pattern matches, each giving the keys it gives the
-        junction row, the start's then the end's (a read of neither end, each node's ``_id``).
+        junction row, the start's then the end's (a read of neither end, a row per match).
         Read apart, as the MATCH of unrelated patterns is every combination of their nodes
         (:meth:`pairs`)."""
-        from provisa.gql.select_builder import NODE_KEY_PROPERTY
-
         if ast.apart:
             patterns = [(text, dict(provided)) for text, _ in ast.apart]
         else:
@@ -1611,8 +1613,9 @@ class WriteTranslator:
         reads = []
         for (text, params), variables in zip(patterns, self._relate_groups(ast), strict=True):
             ends = self._ends_in(ast, variables)
+            # A read of neither end counts its rows: each is one more combination.
             items = [f"{v}.{k}" for v in ends for k in self._end_keys(ast, v)] or [
-                f"{v}.{NODE_KEY_PROPERTY}" for v in sorted(variables)
+                f"1 AS {_KEY_PARAM}row"
             ]
             reads.append((f"{text} RETURN {', '.join(items)}", params))
         return reads

@@ -15,8 +15,8 @@ It prints the constructs a GraphQL read lowers to (provisa.graphql_front): MATCH
 MATCH of node and one-hop relationship patterns with their WHERE, RETURN items, maps, CASE,
 function calls (aggregates among them), COLLECT subqueries with their own ORDER BY, SKIP and
 LIMIT, and the statement's. It prints too the conditions a write's leading MATCHes are read with
-apart (cypher.write_translator._reads_apart): arithmetic, a negation, quantifiers, list
-comprehensions and reduce. Anything else is refused by name (CypherPrintRefused), never printed
+apart (cypher.write_translator._reads_apart): arithmetic, XOR, a sign, an index and a slice,
+quantifiers, list comprehensions and reduce. Anything else is refused by name (CypherPrintRefused), never printed
 approximately.
 """
 
@@ -31,6 +31,7 @@ from provisa.gql.expr_ast import (
     Case,
     CypherExpr,
     FunctionCall,
+    Index,
     IsNull,
     ListComprehension,
     ListLiteral,
@@ -42,6 +43,7 @@ from provisa.gql.expr_ast import (
     Property,
     Quantifier,
     Reduce,
+    Slice,
     SubqueryExpr,
     Unary,
     Variable,
@@ -58,6 +60,7 @@ _OPERATORS = {
     ">=",
     "AND",
     "OR",
+    "XOR",
     "IN",
     "CONTAINS",
     "STARTS WITH",
@@ -79,22 +82,26 @@ def _string(value: str) -> str:
 
 
 #: How tightly each operator binds: a child binding less tightly than its parent is parenthesised.
-_PRECEDENCE = {"OR": 1, "AND": 2, "NOT": 3}
-#: Arithmetic binds more tightly than a comparison (4); ``^`` and a sign most tightly of all.
-_ARITHMETIC = {"+": 5, "-": 5, "*": 6, "/": 6, "%": 6, "^": 7}
-_SIGN = 8
-_ATOM = 9
+_PRECEDENCE = {"OR": 1, "XOR": 2, "AND": 3, "NOT": 4}
+#: A comparison, and IS NULL.
+_COMPARISON = 5
+#: Arithmetic binds more tightly than a comparison; ``^`` and a sign most tightly of all.
+_ARITHMETIC = {"+": 6, "-": 6, "*": 7, "/": 7, "%": 7, "^": 8}
+_SIGN = 9
+_ATOM = 10
+#: A function's name, a namespace's (``date.truncate``) included.
+_FUNCTION = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
 
 
 def _precedence(e: CypherExpr) -> int:
     if isinstance(e, Binary):
-        return _ARITHMETIC.get(e.op, _PRECEDENCE.get(e.op.upper(), 4))
+        return _ARITHMETIC.get(e.op, _PRECEDENCE.get(e.op.upper(), _COMPARISON))
     if isinstance(e, Unary) and e.op.upper() == "NOT":
         return _PRECEDENCE["NOT"]
     if isinstance(e, Unary) and e.op in ("-", "+"):
         return _SIGN
     if isinstance(e, IsNull):
-        return 4
+        return _COMPARISON
     return _ATOM
 
 
@@ -113,6 +120,14 @@ def expression(e: CypherExpr) -> str:
         return f"${e.name}"
     if isinstance(e, Property) and isinstance(e.obj, Variable):
         return f"{_name(e.obj.name)}.{_name(e.name)}"
+    if isinstance(e, Property):
+        return f"{_operand(e.obj, _ATOM)}.{_name(e.name)}"
+    if isinstance(e, Index):
+        return f"{_operand(e.obj, _ATOM)}[{expression(e.index)}]"
+    if isinstance(e, Slice):
+        start = "" if e.start is None else expression(e.start)
+        stop = "" if e.stop is None else expression(e.stop)
+        return f"{_operand(e.obj, _ATOM)}[{start}..{stop}]"
     if isinstance(e, Literal):
         if e.kind == "string":
             return _string(str(e.value))
@@ -138,9 +153,9 @@ def expression(e: CypherExpr) -> str:
     if isinstance(e, Binary) and (e.op.upper() in _OPERATORS or e.op in _ARITHMETIC):
         op = e.op.upper()
         p = _precedence(e)
-        # AND, OR and left-associative arithmetic associate to the left; a comparison of a
+        # AND, OR, XOR and left-associative arithmetic associate to the left; a comparison of a
         # comparison, and a power of a power, are grouped as written.
-        strict = op not in ("AND", "OR", "+", "-", "*", "/", "%")
+        strict = op not in ("AND", "OR", "XOR", "+", "-", "*", "/", "%")
         return f"{_operand(e.left, p, strict=strict)} {op} {_operand(e.right, p, strict=True)}"
     if isinstance(e, Paren):
         return f"({expression(e.inner)})"
@@ -161,12 +176,13 @@ def expression(e: CypherExpr) -> str:
             f"{expression(e.source)} | {expression(e.step)})"
         )
     if isinstance(e, IsNull):
-        return f"{_operand(e.operand, 5)} IS {'NOT ' if e.negated else ''}NULL"
-    if isinstance(e, Case) and e.subject is None:
+        return f"{_operand(e.operand, _COMPARISON + 1)} IS {'NOT ' if e.negated else ''}NULL"
+    if isinstance(e, Case):
+        subject = "" if e.subject is None else f"{expression(e.subject)} "
         whens = " ".join(f"WHEN {expression(c)} THEN {expression(r)}" for c, r in e.whens)
         default = "" if e.default is None else f" ELSE {expression(e.default)}"
-        return f"CASE {whens}{default} END"
-    if isinstance(e, FunctionCall) and _NAME.match(e.name):
+        return f"CASE {subject}{whens}{default} END"
+    if isinstance(e, FunctionCall) and _FUNCTION.match(e.name):
         if e.star:
             return f"{e.name}(*)"
         args = ", ".join(expression(a) for a in e.args)

@@ -599,3 +599,57 @@ def test_a_condition_on_one_end_is_read_as_written(condition):
         assert parse_expression(printed.removeprefix("(").removesuffix(")")) == parse_expression(
             condition
         )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "a.name = 'x' XOR a.id = 1",
+        "$names[0] = a.name",
+        "a.name IN $names[0..1]",
+        "CASE a.name WHEN 'x' THEN true ELSE false END",
+        "any(x IN $names WHERE x STARTS WITH a.name) OR a.id IS NULL",
+        "a.id IN [x IN range(1, 3) | x * 2]",
+        "toLower(a.name) = 'x'",
+        "NOT (a.id = 1 OR a.id = 2)",
+    ],
+)
+def test_a_relationship_create_takes_any_where_a_delete_takes(condition):
+    """The WHERE of a relationship CREATE's MATCH takes what a governed DELETE's takes, its ends
+    read together or apart."""
+    WriteTranslator(_map()).statement(
+        parse_cypher_write(f"MATCH (a:Person) WHERE {condition} DELETE a")
+    )
+    for query in (
+        f"MATCH (a:Person), (b:Person) WHERE ({condition}) AND b.id = 2 CREATE (a)-[:KNOWS]->(b)",
+        f"MATCH (a:Person), (b:Person) WHERE ({condition}) AND b.id = a.id CREATE (a)-[:KNOWS]->(b)",
+    ):
+        surface = _Surface(reads=[(["a.id"], [[1]]), (["b.id"], [[2]])], wrote=([], []))
+        _run(query, {"names": ["x", "y"]}, surface)
+        assert surface.write_calls, query
+
+
+def test_a_node_besides_the_ends_needs_no_label():
+    surface = _Surface(reads=[(["a.id"], [[1], [1]]), (["b.id"], [[2]])], wrote=([], []))
+    _run(
+        "MATCH (a:Person)-[:KNOWS]->(x), (b:Person) WHERE b.name = 'y' CREATE (a)-[:KNOWS]->(b)",
+        {},
+        surface,
+    )
+    assert [q for q, _ in surface.read_calls] == [
+        "MATCH (a:Person)-[:KNOWS]->(x) RETURN a.id",
+        "MATCH (b:Person) WHERE (b.name = 'y') RETURN b.id",
+    ]
+
+
+def test_an_end_matched_with_a_choice_of_labels_is_refused_by_name():
+    with pytest.raises(CypherWriteParseError, match=r"\(a\) is matched with a choice of labels"):
+        parse_cypher_write(
+            "MATCH (a:Person|Company), (b:Person) WHERE b.id = 1 CREATE (a)-[:KNOWS]->(b)"
+        )
+
+
+def test_a_property_of_a_lists_item_is_refused_in_the_name_written():
+    ast = parse_cypher_write("MATCH (n:Person) WHERE any(m IN $rows WHERE m.id = n.id) DELETE n")
+    with pytest.raises(CypherWriteParseError, match="a property of m is not supported"):
+        WriteTranslator(_map()).statement(ast)
