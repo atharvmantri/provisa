@@ -1255,6 +1255,10 @@ entities = Table(
     # have read values from, kept after it stops feeding the entity, so a value of a retired hub
     # row is still judged by the column it came from: [{ref, table_id, column_name}].
     Column("value_sources", JSON, nullable=False, server_default="[]"),
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text whose
+    # names are its rows, and whether its term was created for the type (schema.sql).
+    Column("text_type", Text, unique=True),
+    Column("text_term", Boolean, nullable=False, server_default=false()),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(

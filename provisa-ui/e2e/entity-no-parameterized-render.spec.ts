@@ -38,6 +38,8 @@ const PARTY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: 0.02,
   blocking_keys: null,
   block_size_limit: 1000,

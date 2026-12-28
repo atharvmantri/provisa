@@ -108,7 +108,7 @@ def test_with_no_setting_organization_person_place_and_product_add_and_the_rest_
     assert set(settings.used(None)) == {"person", "organization", "place", "product"}
 
 
-def test_each_type_is_a_built_in_text_entity_and_place_gathers_the_models_place_labels():
+def test_each_type_has_a_key_of_its_own_and_place_gathers_the_models_place_labels():
     assert [t.entity for t in TYPES][:4] == [
         "text_person",
         "text_organization",
@@ -173,6 +173,12 @@ def test_a_narrowed_tag_uses_only_the_types_whose_entities_it_names():
     assert set(settings.used(None)) == {"organization", "person"}
     assert set(settings.used(frozenset({"text_person"}))) == {"person"}
     assert set(settings.used(frozenset({"company"}))) == {"organization"}
+    # REQ-2282 (amended 2026-12-27): a type is named by the entity its names are rows of too, and
+    # the type's key names that entity.
+    owned = replace(settings, own={"person": "contact"})
+    assert set(owned.used(frozenset({"contact"}))) == {"person"}
+    assert owned.widened(frozenset({"text_person"})) == {"text_person", "contact"}
+    assert owned.widened(None) is None
     assert settings.used(frozenset({"product"})) == {}
 
 
@@ -180,6 +186,8 @@ def test_the_settings_fingerprint_follows_each_types_handling_and_entity():
     assert _settings(ADD).fingerprint != _settings(REVIEW).fingerprint
     assert _settings(ADD).fingerprint != _settings(ADD, "company").fingerprint
     assert _settings(ADD).fingerprint == _settings(ADD).fingerprint
+    owned = replace(_settings(ADD), own={"organization": "organization"})
+    assert owned.fingerprint != _settings(ADD).fingerprint
 
 
 # -- the handlings ---------------------------------------------------------------------------------
@@ -344,14 +352,18 @@ def test_a_guess_elsewhere_in_the_text_stays():
 
 @pytest.mark.parametrize("name", ["cat 2", "visit for cat 2"])
 def test_a_name_an_earlier_scan_added_neither_joins_nor_hides_the_known_entity(name):
-    # It is a pattern of its text entity by now, and the longer phrase would match first.
-    found = pl.EntityValues("text_organization", rows=(("k-guess", name, name),))
+    # It is a row of its type's entity by now, and the longer phrase would match first.
+    found = pl.EntityValues(
+        "organization", rows=(("k-guess", name, name),), guessed=frozenset({name})
+    )
     mentions, _ = _visit("Would like to schedule a visit for Cat 2.", [], found)
     assert mentions == [("entity", "pet", "k-cat-2")]
     elsewhere, _ = _visit(
-        "A visit for Cat 9.", [], replace(found, rows=(("k-9", "cat 9", "Cat 9"),))
+        "A visit for Cat 9.",
+        [],
+        replace(found, rows=(("k-9", "cat 9", "Cat 9"),), guessed=frozenset({"cat 9"})),
     )
-    assert elsewhere == [("entity", "text_organization", "k-9")]
+    assert elsewhere == [("entity", "organization", "k-9")]
 
 
 def test_a_glossary_term_does_not_drop_a_guess():

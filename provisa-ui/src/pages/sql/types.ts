@@ -39,6 +39,8 @@ export interface JoinCanvasProps {
   /** REQ-2429: the statement the Canvas shows; each Canvas edit writes it back. */
   sql: string;
   onSqlChange: (sql: string) => void;
+  /** REQ-2506: the domains selected in the navbar, or null when they narrow nothing. */
+  domains: ReadonlySet<string> | null;
   /** Whether the Canvas is on screen: it reads the statement only then. */
   active: boolean;
 }

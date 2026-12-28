@@ -26,6 +26,8 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
 
+One part is no crate. `rust/duckdb_driver.rs` is DuckDB's own call for the engine's kept reads (REQ-2404): a DuckDB extension, `provisa_driver`, written against DuckDB's C API and compiled by `rustc` alone. It runs in the DuckDB library Python has loaded, on the engine's open database, and `provisa/federation/duckdb_driver.py` is its one Python caller. `scripts/ci/mirror_duckdb_extensions.py` builds and signs it for each platform, and it ships in `provisa-duckdb-ext` beside `postgres_scanner`. Where it does not load, DuckDB's Python driver makes the call and the log says so once.
+
 The crates are members of `rust/encoders`' workspace, so they share its `Cargo.lock`. A changed dependency means running `scripts/rust-third-party-notices.sh` and committing the notices with the lock. A new class needs its entry in `provisa/_encoders/<name>.pyi`. A new crate needs a workspace member, a dependency and an `add_encoder` line in `rust/encoders`, and its name in the two `OPERATIONS` lists. The images, the sdist, the uv cache keys and the local start already take all of `rust/ops`.
 
 The traits in the crates, and what implements each:

@@ -1154,7 +1154,10 @@
       "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat.",
       "mdm_mapping_missing_column": "{{table}} kan geen MDM-koppeling zijn: de kolom {{missing}} ontbreekt. De canonieke MDM-crosswalktabel heeft de kolommen {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} kan geen MDM-koppeling zijn: om te lezen moet {{parameters}} worden opgegeven.",
-      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering."
+      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering.",
+      "unknown_text_type": "{{type}} is geen type naam dat in tekst wordt gevonden.",
+      "text_type_keyed": "Entiteit {{entity}} heeft een sleutel: alleen de gezaghebbende bron voegt er rijen aan toe.",
+      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
@@ -1243,7 +1246,12 @@
       "entity_closed": "Entiteit {{entity}} is gesloten: alleen de gezaghebbende bronnen voegen er rijen aan toe.",
       "name_never_matches": "{{name}} kan nooit overeenkomen met entiteit {{entity}}: de naamregels of uitgesloten namen verhinderen dat.",
       "alias_of_no_row": "{{name}} is geen eigen rij van {{entity}}, dus geen enkele naam kan er een alias van zijn.",
-      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn."
+      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn.",
+      "type_ignored": "Namen van type {{type}} worden genegeerd. Zet het type eerst op Toevoegen of Beoordelen.",
+      "type_undecided": "Er bestaat al een term met de naam {{type}}. Kies eerst de entiteit voor dit type.",
+      "term_not_offered": "Geen actieve term die u kunt kiezen heet {{type}}.",
+      "separate_taken": "Er bestaat al een term met de naam {{name}}.",
+      "bad_choice": "Kies een bestaande term, of een aparte, voor een type naam dat in tekst is gevonden."
     }
   }
 }

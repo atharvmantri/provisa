@@ -1293,6 +1293,14 @@ class _MatchedRowWhere:
             raise self._refused(f"{name}()")
         return exp.Anonymous(this=name, expressions=args)
 
+    def resolve_item_function(
+        self,
+        name: str,
+        item: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        kind: str,
+    ) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise self._refused(f"{name}() of an item of a list of graph elements")
+
     def resolve_node_id(
         self,
         name: str,

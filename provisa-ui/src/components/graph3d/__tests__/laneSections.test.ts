@@ -97,7 +97,7 @@ describe("what a table is to an entity", () => {
     expect(d.section.get("t:10")).toBe("source");
     expect(d.section.get("t:11")).toBe("source");
     expect(d.section.get("t:20")).toBe("reference");
-    expect(d.entities).toBe(2);
+    expect(d.entities).toHaveLength(2);
   });
 
   it("is never guessed from a name: a table no source names only refers", () => {

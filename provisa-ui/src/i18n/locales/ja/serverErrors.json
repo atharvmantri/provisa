@@ -1154,7 +1154,10 @@
       "library_grounding_only": "用語 {{term}} はライブラリテーブル ({{tables}}) にのみ関連付けられています。これらにはこの用語のレコードがないため、エンティティにできません。先にレコードを含むテーブルに関連付けてください。",
       "mdm_mapping_missing_column": "{{table}} は MDM マッピングにできません。列 {{missing}} がありません。正規 MDM クロスウォークテーブルの列は {{columns}} です。",
       "mdm_mapping_parameterized": "{{table}} は MDM マッピングにできません。読み取りに {{parameters}} の指定が必要です。",
-      "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。"
+      "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。",
+      "unknown_text_type": "{{type}} はテキストから検出される名前のタイプではありません。",
+      "text_type_keyed": "エンティティ {{entity}} にはキーがあります。行を追加できるのは信頼できるソースだけです。",
+      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
@@ -1243,7 +1246,12 @@
       "entity_closed": "エンティティ {{entity}} は閉じています。行を追加できるのは信頼できるソースだけです。",
       "name_never_matches": "{{name}} はエンティティ {{entity}} に一致することがありません。名前ルールまたは除外された名前によるものです。",
       "alias_of_no_row": "{{name}} は {{entity}} の独立した行ではないため、その別名にすることはできません。",
-      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。"
+      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。",
+      "type_ignored": "{{type}} タイプの名前は無視されています。先にタイプを「追加」または「レビュー」に設定してください。",
+      "type_undecided": "{{type}} という用語が既に存在します。先にこのタイプのエンティティを選択してください。",
+      "term_not_offered": "選択できる有効な用語に {{type}} という名前のものはありません。",
+      "separate_taken": "{{name}} という用語が既に存在します。",
+      "bad_choice": "テキストから検出された名前のタイプには、既存の用語または別の用語を選択してください。"
     }
   }
 }

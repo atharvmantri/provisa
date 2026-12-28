@@ -12,8 +12,7 @@
 domain's link and entity edge table is a registered materialized view.
 
 * :func:`sync` -- the registrations, a set declared from the model: a hub, a values view and a
-  golden record for each entity in service (and each built-in text entity holding a name), a link
-  view for each
+  golden record for each entity in service, a link view for each
   domain grounding an entity or holding a scanned text column, an edge view for each domain
   stating an entity relationship or holding an entity's document texts. A view the model no
   longer declares is removed; a changed definition registers the view again. Each is a
