@@ -1121,3 +1121,43 @@ async def test_canonical_sources_are_name_or_identifier_sources_in_precedence(co
         built = await store.entity_for_build(conn, "party")
     assert built.canonical == ("party_customers.email",)
     assert built.closed is True
+
+
+@pytest.mark.asyncio
+async def test_a_canonical_source_lapses_with_its_role_and_returns_with_it(control_plane):
+    """REQ-2281: a column grounded to another term no longer feeds the entity, so it is none of its
+    canonical sources: the settings read without it are saved as they were read."""
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        staff = await _table(
+            conn, "staff", (("id", "integer"), ("full_name", "varchar")), id="primary"
+        )
+        await _ground(conn, term_id, staff, "full_name")
+        await groundings.confirm_role(
+            conn, staff, "full_name", role="name", key_space=None, by="steward"
+        )
+        await store.create_entity(conn, term_id, by="steward")
+        [email] = [
+            {"table_id": g["table_id"], "column_name": "email"}
+            for g in await groundings.term_groundings(conn, [term_id])
+            if g["column_name"] == "email"
+        ]
+        listed = [{"table_id": staff, "column_name": "full_name"}, email]
+        await store.update_entity(conn, "party", canonical=listed, closed=True)
+
+        elsewhere = await _term(conn, "staff name")
+        await groundings.move_grounding(conn, staff, "full_name", elsewhere)
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["canonical"] == [email]
+        assert [e["canonical"] for e in await store.list_entities(conn)] == [[email]]
+        assert (await store.entity_for_build(conn, "party")).canonical == ("party_customers.email",)
+
+        await groundings.move_grounding(conn, staff, "full_name", term_id)
+        back = await store.get_entity(conn, "party")
+        assert back is not None and back["canonical"] == listed
+
+        await groundings.move_grounding(conn, staff, "full_name", elsewhere)
+        held = await store.get_entity(conn, "party")
+        assert held is not None
+        await store.update_entity(conn, "party", canonical=held["canonical"], closed=True)
