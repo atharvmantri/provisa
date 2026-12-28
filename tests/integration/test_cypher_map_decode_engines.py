@@ -178,3 +178,20 @@ def test_lists_of_maps_are_kept_once_and_grouped(server):
         _rows(server, "UNWIND [1, 1, 2] AS x RETURN [{a: x}] AS l, count(*) AS c"),
         key=lambda r: r[0][0]["a"],
     ) == [([{"a": 1}], 2), ([{"a": 2}], 1)]
+
+
+def test_a_map_a_call_of_a_union_returns_answers_as_a_map(server):
+    assert sorted(
+        _rows(server, "CALL { RETURN {a: 1} AS m UNION ALL RETURN {a: 'x'} AS m } RETURN m"),
+        key=repr,
+    ) == [({"a": "x"},), ({"a": 1},)]
+
+
+def test_maps_ordered_by_a_value_of_theirs(server):
+    assert _rows(server, "UNWIND [2, 1, 1] AS x RETURN DISTINCT {a: x} AS m ORDER BY m.a") == [
+        ({"a": 1},),
+        ({"a": 2},),
+    ]
+    assert _rows(
+        server, "UNWIND [2, 1, 1] AS x RETURN {a: x} AS m, count(*) AS c ORDER BY m.a"
+    ) == [({"a": 1}, 2), ({"a": 2}, 1)]

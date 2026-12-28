@@ -164,3 +164,27 @@ def test_trino_reads_a_list_of_maps_as_a_list_of_json(lm):
     sql_ast, _, _ = cypher_to_sql(parse_cypher("RETURN [{a: 1}] AS l, {a: 1} AS m"), lm, {})
     sql = transpile(sql_ast.sql(dialect="postgres"), "trino", generated=True)
     assert ' AS ARRAY(JSON)) AS "l"' in sql and ' AS JSON) AS "m"' in sql, sql
+
+
+@pytest.mark.parametrize("union", ["UNION ALL", "UNION"])
+def test_a_map_a_call_of_a_union_returns_answers_as_a_map(answer, union):
+    assert sorted(
+        answer(f"CALL {{ RETURN {{a: 1}} AS m {union} RETURN {{a: 2}} AS m }} RETURN m"),
+        key=lambda r: r["m"]["a"],
+    ) == [{"m": {"a": 1}}, {"m": {"a": 2}}]
+
+
+def test_maps_a_collect_of_a_union_returns_answer_as_maps(answer):
+    (row,) = answer("RETURN COLLECT { RETURN {a: 1} AS m UNION ALL RETURN {a: 'x'} AS m } AS l")
+    assert sorted(row["l"], key=repr) == [{"a": "x"}, {"a": 1}], row
+
+
+def test_maps_ordered_by_a_value_of_theirs(answer):
+    assert answer("UNWIND [2, 1, 1] AS x RETURN DISTINCT {a: x} AS m ORDER BY m.a") == [
+        {"m": {"a": 1}},
+        {"m": {"a": 2}},
+    ]
+    assert answer("UNWIND [2, 1, 1] AS x RETURN {a: x} AS m, count(*) AS c ORDER BY m.a") == [
+        {"m": {"a": 1}, "c": 2},
+        {"m": {"a": 2}, "c": 1},
+    ]
