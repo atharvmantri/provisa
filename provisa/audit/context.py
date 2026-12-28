@@ -271,15 +271,38 @@ def note_statement_read(read: StatementRead) -> None:
         outcome.reads.append(read)
 
 
+# A statement carried out in steps of its own (a Reversible environment's kept write, which reads
+# its rows as governed reads; a write that reads first), while its terminal runs. A step refused
+# is the statement refused: the statement's own row records it (REQ-1386).
+_statement_running: ContextVar[bool] = ContextVar("provisa_statement_running", default=False)
+
+
+@contextmanager
+def statement_running() -> Iterator[None]:
+    """The block a statement's terminal runs it in: a refusal of a step it governs and runs
+    there is left to the statement's own row."""
+    token = _statement_running.set(True)
+    try:
+        yield
+    finally:
+        _statement_running.reset(token)
+
+
 def refusal_left_to_the_request() -> bool:
     """Whether the work running now is part of a request whose own row records how it ended
-    (:class:`RequestAudit`): the refusal of its write is then noted there, for that row to be the
-    denial."""
+    (:class:`RequestAudit`): the refusal is then noted there, for that row to be the denial."""
     outcome = _current_request_audit.get()
     if outcome is None:
         return False
     outcome.refusal_left = True
     return True
+
+
+def refusal_recorded_above() -> bool:
+    """Whether a refusal found now is recorded by a record above the statement refused (REQ-1386):
+    the running statement it is a step of, or else the request it is part of. One refusal is one
+    row, and that record says how what was asked for ended."""
+    return _statement_running.get() or refusal_left_to_the_request()
 
 
 def note_statement_audited() -> None:

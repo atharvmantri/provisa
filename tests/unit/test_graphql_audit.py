@@ -357,10 +357,11 @@ def test_an_action_field_request_is_one_row_the_actions_governed_statement(audit
     ]
 
 
-@pytest.mark.parametrize("left", [True, False], ids=["a write's", "the action's own"])
+@pytest.mark.parametrize("left", [True, False], ids=["a write's", "the pipeline's"])
 def test_a_refusal_after_an_audited_statement_is_one_denial(audited, monkeypatch, left):
     """REQ-1386: a write refused after another statement of the request wrote its row is the
-    request's row; an action that recorded its own refusal leaves the request none."""
+    request's row; so is a refusal the pipeline records of a statement the request runs (the
+    approval hook's denial of an action's governed statement): one refusal is one row."""
     import sqlglot
     from graphql import parse
 
@@ -385,9 +386,8 @@ def test_a_refusal_after_an_audited_statement_is_one_denial(audited, monkeypatch
     mutation = "mutation { delete_orders { affected_rows } }"
     with pytest.raises(PermissionError):
         audited.call(mutation)
-    said = mutation if left else "SELECT * FROM send_invoice"
     assert [(r["query_text_enc"].decode(), r["status_code"]) for r in audited.rows()] == [
-        (said, 403)
+        (mutation, 403)
     ]
 
 
