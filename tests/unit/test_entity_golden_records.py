@@ -213,6 +213,7 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
         "hub_key",
         "display_name",
         "aliases",
+        "sources",
         "email_address",
     ]
     assert [c.name for c in given.columns if c.is_primary_key] == ["hub_key"]
