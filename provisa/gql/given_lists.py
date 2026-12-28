@@ -77,9 +77,8 @@ def _replaced(value: Any, given: dict[str, CypherExpr]) -> Any:
         held = copy.deepcopy(given[value.name])
         return held if isinstance(held, Parameter) else Paren(inner=held)
     if isinstance(value, (SubqueryExpr, PatternComprehension)):
-        names = {n.name for n in walk(value) if isinstance(n, Variable)}
-        if isinstance(value, SubqueryExpr) or names & set(given):
-            raise _NotInlined
+        if _reads(value, set(given)):
+            raise _NotInlined  # its own scope's variables are not told apart here
         return value
     if isinstance(value, (ListComprehension, Quantifier, Reduce)):
         shadowed = {value.var} | ({value.accumulator} if isinstance(value, Reduce) else set())
@@ -107,6 +106,21 @@ def _replaced(value: Any, given: dict[str, CypherExpr]) -> Any:
     return value
 
 
+def _reads(value: Any, names: set[str]) -> bool:
+    """Whether ``value``, an expression or a statement, reads a variable of ``names`` anywhere."""
+    if isinstance(value, Variable):
+        return value.name in names
+    if isinstance(value, str):
+        return False
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return any(_reads(getattr(value, f.name), names) for f in dataclasses.fields(value))
+    if isinstance(value, (list, tuple)):
+        return any(_reads(v, names) or (isinstance(v, str) and v in names) for v in value)
+    if isinstance(value, dict):
+        return any(_reads(v, names) for v in value.values())
+    return False
+
+
 def _named(items: list[ReturnItem], given: dict[str, CypherExpr]) -> list[ReturnItem]:
     """``items`` with their lists replaced, each keeping the name it answers under."""
     out = []
@@ -121,11 +135,12 @@ def _named(items: list[ReturnItem], given: dict[str, CypherExpr]) -> list[Return
 
 def inline_given_lists(ast: CypherAST, params: dict[str, Any]) -> CypherAST:
     """``ast`` with each list a WITH binds of the client's parameters replaced by that list where
-    its variable is read, and dropped from the WITH. A statement of several parts, of subqueries
-    or of writes is left as written."""
+    its variable is read, and dropped from the WITH. A statement whose CALL subquery or nested
+    query reads such a variable, or that writes, is left as written. Each part of a UNION is a
+    statement of its own (translated on its own), so its parts are left to their own reading."""
     if not any(isinstance(s, WithClause) for s in ast.pipeline):
         return ast
-    if ast.union_parts or ast.call_subqueries or ast.construct is not None or ast.parts:
+    if ast.construct is not None or ast.parts:
         return ast
     if not all(isinstance(s, (MatchStep, WithClause, UnwindClause)) for s in ast.pipeline):
         return ast
@@ -139,7 +154,7 @@ def inline_given_lists(ast: CypherAST, params: dict[str, Any]) -> CypherAST:
 def _inlined(out: CypherAST, params: dict[str, Any]) -> CypherAST | None:
     given: dict[str, CypherExpr] = {}
     pipeline: list[Any] = []
-    changed = False
+    every_bound: set[str] = set()
     for step in out.pipeline:
         if not isinstance(step, WithClause):
             if isinstance(step, UnwindClause):
@@ -151,15 +166,17 @@ def _inlined(out: CypherAST, params: dict[str, Any]) -> CypherAST | None:
             continue
         step.items = _named(step.items, given)
         bound: dict[str, CypherExpr] = {}
-        grouped = step.distinct or any(_has_aggregate(i.expression) for i in step.items)
-        if not grouped:
+        # A grouping key is no constant to drop: with no rows to group, a WITH of an aggregate and
+        # a key answers none, and of the aggregate alone one. DISTINCT of a constant beside other
+        # values is DISTINCT of them.
+        if not any(_has_aggregate(i.expression) for i in step.items):
             for item in step.items:
                 name = item.alias or item.name
                 if _given_list(item.expression, params):
                     bound[name] = item.expression
         kept = [i for i in step.items if (i.alias or i.name) not in bound]
         paged = step.where or step.order_by or step.skip is not None or step.limit is not None
-        if not kept and paged:
+        if not kept and (paged or step.distinct):
             bound, kept = {}, step.items
         scope = {**given, **bound}
         step.where = _replaced(step.where, scope)
@@ -167,18 +184,21 @@ def _inlined(out: CypherAST, params: dict[str, Any]) -> CypherAST | None:
         step.skip = _replaced(step.skip, scope)
         step.limit = _replaced(step.limit, scope)
         given = bound
-        changed = changed or bool(bound)
+        every_bound |= set(bound)
         if kept:
             step.items = kept
             pipeline.append(step)
-    if not changed:
+    if not every_bound:
         return None
+    if _reads(out.call_subqueries, every_bound):
+        raise _NotInlined
     out.pipeline = pipeline
     if out.return_clause is not None:
         out.return_clause.items = _named(out.return_clause.items, given)
         out.return_clause.group_by = _replaced(out.return_clause.group_by, given)
         out.return_clause.having = _replaced(out.return_clause.having, given)
-    out.order_by = _replaced(out.order_by, given)
-    out.skip = _replaced(out.skip, given)
-    out.limit = _replaced(out.limit, given)
+    if not out.modifiers_of_whole:  # of a UNION's columns, by their names
+        out.order_by = _replaced(out.order_by, given)
+        out.skip = _replaced(out.skip, given)
+        out.limit = _replaced(out.limit, given)
     return out

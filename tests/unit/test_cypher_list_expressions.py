@@ -63,18 +63,36 @@ def _appended(listed: list[Any] | None, element: Any) -> list[Any] | None:
 #: (the statement around the test, the list it tests against for $v and $w, the test). ``{m}``
 #: is the match, ``{t}`` the test.
 _TESTS: list[tuple[str, Any, str]] = [
-    ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w: v, "t.id IN v"),
-    ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3]), "t.id IN $v + [3]"),
-    ("MATCH {m} WHERE {t}", lambda v, w: _joined([3], v), "t.id IN [3] + $v"),
-    ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN $v + $w"),
-    ("MATCH {m} WHERE {t}", lambda v, w: _appended(v, 3), "t.id IN $v + 3"),
-    ("MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3], w), "t.id IN $v + [3] + $w"),
-    ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w: _joined(v, [3]), "t.id IN v + [3]"),
-    ("WITH $v + $w AS l MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN l"),
-    ("MATCH {m} WITH t, $v AS v WHERE {t}", lambda v, w: v, "t.id IN v"),
-    ("WITH $v AS v MATCH {m} WITH t, v WHERE {t}", lambda v, w: v, "t.id IN v"),
-    ("WITH [1, 3] AS l MATCH {m} WHERE {t}", lambda v, w: [1, 3], "t.id IN l"),
-    ("WITH $v AS l MATCH {m} WHERE {t}", lambda v, w: _joined(v, w), "t.id IN l + $w"),
+    ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w, _: v, "t.id IN v"),
+    ("MATCH {m} WHERE {t}", lambda v, w, _: _joined(v, [3]), "t.id IN $v + [3]"),
+    ("MATCH {m} WHERE {t}", lambda v, w, _: _joined([3], v), "t.id IN [3] + $v"),
+    ("MATCH {m} WHERE {t}", lambda v, w, _: _joined(v, w), "t.id IN $v + $w"),
+    ("MATCH {m} WHERE {t}", lambda v, w, _: _appended(v, 3), "t.id IN $v + 3"),
+    ("MATCH {m} WHERE {t}", lambda v, w, _: _joined(v, [3], w), "t.id IN $v + [3] + $w"),
+    ("WITH $v AS v MATCH {m} WHERE {t}", lambda v, w, _: _joined(v, [3]), "t.id IN v + [3]"),
+    ("WITH $v + $w AS l MATCH {m} WHERE {t}", lambda v, w, _: _joined(v, w), "t.id IN l"),
+    ("MATCH {m} WITH t, $v AS v WHERE {t}", lambda v, w, _: v, "t.id IN v"),
+    ("WITH $v AS v MATCH {m} WITH t, v WHERE {t}", lambda v, w, _: v, "t.id IN v"),
+    ("WITH [1, 3] AS l MATCH {m} WHERE {t}", lambda v, w, _: [1, 3], "t.id IN l"),
+    ("WITH $v AS l MATCH {m} WHERE {t}", lambda v, w, _: _joined(v, w), "t.id IN l + $w"),
+    (
+        "UNWIND [1, 3] AS x WITH collect(x) AS ids MATCH {m} WHERE {t}",
+        lambda v, w, _: [1, 3],
+        "t.id IN ids",
+    ),
+    ("WITH $v AS v MATCH {m} WITH DISTINCT t, v WHERE {t}", lambda v, w, _: v, "t.id IN v"),
+    (
+        "WITH $v AS v MATCH {m} WHERE EXISTS {{ MATCH (t) WHERE t.id > 0 }} AND {t}",
+        lambda v, w, _: v,
+        "t.id IN v",
+    ),
+    (
+        "MATCH {m} WHERE {t}",
+        lambda v, w, i: (
+            None if _HELD["distance"][i] is None else _joined(v, [_HELD["distance"][i]])
+        ),
+        "t.id IN $v + t.distance",
+    ),
 ]
 
 
@@ -82,8 +100,9 @@ def _in(value: Any, listed: list[Any] | None) -> bool | None:
     return None if listed is None else _found(value, listed)
 
 
-def _expected(listed: list[Any] | None, wanted: bool) -> list[int]:
-    return [id_ for id_ in _HELD["id"] if _in(id_, listed) is wanted]
+def _expected(listed: Any, wanted: bool) -> list[int]:
+    """The ids whose ``t.id IN`` the list ``listed`` gives for that id is ``wanted``."""
+    return [id_ for id_ in _HELD["id"] if _in(id_, listed(id_)) is wanted]
 
 
 def _http(boot: WorkerBoot, query: str, given: dict[str, Any]) -> list[int] | tuple[int, Any]:
@@ -125,7 +144,7 @@ def test_a_list_held_or_built_is_answered(  # noqa: PLR0913
                 + " RETURN t.id AS id ORDER BY id"
             )
             given = {"v": v, "w": w}
-            expected = _expected(listed(v, w), not negated)
+            expected = _expected(lambda i, v=v, w=w: listed(v, w, i), not negated)
             answered = _http(server, query, given)
             over_bolt = _bolt(server, query, given)
             if not answered == over_bolt == expected:
@@ -274,3 +293,69 @@ def test_a_list_past_what_a_driver_binds_is_answered(server, matched, route):  #
         given = {"v": listed, "w": [1]}
         assert _http(server, query, given) == expected
         assert _bolt(server, query, given) == expected
+
+
+_TRICKY = ["東京", "it's", "a\\b", "\\'; --", _CODE]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "written"),
+    [
+        ("tsql", ["N'東京'", "N'it''s'", "N'a\\b'", "N'\\''; --'"]),
+        ("redshift", ["'東京'", "'it\\'s'", "'a\\\\b'", "'\\\\\\'; --'"]),
+        ("db2", ["'東京'", "'it''s'", "'a\\b'", "'\\''; --'"]),
+        ("saphana", ["'東京'", "'it''s'", "'a\\b'", "'\\''; --'"]),
+        ("sqlite", ["'東京'", "'it''s'", "'a\\b'", "'\\''; --'"]),
+    ],
+)
+def test_text_written_in_the_statement_is_each_dialects_literal_of_it(dialect, written):
+    """Text past a driver's limit is written as the dialect's own literal: SQL Server's of N, so
+    no code page reads it, and each quote and backslash escaped as the dialect reads it."""
+    listed = [f"z{i}" for i in range(bound_lists.MOST_BOUND[dialect])] + _TRICKY
+    bound = _bound_list(dialect, '"zone" = ANY($1)', [listed])
+    assert bound.values in ((), (None,))
+    for literal in written:
+        assert literal in bound.text
+
+
+def test_sqlite_reads_each_text_written_in_the_statement_as_given():
+    listed = [f"z{i}" for i in range(bound_lists.MOST_BOUND["sqlite"])] + _TRICKY
+    bound = _bound_list("sqlite", '"zone" = ANY($1)', [listed])
+    with sqlite3.connect(":memory:") as conn:
+        conn.execute("CREATE TABLE t (id INTEGER, zone TEXT)")
+        rows = [(i, text) for i, text in enumerate([*_TRICKY, "東", "a\\\\b", "x"])]
+        conn.executemany("INSERT INTO t VALUES (?, ?)", rows)
+        found = conn.execute(bound.text, bound.values).fetchall()
+    conn.close()
+    assert sorted(id_ for (id_,) in found) == list(range(len(_TRICKY)))
+
+
+def _route(boot: WorkerBoot, query: str, given: dict[str, Any]) -> tuple[str, str]:
+    """The route the statement takes and the dialect it is written in, as its EXPLAIN says."""
+    asked = {"language": "cypher", "statement": query, "arguments": given}
+    status, document = _sent(boot, "/data/explain", asked)
+    assert status == 200, document
+    (explained,) = document["statements"]
+    return explained["route"], explained["dialect"]
+
+
+@pytest.mark.parametrize(("matched", "route"), _ROUTES)
+def test_each_list_is_read_where_its_rows_are(server, matched, route):  # noqa: F811
+    """The tests above read each source directly, and the engine where the rows are of two."""
+    for shape, _, test in _TESTS:
+        query = shape.format(m=matched, t=test) + " RETURN t.id AS id"
+        if "collect" not in shape:  # a list collected is read where its rows are
+            assert _route(server, query, {"v": [1], "w": [2]}) == route, query
+
+
+@pytest.mark.parametrize(("matched", "route"), _ROUTES)
+def test_each_part_of_a_union_reads_its_own_list(server, matched, route):  # noqa: F811
+    query = (
+        f"WITH $v AS v MATCH {matched} WHERE t.id IN v RETURN t.id AS id UNION "
+        f"WITH $v AS v MATCH {matched} WHERE t.id IN v + $w RETURN t.id AS id"
+    )
+    given = {"v": [1, None], "w": [3]}
+    answered = _http(server, query, given)
+    assert isinstance(answered, list), answered
+    assert sorted(answered) == [1, 3]
+    assert sorted(_bolt(server, query, given)) == [1, 3]

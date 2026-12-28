@@ -797,6 +797,13 @@ def _added(node: CypherExpr) -> list[CypherExpr]:
     return [node]
 
 
+def _or_all(tests: list[exp.Expression]) -> exp.Expression:
+    joined = tests[0]
+    for test in tests[1:]:
+        joined = exp.Or(this=joined, expression=test)
+    return joined
+
+
 def _lam(var: str, body: exp.Expression) -> exp.Lambda:
     """An engine lambda ``var -> body`` (sqlglot ``Lambda``)."""
     return exp.Lambda(this=body, expressions=[exp.to_identifier(var)])
@@ -1581,19 +1588,27 @@ class ExprLowering:
         parts = self._joined_parts(node.right)
         if len(parts) < 2 or not any(isinstance(p, Parameter) for p in parts):
             return None
-        if not all(
-            isinstance(p, (Parameter, ListLiteral, Literal)) or self._given_type(p) is not None
-            for p in parts
-        ):
-            return None
         tests: list[exp.Expression] = []
+        unknown: list[exp.Expression] = []
         for part in parts:
             listed = part if self._ctx.is_list(part) else ListLiteral(items=[part])
             tests.append(self.lower(Binary(op="IN", left=node.left, right=listed)))
-        joined = tests[0]
-        for test in tests[1:]:
-            joined = exp.Or(this=joined, expression=test)
-        return exp.Paren(this=joined)
+            if (
+                not isinstance(part, (Parameter, ListLiteral, Literal))
+                and self._given_type(part) is None
+            ):
+                # A part a row holds may be null on that row, and the whole list then null.
+                unknown.append(exp.Is(this=self.lower(part), expression=exp.Null()))
+        joined = _or_all(tests)
+        if not unknown:
+            return exp.Paren(this=joined)
+        # x IN (a + b) where a part is null is null: (NOT nulled AND test) OR (nulled AND null), as
+        # a predicate every dialect reads (none takes a bare NULL as one beside AND).
+        nulled = exp.Paren(this=_or_all(unknown))
+        kept = exp.And(this=exp.Not(this=nulled.copy()), expression=exp.Paren(this=joined))
+        unknown_truth = exp.Paren(this=exp.EQ(this=exp.null(), expression=exp.null()))
+        lost = exp.And(this=nulled, expression=unknown_truth)
+        return exp.Paren(this=exp.Or(this=exp.Paren(this=kept), expression=exp.Paren(this=lost)))
 
     def _same_element(self, node: Binary) -> exp.Expression | None:
         """Two node or relationship variables compared (#305): by identity, the keys of one
@@ -1653,7 +1668,14 @@ class ExprLowering:
         if isinstance(right.unnest(), exp.Array) and right.unnest().expressions:
             # A list the statement writes wholly once read ([3] + [4]): its items, as a tuple.
             return exp.In(this=left, expressions=list(right.unnest().expressions))
-        if isinstance(right.unnest(), exp.Binary) or isinstance(uncast(right), exp.Parameter):
+        listed = self._ctx.is_list(raw_right) and _json_valued(right) is None
+        if (
+            listed
+            or isinstance(right.unnest(), exp.Binary)
+            or isinstance(uncast(right), exp.Parameter)
+        ):
+            # A list a column holds (WITH collect(...) AS ids) is compared with as one too: SQL
+            # reads no `x IN ids` of an array.
             member = exp.EQ(this=left, expression=exp.Any(this=exp.Paren(this=right.unnest())))
             return exp.Paren(this=member)
         return exp.In(this=left, field=right)

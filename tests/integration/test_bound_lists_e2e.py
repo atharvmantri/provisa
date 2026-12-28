@@ -72,6 +72,7 @@ _LISTS: list[tuple[str, list[Any] | None, list[int], list[int]]] = [
     # SQL Server binds no more than 2100 values: as many, bound; one more, written (REQ-2168).
     ("t.id = ANY($1)", [*range(4, 2103), 1], [1], [2, 3]),
     ("t.id = ANY($1)", [*range(4, 2104), 1, None], [1], []),
+    ("t.zone = ANY($1)", [*(f"z{i}" for i in range(2100)), "東京", "it's", "Midtown"], [1], [3]),
 ]
 
 

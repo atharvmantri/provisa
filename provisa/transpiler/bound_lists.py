@@ -188,7 +188,9 @@ def _with_elements(
         for element in value:
             sent = element if to is None else _plain_time(element, to)
             if literal:
-                node: exp.Expr = exp.convert(sent)
+                # SQL Server reads a string of no N as its code page's, which may hold no such text.
+                unicode = dialect == "tsql" and isinstance(sent, str)
+                node: exp.Expr = exp.National(this=sent) if unicode else exp.convert(sent)
             else:
                 bound.append(sent)
                 node = exp.Parameter(this=exp.Literal.number(len(bound)))
