@@ -380,6 +380,22 @@ jobs:
           PIN=$(uv run --no-sync python -c "import tomllib;d=tomllib.load(open('packaging/duckdb-ext/pyproject.toml','rb'));print([x for x in d['project']['dependencies'] if x.startswith('duckdb==')][0])")
           uv pip install "$PIN"
 
+      # REQ-2404: the Rust driver of the engine's kept reads (rust/duckdb_driver.rs) is built by the
+      # mirror with the runner's rustc. On Linux that compiler runs in the manylinux container of
+      # the wheel's own tag, so the build asks for no newer glibc than the tag promises.
+      - name: Set up Rust
+        shell: bash
+        run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+
+      - name: Compile for the wheel's glibc
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          IMAGE="quay.io/pypa/manylinux_2_28_$(uname -m)"
+          docker pull --quiet "$IMAGE"
+          RUSTC="$(rustc --print sysroot)/bin/rustc"
+          echo "PROVISA_DRIVER_RUSTC=docker run --rm --user $(id -u):$(id -g) -v $HOME:$HOME:ro -v $PWD:$PWD -v /tmp:/tmp -w $PWD $IMAGE $RUSTC" >> "$GITHUB_ENV"
+
       # Community from DuckDB's community repository; crypto and airport from Query.Farm's (query_farm,
       # https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from nowhere else), kept in DuckDB's
       # repositories/query_farm/ layout so the runtime LOADs it offline from the staged copy.

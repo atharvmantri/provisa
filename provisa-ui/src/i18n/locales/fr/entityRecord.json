@@ -54,6 +54,11 @@
     "keptValue": "Valeur",
     "source": "Source",
     "whyKept": "Raison de la conservation",
-    "valuesOf": "Valeurs de {{table}}, {{key}}"
+    "valuesOf": "Valeurs de {{table}}, {{key}}",
+    "mentions": "Mentions dans le texte",
+    "noMentions": "Aucun texte que vous pouvez lire ne nomme cet enregistrement.",
+    "column": "Colonne",
+    "text": "Texte",
+    "score": "Score"
   }
 }

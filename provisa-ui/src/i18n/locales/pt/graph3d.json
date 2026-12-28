@@ -164,6 +164,7 @@
     "grounding_grounded": "Ancorado",
     "grounding_grounded_pending": "Ancorado, por meio de um rascunho",
     "section_source": "Fontes",
+    "section_sourceOf": "Fontes de {{entity}}",
     "section_reference": "Faz referência a esta entidade",
     "section_referenceMany": "Faz referência a uma entidade",
     "section_other": "Outras",

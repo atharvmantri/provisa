@@ -111,6 +111,8 @@ const PARTY: EntitySummary = {
   name: "party",
   term_id: 7,
   hub_table_id: -1007,
+  text_type: null,
+  definition_generated: false,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},

@@ -25,8 +25,10 @@ from provisa.cypher.expr_parser import CypherExprParseError
 from provisa.cypher.write_translator import (
     CypherWriteParseError,
     WriteTranslator,
+    _MatchedRowWhere,
     parse_cypher_write,
 )
+from provisa.gql.expr_visitor import ExprContext
 from provisa.gql.label_map import CypherLabelMap, NodeMapping
 
 
@@ -114,3 +116,11 @@ def test_a_graph_element_made_in_a_where_is_refused_by_name(call, named, tail):
     """What APOC makes of a node or a path (REQ-2168) is no property of the matched row."""
     with pytest.raises(CypherWriteParseError, match=f"{named} is not supported there"):
         _translated(f"MATCH (n:Person) WHERE {call} IS NOT NULL {tail}")
+
+
+def test_a_writes_where_answers_everything_the_lowering_asks():
+    """The lowering asks its context for each name ``ExprContext`` declares; one a write's WHERE
+    lacks would end a write in an AttributeError instead of a refusal by name."""
+    asked = {name for name in vars(ExprContext) if not name.startswith("_")}
+    assert asked
+    assert sorted(name for name in asked if not hasattr(_MatchedRowWhere, name)) == []

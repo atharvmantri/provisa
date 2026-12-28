@@ -131,6 +131,7 @@ const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 });
 const REVENUE_DETAIL: GlossaryTermDetail = {
   ...detailOf(REVENUE),

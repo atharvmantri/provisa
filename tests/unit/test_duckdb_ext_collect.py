@@ -207,6 +207,7 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "mongo",
         "airport",
         "firebird",
+        "provisa_driver",
         "postgres_scanner",
     )
     assert len(set(collect.PRIORITY)) == len(collect.PRIORITY)
@@ -221,6 +222,8 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "airport": 31106067,
         # DuckDB's own build at the pinned commit; Provisa's patched build differs by a few lines.
         "postgres_scanner": 18910802,
+        # The Rust driver of the engine's kept reads (REQ-2404), as built on macOS arm64.
+        "provisa_driver": 336_352,
     }
     budget = collect.MAX_WHEEL_BYTES - collect.HEADROOM_BYTES
     for part in collect.PARTS:
