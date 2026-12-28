@@ -61,6 +61,12 @@ class RunFailed(RuntimeError):
     says only this (REQ-2471, review 5, N4)."""
 
 
+class NotKept(RuntimeError):
+    """What an action's row was to keep, the rows it touches or how it ended, could not be kept.
+    The store's refusal quotes what it was given, rows the person's role read, so it is told,
+    kept and logged by this fixed text alone (REQ-2471, review 8, B2)."""
+
+
 def source_of(agent: str) -> str:
     """What the audit log names as the source of what an agent does under an approval."""
     return f"agent:{agent}"
@@ -627,7 +633,9 @@ async def _made(
     B2). ``allowed``, when given, is awaited after that read and just before the change runs: an
     approval withdrawn while the rows were read stops it (REQ-2471, review 4). None when the
     person's own answer is the yes. ``model_at`` is the model's version ``read_as`` was taken at
-    (:func:`model_now`): one rebuilt since withholds the rows (review 6, N7)."""
+    (:func:`model_now`): one rebuilt since withholds the rows (review 6, N7). A store refusal of
+    any of these keeps is :class:`NotKept`, saying what happened and none of the store's text
+    (review 8, B2)."""
     from provisa.api.mcp.chat import tool_error
     from provisa.audit.context import audit_identity_scope
 
@@ -646,17 +654,24 @@ async def _made(
                 # A model rebuilt since ``model_at`` withholds them, as a rule loosened and
                 # restored while they were read leaves the fingerprint as it was (review 6, N7).
                 same = now == read_as and model_now(state) == model_at
-                async with state.model_db.acquire() as conn:
-                    await approvals.read_before(conn, kept, earlier, read_as=now if same else None)
+                refused = NotKept("the rows it touches could not be kept, so it was not made")
+                async with _stored_or(refused, agent, person):
+                    async with state.model_db.acquire() as conn:
+                        await approvals.read_before(
+                            conn, kept, earlier, read_as=now if same else None
+                        )
             if allowed is not None:
                 await allowed()
             answer = await _run(state, role, action, request, sql, keys)
     except Exception as exc:
-        async with state.model_db.acquire() as conn:
-            await approvals.ended(conn, kept, approvals.FAILED, error=tool_error(exc))
+        async with _stored_or(NotKept("it failed, and why could not be kept"), agent, person):
+            async with state.model_db.acquire() as conn:
+                await approvals.ended(conn, kept, approvals.FAILED, error=tool_error(exc))
         raise
-    async with state.model_db.acquire() as conn:
-        await approvals.ended(conn, kept, approvals.SUCCEEDED)
+    made = NotKept("the change was made, but that it was could not be kept: do not make it again")
+    async with _stored_or(made, agent, person):
+        async with state.model_db.acquire() as conn:
+            await approvals.ended(conn, kept, approvals.SUCCEEDED)
     if earlier is None:
         return answer
     # The earlier values go back only as the role reads their table still (review 4, N2-bis).
@@ -737,11 +752,12 @@ async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) ->
     now, is withdrawn or changed, or its person no longer acts as ``role``. Nobody is there to
     sign in again, so both are read again before each step of it (REQ-2471): an approval withdrawn
     or a role taken mid-run ends the run, and nothing after it, a read or the run's closing words,
-    is done or kept for them. So are the person's attributes: the run's reads resolve the values
-    bound at its start, so one changed since ends it too (review 7, B2)."""
+    is done or kept for them. So is everything else bound from their identity at its start, their
+    attributes and their identity provider's lists: the run's reads resolve what was bound then,
+    so any of it changed since ends it too (review 7, B2; review 8, B1)."""
     standing = agent.standing
     assert standing is not None and standing.approval is not None and not standing.attended
-    assert standing.attributes is not None  # bound by run_unattended, the one maker of a run
+    assert standing.bound is not None  # bound by run_unattended, the one maker of a run
     approval = standing.approval
     await _unchanged(state, agent.name, approval)
     from provisa.api.org_resolve import OrgResolutionError
@@ -756,21 +772,42 @@ async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) ->
         raise NoApproval(
             f"{approval.person!r} no longer acts as {role!r}: {agent.name} does no more for them"
         )
-    if _attributes_of(state, identity) != standing.attributes:
-        # Which attribute, and its values, are not said: the trigger's record is shown to
-        # everyone who sees the trigger.
-        raise NoApproval(
-            f"the attributes of {approval.person!r} changed during the run: {agent.name} does no "
-            "more for them"
-        )
+    from provisa.entitlements.lists import EntitlementClaimError
+
+    # Which attribute or list, and its values, are not said: the trigger's record is shown to
+    # everyone who sees the trigger.
+    changed = NoApproval(
+        f"what {approval.person!r} may read changed during the run: {agent.name} does no more "
+        "for them"
+    )
+    try:
+        now = bound_of(state, identity, role)
+    except EntitlementClaimError:
+        raise changed from None
+    if now != standing.bound:
+        raise changed
 
 
-def _attributes_of(state: Any, identity: "AuthIdentity") -> tuple[tuple[str, str], ...]:
-    """The attributes a run for ``identity`` binds (``principal_scope``), by name."""
-    from provisa.auth.derived_roles import principal_of
+def bound_of(state: Any, identity: "AuthIdentity", role: str) -> str:
+    """A hash of everything :func:`~provisa.auth.derived_roles.principal_scope` binds from
+    ``identity`` acting as ``role``: its session variables (attributes, user and roles) and the
+    lists its identity provider sends, as ``entitlements_scope`` binds them. Raises
+    :class:`~provisa.entitlements.lists.EntitlementClaimError` when the lists cannot be read."""
+    import hashlib
+
+    from provisa.auth.derived_roles import principal_of, principal_session_vars
+    from provisa.entitlements.lists import idp_lists_hash, parse_idp_entitlements
+    from provisa.security.rights import role_ids_from_claims
 
     attributes, _held = principal_of(state, identity)
-    return tuple(sorted(attributes.items()))
+    bound = {
+        "session": principal_session_vars(identity.user_id, attributes, role),
+        "lists": idp_lists_hash(
+            parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
+        ),
+        "acting": sorted(role_ids_from_claims(identity.acting_roles or ())),
+    }
+    return hashlib.sha256(json.dumps(bound, sort_keys=True, default=str).encode()).hexdigest()
 
 
 async def ask(state: Any, role: str, agent: "AgentTurn", given: Mapping[str, Any]) -> dict:
@@ -943,8 +980,8 @@ async def run_unattended(
     identity, role = await _identity_of(state, org_id, approval)
     request = _request_of(identity, org_id, role)
     # What principal_scope binds below, with no await between: still_acts compares it before
-    # each step (review 7, B2).
-    attributes = _attributes_of(state, identity)
+    # each step (review 7, B2; review 8, B1).
+    bound = bound_of(state, identity, role)
     said = ""
     acting = current_acting_role.set(role)
     try:
@@ -965,7 +1002,7 @@ async def run_unattended(
                 trigger_id,
                 reads_as_every(state, role),
                 model_now(state),
-                attributes=attributes,
+                bound=bound,
             )
             agent_turn = AgentTurn(served, standing=standing)
             turn = run_chat(
@@ -1037,10 +1074,20 @@ async def _kept_or_not(agent: str, person: str) -> AsyncIterator[None]:
     kept. The store's refusal quotes what it was given, the run's words, which quote what the
     person's role read; the trigger's record, which everyone who sees the trigger sees, and the
     log carry none of it (review 7, B1)."""
+    failed = RunFailed(
+        f"{agent} did not finish its run for {person!r}: what it did could not be kept"
+    )
+    async with _stored_or(failed, agent, person):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def _stored_or(failed: Exception, agent: str, person: str) -> AsyncIterator[None]:
+    """Raise ``failed``, a fixed text, when the store refuses what the block keeps for what
+    ``agent`` did for ``person``. The store's refusal quotes what it was given, which may quote
+    what the person's role read, so only its kind is logged (review 7, B1; review 8, B2)."""
     try:
         yield
-    except Exception as refused:  # allow-ble: re-raised as RunFailed; the driver's text quotes the words it refused, so only its kind is logged
+    except Exception as refused:  # allow-ble: re-raised as a fixed text; the driver's text quotes what it refused, so only its kind is logged
         log.error("what %s did for %r could not be kept: %s", agent, person, type(refused).__name__)
-        raise RunFailed(
-            f"{agent} did not finish its run for {person!r}: what it did could not be kept"
-        ) from None
+        raise failed from None

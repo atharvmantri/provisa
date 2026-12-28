@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+
+import sqlglot
 from sqlalchemy import select
 
 from provisa.agents import approvals
@@ -205,3 +207,95 @@ async def test_answering_a_question_logs_no_text_of_a_refused_keep(
     [failed] = [a for a in await desk.kept() if a["id"] == question["id"]]
     assert failed["outcome"] == "failed"
     assert "SECRET" not in failed["error"] and "could not be kept" in failed["error"]
+
+
+async def test_rows_read_in_a_loosened_window_are_not_in_the_error_when_their_keep_fails(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    """A rule is lifted for the read of the rows the write touches and restored after it (the
+    model rebuilt by each change), and a value read holds a NUL, which the store refuses. The
+    rows' own withholding never lands, so nothing of them may reach the action's row, which is
+    shown under the read_as taken before the read, or the model."""
+    east = sqlglot.parse_one("region = 'east'")
+    desk.governance.rls_rules[1] = east
+    read = mcp_tools.run_sql
+
+    async def lifted_for_the_rows_read(*args, **kwargs):
+        if "OVER" not in args[2]:
+            return await read(*args, **kwargs)
+        desk.governance.rls_rules.pop(1, None)
+        desk.state.schema_version += 1
+        try:
+            answer = await read(*args, **kwargs)
+            return {
+                **answer,
+                "rows": [{**r, "status": f"west {SECRET}\x00"} for r in answer["rows"]],
+            }
+        finally:
+            desk.governance.rls_rules[1] = east
+            desk.state.schema_version += 1
+
+    monkeypatch.setattr(mcp_tools, "run_sql", lifted_for_the_rows_read)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert did["outcome"] == "failed"
+    assert "SECRET" not in did["error"]
+    assert "UntranslatableCharacter" not in did["error"]
+    told = json.dumps(model.calls()[-1].messages, default=str)
+    assert "SECRET" not in told
+
+
+async def test_a_failed_write_whose_error_the_store_refuses_is_told_by_a_fixed_text(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+    caplog,
+):
+    """The write fails with an error the store refuses to keep (a NUL): the model and the log
+    are told that why could not be kept, and none of the store's text."""
+    read = mcp_tools.run_sql
+
+    async def refused_write(*args, **kwargs):
+        if args[2].lstrip().upper().startswith("UPDATE"):
+            raise RuntimeError(f"west {SECRET}\x00")
+        return await read(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_tools, "run_sql", refused_write)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    with caplog.at_level("INFO"):
+        await desk.say()
+    told = json.dumps(model.calls()[-1].messages, default=str)
+    assert "why could not be kept" in told
+    assert "SECRET" not in told
+    assert "SECRET" not in caplog.text
+
+
+async def test_a_made_change_whose_end_the_store_refuses_says_it_was_made(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+    caplog,
+):
+    """The change is made and the store refuses to keep that it succeeded: the model is told it
+    was made and not to make it again, and neither it nor the log gets the store's text."""
+    ended = approvals.ended
+
+    async def refused_success(conn, action_id, outcome, **kwargs):
+        if outcome == approvals.SUCCEEDED:
+            raise RuntimeError(f"refused: {SECRET}")
+        await ended(conn, action_id, outcome, **kwargs)
+
+    monkeypatch.setattr(approvals, "ended", refused_success)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    with caplog.at_level("INFO"):
+        await desk.say()
+    told = json.dumps(model.calls()[-1].messages, default=str)
+    assert "the change was made" in told and "do not make it again" in told
+    assert "SECRET" not in told
+    assert "SECRET" not in caplog.text

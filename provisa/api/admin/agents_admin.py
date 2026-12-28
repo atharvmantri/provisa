@@ -636,8 +636,10 @@ async def answer_question(
                     scope=served.scope(),
                     request=request,
                 )
-            except Exception:  # noqa: BLE001 - kept on the question's row, which is answered below
-                log.exception("agent %s: the change a person had made failed", name)
+            except Exception as failed:  # allow-ble: kept on the question's row, which is answered below; its text may quote rows the person read, so only its kind is logged (REQ-2471, review 8, B2)
+                log.error(
+                    "agent %s: the change a person had made failed: %s", name, type(failed).__name__
+                )
     return await _approval(request, name)
 
 

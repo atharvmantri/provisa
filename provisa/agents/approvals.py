@@ -139,10 +139,12 @@ class Standing:
     #: it, as a rule or a list loosened and restored in between leaves ``read_as`` as it was
     #: (review 6, N7; review 7, N7-bis).
     model_at: ModelVersion | None = None
-    #: In a run a trigger started, the person's attributes bound for it at its start
-    #: (``principal_of``), by name: one changed since ends the run before its next step (review 7,
-    #: B2). None in a conversation, whose requests bind their own.
-    attributes: tuple[tuple[str, str], ...] | None = None
+    #: In a run a trigger started, a hash of everything ``principal_scope`` bound from the person's
+    #: identity at its start (``standing_approval.bound_of``): their attributes, their identity
+    #: provider's lists and the roles they act as. Any of them changed since ends the run before
+    #: its next step (review 7, B2; review 8, B1). None in a conversation, whose requests bind
+    #: their own.
+    bound: str | None = None
 
     @property
     def attended(self) -> bool:
