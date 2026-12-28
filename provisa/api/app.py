@@ -3782,6 +3782,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 prod_rt.schema_build_cache.get("column_types", {}),
                 list(model.roles.values()),
                 model.role_chains,
+                prod_rt.schema_build_cache.get("tables", ()),
             )
         from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
@@ -4535,7 +4536,7 @@ async def _rebuild_schemas_impl(
 
         rls_rules = await _rls_repo.list_all(conn)
 
-        await _load_masking_rules(conn, col_types_converted, roles, role_chains_by_id)
+        await _load_masking_rules(conn, col_types_converted, roles, role_chains_by_id, tables)
         await _load_kept(conn)  # REQ-1942
         # REQ-1382: what the org records of its members, so a request's attributes resolve
         # without a read (provisa.auth.attributes).

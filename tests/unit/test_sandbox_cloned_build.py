@@ -1206,8 +1206,8 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
     masking_rules_calls: list[bool] = []
     measure_model_calls: list[bool] = []
 
-    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None):
-        del conn, col_types, roles, role_chains
+    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None, tables=()):
+        del conn, col_types, roles, role_chains, tables
         masking_rules_calls.append(True)
         # simulate _load_masking_rules writing fake-aware rules (non-PROD value)
         cloned_rt.masking_rules = _masked(MaskType.fake)
@@ -1301,8 +1301,8 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
 
     masking_rules_calls: list[bool] = []
 
-    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None):
-        del conn, col_types, roles, role_chains
+    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None, tables=()):
+        del conn, col_types, roles, role_chains, tables
         masking_rules_calls.append(True)
 
     monkeypatch.setattr(app, "_load_masking_rules", _mock_load_masking_rules)
