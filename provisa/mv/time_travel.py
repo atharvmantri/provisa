@@ -376,7 +376,7 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         raise ValueError(
             f"{', '.join(names)} keep their history as the model's commits: as_of is one instant"
         )
-    _refuse_ids_across_instants(tree, {id(node): rows[tid] for node, tid in found}, state, ctx)
+    _refuse_ids_across_instants(tree, {id(node): rows[tid] for node, tid in found})
     import asyncio  # noqa: PLC0415
     from datetime import UTC  # noqa: PLC0415
 
@@ -401,66 +401,69 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
 
 
 def _refuse_ids_across_instants(
-    tree: "exp.Expr", restated: Mapping[int, dict], state: Any, ctx: Any
+    tree: "exp.Expr", restated: Mapping[int, dict]
 ) -> None:  # REQ-1893, REQ-2401
-    """Refuse ``tree`` where a rule that reads the ontology, which it reads as it is now, compares
-    it with an id of a table read at an instant: each of ``restated`` (the registered row of each
-    such reference, by its node's ``id()``). A commit numbers its rows for itself
-    (``term_history.NUMBERED_COLUMNS``), so the rule would judge one row by another's rights. The
-    refusal names the table the statement reads, never one the rule does."""
+    """Refuse ``tree`` where a rule governance applied compares an id of a table read at an
+    instant, each of ``restated`` (the registered row of each such reference, by its node's
+    ``id()``), with anything but an id of that instant: a constant, a value it reads, from an
+    ordinary table or from the ontology, which it reads as it is now. A commit numbers its rows for
+    itself (``term_history.NUMBERED_COLUMNS``), so the rule would judge one row by another's
+    rights. The refusal names the table the statement reads, never one the rule does."""
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.compiler.governed_relation import rule_queries  # noqa: PLC0415
+    from provisa.compiler.governed_relation import rule_conditions  # noqa: PLC0415
 
-    queries = rule_queries(tree)
-    if not queries:
-        return
-    live = _ontology_relations(state, ctx)
-    for query in queries:
-        if not any(_place(table) in live for table in query.find_all(exp.Table)):
-            continue
-        for column in _compared_with(query).find_all(exp.Column):
-            for node in _numbers_read(column, restated):
-                row = restated[node]
-                name = f"{row['domain_id']}.{row['table_name']}"
-                raise ValueError(
-                    f"{name}: as_of is not read here: a row rule compares its ids as they are "
-                    "now, and each instant of the ontology's history numbers its rows for itself"
-                )
+    for condition in rule_conditions(tree):
+        for column in condition.find_all(exp.Column):
+            held = _numbers_read(column, restated)
+            if not held or _of_instant(_compared_with(column, condition), column, restated):
+                continue
+            row = restated[min(held)]
+            raise ValueError(
+                f"{row['domain_id']}.{row['table_name']}: as_of is not read here: a row rule "
+                "compares its ids with ids numbered otherwise, and each instant of the "
+                "ontology's history numbers its rows for itself"
+            )
 
 
-def _place(table: "exp.Table") -> tuple[str, str, str]:
-    return table.catalog.lower(), table.db.lower(), table.name.lower()
-
-
-def _ontology_relations(state: Any, ctx: Any) -> set[tuple[str, str, str]]:
-    """Each relation that holds ids of the live ontology, as a lowered statement names it: the
-    ontology tables, served to the role or not, and the kept rows of each view that reads one."""
-    from provisa.core.term_history import is_history_table  # noqa: PLC0415
-    from provisa.mv.view_read import kept_rows_over  # noqa: PLC0415
-
-    ids = {row["id"] for row in state.tables if is_history_table(row)}
-    tables = {
-        (held.catalog.lower(), held.schema.lower(), held.physical.lower())
-        for held in ctx.registry
-        if held.table_id in ids
-    }
-    return tables | {_place(kept) for kept in kept_rows_over(tables, state)}
-
-
-def _compared_with(query: "exp.Expr") -> "exp.Expr":
-    """The term of a condition ``query``, a rule's, stands in: the smallest that is a condition of
-    its own, whose other side is what the query's rows are compared with."""
+def _compared_with(column: "exp.Expr", condition: "exp.Expr") -> "exp.Expr":
+    """The term of the rule ``condition`` that ``column`` stands in: the smallest that is a
+    condition of its own, within the rule."""
     from sqlglot import exp  # noqa: PLC0415
 
-    node = query
-    while node.parent is not None and not isinstance(
-        node.parent, (exp.Connector, exp.Not, exp.Where, exp.Having, exp.Join, exp.Query)
-    ):
-        if isinstance(node.parent, exp.If) and node.arg_key == "this":
+    node = column
+    while node is not condition:
+        parent = node.parent
+        assert parent is not None, "a rule's column is within its condition"
+        stops = (exp.Connector, exp.Not, exp.Where, exp.Having, exp.Join, exp.Query)
+        if isinstance(parent, stops) or (isinstance(parent, exp.If) and node.arg_key == "this"):
             break
-        node = node.parent
+        node = parent
     return node
+
+
+def _of_instant(term: "exp.Expr", column: "exp.Column", restated: Mapping[int, dict]) -> bool:
+    """Whether ``term`` compares ``column`` with nothing but ids of the instant it is read at:
+    beside it, only columns holding such ids, a NULL or a truth value, joined by operators. A
+    constant, a query and any value of another relation or of the session are numbered otherwise."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    pending = [term]
+    while pending:
+        node = pending.pop()
+        if node is column:
+            continue
+        if isinstance(node, exp.Column):
+            if not _numbers_read(node, restated):
+                return False
+            continue
+        if isinstance(node, (exp.Query, exp.Literal, exp.Placeholder, exp.Parameter, exp.Var)):
+            return False
+        children = list(node.iter_expressions())
+        if not children and not isinstance(node, (exp.Null, exp.Boolean, exp.DataType)):
+            return False
+        pending.extend(children)
+    return True
 
 
 def _numbers_read(
