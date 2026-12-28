@@ -179,10 +179,11 @@ class _Place:
     """One org's one environment in the hot tier: its candidates, and the tables that are hot
     under the model named by ``stamp``, each by its registered table's id. ``tables`` is changed
     only by :meth:`put`, :meth:`drop` and :meth:`empty`, which move ``generation`` after the change
-    (REQ-2403): a reader that takes it first sees the change it names. Rows that answer every read
-    (:meth:`every_read`) end the reads the compiled adapters keep too (REQ-2404). Those held for the
-    engine's reads alone do not: no kept statement has any in it, and one sent straight to its
-    source is given none (REQ-236)."""
+    (REQ-2403): a reader that takes it first sees the change it names. A change of rows that answer
+    every read (:meth:`every_read`) ends the reads of that table the compiled adapters keep, and no
+    other's (REQ-2404, ``core.model_epochs.tables_moved``). Those held for the engine's reads alone
+    end none: no kept statement has any in it, and one sent straight to its source is given none
+    (REQ-236)."""
 
     stamp: int | None
     tables: dict[int, HotTableEntry] = field(default_factory=dict)
@@ -205,16 +206,16 @@ class _Place:
         # REQ-1920: every entry is made hot here, as soon as its rows were read.
         entry.read_at = datetime.now(UTC)
         self.tables[entry.table_id] = entry
-        self._moved(self.every_read(entry.table_id))
+        self._moved(self._of_every_read([entry.table_id]))
 
     def drop(self, table_id: int) -> HotTableEntry | None:
-        of_every_read = self.every_read(table_id)
+        of_every_read = self._of_every_read([table_id])
         entry = self.tables.pop(table_id, None)
         self._moved(of_every_read)
         return entry
 
     def empty(self) -> None:
-        of_every_read = any(self.every_read(table_id) for table_id in list(self.tables))
+        of_every_read = self._of_every_read(self.tables)
         self.tables.clear()
         self._moved(of_every_read)
 
@@ -225,10 +226,14 @@ class _Place:
             entry is not None and entry.is_api
         )
 
-    def _moved(self, of_every_read: bool) -> None:
+    def _of_every_read(self, table_ids: Iterable[int]) -> list[int]:
+        """Those of ``table_ids`` whose held rows answer every read, taken before they change."""
+        return [table_id for table_id in table_ids if self.every_read(table_id)]
+
+    def _moved(self, of_every_read: list[int]) -> None:
         self.generation = next(_GENERATIONS)
         if of_every_read:
-            model_epochs.moved()  # REQ-2404
+            model_epochs.tables_moved(of_every_read)  # REQ-2404: their kept reads alone end
 
 
 class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, REQ-241

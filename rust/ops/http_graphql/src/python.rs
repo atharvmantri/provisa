@@ -1119,6 +1119,12 @@ mod here {
             self.0.end_sources(&source_ids);
         }
 
+        /// The rows held hot of `table_ids` for every read have changed: the reads of them are
+        /// served no more (REQ-2404).
+        fn end_tables(&self, table_ids: Vec<i64>) {
+            self.0.end_tables(&table_ids);
+        }
+
         /// Whether the request of `headers` and `body` has a plan here that can be served.
         #[pyo3(signature = (path, headers, body, role))]
         fn holds(&self, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
@@ -1129,7 +1135,7 @@ mod here {
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (a
         /// stored view's window opens, REQ-2066); None: never.
-        #[pyo3(signature = (adapter, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, tables, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
@@ -1144,6 +1150,7 @@ mod here {
             statement: Option<StatementParts>,
             session: Option<SessionParts>,
             epochs: &PyEpochs,
+            tables: Vec<i64>,
             source_id: &str,
             pool: &str,
             valid_until: Option<f64>,
@@ -1206,6 +1213,7 @@ mod here {
                 epochs: epochs.0.clone(),
                 valid_until,
                 destination: Destination { source_id: source_id.into(), pool: pool.into() },
+                tables: tables.into(),
                 role_limit_ms,
                 served: Served {
                     reads,
@@ -1223,7 +1231,7 @@ mod here {
 
         /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
         /// and `records` are its root fields'; `stats`: whether its role may be shown the query stats.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, names, records, *, stats, epochs, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, names, records, *, stats, epochs, tables, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_cached(
             &self,
@@ -1239,6 +1247,7 @@ mod here {
             records: Vec<Option<Py<PyAny>>>,
             stats: bool,
             epochs: &PyEpochs,
+            tables: Vec<i64>,
             role_limit_ms: Option<u64>,
             rate: Option<(String, u32)>,
             record: Option<Py<PyAny>>,
@@ -1255,12 +1264,12 @@ mod here {
             });
             let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
             let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: None };
-            Ok(self.keep_answer((path, headers, body, role), epochs, role_limit_ms, served))
+            Ok(self.keep_answer((path, headers, body, role), epochs, tables, role_limit_ms, served))
         }
 
         /// Keeps a SQL or Cypher read the response cache answers: from `answers`, encoded as `field`
         /// beside the entry `entry`, its parts written between the texts `around`.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, tables, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_encoded(
             &self,
@@ -1276,6 +1285,7 @@ mod here {
             around: Vec<Vec<u8>>,
             session: Option<SessionParts>,
             epochs: &PyEpochs,
+            tables: Vec<i64>,
             role_limit_ms: Option<u64>,
             rate: Option<(String, u32)>,
             record: Option<Py<PyAny>>,
@@ -1292,7 +1302,7 @@ mod here {
             });
             let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
             let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: sessions(session) };
-            Ok(self.keep_answer((path, headers, body, role), epochs, role_limit_ms, served))
+            Ok(self.keep_answer((path, headers, body, role), epochs, tables, role_limit_ms, served))
         }
 
         /// How many reads are kept.
@@ -1311,6 +1321,7 @@ mod here {
             &self,
             (path, headers, body, role): Sent<'_>,
             epochs: &PyEpochs,
+            tables: Vec<i64>,
             role_limit_ms: Option<u64>,
             served: Served,
         ) -> bool {
@@ -1323,6 +1334,7 @@ mod here {
                 valid_until: None,
                 // It runs no statement: the store answers, whatever the sources.
                 destination: Destination { source_id: "".into(), pool: "".into() },
+                tables: tables.into(),
                 role_limit_ms,
                 served,
                 bytes: CACHED_BYTES + body.len(),

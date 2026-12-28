@@ -191,6 +191,7 @@ mod tests {
             epochs: Arc::new(epochs()),
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
             role_limit_ms: None,
             served: Held { template: Template::new(written, slots).unwrap(), run, recorder },
             bytes: 0,
