@@ -185,6 +185,8 @@ async def list_entities(state: Any, role: str, request: Any) -> dict:
         "fuzzy_threshold",
         "sources",
         "hidden_sources",
+        # REQ-2281 (amended 2026-12-27): the names found in text of this type are a source too.
+        "text_type",
     )
     return {
         "entities": [

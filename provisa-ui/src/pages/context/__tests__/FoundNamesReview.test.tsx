@@ -150,7 +150,7 @@ describe("FoundNamesReview", () => {
     render(<FoundNamesReview onSettings={onSettings} />);
     const waiting = await screen.findByTestId("found-names-item-2");
     expect(waiting).toHaveTextContent("Ada Lovelace");
-    expect(waiting).toHaveTextContent("Person (from text)");
+    expect(waiting).toHaveTextContent("Person");
     expect(waiting).toHaveTextContent("85%");
     expect(screen.getAllByTestId(/^found-names-state-/).map((cell) => cell.textContent)).toEqual([
       "Waiting",
@@ -278,11 +278,9 @@ describe("FoundNamesReview", () => {
       "vet, employee (alias of Ada King)",
     );
     expect(screen.getByTestId("found-names-state-0")).toHaveTextContent("Added");
-    expect(screen.getByTestId("found-names-resolved-1")).toHaveTextContent(
-      /^Organization \(from text\)$/,
-    );
+    expect(screen.getByTestId("found-names-resolved-1")).toHaveTextContent(/^Organization$/);
     expect(screen.getByTestId("found-names-resolved-2")).toHaveTextContent(
-      "Organization (from text) (alias of Cat 2)",
+      "Organization (alias of Cat 2)",
     );
   });
 

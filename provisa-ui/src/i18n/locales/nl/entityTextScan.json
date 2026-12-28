@@ -17,15 +17,15 @@
       "ignore": "Negeren"
     },
     "type": {
-      "person": "Persoon (uit tekst)",
-      "organization": "Organisatie (uit tekst)",
-      "place": "Plaats (uit tekst)",
-      "product": "Product (uit tekst)",
-      "group": "Nationaliteit of groep (uit tekst)",
-      "event": "Gebeurtenis (uit tekst)",
-      "work_of_art": "Kunstwerk (uit tekst)",
-      "law": "Wet (uit tekst)",
-      "language": "Taal (uit tekst)"
+      "person": "Persoon",
+      "organization": "Organisatie",
+      "place": "Plaats",
+      "product": "Product",
+      "group": "Nationaliteit of groep",
+      "event": "Gebeurtenis",
+      "work_of_art": "Kunstwerk",
+      "law": "Wet",
+      "language": "Taal"
     },
     "placementLabel": "Plaatsing",
     "placementHelp": "Waar het statistische model draait.",

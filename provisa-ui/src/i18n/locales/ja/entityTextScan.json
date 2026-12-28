@@ -17,15 +17,15 @@
       "ignore": "無視"
     },
     "type": {
-      "person": "人物 (テキストから)",
-      "organization": "組織 (テキストから)",
-      "place": "場所 (テキストから)",
-      "product": "製品 (テキストから)",
-      "group": "国籍またはグループ (テキストから)",
-      "event": "イベント (テキストから)",
-      "work_of_art": "芸術作品 (テキストから)",
-      "law": "法律 (テキストから)",
-      "language": "言語 (テキストから)"
+      "person": "人物",
+      "organization": "組織",
+      "place": "場所",
+      "product": "製品",
+      "group": "国籍またはグループ",
+      "event": "イベント",
+      "work_of_art": "芸術作品",
+      "law": "法律",
+      "language": "言語"
     },
     "placementLabel": "配置",
     "placementHelp": "統計モデルを実行する場所。",

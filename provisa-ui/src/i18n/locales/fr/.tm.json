@@ -13695,5 +13695,14 @@
   "serverErrors.json::serverErrors.entity_text.term_not_offered": "No term in service that you can choose is named {{type}}.",
   "serverErrors.json::serverErrors.entity_text.separate_taken": "A term named {{name}} already exists.",
   "serverErrors.json::serverErrors.entity_text.bad_choice": "Choose an existing term, or a separate one, for a type of name found in text.",
-  "entityTextScan.json::entityTextScan.intro": "Columns tagged natural_language are searched for entities, glossary terms and table and column names. The statistical model (spaCy) also finds the names of people, organizations, places, products and more in that prose. Add the names it finds of a type, send new names to the review list, or ignore the type. The first name added to a type makes a glossary term, such as Person, and an entity of it. Where a term of that name exists, the names wait under Found names for a steward to choose. A type may also resolve against your entities: a name that matches a row links to it, in every entity it matches. With one entity that is not closed, Add makes a new name a row of that entity. With several, a new name that matches none waits under Found names for you to say what it is. Otherwise a new name is a row of the type's own entity. Dates, amounts and numbers are never used."
+  "entityTextScan.json::entityTextScan.intro": "Columns tagged natural_language are searched for entities, glossary terms and table and column names. The statistical model (spaCy) also finds the names of people, organizations, places, products and more in that prose. Add the names it finds of a type, send new names to the review list, or ignore the type. The first name added to a type makes a glossary term, such as Person, and an entity of it. Where a term of that name exists, the names wait under Found names for a steward to choose. A type may also resolve against your entities: a name that matches a row links to it, in every entity it matches. With one entity that is not closed, Add makes a new name a row of that entity. With several, a new name that matches none waits under Found names for you to say what it is. Otherwise a new name is a row of the type's own entity. Dates, amounts and numbers are never used.",
+  "entityTextScan.json::entityTextScan.type.person": "Person",
+  "entityTextScan.json::entityTextScan.type.organization": "Organization",
+  "entityTextScan.json::entityTextScan.type.place": "Place",
+  "entityTextScan.json::entityTextScan.type.product": "Product",
+  "entityTextScan.json::entityTextScan.type.group": "Nationality or group",
+  "entityTextScan.json::entityTextScan.type.event": "Event",
+  "entityTextScan.json::entityTextScan.type.work_of_art": "Work of art",
+  "entityTextScan.json::entityTextScan.type.law": "Law",
+  "entityTextScan.json::entityTextScan.type.language": "Language"
 }

@@ -6,7 +6,7 @@
 
 // REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
 // prose, on the Entities page's Settings tab. Asserted here: each type is a built-in text entity
-// shown as "<Type> (from text)" with its handling (add, review, ignore) and the optional entity it
+// shown as "<Type>" with its handling (add, review, ignore) and the optional entity it
 // also resolves against; the intro says spaCy finds these names and each type is its own entity;
 // an administrator saves the setting; an ignored type resolves against nothing; a reader without
 // the right changes nothing; the scanner's status line, with Scan now for a steward.
@@ -83,8 +83,8 @@ describe("TextScanSettingsForm", () => {
     render(<TextScanSettingsForm />);
     const org = await screen.findByTestId("text-scan-handling-organization");
     expect(org).toHaveValue("Add");
-    expect(screen.getByText("Organization (from text)")).toBeInTheDocument();
-    expect(screen.getByText("Person (from text)")).toBeInTheDocument();
+    expect(screen.getByText("Organization")).toBeInTheDocument();
+    expect(screen.getByText("Person")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-handling-person")).toHaveValue("Review");
     expect(
       [

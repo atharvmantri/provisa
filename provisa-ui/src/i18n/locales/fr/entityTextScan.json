@@ -17,15 +17,15 @@
       "ignore": "Ignorer"
     },
     "type": {
-      "person": "Personne (du texte)",
-      "organization": "Organisation (du texte)",
-      "place": "Lieu (du texte)",
-      "product": "Produit (du texte)",
-      "group": "Nationalité ou groupe (du texte)",
-      "event": "Événement (du texte)",
-      "work_of_art": "Œuvre d'art (du texte)",
-      "law": "Loi (du texte)",
-      "language": "Langue (du texte)"
+      "person": "Personne",
+      "organization": "Organisation",
+      "place": "Lieu",
+      "product": "Produit",
+      "group": "Nationalité ou groupe",
+      "event": "Événement",
+      "work_of_art": "Œuvre d'art",
+      "law": "Loi",
+      "language": "Langue"
     },
     "placementLabel": "Emplacement",
     "placementHelp": "Où le modèle statistique s'exécute.",

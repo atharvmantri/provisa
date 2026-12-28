@@ -17,15 +17,15 @@
       "ignore": "התעלמות"
     },
     "type": {
-      "person": "אדם (מטקסט)",
-      "organization": "ארגון (מטקסט)",
-      "place": "מקום (מטקסט)",
-      "product": "מוצר (מטקסט)",
-      "group": "לאום או קבוצה (מטקסט)",
-      "event": "אירוע (מטקסט)",
-      "work_of_art": "יצירת אמנות (מטקסט)",
-      "law": "חוק (מטקסט)",
-      "language": "שפה (מטקסט)"
+      "person": "אדם",
+      "organization": "ארגון",
+      "place": "מקום",
+      "product": "מוצר",
+      "group": "לאום או קבוצה",
+      "event": "אירוע",
+      "work_of_art": "יצירת אמנות",
+      "law": "חוק",
+      "language": "שפה"
     },
     "placementLabel": "מיקום",
     "placementHelp": "היכן המודל הסטטיסטי רץ.",

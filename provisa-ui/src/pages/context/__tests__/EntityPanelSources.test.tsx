@@ -196,7 +196,7 @@ describe("EntityPanel Sources tab", () => {
       definition_generated: true,
     });
     const source = within(panel).getByTestId("entity-text-source");
-    expect(source).toHaveTextContent("Organization (from text)");
+    expect(source).toHaveTextContent("records of this entity: Organization.");
     expect(within(source).getByTestId("entity-text-handling")).toHaveTextContent(
       "How names found in text are handled",
     );

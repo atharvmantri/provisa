@@ -17,15 +17,15 @@
       "ignore": "Ignore"
     },
     "type": {
-      "person": "Person (from text)",
-      "organization": "Organization (from text)",
-      "place": "Place (from text)",
-      "product": "Product (from text)",
-      "group": "Nationality or group (from text)",
-      "event": "Event (from text)",
-      "work_of_art": "Work of art (from text)",
-      "law": "Law (from text)",
-      "language": "Language (from text)"
+      "person": "Person",
+      "organization": "Organization",
+      "place": "Place",
+      "product": "Product",
+      "group": "Nationality or group",
+      "event": "Event",
+      "work_of_art": "Work of art",
+      "law": "Law",
+      "language": "Language"
     },
     "placementLabel": "Placement",
     "placementHelp": "Where the statistical model runs.",

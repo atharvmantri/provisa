@@ -516,6 +516,10 @@ async def test_the_first_name_approved_makes_a_term_and_an_entity_holding_it(sca
     assert (entity["text_type"], entity["definition_generated"]) == ("organization", True)
     term = await _send(srv, "GET", f"/admin/glossary/terms/{entity['term_id']}")
     assert (term["entity"], term["domains"], term["is_abstract"]) == ("organization", ["*"], True)
+    # The Ontology page's list and its search hold it, grounded by the names found in text.
+    for path in ("/admin/glossary/terms", "/admin/glossary/terms?q=organiz"):
+        [shown] = [t for t in await _send(srv, "GET", path) if t["id"] == entity["term_id"]]
+        assert (shown["name"], shown["grounding"]) == ("organization", "grounded")
 
     refreshed = await _send(srv, "POST", "/admin/entities/organization/refresh")
     assert refreshed["scan"]["state"] == "built", refreshed

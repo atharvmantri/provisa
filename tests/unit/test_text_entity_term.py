@@ -183,6 +183,22 @@ async def test_its_standard_definition_is_marked_as_generated_until_it_is_edited
     assert (await _listed())["organization"]["definition_generated"] is False
 
 
+async def test_mcp_lists_it_as_any_other_entity(notes, monkeypatch):
+    from provisa.api.mcp import entity_tools
+
+    async def no_types(_conn, _request):
+        return []
+
+    monkeypatch.setattr(appmod.state, "contexts", {"entity_steward": None}, raising=False)
+    monkeypatch.setattr(entity_tools, "_types_read", no_types)
+    await _found(notes, _ORG, _NORTHGATE)
+    listed = await entity_tools.list_entities(
+        appmod.state, "entity_steward", _request("entity_steward")
+    )
+    [entity] = [e for e in listed["entities"] if e["name"] == "organization"]
+    assert entity["text_type"] == "organization" and entity["definition"]
+
+
 async def test_the_first_name_a_steward_approves_makes_a_concept_and_its_entity(notes):
     await _set(group=REVIEW)
     assert await _found(notes, "text_group", "Quakers", handling=REVIEW) == []
