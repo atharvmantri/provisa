@@ -42,6 +42,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from provisa.api import kept_reads
 from provisa.cache.store import RedisCacheStore
+from provisa.cache.write_marks import MARK_PREFIX
 from provisa.executor.serialize import to_one_truncated
 from provisa.federation.query_residency import old_copy_warning
 from tests.frozen_heap import least_cost
@@ -64,9 +65,11 @@ from tests.unit.test_http_graphql_adapter import (
     _send,
     _set,
     _signed_in,
+    _kept,
     _state,
     _with_stats,
     _write,
+    made_hot,
     postgres,  # noqa: F401 -- a fixture
 )
 from tests.unit.test_http_graphql_large_reads import _TABLES, _role, _table
@@ -102,9 +105,19 @@ def records(server):
     return Records(server)
 
 
+def _emptied(url: str) -> None:
+    """The store at ``url`` holding no answer. Its write marks stay: rows held hot whose mark is
+    gone are read again before they answer (REQ-231)."""
+    held = redis.Redis.from_url(url)
+    for key in held.scan_iter("*"):
+        if not key.startswith(MARK_PREFIX.encode()):
+            held.delete(key)
+
+
 @pytest.fixture(autouse=True)
 def _nothing_cached(store):
-    redis.Redis.from_url(store.url()).flushall()
+    for database in range(8):  # one for each server these tests and the SQL ones start
+        _emptied(store.url(database))
 
 
 def _cached(query: str) -> str:
@@ -825,7 +838,33 @@ def federated_records(federated):
 
 @pytest.fixture
 def _no_federated_answer(store):
-    redis.Redis.from_url(store.url(4)).flushdb()
+    _emptied(store.url(4))
+
+
+def test_a_direct_read_of_a_table_a_join_made_hot_stays_the_adapters(federated, federated_records):
+    """REQ-236, REQ-2404: ``orders`` is held for the engine's joins, and a statement that reads it
+    alone goes straight to its source: the adapter answers it, before a join and after it, and its
+    record names no table held in memory."""
+    query = "{ s__orders(%s) { id region } }" % ORDERED
+    join = (
+        "SELECT o.id, s.carrier FROM sales.orders o JOIN sales.shipments s ON s.id = o.id "
+        "ORDER BY o.id"
+    )
+    _kept(federated, query)
+    made_hot(federated, federated_records, join, {"orders"})
+    _kept(federated, query)
+    federated_records.settled()
+    served = _state(federated)["served"]
+    for _ in range(3):
+        assert _ask(federated, query).status == 200
+    assert _state(federated)["served"] == served + 3
+    direct = federated_records.take(6)
+    made_hot(federated, federated_records, join, {"orders"})  # held still
+    assert _ask(federated, query).status == 200
+    assert _state(federated)["served"] == served + 4
+    direct += federated_records.take(2)
+    assert {r["route"] for r in direct} == {"direct"}
+    assert not [r for r in direct if "in_memory" in (r["data_age"] or {})]
 
 
 @pytest.mark.usefixtures("_no_federated_answer")

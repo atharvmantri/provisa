@@ -330,6 +330,10 @@ async def answer_rows(  # REQ-2135, REQ-2165
     except ComplexityLimitExceeded:
         raise  # REQ-1174: answered as 413 by the app's handler
     except PermissionError as exc:
+        # The statement as the pipeline refused it, in the server's log: the client is told the
+        # tables alone, and the SQL is what a refusal is diagnosed from (REQ-074). A warning, the
+        # level a server's log keeps when nothing configures it.
+        log.warning("refused for role %s: %s -- %s", role_id, exc, statement.text)
         return cypher_error(403, "sparql.permission_denied", str(exc), reason=str(exc))
     except ParameterBindingRefused as exc:
         # REQ-1986: a condition that binds a parameter no value, or a class whose table needs

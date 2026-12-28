@@ -336,9 +336,7 @@ describe("EntitiesPage", () => {
     await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
     const roles = within(panel).getByTestId("entity-groundings");
     await userEvent.click(within(roles).getByTestId("entity-not-a-source-toggle"));
-    expect(within(roles).getByTestId("entity-grounding-2.note").textContent).toContain(
-      "Not a source: withdrawn",
-    );
+    expect(within(roles).getByTestId("entity-grounding-2.note").textContent).toContain("Left out");
     expect(within(roles).getByTestId("entity-grounding-2.holder").textContent).toContain(
       "role unconfirmed",
     );
@@ -395,7 +393,7 @@ describe("EntitiesPage", () => {
     expect(shown()).toEqual(SOURCES);
     expect(within(panel).getByTestId("entity-referenced-by-3.customer_id")).toBeInTheDocument();
     const toggle = within(roles).getByTestId("entity-not-a-source-toggle");
-    expect(toggle.textContent).toContain("Not a source (2)");
+    expect(toggle.textContent).toContain("Not matched (2)");
     await userEvent.click(toggle);
     expect(shown()).toEqual([...SOURCES, "2.holder", "2.note"]);
   });
@@ -789,11 +787,11 @@ describe("EntitiesPage", () => {
       within(listbox as HTMLElement)
         .getAllByRole("option", { hidden: true })
         .map((o) => o.textContent),
-    ).toEqual(["Name", "Identifier", "Alias", "Undecided", "Not a source"]);
+    ).toEqual(["Name", "Identifier", "Alias", "Undecided", "Leave out"]);
     await user.click(
-      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
+      within(listbox as HTMLElement).getByRole("option", { name: "Leave out", hidden: true }),
     );
-    expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Not a source");
+    expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Leave out");
     await user.click(screen.getByTestId("entity-edit-submit"));
     await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
     expect(api.withdrawGroundingRole).toHaveBeenCalledTimes(1);
@@ -822,7 +820,7 @@ describe("EntitiesPage", () => {
     openParty();
     await user.click(await screen.findByTestId("entity-edit-party"));
     const role = await screen.findByTestId("entity-edit-role-3.contact");
-    expect(role).toHaveValue("Not a source");
+    expect(role).toHaveValue("Leave out");
     expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Undecided");
     await user.click(role);
     const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
@@ -831,7 +829,7 @@ describe("EntitiesPage", () => {
       within(listbox as HTMLElement)
         .getAllByRole("option", { hidden: true })
         .map((o) => o.textContent),
-    ).toEqual(["Name", "Identifier", "Alias", "Not a source"]);
+    ).toEqual(["Name", "Identifier", "Alias", "Leave out"]);
     await user.keyboard("{Escape}");
     await user.click(screen.getByTestId("entity-edit-submit"));
     await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
@@ -857,9 +855,9 @@ describe("EntitiesPage", () => {
       within(listbox as HTMLElement)
         .getAllByRole("option", { hidden: true })
         .map((o) => o.textContent),
-    ).toEqual(["Name", "Identifier", "Alias", "Not a source"]);
+    ).toEqual(["Name", "Identifier", "Alias", "Leave out"]);
     await user.click(
-      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
+      within(listbox as HTMLElement).getByRole("option", { name: "Leave out", hidden: true }),
     );
     await user.click(screen.getByTestId("entity-edit-submit"));
     await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());

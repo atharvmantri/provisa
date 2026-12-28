@@ -243,7 +243,9 @@ def _stored_subtype(
         if named is None or to_ir(base_type(named)) != to_ir(data_type):
             raise _NotASubtype(declared)
         return data_type, named
-    if existing is not None and existing[0] == data_type:
+    # The stored base is in its one spelling, a configuration's may be in another
+    # (``decimal(21,4)``): the base restated either way.
+    if existing is not None and existing[0] == stored_type_of(data_type):
         return data_type, existing[1]
     return data_type, None
 
@@ -255,12 +257,11 @@ def _stored_column_type(
     a subtype as its base (REQ-2171), a numeric in its one spelling (REQ-1961)."""
     try:
         data_type, subtype = _stored_subtype(resolved, getattr(col, "subtype", None), existing)
+        return stored_type_of(data_type), subtype
     except _NotASubtype as refused:
         raise SubtypeRefused(table.table_name, col.name, str(refused), resolved) from None
-    try:
-        return stored_type_of(data_type), subtype
     except ReportedNumericMalformed as malformed:
-        raise NumericSizeRefused(table.table_name, col.name, data_type) from malformed
+        raise NumericSizeRefused(table.table_name, col.name, resolved) from malformed
 
 
 async def stored_column_types(
@@ -311,13 +312,21 @@ async def listed_types(  # REQ-2320
 
 
 async def record_first_listed(  # REQ-2320
-    conn: "Connection", listed: "Mapping[ColumnKey, Listed]"
-) -> None:
+    conn: "Connection",
+    listed: "Mapping[ColumnKey, Listed]",
+    money: "Collection[ColumnKey]" = (),
+) -> bool:
     """Record each column's type at its source where none is recorded yet, never over one that is:
     another worker's check, or a steward's save, may have recorded it since this one read. Read
-    from the source and not authored, so no change is named for it."""
-    from provisa.core import config_stamp
+    from the source and not authored, so no change is named for it.
 
+    ``money``: those of ``listed`` the source holds as PostgreSQL's money. One the model has as
+    money's plain base is recorded as money (REQ-2171) with the type its source gives it. Answers
+    whether any was, which is a change the model is built again for; the rest are not (REQ-2320)."""
+    from provisa.core import config_stamp
+    from provisa.core.ir_types import SUBTYPES
+
+    retyped = 0
     by_table: dict[tuple[str, str, str], dict[str, Listed]] = {}
     for (source_id, schema_name, table_name, column), typed in listed.items():
         by_table.setdefault((source_id, schema_name, table_name), {})[column] = typed
@@ -337,6 +346,25 @@ async def record_first_listed(  # REQ-2320
             )
             name = table_columns.c.column_name
             engines = {c: t.by for c, t in columns.items() if t.by is not None}
+            # A statement of their own, ahead of the rest: one that sets a subtype is a change of
+            # what is kept of the registry, which the others' is not (registry_generation).
+            for column in columns:
+                if (source_id, schema_name, table_name, column) in money:
+                    retyped += await update_column_values(
+                        conn,
+                        table_id,
+                        column,
+                        {
+                            "listed_type": columns[column].type,
+                            "listed_by": columns[column].by,
+                            "subtype": "money",
+                        },
+                        unset="listed_type",
+                        where=(
+                            table_columns.c.subtype.is_(None),
+                            table_columns.c.data_type == SUBTYPES["money"].base,
+                        ),
+                    )
             await update_column_values(
                 conn,
                 table_id,
@@ -347,6 +375,7 @@ async def record_first_listed(  # REQ-2320
                 },
                 unset="listed_type",
             )
+    return retyped > 0
 
 
 async def registered_columns(
@@ -2027,16 +2056,19 @@ async def update_column_values(  # REQ-1919, REQ-2308
     values: dict[str, Any],
     *,
     unset: str | None = None,
+    where: "Sequence[ColumnElement[bool]]" = (),
 ) -> int:
     """Set ``values`` on the column(s) ``column_names`` of table ``table_id`` (its id, or a scalar
     subquery that selects it by its address): a description, a key or not-null mark, nested
     fields, a judgment's restamped reasons, the types its source gives them. With ``unset``, only
-    on those of them that hold nothing in that field yet. Returns the row count changed, 0 when
-    none of them is registered."""
+    on those of them that hold nothing in that field yet; with ``where``, only on those that meet
+    each of its conditions as well. Returns the row count changed, 0 when none of them is
+    registered."""
     names = [column_names] if isinstance(column_names, str) else list(column_names)
     written = [table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names)]
     if unset is not None:
         written.append(table_columns.c[unset].is_(None))
+    written.extend(where)
     result = await conn.execute_core(update(table_columns).where(*written).values(**values))
     return int(result.rowcount or 0)
 
