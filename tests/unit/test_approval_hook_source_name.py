@@ -37,6 +37,7 @@ from provisa.compiler.stage2 import governed_tree
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.executor import json_encoders as je
 from provisa.executor.result import QueryResult
+from provisa.pgwire import _pipeline
 from provisa.pgwire.own_statement import govern_own_statement
 from provisa.transpiler import transpile
 from tests import city_rows
@@ -217,7 +218,6 @@ async def test_a_statement_provisa_wrote_is_narrowed_as_a_clients_is(trips):
 @pytest.fixture
 def run(monkeypatch):
     """The pipeline's terminal: the statement run on DuckDB, a mutation kept."""
-    from provisa.pgwire import _pipeline
 
     async def _run(plan, state=None):
         if plan.kept is not None:
@@ -228,6 +228,27 @@ def run(monkeypatch):
 
     monkeypatch.setattr(_pipeline, "_execute_plan", _run)
     return _run
+
+
+def _routed_step(governed):
+    """The key read's step routed as ``route_governed`` routes it (its ``_key_reader``), so the
+    ``run`` terminal is handed a plan: the hook was asked when ``governed`` was governed."""
+
+    async def step(key, table_ids):
+        return await _pipeline.route_governed(
+            _pipeline._step(
+                governed,
+                key,
+                sql=key.sql(dialect="postgres"),
+                parsed=key.copy(),
+                comment_params=None,
+                memo={},
+                table_ids=table_ids,
+            ),
+            approval_asked=True,
+        )
+
+    return step
 
 
 @pytest.mark.asyncio
@@ -243,7 +264,7 @@ async def test_a_parameters_values_are_read_under_the_filter(trips, run, rule, p
     """Over a view with a row rule of its own, which stands in the read under governance's names."""
     p = trips(view=rule)
     hook = _install(p.state, _Hook(additional_filter=predicate), (1,))
-    assert await _keys("id") == keys
+    assert await _keys("id", _routed_step) == keys
     assert [a.operation for a in hook.asked] == ["query"]
 
 
