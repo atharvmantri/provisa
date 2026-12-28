@@ -18,6 +18,8 @@ import difflib
 from enum import Enum
 from typing import Any, TypedDict
 
+from provisa.core.domain_policy import trusted_mark
+
 
 class GraphVarKind(str, Enum):
     NODE = "NODE"
@@ -104,6 +106,12 @@ AS_NODE_ITEMS = "provisa.asNodeItems"
 #: (``Label|key``) is its argument. The numbers are the control plane's (``node_ids``), so it is
 #: put in place before the statement is governed (``graph_analytics.node_numbers``).
 NODE_NUMBER = "__provisa_node_number"
+
+#: The meta key by which a translated write whose WHERE reads a list carries the identity of the
+#: rows it writes (``cypher.write_translator``): its engine reads no lambda, so
+#: ``graph_analytics.node_numbers.put_in_write`` reads the rows that WHERE is true of as the role,
+#: and the write is of those by their keys.
+ROW_IDENTITY = trusted_mark("provisa_row_identity")  # REQ-039: keyed
 
 #: A node's graph identity as text, which the statements the graph session's own writes make find
 #: a node again by (``ephemeral.then``). No function of Cypher's.
