@@ -298,7 +298,9 @@ def test_a_thread_from_before_the_test_is_not_waited_for(tmp_path: Path) -> None
     }
 
 
-@pytest.mark.parametrize("scenario", [LEFT_OPEN_BY_AN_ERROR, LEFT_OPEN_IN_A_CYCLE])
+@pytest.mark.parametrize(
+    "scenario", [LEFT_OPEN_BY_AN_ERROR, LEFT_OPEN_IN_A_CYCLE], ids=["error", "cycle"]
+)
 def test_without_the_plugin_a_connection_left_open_lands_on_a_later_test(
     tmp_path: Path, scenario: str
 ) -> None:
@@ -309,7 +311,9 @@ def test_without_the_plugin_a_connection_left_open_lands_on_a_later_test(
     }
 
 
-@pytest.mark.parametrize("scenario", [LEFT_OPEN_BY_AN_ERROR, LEFT_OPEN_IN_A_CYCLE])
+@pytest.mark.parametrize(
+    "scenario", [LEFT_OPEN_BY_AN_ERROR, LEFT_OPEN_IN_A_CYCLE], ids=["error", "cycle"]
+)
 def test_with_the_plugin_a_connection_left_open_lands_on_the_test_that_failed(
     tmp_path: Path, scenario: str
 ) -> None:
