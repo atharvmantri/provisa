@@ -21,7 +21,6 @@ import {
   Button,
   FileButton,
   Group,
-  Loader,
   Paper,
   Pill,
   ScrollArea,
@@ -29,7 +28,7 @@ import {
   Text,
   Textarea,
 } from "@mantine/core";
-import { Check, Mic, MicOff, Paperclip, Pencil, Play, Square, Trash2, X } from "lucide-react";
+import { Mic, MicOff, Paperclip, Pencil, Play, Square, Trash2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import type { ChatSession } from "../hooks/useChatSession";
 import {
@@ -40,21 +39,29 @@ import {
 } from "../hooks/useMcpChat";
 import { useSpeechToText } from "../hooks/useSpeechToText";
 import { insertAtCaret } from "../lib/insertAtCaret";
+import { followUpChips } from "../lib/followUps";
+import { ChatFollowUps } from "./ChatFollowUps";
 import { ChatMessageList } from "./ChatMessageList";
 import { personName, type ChatAuthor } from "./chatAuthor";
 import { WRAP } from "./chatWrap";
 import { EmojiPicker } from "./EmojiPicker";
-import { Tip, TipSurface } from "./Tip";
+import { ChatTools } from "./ChatTools";
+import { Tip } from "./Tip";
 
 export function ChatConversation({
   session,
   messages = session.messages,
   answeredBy,
   placeholder,
-  suggestions,
+  suggestions: starters,
+  followUps = [],
+  offered = null,
+  onOfferDone,
   opening,
   under,
+  stepsInline = false,
   onLeave,
+  answerActions = false,
 }: {
   session: ChatSession;
   /** The messages shown: the last of them, where only what was just said is; else all. */
@@ -64,12 +71,24 @@ export function ChatConversation({
   placeholder: string;
   /** REQ-1806: questions to start from, shown until the first message. */
   suggestions: string[];
+  /** REQ-2434: the follow-up chips of the last answer, each its text; none, no row. */
+  followUps?: string[];
+  /** REQ-2432: the request a Polly hint offers, shown as a suggestion (the first of them, before
+      the first message) until it is chosen or the person sends something else; never sent for
+      them. */
+  offered?: string | null;
+  /** Told when the offered request is chosen or another message is sent. */
+  onOfferDone?: () => void;
   /** What is shown before the first message, above the suggestions. */
   opening?: ReactNode;
   /** What a message shows under its text. */
   under?: (message: ChatMsg) => ReactNode;
+  /** Whether each reply shows the tools it called, in place of the last one's above them all. */
+  stepsInline?: boolean;
   /** Told before the chat sends the person to another page. */
   onLeave?: () => void;
+  /** REQ-2433: its answers offer Retry, Edit and resend, and their queries' editors (Polly's). */
+  answerActions?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -89,6 +108,8 @@ export function ChatConversation({
     detach,
     draft,
     setDraft,
+    followUpsHiddenFor,
+    setFollowUpsHiddenFor,
     promptHistory,
     say,
     stop,
@@ -99,6 +120,10 @@ export function ChatConversation({
     saveEdit,
     sendQueued,
     unqueue,
+    lastAsked,
+    retry,
+    editLast,
+    endEdit,
   } = session;
 
   // REQ-2114: a file the person attaches is read into this browser session and sent with every
@@ -119,6 +144,9 @@ export function ChatConversation({
     await attach(file);
   };
 
+  // REQ-2432: before the first message the offered request leads the suggestions.
+  const suggestions = offered && messages.length === 0 ? [offered, ...starters] : starters;
+
   const onSend = () => {
     // REQ-1806: while the suggestions are showing, typing just the number of one ("1", "2", …)
     // and sending it means the same thing as clicking it — send the full question, not the digit.
@@ -128,8 +156,35 @@ export function ChatConversation({
         ? suggestions[asIndex - 1]
         : draft;
     setDraft("");
+    onOfferDone?.();
     say(text);
   };
+
+  // REQ-2432: what a Polly hint offers, a suggestion the person chooses or leaves.
+  const offeredBlock = offered && (
+    <Stack gap={6} align="flex-start" mb="xs" data-testid="chat-panel-offered">
+      <Text size="xs" c="dimmed">
+        {t("chatPanel.tryAsking")}
+      </Text>
+      <Button
+        variant="light"
+        size="xs"
+        justify="flex-start"
+        maw="100%"
+        mih={30}
+        h="auto"
+        py={6}
+        styles={{ label: { whiteSpace: "normal", textAlign: "start", lineHeight: 1.4 } }}
+        onClick={() => {
+          onOfferDone?.();
+          say(offered);
+        }}
+        disabled={busy}
+      >
+        {offered}
+      </Button>
+    </Stack>
+  );
 
   // REQ-1815: Stop refocuses + briefly highlights the prompt box so the user can immediately
   // continue typing, instead of just silently killing the request.
@@ -165,6 +220,30 @@ export function ChatConversation({
     box.setSelectionRange(caret, caret);
   }, [draft]);
 
+  // REQ-2434 (amended 2026-12-21): the follow-up row sits on the input while it is empty and no
+  // answer is being made. Typing or pasting into the empty input, or its x, hides it until the next
+  // answer: the answer it was hidden for is its last message.
+  const followUpRowRef = useRef<HTMLDivElement>(null);
+  const lastMessage = messages[messages.length - 1];
+  const showFollowUps =
+    followUps.length > 0 && !busy && draft === "" && followUpsHiddenFor !== lastMessage;
+  const chooseFollowUp = (text: string) => {
+    caretAfterInsert.current = text.length;
+    setDraft(text);
+  };
+
+  // REQ-2433, EDIT AND RESEND: the question goes back in the prompt box, which takes focus with the
+  // caret at its end.
+  const editLastQuestion = () => {
+    const text = session.messages[lastAsked].text;
+    if (draft === text) {
+      const box = textareaRef.current!;
+      box.focus();
+      box.setSelectionRange(text.length, text.length);
+    } else caretAfterInsert.current = text.length;
+    editLast();
+  };
+
   // REQ-1821: the tool-call log has a max height (it can grow long over a multi-step turn), so it
   // needs to auto-scroll to the newest entry the same way the message list would, rather than
   // leaving new badges to appear below the visible area.
@@ -185,7 +264,8 @@ export function ChatConversation({
   useEffect(() => {
     const el = messagesScrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+    // REQ-2432: and to a request a Polly hint offers, which sits under the last message.
+  }, [messages, offered]);
 
   // REQ-1805: mic-to-text — appends the transcript to whatever's already typed, so a person can
   // dictate a follow-on clause instead of only replacing the draft.
@@ -195,48 +275,14 @@ export function ChatConversation({
 
   return (
     <>
-      {tools.length > 0 && (
+      {tools.length > 0 && !stepsInline && (
         <ScrollArea.Autosize
           mah={96}
           mb="xs"
           viewportRef={toolsScrollRef}
           data-testid="chat-panel-tool-log"
         >
-          <Group gap={6} wrap="wrap">
-            {tools.map((tl, i) => (
-              <TipSurface
-                key={i}
-                content={
-                  <Text
-                    component="pre"
-                    size="xs"
-                    style={{ margin: 0, whiteSpace: "pre-wrap", maxWidth: 280 }}
-                  >
-                    {tl.input !== undefined ? JSON.stringify(tl.input, null, 2) : "(no params)"}
-                  </Text>
-                }
-              >
-                <Badge
-                  size="sm"
-                  variant={tl.running ? "outline" : "light"}
-                  color={tl.error ? "red" : tl.running ? "grape" : "teal"}
-                  data-testid="chat-panel-tool-badge"
-                  data-running={tl.running ? "true" : "false"}
-                  leftSection={
-                    tl.running ? (
-                      <Loader size={10} color="grape" data-testid="chat-panel-tool-spinner" />
-                    ) : tl.error ? (
-                      <X size={10} data-testid="chat-panel-tool-error-icon" />
-                    ) : (
-                      <Check size={10} data-testid="chat-panel-tool-done-icon" />
-                    )
-                  }
-                >
-                  {tl.name}
-                </Badge>
-              </TipSurface>
-            ))}
-          </Group>
+          <ChatTools tools={tools} live />
         </ScrollArea.Autosize>
       )}
 
@@ -278,7 +324,11 @@ export function ChatConversation({
                 h="auto"
                 py={6}
                 styles={{ label: { whiteSpace: "normal", textAlign: "start", lineHeight: 1.4 } }}
-                onClick={() => say(q)}
+                onClick={() => {
+                  if (q === offered) onOfferDone?.();
+                  say(q);
+                }}
+                data-offered={q === offered ? "true" : undefined}
                 disabled={busy}
               >
                 {i + 1}. {q}
@@ -292,7 +342,10 @@ export function ChatConversation({
           me={me}
           answeredBy={answeredBy}
           under={under}
+          actions={answerActions ? { lastAsked, retry, editLast: editLastQuestion } : undefined}
+          steps={stepsInline}
         />
+        {messages.length > 0 && offeredBlock}
       </ScrollArea>
 
       {queue.length > 0 && (
@@ -378,16 +431,46 @@ export function ChatConversation({
         </Stack>
       )}
 
+      {showFollowUps && (
+        <ChatFollowUps
+          items={followUps}
+          rowRef={followUpRowRef}
+          onChoose={chooseFollowUp}
+          onDismiss={() => {
+            setFollowUpsHiddenFor(lastMessage);
+            textareaRef.current?.focus();
+          }}
+          onBack={() => textareaRef.current?.focus()}
+        />
+      )}
       <Textarea
         ref={textareaRef}
         className={flashPrompt ? "chat-panel-textarea-flash" : undefined}
         placeholder={placeholder}
         value={draft}
-        onChange={(e) => setDraft(e.currentTarget.value)}
+        onChange={(e) => {
+          if (draft === "" && showFollowUps) setFollowUpsHiddenFor(lastMessage);
+          const value = e.currentTarget.value;
+          setDraft(value);
+          // REQ-2433: emptied, the box no longer holds the question put back by Edit and resend.
+          if (value.trim() === "") endEdit();
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             onSend();
+            return;
+          }
+          // REQ-2434: from the empty input, Left and Right go onto the follow-up chips; Up and
+          // Down stay the prompt history's.
+          if (
+            showFollowUps &&
+            (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+            !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)
+          ) {
+            const chips = followUpChips(followUpRowRef.current);
+            e.preventDefault();
+            chips[e.key === "ArrowRight" ? 0 : chips.length - 1].focus();
             return;
           }
           promptHistory.onKeyDown(e);

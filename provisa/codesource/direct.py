@@ -260,19 +260,19 @@ class _Read:
         from provisa.codesource.table import (
             CodeTableRefused,
             call_arguments,
-            export_of,
             landed_context,
+            table_export,
         )
         from provisa.codesource.worker import ABSENT
 
         name = table["table_name"]
-        function = export_of(table)
-        export = next(
-            (e for e in prepared.manifest.exports if e.name == function and e.kind == "table"),
-            None,
-        )
+        export = table_export(prepared.manifest, table)
         if export is None:
-            raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
+            raise CodeTableRefused(
+                name,
+                f"its source's code has no @table function {name!r} of schema "
+                f"{table['schema_name']!r}",
+            )
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
         given = residual.nf_given(tree, name)

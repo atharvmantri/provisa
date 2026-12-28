@@ -79,9 +79,10 @@ async def suggested(request: Request, name: str | None = None) -> dict:
             raise await _refused_to(request, c, exc) from exc
         against: dict[str, list[str]] = {}
         for key, setting in (await load_settings(c)).types.items():
-            if setting.resolve_against is not None:
-                against.setdefault(setting.resolve_against, []).append(BY_KEY[key].entity)
-        found = [v for v in await found_values(c) if v["approved"]]
+            for resolved in setting.resolve_against:
+                against.setdefault(resolved, []).append(BY_KEY[key].entity)
+        # A name kept as its type, or made a row of an entity (REQ-2282, amended 2026-12-26).
+        found = [v for v in await found_values(c) if v["approved"] or v["resolved_to"]]
         reads = await kept_reads(c, request.state.role)
         scanned = await found_texts(c)
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
@@ -143,25 +144,6 @@ def _items(body: Any, fields: tuple[str, ...]) -> list[dict[str, str]]:
     return [{f: str(i[f]) for f in fields} for i in given]
 
 
-async def _refuse_chained(conn: "Connection", items: list[dict[str, str]]) -> None:
-    """Refuse a decision that leaves a canonical name it picked an alias itself."""
-    for name in sorted({i["entity"] for i in items}):
-        entity = await store.entity_for_build(conn, name)
-        for i in items:
-            if i["entity"] != name:
-                continue
-            canonical = await store.normalize_value(conn, entity.name_rules, i["canonical"])
-            if canonical in entity.aliases:
-                raise EntityRefused(
-                    f"{i['canonical']!r} is itself an alias of entity {name!r}, so it can not be "
-                    f"the canonical name of {i['alias']!r}",
-                    "entity.canonical_is_alias",
-                    entity=name,
-                    canonical=i["canonical"],
-                    alias=i["alias"],
-                )
-
-
 def _by(request: Request) -> str | None:
     return getattr(getattr(request.state, "identity", None), "user_id", None)
 
@@ -188,7 +170,7 @@ async def accept(request: Request) -> dict:
                     await store.add_alias(
                         c, i["entity"], i["alias"], canonical=i["canonical"], by=_by(request)
                     )
-                await _refuse_chained(c, items)
+                await store.refuse_chained(c, items)
         except EntityRefused as exc:
             raise await _refused_to(request, c, exc) from exc
     _refresh({i["entity"] for i in items})

@@ -92,6 +92,8 @@ class DuckDBBackend(NativeEngineBackend):
 
     computes_fakes = True  # REQ-1494: provisa.fakes.duckdb_functions, registered in-process
 
+    keeps_reads = True  # REQ-2404: kept_read
+
     _kept_line: KeptLine | None = None
 
     def kept_line(self, state: Any) -> KeptLine:
@@ -323,18 +325,43 @@ def evaluate_over_arrow(sql: str, relation: str, data: Any) -> Any:
 _PARSER = threading.local()
 
 
+def _parser() -> duckdb.DuckDBPyConnection:
+    """This thread's connection for syntax checks, kept for the thread's later checks."""
+    conn = getattr(_PARSER, "conn", None)
+    if conn is None:
+        conn = _PARSER.conn = engine_memory.connect()
+    return conn
+
+
 def parses(sql: str) -> bool:
     """Whether DuckDB's parser (PostgreSQL's grammar) reads ``sql``: a syntax check that runs
     nothing. A clause its grammar holds and DuckDB has no statement for (``TRUNCATE ... CASCADE``)
     is not read. One connection per thread, kept for the thread's later checks."""
-    conn = getattr(_PARSER, "conn", None)
-    if conn is None:
-        conn = _PARSER.conn = engine_memory.connect()
     try:
-        conn.extract_statements(sql)
+        _parser().extract_statements(sql)
     except (duckdb.ParserException, duckdb.NotImplementedException):
         return False
     return True
+
+
+def syntax_error(sql: str) -> str | None:
+    """PostgreSQL's words for ``sql`` when its grammar (DuckDB's parser) does not read it, such
+    as ``syntax error at or near "wat"``; None when the grammar reads it. Runs nothing."""
+    try:
+        _parser().extract_statements(sql)
+    except duckdb.ParserException as refused:
+        return str(refused).splitlines()[0].removeprefix("Parser Error: ")
+    return None
+
+
+def statement_kinds(sql: str) -> list[str] | None:
+    """The kind of each statement ``sql`` holds as DuckDB's parser reads it: ``SELECT``,
+    ``INSERT``, ``CALL`` ...; None when it does not read it, as for a query PostgreSQL reads and
+    DuckDB does not (``SELECT ... FOR UPDATE``). Runs nothing."""
+    try:
+        return [statement.type.name for statement in _parser().extract_statements(sql)]
+    except (duckdb.ParserException, duckdb.NotImplementedException):
+        return None
 
 
 def local_catalog_connection() -> duckdb.DuckDBPyConnection:

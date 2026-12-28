@@ -258,6 +258,47 @@ def test_what_a_compiled_adapter_dropped_reaches_the_gap_entry(small, store, gap
     assert [row["missing"] for row in gaps.rows] == [5]
 
 
+def test_what_a_compiled_adapter_dropped_is_said_before_the_writer_takes_it(
+    small, store, gaps, monkeypatch
+):
+    """The standing warning says what the adapter dropped as it drops it: the writer, held in a call
+    to a store that does not answer, has not taken the count yet (REQ-2410)."""
+    from provisa.audit.alerts import RECORDS_MISSING, audit_warnings
+
+    monkeypatch.setattr(writer_mod, "_writer", small)
+    record = _record(3)
+    dropped = [(record, "bob", True, 5, record.logged_at, record.logged_at)]
+
+    class Queue:
+        """The writer's queue, its adapter having dropped five records of one plan."""
+
+        def __init__(self, queue: Any) -> None:
+            self._real = queue
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._real, name)
+
+        @property
+        def dropped(self) -> int:
+            return sum(entry[3] for entry in dropped) + self._real.dropped
+
+        def take_dropped(self) -> list[Any]:
+            taken = [*dropped, *self._real.take_dropped()]
+            dropped.clear()
+            return taken
+
+    _fill(small, store)  # the writer waits in a store call; nothing was dropped in Python
+    assert small.records_missing == 0
+    held = small.store(_DB)
+    held._queue = Queue(held._queue)  # noqa: SLF001
+    assert small.records_missing == 5
+    assert [w["code"] for w in audit_warnings()] == [RECORDS_MISSING]
+    store.gate.set()
+    _until(lambda: gaps.rows)
+    _until(lambda: small.records_missing == 0)
+    assert [row["missing"] for row in gaps.rows] == [5]  # counted once, as it passed
+
+
 # -- Guaranteed -------------------------------------------------------------------------------------
 
 
@@ -618,9 +659,12 @@ def test_a_stores_thread_ends_when_it_has_nothing_to_do(guaranteed, lane, state,
     commit_start(_begin(state))
 
 
-def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
+def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state, monkeypatch):
     starts.hang = True
     ended: list[bool] = []
+    handed: list[bool] = []
+    hand = lane._hand  # noqa: SLF001
+    monkeypatch.setattr(lane, "_hand", lambda start: (hand(start), handed.append(True))[0])
 
     def ask() -> None:
         with pytest.raises(AuditUnavailable):
@@ -631,6 +675,7 @@ def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
     for thread in threads:
         thread.start()
     assert starts.entered.wait(2)
+    _until(lambda: len(handed) == 5)  # one that has not asked yet would find the lane closed
     lane.close(5.0)
     for thread in threads:
         thread.join(5)
@@ -657,7 +702,7 @@ def _kept(
     own = OwnFile(folder, db.search_path)
     own.save(
         [{**gap, "missing": missing}] if missing else [],
-        [denial(rec.row(None, None), None) for rec in denials],
+        [denial(rec.row(None, None), None, rec.logged_at) for rec in denials],
     )
     own.release()
     (path,) = folder.glob("*.json")
@@ -689,6 +734,7 @@ def _kept_writer(folder: Any, store: _Store, gaps: Any, served: Any, **given: An
         "gap_quiet_s": 0.05,
         "look_s": 0.02,
         "gap_files": _files(folder, served.get),
+        "control_plane": lambda: None,
         **given,
     }
     return AuditWriter(**options).start()
@@ -781,7 +827,9 @@ def test_what_a_stop_leaves_unwritten_is_kept_before_the_store_is_tried_again(tm
             raise ConnectionError("store unreachable")
 
     files = _files(tmp_path, lambda _schema: None)
-    writer = AuditWriter(retry_s=0.05, insert=insert, gap_files=files).start()
+    writer = AuditWriter(
+        retry_s=0.05, insert=insert, gap_files=files, control_plane=lambda: None
+    ).start()
     for record in (_record(0, db=db), denied, served):
         writer.enqueue(record)
     _until(lambda: at_try)

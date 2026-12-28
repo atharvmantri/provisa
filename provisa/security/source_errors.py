@@ -27,7 +27,8 @@ statement names and is a ``::regclass`` of what a row holds. Every other error i
 condition's name, with what is known to be safe beside it (a type, a constraint, a table, a column).
 So is the operator's log. An error of a statement that reads no row is the database's as it said it:
 the value is the statement's own. So is PostgreSQL's refusal of its server's state, which a catalog
-function's form raises (REQ-2167, REQ-2171).
+function's form raises (REQ-2167, REQ-2171), and Provisa's own of a value a column's registered size
+does not hold, which names the column, its table and its type (REQ-826, REQ-1961).
 
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
@@ -56,10 +57,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from sqlglot import exp
 
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
+from provisa.core.numeric_type import SIZE_NOT_HELD
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
     driver_sqlstate,
+    exasol_error,
     from_engine,
     raised_in,
     without_marks,
@@ -973,14 +976,27 @@ def _without_notes[E: BaseException](exc: E) -> E:
 
 def _wrapped(exc: Exception) -> Exception | None:
     """The driver's own error in SQLAlchemy's ``exc``, whose text repeats the statement and its
-    values."""
+    values; pyexasol's under Exasol's websocket DBAPI driver's, whose own is empty and whose
+    cause it is (``pg_error.driver_sqlstate``): the error told keeps no cause, so Exasol's code was
+    lost with it (functions run 52054943529)."""
     under = getattr(exc, "orig", None)
-    return under if isinstance(under, Exception) else None
+    under = under if isinstance(under, Exception) else None
+    return _exasol_beneath(exc if under is None else under) or under
+
+
+def _exasol_beneath(exc: Exception) -> Exception | None:
+    """pyexasol's error that Exasol's websocket DBAPI driver's empty ``exc`` was raised from."""
+    cause = exc.__cause__
+    if _root(exc) != "exasol" or exc.args or not isinstance(cause, Exception):
+        return None
+    return exasol_error(cause)
 
 
 def _made_around(exc: Exception, alone: Exception) -> Exception:
     """The error that stands for SQLAlchemy's ``exc``, saying what the driver's ``alone`` does."""
-    made = _made(exc, str(alone), None)
+    exasol = exasol_error(alone)
+    # pyexasol's verbose text adds the connection's details and the statement.
+    made = _made(exc, str(alone) if exasol is None else exasol.message, None)
     made.__dict__["sqlstate"] = driver_sqlstate(alone)
     return made
 
@@ -1178,9 +1194,12 @@ def _told_read(exc: DatabasePostgresError, names: _Names) -> Exception:
 
 def _macro_said(raised: PostgresError) -> str:
     """What is said of the error a macro or a function of Provisa's ``raised`` over a row: its
-    message without the value, where that is a sentence Provisa raises, else its condition."""
+    message without the value, where that is a sentence Provisa raises, Provisa's refusal of a
+    value its registered size does not hold whole, else its condition."""
     message = str(raised)
     if raised_whole(raised.sqlstate, message):
+        return message
+    if raised.sqlstate == "22003" and SIZE_NOT_HELD.fullmatch(message):
         return message
     message = _unvalued(message)
     return message if raised_whole(raised.sqlstate, message) else _words_of(raised.sqlstate)
@@ -1858,11 +1877,14 @@ def _condition(exc: Exception, sqlstate: str | None) -> str:
 
 
 def _text(exc: Exception) -> str:
-    """The message of ``exc`` as its database wrote it: Trino's and a numbered error (MySQL's
-    ``(1366, "...")``, pymssql's ``(245, b"...")``, pyodbc's ``("22018", "...")``) print as more
-    than that."""
+    """The message of ``exc`` as its database wrote it: Trino's, pyexasol's (with the connection's
+    details and the statement) and a numbered error (MySQL's ``(1366, "...")``, pymssql's
+    ``(245, b"...")``, pyodbc's ``("22018", "...")``) print as more than that."""
     if _is_federation(exc):
         return getattr(exc, "message")
+    exasol = exasol_error(exc)
+    if exasol is not None:
+        return exasol.message
     if len(exc.args) == 2:
         code, said = exc.args
         numbered = isinstance(code, int) or (_root(exc) == "pyodbc" and isinstance(code, str))

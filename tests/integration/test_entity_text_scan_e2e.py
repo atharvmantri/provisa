@@ -320,7 +320,7 @@ async def scanned(tmp_path_factory):
             "/admin/entity-text/settings",
             {
                 "types": [
-                    {"type": t["type"], "handling": "ignore", "resolve_against": None}
+                    {"type": t["type"], "handling": "ignore", "resolve_against": []}
                     for t in setting["types"]
                 ],
                 "placement": "server",

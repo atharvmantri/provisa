@@ -189,6 +189,8 @@ def test_a_function_given_the_mark_can_read_a_row(call):
 _ROOT = Path(pg_error.__file__).parents[1]
 _HOLE = "\u25a1"
 _STATE = re.compile(r"(?=.*\d)[0-9A-Z]{5}")
+#: A form's raise of one text, its SQLSTATE first (``e.raises``'s second argument).
+_STATE_AND_MESSAGE = re.compile(r"(?P<state>(?=[0-9A-Z]{0,4}\d)[0-9A-Z]{5}): (?P<message>.+ .+)")
 _SQL_LITERAL = re.compile(r"('(?:[^']|'')*')")
 _SIZE = re.compile(r"(?<=\w)\(-?\d+(?:, ?-?\d+)?\)")
 #: A sentence of plain words: one with a number or a sign in it is told by its condition.
@@ -235,11 +237,18 @@ def _message(text: str) -> str:
 
 def _raised_in_the_source() -> set[tuple[str, str]]:
     """Each (SQLSTATE, message) written side by side in a call or a table of the modules that hold
-    Provisa's forms, macros and functions."""
+    Provisa's forms, macros and functions, or in one text as a form's raise takes it
+    (``'2201G: count must be greater than zero'``, pg_forms_geometric's width_bucket: run
+    52054943529 told its 2201G as XX000)."""
     found = set()
     for of in ("transpiler", "federation", "core", "pgwire"):
         for path in sorted((_ROOT / of).rglob("*.py")):
             for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    joined = _STATE_AND_MESSAGE.fullmatch(node.value)
+                    if joined is not None:
+                        found.add((joined["state"], _message(joined["message"]).strip()))
+                    continue
                 if isinstance(node, ast.Call):
                     beside = node.args
                 elif isinstance(node, ast.Tuple):

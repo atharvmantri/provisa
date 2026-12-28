@@ -38,6 +38,7 @@ from provisa.gql.translator_helpers import (
     _const_literal,
     _make_junction_joins,
     edge_properties_column,
+    edge_type_column,
     via_alias_for,
     via_column,
 )
@@ -345,6 +346,8 @@ class _UnionMixin:  # mixin for _Translator
 
         def _reads_value(self, var: str | None) -> bool: ...
 
+        def _reads(self) -> list: ...
+
         def _node_as_one_value(self, var: str) -> bool: ...
 
         def _referenced_var_props(self, var: str) -> list[str]: ...
@@ -527,11 +530,17 @@ class _UnionMixin:  # mixin for _Translator
                     *labels_pair(tgt_nm, ta),
                 ],
             )
+            # Its type and both ends' keys, as a hop of its one type names it (path_edge_json):
+            # two relationships of two types between the same rows are two (REQ-394).
             edge_id: exp.Expression = exp.DPipe(
                 safe=True,
                 this=exp.DPipe(
                     safe=True,
-                    this=node_key_text(sa, src_nm),
+                    this=exp.DPipe(
+                        safe=True,
+                        this=exp.Literal.string(f"{rm.rel_type}:"),
+                        expression=node_key_text(sa, src_nm),
+                    ),
                     expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(ta, tgt_nm),
@@ -595,6 +604,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Anonymous(this="JSON_OBJECT", expressions=list(edge_props)),
                     edge_properties_column(rel_col),
                 ),
+                exp.alias_(exp.Literal.string(rm.rel_type), edge_type_column(rel_col)),
             ).from_(
                 exp.alias_(
                     exp.Table(
@@ -722,6 +732,10 @@ class _UnionMixin:  # mixin for _Translator
                 _none(rel_col),
                 _none(tgt_col),
                 _none(edge_properties_column(rel_col)),
+                exp.alias_(
+                    exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR")),
+                    edge_type_column(rel_col),
+                ),
                 *held_keys,
             ).where(exp.false())
             return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]
@@ -971,7 +985,7 @@ class _UnionMixin:  # mixin for _Translator
             self._graph_id_unions.add(var)
             from provisa.gql.translator import labels_read
 
-            if labels_read(self._ast, var):
+            if labels_read(self._reads(), var):
                 # REQ-2176: a session node carries every label the session holds for it, which
                 # its relation names (ephemeral.read); a model node its own.
                 for branch, nm in zip(branches, arms):

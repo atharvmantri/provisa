@@ -626,7 +626,7 @@ class SessionWalkMixin:  # REQ-348
         and the edge's own properties, under the hop's ``alias``. ``loop``: a relationship from
         a node to itself. ``src_keys`` / ``tgt_keys``: an end's key beside it, its graph identity
         (translator_union.key_names)."""
-        from provisa.gql.translator_helpers import edge_properties_column
+        from provisa.gql.translator_helpers import edge_properties_column, edge_type_column
 
         walk = self._lm.session_walk
         assert walk is not None
@@ -710,6 +710,7 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(edge, rel_col),
                 exp.alias_(tgt_json.copy(), tgt_col),
                 exp.alias_(_col(_PROPS, p), edge_properties_column(rel_col)),
+                exp.alias_(_col("type", h), edge_type_column(rel_col)),
             )
             .from_(exp.alias_(exp.Subquery(this=steps), h, table=True))
             .join(
@@ -1001,7 +1002,7 @@ class SessionWalkMixin:  # REQ-348
         # REQ-751: a walk whose relationships or path the statement reads carries them, in the
         # order it took them, with every node it passed.
         named = trail or any(
-            v is not None and reads_trail(self._ast, v)
+            v is not None and any(reads_trail(held, v) for held in self._reads())  # type: ignore[attr-defined]
             for v in (clause.variable, rel.variable if rel is not None else None)
         )
         nodes = self._node_objects(walk, self._start_labels(src_node)) if named else None

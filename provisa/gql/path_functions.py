@@ -553,6 +553,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             if placed is None:
                 raise CypherTranslateError(UNLABELLED_ENDS)
             src_node = dataclasses.replace(src_node, labels=[placed])
+            if src_node.variable:
+                # A row of that label's table, not of a union of every label's.
+                for of_union in (self._var_table, self._domain_nodes, self._union_columns):  # type: ignore[attr-defined]
+                    of_union.pop(src_node.variable, None)
         # The walk starts from the end the statement holds, or else from a labelled one: an end
         # held already is joined where it is read, and the other is whatever the walk reaches.
         src_held = bool(src_node.variable and src_node.variable in held)
@@ -1061,7 +1065,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 (step_nodes, step_edges), against_walk
             )
             if clause.optional:
-                self._optional_paths.add(clause.variable)  # type: ignore[attr-defined]
+                self._optional_paths[clause.variable] = []  # type: ignore[attr-defined]
         return primary_from, primary_joins
 
     def _zero_hop_path(

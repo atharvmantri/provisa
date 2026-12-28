@@ -43,6 +43,7 @@ def _column(name: str, data_type: str, kind: str | None = None) -> dict:
     return {
         "column_name": name,
         "data_type": data_type,
+        "embedding": False,
         "native_type": None,
         "native_filter_type": kind,
         "native_filter_required": False,
@@ -147,7 +148,7 @@ async def _code():
         writer.write_table(pa.Table.from_pylist(rows, schema=sent))
     ipc = stream.getvalue().to_pybytes()
 
-    export = SimpleNamespace(name="amounts", kind="table", loader=False, takes=None)
+    export = SimpleNamespace(name="amounts", kind="table", loader=False, takes=None, relation=None)
     worker = SimpleNamespace(batches_each=lambda *_a, **_kw: iter([ipc]))
     prepared = SimpleNamespace(manifest=SimpleNamespace(exports=[export]), worker=lambda: worker)
     with (
