@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -339,7 +340,8 @@ def test_what_a_product_does_after_its_last_answer_is_counted_less_its_idle_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slept: list[float] = []
-    monkeypatch.setattr(mw.time, "sleep", slept.append)
+    # mixed_workload's own name for the module, not time.sleep itself: that one is every thread's.
+    monkeypatch.setattr(mw, "time", SimpleNamespace(sleep=slept.append))
     reads = iter([1.0, 1.5])
     other = threading.Thread(target=time.sleep, args=(0,))
     other.start()

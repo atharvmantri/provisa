@@ -29,6 +29,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -766,7 +767,9 @@ def test_license_apply_gives_a_document(monkeypatch, capsys, tmp_path):
 @pytest.fixture
 def _no_sleep(monkeypatch):
     slept: list[float] = []
-    monkeypatch.setattr(cli_operate.time, "sleep", slept.append)
+    # cli_operate's own name for the module, not time.sleep itself: that one is every thread's.
+    own = SimpleNamespace(sleep=slept.append, monotonic=time.monotonic)
+    monkeypatch.setattr(cli_operate, "time", own)
     return slept
 
 

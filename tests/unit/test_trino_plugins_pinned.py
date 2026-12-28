@@ -23,6 +23,7 @@ import os
 import threading
 import time
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
 
@@ -152,7 +153,8 @@ def _too_many(retry_after: str | None = None) -> urllib.error.HTTPError:
 
 def _sleeps(monkeypatch) -> list[float]:
     slept: list[float] = []
-    monkeypatch.setattr(pins.time, "sleep", slept.append)
+    # trino_plugins's own name for the module, not time.sleep itself: that one is every thread's.
+    monkeypatch.setattr(pins, "time", SimpleNamespace(sleep=slept.append))
     return slept
 
 
