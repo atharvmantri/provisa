@@ -42,6 +42,7 @@ from provisa.agents.contract import (
     settings_refusal,
     views_refusal,
 )
+from provisa.agents.embedding import site as embedded_site
 from provisa.agents.plan import PlanStep, plan_refusal, reasoning
 from provisa.agents.widgets import sources_refusal
 from provisa.agents.skills import Skill
@@ -2372,6 +2373,13 @@ class Agent(BaseModel):  # REQ-2465
     views: list[View] = Field(default_factory=list)
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
+    # The sites whose pages may embed its chat (REQ-2468), each as a browser names it.
+    sites: list[str] = Field(default_factory=list)
+
+    @field_validator("sites")
+    @classmethod
+    def _one_site_each(cls, v: list[str]) -> list[str]:
+        return [embedded_site(given) for given in v]
 
     @field_validator("name")
     @classmethod
@@ -2383,7 +2391,7 @@ class Agent(BaseModel):  # REQ-2465
 
     @model_validator(mode="after")
     def _names_each_thing_once(self) -> "Agent":
-        for field in ("other_domains", "roles", "commands", "skills"):
+        for field in ("other_domains", "roles", "commands", "skills", "sites"):
             named = [n.name if isinstance(n, Skill) else n for n in getattr(self, field)]
             if any(not n.strip() for n in named):
                 raise ValueError(f"agent {self.name!r}: {field} holds an empty name")

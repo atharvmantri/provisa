@@ -1482,3 +1482,62 @@ def test_an_exists_of_the_group_own_triple_reads_no_subject_rows(name, monkeypat
     assert [v.message for v in model.violations(sql) if v.code == "V002"] == []
     names = ("s", "p", "o")
     assert positions._rows(model.answer(query), *names) == positions._rows(everything, *names)
+
+
+# --- a class term over several tables (REQ-2163): a property only some of them have ----------
+
+#: Person and Company are both of the class term "Party"; each column keeps its own IRI.
+_PARTY = Grounding(class_terms={"Person": "Party", "Company": "Party"})
+
+
+def test_an_optional_property_of_one_table_leaves_the_other_tables_rows(con):
+    """The query a class term's pill writes: a column per property of every table it grounds."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?a ?cn WHERE { ?s a term:Party . OPTIONAL { ?s p:name ?n } "
+        "OPTIONAL { ?s p:age ?a } OPTIONAL { ?s c:name ?cn } } LIMIT 25",
+        _PARTY,
+    )
+    assert sorted((r["n"] or "", r["a"] or 0, r["cn"] or "") for r in rows) == [
+        ("", 0, "Acme"),
+        ("", 0, "Beta"),
+        ("", 0, "Corp"),
+        ("Ann", 41, ""),
+        ("Bo", 35, ""),
+        ("Cy", 29, ""),
+        ("Di", 0, ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    "optionals, answered",
+    [
+        ("OPTIONAL { ?s p:name ?n } FILTER(!BOUND(?n))", [None] * 3),
+        ("OPTIONAL { ?s p:name ?n } FILTER(?n = 'Ann')", ["Ann"]),
+        ("OPTIONAL { ?s p:name ?n } OPTIONAL { ?s c:name ?n }", "Acme Ann Beta Bo Corp Cy Di"),
+        ("OPTIONAL { ?s p:name ?n ; ?p ?o FILTER(?o = 41) }", [None] * 6 + ["Ann"]),
+        ("OPTIONAL { ?s rel:WORKS_AT ?c . ?c c:name ?n }", [None] * 4 + ["Acme", "Acme", "Beta"]),
+    ],
+)
+def test_what_an_optional_with_no_class_to_match_binds_is_unbound(con, optionals, answered):
+    rows = _answer(con, f"SELECT ?n WHERE {{ ?s a term:Party . {optionals} }}", _PARTY)
+    expected = answered.split() if isinstance(answered, str) else answered
+    assert sorted(r["n"] or "" for r in rows) == sorted(n or "" for n in expected)
+
+
+@pytest.mark.parametrize(
+    "tested, count",
+    [
+        ("FILTER EXISTS { ?s p:name ?n }", 4),
+        ("FILTER NOT EXISTS { ?s p:name ?n }", 3),
+        ("MINUS { ?s p:age 41 }", 6),
+    ],
+)
+def test_a_tested_pattern_with_no_class_to_match_never_matches(con, tested, count):
+    rows = _answer(con, f"SELECT ?s WHERE {{ ?s a term:Party . {tested} }}", _PARTY)
+    assert len(rows) == count
+
+
+def test_an_optional_whose_nodes_could_be_of_several_classes_is_still_refused(con):
+    with pytest.raises(SparqlRefused, match="could be of several classes"):
+        _answer(con, "SELECT ?x WHERE { ?s a term:Party . OPTIONAL { ?x a term:Party } }", _PARTY)

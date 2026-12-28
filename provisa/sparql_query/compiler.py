@@ -1592,8 +1592,12 @@ class _Lowering:
         for i, opt in enumerate(group.optionals):
             if not _reads_a_variable_predicate(opt):
                 continue
-            opt_labels = self._optional_labels(opt, labels)
             before, after = group.optionals[:i], group.optionals[i + 1 :]
+            opt_labels = self._optional_labels(opt, labels)
+            if opt_labels is None:
+                return self._without_optional_predicates(
+                    dataclasses.replace(group, optionals=[*before, *after]), labels
+                )
             required = dataclasses.replace(
                 group,
                 triples=[*group.triples, *opt.triples],
@@ -1617,9 +1621,13 @@ class _Lowering:
             ]
         return [(group, labels)]
 
-    def _optional_labels(self, opt: _Group, labels: dict[str, str]) -> dict[str, str]:
-        """The one interpretation of the OPTIONAL ``opt`` under ``labels``."""
+    def _optional_labels(self, opt: _Group, labels: dict[str, str]) -> dict[str, str] | None:
+        """The one interpretation of the OPTIONAL ``opt`` under ``labels``; None where it has none,
+        as a property of one table of a class term has of its other tables: it matches nothing
+        there, so its variables are unbound (SPARQL 1.1, 18.5 LeftJoin)."""
         found = self.interpretations(opt, labels)
+        if not found:
+            return None
         if len(found) != 1:
             raise SparqlRefused(
                 "An OPTIONAL whose nodes could be of several classes is not supported; "
@@ -1987,7 +1995,10 @@ class _Lowering:
     ) -> list[CypherExpr]:
         """That the pattern ``opt`` matches the row, one condition per predicate it may read;
         ``_ALWAYS`` for one that holds of every row, with nothing to read."""
-        opt_labels = {**labels, **self._optional_labels(opt, labels)}
+        own_labels = self._optional_labels(opt, labels)
+        if own_labels is None:
+            return []
+        opt_labels = {**labels, **own_labels}
         self._opened |= _opened_vars(opt)
         fixed = {v: b[0].iri for v, b in bindings.items() if isinstance(b[0], IriConst)}
         out: list[CypherExpr] = []
@@ -3354,6 +3365,8 @@ class _Lowering:
             ):
                 continue  # its subject is a value in this part: a literal has no triples
             opt_labels = self._optional_labels(opt, labels)
+            if opt_labels is None:
+                continue
             steps.append(self.lower_group(opt, {**labels, **opt_labels}, bindings, optional=True))
             labels = self._lower_optionals(opt, {**labels, **opt_labels}, bindings, steps)
         return labels
