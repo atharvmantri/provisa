@@ -450,3 +450,87 @@ async def test_a_waiting_build_the_machinery_refuses_ends_the_wait(entity_views,
     await asyncio.wait_for(views.first_builds(entity_views.state), 20)
     assert len(asked) == 4
     assert scan_book().moved_on == set()
+
+
+@pytest.fixture
+def behind(entity_views, monkeypatch):
+    """The views built, then party's hub defined otherwise by a restart's registration of a source
+    it reads, on a worker that has yet to load the model as stored: its refresh is refused
+    (``mv.refresh.MODEL_BEHIND``) until the model is, which registers every view anew. A refresh
+    of a build no longer the registered one is refused too, as the machinery refuses it."""
+    import dataclasses
+
+    from provisa.mv.models import MVStatus
+    from provisa.mv.refresh import MODEL_BEHIND
+
+    state = entity_views.state
+    registry = state.mv_registry
+    registry.register(_view_mv(served.hub_table("pet")))
+    party = served.hub_table("party").mv_id
+    loads: list[dict] = []
+    refused: list[str] = []
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        if registry.get(mv.id) is not mv:
+            mv.last_error = "not the registered definition"
+            refused.append(mv.id)
+        elif mv.id == party and not loads:
+            registry.mark_refresh_failed(mv.id, MODEL_BEHIND)
+        else:
+            await views.build(state, *mv.entity_view)
+            registry.mark_refreshed(mv.id, None, mv.definition)
+
+    async def _rebuild_schemas(**kw):
+        loads.append(kw)
+        for mv in registry.all():
+            registry.register(dataclasses.replace(mv))
+
+    async def restarted() -> None:
+        """Every view built and its record kept, and this process holding none of it."""
+        for mv in registry.all():
+            entity_views.built.append(mv.id)
+            entity_views.store.standing.add(mv.id)
+            mv.status = MVStatus.STALE
+
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    monkeypatch.setattr("provisa.api.app._rebuild_schemas", _rebuild_schemas)
+    return SimpleNamespace(
+        state=state, party=party, loads=loads, refused=refused, restarted=restarted
+    )
+
+
+async def test_a_build_refused_on_a_worker_behind_the_stored_model_runs_on_that_model(behind):
+    """REQ-2475: a restart registers the party's GraphQL source anew, so its stored rows are of
+    another definition, and its rebuild was refused on a worker yet to load that change. The refusal
+    stood as the view's failure, no later run built it, and the entity read "never" while the pet,
+    whose source had not moved, was built (integration run 52290119783)."""
+    await behind.restarted()
+    ran = await views.first_builds(behind.state)
+    assert sorted(ran) == sorted(mv.id for mv in behind.state.mv_registry.all())
+    assert behind.loads == [{"announce": False, "if_stale": True}]
+    assert behind.refused == []
+    assert behind.state.mv_registry.get(behind.party).last_error is None
+
+
+async def test_a_refusal_another_refresh_left_does_not_keep_a_view_from_its_build(behind):
+    """The refusal left on the view by a refresh of another caller's (the event loop's) is no
+    failed build: the next run builds the view."""
+    from provisa.mv.refresh import MODEL_BEHIND
+
+    await behind.restarted()
+    behind.loads.append({})  # the model as stored is loaded by now
+    behind.state.mv_registry.mark_refresh_failed(behind.party, MODEL_BEHIND)
+    assert behind.party in await views.first_builds(behind.state)
+
+
+async def test_a_view_the_stored_model_no_longer_holds_leaves_the_others_to_be_built(
+    behind, monkeypatch
+):
+    async def _rebuild_schemas(**kw):
+        behind.loads.append(kw)
+        behind.state.mv_registry.unregister(behind.party)
+
+    monkeypatch.setattr("provisa.api.app._rebuild_schemas", _rebuild_schemas)
+    await behind.restarted()
+    ran = await views.first_builds(behind.state)
+    assert sorted(ran) == sorted([served.link_table("crm").mv_id, served.hub_table("pet").mv_id])

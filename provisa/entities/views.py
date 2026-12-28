@@ -1070,15 +1070,14 @@ async def _refresh(state: Any, mv: "MVDefinition") -> bool:
 
 
 async def _refresh_on_stored_model(
-    state: Any, view: ServedTable, mv: "MVDefinition"
-) -> tuple["MVDefinition", bool]:
-    """:func:`_refresh` of ``view``, whose build ``mv`` is; again on the model as stored each time
+    state: Any, mv: "MVDefinition"
+) -> tuple["MVDefinition | None", bool]:
+    """:func:`_refresh` of the entity view build ``mv``; again on the model as stored each time
     it is refused for a change stored since this worker loaded its own (``mv.refresh.MODEL_BEHIND``):
     another worker's save, or a detached write (a column's type first recorded, REQ-2320), may land
-    between any two views' builds. The build refreshed last, as that model registers it, and
-    whether it ran."""
+    between any two views' builds. The build refreshed last, as that model registers it (None: it
+    registers the view no longer), and whether it ran."""
     from provisa.api.app import _rebuild_schemas
-    from provisa.entities.runner import EntityRefreshFailed
     from provisa.mv.refresh import MODEL_BEHIND, refresh_failure
 
     while True:
@@ -1089,7 +1088,7 @@ async def _refresh_on_stored_model(
         await _rebuild_schemas(announce=False, if_stale=True)
         registered_now = state.mv_registry.get(mv.id)
         if registered_now is None:
-            raise EntityRefreshFailed(view.key, f"view {mv.id} is no longer registered")
+            return None, False
         mv = registered_now
 
 
@@ -1126,9 +1125,11 @@ async def first_builds(state: Any) -> list[str]:
     One run at a time per org environment in this process: a run that finds another under way
     waits for it, then builds only what still does not stand -- a view that run built is not
     built again. A view whose refresh built nothing (the machinery refused it) is not among the
-    ids, and is tried again by the next run. A build that failed because its source had moved on
-    (:func:`_source_moved_on`) is run again, on the model as stored, until its source's rows are
-    read: no change of its inputs would ask for it."""
+    ids, and is tried again by the next run; one refused because this worker had yet to load the
+    model as stored (``mv.refresh.MODEL_BEHIND``: a restart's own registration of a source gives
+    the views reading it another definition) is run on that model at once. A build that failed
+    because its source had moved on (:func:`_source_moved_on`) is run again, on the model as
+    stored, until its source's rows are read: no change of its inputs would ask for it."""
     if not _registered_builds(state):
         return []
     key = id(state.mv_registry)
@@ -1152,6 +1153,7 @@ async def first_builds(state: Any) -> list[str]:
 async def _first_builds(state: Any) -> list[str]:
     from provisa.federation.query_residency import builds_completed
     from provisa.mv.models import MVStatus
+    from provisa.mv.refresh import MODEL_BEHIND, refresh_failure
 
     builds = _registered_builds(state)
     if not builds:
@@ -1162,7 +1164,10 @@ async def _first_builds(state: Any) -> list[str]:
     # into it (``_entity_text``), which a read refuses until the view's build is recorded.
     completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
-    for view, mv in builds:
+    for view, listed in builds:
+        mv = state.mv_registry.get(listed.id)  # as registered now: a build may reload the model
+        if mv is None:
+            continue
         # A view whose rows are known to be of another definition is built again: the redefined
         # views' rebuilds leave the entity views to this (``mv.view_rebuild._store_alone``), and
         # a carried build is completed as its record holds it (REQ-2006). So is one a model build
@@ -1171,10 +1176,13 @@ async def _first_builds(state: Any) -> list[str]:
         # it. One whose build failed is retried by its entity's refresh, whatever its rows are of:
         # built again by every pass, a build the engine refuses each time filled the swap lane's
         # runner until it was shut down (runs 51126112072, 51144770815).
-        again = mv.last_error is None and (mv.built_for_another or mv.status == MVStatus.STALE)
+        # A refusal for a model not loaded yet is no failed build.
+        failed = refresh_failure(mv) not in (None, MODEL_BEHIND)
+        again = not failed and (mv.built_for_another or mv.status == MVStatus.STALE)
         if mv.id in completed and await store.exists(view) and not again:
             continue
-        if await _refresh(state, mv):
+        _, built = await _refresh_on_stored_model(state, mv)
+        if built:
             ran.append(mv.id)
     return ran + await _moved_on_builds(state)
 
@@ -1292,7 +1300,10 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
     newly: set[str] = set()
     for view, mv in wanted:
         stood = view.kind != HUB or await store.exists(view)
-        mv, built = await _refresh_on_stored_model(state, view, mv)
+        mv_id = mv.id
+        mv, built = await _refresh_on_stored_model(state, mv)
+        if mv is None:
+            raise EntityRefreshFailed(view.key, f"view {mv_id} is no longer registered")
         _answer(view, mv, book)
         if not built:
             # A refresh answers for its views' builds: one the machinery returned from with
