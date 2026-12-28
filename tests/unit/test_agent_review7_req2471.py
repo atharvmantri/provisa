@@ -130,11 +130,21 @@ async def test_an_attribute_changed_mid_run_ends_the_run_before_its_next_read(
 async def test_attributes_unchanged_mid_run_let_it_finish(
     desk,  # noqa: F811
     model,  # noqa: F811
+    monkeypatch,
 ):
-    """The attributes are compared, not just read: unchanged, both reads run and the words are
-    kept and shown."""
+    """The attributes are compared, not just read: unchanged, both reads run under them and the
+    words are kept with how the role read (the routes here bind no attributes of alice's, so the
+    words are read back from the store, not shown)."""
     desk.governance.rls_rules[2] = sqlglot.parse_one("status = current_setting('provisa.desk')")
     desk.state.user_attributes = {"alice": {"desk": "west"}}
+    read = mcp_tools.run_sql
+    seen: list[str | None] = []
+
+    async def recording(*args, **kwargs):
+        seen.append(standing_approval._values(desk.state, "viewer").get("desk"))
+        return await read(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_tools, "run_sql", recording)
     await desk.approve()
     model.script(
         [("run_sql", {"sql": "SELECT * FROM sales.stock"})],
@@ -143,8 +153,9 @@ async def test_attributes_unchanged_mid_run_let_it_finish(
     )
     record = await desk.fire()
     assert record.outcome == "succeeded"
-    [said] = [a for a in await desk.kept() if a["outcome"] == approvals.SAID]
-    assert (said["says"], said["withheld"]) == ("Read twice.", False)
+    assert seen == ["west", "west"]
+    [said] = [r for r in await _kept_rows(desk) if r.outcome == approvals.SAID]
+    assert said.says == "Read twice." and said.read_as is not None
 
 
 # -- N7-bis: lists saved in force at once ----------------------------------------------------------
