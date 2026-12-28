@@ -359,7 +359,9 @@ class Records:
     def __init__(self, boot: WorkerBoot) -> None:
         assert boot.workers == 1, "each worker writes its own records, and one is asked for them"
         self._boot = boot
-        self._engine = sa.create_engine(boot.url)
+        # No pool: each look's connection closes at its end, so none outlives the launch's
+        # database (dropped WITH (FORCE)) as a socket left open in the test process.
+        self._engine = sa.create_engine(boot.url, poolclass=sa.pool.NullPool)
         with self._engine.connect() as conn:
             self._table = conn.execute(
                 sa.text(

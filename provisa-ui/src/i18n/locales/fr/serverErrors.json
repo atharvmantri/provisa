@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "La plage de temps {{range}} n'est pas un nombre suivi de s, m, h ou d, par exemple 1h.",
       "defined_table_engine_reads_live": "Ce moteur lit {{source_type}} avec son propre connecteur, qui n'a pas de tables définies. Choisissez la table dans la liste.",
       "defined_table_registered": "La table {{table}} de cette source est déjà enregistrée.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Choisissez la table à laquelle correspond au moins un système.",
       "mdm_rule_stale": "La table ou son entité a changé depuis cette suggestion : {{what}} n'y est plus. Relancez la découverte.",
-      "mdm_sql_refused": "Le SQL est illisible : {{reason}}"
+      "mdm_sql_refused": "Le SQL est illisible : {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "La requête au modèle a échoué : {{reason}}",
@@ -610,7 +610,6 @@
       "domain_stewards_saved": "Intendants du domaine '{{domain}}' enregistrés",
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",
       "file_types_differ": "Le motif {{glob}} correspond à des fichiers de plusieurs types ({{types}}) ; les fichiers d'une table doivent tous être d'un même type.",
-      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue.",
       "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
       "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
       "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
@@ -632,7 +631,8 @@
       "log_not_attached": "Le journal n'a pas été rattaché à la source {{source}} : {{reason}}",
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
       "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
-      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}"
+      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
+      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -1211,7 +1211,8 @@
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
-      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne"
+      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

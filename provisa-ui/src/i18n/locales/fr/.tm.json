@@ -642,6 +642,7 @@
   "fr/agents.json::agents.setter_definer": "Whoever defines the agent",
   "fr/agents.json::agents.setter_person": "Each person, for themselves",
   "fr/agents.json::agents.settings": "Settings",
+  "fr/agents.json::agents.shippedNote": "Provisa ships this agent as an example, so it cannot be changed. Duplicate it to make your own.",
   "fr/agents.json::agents.showLatest": "Show the latest",
   "fr/agents.json::agents.showThese": "Show these results",
   "fr/agents.json::agents.skillName": "Skill name",
@@ -8798,6 +8799,7 @@
   "fr/serverErrors.json::serverErrors.agents.no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
   "fr/serverErrors.json::serverErrors.agents.no_widget": "The page of {{name}} has no block {{at}}",
   "fr/serverErrors.json::serverErrors.agents.not_found": "No agent named {{name}}",
+  "fr/serverErrors.json::serverErrors.agents.plan_not_fixed": "The plan cannot be fixed: {{reason}}",
   "fr/serverErrors.json::serverErrors.agents.setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
   "fr/serverErrors.json::serverErrors.agents.unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
   "fr/serverErrors.json::serverErrors.agents.uses_itself": "Not saved: the agent would use itself: {{circle}}",
@@ -13635,6 +13637,5 @@
   "fr/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "fr/yourData.json::yourData.rest": "REST",
   "fr/yourData.json::yourData.sql": "SQL",
-  "fr/yourData.json::yourData.title": "Your data",
-  "fr/agents.json::agents.shippedNote": "Provisa ships this agent as an example, so it cannot be changed. Duplicate it to make your own."
+  "fr/yourData.json::yourData.title": "Your data"
 }
