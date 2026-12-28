@@ -27,6 +27,7 @@ import pytest
 from provisa.api.admin import schema_mutation, schema_mutation_ops
 from provisa.compiler import metric_expand
 from provisa.core.repositories import metric as metric_repo
+from provisa.core.listed_types import Listed
 from provisa.core.models import Metric
 from tests.unit.table_version import as_read
 from tests.unit.test_metric_refused_at_save import (
@@ -188,3 +189,207 @@ def metric_input(**kw: Any):
     from provisa.api.admin.types import MetricInput
 
     return MetricInput(**kw)
+
+
+# --- the column check after a save ---------------------------------------------------------------
+
+
+@pytest.fixture
+def engines(tmp_path, monkeypatch) -> SimpleNamespace:
+    """Two file databases of one kind, each with a table ``orders`` of its own column types,
+    listed by attaching them to the bound engine: a lister of their tables, and the engine
+    instances opened to list them."""
+    import asyncio
+    import sqlite3
+
+    from provisa.core.models import SourceType
+    from provisa.federation import duckdb_runtime
+    from provisa.federation.backend import EngineBackend
+    from provisa.federation.engine import build_engine
+    from tests.unit.test_json_column_drift import _listed
+
+    sources = {}
+    for source_id, amount in (("east", "INTEGER"), ("west", "TEXT")):
+        path = tmp_path / f"{source_id}.sqlite"
+        db = sqlite3.connect(path)
+        db.execute(f"CREATE TABLE orders (id INTEGER, amount {amount})")
+        db.commit()
+        db.close()
+        sources[source_id] = SimpleNamespace(
+            id=source_id,
+            type=SourceType.sqlite,
+            path=str(path),
+            max_live_concurrency=None,
+            pool_max=10,
+            download_from=None,
+        )
+    opened: list[str] = []
+
+    class Counted(duckdb_runtime.DuckDBFederationRuntime):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            opened.append("open")
+
+    monkeypatch.setattr(duckdb_runtime, "DuckDBFederationRuntime", Counted)
+    backend = EngineBackend(build_engine())
+
+    async def listing(source_id, schema, table):
+        described = await asyncio.to_thread(
+            backend.introspect_columns, None, sources[source_id], schema, table
+        )
+        return _listed(**{name: (kind, "duckdb") for name, kind in described.items()})
+
+    return SimpleNamespace(listing=listing, opened=opened)
+
+
+def _orders_of(source_id: str) -> dict:
+    from tests.unit.test_json_column_drift import _column, _table
+
+    return {
+        **_table(
+            "orders", _column("id", "BIGINT", "duckdb"), _column("amount", "BIGINT", "duckdb")
+        ),
+        "source_id": source_id,
+    }
+
+
+async def test_the_sources_of_one_kind_are_listed_through_one_engine(engines):
+    """An engine instance opened for each source made each check after a save open about eight."""
+    from provisa.api import column_drift
+
+    tables = [_orders_of("east"), _orders_of("west")]
+    kinds = {"east": "sqlite", "west": "sqlite"}
+    found = await column_drift.found(tables, engines.listing, {}, {}, kinds)
+    assert engines.opened == ["open"]
+    # Each source's table is its own, though both are public.orders.
+    assert {key: listed.type.lower() for key, listed in found.first.items()} == {
+        ("east", "public", "orders", "id"): "bigint",
+        ("east", "public", "orders", "amount"): "bigint",
+        ("west", "public", "orders", "id"): "bigint",
+        ("west", "public", "orders", "amount"): "varchar",
+    }
+
+
+async def test_sources_of_two_kinds_are_listed_through_an_engine_each(engines):
+    from provisa.api import column_drift
+
+    tables = [_orders_of("east"), _orders_of("west")]
+    kinds = {"east": "sqlite", "west": "duckdb"}
+    await column_drift.found(tables, engines.listing, {}, {}, kinds)
+    assert engines.opened == ["open", "open"]
+
+
+def _map_spec() -> dict:
+    """A spec whose one operation, declared a query, answers a map whose keys and values it does
+    not type: what columns it has is read off an answer of the API when it is registered."""
+    answer = {"type": "object", "additionalProperties": True}
+    return {
+        "openapi": "3.0.0",
+        "paths": {
+            "/store/inventory": {
+                "get": {
+                    "operationId": "getInventory",
+                    "x-provisa-kind": "query",
+                    "responses": {"200": {"content": {"application/json": {"schema": answer}}}},
+                }
+            }
+        },
+    }
+
+
+@pytest.fixture
+def api(monkeypatch) -> SimpleNamespace:
+    """A source ``api`` serving :func:`_map_spec`, its table registered with the columns the API
+    answered, and every call made to the API."""
+    import provisa.api.app as app
+    from provisa.api.admin import schema_helpers, schema_query
+    from provisa.core.repositories import table as table_repo
+    from tests.bound_statements import held_remote
+
+    served = SimpleNamespace(
+        source_types={"api": "openapi"},
+        openapi_specs=held_remote({}),
+        federation_engine=SimpleNamespace(engine=SimpleNamespace(dialect="duckdb")),
+    )
+    served.openapi_specs.hold(
+        "api", {"spec": _map_spec(), "base_url": "https://api.test"}, version=0
+    )
+    monkeypatch.setattr(app, "state", served)
+    monkeypatch.setattr(schema_query, "_engine_reaches_live", lambda _s, _t: False)
+    calls: list[str] = []
+
+    async def _call(base_url, query):
+        calls.append(base_url + query.path)
+        return [{"name": k, "type": schema_helpers.map_value_type(query)} for k in ("ok", "late")]
+
+    monkeypatch.setattr(schema_query, "_dynamic_openapi_columns", _call)
+    monkeypatch.setattr(schema_helpers, "_dynamic_openapi_columns", _call)
+
+    class _Pool:
+        def acquire(self):
+            return self
+
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def _pool():
+        return _Pool()
+
+    async def _registered(_conn, source_id, schema_name, table_name):
+        assert (source_id, schema_name, table_name) == ("api", "openapi", "getInventory")
+        return [
+            {"column_name": name, "data_type": "text", "description": None}
+            for name in ("ok", "late")
+        ]
+
+    async def _no_tags(_conn, _source_type, _table):
+        return SimpleNamespace(columns={})
+
+    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.core.registration_tags.offered_by", _no_tags)
+    monkeypatch.setattr(table_repo, "registered_columns", _registered)
+    return SimpleNamespace(calls=calls)
+
+
+def _inventory(**over: Any) -> dict:
+    from tests.unit.test_json_column_drift import _column
+
+    return {
+        "source_id": "api",
+        "schema_name": "openapi",
+        "table_name": "getInventory",
+        "query_template": None,
+        "view_sql": None,
+        "columns": [
+            _column(name, "text", listed_type=None, listed_by=None) for name in ("ok", "late")
+        ],
+        **over,
+    }
+
+
+async def test_the_column_check_calls_no_api_to_list_a_tables_columns(api):
+    """The columns of a map are the registered ones, typed as its spec types its values: as
+    registering the table typed them, so the check finds no drift where the spec is unchanged."""
+    from provisa.api import column_drift
+    from provisa.api.admin.schema_query import resolve_available_columns_metadata
+
+    drifts, first = await column_drift.found(
+        [_inventory()], resolve_available_columns_metadata, {}, {}, {"api": "openapi"}
+    )
+    assert api.calls == []
+    assert drifts == {}
+    registered = await resolve_available_columns_metadata("api", "openapi", "getInventory")
+    assert {key[3]: listed for key, listed in first.items()} == {
+        c.name: Listed(c.native_type or c.data_type, c.listed_by) for c in registered
+    }
+
+
+async def test_registering_a_map_still_asks_the_api_its_columns(api):
+    from provisa.api.admin.schema_query import resolve_available_columns_metadata
+
+    columns = await resolve_available_columns_metadata("api", "openapi", "getInventory")
+    assert [c.name for c in columns] == ["ok", "late"]
+    assert api.calls == ["https://api.test/store/inventory"]

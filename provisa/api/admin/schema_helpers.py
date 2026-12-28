@@ -85,7 +85,6 @@ async def _get_pool() -> "Database":
 async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
     """Call a no-input GET endpoint and infer columns from the response keys."""
     import httpx
-    from provisa.openapi.register import _openapi_to_provisa_type
 
     from provisa.security import sandbox_egress
 
@@ -111,11 +110,19 @@ async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
         return []
     if not isinstance(sample, dict):
         return []
+    value_type = map_value_type(query)
+    return [{"name": k, "type": value_type} for k in sample]
+
+
+def map_value_type(query) -> str:
+    """The type an operation's spec gives each value of the map it answers (its response's
+    ``additionalProperties``)."""
+    from provisa.openapi.register import _openapi_to_provisa_type
+
     additional_type = (query.response_schema or {}).get("additionalProperties", {})
-    value_type = _openapi_to_provisa_type(
+    return _openapi_to_provisa_type(
         additional_type.get("type") if isinstance(additional_type, dict) else None
     )
-    return [{"name": k, "type": value_type} for k in sample]
 
 
 def _query_template_for(source_id: str, table_name: str) -> str | None:  # REQ-1670
