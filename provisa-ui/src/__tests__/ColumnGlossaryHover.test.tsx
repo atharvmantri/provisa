@@ -81,6 +81,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 };
 
 function renderHover(tableId: number, columnName: string) {

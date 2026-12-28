@@ -4,7 +4,7 @@
     "command": "Escolha como tratar os tipos de entidade que o modelo estatístico encontra no texto",
     "title": "Análise de texto",
     "loading": "Carregando a configuração de análise de texto...",
-    "intro": "As colunas marcadas com natural_language são pesquisadas em busca de entidades, termos do glossário e nomes de tabelas e colunas. O modelo estatístico (spaCy) também encontra nesse texto nomes de pessoas, organizações, locais, produtos e mais. Cada tipo que ele detecta é uma entidade própria, como Pessoa (do texto), sem nada a criar antes: adicione os nomes encontrados, envie os nomes novos para a lista de revisão ou ignore o tipo. Um tipo também pode ser resolvido em relação às suas entidades: um nome que corresponde a uma linha é vinculado a ela, em cada entidade em que corresponde. Com uma única entidade que não esteja fechada, Adicionar torna um nome novo uma linha dessa entidade. Com várias, um nome novo que não corresponde a nenhuma aguarda em Nomes encontrados até você indicar o que ele é. Nos demais casos, um nome novo é uma linha da entidade de texto. Datas, valores e números nunca são usados.",
+    "intro": "As colunas marcadas com natural_language são pesquisadas em busca de entidades, termos do glossário e nomes de tabelas e colunas. O modelo estatístico (spaCy) também encontra nesse texto nomes de pessoas, organizações, locais, produtos e mais. Adicione os nomes encontrados de um tipo, envie os nomes novos para a lista de revisão ou ignore o tipo. O primeiro nome adicionado a um tipo cria um termo do glossário, como Pessoa, e o torna uma entidade. Se já existir um termo com esse nome, os nomes aguardam em Nomes encontrados a escolha de um steward. Um tipo também pode ser resolvido em relação às suas entidades: um nome que corresponde a uma linha é vinculado a ela, em cada entidade em que corresponde. Com uma única entidade que não esteja fechada, Adicionar torna um nome novo uma linha dessa entidade. Com várias, um nome novo que não corresponde a nenhuma aguarda em Nomes encontrados até você indicar o que ele é. Nos demais casos, um nome novo é uma linha da entidade própria do tipo. Datas, valores e números nunca são usados.",
     "typesTitle": "Tipos de entidade",
     "runTitle": "Onde é executado",
     "noEntity": "Nenhuma entidade",
@@ -17,15 +17,15 @@
       "ignore": "Ignorar"
     },
     "type": {
-      "person": "Pessoa (do texto)",
-      "organization": "Organização (do texto)",
-      "place": "Local (do texto)",
-      "product": "Produto (do texto)",
-      "group": "Nacionalidade ou grupo (do texto)",
-      "event": "Evento (do texto)",
-      "work_of_art": "Obra de arte (do texto)",
-      "law": "Lei (do texto)",
-      "language": "Idioma (do texto)"
+      "person": "Pessoa",
+      "organization": "Organização",
+      "place": "Local",
+      "product": "Produto",
+      "group": "Nacionalidade ou grupo",
+      "event": "Evento",
+      "work_of_art": "Obra de arte",
+      "law": "Lei",
+      "language": "Idioma"
     },
     "placementLabel": "Posicionamento",
     "placementHelp": "Onde o modelo estatístico é executado.",

@@ -25,7 +25,6 @@ from sqlglot import exp
 from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
-    FOUND_UNTOLD,
     AliasList,
     STEWARDS_ALIAS,
     BuildTargets,
@@ -130,7 +129,6 @@ def _refresh(
     entity=PARTY,
     domains=None,
     found=(),
-    untold=(),
     alias_lists=(),
     crosswalks=(),
 ):
@@ -161,7 +159,6 @@ def _refresh(
         feeding,
         now=at,
         found=found,
-        untold=untold,
         crosswalks=crosswalks,
     )
     resolve_in_duckdb(con, resolution)
@@ -1171,20 +1168,19 @@ def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
     assert (FOUND_SOURCE,) not in _all_links(con, "crm")
 
 
-def test_a_found_value_of_no_recorded_text_says_so_and_is_forgotten_once_retired(con):
-    text = Entity("text_person")
+def test_a_found_value_no_longer_approved_leaves_a_retired_row(con):
+    person = Entity("person")
     names = [("ada", "Ada"), ("grace", "Grace")]
-    _refresh(con, [], entity=text, found=names, untold=["ada"])
-    hub = 'SELECT display_name, display_source, norm_name, retired FROM "hub_text_person"'
+    _refresh(con, [], entity=person, found=names)
+    hub = 'SELECT display_name, display_source, norm_name, retired FROM "hub_person"'
     assert sorted(con.execute(hub).fetchall()) == [
-        ("Ada", FOUND_UNTOLD, "ada", False),
+        ("Ada", FOUND_SOURCE, "ada", False),
         ("Grace", FOUND_SOURCE, "grace", False),
     ]
-    # Rejected, it leaves the approved names.
-    _refresh(con, [], entity=text, found=names[1:], untold=["ada"], at="2026-12-01 10:00:00")
-    assert sorted(con.execute(hub).fetchall(), key=str) == [
+    _refresh(con, [], entity=person, found=names[1:], at="2026-12-01 10:00:00")
+    assert sorted(con.execute(hub).fetchall()) == [
+        ("Ada", FOUND_SOURCE, "ada", True),
         ("Grace", FOUND_SOURCE, "grace", False),
-        (None, None, None, True),
     ]
 
 

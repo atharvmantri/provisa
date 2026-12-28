@@ -2519,6 +2519,95 @@ def test_a_leg_is_passed_its_secrets_by_name():
         assert set(orchestrator[job].get("secrets") or {}) == declared, job
 
 
+def _sampler_keep(tmp_path, uploader: str, **env: str):
+    """sampler-keep.cjs with its minute made 50 ms, run for a second beside a stand-in uploader."""
+    script = (REPO / "scripts" / "ci" / "lanes" / "sampler-keep.cjs").read_text()
+    minute = "const INTERVAL_MS = 60_000;"
+    assert script.count(minute) == 1
+    keep = tmp_path / "sampler-keep.cjs"
+    keep.write_text(
+        script.replace(minute, "const INTERVAL_MS = 5_000;").replace("}, INTERVAL_MS);", "}, 50);")
+    )
+    dist = tmp_path / "_actions/actions/upload-artifact/v4/dist/upload/index.js"
+    dist.parent.mkdir(parents=True)
+    dist.write_text(uploader)
+    (tmp_path / "provisa").mkdir()
+    node = shutil.which("node")
+    assert node, "node is on every CI runner and dev machine"
+    running = subprocess.Popen(  # noqa: S603 -- the repository's own script
+        [node, str(keep), str(tmp_path / "sampler"), "sampler-live-x"],
+        env={"PATH": os.environ["PATH"], "RUNNER_WORKSPACE": str(tmp_path / "provisa"), **env},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        return running.communicate(timeout=2)[0], running.returncode
+    except subprocess.TimeoutExpired:
+        running.kill()
+        return running.communicate()[0], None
+
+
+_ARTIFACT_TOKEN = {"ACTIONS_RUNTIME_TOKEN": "t", "ACTIONS_RESULTS_URL": "http://results"}
+
+
+def test_the_samples_leave_the_runner_while_the_lane_runs(tmp_path):
+    """Run 52308773230 lost its machine 84 minutes in: no artifact, and no log either, since GitHub
+    has a job's log only once the runner uploads it. The samples go up every minute, under two names
+    in turn, because an upload deletes the artifact it replaces before it writes."""
+    asked = tmp_path / "asked"
+    out, code = _sampler_keep(
+        tmp_path,
+        "const e = process.env;"
+        f"require('fs').appendFileSync({json.dumps(str(asked))}, [e.INPUT_NAME, e.INPUT_PATH,"
+        " e.INPUT_OVERWRITE, 'GITHUB_OUTPUT' in e].join(' ') + '\\n');",
+        GITHUB_OUTPUT="/gone",
+        **_ARTIFACT_TOKEN,
+    )
+    assert code is None, out  # it uploads until killed
+    lines = asked.read_text().splitlines()
+    assert len(lines) >= 3, out
+    for i, line in enumerate(lines):
+        assert line == f"sampler-live-x-{i % 2} {tmp_path / 'sampler'} true false"
+    assert "sampler-live-x-0: uploaded" in out
+
+
+def test_an_upload_of_the_samples_that_fails_is_said_and_the_next_one_still_runs(tmp_path):
+    out, code = _sampler_keep(
+        tmp_path, "console.error('storage refused'); process.exit(3);", **_ARTIFACT_TOKEN
+    )
+    assert code is None, out
+    assert "sampler-live-x-0: NOT uploaded (3)" in out and "storage refused" in out
+    assert "sampler-live-x-1: NOT uploaded (3)" in out
+
+
+def test_the_samples_uploader_refuses_to_start_without_the_artifact_token(tmp_path):
+    out, code = _sampler_keep(tmp_path, "")
+    assert code == 1 and "no artifact token in the environment" in out
+
+
+def test_the_lane_starts_the_samples_uploader_from_an_action_before_the_lane_runs():
+    """Only an action is given the artifact token, and it is exported to no later step."""
+    steps = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"]
+    (job,) = steps.values()
+    names = [s.get("name") for s in job["steps"]]
+    keep = job["steps"][names.index("Keep the samples off the runner")]
+    assert names.index("Sample the runner") < names.index(keep["name"]) < names.index("Prepare")
+    assert keep["if"] == "inputs.sampler"
+    assert keep["uses"].startswith("actions/github-script@")
+    assert "scripts/ci/lanes/sampler-keep.cjs" in keep["with"]["script"]
+    assert "exportVariable" not in keep["with"]["script"]
+    # The uploader it runs is the one the job's own upload steps bring to the runner.
+    assert "actions/upload-artifact@v4" in {s.get("uses") for s in job["steps"]}
+
+
+def test_a_sample_names_the_containers_the_swap_and_the_free_disk():
+    script = (REPO / "scripts" / "ci" / "lanes" / "sampler.sh").read_text()
+    loop = script[script.index("while true; do") :]
+    assert "swap:" in loop and "df -m /" in loop and "containers 2>&1" in loop
+    assert "timeout 10 docker stats --no-stream" in script
+
+
 def test_the_sampler_shows_process_names_and_arguments_and_no_credential():
     """The runner's samples are uploaded: a process is shown by name and arguments, never by its
     environment, and an argument that names a password, token, secret or key loses its value."""
