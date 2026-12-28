@@ -104,9 +104,9 @@ def _read(url: str, told: Callable[[dict], None]) -> list[dict]:
 def _is_the_timeout(message: dict) -> None:
     assert message == {
         "type": "error",
-        "detail": f"sql request exceeded its {_TIMEOUT_S:g}s request timeout ({_SETTING})",
+        "detail": f"sql_http request exceeded its {_TIMEOUT_S:g}s request timeout ({_SETTING})",
         "code": "data.query_timeout",
-        "params": {"timeout_s": f"{_TIMEOUT_S:g}", "transport": "sql", "setting": _SETTING},
+        "params": {"timeout_s": f"{_TIMEOUT_S:g}", "transport": "sql_http", "setting": _SETTING},
     }
 
 
