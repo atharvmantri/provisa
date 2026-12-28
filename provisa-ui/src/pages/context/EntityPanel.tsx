@@ -35,6 +35,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { LoadingLine } from "../../components/LoadingLine";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { Pencil, RefreshCw } from "lucide-react";
 import {
@@ -309,7 +310,7 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
   return (
     <PanelSection title={t("entitiesPage.referencesTitle")} data-testid="entity-references">
       {problem && <Alert color="red">{problem}</Alert>}
-      {refs === null && !problem && <Text fz="sm">{t("entitiesPage.loading")}</Text>}
+      {refs === null && !problem && <LoadingLine message={t("entitiesPage.loading")} />}
       {refs !== null && domains.length === 0 && refs.hidden_count === 0 && (
         <Text c="dimmed" fz="sm">
           {t("entitiesPage.noReferences")}
@@ -371,7 +372,7 @@ function EdgesSection({ name }: { name: string }) {
       data-testid="entity-edges"
     >
       {problem && <Alert color="red">{problem}</Alert>}
-      {edges === null && !problem && <Text fz="sm">{t("entitiesPage.loading")}</Text>}
+      {edges === null && !problem && <LoadingLine message={t("entitiesPage.loading")} />}
       {edges !== null && edges.rows.length === 0 && (
         <Text c="dimmed" fz="sm" data-testid="entity-edges-empty">
           {t("entitiesPage.noEdges")}
