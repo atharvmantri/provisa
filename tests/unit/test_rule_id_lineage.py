@@ -80,6 +80,38 @@ _ANSWERED = [
         "SELECT t.name, (SELECT COUNT(*) FROM _term_refs AS r WHERE r.term_id=t.id) AS n FROM _terms AS t",
         "s.name='a'",
     ),
+    ("SELECT t.name FROM _terms AS t ORDER BY ALL", "s.name='a'"),
+    ("SELECT t.name, MAX(t.id) AS k FROM _terms AS t GROUP BY ROLLUP (1)", "s.name='a'"),
+    ("SELECT t.name, t.id AS k FROM _terms AS t GROUP BY GROUPING SETS ((1, 2))", "s.name='a'"),
+    (
+        "SELECT t.name, t.id FROM _terms AS t",
+        "s.name IN (SELECT b.name FROM book AS b WHERE COLUMNS('^id$')=2)",
+    ),
+    (
+        "SELECT d.name FROM (SELECT t.name FROM _terms AS t) AS d WHERE COLUMNS('^name$')='a'",
+        "s.name='a'",
+    ),
+    (
+        "SELECT t.name, t.id FROM _terms AS t WHERE t.name IN (SELECT b.name FROM book AS b WHERE COLUMNS('^id$')=2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT d.name, d.name_1 FROM (SELECT t.name, b.name FROM _terms AS t, book AS b) AS d",
+        "s.name_1='a'",
+    ),
+    ("SELECT t.name AS id, t.status AS id_1 FROM _terms AS t", "s.id_1='a'"),
+    (
+        "WITH RECURSIVE c AS (SELECT t.name, 0 AS n FROM _terms AS t UNION ALL SELECT c.name, c.n+1 FROM c WHERE c.n<5) SELECT c.name FROM c WHERE c.n=1",
+        "s.name='a'",
+    ),
+    (
+        "SELECT t.name, t.id AS k FROM _terms AS t, UNNEST(ARRAY[1]) AS u(x) WHERE t.name='a'",
+        "s.name='a'",
+    ),
+    (
+        "SELECT d.name FROM (SELECT t.name AS b FROM _terms AS t) AS q, book AS d WHERE EXISTS (SELECT 1 FROM (SELECT t.name AS b FROM _terms AS t) AS x WHERE d.id=2)",
+        "s.name='a'",
+    ),
 ]
 
 _REFUSED = [
@@ -168,6 +200,111 @@ _REFUSED = [
     ("SELECT MIN(t.name) AS name, t.id / 3 AS k FROM _terms AS t GROUP BY 2", "s.name='a'"),
     ("SELECT MIN(t.name) AS name, t.id / 3 AS k FROM _terms AS t GROUP BY k", "s.name='a'"),
     ("SELECT MIN(t.name) AS name, t.id / 3 AS k FROM _terms AS t GROUP BY ALL", "s.name='a'"),
+    # A repeated name, numbered by the engine.
+    (
+        "SELECT d.id_1 AS k FROM (SELECT * FROM _terms AS t JOIN _term_refs AS r ON r.term_id=t.id) AS d",
+        "s.k=2",
+    ),
+    (
+        "SELECT d.name FROM (SELECT * FROM _terms AS t JOIN _term_refs AS r ON r.term_id=t.id) AS d WHERE d.id_1=2",
+        "s.name='a'",
+    ),
+    (
+        "SELECT d.name FROM (SELECT * FROM _terms AS t JOIN _term_refs AS r ON r.term_id=t.id) AS d WHERE id_1=2",
+        "s.name='a'",
+    ),
+    (
+        "SELECT d.name FROM (SELECT t.name, t.id, r.id FROM _terms AS t, _term_refs AS r) AS d WHERE id_1=2",
+        "s.name='a'",
+    ),
+    ("SELECT t.name AS k, t.name AS id, t.id AS id, 'x' AS id_1 FROM _terms AS t", "s.id_1=2"),
+    ("SELECT *, 'x' AS id_1 FROM _terms AS t JOIN _term_refs AS r ON r.term_id=t.id", "s.id_1=2"),
+    ("SELECT t.name AS k, 1 AS id, 2 AS id, t.id AS id_1 FROM _terms AS t", "s.id_1_1=2"),
+    # A name no output says it has, or an expression some engine would name.
+    ("SELECT t.name, t.id FROM _terms AS t", "s.other=2"),
+    ("SELECT t.name FROM _terms AS t WHERE other=2", "s.name='a'"),
+    ("SELECT t.name FROM _terms AS t WHERE t.other=2", "s.name='a'"),
+    ("SELECT 'name', t.id AS name FROM _terms AS t", "s.name=2"),
+    ("SELECT t.name::text, t.id AS name FROM _terms AS t", "s.name=2"),
+    ("SELECT 'name', t.id AS name, b.* FROM _terms AS t, book AS b", "s.name=2"),
+    ('SELECT t.name AS "ID", t.id AS id FROM _terms AS t', "s.id=2"),
+    # The fields of a value, and a column replaced.
+    ("SELECT w.*, d.name FROM (SELECT t AS w, t.name FROM _terms AS t) AS d", "s.id=2"),
+    ("SELECT w.*, 'x' AS id FROM (SELECT t AS w FROM _terms AS t) AS d", "s.id=2"),
+    ("SELECT b.* REPLACE (t.id AS region) FROM book AS b, _terms AS t", "s.region='2'"),
+    ("SELECT * REPLACE (t.id AS region) FROM book AS b, _terms AS t", "s.region='2'"),
+    (
+        "SELECT d.name FROM (SELECT t AS b, t.name FROM _terms AS t) AS d WHERE d.b.id=2",
+        "s.name='a'",
+    ),
+    (
+        "SELECT b.name, (SELECT d.name FROM (SELECT t AS b, t.name FROM _terms AS t) AS d WHERE b.id=2) AS n FROM book AS b",
+        "s.n='a'",
+    ),
+    (
+        "SELECT d.name FROM (SELECT t AS b, t.name FROM _terms AS t) AS d WHERE EXISTS (SELECT 1 FROM book AS b WHERE d.b.id=2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT b.name FROM book AS b WHERE EXISTS (SELECT 1 FROM (SELECT t AS b FROM _terms AS t) AS d WHERE b.id=2)",
+        "s.name='a'",
+    ),
+    # A recursive CTE gives the next turn its columns in any order.
+    (
+        "WITH RECURSIVE c AS (SELECT t.id AS a, 0 AS b, t.name FROM _terms AS t UNION ALL SELECT c.b, c.a, c.name FROM c) SELECT c.name, c.b FROM c",
+        "s.b=2",
+    ),
+    (
+        "WITH RECURSIVE c AS (SELECT t.id AS a, 0 AS b, t.name FROM _terms AS t UNION ALL SELECT c.b, c.a, c.name FROM c) SELECT c.name FROM c WHERE b=2",
+        "s.name='a'",
+    ),
+    (
+        "WITH RECURSIVE c(name, b, a) AS (SELECT t.name, 0, t.id FROM _terms AS t UNION ALL SELECT * FROM (SELECT c.name, c.a, c.b FROM c) AS d) SELECT c.name FROM c WHERE c.b=2",
+        "s.name='a'",
+    ),
+    # An output read before a column of its name.
+    (
+        "SELECT t.name, MAX(t.id) AS status FROM _terms AS t GROUP BY t.name HAVING status=2",
+        "s.name='a'",
+    ),
+    (
+        "SELECT t.name, MAX(t.id) AS status FROM _terms AS t GROUP BY t.name HAVING (status + 1)=3",
+        "s.name='a'",
+    ),
+    # Columns named by a pattern.
+    ("SELECT t.name FROM _terms AS t WHERE COLUMNS('^id$')=2", "s.name='a'"),
+    ("SELECT t.name FROM _terms AS t WHERE COLUMNS(* EXCLUDE (name, status))=2", "s.name='a'"),
+    ("SELECT t.name FROM _terms AS t WHERE COLUMNS(t.*)=2", "s.name='a'"),
+    ("SELECT t.name FROM _terms AS t WHERE COALESCE(*COLUMNS('^id$'))=2", "s.name='a'"),
+    ("SELECT t.name, COLUMNS('^id$') AS k FROM _terms AS t", "s.k=2"),
+    ("SELECT t.name, COLUMNS('^id$') AS k FROM _terms AS t", "s.name='a'"),
+    ("SELECT t.name FROM _terms AS t ORDER BY COLUMNS('^id$') DESC LIMIT 1", "s.name='a'"),
+    ("SELECT t.name FROM _terms AS t GROUP BY t.name, COLUMNS('^id$')", "s.name='a'"),
+    ("SELECT * LIKE 'i%' FROM _terms AS t", "s.id=2"),
+    ("SELECT t.name FROM _terms AS t WHERE struct_pack(*)::text LIKE '%2%'", "s.name='a'"),
+    ("SELECT t.name, t.id FROM _terms AS t", "COLUMNS('^id$')=2"),
+    ("SELECT t.name, t.id FROM _terms AS t", "s.name='a' OR COALESCE(COLUMNS('^id$'), 0)=2"),
+    # A position in a grouping set.
+    (
+        "SELECT MIN(t.name) AS name, t.id % 2 AS k FROM _terms AS t GROUP BY GROUPING SETS ((2))",
+        "s.name='a'",
+    ),
+    (
+        "SELECT MIN(t.name) AS name, t.id % 2 AS k FROM _terms AS t GROUP BY ROLLUP (2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT MIN(t.name) AS name, t.id % 2 AS k FROM _terms AS t GROUP BY CUBE ((2), 1)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT MIN(t.name) AS name, t.id % 2 AS k, t.status FROM _terms AS t GROUP BY GROUPING SETS ((3, 2))",
+        "s.name='a'",
+    ),
+    (
+        "SELECT unnest(s), MIN(t.name) AS name, t.id % 2 AS k FROM (SELECT STRUCT_PACK(a := 1, b := 2) AS s) AS q, _terms AS t GROUP BY s, 4",
+        "s.name='a'",
+    ),
 ]
 
 

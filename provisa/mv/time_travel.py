@@ -33,6 +33,7 @@ when to read (:meth:`Travel.read_at`): a table a rule governance applies reads, 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -486,7 +487,11 @@ def _refuse_ids_across_instants(
 
 class _RuleReads:  # REQ-1893, REQ-2401
     """What the rule ``condition`` reads of the ids of ``restated``: in itself, and in the view it
-    is on, the relation its own SELECT reads."""
+    is on, the relation its own SELECT reads.
+
+    A value holds no id only where it is traced to what holds none: a registered column a commit
+    does not number, a table read as it is now, a constant. One whose source is not known -- a name
+    nothing gives, or that more than one output may have -- holds ids of all it may be read of."""
 
     def __init__(
         self, condition: "exp.Expr", restated: Mapping[int, dict], columns_of: "ColumnsOf"
@@ -507,9 +512,11 @@ class _RuleReads:  # REQ-1893, REQ-2401
 
         if not self.within:
             return frozenset()
-        for column in self.condition.find_all(exp.Column):
-            held = self._column(column)
-            if held.of and not self._reads_alike(column, held):
+        for node in self.condition.walk():
+            held = self._spread(node) if _spreads(node) else _Ids()
+            if isinstance(node, exp.Column):
+                held = self._column(node)
+            if held.of and not self._reads_alike(node, held):
                 return held.of
         if self.select is None:
             return frozenset()
@@ -562,8 +569,9 @@ class _RuleReads:  # REQ-1893, REQ-2401
 
     def _misread_by(self, node: "exp.Expr") -> frozenset[int]:
         """The references an id of which ``node``, in the view the rule is on, compares otherwise
-        than it may: a column by where it stands, and what compares columns it does not write (a
-        join's USING, a set operation, a DISTINCT, an ORDER BY of a position)."""
+        than it may: a column by where it stands, what stands for columns by a pattern
+        (:func:`_spreads`), and what compares columns it does not write (a join's USING, a set
+        operation, a DISTINCT, an ORDER BY of a position)."""
         from sqlglot import exp  # noqa: PLC0415
 
         from provisa.compiler.cte_utils import relations_of  # noqa: PLC0415
@@ -572,6 +580,8 @@ class _RuleReads:  # REQ-1893, REQ-2401
             held = self._column(node)
             alike = not held.of or self._reads_alike(node, held) or self._carried(node, held)
             return frozenset() if alike else held.of
+        if _spreads(node):
+            return self._spread(node).of
         if isinstance(node, exp.Star) and isinstance(node.parent, exp.Select):
             held = self._outputs(node.parent, frozenset())
             return frozenset() if not held.of or self._carried(node, held) else held.of
@@ -581,11 +591,13 @@ class _RuleReads:  # REQ-1893, REQ-2401
                 return frozenset()
             if node.method == "NATURAL":  # by every name the two sides share
                 return self._under(select)
-            return _either(
-                self._item(item, name.name, frozenset())
-                for name in node.args["using"]
-                for item in relations_of(select)
-            ).of
+            of: frozenset[int] = frozenset()
+            for name in node.args["using"]:
+                column = exp.column(name.copy())
+                giving = [i for i in relations_of(select) if self._gives(i, column) is not False]
+                of |= _either(self._item(item, name.name, frozenset()) for item in giving).of
+                of |= frozenset() if giving else self.within
+            return of
         if isinstance(node, exp.SetOperation):
             all_rows = isinstance(node, exp.Union) and not node.args.get("distinct")
             return frozenset() if all_rows else self._not_alike(node)
@@ -606,17 +618,15 @@ class _RuleReads:  # REQ-1893, REQ-2401
 
     def _grouped_by_position(self, group: "exp.Group", select: "exp.Select") -> frozenset[int]:
         """The references an id of which ``group``, the GROUP BY of ``select``, groups by otherwise
-        than as it is, through an output it names by position or by ALL."""
-        from sqlglot import exp  # noqa: PLC0415
-
+        than as it is, through an output it names by position, in a grouping set too, or by
+        ALL."""
         if group.args.get("all"):
             return self._not_alike(select)
-        keys = [_unwrapped(key) for key in group.expressions]
-        at = [int(key.this) - 1 for key in keys if isinstance(key, exp.Literal) and key.is_int]
+        at = _positions_grouped(group)
         if not at:
             return frozenset()
         positions = self._positions(select, frozenset())
-        if positions is None:
+        if positions is None or max(at) >= len(positions):
             return self._outputs(select, frozenset()).of
         grouped = [ids for n, ids in enumerate(positions) if n in at]
         return frozenset().union(*(ids.of for ids in grouped if ids.numbering is None))
@@ -688,7 +698,41 @@ class _RuleReads:  # REQ-1893, REQ-2401
         for star in value.find_all(exp.Star):  # the outputs of a query in it
             if star is not value and isinstance(star.parent, exp.Select):
                 of |= self._outputs(star.parent, read).of
+        for node in value.walk():
+            if _spreads(node):
+                of |= self._spread(node, read).of
         return _Ids(of)
+
+    def _spread(self, node: "exp.Expr", read: frozenset[int] = frozenset()) -> _Ids:
+        """What ``node``, which stands for columns by a pattern (:func:`_spreads`), holds: any
+        column of the relations its own query reads."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import relations_of  # noqa: PLC0415
+
+        query = node.find_ancestor(exp.Select, exp.SetOperation)
+        if query is None:
+            return _Ids(self.within)
+        if isinstance(query, exp.SetOperation):
+            return self._outputs(query, read)
+        return _Ids(_either(self._any_of(item, read) for item in relations_of(query)).of)
+
+    def _gives(self, item: "exp.Expr", column: "exp.Column") -> bool | None:
+        """Whether the relation ``item`` has a column of the name of ``column``
+        (``cte_utils.relation_gives``). Not known where an engine may have given it the name: the
+        second ``id`` of a derived table is its ``id_1``."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import cte_in_scope, relation_gives  # noqa: PLC0415
+
+        gives = relation_gives(item, column, self.columns_of, any_case=True)
+        if gives is not False or (isinstance(item, exp.Table) and cte_in_scope(item) is None):
+            return gives
+        repeated = any(
+            relation_gives(item, _named(name), self.columns_of, any_case=True) is not False
+            for name in _names_numbered(column.name)
+        )
+        return None if repeated else False
 
     def _column(self, column: "exp.Column", read: frozenset[int] = frozenset()) -> _Ids:
         """What ``column`` holds: of the relation its qualifier names, else of the nearest that
@@ -697,7 +741,6 @@ class _RuleReads:  # REQ-1893, REQ-2401
 
         from provisa.compiler.cte_utils import (  # noqa: PLC0415
             folded_identifier,
-            relation_gives,
             relation_name,
             relation_named,
             relations_around,
@@ -708,11 +751,15 @@ class _RuleReads:  # REQ-1893, REQ-2401
             if item is None:  # a name nothing here answers to
                 return _Ids(self.within)
             if isinstance(column.this, exp.Star):
-                return _Ids(self._any_of(item, read).of)
-            return self._item(item, column.name, read)
+                replaced = column.this.args.get("replace") or []
+                held = [self._any_of(item, read), *(self._value(v, read) for v in replaced)]
+                return _Ids(_either(held).of)
+            own = self._item(item, column.name, read)
+            fields = self._fields(column, item, read)
+            return _either([own, *fields]) if fields else own
         found: list[_Ids] = []
         for item in relations_around(column):
-            gives = relation_gives(item, column, self.columns_of, any_case=True)
+            gives = self._gives(item, column)
             if gives is not False:
                 found.append(self._item(item, column.name, read))
             if gives:
@@ -726,14 +773,43 @@ class _RuleReads:  # REQ-1893, REQ-2401
                 if relation_name(item) == name
             ]
             found += self._outputs_named(column, read)
-        return _either(found)
+        ordered = column.find_ancestor(exp.Order)
+        if not found and ordered is not None and column.name.lower() == "all":
+            if isinstance(ordered.parent, exp.Query):  # ORDER BY ALL: each of its outputs
+                return self._outputs(ordered.parent, read)
+        return _either(found) if found else _Ids(self.within)
+
+    def _fields(self, column: "exp.Column", item: "exp.Expr", read: frozenset[int]) -> list[_Ids]:
+        """What ``column``, qualified by the name of the relation ``item``, holds where an engine
+        may read it as a field instead: ``t.id`` of a column ``t`` that a query nearer than the one
+        that reads ``item`` gives, and ``d.t.id`` of the column ``t`` of a relation ``d``."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import (  # noqa: PLC0415
+            folded_identifier,
+            relation_name,
+            relations_around,
+        )
+
+        around, reader = list(relations_around(column)), item.find_ancestor(exp.Select)
+        nearer = around[: next(n for n, relation in enumerate(around) if relation is item)]
+        held = [(r, "table") for r in nearer if r.find_ancestor(exp.Select) is not reader]
+        for part, field_of in (("db", "table"), ("catalog", "db")):
+            if (said := column.args.get(part)) is not None:
+                name = folded_identifier(said)
+                held += [(r, field_of) for r in around if relation_name(r) == name]
+        return [
+            _Ids(self._item(relation, column.args[part].name, read).of)
+            for relation, part in held
+            if self._gives(relation, exp.column(column.args[part].copy())) is not False
+        ]
 
     def _outputs_named(
         self, column: "exp.Column", read: frozenset[int], *, ordered: bool = False
     ) -> list[_Ids]:
-        """What the outputs ``column`` may name hold: an ORDER BY reads its query's by name before
-        a relation's column (``ordered``: those alone), and an engine may let any other clause
-        read one where no relation gives the name."""
+        """What the outputs ``column`` may name hold: an ORDER BY or a HAVING reads its query's by
+        name before a relation's column (``ordered``: those alone), and an engine may let any
+        other clause read one where no relation gives the name."""
         from sqlglot import exp  # noqa: PLC0415
 
         name, found = column.name.lower(), []
@@ -742,7 +818,7 @@ class _RuleReads:  # REQ-1893, REQ-2401
             if isinstance(node, exp.SetOperation) and below.arg_key == "order":
                 found.append(self._output(node, name, read))
             elif isinstance(node, exp.Select) and (
-                below.arg_key == "order"
+                below.arg_key in ("order", "having")
                 or (not ordered and below.arg_key not in ("from_", "with_"))
             ):
                 found += [
@@ -778,13 +854,18 @@ class _RuleReads:  # REQ-1893, REQ-2401
         elif id(item) in self.restated:
             of = frozenset({id(item)})
             numbering = NUMBERING[self.restated[id(item)]["table_name"]].get(name.lower())
-            return _Ids(of) if renamed else _Ids(of, numbering) if numbering else _Ids()
+            if renamed or numbering is None:
+                known = not renamed and self._gives(item, _named(name))
+                return _Ids() if known else _Ids(of)
+            return _Ids(of, numbering)
         elif not isinstance(item.this, exp.Identifier):  # a function's rows
             return _Ids(self.within)
         else:
             cte = cte_in_scope(item)
-            if cte is None or id(cte) in read:
+            if cte is None:  # an ordinary table: no commit numbers it
                 return _Ids()
+            if id(cte) in read:
+                return self._again(cte, read)
             query, read = cte.this, read | {id(cte)}
             renamed = renamed or _names_columns(cte)
         # ``t(a, b)``: named by position, so each of its outputs may be the one.
@@ -803,12 +884,21 @@ class _RuleReads:  # REQ-1893, REQ-2401
             if id(item) in self.restated:
                 return _Ids(frozenset({id(item)}))
             cte = cte_in_scope(item)
-            if cte is None or id(cte) in read:
+            if cte is None:  # an ordinary table: no commit numbers it
                 return _Ids()
+            if id(cte) in read:
+                return self._again(cte, read)
             return self._outputs(cte.this, read | {id(cte)})
         if isinstance(item.this, exp.Query):
             return self._outputs(item.this, read)
         return _Ids(self.within)
+
+    def _again(self, cte: "exp.CTE", read: frozenset[int]) -> _Ids:
+        """What the recursive ``cte``, read while it is being read, holds: whatever any output of it
+        does, each turn of it giving the next its columns in any order. What it reads of itself in
+        those adds nothing to them."""
+        again = -id(cte)
+        return _Ids() if again in read else self._outputs(cte.this, read | {again})
 
     def _output(self, query: "exp.Expr", name: str, read: frozenset[int]) -> _Ids:
         """What the output ``name`` of ``query`` holds, in each branch of a set operation. Where
@@ -817,42 +907,75 @@ class _RuleReads:  # REQ-1893, REQ-2401
 
         branches = _branches(query)
         first = branches[0]
+        if not isinstance(first, exp.Select) or self._numbered(first, name):
+            return self._outputs(query, read)
         positions = self._positions(query, read)
         if positions is not None:
-            assert isinstance(first, exp.Select), "a query of known outputs is of SELECTs"
-            named = [output.alias_or_name.lower() for output in first.expressions]
-            if name.lower() in named:
-                return positions[named.index(name.lower())]
-        elif len(branches) == 1 and isinstance(first, exp.Select):
+            # The first of each spelling: an engine that tells letter cases apart reads its own.
+            named: dict[str, _Ids] = {}
+            for output, held in zip(first.expressions, positions, strict=True):
+                said = _said(output)
+                if said is not None and said.lower() == name.lower():
+                    named.setdefault(said, held)
+            if named:
+                return _either(named.values())
+        elif len(branches) == 1:
             return self._starred(first, name, read)
         return self._outputs(query, read)
 
-    def _starred(self, select: "exp.Select", name: str, read: frozenset[int]) -> _Ids:
-        """What the output ``name`` of ``select``, one of whose outputs is a ``*``, holds."""
+    def _numbered(self, select: "exp.Select", name: str) -> bool:
+        """Whether ``name`` may be one an engine gives a repeated output of ``select``: ``id_1``,
+        where two of them are ``id``."""
         from sqlglot import exp  # noqa: PLC0415
 
-        from provisa.compiler.cte_utils import relation_gives  # noqa: PLC0415
+        from provisa.compiler.cte_utils import relation_named  # noqa: PLC0415
 
-        column = exp.column(exp.to_identifier(name, quoted=True))
+        for base in _names_numbered(name):
+            column, given = _named(base), 0
+            for output in select.expressions:
+                if not output.is_star:
+                    said = _said(output)
+                    given += said is not None and said.lower() == base.lower()
+                elif isinstance(output, exp.Column) and relation_named(output) is None:
+                    given += 1  # the fields of a value, whichever they are
+                else:
+                    items = _items_of_star(select, output)
+                    given += sum(self._gives(item, column) is not False for item in items)
+            if given > 1:
+                return True
+        return False
+
+    def _starred(self, select: "exp.Select", name: str, read: frozenset[int]) -> _Ids:
+        """What the output ``name`` of ``select``, whose outputs are not known by position, holds.
+        Any of them may be the one where a ``*`` changes its columns (EXCEPT, REPLACE, RENAME) or
+        is of no relation (the fields of a value), and where none is known to have the name."""
+        from sqlglot import exp  # noqa: PLC0415
+
+        from provisa.compiler.cte_utils import relation_named  # noqa: PLC0415
+
+        column = _named(name)
         found: list[_Ids] = []
         for output in select.expressions:
             if not output.is_star:
-                if output.alias_or_name.lower() == name.lower():
+                said = _said(output)
+                if said is not None and said.lower() == name.lower():
                     found.append(self._value(output, read))
                 continue
             star = output.this if isinstance(output, exp.Column) else output
-            if any(star.args.values()):  # EXCEPT, REPLACE or RENAME
+            of_a_value = isinstance(output, exp.Column) and relation_named(output) is None
+            if of_a_value or any(star.args.values()):
                 return self._outputs(select, read)
             found += [
                 self._item(item, name, read)
                 for item in _items_of_star(select, output)
-                if relation_gives(item, column, self.columns_of, any_case=True) is not False
+                if self._gives(item, column) is not False
             ]
-        return _either(found)
+        return _either(found) if found else self._outputs(select, read)
 
     def _positions(self, query: "exp.Expr", read: frozenset[int]) -> list[_Ids] | None:
         """What each output of ``query`` holds, by position, in every branch of a set operation.
-        None where they are not known by position: a ``*``, VALUES, a set operation by name."""
+        None where they are not known by position: a ``*``, an output that may be several columns,
+        VALUES, a set operation by name."""
         from sqlglot import exp  # noqa: PLC0415
 
         branches = _branches(query)
@@ -860,7 +983,7 @@ class _RuleReads:  # REQ-1893, REQ-2401
         if (
             len(selects) < len(branches)
             or len({len(select.expressions) for select in selects}) > 1
-            or any(output.is_star for select in selects for output in select.expressions)
+            or any(_may_be_several(output) for select in selects for output in select.expressions)
             or any(node.args.get("by_name") for node in query.find_all(exp.SetOperation))
         ):
             return None
@@ -893,6 +1016,74 @@ def _items_of_star(select: "exp.Select", star: "exp.Expr") -> "list[exp.Expr]":
 
     named = relation_named(star) if isinstance(star, exp.Column) else None
     return relations_starred(select) if named is None else [named]
+
+
+def _spreads(node: "exp.Expr") -> bool:
+    """Whether ``node`` stands for columns its query does not name: ``COLUMNS('regex')``, or a ``*``
+    in an expression (``* LIKE 'i%'``, ``f(*)``). Not one that is an output, ``t.*``, or that of
+    ``COUNT(*)``, which reads no column."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    if isinstance(node, exp.Columns):
+        return True
+    plain_star = (exp.Select, exp.Column, exp.Count, exp.Columns)
+    return isinstance(node, exp.Star) and not isinstance(node.parent, plain_star)
+
+
+def _may_be_several(output: "exp.Expr") -> bool:
+    """Whether ``output`` may give its query more than one column, or none: a ``*``, a pattern
+    (:func:`_spreads`), or a value unnested, a struct's fields each being one."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    return (
+        output.is_star
+        or isinstance(_unwrapped(output), (exp.Explode, exp.Unnest))
+        or any(_spreads(node) for node in output.walk())
+    )
+
+
+def _said(output: "exp.Expr") -> str | None:
+    """The name ``output`` says it has: its alias, or that of the column or field it is. None for
+    any other expression, which each engine names as it likes."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    if isinstance(output, exp.Alias):
+        return output.alias
+    value = _unwrapped(output)
+    return value.name if isinstance(value, (exp.Column, exp.Dot)) else None
+
+
+def _named(name: str) -> "exp.Column":
+    """A column called ``name``, as written."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    return exp.column(exp.to_identifier(name, quoted=True))
+
+
+def _names_numbered(name: str) -> list[str]:
+    """The names an engine that tells repeated columns apart by a number may have made ``name`` of:
+    ``id_1`` and ``id`` for ``id_1_1``."""
+    found = []
+    while numbered := re.fullmatch(r"(.+)_[0-9]+", name, re.DOTALL):
+        name = numbered[1]
+        found.append(name)
+    return found
+
+
+def _positions_grouped(group: "exp.Group") -> list[int]:
+    """The outputs ``group`` groups by position, from 0, those in a grouping set, a ROLLUP or a CUBE
+    of it among them."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    sets = (exp.GroupingSets, exp.Rollup, exp.Cube, exp.Tuple, exp.Paren)
+    keys = [key for arg in group.args.values() if isinstance(arg, list) for key in arg]
+    at = []
+    for key in keys:  # grows as it is read
+        if isinstance(key, sets):
+            keys += [key.this] if isinstance(key, exp.Paren) else key.expressions
+        elif isinstance(key, exp.Literal) and key.is_int:
+            at.append(int(key.this) - 1)
+    return at
 
 
 def _names_columns(item: "exp.Expr") -> bool:
