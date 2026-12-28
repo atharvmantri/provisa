@@ -2332,10 +2332,18 @@ async def _llm_configured(state: Any) -> tuple[bool, str]:
     return True, ""
 
 
+async def turn_configured(state: Any, named: tuple[str, str] | None) -> tuple[bool, str]:
+    """Whether a turn can be answered, and what is missing when it cannot: by the provider and
+    model an agent's model step names (REQ-2479), else by the organization's."""
+    return await (_llm_configured(state) if named is None else vendor_usable(state, named[0]))
+
+
 async def vendor_usable(state: Any, vendor: str) -> tuple[bool, str]:
     """Whether the acting org has what a call to ``vendor`` needs (a named vendor's key, or a
     custom endpoint's key and address), and what is missing when it has not."""
     import os
+
+    from aisuite.provider import ProviderFactory
 
     cfg = await _effective_config(state)
     endpoints = {
@@ -2357,6 +2365,9 @@ async def vendor_usable(state: Any, vendor: str) -> tuple[bool, str]:
             # reporting it as the latter hides exactly the information needed to fix it.
             key_env = endpoint.get("api_key_env")
             return False, f"the {vendor!r} endpoint's {key_env} could not be resolved: {exc}"
+    elif vendor not in ProviderFactory.get_supported_providers():
+        # An endpoint since removed or switched off, or a name that never was a provider.
+        return False, f"there is no enabled AI endpoint or provider named {vendor!r}"
     elif vendor == "google" and not many_organisations():
         # REQ-1797: aisuite's Google provider is Vertex AI, not the simpler Gemini API-key auth —
         # it needs a GCP project + service-account credentials, not one key. They are the
@@ -4880,9 +4891,7 @@ async def run_chat(
 
     # REQ-2479: the provider the agent's model step names; the organization's when it names none.
     named = None if agent is None else agent.model_named()
-    configured, reason = await (
-        _llm_configured(state) if named is None else vendor_usable(state, named[0])
-    )
+    configured, reason = await turn_configured(state, named)
     if not configured:
         yield {
             "type": "error",

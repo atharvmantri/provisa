@@ -97,6 +97,11 @@ _TAKES: dict[str, dict[str, str]] = {
 }
 
 
+def plan_of(agent: Mapping[str, Any]) -> list[PlanStep]:
+    """The steps of an agent's definition (REQ-2479)."""
+    return TypeAdapter(list[PlanStep]).validate_python(agent["plan"])
+
+
 def _field(block: Any, name: str) -> Any:
     """A content block's field: a plain dict as the browser sends it, or the SDK's own object."""
     return block.get(name) if isinstance(block, Mapping) else getattr(block, name, None)
@@ -294,7 +299,7 @@ class AgentTurn:
         return [LayoutBlock.model_validate(b) for b in self.served.agent["layout"]]
 
     def _plan(self) -> list[PlanStep]:
-        return TypeAdapter(list[PlanStep]).validate_python(self.served.agent["plan"])
+        return plan_of(self.served.agent)
 
     def model_named(self) -> tuple[str, str] | None:
         """The provider and model its model step names (REQ-2479); None, the organization's."""

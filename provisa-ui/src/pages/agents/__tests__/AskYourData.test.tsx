@@ -128,7 +128,7 @@ let turns: Turn[];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
+  if (url.includes("/admin/mcp/chat/status?agent=")) return json({ configured: true, reason: "" });
   if (url.endsWith("/admin/mcp-server")) return json({ enabled: false, url: null });
   if (url.endsWith(`/admin/agents/${NAME}`))
     return json({

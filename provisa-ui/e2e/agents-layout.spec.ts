@@ -130,7 +130,7 @@ for (const width of [1280, 1900]) {
     expect(saved.status(), await saved.text()).toBe(200);
 
     let turn = 0;
-    await page.route("**/admin/mcp/chat/status", (route) =>
+    await page.route("**/admin/mcp/chat/status*", (route) =>
       route.fulfill({ json: { configured: true, reason: "" } }),
     );
     await page.route("**/admin/mcp/chat", (route) => {

@@ -14,7 +14,7 @@ import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { RestrictedToCell } from "../../components/RestrictedToCell";
 import { RestrictedToInherited } from "../../components/RestrictedToInherited";
-import type { RoleNode } from "../../components/restrictedToRoles";
+import { allInheritingRoles, type RoleNode } from "../../components/restrictedToRoles";
 import { withChosen } from "./agentDraft";
 
 /** Who may use the agent: read, the topmost roles, each opening to those inheriting from it; edited,
@@ -33,29 +33,33 @@ export function RolesField({
 }) {
   const { t } = useTranslation();
   const read = useFormRead();
-  return (
-    // Edited, the hint is the control's own: the cell holds the inherited roles beside it.
-    <FormField size="medium" hint={read ? t("agents.rolesHint") : undefined}>
-      {read ? (
+  if (read)
+    return (
+      <FormField size="medium" hint={t("agents.rolesHint")}>
         <ReadRow
           label={t("agents.roles")}
           value={
             <RestrictedToCell entries={value} roles={roles} testId="agent-roles" showDefault />
           }
         />
-      ) : (
-        <>
-          <MultiSelect
-            label={t("agents.roles")}
-            description={t("agents.rolesHint")}
-            required
-            options={withChosen(choices, value)}
-            value={value}
-            onChange={onChange}
-          />
+      </FormField>
+    );
+  return (
+    <>
+      <FormField size="medium" hint={t("agents.rolesHint")}>
+        <MultiSelect
+          label={t("agents.roles")}
+          required
+          options={withChosen(choices, value)}
+          value={value}
+          onChange={onChange}
+        />
+      </FormField>
+      {allInheritingRoles(value, roles).length > 0 && (
+        <FormField size="full">
           <RestrictedToInherited value={value} roles={roles} testId="agent-roles-inherited" />
-        </>
+        </FormField>
       )}
-    </FormField>
+    </>
   );
 }

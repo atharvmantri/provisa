@@ -29,6 +29,7 @@ from provisa.agents.plan import ModelStep, model_named
 from provisa.api.admin import agents_admin, ai_models_router
 from provisa.api.errors import ApiError
 from provisa.api.mcp import chat as chat_mod
+from provisa.api.mcp import status as status_mod
 from provisa.core import org_secrets
 from provisa.core.org_secrets import AI_KEY_ENV
 from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
@@ -143,6 +144,41 @@ async def test_a_provider_that_is_not_set_up_is_refused_and_no_other_answers(
     assert [e["type"] for e in events] == ["error", "done"]
     assert "names the provider 'openai', which is not set up" in events[0]["error"]
     assert asked == {}
+
+
+@pytest.mark.parametrize("endpoints", [[], [{**GATEWAY, "enabled": False}]])
+async def test_a_step_whose_endpoint_is_gone_or_off_is_refused_by_name(
+    deployment, monkeypatch, endpoints
+):
+    monkeypatch.setenv("GATEWAY_KEY", "k")
+    deployment("anthropic", chat="claude-opus-4-8", endpoints=endpoints)
+    asked = _install_fake_aisuite(monkeypatch, [])
+    events = await _say(_turn(contract=None, plan=_step(provider="gateway", model="llama")))
+    assert [e["type"] for e in events] == ["error", "done"]
+    assert "names the provider 'gateway', which is not set up" in events[0]["error"]
+    assert "no enabled AI endpoint or provider named 'gateway'" in events[0]["error"]
+    assert asked == {}
+
+
+async def test_whether_the_page_can_chat_is_asked_of_the_steps_provider(deployment, monkeypatch):
+    """The organization has no model of its own, and one agent names a provider that is set up."""
+    monkeypatch.setenv("GATEWAY_KEY", "k")
+    deployment(endpoints=[GATEWAY])
+    held = {
+        "own": _agent(plan=_step(provider="gateway", model="llama")),
+        "organizations": _agent(plan=_step()),
+        "missing": _agent(plan=_step(provider="openai", model="gpt-x")),
+    }
+
+    async def _held(_role: Any, name: str) -> dict:
+        return held[name]
+
+    monkeypatch.setattr(agents_admin, "agent_to_use", _held)
+    monkeypatch.setattr(status_mod, "acting_role_of_request", lambda _request: "r")
+    monkeypatch.setattr(status_mod, "has_capability_request", lambda _request, _right: False)
+    monkeypatch.setattr(app_mod, "state", SimpleNamespace())
+    answered = {n: (await status_mod.mcp_chat_status(None, n))["configured"] for n in held}
+    assert answered == {"own": True, "organizations": False, "missing": False}
 
 
 async def test_a_helper_of_the_turn_is_answered_by_the_same_model(deployment, monkeypatch):
