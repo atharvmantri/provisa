@@ -403,6 +403,9 @@ _CREATE_ONLY = {
     "agent_setting_values": "user_id agent_name setting value",
     "api_endpoints": "id source_id path method table_name columns ttl created_at",
     "api_sources": "id type base_url spec_url auth created_at",
+    "bi_proposals": (
+        "id source_id model kind name payload unresolved status decided_by decided_at created_at"
+    ),
     "calendars": (
         "name version base_system tz fiscal_anchor_month fiscal_anchor_day retail_anchor "
         "week_start holidays weekend created_at"
@@ -640,6 +643,7 @@ _CREATE_ONLY = {
     "table_write_grants": (
         "id table_id role_id operation columns rows_expr check_expr presets tenant_id"
     ),
+    "table_write_marks": "table_id mark",
     "tag_assignments": (
         "id tag_id object_type source_id table_id column_name relationship_id object_key"
     ),

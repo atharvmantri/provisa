@@ -235,6 +235,8 @@
     "imageCommand": "命令",
     "imageCommandHint": "代理的命令之一，返回一张图片。",
     "widget_image": "图片",
-    "shippedNote": "Provisa 随附此代理作为示例，因此无法更改。请复制它来创建您自己的代理。"
+    "shippedNote": "Provisa 随附此代理作为示例，因此无法更改。请复制它来创建您自己的代理。",
+    "sites": "可嵌入的网站",
+    "sitesHelp": "每行一个地址，例如 https://app.example.com。未列出任何地址时，其他网站都无法显示它。"
   }
 }

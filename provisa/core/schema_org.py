@@ -616,6 +616,8 @@ agents = Table(
     Column("views", JSON, nullable=False, default=list, server_default="[]"),
     # REQ-2478: what its author declares of it as a command (core.command_hints).
     Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-2468: the sites its chat may be embedded in.
+    Column("sites", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in

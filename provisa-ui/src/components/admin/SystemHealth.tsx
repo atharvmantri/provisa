@@ -10,7 +10,8 @@
 
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Box, Group, Table, Text } from "@mantine/core";
+import { Box, Group, Table } from "@mantine/core";
+import { PageLoading } from "../PageLoading";
 import { useSystemHealth } from "../../hooks/useAdminOpsQueries";
 import { CopyButton } from "../CopyButton";
 import { ListTable, ListRow } from "../list/ListTable";
@@ -58,7 +59,7 @@ export function SystemHealth() {
     return () => clearInterval(interval);
   }, [refetch]);
 
-  if (!health) return <Text>{t("systemHealth.loading")}</Text>;
+  if (!health) return <PageLoading message={t("systemHealth.loading")} />;
 
   return (
     <ListTable minWidth={640}>
