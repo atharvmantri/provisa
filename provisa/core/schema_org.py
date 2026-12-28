@@ -3293,7 +3293,8 @@ graph_sessions = Table(
 # REQ-2446: STATE, not model -- the write statements that built each principal's graph session, one
 # row each in the order they ran (``id``: they are written under the session's exclusive lock),
 # appended by the statement and deleted when the session ends. ``params``: each parameter the
-# statement names, as the Cypher literal of the value it was run with (``provisa.cypher.script``).
+# statement names, as the Cypher literal of the value it was run with (``provisa.cypher.script``),
+# as JSON. Both encrypted at rest, as query_audit_log's text is (REQ-689).
 # Read and written only by ``provisa.api.graph_session``; never copied to another environment
 # (``env_classes``).
 graph_session_statements = Table(
@@ -3301,8 +3302,8 @@ graph_session_statements = Table(
     metadata,
     Column("id", BigInteger(), primary_key=True, autoincrement=True),
     Column("user_id", Text, nullable=False),
-    Column("statement", Text, nullable=False),
-    Column("params", JSON, nullable=False),
+    Column("statement", LargeBinary, nullable=False),
+    Column("params", LargeBinary, nullable=False),
     Index("idx_graph_session_statements_user", "user_id", "id"),
 )
 

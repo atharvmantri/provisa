@@ -483,6 +483,8 @@ export interface GoldenRecords {
   views: GoldenRecordView[];
   hidden_count: number;
   domains: string[];
+  /** The entity has records to adopt: its stored ones, whatever this server has refreshed. */
+  built: boolean;
 }
 
 export const fetchGoldenRecords = (name: string) =>

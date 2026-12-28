@@ -279,7 +279,8 @@ async function served(page: Page) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: ["finance"] } }),
+    (route) =>
+      route.fulfill({ json: { views: [], hidden_count: 0, domains: ["finance"], built: true } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/record",
