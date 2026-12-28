@@ -1134,9 +1134,11 @@ def test_a_native_projection_takes_the_sessions_own_labels_and_types(server, row
     try:
         rows(
             server,
-            "MATCH (ann:People {name: 'ann'}), (bo:People {name: 'bo'}) "
-            "CREATE (ann)-[:ROAD]->(a:Stop {name: 'a'})-[:ROAD]->(:Stop {name: 'b'}), "
-            "(bo)-[:ROAD]->(a)",
+            "MATCH (ann:People {name: 'ann'}) "
+            "CREATE (ann)-[:ROAD]->(:Stop {name: 'a'})-[:ROAD]->(:Stop {name: 'b'})",
+        )
+        rows(
+            server, "MATCH (bo:People {name: 'bo'}), (a:Stop {name: 'a'}) CREATE (bo)-[:ROAD]->(a)"
         )
         (made,) = rows(
             server,
