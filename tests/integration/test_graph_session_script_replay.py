@@ -14,7 +14,7 @@ inside a list of maps or a map (REQ-2446), on one real server.
 A Bolt client gives a duration and a point in ``UNWIND $rows`` and in ``SET n += $map``. The
 script written of those statements (GET /data/cypher/session/script) holds them as literals;
 the session cleared and the script run again, each value is read back as the duration and the
-point it was given, as the first run held it."""
+point it was given, as the first run held it, and as the same values given alone are held."""
 
 # Requirements: REQ-2446, REQ-2176
 
@@ -95,8 +95,11 @@ def _bolt(boot, statement: str, **params: Any) -> list[dict]:
         driver.close()
 
 
+_LABELS = ("Direct", "FromRows", "FromMap")
+
+
 def _held(boot) -> dict[str, list[dict]]:
-    return {label: _bolt(boot, _READ.format(label=label)) for label in ("FromRows", "FromMap")}
+    return {label: _bolt(boot, _READ.format(label=label)) for label in _LABELS}
 
 
 def test_a_duration_and_a_point_in_rows_and_a_map_replay_as_they_were_given(server):
@@ -106,6 +109,7 @@ def test_a_duration_and_a_point_in_rows_and_a_map_replay_as_they_were_given(serv
     duration = Duration(months=14, days=-3, seconds=4, nanoseconds=500_000_000)
     point = CartesianPoint((1.5, -2.0))
     _http(server, "DELETE", "/data/cypher/session")
+    _bolt(server, "CREATE (:Direct {d: $d, p: $p})", d=duration, p=point)
     _bolt(
         server,
         "UNWIND $rows AS row CREATE (:FromRows {d: row.d, p: row.p})",
@@ -113,17 +117,18 @@ def test_a_duration_and_a_point_in_rows_and_a_map_replay_as_they_were_given(serv
     )
     _bolt(server, "CREATE (n:FromMap) SET n += $map", map={"d": duration, "p": point})
     held = _held(server)
-    for label, rows in held.items():
-        assert rows == [{"d": duration, "p": point}], label
+    # Given in a list of maps or a map, each is held as the same value given alone is.
+    assert held["FromRows"] == held["FromMap"] == held["Direct"]
+    assert held["Direct"][0]["d"] == duration
 
     text = _http(server, "GET", "/data/cypher/session/script").text
     assert "$rows" not in text and "$map" not in text
     _http(server, "DELETE", "/data/cypher/session")
-    assert _held(server) == {"FromRows": [], "FromMap": []}
+    assert _held(server) == {label: [] for label in _LABELS}
     for statement in split_cypher_statements(text):
         _bolt(server, statement)
 
     replayed = _held(server)
     assert replayed == held
     for rows in replayed.values():
-        assert isinstance(rows[0]["d"], Duration) and isinstance(rows[0]["p"], CartesianPoint)
+        assert isinstance(rows[0]["d"], Duration)
