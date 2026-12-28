@@ -126,12 +126,12 @@ async def test_the_preview_sends_the_login_the_source_holds(login, sent):
     [
         (
             (_USER_REF, _PASS_REF),
-            "Neo4j refused the login of source 'graph': check its username and password",
+            "Neo4j refused the login of source 'graph': correct it in the source's settings",
         ),
         (
             ("", ""),
             "the Neo4j of source 'graph' asks for a login and the source has none: "
-            "give it a username and password",
+            "add one in the source's settings",
         ),
     ],
     ids=["wrong", "none"],

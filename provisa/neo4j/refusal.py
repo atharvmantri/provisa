@@ -30,7 +30,8 @@ _OF_THE_STATEMENT = "Neo.ClientError.Statement.SyntaxError"
 
 class Neo4jLoginRefused(ValueError):  # REQ-295
     """A Neo4j did not take the login its source holds, or asks for one the source has none of.
-    Names the source, never the address or any part of the login."""
+    Names the source, never the address or any part of the login. Its wording has no word for a
+    credential: redaction hides a quoted name beside one (REQ-2087), the source's here."""
 
 
 def login_refused(source_id: str, response: httpx.Response) -> Neo4jLoginRefused | None:
@@ -39,11 +40,11 @@ def login_refused(source_id: str, response: httpx.Response) -> Neo4jLoginRefused
         return None
     if "authorization" in response.request.headers:
         return Neo4jLoginRefused(
-            f"Neo4j refused the login of source {source_id!r}: check its username and password"
+            f"Neo4j refused the login of source {source_id!r}: correct it in the source's settings"
         )
     return Neo4jLoginRefused(
         f"the Neo4j of source {source_id!r} asks for a login and the source has none: "
-        "give it a username and password"
+        "add one in the source's settings"
     )
 
 

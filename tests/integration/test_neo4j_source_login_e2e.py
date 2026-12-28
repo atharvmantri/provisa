@@ -306,7 +306,7 @@ _ROUTER_SOURCE = "neo4j_login_router_it"
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def router_plane(tenant_db, platform_admin_db, monkeypatch):
-    """The org's model store the REST router writes to."""
+    """The org's model store the REST router writes to, laid out."""
     from provisa.api import org_runtime
     from provisa.api.admin import neo4j_router
     from provisa.api.app import state
@@ -315,14 +315,15 @@ async def router_plane(tenant_db, platform_admin_db, monkeypatch):
         """No model is in force in this process, so no move is counted against one."""
 
     await init_schema(tenant_db, _SCHEMA_SQL)
-    monkeypatch.setattr(state, "model_db", tenant_db)
+    model_db = tenant_db.laying_out("org_default")
+    monkeypatch.setattr(state, "model_db", model_db)
     monkeypatch.setattr(state, "api_sources", {})
     monkeypatch.setattr(org_runtime, "count_source_moves", _uncounted)
     monkeypatch.setattr(neo4j_router, "require_capability_request", lambda _r, _c: None)
     monkeypatch.setenv("NEO4J_LOGIN_IT_PASSWORD", _PASSWORD)
     monkeypatch.setenv("NEO4J_LOGIN_IT_BAD", _WRONG)
-    yield tenant_db
-    async with tenant_db.acquire() as conn:
+    yield model_db
+    async with model_db.acquire() as conn:
         await conn.execute(f"DELETE FROM api_sources WHERE id = '{_ROUTER_SOURCE}'")
 
 
