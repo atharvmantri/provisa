@@ -43,6 +43,7 @@ import pytest_asyncio
 import yaml
 
 from provisa.core.db import init_schema
+from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_neo4j]
 
@@ -51,7 +52,7 @@ _SCHEMA_SQL = (_REPO / "provisa" / "core" / "schema.sql").read_text()
 _ROLE = "org_admin"
 _ORG = "neo4j_login_e2e"
 _USER = "neo4j"
-_PASSWORD = f"graph-{uuid.uuid4().hex}"
+_PASSWORD = masked(f"graph-{uuid.uuid4().hex}")
 _VAULTED = "${secret:graph_login}"
 _WRONG = f"other-{uuid.uuid4().hex}"
 _LABEL = "LoginAdopter"
