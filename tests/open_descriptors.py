@@ -1,0 +1,29 @@
+"""The descriptors a test process holds open that are not regular files: sockets, pipes, an event
+loop's epoll, eventfd and io_uring. A test process past 1,024 of them fails in every later test
+whose client waits with select() (redis-py does), so a test that starts servers checks that it
+leaves none of these open (the Compiled Build lane, 2026-12-23)."""
+
+from __future__ import annotations
+
+import gc
+import os
+import stat
+
+
+def open_not_files() -> set[tuple[int, int, int]]:
+    """Each such descriptor as (number, device, inode), so one closed and another opened under
+    its number are told apart. A regular file, such as a port lease's, is left out: it is held
+    for the process. Read once the collector has run: an object in a reference cycle (the
+    compiled listener's front, which its protocol class names) closes its descriptors when the
+    collector frees it."""
+    gc.collect()
+    held = set()
+    for name in os.listdir("/dev/fd"):
+        try:
+            found = os.fstat(int(name))
+        except OSError:
+            # The listing's own descriptor of /dev/fd is in what it lists, and closed by now.
+            continue
+        if not stat.S_ISREG(found.st_mode):
+            held.add((int(name), found.st_dev, found.st_ino))
+    return held

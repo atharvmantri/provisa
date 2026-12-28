@@ -18,7 +18,6 @@ worker lets the kernel spread connections, as it already does for pgwire, gRPC, 
 from __future__ import annotations
 
 import asyncio
-import gc
 import http.client
 import json
 import socket
@@ -27,12 +26,12 @@ import sys
 import threading
 import time
 
-import psutil
 import pytest
 
 from provisa.api import http_listener
 from provisa.api.http_listener import WorkerHttpListener, configured_address
 from provisa.core.port_lease import lease_port
+from tests.open_descriptors import open_not_files
 
 
 def _app(name: str, delay: float = 0.0):
@@ -110,25 +109,14 @@ def workers():
             w.stop()
 
 
-def _descriptors_not_files() -> int:
-    """This process's open descriptors that are not regular files: sockets, pipes, an event
-    loop's epoll and self-pipe. A port lease's file is a regular file, held for the process.
-    Counted once the collector has run: the compiled listener's front is in a reference cycle
-    (its protocol class names it), so its descriptor to the listener's thread is closed when the
-    collector frees it, not when the server stops."""
-    gc.collect()
-    held = psutil.Process()
-    return held.num_fds() - len(held.open_files())
-
-
 def test_a_stopped_worker_leaves_no_descriptor_open():
     """A test process starts many of these workers; each one's loop left open counts toward
     select()'s 1,024 descriptors in every later test of the process."""
     _Worker("w0", lease_port()).stop()  # what one start opens once per process
-    before = _descriptors_not_files()
+    before = open_not_files()
     for n in range(3):
         _Worker(f"w{n + 1}", lease_port()).stop()
-    assert _descriptors_not_files() == before
+    assert open_not_files() - before == set()
 
 
 def test_a_worker_serves_the_app_on_its_own_listener(workers):
