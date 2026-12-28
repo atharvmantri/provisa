@@ -97,6 +97,38 @@ export interface AgentContract {
   results: AgentResultDeclared[];
 }
 
+/** What a step is given: a value written as it is, or one of the ask, a setting or an earlier
+ *  step's rows. */
+export type StepGiven =
+  | string
+  | number
+  | boolean
+  | null
+  | { ask: string }
+  | { setting: string }
+  | { step: string; column: string; row?: number };
+
+/** One step of an agent (REQ-2479). A model step that names no provider and model is done by the
+ *  organization's. */
+export type AgentStep = { name: string } & (
+  | { does: "model"; provider?: string; model?: string }
+  | {
+      does: "query";
+      sql: string;
+      params?: StepGiven[];
+      limit?: StepGiven;
+      offset?: StepGiven;
+      gives?: string | null;
+    }
+  | {
+      does: "command";
+      command: string;
+      arguments?: Record<string, StepGiven>;
+      gives?: string | null;
+    }
+  | { does: "text"; text: string; gives: string }
+);
+
 /** An agent as its owners define it. */
 export interface AgentDefinition {
   name: string;
@@ -119,8 +151,8 @@ export interface AgentDefinition {
   views: AgentView[];
   /** The sites it may be embedded in (REQ-2468), as in https://app.example.com. */
   sites: string[];
-  /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
-  plan?: { name: string; does: string }[];
+  /** Its steps, in order. An agent that reasons is one step, done by the model. */
+  plan: AgentStep[];
   /** What its author declares of it as a command (REQ-2478). */
   hints: CommandHints;
   /** What the server knows of it from its calls; an agent not saved yet has none. */
@@ -276,6 +308,16 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   delete body.known;
   delete body.shipped;
   return body as Omit<AgentDefinition, "name" | "uri">;
+}
+
+/** The providers a model step may name: those the organization has set up. */
+export async function fetchModelProviders(): Promise<string[]> {
+  return (await call<{ providers: string[] }>("Model providers", "agent-models")).providers;
+}
+
+/** The models `provider` serves the organization now. */
+export async function fetchProviderModels(provider: string): Promise<string[]> {
+  return (await call<{ models: string[] }>("Models", `agent-models/${at(provider)}`)).models;
 }
 
 /** One agent's definition: the shipped one's too, which an organization copies. */

@@ -93,7 +93,7 @@ let turns: Turn[];
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code });
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json(status);
+  if (url.endsWith("/admin/mcp/chat/status?agent=sales_desk")) return json(status);
   if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions")) return json({ agents: definitions });
   if (url.endsWith("/admin/agents/sales_desk"))

@@ -140,7 +140,7 @@ function rows(at: number, values: Record<string, unknown>) {
 }
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
+  if (url.includes("/admin/mcp/chat/status?agent=")) return json({ configured: true, reason: "" });
   if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions/profitability/pin")) {
     pinned.push(JSON.parse(init!.body as string));
