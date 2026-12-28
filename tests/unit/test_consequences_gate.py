@@ -349,7 +349,6 @@ UNGATED_EXPECTED: frozenset[str] = frozenset(
         "glossary.ground_table",
         "glossary.rename_term",
         "glossary.restore_term",
-        "glossary.retire_due",
         "glossary.set_calculation_method",
         "glossary.set_definition",
         "glossary.set_export_excluded",
