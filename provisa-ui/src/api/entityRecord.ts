@@ -68,6 +68,12 @@ export interface SourceRow extends TableRowNames {
   evidence: MatchEvidence;
 }
 
+/** Where a record is named in scanned text (REQ-2282): the text column, the text and the score. */
+export interface TextMention extends ColumnPlace {
+  text: string;
+  score: number;
+}
+
 export interface EntityRecord {
   entity: string;
   hub_key: string;
@@ -86,6 +92,10 @@ export interface EntityRecord {
     views: AdoptedView[];
   } & Pick<GoldenRecords, "hidden_count" | "domains">;
   sources: SourceRow[];
+  /** As far as the reader may read the texts, the surest first. */
+  mentions: TextMention[];
+  /** The type of name found in text whose names are records of the entity. */
+  text_type: string | null;
 }
 
 /** What went into an entity's records, as the reader may count it. */

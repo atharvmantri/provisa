@@ -662,6 +662,7 @@ _LISTED = {
         }
     ],
     "hidden_sources": 1,
+    "text_type": None,
 }
 
 

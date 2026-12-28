@@ -237,7 +237,15 @@
       "suggested": "建议：{{what}}",
       "aliasTarget": "{{entity}}（{{name}} 的别名）",
       "filterPlaceholder": "筛选名称",
-      "noMatch": "没有符合筛选条件的名称。"
+      "noMatch": "没有符合筛选条件的名称。",
+      "choiceTitle": "为{{type}}选择实体",
+      "choiceWhy": "名为“{{name}}”的术语已存在，因此这些名称正在等待选择。",
+      "choiceHelp": "这些名称将成为现有术语的实体或单独术语的实体的记录。只需选择一次，之后的扫描都会遵循。已关闭的实体不接受新记录。",
+      "choiceLabel": "术语",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})，已关闭",
+      "choiceSeparate": "新术语：{{name}}",
+      "chosen": "此类型的名称现在是 {{entity}} 的记录。"
     },
     "definedTitle": "定义于",
     "newTitle": "新建实体",
@@ -249,6 +257,10 @@
     "pickNoTerm": "没有合适的术语？实体需要先有术语。",
     "pickCreate": "在术语表中创建术语",
     "pickCreateNamed": "在术语表中创建术语“{{name}}”",
-    "goldenRelationships": "随之创建的关系："
+    "goldenRelationships": "随之创建的关系：",
+    "definitionGenerated": "自动生成",
+    "textSource": "文本中发现的名称",
+    "textSourceOf": "在扫描的文本中发现的名称是此实体的记录：{{type}}。",
+    "textHandling": "文本中发现的名称如何处理"
   }
 }

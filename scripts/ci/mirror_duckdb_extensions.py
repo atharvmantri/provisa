@@ -43,6 +43,7 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import duckdb
@@ -52,19 +53,22 @@ import duckdb
 _REQUIRED = {"crypto", "airport"}
 
 
-def _patched():
-    """packaging/duckdb-ext/patched_extensions.py: the extensions Provisa builds patched, each
-    taken from the release its pin names."""
-    path = (
-        Path(__file__).resolve().parents[2] / "packaging" / "duckdb-ext" / "patched_extensions.py"
-    )
-    spec = importlib.util.spec_from_file_location("patched_extensions", path)
+def _packaging(name: str):
+    """packaging/duckdb-ext/<name>.py, which nothing installs."""
+    path = Path(__file__).resolve().parents[2] / "packaging" / "duckdb-ext" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     # Registered before it runs: its dataclass looks its own module up by name.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _patched():
+    """patched_extensions.py: the extensions Provisa builds patched, each taken from the release its
+    pin names."""
+    return _packaging("patched_extensions")
 
 
 def _mirror_patched(out: Path, scratch: Path, raw_version: str, platform: str) -> list[dict]:
@@ -89,6 +93,66 @@ def _mirror_patched(out: Path, scratch: Path, raw_version: str, platform: str) -
                         "required": True, "release": pin.release_tag()})  # fmt: skip
         print(f"  OK   {name:12} ({patched.REPOSITORY}, {pin.release_tag()})")
     return records
+
+
+def _mirror_driver(out: Path, scratch: Path, raw_version: str, platform: str) -> dict:
+    """Build the Rust driver of the engine's kept reads for this platform (REQ-2404,
+    packaging/duckdb-ext/driver_extension.py), sign it, and mirror it beside the patched extensions
+    with the ``provisa`` repository's anchor, which then knows them all. Each of them is LOADed
+    with that anchor, and the driver runs a statement and ends one."""
+    patched, driver = _patched(), _packaging("driver_extension")
+    built, anchor = driver.signed(platform, scratch / "driver", driver.rustc_command())
+    dst_dir = out / raw_version / platform / "repositories" / patched.REPOSITORY
+    both = driver.merged_anchor([dst_dir / patched.ANCHOR, anchor], scratch / "provisa-anchor.json")
+    installs, repositories = scratch / "patched-install", scratch / "patched-repositories"
+    installed, _info = patched.install(driver.NAME, built, both, installs, repositories)
+    _prove_driver(installs, repositories, patched.patched_names())
+    _copy_extension(installed, dst_dir)
+    shutil.copy(both, dst_dir / patched.ANCHOR)
+    print(f"  OK   {driver.NAME:12} ({patched.REPOSITORY})")
+    return {"name": driver.NAME, "repo": patched.REPOSITORY,
+            "file": (dst_dir / installed.name).relative_to(out).as_posix(),
+            "sha256": _sha256(dst_dir / installed.name), "loaded": True,
+            "required": True}  # fmt: skip
+
+
+def _prove_driver(installs: Path, repositories: Path, beside: list[str]) -> None:
+    """The installed driver loads with the ``beside`` extensions, answers a statement, and ends one
+    at an interrupt, on this platform."""
+    from provisa.federation.duckdb_driver import RustDriver
+    from provisa.federation.duckdb_extensions import load_statement
+
+    config = {
+        "extension_directory": str(installs),
+        "extension_repository_directory": str(repositories),
+    }
+    con = duckdb.connect(config=config)
+    try:
+        for name in beside:
+            con.execute(load_statement(name))
+        rust = RustDriver.load(con.cursor(), 1)
+        if rust is None:
+            raise RuntimeError("provisa_driver installed but did not load beside its database")
+        lease = rust.lease()
+        rows = lease.run("SELECT ? + 1 AS n", rust.bound([1])).read_all().to_pylist()
+        if rows != [{"n": 2}]:
+            raise RuntimeError(f"provisa_driver answered {rows}")
+        stop = threading.Timer(1, lease.interrupt)
+        stop.start()
+        try:
+            lease.run(
+                "SELECT count(*) FROM range(100000000000) t(i) WHERE hash(i) = 1", rust.bound([])
+            )
+        except duckdb.InterruptException:
+            pass
+        else:
+            raise RuntimeError("an interrupt did not end provisa_driver's statement")
+        finally:
+            stop.cancel()
+            lease.close()
+            rust.close()
+    finally:
+        con.close()
 
 
 def _extension_list() -> list[str]:
@@ -178,6 +242,7 @@ def main(out: Path) -> int:
     sources = _sources()
     failures: list[str] = []
     records = _mirror_patched(out, scratch, raw_version, platform)
+    records.append(_mirror_driver(out, scratch, raw_version, platform))
     for name in sorted(sources):
         repo = sources[name]
         required = name in _REQUIRED

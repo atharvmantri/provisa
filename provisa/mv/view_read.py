@@ -490,6 +490,7 @@ def semantic_trees(
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
+    from provisa.compiler.served_statements import refuse_standing_pivots  # noqa: PLC0415
     from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -507,6 +508,7 @@ def semantic_trees(
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
+        refuse_standing_pivots(view_sql)
         require_inputs_in_service(view_sql, state)
         require_inputs_registered(view_sql, commands, gov)
         if not _answered_after_governance(view, view_sql_map, state, gov):
@@ -972,30 +974,6 @@ def stored_views_read(tree: "exp.Expr", state: Any) -> tuple[str, ...]:  # REQ-1
     }
     read = {stored.get((table.db, table.name)) for table in tree.find_all(exp.Table)}
     return tuple(sorted(mv_id for mv_id in read if mv_id is not None))
-
-
-def kept_rows_over(
-    relations: Collection[tuple[str, str, str]], state: Any
-) -> "list[exp.Table]":  # REQ-2401
-    """The table that keeps the rows of each view built from one of ``relations`` (each its
-    catalog, schema and name in lower case), directly or through another view: in this region, or
-    the copy of the region that builds it."""
-    from sqlglot import exp  # noqa: PLC0415
-
-    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
-
-    builds = [mv for mv in state.mv_registry.all() if mv.view is not None]
-    definitions, below = _read_through(builds, state)
-    own = _own_definitions(builds, state, definitions)
-    kept: list[exp.Table] = []
-    for mv in builds:
-        bodies = [own[mv.view], *(definitions[nested] for nested in below[mv.view])]
-        read = (table for body in bodies for table in _input_tables(body))
-        if not any((t.catalog.lower(), t.db.lower(), t.name.lower()) in relations for t in read):
-            continue
-        copy = _home_copy(mv.view, state)
-        kept.extend([mv.stored_table()] if copy is None else parsed_view(copy).find_all(exp.Table))
-    return kept
 
 
 def answered_views(

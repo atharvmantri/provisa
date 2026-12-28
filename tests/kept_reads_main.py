@@ -122,21 +122,29 @@ def _counted_served(*args: Any) -> Any:
 served_plan.served = _counted_served
 
 
-#: The statements the DuckDB engine has begun to run (``run_sync``), whoever asked, and those whose
-#: first rows it has found, or that have ended.
+#: The statements the DuckDB engine has begun to run (``run_sync`` and ``run_kept``), whoever asked,
+#: those whose first rows it has found, or that have ended, and those its Rust driver answered.
 _duckdb_runs: collections.Counter[str] = collections.Counter()
-_run_sync = DuckDBFederationRuntime.run_sync
+_run_sync = DuckDBFederationRuntime._run_sync
+_driven = DuckDBFederationRuntime._driven
 
 
-def _counted_run(self: DuckDBFederationRuntime, statement: Any) -> Any:
+def _counted_run(self: DuckDBFederationRuntime, statement: Any, driver: Any) -> Any:
     _duckdb_runs["begun"] += 1
     try:
-        return _run_sync(self, statement)
+        return _run_sync(self, statement, driver)
     finally:
         _duckdb_runs["opened"] += 1
 
 
-DuckDBFederationRuntime.run_sync = _counted_run  # type: ignore[method-assign]
+def _counted_driven(self: DuckDBFederationRuntime, *args: Any) -> Any:
+    opened = _driven(self, *args)
+    _duckdb_runs["driven"] += opened is not None
+    return opened
+
+
+DuckDBFederationRuntime._run_sync = _counted_run  # type: ignore[method-assign]
+DuckDBFederationRuntime._driven = _counted_driven  # type: ignore[method-assign]
 
 
 async def _state(_request: Request) -> JSONResponse:
@@ -155,6 +163,7 @@ async def _state(_request: Request) -> JSONResponse:
             "served": http_graphql.served(),
             "pgwire_served": _pgwire["served"],
             "duckdb_runs": _duckdb_runs["begun"],
+            "duckdb_driven": _duckdb_runs["driven"],
             "duckdb_running": _duckdb_runs["begun"] - _duckdb_runs["opened"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),

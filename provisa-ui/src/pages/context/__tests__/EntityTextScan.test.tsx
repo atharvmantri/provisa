@@ -6,7 +6,7 @@
 
 // REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
 // prose, on the Entities page's Settings tab. Asserted here: each type is a built-in text entity
-// shown as "<Type> (from text)" with its handling (add, review, ignore) and the optional entity it
+// shown as "<Type>" with its handling (add, review, ignore) and the optional entity it
 // also resolves against; the intro says spaCy finds these names and each type is its own entity;
 // an administrator saves the setting; an ignored type resolves against nothing; a reader without
 // the right changes nothing; the scanner's status line, with Scan now for a steward.
@@ -34,6 +34,7 @@ const settings = (canEdit: boolean): TextScanSettings => ({
     {
       type: "organization",
       entity: "text_organization",
+      own: null,
       labels: ["ORG"],
       handling: "add",
       resolve_against: ["company", "customer"],
@@ -41,11 +42,19 @@ const settings = (canEdit: boolean): TextScanSettings => ({
     {
       type: "person",
       entity: "text_person",
+      own: null,
       labels: ["PERSON"],
       handling: "review",
       resolve_against: [],
     },
-    { type: "law", entity: "text_law", labels: ["LAW"], handling: "ignore", resolve_against: [] },
+    {
+      type: "law",
+      entity: "text_law",
+      own: null,
+      labels: ["LAW"],
+      handling: "ignore",
+      resolve_against: [],
+    },
   ],
   placement: "server",
   budget: 200,
@@ -74,8 +83,8 @@ describe("TextScanSettingsForm", () => {
     render(<TextScanSettingsForm />);
     const org = await screen.findByTestId("text-scan-handling-organization");
     expect(org).toHaveValue("Add");
-    expect(screen.getByText("Organization (from text)")).toBeInTheDocument();
-    expect(screen.getByText("Person (from text)")).toBeInTheDocument();
+    expect(screen.getByText("Organization")).toBeInTheDocument();
+    expect(screen.getByText("Person")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-handling-person")).toHaveValue("Review");
     expect(
       [
@@ -94,7 +103,7 @@ describe("TextScanSettingsForm", () => {
     // title, and each field's behind its own (?); none is prose on the page.
     const intro = screen.getByRole("img", { name: /statistical model \(spaCy\)/ });
     expect(intro.getAttribute("aria-label")).toMatch(
-      /Each type it detects is an entity of its own/,
+      /The first name added to a type makes a glossary term, such as Person, and an entity/,
     );
     expect(intro.closest(".panel-section__title")).toHaveTextContent("Entity types");
     expect(screen.queryByText(/statistical model \(spaCy\)/)).toBeNull();

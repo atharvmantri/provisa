@@ -96,6 +96,29 @@
       "union": "UNION branch",
       "statement": "Statement",
       "statements": "Further statements"
+    },
+    "onlyMatches": "Keep only matches",
+    "onlyMatchesHelp": "Off: rows with no match stay in the result. On: every join keeps only the rows that match.",
+    "connect": {
+      "ask": "How do these connect?",
+      "pickHint": "Shift-click two or more tables to see how they connect",
+      "heading": "How do {{tables}} connect?",
+      "headingRest": "How does {{table}} connect to the rest?",
+      "close": "Close",
+      "looking": "Looking for connections…",
+      "failed": "The connections could not be read: {{reason}}",
+      "none": "No approved relationships connect these tables.",
+      "noneInDomains": "No approved relationships connect these tables within the selected domains.",
+      "noneWithin": "No connection found with up to {{max}} tables in between.",
+      "cut": "There may be more ways: only the shortest are listed.",
+      "one": "Each {{from}} row matches one {{to}} row.",
+      "many": "Each {{from}} row can match many {{to}} rows.",
+      "oneThrough": "Each {{from}} row matches one {{to}} row, through {{through}}.",
+      "manyThrough": "Each {{from}} row can match many {{to}} rows, through {{through}}.",
+      "allDirect": "These tables join to each other directly.",
+      "allThrough": "All of these tables connect through {{tables}}.",
+      "onCanvas": "Already on the Canvas",
+      "add": "Add these tables"
     }
   }
 }

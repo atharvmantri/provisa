@@ -661,8 +661,8 @@ def _semantic_table(meta: Any) -> exp.Table:
 
 def _link_ref(ctx: Any, metas: dict[int, Any], link_id: int | None) -> Any:
     """The domain's link table (``link_id``: its registered view's id, REQ-2281 amended
-    2026-12-01; None while it is not registered) as the caller reads it, or None when the caller
-    reads none of it."""
+    2026-12-01; None while it is not registered or not built, :func:`_built_links`) as the caller
+    reads it, or None when the caller reads none of it."""
     from provisa.vector.text_search import LinkRef
 
     meta = None if link_id is None else metas.get(link_id)
@@ -683,6 +683,25 @@ def _link_ref(ctx: Any, metas: dict[int, Any], link_id: int | None) -> Any:
             return None
         names[col] = _quoted(sql)
     return LinkRef(ref=_semantic_table(meta), **names)
+
+
+async def _built_links(state: Any) -> dict[str, int]:
+    """The id of each domain's registered link view whose build is recorded as completed, by
+    domain.
+
+    REQ-2281, REQ-2282: a link view is registered with a text column's tag and first built on a
+    background worker after it (``entities.views.start_first_builds``). Until that build is
+    recorded no link of the domain is served and a read of the view is refused
+    (``query_residency.ViewAgeUnknown``), so a hit has no mentions to show; the search itself reads
+    nothing of the view and answers. Its stored table standing is not that: the text scanner writes
+    mentions into it before the build is recorded."""
+    from provisa.entities.served import LINKS, entity_view, served_ids
+    from provisa.federation.query_residency import builds_completed
+
+    ids = {key: id_ for (kind, key), id_ in served_ids(state.tables).items() if kind == LINKS}
+    builds = {domain: state.mv_registry.get(entity_view(LINKS, domain).mv_id) for domain in ids}
+    completed = await builds_completed(state, [mv for mv in builds.values() if mv is not None])
+    return {d: ids[d] for d, mv in builds.items() if mv is not None and mv.id in completed}
 
 
 @dataclass(frozen=True)
@@ -771,7 +790,6 @@ async def _searchable(
     from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_table_name
-    from provisa.entities.served import LINKS, served_ids
     from provisa.entities.text.scope import load_targets
     from provisa.security.selected_domains import admits, wildcard_admits
     from provisa.vector.text_search import NotSearched, SearchColumn
@@ -787,8 +805,8 @@ async def _searchable(
     ctx = state.contexts[role]
     gov = _role_governance(state, role)
     metas = {m.table_id: m for m in ctx.tables.values() if admits(m.domain_id)}
-    # REQ-2281 (amended 2026-12-01): each domain's link view, by its registration's id.
-    link_ids = served_ids(state.tables)
+    # REQ-2281 (amended 2026-12-01): each domain's built link view, by its registration's id.
+    link_ids = await _built_links(state)
     columns: list[Searched] = []
     skipped: list[tuple[ScanTarget, NotSearched]] = []
     for target in targets:
@@ -839,7 +857,7 @@ async def _searchable(
                     # no vector model set (REQ-2282, amended 2026-12-17).
                     state="faked" if state_of == "faked" or target in untagged else "plain",
                     source=None if target.sections else target.source_id,
-                    link=_link_ref(ctx, metas, link_ids.get((LINKS, target.domain_id))),
+                    link=_link_ref(ctx, metas, link_ids.get(target.domain_id)),
                 ),
             )
         )

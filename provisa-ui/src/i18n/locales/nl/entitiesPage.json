@@ -237,7 +237,15 @@
       "suggested": "Voorstel: {{what}}",
       "aliasTarget": "{{entity}} (alias van {{name}})",
       "filterPlaceholder": "Namen filteren",
-      "noMatch": "Geen gevonden naam voldoet aan het filter."
+      "noMatch": "Geen gevonden naam voldoet aan het filter.",
+      "choiceTitle": "Entiteit kiezen voor {{type}}",
+      "choiceWhy": "Er bestaat al een term met de naam \"{{name}}\", dus deze namen wachten op een keuze.",
+      "choiceHelp": "De namen worden records van de entiteit van de bestaande term, of van een aparte term. De keuze wordt één keer gemaakt en latere scans volgen die. Een gesloten entiteit neemt geen nieuwe records op.",
+      "choiceLabel": "Term",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), gesloten",
+      "choiceSeparate": "Nieuwe term: {{name}}",
+      "chosen": "Namen van dit type zijn nu records van {{entity}}."
     },
     "definedTitle": "Gedefinieerd in",
     "newTitle": "Nieuwe entiteit",
@@ -249,6 +257,10 @@
     "pickNoTerm": "Past geen enkele term? Een entiteit heeft eerst een term nodig.",
     "pickCreate": "Een term maken in het glossarium",
     "pickCreateNamed": "De term \"{{name}}\" maken in het glossarium",
-    "goldenRelationships": "Relaties die ermee zijn gemaakt:"
+    "goldenRelationships": "Relaties die ermee zijn gemaakt:",
+    "definitionGenerated": "Gegenereerd",
+    "textSource": "namen gevonden in tekst",
+    "textSourceOf": "Namen gevonden in gescande tekst zijn records van deze entiteit: {{type}}.",
+    "textHandling": "Hoe namen gevonden in tekst worden behandeld"
   }
 }
