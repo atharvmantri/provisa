@@ -71,7 +71,9 @@ for (const width of [1280, 1900]) {
     expect(await page.locator(".sql-results-table tbody tr").count()).toBeGreaterThan(0);
 
     await tabs.getByText("canvas", { exact: true }).click();
-    await page.getByTestId("join-canvas-only-matches").check();
+    // Ticked once the statement says so: the server writes the joins, and the tick is read from them.
+    await page.getByTestId("join-canvas-only-matches").click();
+    await expect(page.getByTestId("join-canvas-only-matches")).toBeChecked();
     await tabs.getByText("sql", { exact: true }).click();
     await expect(editor).not.toContainText("LEFT JOIN");
     expect((await editor.innerText()).match(/\bJOIN\b/g)).toHaveLength(3);
