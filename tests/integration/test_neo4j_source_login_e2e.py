@@ -15,7 +15,10 @@ Sources form does, or registered on the REST router.
 A Neo4j of this module's own requires its login; the lane's shared one requires none, and a source
 with no login still reads it. The configuration's login is an ``${env:...}`` reference and the
 form's a ``${secret:...}`` one, resolved at each call and stored as written. A wrong password is
-refused in words that name the source and nothing of the login."""
+refused in words that name the source and nothing of the login.
+
+The login goes only where the form says: over https when HTTPS is ticked, and to the address last
+saved, for the tables already registered too."""
 
 # Requirements: REQ-295, REQ-1668, REQ-1670, REQ-1695
 
@@ -23,10 +26,14 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
+import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -108,6 +115,79 @@ def open_port() -> int:
     return port
 
 
+@contextmanager
+def _listening(answer: Callable[[bytes, str | None], bytes], tls: ssl.SSLContext | None = None):
+    """An HTTP listener on this host answering each POST with ``answer(body, authorization)``: its
+    port, and the Authorization header of every request that reached it."""
+    seen: list[str | None] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802 -- the base class's name
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.headers.get("Authorization"))
+            said = answer(body, self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said)
+
+    listener = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    if tls is not None:
+        listener.socket = tls.wrap_socket(listener.socket, server_side=True)
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    try:
+        yield listener.server_address[1], seen
+    finally:
+        listener.shutdown()
+        listener.server_close()
+
+
+_OLD_ROWS = [{"adopter_id": 9, "name": "Old Address"}]
+
+
+def _old_answer(_body: bytes, _login: str | None) -> bytes:
+    """What a Neo4j holding one other row answers."""
+    row = {"columns": ["adopter_id", "name"], "data": [{"row": [9, "Old Address"]}]}
+    return json.dumps({"results": [row], "errors": []}).encode()
+
+
+@pytest.fixture(scope="module")
+def certificate(tmp_path_factory) -> tuple[Path, Path]:
+    """A certificate for ``localhost`` and its key; the server under test trusts it."""
+    where = tmp_path_factory.mktemp("neo4j_tls")
+    cert, key = where / "cert.pem", where / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
+        + ["-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"]
+        + ["-keyout", str(key), "-out", str(cert)],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+@pytest.fixture(scope="module")
+def https_port(login_port, certificate) -> Iterator[int]:
+    """The Neo4j that requires a login, reached over HTTPS."""
+
+    def _forward(body: bytes, login: str | None) -> bytes:
+        headers = {"Content-Type": "application/json"}
+        if login is not None:
+            headers["Authorization"] = login
+        return httpx.post(
+            f"http://localhost:{login_port}/db/neo4j/tx/commit",
+            content=body,
+            headers=headers,
+            timeout=60,
+        ).content
+
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(*certificate)
+    with _listening(_forward, tls) as (port, _seen):
+        yield port
+
+
 def _source(source_id: str, port: int, **login: str) -> dict:
     return {
         "id": source_id,
@@ -135,7 +215,7 @@ def _table(source_id: str, table: str) -> dict:
 
 
 @pytest.fixture(scope="module")
-def server(login_port, open_port, tmp_path_factory):
+def server(login_port, open_port, certificate, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
     base = yaml.safe_load((_REPO / "tests/fixtures/sample_config.yaml").read_text())
@@ -169,6 +249,7 @@ def server(login_port, open_port, tmp_path_factory):
             "NEO4J_LOGIN_IT_USER": _USER,
             "NEO4J_LOGIN_IT_PASSWORD": _PASSWORD,
             "NEO4J_LOGIN_IT_BAD": _WRONG,
+            "SSL_CERT_FILE": str(certificate[0]),
         },
     )
     srv.start(timeout=240)
@@ -222,10 +303,12 @@ def _secret(srv, name: str, value: str) -> None:
     assert resp.status_code == 200, resp.text
 
 
-def _form(source_id: str, port: int, password: str) -> str:
+def _form(source_id: str, port: int, password: str, *, https: bool = False) -> str:
+    hints = json.dumps(json.dumps({"use_https": "true"})) if https else "null"
     return (
         f'input: {{ id: "{source_id}", type: "neo4j", host: "localhost", port: {port}, '
-        f'database: "neo4j", username: "{_USER}", password: "{password}", cacheTtl: 300 }}'
+        f'database: "neo4j", username: "{_USER}", password: "{password}", cacheTtl: 300, '
+        f"federationHintsJson: {hints} }}"
     )
 
 
@@ -288,6 +371,57 @@ def test_a_source_the_form_saves_is_read_with_its_login_as_last_edited(server, l
     resp = _sql(server, "form_adopter")
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["sql"] == _ROWS
+
+
+def _register(srv, source_id: str, table: str) -> None:
+    columns = ", ".join(
+        f'{{ name: "{name}", dataType: "{kind}", visibleTo: ["{_ROLE}"] }}'
+        for name, kind in (("adopter_id", "integer"), ("name", "text"))
+    )
+    _saved(
+        srv,
+        f'registerTable(input: {{ sourceId: "{source_id}", domainId: "graph", schemaName: "neo4j", '
+        f'tableName: "{table}", queryTemplate: {json.dumps(_CYPHER)}, columns: [{columns}] }})',
+    )
+
+
+def test_an_edit_moves_the_tables_already_registered(server, login_port, https_port):
+    """No table is registered again: the next read goes to the address just saved, and the login
+    no longer to the old one; ticking HTTPS is such an edit."""
+    with _listening(_old_answer) as (old_port, seen):
+        _saved(server, f"createSource({_form('moved-graph', old_port, _PASSWORD)})")
+        _register(server, "moved-graph", "moved_adopter")
+        resp = _sql(server, "moved_adopter")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["sql"] == _OLD_ROWS
+        assert seen
+        for port, https in ((login_port, False), (https_port, True)):
+            _saved(server, f"updateSource({_form('moved-graph', port, _PASSWORD, https=https)})")
+            seen.clear()
+            resp = _sql(server, "moved_adopter")
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["data"]["sql"] == _ROWS
+            assert seen == []
+
+
+def test_a_source_with_https_ticked_is_read_over_https(server, https_port):
+    _saved(server, f"createSource({_form('tls-graph', https_port, _PASSWORD, https=True)})")
+    previewed = _preview(server, "tls-graph")
+    assert previewed["error"] is None, previewed
+    assert previewed["rows"] == _ROWS
+    _register(server, "tls-graph", "tls_adopter")
+    resp = _sql(server, "tls_adopter")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["sql"] == _ROWS
+
+
+def test_no_login_is_sent_to_a_http_address_with_https_ticked(server):
+    with _listening(_old_answer) as (port, seen):
+        _saved(server, f"createSource({_form('plain-graph', port, _PASSWORD, https=True)})")
+        assert _preview(server, "plain-graph")["error"]
+        _register(server, "plain-graph", "plain_adopter")
+        assert _sql(server, "plain_adopter").status_code >= 400
+        assert seen == []
 
 
 def test_no_answer_or_log_of_the_server_holds_the_password(server):
