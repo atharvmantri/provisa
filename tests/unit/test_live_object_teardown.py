@@ -22,6 +22,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
+import time
 from http import HTTPStatus
 
 import pytest
@@ -264,6 +266,15 @@ def test_a_location_stored_without_its_trailing_slash_is_the_runs(monkeypatch):
     databricks_uc.remove_locations_under("r2://pubs@a/run_a/")
     assert uc.deleted == ["loc_run"]
     assert set(uc.locations) == {"loc_stem"}
+
+
+def test_another_threads_sleep_is_not_the_listings(monkeypatch):
+    slept: list[float] = []
+    _uc(monkeypatch, _UC({}, []), slept)
+    other = threading.Thread(target=time.sleep, args=(0,))
+    other.start()
+    other.join()
+    assert slept == []
 
 
 def test_a_throttled_listing_waits_and_is_read_again(monkeypatch):
