@@ -187,7 +187,7 @@ smoke_without() {
 }
 
 # Of the stage nested-few-rows: the forms, their limits, and as many answers compared whole before
-# the timing as reach nearly every zone with few rows (41 at most).
+# the timing as reach most of the zones with few rows.
 FEW_ROWS="--forms zone_trips two_lists --limits 10 50"
 FEW_GATE="--gate-draws 48"
 

@@ -116,9 +116,44 @@ The other nested runs draw a zone as often as it has trips, so nearly every zone
 
 The rule for a zone with few rows is a count of its trips: at least 1 and fewer than the request's limit, in every list the form reads. For `zone_trips` that is the trips begun in the zone. For `two_lists` it is those begun there and those ended there, each on its own. Every zone that meets the rule is as likely as another. At a limit of 1, which only `--parts sent` plays, the zones are those with no trips. The rule was fixed before the run, and each result file lists the zones it gave under `sparse_zones`. Zones with somewhat more trips than the limit are in neither draw.
 
-`--sparse-zone` asks for this draw in any part that plays the run's own forms (`lean`, `restricted`, `audited`, `compile`, `statements`, `paths`, `plans`, `sent`). `--limits 10 50` sets the limit of each list. A cell is named by the rows of all its lists, so `two_lists_20` has a limit of 10 in each. Both products get the same tables, indexes, statistics, CPUs, connections and sequence of requests. Before each timing 48 drawn requests are compared row for row across the products, and afterwards the row count of every timed request.
+`--sparse-zone` asks for this draw in any part that plays the run's own forms (`lean`, `restricted`, `audited`, `compile`, `statements`, `paths`, `plans`, `sent`). `--limits 10 50` sets the limit of each list. A cell is named by the rows of all its lists, so `two_lists_20` has a limit of 10 in each. Both products get the same tables, indexes, statistics, CPUs, connections and sequence of requests. Before each timing 48 drawn requests are compared row for row across the products, and afterwards the row count of every timed request that both products answered.
 
 A round is a step for each draw, and the draw that goes first alternates. Each step loads PostgreSQL and starts both products anew, so neither draw runs on plans the other left. Every round also sends one request twice and logs the statements PostgreSQL ran for the second, which shows whether a product answered from a cache. The last two steps restart a product before each form and limit and time its first request, with its CPU and PostgreSQL's. PostgreSQL itself is not restarted there, so its buffers are warm. `nested_rounds.py --busy DIR ... --few DIR ...` makes the tables.
+
+`results/nested-hasura/2026-12-28-few-rows/` holds the run of 2026-12-28 at `3d73ff7a39`, against Hasura v2.51.9-ce: four rounds of each draw on one VM, and `tables.md`. The figures here are medians of the rounds.
+
+| Form, `LIMIT` | Clients | Few rows: p50 ms, Provisa / Hasura | Few rows: req/s | Few rows: PostgreSQL CPU ms | Busy: p50 ms, Provisa / Hasura | Busy: req/s | Busy: PostgreSQL CPU ms |
+|---|---|---|---|---|---|---|---|
+| `zone_trips`, 10 | 1 | 0.26 / 365 | 3,365 / 2.60 | 0.11 / 395 | 0.29 / 1.17 | 1,696 / 645 | 0.44 / 0.56 |
+| `zone_trips`, 10 | 16 | 0.67 / 3,141 | 17,929 / 4.62 | 0.16 / 866 | 1.12 / 5.04 | 4,132 / 2,658 | 0.97 / 0.91 |
+| `zone_trips`, 10 | 64 | 2.93 / 9,773 | 18,995 / 4.32 | 0.19 / 923 | 9.80 / 39.0 | 4,141 / 1,639 | 0.97 / 0.78 |
+| `zone_trips`, 50 | 1 | 0.48 / 344 | 1,914 / 2.80 | 0.15 / 360 | 0.60 / 1.66 | 650 / 379 | 1.33 / 1.48 |
+| `zone_trips`, 50 | 16 | 0.81 / 3,300 | 15,248 / 4.71 | 0.20 / 852 | 4.16 / 5.13 | 1,278 / 1,161 | 3.13 / 3.44 |
+| `zone_trips`, 50 | 64 | 3.62 / 10,478 | 16,008 / 4.59 | 0.23 / 859 | 26.9 / 30.4 | 1,368 / 1,324 | 2.92 / 3.01 |
+| `two_lists`, 10 | 1 | 0.48 / 684 | 1,880 / 1.60 | 0.16 / 630 | 0.46 / 1.57 | 1,012 / 449 | 0.80 / 0.97 |
+| `two_lists`, 10 | 16 | 0.95 / 5,984 | 13,854 / 2.34 | 0.23 / 1,711 | 3.41 / 5.81 | 2,311 / 1,822 | 1.73 / 1.98 |
+| `two_lists`, 10 | 64 | 4.53 / 19,267 | 13,299 / 1.75 | 0.29 / 1,895 | 18.7 / 50.7 | 2,284 / 1,240 | 1.75 / 1.71 |
+| `two_lists`, 50 | 1 | 0.58 / 689 | 1,435 / 1.60 | 0.25 / 637 | 1.10 / 2.50 | 335 / 199 | 2.71 / 3.56 |
+| `two_lists`, 50 | 16 | 1.30 / 3,679 | 10,477 / 2.35 | 0.34 / 1,701 | 8.05 / 9.70 | 690 / 593 | 5.80 / 6.74 |
+| `two_lists`, 50 | 64 | 6.64 / 19,912 | 9,369 / 1.66 | 0.42 / 1,855 | 57.9 / 57.8 | 743 / 676 | 5.39 / 5.92 |
+
+**Where the difference with few rows comes from.** It is PostgreSQL's plan for one zone's list. The planner does not know which zone is asked for, so it plans for an average one of about 15,000 trips. It walks the primary key in order until the limit is filled. A zone with fewer trips than the limit never fills it, so Hasura's statement reads all 2.96 million trips for each list. Provisa's statement first counts the zone's trips on the key's index and reads a small zone by that index.
+
+**What the result does not cover.** Three limits apply:
+
+- The table is skewed: 40 of its 260 zones hold 92% of the trips. Where every parent has few rows, the planner should expect few and have no reason to walk the table, so these figures should not be carried over to such a table. That was not measured.
+- The database has an index on each child key, and none on that key followed by `trip_id`. Such an index would let either product read a zone's trips in order. It was not measured.
+- Zones between the two draws were not measured, and they include Provisa's weak case. Its statement reads a zone by the key's index only up to 100 trips past the limit, and walks the table above that. The median zone has 266 trips. A local timing of the same statement took about 49 ms for a zone of 245 trips at `LIMIT 50`. At that limit, 117 zones have more than 150 trips and fewer than 6,000, the count at which that timing found the walk the faster read.
+
+**Where Provisa is behind or undecided.** All of these are in the busy draw:
+
+- Four of its 12 cases are undecided on p50 or req/s: `zone_trips` at 50 and `two_lists` at 50, each at 16 and 64 clients, though at 64 clients the req/s of `two_lists` at 50 is ahead.
+- Hasura has the lower p95 in four cases. At 16 clients: 10.7 against 12.4 ms (`zone_trips`, 10), 21.3 against 24.9 (`two_lists`, 10) and 45.8 against 47.5 (`two_lists`, 50). At 64 clients: 61.3 against 75.1 (`two_lists`, 10).
+- Hasura uses less PostgreSQL CPU a request in three cases: `zone_trips` at 10 with 16 and 64 clients, and `two_lists` at 10 with 64.
+
+**With nothing cached.** Neither product answered from a cache: each sent its statement to PostgreSQL again for a request repeated with the same values. The first request after a restart also has no plan kept in the product. For busy zones Provisa took 98 to 152 ms and Hasura 4 to 6 ms. Nearly all of Provisa's time was its own CPU: it compiles the query then. For zones with few rows Provisa took 95 to 148 ms and Hasura 356 to 700 ms. Provisa's PostgreSQL CPU for that request was 2 to 4 ms in both draws. Hasura's was 1 to 3 ms for busy zones and 353 to 697 ms for few rows. PostgreSQL's buffers were warm.
+
+**About the data.** The rule gave 27 zones for `zone_trips` at 10 and 41 at 50, and 3 for `two_lists` at 10 and 20 at 50. The 48 answers compared row for row reached 23, 25, 3 and 16 of them. Hasura answered 4 to 202 requests a step with few rows, and only those have their row counts compared with Provisa's. At 64 clients 1 to 24 of Hasura's requests a step passed the 30-second limit, in 15 of the 16 steps with few rows. The timed steps of `few-2` and `few-4` are complete, but the steps then ended with an error and their `plans` hold `zone_trips` alone: the log held a `DISCARD ALL`, which has no plan. Which product sent it was not established. The harness now leaves it out. With few rows Provisa's server CPU at 1 client was 0.6 to 2.7 ms a request against 0.2 to 0.4 at 16, and it kept two to four CPUs busy for one client. Each of these steps follows a warm-up over 64 connections, whose remaining work may be in the figure. It is not the cost of one request, and the cause is not established.
 
 `nested_flags.py` reads the defaults in which the two products differ. It asks each product, as shipped, and Provisa again with the settings that should make them match.
 
