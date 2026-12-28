@@ -86,11 +86,13 @@ def _entity(**extra) -> dict:
 # -- a name matched through an alias of another column ----------------------------------------------
 
 
-def _shown(con, entity, declared, tables, role):  # noqa: F811
+def _shown(con, entity, declared, tables, role, of="name"):  # noqa: F811
+    """The values of role ``of`` that ``role`` is shown, and the hub's names."""
     inputs = held_inputs([entity], declared, _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     values = con.execute(
-        f'SELECT value FROM "values_party" WHERE {_where(rules, role, _VALUES)}'
+        f'SELECT value FROM "values_party" WHERE role = ? AND ({_where(rules, role, _VALUES)})',
+        [of],
     ).fetchall()
     # A hub row is served to every role, its name to one reading its source (amended 2026-12-23).
     masks = with_held_masks([], tables, inputs, _roles("a", "b"), {}).get((_HUB, role), {})
@@ -165,6 +167,8 @@ def test_a_name_an_alias_stands_for_is_read_from_both_columns(con, built):  # no
     values, hub = _shown(con, entity, declared, tables, "b")
     assert values <= {"ibm"}
     assert _FULL not in str(hub)
+    # The table it reads is the one source it is told of (amended 2026-12-28).
+    assert _shown(con, entity, declared, tables, "b", of="source")[0] == {"orders"}
     values, _hub = _shown(con, entity, declared, tables, "a")
     assert {"ibm", _FULL} <= values
 
