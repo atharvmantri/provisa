@@ -26,9 +26,9 @@ const LEFT: Readonly<Record<string, [number, string]>> = {
   "components/MermaidDiagram.tsx": [1, "one of the diagram's floating canvas controls"],
   "components/provisa-graph/GraphControls.tsx": [1, "one of the graph's floating canvas controls"],
   "pages/SqlPage.tsx": [1, "one of the SQL editor's floating bar of icons, beside Prettify"],
-  "pages/sql/useResultsGrid.ts": [
+  "pages/sql/GridCommands.tsx": [
     1,
-    "the result grid's toolbar: a named button that builds the text of the rows shown on click",
+    "a result's floating bar: a button that builds the text of the rows shown on click",
   ],
   "pages/McpExplorePage.tsx": [1, "the named Copy config button of Connect Claude Desktop"],
   "plugins/table-view.tsx": [2, "GraphiQL's response toolbar; its CSV is fetched on click"],

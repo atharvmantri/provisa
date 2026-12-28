@@ -161,6 +161,7 @@
     "grounding_grounded": "已錨定",
     "grounding_grounded_pending": "已錨定，經由草稿",
     "section_source": "來源",
+    "section_sourceOf": "{{entity}} 的來源",
     "section_reference": "參照此實體",
     "section_referenceMany": "參照實體",
     "section_other": "其他",

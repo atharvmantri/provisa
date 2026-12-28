@@ -2155,6 +2155,15 @@ async def refuse_key_on_resolved(conn: "Connection", term_id: int) -> None:
         )
 
 
+async def holds_found_names(conn: "Connection", name: str) -> bool:
+    """REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): whether the names found in text of a type
+    are rows of entity ``name``: they are a source of it, so it needs no grounding."""
+    held = (
+        await conn.execute_core(select(entities.c.text_type).where(entities.c.name == name))
+    ).scalar()
+    return held is not None
+
+
 async def refuse_last_role_change(
     conn: "Connection", table_id: int, column_name: str, term_id: int, *, new_role: str | None
 ) -> None:
@@ -2178,6 +2187,8 @@ async def refuse_last_role_change(
             )
         return
     if new_role in MATCHED_ROLES:
+        return
+    if await holds_found_names(conn, entity):
         return
     matched = await _matched(conn, term_id)
     if [(g["table_id"], g["column_name"]) for g in matched] != [(table_id, column_name)]:

@@ -164,6 +164,7 @@
     "grounding_grounded": "Anclado",
     "grounding_grounded_pending": "Anclado, a través de un borrador",
     "section_source": "Orígenes",
+    "section_sourceOf": "Orígenes de {{entity}}",
     "section_reference": "Hace referencia a esta entidad",
     "section_referenceMany": "Hace referencia a una entidad",
     "section_other": "Otras",

@@ -728,7 +728,10 @@ class _Runtime:
         self._attach_source: dict[str, str] = {}
         self.ran = 0
 
-    def run_sync(self, _statement: Any) -> ArrowStreamResult:
+    def drive_kept_reads(self, _connections: int) -> None:
+        pass
+
+    def run_kept(self, _statement: Any) -> ArrowStreamResult:
         self.ran += 1
         import pyarrow as pa
 
