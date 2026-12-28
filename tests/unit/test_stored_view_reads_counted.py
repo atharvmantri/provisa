@@ -1,0 +1,248 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: d90562be-8ca4-4ec3-b505-a930a823489e
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What a reader's row rule on an input of a stored view holds (REQ-2131, REQ-2249): each read of
+the table is counted, a CTE's once for each reference to it; a relationship holds the rows of the
+one call whose column the view's key is; a table whose alias names its columns anew, and a row
+given the values of others, are held by no kept column."""
+
+# Requirements: REQ-039, REQ-2131, REQ-2249
+
+from __future__ import annotations
+
+import duckdb
+import pytest
+import sqlglot
+
+import provisa.transpiler  # noqa: F401  (Provisa's dialects)
+from provisa.mv.models import MVStatus
+from provisa.mv.transform_view_rules import _projection, rule_inputs, table_reads
+from tests.unit import test_transform_view_read as ranked
+from tests.unit.test_stored_view_names import _DEPT, _View, engine  # noqa: F401
+
+pytestmark = pytest.mark.unit
+
+_RULE = "\"region\" <> 'two-region'"
+_UNHELD = r"V003.*row rule"
+_TABLES = {"s.dept": _DEPT, "s.other": 3}
+
+_CALL = "rank_suppliers('fx.suppliers')"
+_COMMANDS = {"rank_suppliers": ranked.RANK_SUPPLIERS}
+
+
+@pytest.mark.parametrize(
+    "definition, times",
+    [
+        ("SELECT * FROM s.dept", 1),
+        ("WITH c AS (SELECT * FROM s.dept) SELECT * FROM c", 1),
+        ("WITH c AS (SELECT * FROM s.dept) SELECT * FROM c a JOIN c b ON a.id = b.id", 2),
+        ("WITH c AS (SELECT * FROM s.dept) SELECT * FROM s.dept d JOIN c ON c.id = d.id", 2),
+        (
+            "WITH c AS (SELECT * FROM s.dept), e AS (SELECT a.id FROM c a JOIN c b ON a.id = b.id) "
+            "SELECT * FROM e x JOIN e y ON x.id = y.id",
+            4,
+        ),
+        ("WITH c AS (SELECT * FROM s.dept) SELECT * FROM s.other", 1),
+        (
+            "WITH RECURSIVE c AS (SELECT id FROM s.dept UNION ALL SELECT id + 1 FROM c "
+            "WHERE id < 3) SELECT * FROM c",
+            2,
+        ),
+        ("SELECT * FROM (WITH c AS (SELECT * FROM s.dept) SELECT a.id FROM c a, c b) q", 2),
+        ("WITH c AS (SELECT * FROM s.view) SELECT * FROM c a, c b", 4),
+        ("WITH c AS (SELECT * FROM rank_suppliers('s.dept')) SELECT * FROM c a, c b", 2),
+    ],
+)
+def test_a_cte_body_is_read_once_for_each_reference_to_the_cte(definition, times):
+    views = {"s.view": "SELECT a.id FROM s.dept a JOIN s.dept b ON a.id = b.id"}
+    assert table_reads(definition, _TABLES, views, _COMMANDS)[_DEPT] == times
+
+
+_HELD_BY_THE_KEY = {
+    "a call": f"SELECT r.supplier_id AS id, r.score FROM {_CALL} AS r",
+    "a call, its columns bare": f"SELECT supplier_id AS id, score FROM {_CALL}",
+    "a call and a row's place": (
+        f"SELECT r.supplier_id AS id, row_number() OVER () AS score FROM {_CALL} AS r"
+    ),
+    "a join on the key": ranked.RANKED,
+    "a join on the key, its columns bare": (
+        f"SELECT supplier_id AS id, score FROM {_CALL} AS r JOIN fx.suppliers AS s "
+        "ON (s.region <> '' AND r.supplier_id = s.id)"
+    ),
+    "a WHERE on the key": (
+        f"SELECT s.id, r.score FROM {_CALL} AS r, fx.suppliers AS s WHERE s.id = r.supplier_id"
+    ),
+    "a star over the table joined": (
+        f"SELECT s.*, r.score FROM {_CALL} AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", _HELD_BY_THE_KEY)
+def test_a_call_whose_column_the_key_is_is_held_through_its_relationship(kind):
+    answered = _ranked(_HELD_BY_THE_KEY[kind])
+    assert 'EXISTS(SELECT 1 FROM fx.suppliers AS __rule_1 WHERE "__rule_1"."id"' in answered
+
+
+_KEYED_ELSEWHERE = {
+    "the key of a direct read": (
+        f"SELECT s.id, q.score FROM fx.suppliers AS s JOIN {_CALL} AS q ON q.supplier_id <> s.id"
+    ),
+    "a CTE read twice": (
+        f"WITH c AS (SELECT * FROM {_CALL}) SELECT a.supplier_id AS id, b.score "
+        "FROM c AS a JOIN c AS b ON a.supplier_id <> b.supplier_id"
+    ),
+    "a computed key": f"SELECT 3 - r.supplier_id AS id, r.score FROM {_CALL} AS r",
+    "an equality an outer join does not keep": (
+        f"SELECT s.id, r.score FROM fx.suppliers AS s CROSS JOIN {_CALL} AS r "
+        "LEFT JOIN fx.other AS o ON s.id = r.supplier_id"
+    ),
+    "an equality one of two suffices for": (
+        f"SELECT s.id, r.score FROM fx.suppliers AS s JOIN {_CALL} AS r "
+        "ON s.id = r.supplier_id OR s.id <> r.supplier_id"
+    ),
+    "another row's score": (
+        "SELECT r.supplier_id AS id, lag(r.score) OVER (ORDER BY r.supplier_id) AS score "
+        f"FROM {_CALL} AS r"
+    ),
+    "the scores listed": (
+        f"SELECT r.supplier_id AS id, listagg(r.score, ',') OVER () AS score FROM {_CALL} AS r"
+    ),
+    "two outputs of the key's name": (
+        f"SELECT 1 AS id, r.score, r.supplier_id AS id FROM {_CALL} AS r"
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", _KEYED_ELSEWHERE)
+def test_a_call_whose_column_the_key_is_not_is_refused_under_a_row_rule(kind):
+    with pytest.raises(PermissionError, match="V003.*row rule.*fx.suppliers"):
+        _ranked(_KEYED_ELSEWHERE[kind])
+
+
+def _ranked(definition: str) -> str:
+    state = ranked._state(MVStatus.FRESH, {1: ranked._east()}, definition=definition)
+    state.relationships = [ranked.SUPPLIER_TO_VIEW]
+    return ranked._answered(ranked.RANKED_STATEMENT, state, ranked._ranked_reader(row_rule=True))
+
+
+def test_a_resolver_s_star_over_its_call_is_held_through_its_relationship():
+    state = ranked._state(
+        MVStatus.FRESH, {1: ranked._east()}, definition=f"SELECT * FROM {_CALL} AS m"
+    )
+    state.relationships = [{**ranked.SUPPLIER_TO_VIEW, "target_column": "supplier_id"}]
+    gov = ranked._ranked_reader(row_rule=True)
+    gov.all_columns[2] = [("supplier_id", "integer"), ("score", "double")]
+    answered = ranked._answered("SELECT supplier_id, score FROM clean_suppliers", state, gov)
+    assert '"__rule_1"."id" = "clean_suppliers"."supplier_id"' in answered
+
+
+_NAMED_ANEW = {
+    "transformed": (
+        "SELECT d.id, clean(d.region) FROM s.dept AS d(id, region, title)",
+        ("id", "a"),
+    ),
+    "transformed, joined": (
+        "SELECT d.id, clean(d.region) FROM s.other o "
+        "JOIN s.dept AS d(id, region, title) ON o.key = d.id",
+        ("id", "a"),
+    ),
+    "kept": (
+        "SELECT d.id, d.region AS region, d.title AS a FROM s.dept AS d(id, region, title)",
+        ("id", "region", "a"),
+    ),
+    "kept, crossed": (
+        "SELECT d.id, d.title AS region, d.region AS a FROM s.dept AS d(id, region, title)",
+        ("id", "region", "a"),
+    ),
+    "a star": ("SELECT * FROM s.dept AS d(id, region, a)", ("id", "region", "a")),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("history", [False, True], ids=["stored", "history"])
+@pytest.mark.parametrize("kind", _NAMED_ANEW)
+async def test_a_table_whose_alias_names_its_columns_is_refused_under_a_row_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+    kind,
+    history,
+):
+    body, outputs = _NAMED_ANEW[kind]
+    view = _View(monkeypatch, "no alias", body, history=history, outputs=outputs)
+    run = engine(view.columns)
+    stored = await view.build(run, _RULE)
+    assert len(await view.read(run, stored)) == 2  # a reader with no rule reads every row
+    with pytest.raises(PermissionError, match=_UNHELD):
+        await view.read(run, stored, rule=_RULE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("history", [False, True], ids=["stored", "history"])
+@pytest.mark.parametrize(
+    "call", ["list(d.title) OVER ()::varchar", "listagg(d.title, ',') OVER ()"]
+)
+async def test_a_window_known_by_its_name_is_refused_under_a_row_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+    call,
+    history,
+):
+    view = _View(
+        monkeypatch, "no alias", f"SELECT d.id, clean({call}) FROM s.dept d", history=history
+    )
+    run = engine(view.columns)
+    stored = await view.build(run, _RULE)
+    assert len(await view.read(run, stored)) == 2
+    with pytest.raises(PermissionError, match=_UNHELD):
+        await view.read(run, stored, rule=_RULE)
+
+
+@pytest.mark.parametrize(
+    "item, one_row",
+    [
+        ("clean(title)", True),
+        ("lpad(title, 2)", True),
+        ("row_number() OVER ()", True),
+        ("list(title)", False),
+        ("listagg(title, ',')", False),
+        ("clean(json_group_array(title))", False),
+        ("not_known(title ORDER BY id)", False),
+        ("not_known(DISTINCT title)", False),
+        ("not_known(title) FILTER (WHERE id > 1)", False),
+        ("not_known(title) OVER ()", False),
+        ("first_value(title) IGNORE NULLS OVER ()", False),
+    ],
+)
+def test_a_row_given_the_values_of_others_is_no_row_of_its_input(item, one_row):
+    definition = f"SELECT {item} AS a FROM s.dept"
+    assert bool(rule_inputs(definition, _TABLES)) is one_row
+
+
+def test_every_aggregate_duckdb_has_is_told():
+    names = duckdb.sql(
+        "SELECT DISTINCT function_name FROM duckdb_functions() WHERE function_type = 'aggregate' "
+        "AND regexp_matches(function_name, '^[a-z_0-9]+$') ORDER BY 1"
+    ).fetchall()
+    assert names
+
+    def told(name: str) -> bool:
+        for given in ("x", "x, y", "x, 0.5"):
+            try:
+                read = sqlglot.parse_one(f"SELECT {name}({given}) FROM t", read="postgres")
+            except sqlglot.errors.ParseError:
+                continue
+            if _projection(read):
+                return False
+        return True
+
+    assert [name for (name,) in names if not told(name)] == []

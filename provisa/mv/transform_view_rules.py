@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
-from provisa.compiler.cte_utils import is_a_group, physical_tables
+from provisa.compiler.cte_utils import cte_in_scope, is_a_group, physical_tables
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
@@ -105,15 +105,48 @@ def rule_columns(rule: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateIm
     return {c.name for c in rule.find_all(exp.Column) if _top_scope(c)}
 
 
+#: The aggregates of the engines and sources that the parser knows by their name only.
+_AGGREGATES_BY_NAME = frozenset(
+    """
+    approx_most_frequent approx_percentile approx_set arbitrary arg_max_null arg_max_nulls_last
+    arg_min_null arg_min_nulls_last bitstring_agg checksum collect_list collect_set combine_aggr
+    count_star decimal_average entropy every favg fsum geometric_mean group_concat grouparray
+    groupuniqarray histogram histogram_exact json_agg json_agg_strict json_arrayagg
+    json_group_array json_group_object json_object_agg json_object_agg_strict
+    json_object_agg_unique json_object_agg_unique_strict jsonb_agg jsonb_agg_strict
+    jsonb_group_array jsonb_group_object jsonb_object_agg jsonb_object_agg_strict
+    jsonb_object_agg_unique jsonb_object_agg_unique_strict kahan_sum kurtosis_pop list listagg
+    lttb mad map_agg map_union mean multimap_agg numeric_histogram product quantile_cont
+    quantile_disc range_agg range_intersect_agg reduce_agg reservoir_quantile sem set_agg
+    st_collect st_union sum_no_overflow sumkahan total uniq variant_group_object wavg
+    weighted_avg xmlagg
+    """.split()
+)
+
+
+def _reads_other_rows(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` gives a value of rows beside its own: an aggregate or a window. A window
+    over a function known by its name only is one; ROW_NUMBER's gives a row's place, and no value
+    of another. An aggregate the parser does not know is told by its form or by its name."""
+    if isinstance(node, exp.Window):
+        return not isinstance(node.this, exp.RowNumber)
+    if isinstance(node, exp.Anonymous):
+        return node.name.lower() in _AGGREGATES_BY_NAME or any(
+            isinstance(given, (exp.Order, exp.Distinct)) for given in node.expressions
+        )
+    return isinstance(node, (exp.AggFunc, exp.List, exp.Filter, exp.WithinGroup))
+
+
 def _projection(select: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether each row of ``select`` is one row of its inputs: a stored row then carries the
     input values a row rule reads. An aggregate, a DISTINCT or a set operation folds input rows
-    together, so no input value belongs to its output row."""
+    together, so no input value belongs to its output row, and a window gives it the values of
+    others (:func:`_reads_other_rows`)."""
     if not isinstance(select, exp.Select):
         return False
     if select.args.get("group") or select.args.get("having") or select.args.get("distinct"):
         return False
-    return not any(e.find(exp.AggFunc) for e in select.expressions)
+    return not any(_reads_other_rows(node) for e in select.expressions for node in e.walk())
 
 
 def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -127,7 +160,8 @@ def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str
     own FROM or a join reads, when it is a projection (:func:`_projection`). A table read anywhere
     else -- inside a derived table, a subquery, another view -- is none of these, nor is one a
     PIVOT or an UNPIVOT reshapes: its rows and columns are not the table's (REQ-039, amended
-    2026-12-26), so a rule on it is held by none of the definition's outputs."""
+    2026-12-26), so a rule on it is held by none of the definition's outputs. Nor is one whose
+    alias names its columns anew: a column the rule names is another there."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
     select = parsed_view(definition)
@@ -139,6 +173,8 @@ def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str
     found: list[tuple[str, int]] = []
     for relation in _relations(select):
         if not isinstance(relation, exp.Table) or relation.args.get("pivots"):
+            continue
+        if _named_columns(relation):
             continue
         table_id = table_id_of(relation, table_map)
         if table_id is not None:
@@ -1397,7 +1433,8 @@ def table_reads(
 ) -> Counter[int]:
     """How many times ``definition`` reads each table :func:`tables_read` names: each reference to
     it, each reference inside a view it reads (once for each read of the view) and each call of a
-    command it is given to. A CTE's body is read where it is written."""
+    command it is given to. What a CTE's body reads is read once for each reference to the CTE
+    (:func:`_times_read`)."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
@@ -1410,24 +1447,46 @@ def table_reads(
 
     def reads(sql: str, within: frozenset[str]) -> Counter[int]:
         found: Counter[int] = Counter()
-        tables = physical_tables(parsed_view(sql))
+        tables = _times_read(parsed_view(sql))
         while tables:
-            table = tables.pop()
+            table, times = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
-                tables += command_table_arguments(table, command)
+                tables += [(given, times) for given in command_table_arguments(table, command)]
             elif (view := view_of(table, views, names)) is not None:
                 if (own := view_table_id(view, table_map)) is not None:
-                    found[own] += 1
+                    found[own] += times
                 if view in owned or view in within:
                     continue
                 if view not in of_view:
                     of_view[view] = reads(views[view], within | {view})
-                found.update(of_view[view])
+                found.update({t: n * times for t, n in of_view[view].items()})
             elif (table_id := table_id_of(table, table_map)) is not None:
-                found[table_id] += 1
+                found[table_id] += times
         return found
 
     return reads(definition, frozenset())
+
+
+def _times_read(tree: exp.Expr) -> list[tuple[exp.Table, int]]:  # pyright: ignore[reportPrivateImportUsage]
+    """Each reference of ``tree`` to a relation that is no CTE, with how many times it is read:
+    one in a CTE's body, once for each time the CTE is, through the CTEs that read it too. A
+    recursive CTE's read of itself is one more, and a body nothing reads counts as written, once."""
+    readers: dict[int, list[exp.Table]] = {}
+    for table in tree.find_all(exp.Table):
+        if (cte := cte_in_scope(table)) is not None:
+            readers.setdefault(id(cte), []).append(table)
+    counted: dict[int, int] = {}
+
+    def times(table: exp.Table) -> int:
+        cte = table.find_ancestor(exp.CTE)
+        if cte is None:
+            return 1
+        if id(cte) not in counted:
+            counted[id(cte)] = 1  # what its own body's read of it counts
+            counted[id(cte)] = max(1, sum(times(r) for r in readers.get(id(cte), [])))
+        return counted[id(cte)]
+
+    return [(table, times(table)) for table in physical_tables(tree)]
 
 
 def _named_columns(relation: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -1928,6 +1987,116 @@ def view_keys(
     return found
 
 
+def _names_given(
+    relation: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov: "GovernanceContext",
+    commands: Mapping[str, dict],
+) -> list[str] | None:
+    """The names of the columns a FROM item gives that calls one of ``commands`` or reads a
+    registered table as it is; None for any other."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import stored_view_names  # noqa: PLC0415
+    from provisa.core.models import queried_name  # noqa: PLC0415
+
+    if not isinstance(relation, exp.Table) or _named_columns(relation):
+        return None
+    if relation.args.get("pivots") or relation.args.get("joins"):
+        return None
+    if (command := _command_of(relation, commands)) is not None:
+        return [queried_name(c) for c in command.get("output_columns") or []]
+    table_id = table_id_of(relation, gov.table_map)
+    return None if table_id is None else list(stored_view_names(gov, table_id))
+
+
+def _given_to_keyed_call(
+    definition: str, key: str, gov: "GovernanceContext", commands: Mapping[str, dict]
+) -> set[int]:
+    """The registered tables given to the call of a code command whose column the output ``key``
+    of ``definition`` is, in each row the column of the very row of the call the rest of the row
+    was made from: only then does a filter on ``key`` hold the call's rows. The call is a FROM
+    item of the definition itself, a projection (:func:`_projection`), and ``key`` is a column of
+    it, or one an inner join or the WHERE keeps equal to a column of it. None (the empty set)
+    where that is not told."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
+
+    select = parsed_view(definition)
+    if not _projection(select):
+        return set()
+    assert isinstance(select, exp.Select)  # _projection admits only a SELECT
+    joins = select.args.get("joins") or []
+    if any(j.args.get("pivots") for j in joins):
+        return set()  # what the join gives is reshaped, every relation of it
+    lowered = {name.lower(): command for name, command in commands.items()}
+    relations = _relations(select)
+
+    def read_of(column: exp.Expr) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The FROM item ``column`` is read of."""
+        if not isinstance(column, exp.Column):
+            return None
+        if column.table:
+            found = [r for r in relations if _key(r.alias_or_name) == _key(column.table)]
+        elif len(relations) == 1:
+            found = relations
+        else:
+            named = _key(column.name)
+            found = [
+                r for r in relations
+                if named in {_key(n) for n in _names_given(r, gov, lowered) or ()}
+            ]  # fmt: skip
+        return found[0] if len(found) == 1 else None
+
+    outputs: list[tuple[str, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
+    for item in select.expressions:
+        if not item.is_star:
+            outputs.append((_said(item), item.unalias()))
+            continue
+        star = item.this if isinstance(item, exp.Column) else item
+        if any(star.args.values()):
+            return set()  # it leaves out, replaces or renames columns
+        for relation in relations if star is item else [read_of(item)]:
+            names = None if relation is None else _names_given(relation, gov, lowered)
+            if relation is None or names is None:
+                return set()
+            outputs += [
+                (n, exp.column(n, table=relation.alias_or_name, quoted=True)) for n in names
+            ]
+    keyed = [value for name, value in outputs if _key(name) == _key(key)]
+    if len(keyed) != 1 or not isinstance(keyed[0], exp.Column):
+        return set()
+
+    held = [select.args["where"].this] if select.args.get("where") else []
+    held += [
+        j.args["on"]
+        for j in joins
+        if j.args.get("on")
+        and not (j.args.get("side") or j.args.get("method"))
+        and (j.args.get("kind") or "INNER").upper() == "INNER"
+    ]
+    same: list[exp.Expr] = [keyed[0]]  # pyright: ignore[reportPrivateImportUsage]
+    for condition in held:
+        plain = condition.unnest()
+        for test in plain.flatten() if isinstance(plain, exp.And) else [plain]:
+            if not isinstance(test, exp.EQ):
+                continue
+            for side, other in ((test.this, test.expression), (test.expression, test.this)):
+                if (
+                    isinstance(side, exp.Column)
+                    and _key(side.name) == _key(keyed[0].name)
+                    and (of := read_of(side)) is not None
+                    and of is read_of(keyed[0])
+                ):
+                    same.append(other)
+    for column in same:
+        call = read_of(column)
+        if not isinstance(call, exp.Table) or call.args.get("pivots"):
+            continue
+        if (command := _command_of(call, lowered)) is not None:
+            ids = (table_id_of(t, gov.table_map) for t in command_table_arguments(call, command))
+            return {table_id for table_id in ids if table_id is not None}
+    return set()
+
+
 def _related_filter(
     rule: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     name: str,
@@ -2143,8 +2312,10 @@ def reader_rows(
             filters.append(
                 _related_filter(rule, name, table_id, input_column, view_column, held, gov)
             )
-            # One relationship ties one read the command is given to the view's key.
-            filtered[table_id] += 1
+            # One relationship ties one read the command is given to the view's key, where the
+            # key is that call's column.
+            if table_id in _given_to_keyed_call(definition, view_column, gov, commands):
+                filtered[table_id] += 1
     reads = table_reads(definition, gov.table_map, views, commands)
     inputs = set(reads)
     named: dict[int, _Named] = {}
