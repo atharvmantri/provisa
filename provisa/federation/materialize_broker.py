@@ -49,8 +49,6 @@ from provisa.federation.store_changes import (
     StoreCanary,
     StoreChanges,
     Written,
-    changes_no_row,
-    only_reads,
 )
 
 log = logging.getLogger(__name__)
@@ -321,6 +319,22 @@ def _table_columns(con: Any, schema: str, table: str) -> list[str] | None:
         [_MAT_STORE_ALIAS, schema, table],
     ).fetchall()
     return [r[0] for r in rows] or None
+
+
+def _kinds(sql: str) -> set[str]:
+    """The kinds of the statements of ``sql``, by DuckDB's own parser."""
+    import duckdb
+
+    return {statement.type.name for statement in duckdb.extract_statements(sql)}
+
+
+def _only_reads(sql: str) -> bool:
+    return _kinds(sql) == {"SELECT"}
+
+
+def _changes_no_row(sql: str) -> bool:
+    """DuckDB files ANALYZE, which gathers statistics, as VACUUM."""
+    return _kinds(sql) <= {"SELECT", "VACUUM"}
 
 
 class _SyncedStore:
@@ -894,9 +908,9 @@ class _SyncedStore:
         def _do(con: Any) -> list[tuple]:
             return con.execute(sql, *bound).fetchall()
 
-        if only_reads(sql):
+        if _only_reads(sql):
             return self._read(_do)
-        return self._run(_do, written=Written() if changes_no_row(sql) else written)
+        return self._run(_do, written=Written() if _changes_no_row(sql) else written)
 
     def read_arrow(self, sql: str) -> Any:
         """The rows of ``sql``, a SELECT of the store alone, as an Arrow table (REQ-990)."""

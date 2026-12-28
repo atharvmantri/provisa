@@ -78,41 +78,31 @@ class Written:
 
 
 def written_by(*statements: exp.Expr) -> Written:
-    """What ``statements`` change, from their trees: the table each one writes, or every table
+    """What ``statements`` change, from their trees: the tables each one writes, or every table
     where one of them is of a kind that names its table otherwise (a rename writes two names)."""
     written = Written()
     for statement in statements:
-        table = _target(statement)
-        if table is None:
+        targets = _targets(statement)
+        if not targets:
             return Written(every=True)
-        written.tables.add((table.db, table.name))
+        written.tables.update((table.db, table.name) for table in targets)
     return written
 
 
-def _target(statement: exp.Expr) -> exp.Table | None:
-    writes_rows = isinstance(statement, (exp.Insert, exp.Update, exp.Delete, exp.Merge))
-    makes_table = isinstance(statement, (exp.Create, exp.Drop)) and (
-        str(statement.args.get("kind")).upper() == "TABLE"
-    )
-    if not (writes_rows or makes_table):
-        return None
-    target = statement.this
-    if isinstance(target, exp.Schema):  # a table with its column list
-        target = target.this
-    return target if isinstance(target, exp.Table) and target.db else None
+def _targets(statement: exp.Expr) -> list[exp.Table]:
+    """The tables ``statement`` writes, none where it does not say each by schema and name."""
+    if isinstance(statement, exp.Drop):
+        named = statement.args["tables"] if _of_a_table(statement) else []
+    elif isinstance(statement, (exp.Insert, exp.Update, exp.Delete, exp.Merge)) or (
+        isinstance(statement, exp.Create) and _of_a_table(statement)
+    ):
+        target = statement.this
+        # A table with its column list is a Schema over it.
+        named = [target.this if isinstance(target, exp.Schema) else target]
+    else:
+        named = []
+    return named if all(isinstance(t, exp.Table) and t.db for t in named) else []
 
 
-def _kinds(sql: str) -> set[str]:
-    """The kinds of the statements of ``sql``, by DuckDB's own parser."""
-    import duckdb
-
-    return {statement.type.name for statement in duckdb.extract_statements(sql)}
-
-
-def only_reads(sql: str) -> bool:
-    return _kinds(sql) == {"SELECT"}
-
-
-def changes_no_row(sql: str) -> bool:
-    """DuckDB files ANALYZE, which gathers statistics, as VACUUM."""
-    return _kinds(sql) <= {"SELECT", "VACUUM"}
+def _of_a_table(statement: exp.Create | exp.Drop) -> bool:
+    return str(statement.args.get("kind")).upper() == "TABLE"

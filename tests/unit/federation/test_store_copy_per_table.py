@@ -15,6 +15,7 @@ another table, a read of the store, or a statement that changes nothing."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -96,7 +97,7 @@ LEAVES_A = {
     "trees that write another table": _by_tree(
         exp.delete(_node("b")),
         exp.insert(ROW, _node("b"), columns=["id", "amount"]),
-        exp.Drop(this=_node("b"), kind="TABLE"),
+        exp.Drop(tables=[_node("b")], kind="TABLE"),
         exp.Create(this=_node("b"), kind="TABLE", expression=ROW),
     ),
     "the tables listed": lambda b: b.tables("s"),
@@ -166,7 +167,9 @@ def test_another_processs_write_makes_only_its_table_stale(tmp_path):
             sys.executable,
             "-c",
             "import sys; from provisa.federation.materialize_broker import get_broker; "
-            "get_broker(sys.argv[1]).execute('INSERT INTO mat_store.s.a VALUES (9, 99)')",
+            "from provisa.federation.store_changes import Written; "
+            "get_broker(sys.argv[1]).execute('INSERT INTO mat_store.s.a VALUES (9, 99)', "
+            "written=Written(('s', 'a')))",
             path,
         ],
         check=True,
@@ -175,6 +178,23 @@ def test_another_processs_write_makes_only_its_table_stale(tmp_path):
     assert _amounts(runtime, "b") == [(10,)]
     moved = {k for k, canary in runtime._store_copy_canary.items() if canary != held[k]}
     assert len(moved) == 1 and "a" in next(iter(moved)).split("__")
+
+
+def test_a_sessions_rows_written_in_place_make_only_their_table_stale(store):
+    from provisa.federation.session_rows import DuckDBSessionRows
+
+    runtime, broker, fetched = store
+    assert _amounts(runtime) == _amounts(runtime, "b") == [(10,)]
+    rows = DuckDBSessionRows(broker)
+    batch = pa.record_batch({"id": pa.array([9]), "amount": pa.array([99])})
+    asyncio.run(rows.insert("s", "a", COLUMNS, batch))
+    assert _amounts(runtime) == [(10,), (99,)]
+    asyncio.run(rows.index("s", "a", ("id",)))  # an index changes no row
+    assert _amounts(runtime) == [(10,), (99,)]
+    asyncio.run(rows.delete("s", "a", ("id",), [(9,)]))
+    assert _amounts(runtime) == [(10,)]
+    assert _amounts(runtime, "b") == [(10,)]
+    assert fetched == ["a", "b", "a", "a"]
 
 
 def test_a_store_not_written_yet_is_read_empty(tmp_path):
@@ -218,6 +238,8 @@ def test_a_store_made_anew_at_the_path_is_not_taken_for_the_old_one(tmp_path, le
 def test_a_rename_may_have_changed_any_table():
     renamed = exp.Alter(this=_node("b"), kind="TABLE", actions=[exp.AlterRename(this=_node("a"))])
     assert written_by(exp.delete(_node("b"))).tables == {("s", "b")}
+    both = exp.Drop(tables=[_node("a"), _node("b")], kind="TABLE")
+    assert written_by(both).tables == {("s", "a"), ("s", "b")}
     assert written_by(exp.delete(_node("b")), renamed).every
 
 
