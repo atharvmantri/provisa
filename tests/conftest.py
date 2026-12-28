@@ -1234,18 +1234,21 @@ def _redacting_filter_ends_with_its_test():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _grpc_client_instrumentation_ends_with_its_module():
-    """An application built in this process instruments the PROCESS's gRPC client when it sets up
-    telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's client interceptor hands a
-    server-streaming call back as a bare generator, so a later test's own client lost the call
-    object -- ``trailing_metadata()`` raised AttributeError. A module's instrumentation is undone
-    when the module is done."""
+def _client_instrumentation_ends_with_its_module():
+    """An application built in this process instruments the PROCESS's gRPC and httpx clients when it
+    sets up telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's gRPC interceptor hands
+    a server-streaming call back as a bare generator, so a later test's own client lost the call
+    object -- ``trailing_metadata()`` raised AttributeError. Its httpx wrapper sends a
+    ``traceparent`` with every request, and a request that is part of a trace is one the compiled
+    adapter leaves to Python (REQ-2404), so a later test's own client never saw a read kept. A
+    module's instrumentation is undone when the module is done."""
     yield
     from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-    client = GrpcInstrumentorClient()
-    if client.is_instrumented_by_opentelemetry:
-        client.uninstrument()
+    for client in (GrpcInstrumentorClient(), HTTPXClientInstrumentor()):
+        if client.is_instrumented_by_opentelemetry:
+            client.uninstrument()
 
 
 def _process_span_processors() -> list[tuple[Any, tuple[Any, ...]]]:
