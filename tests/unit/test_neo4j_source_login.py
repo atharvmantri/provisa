@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -163,6 +164,28 @@ async def test_a_reference_that_names_nothing_is_the_previews_error(monkeypatch)
     monkeypatch.delenv("NEO4J_LOGIN_PASS")
     out = await reg.preview_neo4j(_Conn(_row(_USER_REF, _PASS_REF)), "graph", _CYPHER)  # type: ignore[arg-type]
     assert out.error == "Environment variable not set: NEO4J_LOGIN_PASS"
+
+
+async def test_a_login_in_the_orgs_vault_is_resolved_where_the_call_is_made(monkeypatch):
+    """No build bound the vault: a statement's own read, and the preview, bind the org's."""
+    from provisa.api_source.contract import call_endpoint
+    from provisa.core import secrets_store
+
+    @asynccontextmanager
+    async def _org_vault() -> AsyncIterator[None]:
+        with secrets_store.bound_to_values("default", {"graph_login": _PASSWORD}):
+            yield
+
+    monkeypatch.setattr(secrets_store, "bound_to_request_org", _org_vault)
+    login = ("reader", "${secret:graph_login}")
+    source, endpoint = _read(*login)
+    with respx.mock:
+        route = respx.post(_TX).mock(return_value=httpx.Response(200, json=_ANSWER))
+        await call_endpoint(endpoint, source, {})
+        out = await reg.preview_neo4j(_Conn(_row(*login)), "graph", _CYPHER)  # type: ignore[arg-type]
+    assert out.error is None
+    assert [c.request.headers["authorization"] for c in route.calls] == [_BASIC] * 2
+    assert secrets_store.bound_org_id() is None
 
 
 @pytest.mark.asyncio

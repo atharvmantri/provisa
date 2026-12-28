@@ -18,9 +18,7 @@ the same ``api_sources``/``api_endpoints`` rows config load writes (REQ-1668).
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from provisa.core.http_failure import describe_http_failure
 
@@ -29,24 +27,13 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 
-@asynccontextmanager
-async def _vault_bound(row: dict[str, Any]) -> AsyncIterator[None]:  # REQ-1695
-    """The org's vault bound where the source's address or login names a secret of it."""
-    from provisa.core.secrets_store import bound_to_request_org
-
-    if any("${secret:" in (row[name] or "") for name in ("host", "username", "password_ref")):
-        async with bound_to_request_org():
-            yield
-        return
-    yield
-
-
 async def preview_neo4j(conn: "Connection", source_id: str, cypher: str) -> "QueryPreviewType":
     """Run the Cypher (LIMIT 5) against the source and infer the registered column types."""
     import httpx
 
     from provisa.api.admin.types import QueryPreviewColumnType, QueryPreviewType
     from provisa.api_source.persist import data_type_for_api_column
+    from provisa.federation.source_vault import calling_vault
     from provisa.neo4j.persist import neo4j_config_from_source
     from provisa.neo4j.preview import Neo4jNodeObjectError, preview_query, validate_shape
     from provisa.neo4j.refusal import login_refused
@@ -67,7 +54,7 @@ async def preview_neo4j(conn: "Connection", source_id: str, cypher: str) -> "Que
         password=row["password_ref"],
     )
     try:
-        async with _vault_bound(row):
+        async with calling_vault(api_source.base_url, cfg.auth):  # REQ-1695
             rows = await preview_query(
                 base_url=api_source.base_url, database=cfg.database, cypher=cypher, auth=cfg.auth
             )
