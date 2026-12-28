@@ -465,10 +465,6 @@ async def test_a_value_with_no_literal_is_refused_by_name():
         literal(b"x")
 
 
-async def _toys(state, h: Session) -> list[dict]:
-    return await _run(state, h, "MATCH (t:Toy) RETURN count(t) AS toys")
-
-
 @pytest.mark.parametrize(
     "statement",
     [
@@ -483,7 +479,7 @@ async def test_a_write_given_a_value_with_no_literal_is_refused_before_it_writes
     with pytest.raises(CypherParseError, match="bytes"):
         await _run(state, h, statement, b=b"x")
     assert not [sent for sent in h.sent if not sent.startswith("SELECT")]
-    assert await _toys(state, h) == [{"toys": 0}]
+    assert "Toy" not in store.graph(h.session).labels and not h.session.tables
     assert await _run(state, h, "MATCH (p:Pets) RETURN count(p) AS pets") == [{"pets": 3}]
     assert await _script(state) == ""
 
