@@ -3816,7 +3816,8 @@ def _compile_algebra(
         and aggregation is None
     )
     lowering = _Lowering(vocab, lm, limit, allowed)
-    if form == "SELECT" and aggregation is None and vocab.session is None:
+    # DIAG (temporary): off, to measure the statement before the fix
+    if False and form == "SELECT" and aggregation is None and vocab.session is None:
         _several_type_links(pattern, algebra, lowering, lm, itertools.count())
     specs = []
     combinations = 0

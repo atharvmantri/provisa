@@ -44,7 +44,7 @@ def _postmasters() -> dict[int, str]:
 
 def _run(pid: int, sock: str) -> None:
     out = Path(os.environ["RUNNER_TEMP"]) / "sampler"
-    server_log = os.readlink(f"/proc/{pid}/fd/2")
+    server_log = f"/proc/{pid}/fd/2"  # an unlinked file: read by the fd
     con = psycopg2.connect(host=sock, user="provisa", dbname="provisa")
     con.autocommit = True
     cur = con.cursor()
@@ -83,7 +83,7 @@ def _run(pid: int, sock: str) -> None:
                     else:
                         asked[bpid] = time.time()
             n += 1
-            if n % 60 == 0:
+            if n % 20 == 0:
                 shutil.copyfile(server_log, out / f"pgserver-{pid}.log")
             time.sleep(0.5)
 
