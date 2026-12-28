@@ -200,7 +200,9 @@ async def copy_source_rules(
     read = _Origins(model, model.definitions)
     with one_reading(conn):  # every column of an entity's asks what feeds it
         due = await _due(model, read, now, before, saved, whole=declared is not None)
-        copier = await _Copier.of(model, due, now, before, stating=declared is not None)
+        copier = await _Copier.of(
+            model, due, now, before, stating=saved if declared is not None else ()
+        )
         for table_id in due.columns:
             await copier.settle(table_id)
 
@@ -465,8 +467,6 @@ class _Model:
         while ahead:
             for table in physical_tables(parsed_view(ahead.pop())):
                 said = _said(table)
-                if not isinstance(table.this, exp.Identifier):
-                    continue  # a call, whose rows no table gives
                 if said in self.classes:
                     if said not in classes:
                         classes.add(said)
@@ -474,7 +474,7 @@ class _Model:
                 elif found := self.named(table):
                     ahead += [self.definitions[t] for t in found - read if t in self.definitions]
                     read |= found
-                else:
+                elif isinstance(table.this, exp.Identifier):  # else a call of what is no table
                     unknown.add(said)
         return read, unknown
 
@@ -517,8 +517,15 @@ class _Model:
         return None
 
 
+def name_said(table: exp.Table) -> str:
+    """The name the reference ``table`` is written with, qualified as it is: a search table's, or
+    one read at a time, is that its arguments follow. Empty for one that names nothing."""
+    name = table.this.name if isinstance(table.this, exp.Anonymous) else table.name
+    return ".".join(p for p in (table.catalog, table.db, name) if p) if name else ""
+
+
 def _said(table: exp.Table) -> str:
-    return ".".join(p for p in (table.catalog, table.db, table.name) if p).lower()
+    return name_said(table).lower()
 
 
 async def _classes(conn: "Connection", texts: Iterable[str]) -> dict[str, dict]:
@@ -543,8 +550,8 @@ class _Copier:
     #: The views' columns as stored now, and as the registration began (:func:`stored_rules`).
     now: Stored
     before: Stored
-    #: Whether the registration is a configuration's, which states each column's masks.
-    stating: bool
+    #: The views a configuration loaded declares, whose columns' masks it states.
+    stating: Collection[int | None]
     #: Where each column is copied from: through the views with no rules of their own.
     read: "_Origins"
     ruled: Mapping[Any, tuple]
@@ -554,7 +561,13 @@ class _Copier:
 
     @classmethod
     async def of(
-        cls, model: _Model, due: _Due, now: Stored, before: Stored, *, stating: bool
+        cls,
+        model: _Model,
+        due: _Due,
+        now: Stored,
+        before: Stored,
+        *,
+        stating: Collection[int | None],
     ) -> "_Copier":
         from provisa.core.repositories import column_rule, role
         from provisa.security.column_rules import with_computed_rules
@@ -637,7 +650,7 @@ class _Copier:
         of_sources = copied_masks(given, data_type, carried=carried, chain_of=self.chain_of)
         held = self.before.columns.get(table_id, {}).get(column["column_name"])
         own = _bare(column["masks"])
-        if held is not None and not self.stating and _bare(held.masks) == own:
+        if held is not None and table_id not in self.stating and _bare(held.masks) == own:
             if own == (held.record or {}).get("masks"):
                 own = []  # what it was given of the source column it was read from before
             # Set on it by its owner: a definition changed under it lifts none of it.

@@ -109,7 +109,9 @@ async def _registered(author) -> None:
     assert made.success, made.message
 
 
-@pytest.mark.parametrize("name", ["hr.staff", "staff", "public.staff"])
+@pytest.mark.parametrize(
+    "name", ["hr.staff", "staff", "public.staff", "hr.staff(as_of => '2026-01-15')"]
+)
 async def test_saving_a_view_to_read_another_domain_is_refused(author, name):
     db, info = author
     await _registered(author)

@@ -222,6 +222,25 @@ async def test_a_materialized_view_read_and_redefined_changes_the_source(org):
     await _withheld_from_reader_alone()
 
 
+async def test_a_file_that_does_not_declare_a_view_states_no_mask_of_it(org):
+    """The plain view it reads through is redefined by the file: what the view was given of the
+    column before is no choice of its owner's."""
+    source = _table("customers", _column("city", _masked({"type": "regex", "pattern": "^(.).*$",
+                    "replace": "$1***"})), _column("email", _masked(GONE)))  # fmt: skip
+    mail = _mail("SELECT m AS x FROM sales.view_mid")
+
+    def mid(column: str) -> dict:
+        sql = f"SELECT {column} AS m FROM sales.customers"
+        return _view("mid", sql, _column("m"), materialize=False)
+
+    await org.load(_raw([source], [mid("city")]))
+    await org.save(_raw([source], [mid("city"), mail]))
+    assert "$1***" in await _ask("reader", READ)
+    await org.load(_raw([source], [mid("email")]))
+    assert org.alone()
+    assert "GONE" in await _ask("reader", READ)
+
+
 async def test_a_view_waits_for_a_source_not_registered_yet(org):
     view = _mail("SELECT email AS x FROM sales.customers")
     other = _table("orders", _column("id"))
@@ -345,6 +364,8 @@ COMPUTED = [
     "SELECT email AS x FROM crm.public.customers",
     "SELECT region AS x FROM sales.customers UNION SELECT email FROM sales.customers",
     "SELECT string_agg(id, ',' ORDER BY email) AS x FROM sales.customers",
+    "SELECT email AS x FROM sales.customers(as_of => '2026-01-15')",
+    "SELECT c.email AS x FROM sales.customers(as_of => '2026-01-15') c",
 ]
 
 
