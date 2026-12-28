@@ -54,6 +54,7 @@ from provisa.compiler.sql_types import key_list
 from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
 from provisa.core.read_refusal import ReadRefused
+from provisa.mv.item_columns import gives_one_column
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
@@ -1170,17 +1171,16 @@ class _Lineage:
             for window in select.args["windows"]:  # an item may name one: OVER w
                 for held in window.iter_expressions():
                     lineage |= self._value(held, scope, ctes)
-        if isinstance(item, exp.Anonymous) and item.name.lower() in self.transforms:
+        if (names := _transformed(item, self.transforms)) is not None:
             # REQ-2131: a transform's call stands for its output columns, each computed from all
             # of its inputs.
             lineage = lineage.union(*(self._value(e, scope, ctes) for e in item.expressions))
-            columns = self.transforms[item.name.lower()]["output_columns"]
-            return _Relation(tuple(_Output(c["name"], lineage) for c in columns))
+            return _Relation(tuple(_Output(name, lineage) for name in names))
         if (starred := self._starred(item, scope, ctes)) is not None:
             return starred
         lineage |= self._value(item, scope, ctes)
-        if item.is_star or item.find(*_MANY_COLUMNS) is not None:
-            return _open(lineage)
+        if not gives_one_column(item):
+            return _open(lineage, _said(item) if isinstance(item, exp.Alias) else "")
         certain = isinstance(item, (exp.Alias, exp.Column))
         return _Relation((_Output(_said(item), lineage, certain),))
 
@@ -1332,14 +1332,40 @@ _CLAUSES = ("distinct", "group", "windows", "order", "limit", "offset")
 #: How often a recursive query's columns are followed through it before they are taken to derive
 #: from everything it reads.
 _ROUNDS = 50
-#: The expressions one select item of which may be several columns, of names not known.
-_MANY_COLUMNS = (exp.Columns, exp.Explode, exp.Unnest, exp.Aliases)
 
 
-def _gives_many(select: exp.Select) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether a select item of ``select``, no star, may be several columns: a store gives a name
-    two outputs share to the first, so no output is known to be stored under its own."""
-    return any(item.find(*_MANY_COLUMNS) is not None for item in select.expressions)
+def _transformed(
+    item: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Mapping[str, dict],
+) -> list[str] | None:
+    """The names of the output columns the select item ``item`` stands for as the call of one of
+    the column ``transforms`` (by lower-cased name, REQ-2131); None for any other item."""
+    if not isinstance(item, exp.Anonymous) or item.name.lower() not in transforms:
+        return None
+    if not all(gives_one_column(given) for given in item.expressions):
+        return None  # it is given other columns than those its outputs are counted from
+    return [c["name"] for c in transforms[item.name.lower()]["output_columns"]]
+
+
+def _names_of_items(
+    select: exp.Select,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Mapping[str, dict],
+) -> list[tuple[exp.Expr, list[str]]] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Each select item of ``select`` that is no star with the names of the columns it gives; None
+    where one is not known to be just those: a store gives a name two outputs share to the first,
+    so no output is then known to be stored under its own."""
+    lowered = {name.lower(): transform for name, transform in transforms.items()}
+    found: list[tuple[exp.Expr, list[str]]] = []  # pyright: ignore[reportPrivateImportUsage]
+    for item in select.expressions:
+        if item.is_star:
+            continue
+        names = _transformed(item, lowered)
+        if names is None:
+            if not gives_one_column(item):
+                return None
+            names = [_said(item)]
+        found.append((item, names))
+    return found
 
 
 def _named_too(
@@ -1501,6 +1527,19 @@ def _named_columns(relation: exp.Expr) -> bool:  # pyright: ignore[reportPrivate
     return isinstance(alias, exp.TableAlias) and bool(alias.args.get("columns"))
 
 
+def _of_a_relation(
+    star: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    relations: Iterable[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+) -> bool:
+    """Whether the item ``star`` stands for the columns of ``relations``, or of one of them, and
+    not for the fields of a column."""
+    if isinstance(star, exp.Star):
+        return True
+    if not isinstance(star, exp.Column) or star.args.get("db") is not None:
+        return False
+    return any(_key(r.alias_or_name) == _key(star.table) for r in relations)
+
+
 def stored_beside(
     definition: str,
     table_id: int,
@@ -1508,6 +1547,7 @@ def stored_beside(
     gov: "GovernanceContext",
     views: Mapping[str, str],
     commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
 ) -> str | None:
     """The output of ``definition`` that holds, in each stored row, ``column`` of the very row of
     table ``table_id`` the rest of the stored row was made from; None when none is known to. It is
@@ -1537,9 +1577,11 @@ def stored_beside(
         star.args.get("rename") or star.args.get("replace") for star in select.find_all(exp.Star)
     ):
         return None  # it gives a column's name to another, or to a computed value
-    if isinstance(select, exp.Select) and _gives_many(select):
+    assert isinstance(select, exp.Select)  # rule_inputs finds a row's table in no other
+    named = _names_of_items(select, transforms)
+    if named is None:
         return None
-    relations = _relations(select) if isinstance(select, exp.Select) else []
+    relations = _relations(select)
     for table in select.find_all(exp.Table):
         own = (
             any(table is r for r in relations)
@@ -1556,7 +1598,10 @@ def stored_beside(
             return column if given.get(column, column) == column else None
         return next((said for said, c in given.items() if c == column), None)
     starred: set[str] | None = set()  # the names a star gives another column by; None: not told
-    if any(item.is_star for item in select.expressions):
+    stars = [item for item in select.expressions if item.is_star]
+    if not all(_of_a_relation(star, relations) for star in stars):
+        return None
+    if stars:
         for relation in relations:
             other = (
                 table_id_of(relation, gov.table_map) if isinstance(relation, exp.Table) else None
@@ -1583,7 +1628,7 @@ def stored_beside(
             found.append(_said(item))
     if starred is None:
         return None
-    said = [_key(_said(item)) for item in select.expressions]
+    said = [_key(name) for _, names in named for name in names]
     return next(
         (n for n in found if said.count(_key(n)) == 1 and _key(n) not in starred),
         None,
@@ -1870,6 +1915,7 @@ def _named_rows(
     gov: "GovernanceContext",
     views: Mapping[str, str],
     commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
     history: bool,
 ) -> _Named | None:
     """:class:`_Named` of the hub ``table_id``; None where the stored rows cannot tell whose name
@@ -1914,7 +1960,7 @@ def _named_rows(
             chosen = True
     if not history:
         return _Named(tuple(rule_input(a, NAMED_BY) for a in aliases), chosen)
-    beside = stored_beside(definition, table_id, NAMED_BY, gov, views, commands)
+    beside = stored_beside(definition, table_id, NAMED_BY, gov, views, commands, transforms)
     return None if beside is None else _Named((beside,), chosen)
 
 
@@ -2021,7 +2067,11 @@ def _names_given(
 
 
 def _given_to_keyed_call(
-    definition: str, key: str, gov: "GovernanceContext", commands: Mapping[str, dict]
+    definition: str,
+    key: str,
+    gov: "GovernanceContext",
+    commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
 ) -> set[int]:
     """The registered tables given to the call of a code command whose column the output ``key``
     of ``definition`` is, in each row the column of the very row of the call the rest of the row
@@ -2039,7 +2089,8 @@ def _given_to_keyed_call(
     joins = select.args.get("joins") or []
     if any(j.args.get("pivots") for j in joins):
         return set()  # what the join gives is reshaped, every relation of it
-    if _gives_many(select):
+    named_items = _names_of_items(select, transforms)
+    if named_items is None:
         return set()
     lowered = {name.lower(): command for name, command in commands.items()}
     relations = _relations(select)
@@ -2060,10 +2111,9 @@ def _given_to_keyed_call(
             ]  # fmt: skip
         return found[0] if len(found) == 1 else None
 
-    outputs: list[tuple[str, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
+    outputs = [(name, item.unalias()) for item, names in named_items for name in names]
     for item in select.expressions:
         if not item.is_star:
-            outputs.append((_said(item), item.unalias()))
             continue
         star = item.this if isinstance(item, exp.Column) else item
         if any(star.args.values()):
@@ -2267,7 +2317,8 @@ def reader_rows(
         columns = sorted(rule_columns(rule))
         if history:
             beside = {
-                c: stored_beside(definition, table_id, c, gov, views, commands) for c in columns
+                c: stored_beside(definition, table_id, c, gov, views, commands, transforms)
+                for c in columns
             }
             lacking = [c for c, output in beside.items() if output is None]
             if lacking and table_id in whole:
@@ -2328,7 +2379,7 @@ def reader_rows(
             )
             # One relationship ties one read the command is given to the view's key, where the
             # key is that call's column.
-            if table_id in _given_to_keyed_call(definition, view_column, gov, commands):
+            if table_id in _given_to_keyed_call(definition, view_column, gov, commands, transforms):
                 filtered[table_id] += 1
     reads = table_reads(definition, gov.table_map, views, commands)
     inputs = set(reads)
@@ -2336,7 +2387,7 @@ def reader_rows(
     for table_id in sorted(inputs - whole):
         if not held_names(gov, table_id):
             continue
-        rows = _named_rows(definition, table_id, gov, views, commands, history)
+        rows = _named_rows(definition, table_id, gov, views, commands, transforms, history)
         rule = next(
             (r for (tid, _), (r, _) in gov.masking_rules.items()
              if tid == table_id and r.only_from is not None),
@@ -2458,7 +2509,7 @@ def reader_rows(
                 # REQ-2281: the mask is chosen by the row's source, a column beside the masked one.
                 assert rule.source_column is not None
                 beside = stored_beside(
-                    definition, table_id, rule.source_column, gov, views, commands
+                    definition, table_id, rule.source_column, gov, views, commands, transforms
                 )
                 if beside is None:
                     raise PermissionError(
