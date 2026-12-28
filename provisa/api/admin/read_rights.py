@@ -353,7 +353,11 @@ async def served_columns_of(conn: "Connection", scope: Any, table_id: int) -> se
         return scope.served.get(table_id, set())
     domain = (
         await conn.execute_core(
-            select(registered_tables.c.domain_id).where(registered_tables.c.id == table_id)
+            select(
+                registered_tables.c.domain_id,
+                registered_tables.c.table_name,
+                registered_tables.c.computed_columns,
+            ).where(registered_tables.c.id == table_id)
         )
     ).fetchone()
     if domain is None:
@@ -367,6 +371,8 @@ async def served_columns_of(conn: "Connection", scope: Any, table_id: int) -> se
         {
             "id": table_id,
             "domain_id": domain.domain_id,
+            "table_name": domain.table_name,
+            "computed_columns": domain.computed_columns,
             "columns": [dict(r._mapping) for r in columns.fetchall()],
         }
     )

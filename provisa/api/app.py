@@ -88,7 +88,7 @@ from provisa.api.app_rebuild import (
     compile_model_metrics,
     lower_view_sql,
     _register_user_views_in_state,
-    register_view_definitions,
+    store_what_the_build_generates,
 )
 from provisa.api.app_schema_build import (
     _assert_domain_table_unique,
@@ -1212,7 +1212,7 @@ class AppState:
         self._active_runtime().grpc_descriptor = value
 
     @property
-    def grpc_role_descriptors(self) -> dict[str, Any]:
+    def grpc_role_descriptors(self) -> dict[Any, Any]:
         """Each role's compiled service, of the bound organisation
         (OrgRuntime.grpc_role_descriptors)."""
         return self._active_runtime().grpc_role_descriptors
@@ -4042,44 +4042,13 @@ async def _rebuild_schemas_impl(
     # stamps, so the config watcher rebuilds once more; reading them afterwards would record stamps
     # newer than the model built.
     from provisa.core import config_stamp as _config_stamp
-    from provisa.core.repositories.relationship import store_effective_names
 
     # REQ-351: every relationship's effective names, in the naming convention now in force: a build
     # follows each save, configuration load and change of convention. Stored before the stamp is
     # read, as each row it changes advances the stamp: read first, the runtime would be loaded at
     # a stamp the model has already left, and no audit row could name its commit (REQ-1524).
     _build.phase(rebuild_trace.EFFECTIVE_NAMES)
-    async with state.model_db.acquire() as _names_conn:
-        await store_effective_names(cast("Connection", _names_conn))
-        # REQ-2219: each role's defaults and ceiling are rows of the entitlement store, written
-        # from the model at each build; one that changed neither appends nothing. Before the stamp
-        # read for the same reason: each row appended advances it.
-        from provisa.entitlements.store import write_role_rows
-
-        await write_role_rows(cast("Connection", _names_conn))
-        # REQ-2282: each domain a kept library document relates to owns its documents and
-        # sections tables -- registered here, so a domain created or reached by a whole-org
-        # document is served as the library now stands. A domain whose last document left keeps
-        # its tables, empty, with its stewards' rules.
-        from provisa.reference_library.domain_tables import sync as _sync_library_tables
-
-        await _sync_library_tables(cast("Connection", _names_conn))
-        # REQ-2451: the log a registered source holds is one more of its tables, registered here,
-        # so one switched on by a save, a configuration or another worker is served as it stands.
-        from provisa.logs.held import sync as _sync_held_logs
-
-        await _sync_held_logs(cast("Connection", _names_conn))
-        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
-        # and edge view, registered as the model now declares them. Before the stamp read for the
-        # same reason: a registration advances it, and a build loaded at the stamp before its own
-        # registrations leaves this worker behind the model it stored, refusing to replace the
-        # rows of a view the registration redefined (mv.refresh: model_current).
-        from provisa.entities.views import sync as _sync_entity_views
-
-        await _sync_entity_views(cast("Connection", _names_conn))
-        # REQ-1914: each registered view's definition row, with its registration and so before the
-        # stamp read: a first build writes only its build row, never the model.
-        await register_view_definitions(cast("Connection", _names_conn), state)
+    await store_what_the_build_generates(state)
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
@@ -4406,9 +4375,11 @@ async def _rebuild_schemas_impl(
         # the roles descending from it, once the grants are folded down the chains; its masks
         # are added as the masking rules load (app_loaders._load_masking_rules).
         from provisa.core.repositories import column_rule as _column_rule_repo
-        from provisa.security.column_rules import hide_ruled_tables
+        from provisa.security.column_rules import hide_ruled_tables, with_computed_rules
 
-        state.ruled_columns = await _column_rule_repo.ruled_columns(_pg)
+        state.ruled_columns = with_computed_rules(
+            await _column_rule_repo.ruled_columns(_pg), [*tables, *withdrawn_tables]
+        )
         hide_ruled_tables([*tables, *withdrawn_tables], state.ruled_columns, role_chains_by_id)
         expand_meta_grants(tables, roles)  # REQ-1132
         expand_write_grants(tables, role_parents_by_id)  # REQ-2074
@@ -4533,6 +4504,7 @@ async def _rebuild_schemas_impl(
         state.user_attributes = await _attr_repo.org_by_user(conn)
         # REQ-2219: what Provisa holds of its members' entitlements, and the products, agents,
         # glossary terms and judgment bases a list can name, so a request's mask reads nothing.
+        from provisa.agents import ask_your_data as _ask_your_data
         from provisa.core.repositories import agent as _agent_repo
         from provisa.core.repositories import data_product as _product_repo
         from provisa.core.repositories import glossary as _glossary_repo
@@ -4543,7 +4515,10 @@ async def _rebuild_schemas_impl(
         state.role_owner_rows = await _entitlement_store.load_role_owner_rows(conn)
         state.idp_entitlements = await _entitlement_store.load_idp(conn)
         state.data_product_refs = await _product_repo.refs(conn)
-        state.agent_refs = await _agent_repo.refs(conn)
+        state.agent_refs = (
+            _ask_your_data.ref(r["id"] for r in roles),
+            *await _agent_repo.refs(conn),
+        )
         state.glossary_term_refs = await _glossary_repo.term_refs(conn)
         state.judgment_basis_ids = await _bases.basis_ids(conn)
         await _check_fakes(conn)  # REQ-1494
@@ -4764,6 +4739,13 @@ async def _rebuild_schemas_impl(
     from provisa.mv.view_rebuild import settle_recorded
 
     await settle_recorded(state)
+    # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it, and
+    # each dev-mode source's code and credential (REQ-2267). Before the model is in force: a read
+    # it governs is answered by the code and account it names (REQ-1914), while the model before
+    # refuses a source whose connection has moved.
+    from provisa.codesource.attach import prepare as _prepare_code_hosts
+
+    await _prepare_code_hosts(state)
     # Read before the lock is taken: just after a settings change it is a read of the store.
     _longest_request_s = longest_request_timeout()
     _shield = request_deadline.shielded()
@@ -4788,11 +4770,6 @@ async def _rebuild_schemas_impl(
     from provisa.api.graph_session import sweep as _sweep_graph_sessions
 
     await _sweep_graph_sessions(state, _datetime.now(_UTC))
-
-    # REQ-2100: the identity a built code host accepts, where the engine attaching it reads it.
-    from provisa.codesource.attach import prepare as _prepare_code_hosts
-
-    await _prepare_code_hosts(state)
 
     # REQ-1921: no reader is answered from a table or view that has been withdrawn since the last
     # build: its cached responses go. Entries are kept by place, not by table, so the place is
@@ -5340,6 +5317,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.core.connection_loop import reopen_background
 
     reopen_background()
+    from provisa.core import source_watch as _source_watch
+
+    _source_watch.reopen()  # REQ-1914: likewise the watching of sources such a shutdown stopped
     # REQ-1316: an engine an earlier lifespan in this process closed refuses work until a lifespan
     # opens it (NativeEngineBackend.open). The shared engine outlives each app; so may an org's.
     for _oid in state.org_registry.all_org_ids():
@@ -5773,6 +5753,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     reopen_background()
     refresh_gate.reopen()
+    source_watch.reopen()  # REQ-1914: a build after the stop above started no watch
     reset_current_org(_boot_org_token)
 
 
@@ -6290,6 +6271,7 @@ def create_app() -> FastAPI:
             content.update(code=code, params=params)
         return _JSONResponse(status_code=403, content=content)
 
+    from provisa.api import graph_session
     from provisa.compiler.context import ModelNotServable as _ModelNotServable
 
     @app.exception_handler(Exception)
@@ -6302,6 +6284,16 @@ def create_app() -> FastAPI:
                 status_code=500,
                 content={"detail": str(exc), "code": exc.code, "params": exc.params},
             )
+        if graph_session.MODEL_PART_KEPT in str(exc):
+            # REQ-2176: a graph statement that had written model data says that this is kept.
+            return _JSONResponse(
+                status_code=500,
+                content={
+                    "detail": graph_session.internal_failure("Internal server error", exc),
+                    "type": type(exc).__name__,
+                },
+            )
+        # The body a stream's last frame says for the same failure (stream_end.failure_body).
         return _JSONResponse(
             status_code=500,
             content={"detail": "Internal server error", "type": type(exc).__name__},
@@ -6661,6 +6653,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.discovery_schema import router as schema_discovery_router
 
     app.include_router(schema_discovery_router)
+    from provisa.api.admin.bi_discovery import router as bi_discovery_router  # REQ-2495
+
+    app.include_router(bi_discovery_router)
     from provisa.api.admin.neo4j_router import router as neo4j_router
 
     app.include_router(neo4j_router)
@@ -6968,6 +6963,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.audit_query_text_router import router as audit_text_router  # REQ-1910
 
     app.include_router(audit_text_router)
+    from provisa.api.admin.dashboard_router import router as dashboard_router  # REQ-2428
+
+    app.include_router(dashboard_router)
     from provisa.api.admin.invites_router import router as invites_router
 
     app.include_router(invites_router)

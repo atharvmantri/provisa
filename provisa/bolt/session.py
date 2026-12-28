@@ -1396,6 +1396,7 @@ class BoltSession:
                     # REQ-1905: whatever the RUN failed with, its deadline has passed.
                     self._fail_timed_out(deadline)
                     return
+                from provisa.api import graph_session
                 from provisa.bolt.run_failure import client_failure
 
                 refused = client_failure(exc, _app_state.federation_engine)
@@ -1408,7 +1409,9 @@ class BoltSession:
                 # Anything else is a fault in Provisa, never the client's mistake: said as one, with
                 # no internals, and logged here once with its traceback.
                 log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
-                self.send_failure(_INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
+                self.send_failure(
+                    _INTERNAL_ERROR, graph_session.internal_failure(_INTERNAL_ERROR_MESSAGE, exc)
+                )
                 return
             except BaseException:
                 # The connection's task was cancelled (or the process is exiting): nobody is answered,
@@ -2147,6 +2150,7 @@ async def _execute_cypher(
         take_overrun,
         to_serializable,
     )
+    from provisa.executor.money_typing import money_digit_rows
     from provisa.cypher.params import CypherParamError, bind_params, collect_param_names
     from provisa.cypher.parser import (
         CypherParseError,
@@ -2403,7 +2407,7 @@ async def _execute_cypher(
     if result.redirect is not None:
         # Materialized to a sink — no records stream; the handle rides the trailing SUCCESS metadata.
         return [], [], result.redirect
-    raw_rows = take_overrun([dict(zip(result.column_names, row)) for row in result.rows])
+    raw_rows = take_overrun(await money_digit_rows(result, plan.result_shape))
     assembled = assemble_rows(raw_rows, graph_vars)
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173
 

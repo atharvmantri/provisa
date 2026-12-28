@@ -43,7 +43,12 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, delete, select, update
 
-from provisa.core.schema_org import entity_text_edges, text_entity_names, text_entity_sources
+from provisa.core.schema_org import (
+    entities,
+    entity_text_edges,
+    text_entity_names,
+    text_entity_sources,
+)
 from provisa.entities.text.matcher import Mention
 from provisa.entities.text.mentions import TextRow
 from provisa.entities.text.ner import ADD, Proposal
@@ -77,9 +82,11 @@ def _now() -> datetime:
 @dataclass(frozen=True)
 class Recorded:
     """What recording a scan's proposals changed: the text entities that gained an approved name
-    (their hubs are refreshed), the (entity, normalized name) pairs a steward rejected (never
-    linked), and whether a name held with no text known now has one (``told``: the rules of its
-    entity's hub and values tables, which withheld every found name, are read again)."""
+    or a table-based entity given one (their hubs are refreshed), the (entity, normalized name)
+    pairs that are not linked as proposed (a steward rejected the name or gave it to other entities,
+    or the entity it was to be given to can not hold it), and whether a name held with no text known
+    now has one (``told``: the rules of its entity's hub and values tables, which withheld every
+    found name, are read again)."""
 
     added: frozenset[str]
     rejected: frozenset[tuple[str, str]]
@@ -95,12 +102,16 @@ async def record_proposals(
     """Record each proposal under its normalized name: a new name is added (approved when its
     type is handled ``add``), a known one counts one more mention, keeps its best confidence and
     gains the text as an example while it has fewer than three. A name that normalizes to nothing
-    is not recorded.
+    is not recorded. A new name proposed for a table-based entity (``Proposal.given``) is made a
+    row of that one instead; one it can not hold waits for a steward (REQ-2282, amended
+    2026-12-26).
 
     REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): ``target``, the text column the
     proposals were found in, is recorded first as a source of each entity's found names, so they
     are judged by it once it is scanned no more, built or not. With no target told, it is any
     text scanned now, so every one is recorded."""
+    from provisa.entities import store
+    from provisa.entities.build import FOUND_SOURCE
     from provisa.entities.text.scope import load_targets
 
     proposals = list(proposals)
@@ -131,7 +142,16 @@ async def record_proposals(
             )
         ).fetchone()
         if held is None:
-            approved = p.handling == ADD
+            given = p.given if told else None
+            if given is not None and await store.row_name(conn, given, p.surface) is None:
+                given = None
+            if given is not None:
+                columns = (await found_sources(conn))[p.entity]
+                await store.add_value_sources(conn, given, FOUND_SOURCE, columns)
+            if p.given is not None and given is None:
+                rejected.add((p.entity, norm))
+            approved = p.handling == ADD and p.given is None
+            decided = approved or given is not None
             await conn.execute_core(
                 text_entity_names.insert().values(
                     entity=p.entity,
@@ -141,17 +161,20 @@ async def record_proposals(
                     mentions=1,
                     examples=[p.surface],
                     approved=approved,
+                    resolved_to=[] if given is None else [{"entity": given}],
                     found_by=MODEL_FINDER,
-                    decided_by=MODEL_FINDER if approved else None,
-                    decided_at=_now() if approved else None,
+                    decided_by=MODEL_FINDER if decided else None,
+                    decided_at=_now() if decided else None,
                     first_found=_now(),
                     text_recorded=told,
                 )
             )
-            if approved:
-                added.add(p.entity)
+            if decided:
+                added.add(p.entity if given is None else given)
             continue
-        if held.rejected:
+        if held.rejected or (
+            held.resolved_to if p.given is None else {"entity": p.given} not in held.resolved_to
+        ):
             rejected.add((p.entity, norm))
         at = (text_entity_names.c.entity == p.entity) & (text_entity_names.c.norm_value == norm)
         if told and not held.text_recorded:
@@ -193,7 +216,54 @@ async def found_values(conn: "Connection", entity: str | None = None) -> list[di
     )
     if entity is not None:
         stmt = stmt.where(text_entity_names.c.entity == entity)
-    return [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
+    rows = [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
+    in_service = select(entities.c.name).where(entities.c.retired.is_(False))
+    held = {r.name for r in (await conn.execute_core(in_service)).fetchall()}
+    for r in rows:
+        # A name given to an entity since retired waits to be decided again.
+        r["resolved_to"] = [t for t in r["resolved_to"] if t["entity"] in held]
+    return rows
+
+
+async def names_given(conn: "Connection", entity: str) -> list[str]:
+    """REQ-2282 (amended 2026-12-26): the names found in text made rows of table-based entity
+    ``entity``, by a steward or with no review, as displayed. One whose text is not known is none (REQ-2281)."""
+    rows = (
+        await conn.execute_core(
+            select(text_entity_names.c.display_value, text_entity_names.c.resolved_to)
+            .where(text_entity_names.c.text_recorded.is_(True))
+            .order_by(text_entity_names.c.entity, text_entity_names.c.norm_value)
+        )
+    ).fetchall()
+    return [
+        r.display_value
+        for r in rows
+        if any(t["entity"] == entity and "canonical" not in t for t in r.resolved_to)
+    ]
+
+
+async def name_aliases(conn: "Connection", entity: str) -> dict[str, str]:
+    """REQ-2282 (amended 2026-12-26): each approved name of text entity ``entity`` that is an alias
+    of another of its approved names, by normalized name. One whose other name is approved no more
+    stands for itself."""
+    rows = (
+        await conn.execute_core(
+            select(text_entity_names.c.norm_value, text_entity_names.c.alias_of).where(
+                (text_entity_names.c.entity == entity) & text_entity_names.c.approved.is_(True)
+            )
+        )
+    ).fetchall()
+    standing = {r.norm_value for r in rows if r.alias_of is None}
+    return {r.norm_value: r.alias_of for r in rows if r.alias_of in standing}
+
+
+async def was_decided(conn: "Connection", entity: str) -> bool:
+    """Whether a name of text entity ``entity`` was ever decided, so its hub may hold one."""
+    held = text_entity_names.c.entity == entity
+    stmt = select(text_entity_names.c.entity).where(
+        held & text_entity_names.c.decided_at.is_not(None)
+    )
+    return (await conn.execute_core(stmt.limit(1))).first() is not None
 
 
 async def found_sources(conn: "Connection") -> dict[str, set[tuple[int, str]]]:
@@ -299,13 +369,21 @@ async def untold_values(conn: "Connection", entity: str) -> tuple[str, ...]:
 async def decide_value(
     conn: "Connection", entity: str, norm_value: str, *, approve: bool, by: str | None
 ) -> bool:
-    """A steward approves or rejects a name offered for review; False when there is none."""
+    """A steward approves a name as one of its type, or rejects it; False when there is none. What
+    was decided of it before no longer stands (:mod:`.decisions` withdraws an alias it was made)."""
     result = await conn.execute_core(
         update(text_entity_names)
         .where(
             (text_entity_names.c.entity == entity) & (text_entity_names.c.norm_value == norm_value)
         )
-        .values(approved=approve, rejected=not approve, decided_by=by, decided_at=_now())
+        .values(
+            approved=approve,
+            rejected=not approve,
+            alias_of=None,
+            resolved_to=[],
+            decided_by=by,
+            decided_at=_now(),
+        )
     )
     return (result.rowcount or 0) > 0
 

@@ -74,7 +74,7 @@ class _FakeOpenAIEndpoint:
 def _select_tables(endpoint: _FakeOpenAIEndpoint) -> set[str]:
     from provisa.api.data.endpoint_dev import _run_table_selection
 
-    nodes = {"Orders": SimpleNamespace(domain_id="sales", table_name="orders")}
+    nodes = {"Orders": SimpleNamespace(domain_id="sales", table_name="orders", parameters=())}
     with patch.dict("sys.modules", {"aisuite": endpoint.module()}):
         return asyncio.run(
             _run_table_selection(

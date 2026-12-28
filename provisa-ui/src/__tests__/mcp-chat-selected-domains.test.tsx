@@ -68,12 +68,11 @@ function chatBody(): Record<string, unknown> {
 
 const ctx = {
   navigate: vi.fn(),
-  confirm: vi.fn(),
   runMutation: vi.fn(),
-  presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
   changed: vi.fn(),
+  refuse: () => null,
 };
 
 async function sendFromHook(): Promise<void> {

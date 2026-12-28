@@ -125,7 +125,7 @@ def _model(
                 for column, data_type, kind, required, granted in columns
             ]
             c.execute(insert(table_columns), [{"table_id": table_id, **s} for s in stored])
-            rows.append({**row, "columns": stored})
+            rows.append({**row, "columns": stored, "computed_columns": []})
             metas.append(
                 TableMeta(
                     table_id=table_id,

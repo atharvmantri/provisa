@@ -75,6 +75,7 @@ def _table(sid, name, schema="pet_store", row_materialize=False, columns=None, c
         table_name=name,
         row_materialize=row_materialize,
         read_wait=None,  # REQ-2224
+        freshness_gate=None,
         columns=columns or [],
         cache_ttl=cache_ttl,
         role_ttl={},  # REQ-1907
@@ -82,6 +83,7 @@ def _table(sid, name, schema="pet_store", row_materialize=False, columns=None, c
         replicate=None,
         load_protected=None,
         region=None,  # REQ-1921
+        landing_filter=None,  # REQ-2062
     )
 
 
@@ -654,7 +656,7 @@ async def test_a_copy_that_says_stale_is_checked_against_the_record_before_a_bui
 async def test_a_ttl_outrun_asks_for_a_rebuild_and_waits_for_it(wiring, plane, monkeypatch):
     monkeypatch.setattr(
         "provisa.freshness.source_gate.gate_source",
-        lambda source, subject, now: SimpleNamespace(is_fresh=False),
+        lambda source, subject, now, table: SimpleNamespace(is_fresh=False),
     )
     pets = _table("pets-db", "pets", cache_ttl=60)
     state = _state([_source("pets-db", freshness_gate=True)], [pets], _Backend(), plane)
@@ -708,7 +710,7 @@ async def test_a_gate_on_read_past_ttl_waits_for_the_refresh(
 
     monkeypatch.setattr(
         "provisa.freshness.source_gate.gate_source",
-        lambda source, subject, now: SimpleNamespace(is_fresh=False),
+        lambda source, subject, now, table: SimpleNamespace(is_fresh=False),
     )
     wiring.hold = True
     pets = _table("pets-db", "pets", cache_ttl=60)
@@ -794,7 +796,7 @@ async def test_a_gate_on_read_after_a_failed_refresh_still_fails_with_its_cause(
     """With the freshness guarantee an old copy is never read: the read is refused by name."""
     monkeypatch.setattr(
         "provisa.freshness.source_gate.gate_source",
-        lambda source, subject, now: SimpleNamespace(is_fresh=False),
+        lambda source, subject, now, table: SimpleNamespace(is_fresh=False),
     )
     pets = _table("pets-db", "pets", cache_ttl=60)
     state = _state([_source("pets-db", freshness_gate=True)], [pets], _Backend(), plane)
@@ -1013,7 +1015,7 @@ async def test_a_read_of_a_table_with_a_ttl_of_0_is_answered_by_the_build_it_wai
     read with the freshness guarantee waits for a refresh of a replica it holds (REQ-860)."""
     monkeypatch.setattr(
         "provisa.freshness.source_gate.gate_source",
-        lambda source, subject, now: SimpleNamespace(is_fresh=False),
+        lambda source, subject, now, table: SimpleNamespace(is_fresh=False),
     )
     pets = _table("pets-db", "pets", cache_ttl=0)
     state = _state([_source("pets-db", freshness_gate=True)], [pets], _Backend(), plane)
@@ -1545,7 +1547,7 @@ async def test_a_read_gated_on_freshness_waits_for_the_pass_that_is_filling_it(
     monkeypatch.setattr("provisa.federation.replica_builds.kick", kick)
     monkeypatch.setattr(
         "provisa.freshness.source_gate.gate_source",
-        lambda source, subject, now: SimpleNamespace(is_fresh=True),
+        lambda source, subject, now, table: SimpleNamespace(is_fresh=True),
     )
     assert await _ensure(state, {"mail"}) == [("mail", "messages")]
     assert kicked and not (await _record(plane, mail)).partial
@@ -1752,3 +1754,55 @@ def _physical(sql: str, dialect: str):
     import sqlglot
 
     return sqlglot.parse_one(sql, read=dialect)
+
+
+# -- REQ-860: the freshness guarantee is the source's default, which a table may override ---------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_says", "table_says", "waits"),
+    [(True, None, True), (False, None, False), (True, False, False), (False, True, True)],
+)
+async def test_a_tables_own_guarantee_overrides_its_sources(
+    wiring, plane, source_says, table_says, waits
+):
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    pets.freshness_gate = table_says
+    state = _state([_source("pets-db", freshness_gate=source_says)], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
+    read = await _residency(state, {"pets-db"})
+    assert read.built == ([("pets-db", "pets")] if waits else [])
+    assert wiring.kicks >= 1  # either way the stale copy's refresh was asked for
+
+
+@pytest.mark.asyncio
+async def test_a_statement_waits_only_for_its_guaranteed_table(wiring, plane):
+    """One source, two stale tables: the one that states no guarantee is answered as it is."""
+    source = _source("pets-db", freshness_gate=True)
+    pets, vets = (_table("pets-db", name, cache_ttl=60) for name in ("pets", "vets"))
+    vets.freshness_gate = False
+    state = _state([source], [pets, vets], _Backend(), plane)
+    at = datetime.now(UTC) - timedelta(seconds=600)
+    for table in (pets, vets):
+        await _built(plane, table, at=at)
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+
+
+@pytest.mark.asyncio
+async def test_a_guaranteed_table_is_judged_by_its_own_cache_ttl(wiring, plane):
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    source = _source("pets-db", freshness_gate=True, cache_ttl=3600)
+    state = _state([source], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+
+
+@pytest.mark.asyncio
+async def test_the_guarantee_has_no_effect_on_a_table_fed_by_pushed_changes(wiring, plane):
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    pets.change_signal = "debezium"
+    state = _state([_source("pets-db", freshness_gate=True)], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
+    assert (await _residency(state, {"pets-db"})).built == []
+    assert wiring.kicks == 0

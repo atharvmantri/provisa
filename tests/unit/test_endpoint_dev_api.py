@@ -179,6 +179,7 @@ async def sql_client(monkeypatch):
     app_mod.state.roles = {}
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {}
+    app_mod.state.tables = []
     app_mod.state.source_dialects = {}
     app_mod.state.source_pools = SourcePool()
 
@@ -871,10 +872,15 @@ class TestResolveRoleId:
 
 
 class TestCheckSqlCapabilities:
-    def test_no_role_noop(self):
+    def test_no_role_raises_403(self):
+        """A role with no record holds no capability (REQ-042)."""
+        from fastapi import HTTPException
+
         from provisa.api.data.endpoint_dev import _check_sql_capabilities
 
-        _check_sql_capabilities(None)  # must not raise
+        with pytest.raises(HTTPException) as exc_info:
+            _check_sql_capabilities(None)
+        assert exc_info.value.status_code == 403
 
     def test_missing_capability_raises_403(self):
         from fastapi import HTTPException

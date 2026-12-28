@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     pagination  JSONB,       -- REQ-318: how the table is read page by page; NULL = not paged here
     arguments   JSONB,       -- REQ-2061: its source's parameters fixed for every read; NULL = none
     landing_filter TEXT,     -- REQ-2062: predicate over its own columns, applied when its replica lands
+    freshness_gate BOOLEAN,  -- REQ-860: NULL = inherit source; overrides whether its reads are guaranteed fresh
     read_wait   INTEGER,     -- REQ-2224: a read with nothing landed: NULL = the request timeout; N > 0 = waits up to N s; 0 = answers no rows and requests the landing
     gql_naming_convention TEXT,
     watermark_column TEXT,
@@ -451,6 +452,7 @@ DO $$ BEGIN
     ALTER TABLE sources ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE;  -- a source Provisa runs for itself
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS cache_ttl INTEGER;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS read_wait INTEGER;  -- REQ-2224
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS freshness_gate BOOLEAN;  -- REQ-860
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS watermark_column TEXT;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS change_signal TEXT;  -- REQ-929
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS probe_query TEXT;  -- REQ-929
@@ -1687,6 +1689,8 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
     decided_at    TIMESTAMPTZ,
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
     text_recorded BOOLEAN NOT NULL DEFAULT FALSE,
+    alias_of      TEXT,
+    resolved_to   JSONB NOT NULL DEFAULT '[]',
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
     CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
@@ -1695,6 +1699,11 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
 -- is among its entity's text_entity_sources. A name found before texts were recorded came from a text
 -- not known, so it is shown to nobody until a scan finds it again.
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS text_recorded BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-2282 (amended 2026-12-26): what a steward made of the name. alias_of: another name of its
+-- own type, normalized, whose row it is. resolved_to: the table-based entities it was given to,
+-- each {"entity"} (a row of its own there) or {"entity", "alias", "canonical"} (a steward's alias).
+ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS alias_of TEXT;
+ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS resolved_to JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every text column a built-in text
 -- entity's found names were read from (each a scan found one in, and those scanned at each build),
@@ -1895,7 +1904,9 @@ CREATE TABLE IF NOT EXISTS agents (
     purpose             TEXT,
     update_when         TEXT,               -- what should update its results, in plain words
     plan                JSONB NOT NULL DEFAULT '[{"name": "answer", "does": "model"}]',
-    views               JSONB NOT NULL DEFAULT '[]'
+    views               JSONB NOT NULL DEFAULT '[]',
+    hints               JSONB NOT NULL DEFAULT '{}', -- REQ-2478: what its author declares of it
+    sites               JSONB NOT NULL DEFAULT '[]'  -- where its chat may be embedded (REQ-2468)
 );
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '[]';
@@ -1905,6 +1916,8 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS update_when TEXT;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS plan JSONB NOT NULL
     DEFAULT '[{"name": "answer", "does": "model"}]';
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS views JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS sites JSONB NOT NULL DEFAULT '[]';
 -- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
 -- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
 -- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
@@ -2165,6 +2178,25 @@ CREATE TABLE IF NOT EXISTS relationship_candidates (
     UNIQUE (source_table_id, source_column, target_table_id, target_column)
 );
 ALTER TABLE relationship_candidates ADD COLUMN IF NOT EXISTS suggested_name TEXT;
+
+-- REQ-2495: what a BI source's model proposes beside its relationships and glossary terms: a
+-- backing table to register, or a metric; suggested until a person accepts or rejects it.
+CREATE TABLE IF NOT EXISTS bi_proposals (
+    id          SERIAL PRIMARY KEY,
+    source_id   TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    model       TEXT NOT NULL,
+    kind        TEXT NOT NULL CONSTRAINT bi_proposals_kind_check CHECK (kind IN ('table', 'metric')),
+    name        TEXT NOT NULL,
+    payload     JSONB NOT NULL,
+    unresolved  TEXT,
+    status      TEXT NOT NULL DEFAULT 'suggested'
+                CONSTRAINT bi_proposals_status_check
+                CHECK (status IN ('suggested', 'accepted', 'rejected')),
+    decided_by  TEXT,
+    decided_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (source_id, model, kind, name)
+);
 
 -- REQ-2221: the connectors this organization offers: the model's `connectors:` block, promoted
 -- with the model. path and build_command are the CLI's build settings; the server keeps them so the
@@ -2456,6 +2488,7 @@ CREATE TABLE IF NOT EXISTS tracked_functions (
     writes_table  TEXT,  -- REQ-1924, REQ-871: "schema.table" of the registered table it writes
     language_bindings JSONB NOT NULL DEFAULT '{}',  -- REQ-2168: the command's name per language
     source_type   TEXT,  -- REQ-1986: the returned row's type as the source's schema names it
+    hints         JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
     exposed_as_table BOOLEAN,  -- REQ-1986: also a parameterized table, derived from it (NULL: no table form)
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -2466,6 +2499,7 @@ ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS writes_table TEXT;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS language_bindings JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS source_type TEXT;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS exposed_as_table BOOLEAN;
+ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
 
 -- Tracked webhooks exposed as GraphQL mutations (REQ-211)
 CREATE TABLE IF NOT EXISTS tracked_webhooks (
@@ -2481,10 +2515,12 @@ CREATE TABLE IF NOT EXISTS tracked_webhooks (
     domain_id          TEXT NOT NULL DEFAULT '',
     description        TEXT,
     requires_approval  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-209, REQ-1924: each call approved by the hook
+    hints              JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
 
 -- REQ-1003, REQ-1004: the org's scheduled triggers, in its model (REQ-1919). The schema is the org:
 -- a trigger runs bound to the org whose model holds it, and only prod's are scheduled.
@@ -3029,6 +3065,14 @@ CREATE TABLE IF NOT EXISTS source_watchers (
     node_id    TEXT PRIMARY KEY,
     confirmed  BIGINT NOT NULL,
     checked_at TIMESTAMPTZ NOT NULL
+);
+
+-- REQ-231: the mark of each table's last write through Provisa, by which every worker of a
+-- deployment with no shared Redis finds that the rows it holds hot are from before it
+-- (provisa/cache/write_marks.py).
+CREATE TABLE IF NOT EXISTS table_write_marks (
+    table_id BIGINT PRIMARY KEY,
+    mark     TEXT NOT NULL
 );
 
 -- REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a
@@ -3591,6 +3635,17 @@ CREATE TABLE IF NOT EXISTS role_llm_usage (
     tokens  BIGINT NOT NULL DEFAULT 0,
     usd     DOUBLE PRECISION NOT NULL DEFAULT 0,
     PRIMARY KEY (role_id, grain, bucket)
+);
+
+-- REQ-2478: what the calls of each command took together, from which its usual time and cost are
+-- read (core/command_hints.py). Mirrors schema_org.command_usage.
+CREATE TABLE IF NOT EXISTS command_usage (
+    command      TEXT PRIMARY KEY,
+    calls        BIGINT NOT NULL,
+    seconds      DOUBLE PRECISION NOT NULL,
+    model_calls  BIGINT NOT NULL,                -- those a model was used in
+    priced_calls BIGINT NOT NULL,                -- those whose cost is known
+    usd          DOUBLE PRECISION NOT NULL
 );
 
 

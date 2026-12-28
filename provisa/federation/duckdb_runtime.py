@@ -563,6 +563,14 @@ class _OpenStream:
 INSTANCE_ENDED = (duckdb.FatalException, duckdb.InternalException)
 
 
+def _read_by_pg_scanner(source_type: str) -> bool:
+    """Whether a source of ``source_type`` is attached through the postgres extension: PostgreSQL,
+    and the PostgreSQL-wire forks read as it is (REQ-2488)."""
+    from provisa.federation.connector_duckdb import PG_FORK_TYPES
+
+    return source_type == "postgresql" or source_type in PG_FORK_TYPES
+
+
 class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def __init__(
         self, *, materialize_dsn: str | None = None, store_engine: Any | None = None
@@ -780,7 +788,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # it — silently caught by introspect_columns' duckdb.Error handler, so the Register
             # Table form's column list was just empty with no visible error. Mirrors _attach_raw's
             # already-generic extension-loading below, for the view_ddl-based connectors too.
-            connector = self._engine.connector_for(source.type.value)
+            connector = self._engine.connector_for_source(source)
             ext = getattr(connector, "extension", None)
             if ext and ext not in self._ext_loaded:
                 self._load_extension(ext)
@@ -1250,12 +1258,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if source.type.value == "sqlite" and not self._sqlite_loaded:
             self._load_extension("sqlite")
             self._sqlite_loaded = True
-        elif source.type.value == "postgresql" and not self._pg_ext_loaded:
+        elif _read_by_pg_scanner(source.type.value) and not self._pg_ext_loaded:
             self._ensure_postgres_loaded()
         else:
             # REQ-1673: a community-extension connector (mongo, mssql, firebird, …) needs its
             # extension loaded on THIS connection — the startup probe loaded it on another one.
-            connector = self._engine.connector_for(source.type.value)
+            connector = self._engine.connector_for_source(source)
             ext = getattr(connector, "extension", None)
             if ext and ext not in self._ext_loaded:
                 self._load_extension(ext)

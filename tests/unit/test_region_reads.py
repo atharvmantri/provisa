@@ -45,6 +45,8 @@ def _table(*columns: str, read_wait: int | None = None) -> SimpleNamespace:
         schema_name="public",
         table_name="orders",
         read_wait=read_wait,
+        freshness_gate=None,
+        landing_filter=None,
         columns=[
             SimpleNamespace(
                 name=name,
@@ -162,6 +164,15 @@ async def test_a_home_replica_that_lacks_a_column_of_the_model_is_asked_for_agai
     assert (record.build_state, record.model_stamp) == (replica_records.REQUESTED, 2)
     await _built(eu_state, columns=("id", "added"), stamp=2)
     assert (await require_home_replica(_state(eu_state, stamp=2), wider, "eu")).exists
+
+
+async def test_a_home_replica_landed_under_another_filter_is_asked_for_again(eu_state):
+    """REQ-2062: it holds other rows than the table now has."""
+    await _built(eu_state, stamp=1)
+    filtered = _table("id", read_wait=0)
+    filtered.landing_filter = "id > 1"
+    with pytest.raises(replica_records.ReplicaBuilding):
+        await require_home_replica(_state(eu_state, stamp=2), filtered, "eu")
 
 
 async def test_a_home_replica_without_a_column_hidden_from_the_region_or_removed_answers(
@@ -805,10 +816,12 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
 
 
 async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
-    eu_state, control_plane, launched
+    eu_state, control_plane, launched, monkeypatch
 ):
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
+    import provisa.api.app as app_mod
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
     from provisa.core.request_context import current_org
     from provisa.events.app_wiring import RegistryMarking
     from provisa.federation.query_residency import read_home_view
@@ -831,6 +844,11 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
         sql="SELECT 1 AS x",
         region="eu",
     )
+    # acme's runtime is built, as before its event loop runs (``state.model_db`` is bound with the
+    # runtime): a build's start reads the versions of its sources from it (REQ-1914).
+    registry = OrgRegistry()
+    registry.set("acme", OrgRuntime(org_id="acme"))
+    monkeypatch.setattr(app_mod.state, "org_registry", registry)
     token = current_org.set("acme")
     try:
         with pytest.raises(HomeRegionUnavailable, match="is not built"):

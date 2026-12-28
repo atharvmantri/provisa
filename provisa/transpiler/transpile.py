@@ -77,7 +77,13 @@ from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler import sqlite_direct
-from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
+from provisa.transpiler.nested_reads import (
+    BUILDS_WITH_CALLS,
+    COMPUTES_ONCE,
+    GROUPED_ONLY,
+    of_kept_parents,
+    per_parent_row,
+)
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
@@ -2993,10 +2999,10 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
-        from provisa.transpiler import clickhouse_string_agg
+        from provisa.transpiler import clickhouse_ordered_aggregates
 
-        # REQ-2167: an ordered string_agg, for its groupConcat takes no order.
-        tree = clickhouse_string_agg.ordered(tree)
+        # REQ-2167, REQ-2474: an ordered string_agg or array_agg, for its aggregates take no order.
+        tree = clickhouse_ordered_aggregates.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
@@ -3070,6 +3076,10 @@ def _lowered(
         target_dialect == "postgres" and generated and engine_kind in BUILDS_WITH_CALLS
     ):  # REQ-2404
         tree = json_objects_built(tree)
+    # REQ-913: walk-test, decides only the walk
+    elif target_dialect in COMPUTES_ONCE and generated and "_read" in said:
+        # REQ-2404: the parents paged first, and JSON built for their children alone.
+        tree = of_kept_parents(tree)
     if target_dialect == "exasol" and engine_kind is not None:
         # REQ-1730: last, so every name is written as the engine's tables are made (build_table).
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.

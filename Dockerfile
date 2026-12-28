@@ -142,6 +142,7 @@ COPY provisa-ui/graph-render/src ./graph-render/src
 COPY provisa-ui/src/components/graph ./src/components/graph
 COPY provisa-ui/src/components/provisa-graph ./src/components/provisa-graph
 COPY provisa-ui/src/theme/palette.ts ./src/theme/palette.ts
+COPY provisa-ui/src/pages/nl/bars.ts ./src/pages/nl/bars.ts
 RUN cd graph-render && npm run build && npm prune --omit=dev
 
 # Stage 4: the React SPA the UI server serves from static/, built here so an image built from a
@@ -288,4 +289,4 @@ COPY trino/etc/resource-groups.json ./trino/etc/resource-groups.json
 
 EXPOSE 8000 3000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "620"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "620", "--timeout-graceful-shutdown", "10"]

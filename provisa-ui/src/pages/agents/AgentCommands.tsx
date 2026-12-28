@@ -13,11 +13,29 @@
 // edited.
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ActionIcon, Badge, Button, Card, Code, Group, Stack, Table, Tabs } from "@mantine/core";
+import {
+  ActionIcon,
+  Badge,
+  Button,
+  Card,
+  Code,
+  Group,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+} from "@mantine/core";
 import { MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { deleteAgentDefinition, saveAgentDefinition, type AgentDefinition } from "../../api/agents";
+import { DetailFields } from "../../components/detail/DetailFields";
+import { knownFields } from "../commands/hints";
+import {
+  deleteAgentDefinition,
+  hasPage,
+  saveAgentDefinition,
+  type AgentDefinition,
+} from "../../api/agents";
 import { CopyButton } from "../../components/CopyButton";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { entityName } from "../../components/entityName";
@@ -60,7 +78,9 @@ export function AgentCommandList({
 }) {
   const { t } = useTranslation();
   const chat = (a: AgentDefinition) =>
-    a.chatPage ? t("agents.hasChatPage") : t("agents.headless");
+    hasPage(a) ? t("agents.hasChatPage") : t("agents.headless");
+  // The shipped agent's purpose is said in the reader's language.
+  const purposeOf = (a: AgentDefinition) => (a.shipped ? t("nlPage.subtitle") : a.purpose);
   const columns: ListColumn<AgentDefinition>[] = [
     { key: "name", label: t("commandsPage.colName"), sortValue: (a) => a.name },
     {
@@ -69,7 +89,7 @@ export function AgentCommandList({
       sortValue: (a) => a.domainId,
       groupValue: (a) => a.domainId,
     },
-    { key: "purpose", label: t("agents.purpose"), sortValue: (a) => a.purpose ?? "" },
+    { key: "purpose", label: t("agents.purpose"), sortValue: (a) => purposeOf(a) ?? "" },
     { key: "chat", label: t("agents.chatPage"), sortValue: chat, groupValue: chat },
     {
       key: "visibleTo",
@@ -113,9 +133,9 @@ export function AgentCommandList({
               >
                 <Table.Td>{a.name}</Table.Td>
                 <Table.Td>{entityName("domain", a.domainId)}</Table.Td>
-                <Table.Td>{a.purpose}</Table.Td>
+                <Table.Td>{purposeOf(a)}</Table.Td>
                 <Table.Td>
-                  <Badge size="sm" variant="light" color={a.chatPage ? "green" : "gray"}>
+                  <Badge size="sm" variant="light" color={hasPage(a) ? "green" : "gray"}>
                     {chat(a)}
                   </Badge>
                 </Table.Td>
@@ -272,9 +292,14 @@ export function AgentPanel({
   return (
     <PanelBody data-testid="agent-read">
       {tabs}
+      {agent.shipped && (
+        <Text size="sm" c="dimmed" data-testid="agent-shipped">
+          {t("agents.shippedNote")}
+        </Text>
+      )}
       {section === "command" && (
         <Group gap="xs">
-          {agent.chatPage && mayChat && (
+          {hasPage(agent) && mayChat && (
             <Button
               component={Link}
               to={`/agents/${encodeURIComponent(agent.name)}`}
@@ -301,31 +326,38 @@ export function AgentPanel({
           <AgentFields agent={agent} onChange={noSections} choices={choices} />
         </FormSections>
       </FormRead>
+      {section === "command" && agent.known !== undefined && (
+        <DetailFields testId="agent-known" fields={knownFields(t, agent.known)} />
+      )}
       <PanelActions>
         <Group gap="sm" wrap="nowrap">
-          <ActionIcon
-            aria-label={t("commandsPage.editAria", { name: agent.name })}
-            onClick={() => onEditing(true)}
-            data-testid="agent-edit"
-          >
-            <Pencil size={14} />
-          </ActionIcon>
+          {!agent.shipped && (
+            <ActionIcon
+              aria-label={t("commandsPage.editAria", { name: agent.name })}
+              onClick={() => onEditing(true)}
+              data-testid="agent-edit"
+            >
+              <Pencil size={14} />
+            </ActionIcon>
+          )}
           <PanelDuplicate
             name={agent.name}
             onDuplicate={onDuplicate}
             testId="command-duplicate-agent"
           />
-          <PanelDelete
-            itemKey={`agent:${agent.name}`}
-            title={t("agents.deleteTitle", { name: agent.name })}
-            consequence={t("agents.deleteConsequence")}
-            ariaLabel={t("agents.deleteAria", { name: agent.name })}
-            testId={`command-delete-agent-${agent.name}`}
-            onDelete={async () => {
-              await deleteAgentDefinition(agent.name);
-              await onDeleted();
-            }}
-          />
+          {!agent.shipped && (
+            <PanelDelete
+              itemKey={`agent:${agent.name}`}
+              title={t("agents.deleteTitle", { name: agent.name })}
+              consequence={t("agents.deleteConsequence")}
+              ariaLabel={t("agents.deleteAria", { name: agent.name })}
+              testId={`command-delete-agent-${agent.name}`}
+              onDelete={async () => {
+                await deleteAgentDefinition(agent.name);
+                await onDeleted();
+              }}
+            />
+          )}
         </Group>
       </PanelActions>
     </PanelBody>
