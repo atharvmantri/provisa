@@ -301,25 +301,55 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     whether the caller may chat with it is asked with every message; ``showing`` is what its results
     show now, as the last version of them said, and ``values`` the page values its filters are set
     to."""
+    from provisa.agents.as_command import asked_of
     from provisa.agents.chat_page import AgentTurn
+    from provisa.agents.contract import QUESTION, contract_of
     from provisa.api.admin.agents_admin import agent_to_chat_with
 
     name, showing, values = body.get("agent"), body.get("showing"), body.get("values")
+    given = body.get("asked")
     if name is None:
         return None
     if not isinstance(name, str) or not all(
-        v is None or isinstance(v, dict) for v in (showing, values)
+        v is None or isinstance(v, dict) for v in (showing, values, given)
     ):
         raise HTTPException(
             status_code=400,
-            detail="agent is an agent's name, and showing and values are objects",
+            detail="agent is an agent's name, and showing, values and asked are objects",
         )
-    turn = AgentTurn(await agent_to_chat_with(request, name), showing, values)
+    served = await agent_to_chat_with(request, name)
+    # REQ-2479: a message sent with the values of the agent's ask starts it with them, and one with
+    # a fixed plan runs its steps; a message without them is a question of the chat.
+    asked = (
+        None
+        if given is None
+        else {
+            QUESTION: _question(body),
+            **asked_of(contract_of(served.agent), name, given, served.domains),
+        }
+    )
+    turn = AgentTurn(served, showing, values, asked=asked)
     try:
         turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return turn
+
+
+def _question(body: dict) -> str:
+    """The person's last message of ``body``, the question an agent started with its ask's values
+    answers (REQ-2479)."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        raise HTTPException(status_code=400, detail="messages is a list")
+    said = [
+        m["content"]
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str)
+    ]
+    if not said:
+        raise HTTPException(status_code=400, detail="asked goes with a question the person wrote")
+    return said[-1]
 
 
 class _ChatStream(StreamingResponse):  # REQ-2470

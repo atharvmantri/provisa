@@ -164,7 +164,8 @@ async def _refuse_name_held(conn: "Connection", agent: Agent) -> None:
         raise CommandBindingRefused(
             f"the name {agent.name!r} is held by another command, and an agent is a command"
         )
-    check_names([*held, command_of(agent.model_dump())])
+    # Only its names are checked here, which no command's hints change.
+    check_names([*held, command_of(agent.model_dump(), {})])
 
 
 async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str, Agent]) -> None:

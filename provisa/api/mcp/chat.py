@@ -2415,7 +2415,13 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     operator's large-result threshold delivered -- carries a download for the chat panel."""
     file_format = args.get("file_format")
     result = await mcp_tools.run_sql(
-        state, role, sql, limit=args.get("limit"), offset=int(args.get("offset", 0))
+        state,
+        role,
+        sql,
+        limit=args.get("limit"),
+        offset=int(args.get("offset", 0)),
+        # The values of a fixed plan's $1, $2... (REQ-2479); the model's own calls carry none.
+        params=args.get("params"),
     )
     deliver_as = (
         file_format
@@ -2427,7 +2433,12 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     if deliver_as is not None:
         try:
             delivered = await mcp_tools.run_sql(
-                state, role, sql, redirect=True, redirect_format=deliver_as
+                state,
+                role,
+                sql,
+                redirect=True,
+                redirect_format=deliver_as,
+                params=args.get("params"),
             )
         except Exception as exc:  # noqa: BLE001 - reported to the model as the failed delivery it is
             raise ValueError(
@@ -3803,6 +3814,8 @@ def _result_text(content: Any) -> str:
 #: First phrase common to both the static and dynamic answer-now messages; _failed_tool_calls
 #: skips messages that start with it so they are not counted as the user's question.
 _ANSWER_NOW_PREFIX = "Your last reply was empty."
+#: The chat's own message, which no person wrote (``agents.plan_fix`` reads a run past it).
+ANSWER_NOW_PREFIX = _ANSWER_NOW_PREFIX
 
 _ANSWER_NOW = (
     _ANSWER_NOW_PREFIX + " Reply now. If a tool call failed, its error is above: call "
@@ -4843,6 +4856,13 @@ async def run_chat(
     # No selection leaves the role's surface alone, and its authority is not read for it.
     scope = None if domains is None else selected_scope(_role_of(state.roles, role), domains)
 
+    plan = None if agent is None else agent.fixed_plan()
+    if agent is not None and plan is not None:
+        # REQ-2479: an agent with a fixed plan runs its steps, and no model is called or needed.
+        async for event in _run_plan(state, role, agent, plan, scope=scope, request=request):
+            yield event
+        return
+
     configured, reason = await _llm_configured(state)
     if not configured:
         yield {
@@ -4935,6 +4955,50 @@ async def run_chat(
     turn_log.finish()
     if answered:
         await news.told()
+
+
+async def _run_plan(
+    state: Any,
+    role: str,
+    agent: AgentTurn,
+    plan: list[Any],
+    *,
+    scope: Scope,
+    request: Any,
+) -> AsyncGenerator[dict]:
+    """The events of ``agent`` running its fixed ``plan`` (``agents.plan_run``): each step a call
+    made as an agent's turn makes it, so it is governed, scoped and shown in Chat alike."""
+    from provisa.agents import plan_run
+
+    assert agent.asked is not None  # fixed_plan() is None without them
+    person = await asyncio.to_thread(person_of, state, role, request)
+    execute = _as_agent(
+        agent,
+        state,
+        role,
+        person,
+        [],
+        functools.partial(
+            _outcome,
+            state,
+            role,
+            scope=scope,
+            request=request,
+            attachments=polly_files.NO_ATTACHMENTS,
+        ),
+    )
+    run = plan_run.run(
+        agent,
+        plan,
+        agent.asked,
+        execute,
+        polly_lookups.run,
+        with_queries=person.explores(),
+        nudge=_ANSWER_NOW_PREFIX,
+    )
+    async with contextlib.aclosing(run) as events:
+        async for event in events:
+            yield _badge(event, agent, person)
 
 
 def _asker(request: Any) -> str | None:
