@@ -428,8 +428,9 @@ class IsolatedServer:
 
     def await_first_builds(self, *, role: str = "org_admin", timeout: float = 600.0) -> None:
         """Wait until every enabled materialized view has its first build: it is read from its
-        stored rows alone, so until then a read of it is refused (REQ-1922). A build that failed
-        raises, with what it failed on."""
+        stored rows alone, so until then a read of it is refused (REQ-1922). A build that failed is
+        waited for as the server builds it again; one never built by the deadline raises, with
+        what it last failed on."""
         read = json.dumps({"query": "{ mvList { id enabled lastRefreshAt lastError } }"}).encode()
         request = urllib.request.Request(
             f"{self.base_url}/admin/graphql",
@@ -446,11 +447,11 @@ class IsolatedServer:
             ]
             if not waiting:
                 return
-            failed = {v["id"]: v["lastError"] for v in waiting if v["lastError"]}
-            if failed or time.monotonic() >= deadline:
+            if time.monotonic() >= deadline:
+                failed = {v["id"]: v["lastError"] for v in waiting if v["lastError"]}
                 raise RuntimeError(
                     f"no first build of {[v['id'] for v in waiting]}: {failed or 'timed out'}\n"
-                    f"{self.dump_stderr_debug()[-3000:]}"
+                    f"{self.dump_stderr_debug()[-20000:]}"
                 )
             time.sleep(1)
 
