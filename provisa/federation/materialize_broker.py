@@ -908,15 +908,19 @@ def zoned_times_as_text(con: Any, relation: exp.Table) -> Any:
     """``SELECT *`` of ``relation`` as Arrow, a time with its offset (TIMETZ, or a list of them)
     sent as its text and its field marked with its type (:data:`ZONED_TIME_TYPE`): Arrow has no
     time with a zone, and DuckDB hands one over as a time64, its wall clock without its offset
-    (REQ-2173, REQ-2176)."""
+    (REQ-2173, REQ-2176). A JSON column (or a list of them) is marked too: DuckDB hands it over as
+    plain text, and a copy that took it so would answer its JSON as a string (REQ-1965)."""
     import pyarrow as pa
 
-    zoned = {
+    described = {
         name: kind
         for name, kind, *_ in con.execute(_duck(exp.Describe(this=relation.copy()))).fetchall()
-        if kind in ("TIME WITH TIME ZONE", "TIME WITH TIME ZONE[]")
     }
-    if not zoned:
+    zoned = {
+        n: k for n, k in described.items() if k in ("TIME WITH TIME ZONE", "TIME WITH TIME ZONE[]")
+    }
+    marked = zoned | {n: k for n, k in described.items() if k in ("JSON", "JSON[]")}
+    if not marked:
         return con.sql(_duck(exp.select(exp.Star()).from_(relation.copy()))).to_arrow_table()
     as_text = [
         exp.alias_(
@@ -932,10 +936,10 @@ def zoned_times_as_text(con: Any, relation: exp.Table) -> Any:
         for n, k in zoned.items()
     ]
     # SELECT * REPLACE (...) is SQLGlot's star with replacements.
-    query = exp.select(exp.Star(replace=as_text)).from_(relation.copy())
+    query = exp.select(exp.Star(replace=as_text) if as_text else exp.Star()).from_(relation.copy())
     table = con.sql(_duck(query)).to_arrow_table()
     fields = [
-        f.with_metadata({ZONED_TIME_TYPE: zoned[f.name].encode()}) if f.name in zoned else f
+        f.with_metadata({ZONED_TIME_TYPE: marked[f.name].encode()}) if f.name in marked else f
         for f in table.schema
     ]
     return table.cast(pa.schema(fields))

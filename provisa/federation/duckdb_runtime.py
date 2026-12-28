@@ -452,8 +452,9 @@ def named_write_conflict() -> Iterator[None]:
 
 def _typed_back(schema: Any) -> exp.Star:
     """The select list copying a store table from its Arrow: ``*``, each column the broker sent
-    as its text for want of an Arrow type (materialize_broker.zoned_times_as_text) cast back to
-    its own type (SQLGlot's star with replacements)."""
+    as its text for want of an Arrow type -- a zoned time, a JSON column
+    (materialize_broker.zoned_times_as_text) -- cast back to its own type (SQLGlot's star with
+    replacements)."""
     from provisa.federation.materialize_broker import ZONED_TIME_TYPE
 
     back = [
