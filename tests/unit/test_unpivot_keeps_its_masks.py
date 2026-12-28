@@ -406,9 +406,6 @@ _FROM_ITEMS = [
         *_FROM_ITEMS,
         # The row count tells each title's length.
         "SELECT x.id, g.n AS a FROM s.dept x, generate_series(1, length(x.title)) g(n)",
-        # A whole row of the table holds title.
-        "SELECT x.id, q.v AS a FROM s.dept x, LATERAL (VALUES (to_json(x))) q(v)",
-        "SELECT x.id, q.v AS a FROM s.dept x, unnest([x]) q(v)",
     ],
 )
 async def test_a_plain_view_reshaping_a_hidden_column_in_from_is_refused(
@@ -422,6 +419,29 @@ async def test_a_plain_view_reshaping_a_hidden_column_in_from_is_refused(
     _plain(view, body)
     run = engine(view.columns)
     with pytest.raises(PermissionError, match="V003.*title"):
+        await view.read(run, [], hidden=("title",))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT x.id, q.v AS a FROM s.dept x, LATERAL (VALUES (to_json(x))) q(v)",
+        "SELECT x.id, q.v AS a FROM s.dept x, unnest([x]) q(v)",
+    ],
+)
+async def test_a_plain_view_reading_a_whole_row_in_from_is_refused(
+    engine,  # noqa: F811
+    monkeypatch,
+    body,
+):
+    """A whole row of the table in a FROM item holds the hidden title: the row is refused, as a
+    whole row in the select list is."""
+    view = _View(monkeypatch, "no alias", body)
+    _plain(view, body)
+    run = engine(view.columns)
+    with pytest.raises(PermissionError, match="V003.*'x' is not visible"):
         await view.read(run, [], hidden=("title",))
 
 
