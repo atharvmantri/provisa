@@ -70,6 +70,16 @@ def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     return platform_rights_in(_resolved_capabilities(identity, _DeploymentRoleDefinitions()))
 
 
+def refuse_token_for_another_env(request: Request) -> None:  # REQ-1503
+    """Refuse a token issued for another environment than prod from what no environment holds: the
+    deployment's settings, the organizations it hosts, and a person's account and the
+    organizations it belongs to. The one rule of every platform and account route: whatever its
+    owner may do there, a token acts only in the environment it was issued for."""
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
+    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
+
+
 def require_platform_settings(request: Request) -> None:  # REQ-1337
     """Raise 403 unless the caller holds the ``platform_settings`` right.
 
@@ -79,8 +89,11 @@ def require_platform_settings(request: Request) -> None:  # REQ-1337
     federation engine, cache storage, encryption provider, auth provider, the config file, or the
     query-engine lifecycle. platform_admin holds it in both modes.
 
+    A token issued for another environment than prod is refused first (REQ-1503).
+
     Dev mode (no auth configured — anonymous identity) is allowed, matching every other admin gate.
     """
+    refuse_token_for_another_env(request)
     if has_platform_settings(request):
         return
     raise ApiError(
@@ -229,10 +242,12 @@ def require_deployment_settings(request: Request) -> None:  # REQ-1913, REQ-1337
     withdrawn from every role but platform_admin in both tenancy modes), so the catalog needs
     ``platform_settings`` AND ``cross_org``.
 
+    A token issued for another environment than prod is refused first (REQ-1503).
+
     Dev mode (no auth configured — anonymous identity) is allowed, matching every other admin
     gate; the guarded settings are refused for that caller where they are stored.
     """
-
+    refuse_token_for_another_env(request)
     if has_deployment_settings(request):
         return
     raise ApiError(
