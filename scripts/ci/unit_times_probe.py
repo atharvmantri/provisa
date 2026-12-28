@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: d5f6cda5-0713-44cd-9b43-6c717d03f2a9
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Temporary: per-file unit seconds of three days' runs, from their unit-junit artifacts."""
 
 import json
@@ -119,7 +129,7 @@ print(
 print(
     f"files only now: {len(set(c) - set(a))}, {sum(c[f] for f in set(c) - set(a)):.0f} s; gone: {len(set(a) - set(c))}, {sum(a[f] for f in set(a) - set(c)):.0f} s"
 )
-same = [f for f in old if na[f] == nc[f]]
+same = [f for f in old if na.get(f) == nc.get(f)]
 print(
     f"same test count: {len(same)} files, {sum(a[f] for f in same):.0f} -> {sum(c[f] for f in same):.0f} s; "
     f"median ratio of those over 5 s: {statistics.median([c[f] / a[f] for f in same if a[f] > 5]):.2f}"
@@ -150,13 +160,28 @@ for n in (300, 200, 100, 50, 20, 10, 5):
         len([f for f in a if a[f] > n]),
         round(sum(t for t in a.values() if t > n)),
     )
-print("\n== slowest tests of the top 25 files, newest run read")
-for f in sorted(c, key=c.get, reverse=True)[:25]:
-    ts = sorted(tests[DAYS[2]].get(f, []), reverse=True)
-    if ts:
+
+print("\n== every file over 4 s now or grown by 4 s (12-17, 12-23, now)")
+for f in sorted(every, key=lambda f: -c.get(f, 0)):
+    if c.get(f, 0) > 4 or c.get(f, 0) - a.get(f, 0) > 4:
+        print(line(f))
+print("\n== by function, files over 60 s and the adapters' own, newest run read")
+for f in sorted(c, key=lambda f: -c[f]):
+    if c[f] < 60 and "adapter" not in f:
+        continue
+    ts = tests[DAYS[2]].get(f, [])
+    if not ts:
+        continue
+    by: dict[str, list[float]] = defaultdict(list)
+    for t, n in ts:
+        by[n.split("[")[0]].append(t)
+    print(
+        f"{f}: sum {sum(t for t, _ in ts):.0f} in {len(ts)} tests, "
+        f"median {statistics.median(t for t, _ in ts):.2f}, "
+        f"over 15 s: {[round(t) for t, _ in sorted(ts, reverse=True) if t > 15]}"
+    )
+    for n, v in sorted(by.items(), key=lambda kv: -sum(kv[1]))[: 30 if "_adapter" in f else 8]:
         print(
-            f"{f}: sum {sum(t for t, _ in ts):.0f}, median {statistics.median(t for t, _ in ts):.2f}, "
-            f"over 10 s: {sum(t > 10 for t, _ in ts)}"
+            f"    {sum(v):6.1f} in {len(v):3d}, median {statistics.median(v):5.2f}, "
+            f"max {max(v):5.1f}  {n[:90]}"
         )
-        for t, n in ts[:12]:
-            print(f"    {t:6.1f} {n[:110]}")
