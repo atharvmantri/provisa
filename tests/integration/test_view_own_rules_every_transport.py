@@ -252,7 +252,8 @@ def server():
                 }
             ],
         },
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        # A SPARQL subject's IRI starts with the deployment's public address.
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_PUBLIC_URL": "http://views.test"},
     )
     try:
         boot.create_database()
