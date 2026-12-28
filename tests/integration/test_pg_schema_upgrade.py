@@ -162,6 +162,52 @@ async def test_schema_sql_adds_the_index_columns_to_an_older_reference_documents
         assert [r["index_status"] for r in existing] == ["ready"]
 
 
+# --- graph_session_statements: plain text to encrypted bytes (REQ-2446) -----------------------
+
+
+@pytest_asyncio.fixture
+async def plain_graph_session_statements(tenant_db):
+    """An org schema whose graph_session_statements holds its statements as plain text and JSON,
+    as it did before they were encrypted, with one kept statement."""
+    await init_schema(tenant_db, _SCHEMA_SQL, org_id=_ORG)
+    async with tenant_db.acquire() as conn:
+        await conn.execute(f"SET search_path TO {_SCHEMA}")
+        await conn.execute("DROP TABLE graph_session_statements")
+        await conn.execute(
+            "CREATE TABLE graph_session_statements (id BIGSERIAL PRIMARY KEY, "
+            "user_id TEXT NOT NULL, statement TEXT NOT NULL, params JSONB NOT NULL)"
+        )
+        await conn.execute(
+            "INSERT INTO graph_session_statements (user_id, statement, params) "
+            "VALUES ('ada', 'CREATE (:N {v: $v})', '{\"v\": \"1\"}')"
+        )
+    yield tenant_db
+    async with tenant_db.acquire() as conn:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA}_mv_cache CASCADE")
+
+
+async def test_schema_sql_turns_plain_graph_session_statements_to_bytes(
+    plain_graph_session_statements,
+):
+    async with plain_graph_session_statements.acquire() as conn:
+        await conn.execute(f"SET search_path TO {_SCHEMA}")
+        async with model_change.layout():
+            await conn.execute(_SCHEMA_SQL)
+        rows = await conn.fetch(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            f"WHERE table_schema = '{_SCHEMA}' AND table_name = 'graph_session_statements'"
+        )
+        assert {r["column_name"]: r["data_type"] for r in rows} == {
+            "id": "bigint",
+            "user_id": "text",
+            "statement": "bytea",
+            "params": "bytea",
+        }
+        # A plain statement cannot be read as an encrypted one: it is gone.
+        assert await conn.fetch("SELECT id FROM graph_session_statements") == []
+
+
 # --- a metadata table schema.sql does not create ---------------------------------------------
 #
 # ``schema_org`` declares tables ``schema.sql`` has no CREATE for (``provisa_sources``,

@@ -186,23 +186,32 @@ async def write(
     whoever replays it may. One the layer refuses is not kept, nor one that wrote governed rows
     alone, nor a SET, REMOVE or DELETE that reached nothing: replayed, either would write the
     model's rows. One that fails leaves the session as it was (:func:`undo`); model data it wrote
-    before that stays written, and its error says so."""
+    before that stays written, and its error says so. One given a value with no Cypher literal
+    (bytes) that writes the session is refused by name with no model row written: its governed
+    writes are held until the session's part is known, and done only where there is none."""
+    from provisa.cypher.parser import CypherParseError
     from provisa.cypher.script import refuse_unwritten
 
     governed = done = False
+    unwritten: CypherParseError | None = None
+    try:
+        refuse_unwritten(statement, params)
+    except CypherParseError as exc:
+        unwritten = exc
+    held_back: list[tuple[str, dict[str, Any]]] = []
 
     async def governed_write(text: str, values: dict[str, Any]) -> None:
         nonlocal governed, done
         governed = True
-        # The layer writes governed rows only beside the session's own part, which the script
-        # keeps: one it could not hold is refused before a model row is written. The session's
-        # part written before it is undone (undo), as a failed statement's is.
-        refuse_unwritten(statement, params)
+        if unwritten is not None:
+            held_back.append((text, values))
+            return
         await run_write(text, values)
         done = True
 
     try:
-        return await _write(
+        before = store.written(session)
+        made = await _write(
             statement,
             params,
             model,
@@ -212,6 +221,14 @@ async def write(
             governed_write,
             lambda: governed,
         )
+        if held_back:
+            assert unwritten is not None, "governed writes are held back only for one"
+            if store.written(session) != before:
+                raise unwritten
+            for text, values in held_back:
+                await run_write(text, values)
+                done = True
+        return made
     except BaseException as exc:
         await undo(state)
         if done and isinstance(exc, Exception):

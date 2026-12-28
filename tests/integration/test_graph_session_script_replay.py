@@ -13,8 +13,8 @@ inside a list of maps or a map (REQ-2446), on one real server.
 
 A Bolt client gives a duration and a point in ``UNWIND $rows`` and in ``SET n += $map``. The
 script written of those statements (GET /data/cypher/session/script) holds them as literals;
-the session cleared and the script run again, each value is read back as the duration and the
-point it was given, as the first run held it, and as the same values given alone are held."""
+the session cleared and the script run again, each value is held as the first run held it, and
+as the same values given alone are held: a duration as the duration it was given."""
 
 # Requirements: REQ-2446, REQ-2176
 

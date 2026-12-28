@@ -819,13 +819,21 @@ def _refuse_bytes(values: Sequence[dict[str, Any]]) -> None:
     its script (REQ-2446) could write none, Cypher having no literal of bytes."""
     for held in values:
         for prop, value in held.items():
-            if isinstance(value, (bytes, bytearray)):
+            if _holds_bytes(value):
                 from provisa.cypher.parser import CypherParseError
 
                 raise CypherParseError(
                     f"{prop} cannot be set to bytes: a graph session holds no bytes, which no "
                     f"Cypher literal writes"
                 )
+
+
+def _holds_bytes(value: Any) -> bool:
+    if isinstance(value, (bytes, bytearray)):
+        return True
+    if isinstance(value, dict):
+        return any(_holds_bytes(v) for v in value.values())
+    return isinstance(value, (list, tuple)) and any(_holds_bytes(v) for v in value)
 
 
 async def write(state: Any, session: TempSession, writes: Writes) -> None:

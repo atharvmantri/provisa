@@ -172,7 +172,10 @@ def one_key(keys: Iterable[MapKey | None]) -> MapKey | None:
         return MapKey(None)
     if None in held:
         return None
-    lists = any(k is not None and k.type is not None and k.type.endswith("[]") for k in held)
+    # A point's list is written by a map literal, whose null is the engine's own, never JSON's.
+    lists = any(
+        k is not None and k.type is not None and k.type.endswith("[]") and not k.point for k in held
+    )
     nulls = MapKey(None) in held
     if lists and nulls:
         return None  # a JSON null is no engine's empty list

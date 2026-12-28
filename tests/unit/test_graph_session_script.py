@@ -394,6 +394,9 @@ _SPATIOTEMPORAL = "{d: duration('P14M-3DT4.5S'), p: point({x: 1, y: 2})}"
     "made",
     [
         f"UNWIND [{_SPATIOTEMPORAL}] AS row CREATE (:N {{d: row.d, p: row.p}})",
+        # Another row's null: still a duration and a point.
+        f"UNWIND [{_SPATIOTEMPORAL}, {{d: null, p: null}}] AS row "
+        "WITH row WHERE row.d IS NOT NULL CREATE (:N {d: row.d, p: row.p})",
         f"CREATE (n:N) SET n += {_SPATIOTEMPORAL}",
     ],
 )
@@ -482,6 +485,29 @@ async def test_a_write_given_a_value_with_no_literal_is_refused_before_it_writes
     assert "Toy" not in store.graph(h.session).labels and not h.session.tables
     assert await _run(state, h, "MATCH (p:Pets) RETURN count(p) AS pets") == [{"pets": 3}]
     assert await _script(state) == ""
+
+
+async def test_a_value_with_no_literal_inside_a_list_is_refused_by_name(ada):
+    state, h = ada
+    with pytest.raises(CypherParseError, match="cannot be set to bytes"):
+        await _run(state, h, "CREATE (:Toy {b: $b})", b=[b"x"])
+    assert not h.session.tables
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (p:Pets) WHERE p.id = 3 AND $b IS NOT NULL DELETE p",
+        "MATCH (p:Pets) WHERE p.id = 3 AND $b IS NOT NULL SET p.name = 'Zed'",
+    ],
+)
+async def test_a_governed_write_given_a_value_with_no_literal_is_written(ada, statement):
+    # The session holds objects, so the layer sees the write; it writes model rows alone.
+    state, h = ada
+    await _run(state, h, _GIZMO)
+    await _run(state, h, statement, b=b"x")
+    assert h.sent and h.sent[-1].split()[0] in ("DELETE", "UPDATE")
+    assert await _script(state) == f"{_GIZMO};\n"
 
 
 async def test_a_read_given_a_value_with_no_literal_is_answered(ada):
