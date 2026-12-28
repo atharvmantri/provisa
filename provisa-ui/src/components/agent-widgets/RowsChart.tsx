@@ -18,8 +18,9 @@ import type { AgentResultValue } from "../../hooks/useMcpChat";
 import { AnswerChart } from "../../pages/nl/AnswerChart";
 import { ChartPickers } from "../../pages/nl/ChartPickers";
 import { ResultTable } from "../../pages/nl/ResultTable";
-import { chartColumns, chartShape, opensAsChart, type ChartShape } from "../../pages/nl/answer";
+import { chartColumns, chartShape, opensAsChart } from "../../pages/nl/answer";
 import { TOP_LIMIT } from "../../pages/nl/bars";
+import type { ChartChoice } from "./pageValues";
 import "../../pages/nl/nl.css";
 
 export type RowsResult = Extract<AgentResultValue, { type: "rows" }>;
@@ -39,11 +40,27 @@ export function PartOfRows({ result }: { result: AgentResultValue }) {
 
 /** Rows as a chart. `tableSwitch`: the reader has a table of them too, which is what rows a chart
  *  does not suit open as; without it they are a chart wherever one can be drawn. */
-export function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSwitch: boolean }) {
+export function RowsChart({
+  result,
+  tableSwitch,
+  kept = { view: null, shape: null },
+  onChoose,
+}: {
+  result: RowsResult;
+  tableSwitch: boolean;
+  /** What the reader chose when they last saw it. */
+  kept?: ChartChoice;
+  onChoose?: (choice: ChartChoice) => void;
+}) {
   const { t } = useTranslation();
-  const [chosen, setChosen] = useState<ChartShape | null>(null);
-  // The reader's choice is of these columns: other ones open as they suit.
-  const [view, setView] = useState<{ of: string; as: "chart" | "table" } | null>(null);
+  // The view chosen is of these columns: other ones open as they suit.
+  const [choice, setChoice] = useState(kept);
+  const { shape: chosen, view } = choice;
+  const choose = (change: Partial<ChartChoice>) => {
+    const next = { ...choice, ...change };
+    setChoice(next);
+    onChoose?.(next);
+  };
   const rows = { columns: result.columns, rows: result.value };
   const columns = chartColumns(rows);
   const of = result.columns.join("\n");
@@ -73,7 +90,7 @@ export function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSw
             size="xs"
             aria-label={t("nlPage.answerView")}
             value={as}
-            onChange={(v) => setView({ of, as: v as "chart" | "table" })}
+            onChange={(v) => choose({ view: { of, as: v as "chart" | "table" } })}
             data={[
               { value: "chart", label: t("nlPage.chart") },
               { value: "table", label: t("nlPage.table") },
@@ -84,7 +101,11 @@ export function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSw
       )}
       {as === "chart" && columns !== null && shape !== null ? (
         <>
-          <ChartPickers columns={columns} shape={shape} onChange={setChosen} />
+          <ChartPickers
+            columns={columns}
+            shape={shape}
+            onChange={(next) => choose({ shape: next })}
+          />
           <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
         </>
       ) : (

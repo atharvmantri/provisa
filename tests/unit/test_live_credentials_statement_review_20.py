@@ -16,11 +16,14 @@ contains a credential word, the literal read as the dialect reads it)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
+from tests import frozen_heap
+from tests.redaction_costs import assert_cost_in_proportion
 
 DIGITS = "73914826"
 VALUE = "Zq7plainVal9"
@@ -133,4 +136,33 @@ def test_credential_calls_continued_literals_and_prose_cost_time_in_proportion(m
         redaction.redact_statement(text, "acme", "sql")
         redaction.redact(text, "acme")
 
-    assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, 10_000)
+    assert_cost_in_proportion(monkeypatch, hide, 10_000)
+
+
+def _costing(monkeypatch, seconds):
+    """A text of ``n`` units whose hiding takes ``seconds(n)`` of this thread's CPU, every time."""
+    spent = 0.0
+
+    def hide(n: int) -> None:
+        nonlocal spent
+        spent += seconds(n)
+
+    monkeypatch.setattr(frozen_heap, "time", SimpleNamespace(thread_time=lambda: spent))
+    return hide
+
+
+def test_a_runner_slowed_throughout_is_no_cost_of_the_text(monkeypatch):
+    """Unit run 52246959014: the least of three readings of 10 000 and 20 000 continued literals
+    was 0.556 and 1.976 s, where the calls redaction makes, and its time on an idle core, double
+    exactly. The runner's other cores were busy throughout, so every reading of the longer text
+    took 1.78 times its work."""
+    hide = _costing(monkeypatch, lambda n: n * 0.0000556 * (1.78 if n == 20_000 else 1))
+    assert_cost_in_proportion(monkeypatch, hide, 10_000)
+
+
+def test_a_square_of_twice_the_proportional_cost_is_over_the_bound(monkeypatch):
+    """What the bound catches: a part that grows with the square of the text, once it costs over
+    twice what the rest does."""
+    hide = _costing(monkeypatch, lambda n: n / 20_000 + 2.1 * (n / 20_000) ** 2)
+    with pytest.raises(AssertionError):
+        assert_cost_in_proportion(monkeypatch, hide, 10_000)

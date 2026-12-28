@@ -616,6 +616,8 @@ def _decl_row(domain: str, t: EdgeType = PARENT) -> dict:
     return {
         "id": "1",
         "domain_id": domain,
+        "table_id": _DECL["table_id"],
+        "stated_columns": _DECL["stated_columns"],
         "edge_type": t.name,
         "from_entity": t.from_entity,
         "to_entity": t.to_entity,
@@ -666,9 +668,9 @@ def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each()
 
 
 def _lei_label_map(rels: list[dict]):
-    """The Cypher label map of a role served the lei hub and the gleif edge table, with the
-    relationships ``rels`` (edge_relationships rows) between them, as the schema build compiles
-    it."""
+    """The Cypher label map of a role served the lei hub, the gleif edge table and the table that
+    states its edges, with the relationships ``rels`` (edge_relationships rows) between them, as
+    the schema build compiles it."""
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_types import SchemaInput
@@ -679,6 +681,16 @@ def _lei_label_map(rels: list[dict]):
         {**view_row(view, IDS[(view.kind, view.key)], ["r"]), **built}
         for view in (hub_table("lei"), edge_table("gleif"))
     ]
+    [stating] = _tables(["r"])
+    tables.append(
+        {
+            **stating,
+            **built,
+            "source_id": "pg",
+            "schema_name": "src",
+            "columns": [{**c, "data_type": "varchar"} for c in stating["columns"]],
+        }
+    )
     role = {
         "id": "r",
         "capabilities": ["usage"],
