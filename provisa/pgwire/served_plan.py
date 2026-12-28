@@ -43,8 +43,10 @@ statement that reads one, directly or through another view or a Class, is never 
 (:func:`_reads_windowed_view`). Any other is, until the next window of a stored view opens
 (:class:`_Kept`).
 
-Only a plain read is kept (:func:`_keeps`): one routed DIRECT to its source, its rows streamed
-from the terminal, that writes nothing, opts into no response cache, lands nothing, reads no
+Only a plain read is kept (:func:`_keeps`): one its role's callers share (``_Plan.shared``, the
+answer the response cache's plans are judged by: a statement that composes a registered command holds
+the rows the command gave its caller as it was prepared), routed DIRECT to its source, its rows
+streamed from the terminal, that writes nothing, opts into no response cache, lands nothing, reads no
 replica, stored view or hot table in a table's place, binds no row-level key, and carries no tier
 or live-concurrency cap. A deployment or request that decides more per request than the model and
 the plan say (:func:`_serves`: an approval hook, high security, a commercial tier, a debug-trace
@@ -224,6 +226,8 @@ def _keeps(plan: Any, state: Any) -> bool:
 
     if not isinstance(plan, _Plan) or plan.route != Route.DIRECT or not plan.source_id:
         return False
+    if not plan.shared:
+        return False  # REQ-1159, REQ-1679: its statement holds its caller's own rows, as of now
     if plan.audit_again is None or plan.direct is None or plan.replicas_by_facts is None:
         return False
     if any(getattr(plan, name) for name in NOT_KEPT):
