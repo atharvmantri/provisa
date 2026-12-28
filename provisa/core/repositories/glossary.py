@@ -28,7 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
-from provisa.core.class_identifiers import projected_keys, table_identifiers
+from provisa.core.class_identifiers import projected_keys, projected_keys_of, table_identifiers
 from provisa.core.column_lineage import reading_tables, traced_columns
 from provisa.core.ontology_exclusion import (
     excluded_columns,
@@ -36,7 +36,7 @@ from provisa.core.ontology_exclusion import (
     technical_domains,
 )
 from collections.abc import Collection
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import json
 import logging
@@ -111,6 +111,7 @@ _CONFIRMED = glossary_term_edges.c.status == CONFIRMED
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from provisa.core.class_identifiers import Kind
     from collections.abc import Iterable, Mapping
 
     from provisa.core.database import Connection
@@ -528,16 +529,44 @@ async def ordered_table_key(conn: "Connection", table_id: int) -> list[str]:
     return [] if key is None else [key[0]]
 
 
+class _KeyFacts(NamedTuple):
+    """What says where a table's keys belong, read once for every question asked of it between two
+    writes: the control plane is asked for it again after a write, never within one answer."""
+
+    identifiers: "Mapping[str, Kind]"  # :func:`table_identifiers`
+    projected: "Mapping[str, tuple[int, str]]"  # :func:`projected_keys`
+    references: "Mapping[str, int]"  # :func:`_references`
+
+    @property
+    def soft(self) -> set[str]:
+        """:func:`_soft_identifiers` of the table."""
+        return _soft(self.identifiers, self.references)
+
+
+async def _key_facts(conn: "Connection", table_id: int) -> _KeyFacts:
+    return _KeyFacts(
+        await table_identifiers(conn, table_id),
+        await projected_keys(conn, table_id),
+        await _references(conn, table_id),
+    )
+
+
 async def _key_targets(
-    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+    conn: "Connection",
+    table_id: int,
+    *,
+    assume: "dict[int, int] | None" = None,
+    facts: _KeyFacts | None = None,
 ) -> dict[str, int]:
     """Where each key column of ``table_id`` puts its ref (REQ-2141, KEYS ON THE CLASS): an
     identifier -- a key or an identifier-tagged column (:func:`table_identifiers`, amended
     2026-12-07) -- on its table's Class term, a foreign key -- by its declared many-to-one
     relationship, whatever the column is called -- on the target table's Class term, which wins
     for an identifier that is also a foreign key. A table with no Class contributes nothing.
-    ``assume`` maps a table to the Class it is about to have."""
+    ``assume`` maps a table to the Class it is about to have; ``facts`` is the table's
+    :func:`_key_facts` when the caller has read them."""
     assume = assume or {}
+    facts = facts or await _key_facts(conn, table_id)
 
     async def class_of(tid: int) -> int | None:
         return assume[tid] if tid in assume else await _class_term_of(conn, tid)
@@ -545,15 +574,15 @@ async def _key_targets(
     out: dict[str, int] = {}
     own = await class_of(table_id)
     if own is not None:
-        out = dict.fromkeys(await table_identifiers(conn, table_id), own)
+        out = dict.fromkeys(facts.identifiers, own)
     # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting
     # the key of the table it reads unchanged is that table's key, a reference to its rows, so it
     # is on that table's Class, as a foreign key is: the view is another definition table of it.
-    for col, (source, _) in (await projected_keys(conn, table_id)).items():
+    for col, (source, _) in facts.projected.items():
         parent = await class_of(source)
         if parent is not None:
             out[col] = parent
-    for col, target in (await _references(conn, table_id)).items():
+    for col, target in facts.references.items():
         parent = await class_of(target)
         if parent is not None:
             out[col] = parent
@@ -566,10 +595,11 @@ async def _soft_identifiers(conn: "Connection", table_id: int) -> set[str]:
     identifier tag that is neither a key nor a declared foreign key. Held by a Class it stays
     there, in one of the Class's own tables an own identifier, in any other table a ref to the
     Class; removing the tag makes it an ordinary column again."""
-    kinds = await table_identifiers(conn, table_id)
-    return {c for c, kind in kinds.items() if kind == "identifier"} - set(
-        await _references(conn, table_id)
-    )
+    return _soft(await table_identifiers(conn, table_id), await _references(conn, table_id))
+
+
+def _soft(identifiers: "Mapping[str, Kind]", references: "Mapping[str, int]") -> set[str]:
+    return {c for c, kind in identifiers.items() if kind == "identifier"} - set(references)
 
 
 async def _without_soft_identifiers(conn: "Connection", rows: "list[Any]") -> list[Any]:
@@ -663,7 +693,11 @@ async def _undeclared_references(
 
 
 async def _class_targets(
-    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+    conn: "Connection",
+    table_id: int,
+    *,
+    assume: "dict[int, int] | None" = None,
+    facts: _KeyFacts | None = None,
 ) -> dict[str, int]:
     """Where each column of ``table_id`` that a Class holds puts its ref: its keys
     (:func:`_key_targets`), and every other column whose phrase names its own table's thing or the
@@ -673,11 +707,12 @@ async def _class_targets(
     (amended 2026-12-01, "every name-like column of a class grounds to the class term, told apart
     by role"). Unlike a key's, a name's ref is the steward's to move by hand."""
     assume = assume or {}
-    out = await _key_targets(conn, table_id, assume=assume)
+    facts = facts or await _key_facts(conn, table_id)
+    out = await _key_targets(conn, table_id, assume=assume, facts=facts)
     # REQ-2141 (amended 2026-12-07): a soft identifier folds onto the Class its name derives
     # (pets.breed_name on "breed", invoices.status_code on "invoice status"), as a name does; only
     # one whose name derives no Class is its own table's.
-    soft = await _soft_identifiers(conn, table_id)
+    soft = facts.soft
     for col in soft:
         out.pop(col, None)
 
@@ -693,9 +728,7 @@ async def _class_targets(
     # By the table's concept, not its Class term's name: a curated Class (customers grounded on
     # "party") does not make a "party" column a name of the customer.
     things: dict[str, int] = {}
-    for tid, class_id in [
-        (t, await class_of(t)) for t in (await _references(conn, table_id)).values()
-    ]:
+    for tid, class_id in [(t, await class_of(t)) for t in facts.references.values()]:
         if class_id is not None:
             things[await _concept_of(conn, tid)] = class_id
     table = (
@@ -1077,10 +1110,9 @@ async def rehome_keys(
             select(registered_tables.c.id).where(registered_tables.c.view_sql.is_not(None))
         )
     ).fetchall()
-    for view in views:
-        projected = await projected_keys(conn, view.id)
+    for view_id, projected in (await projected_keys_of(conn, [v.id for v in views])).items():
         if any(source in table_ids for source, _ in projected.values()):
-            tables.add(view.id)
+            tables.add(view_id)
     # REQ-2141: a relationship keys its target (relationship.upsert marks the target column the
     # primary key), so a table its first sync found unkeyed -- employees, keyed only by
     # assignments.employee_id -- derives its draft Class here, as its sync would have.
@@ -1101,8 +1133,9 @@ async def rehome_keys(
         if await library_table(conn, table_id):
             continue
         # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column's ref is its source's.
-        targets = await _held_targets(conn, table_id)
-        soft = await _soft_identifiers(conn, table_id)
+        facts = await _key_facts(conn, table_id)
+        targets = await _held_targets(conn, table_id, facts=facts)
+        soft = facts.soft
         computed = await computed_names(conn, table_id)  # REQ-2378: stored on the table's row
         rows = (
             await conn.execute_core(
@@ -1321,8 +1354,9 @@ async def _sync_refs(
     if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
-    targets = {**await _class_targets(conn, table_id), **lineage}
-    soft = await _soft_identifiers(conn, table_id)
+    facts = await _key_facts(conn, table_id)
+    targets = {**await _class_targets(conn, table_id, facts=facts), **lineage}
+    soft = facts.soft
     graph = await _load_graph(conn) if existing else None
     for physical, business in columns:
         target = targets.get(physical)
@@ -4127,7 +4161,11 @@ async def _non_key_columns(
 
 
 async def _held_targets(
-    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+    conn: "Connection",
+    table_id: int,
+    *,
+    assume: "dict[int, int] | None" = None,
+    facts: _KeyFacts | None = None,
 ) -> dict[str, int]:
     """Where each column of ``table_id`` a Class may hold puts its ref: :func:`_class_targets`,
     and each column traced by lineage to a column grounded elsewhere on that column's term
@@ -4137,7 +4175,7 @@ async def _held_targets(
     not a value column making it a Property. The same merge the table sync places refs by
     (:func:`sync_table_refs`)."""
     return {
-        **await _class_targets(conn, table_id, assume=assume),
+        **await _class_targets(conn, table_id, assume=assume, facts=facts),
         **await lineage_terms(conn, table_id),
     }
 

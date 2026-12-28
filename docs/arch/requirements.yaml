@@ -44223,31 +44223,8 @@
   priority: SHOULD
   type: behavioral
   since: 2026-07
-  description: Provisa interoperates with Apache Ossie (incubating; formerly Open Semantic Interchange)
-    via a boundary converter, not internal adoption. Export renders the governed model as Ossie YAML -
-    Table to dataset (source = federated catalog.schema.table, primary/unique keys from column config
-    and UniqueConstraint), Column to field (expression = column reference, dialect ANSI_SQL), Relationship
-    to relationship (from/to datasets plus column lists). The CANONICAL export surface is a live endpoint
-    that derives the document from the governed model on every read (REQ-1321 - the interchange artifact
-    is generated from the operating declaration, so it cannot be stale); *.ossie.yaml file download is
-    the secondary form. Note the standard defines only the file format, not a service protocol - the live
-    endpoint is Provisa's delivery of the standard's document, not a compliance requirement. Import ingests
-    an Ossie semantic model (e.g. produced by the dbt or Snowflake converters) and materializes proposed
-    Provisa tables and relationships for onboarding - it ingests definitions, never data. UI surface -
-    export is reachable from the Model area (endpoint URL plus download); import is an upload flow that
-    lands as a review screen of the proposed tables and relationships, which the modeler accepts or trims
-    before anything registers - imported definitions never bypass registration review. Internal vocabulary
-    is never renamed to Ossie's - the spec is a pre-0.2.0 draft that self-declares breaking changes, so
-    coupling is confined to the adapter. If Provisa later adds a metrics object it adopts the Ossie metric
-    shape natively (name, per-dialect aggregate expression, datatype, ai_context) so export of that slice
-    is lossless. Governance, RLS, lineage, and graph semantics stay internal; they may ride an optional
-    `provisa` custom_extensions slot for round-trip fidelity but interop never depends on other tools
-    reading it.
-  use_case: Ossie is the vendor-neutral semantic-metadata standard backed by Snowflake, Databricks, dbt
-    Labs, Salesforce, and 50+ others, and its dataset/field/relationship/metric structure maps nearly
-    one-to-one onto Provisa's Table/Column/Relationship model. Export lets every BI and AI tool converging
-    on the standard consume Provisa's federated catalog; import bootstraps onboarding from ecosystems
-    that already maintain semantic models, instead of hand-registering tables.
+  description: 'Provisa interoperates with Apache Ossie (incubating; formerly Open Semantic Interchange) via a boundary converter, not internal adoption. Export renders the governed model as Ossie YAML - Table to dataset (source = federated catalog.schema.table, primary/unique keys from column config and UniqueConstraint), Column to field (expression = column reference, dialect ANSI_SQL), Relationship to relationship (from/to datasets plus column lists). The CANONICAL export surface is a live endpoint that derives the document from the governed model on every read (REQ-1321 - the interchange artifact is generated from the operating declaration, so it cannot be stale); *.ossie.yaml file download is the secondary form. Note the standard defines only the file format, not a service protocol - the live endpoint is Provisa''s delivery of the standard''s document, not a compliance requirement. Import ingests an Ossie semantic model (e.g. produced by the dbt or Snowflake converters) and materializes proposed Provisa tables and relationships for onboarding - it ingests definitions, never data. UI surface - export is reachable from the Model area (endpoint URL plus download); import is an upload flow that lands as a review screen of the proposed tables and relationships, which the modeler accepts or trims before anything registers - imported definitions never bypass registration review. Internal vocabulary is never renamed to Ossie''s - the spec is a pre-0.2.0 draft that self-declares breaking changes, so coupling is confined to the adapter. If Provisa later adds a metrics object it adopts the Ossie metric shape natively (name, per-dialect aggregate expression, datatype, ai_context) so export of that slice is lossless. Governance, RLS, lineage, and graph semantics stay internal; they may ride an optional `provisa` custom_extensions slot for round-trip fidelity but interop never depends on other tools reading it. (Amended 2026-12-28, maintainer: record it; A COMPUTED FIELD IS PROPOSED) An Ossie field whose expression is a computation is proposed too, by REQ-2510 rule (4), where before the import only named it as not imported. This holds for every Ossie import.'
+  use_case: Ossie is the vendor-neutral semantic-metadata standard backed by Snowflake, Databricks, dbt Labs, Salesforce, and 50+ others, and its dataset/field/relationship/metric structure maps nearly one-to-one onto Provisa's Table/Column/Relationship model. Export lets every BI and AI tool converging on the standard consume Provisa's federated catalog; import bootstraps onboarding from ecosystems that already maintain semantic models, instead of hand-registering tables.
   code:
   - provisa/ossie/convert.py
   - provisa/api/admin/ossie_router.py
@@ -44259,8 +44236,7 @@
 
     When the live Ossie endpoint is read
 
-    Then the returned document validates against the Ossie JSON schema with datasets, fields, and relationships
-    intact
+    Then the returned document validates against the Ossie JSON schema with datasets, fields, and relationships intact
 
 
     Given a model change after a prior endpoint read
@@ -98102,14 +98078,54 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   scenario: 'Given a table granted to analyst, whose children are finance_analyst and emea_analyst; When the Tables list shows it; Then its Read grants cell shows an analyst chip with +2; And clicking +2 lists finance_analyst and emea_analyst; And a cell with many roles stays three lines tall and scrolls.'
 - id: REQ-2366
   status: proposed
-  target: "2026-Q4"
+  target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Registration & Governance
   feature: source-registration-explicit-tables
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-28. A detail panel whose content runs to more than one screen at 1280x800 (the source detail panel first) groups its sections into tabs instead of one long scroll: Overview (identity, type, connection, status) first, then one tab per group of settings (for example the kind''s own settings, such as a profiler''s drift and dependence settings; governance: domains, naming, tags). The open tab is in the address (a deep link) and survives reload. Panels short enough to fit stay untabbed. Edit mode keeps the same tabs.'
-  scenario: 'Given the demo-profiler source; When its detail panel opens; Then it shows tabs with Overview selected; And choosing the profiler settings tab shows Drift and Dependence between columns without scrolling past the connection fields; And reloading keeps that tab open.'
+  description: 'Maintainer 2026-11-28. A detail panel whose content runs to more than one screen at 1280x800 (the source detail panel first) groups its sections into tabs instead of one long scroll: Overview (identity, type, connection, status) first, then one tab per group of settings (for example the kind''s own settings, such as a profiler''s drift and dependence settings; governance: domains, naming, tags). The open tab is in the address (a deep link) and survives reload. Panels short enough to fit stay untabbed. Edit mode keeps the same tabs. (Amended 2026-12-28, maintainer: "is the relationship detail becoming complex enough that a tabbed approach might work better (similar to tables)", record it; THE RELATIONSHIP DETAIL HAS FOUR TABS) (Claude, the detail the maintainer accepted:) (1) OVERVIEW: the join in one line, from the source column, through the junction where there is one, to the target column; its Cypher name, cardinality and kind; and the Generated or FK badge. (2) JOIN: the source and target tables and columns, or the function and its argument; the junction table, its linking and type columns and its own columns; the parameters it feeds; materialize and the refresh interval; and compare cleaned values and the key map once REQ-2509 adds them. (3) NAMES: the Cypher, GraphQL and API names, what the relationship is named from, and exclude from Cypher. (4) MEANING: the kind, same entity, and the entity edges it produces. The kind is set here, and Overview only shows it. Settings of the whole relationship are no longer listed under Target. "Query it" stays above the tabs. Viewing and editing use the same tabs (REQ-1972), and a tab holding a field that Save would refuse shows the count on its label, as a table''s do. The open tab stays open when another relationship is selected, and is in the address. Every relationship has the same four tabs, short ones included, so that the layout does not change along the list: the rule that a short panel stays untabbed is for a kind of panel, not for one item of it. When viewing, a section with nothing in it is not listed field by field: a relationship with no junction says "Direct join, no junction". When editing, every section that can be filled in is shown. Expanded, the panel shows the four sections together, each under its heading, with no tabs.'
+  scenario: 'Given the demo-profiler source; When its detail panel opens; Then it shows tabs with Overview selected; And choosing the profiler settings tab shows Drift and Dependence between columns without scrolling past the connection fields; And reloading keeps that tab open.
+
+
+    Given a generated relationship through a junction table
+
+
+    When its detail opens
+
+
+    Then Overview shows the join through the junction in one line, with its name, cardinality, kind and badge
+
+
+    And Join lists the junction table and its columns
+
+
+    When the Join tab is open and another relationship is selected
+
+
+    Then its Join tab is shown
+
+
+    Given a foreign key relationship with no junction
+
+
+    Then it has the same four tabs, and Join says it is a direct join
+
+
+    When a relationship is edited and a field on a tab not in view would be refused
+
+
+    Then that tab''s label shows the count
+
+
+    When the panel is expanded
+
+
+    Then the four sections are shown together'
+  related_reqs:
+  - REQ-1972
+  - REQ-2277
+  - REQ-2509
 - id: REQ-2367
   status: complete
   since: 2026-11
@@ -101178,3 +101194,61 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2371
   - REQ-2463
   - REQ-2508
+- id: REQ-2510
+  status: proposed
+  target: 2027-Q1
+  group: 3. Source Registration & Data Modeling
+  category: Relationships
+  feature: semantic-model-relationships
+  priority: SHOULD
+  type: behavioral
+  value: Metrics and joins a team already governs in Snowflake or Databricks arrive in Provisa as they are defined there, so nobody types them again and nothing is made up.
+  description: 'Maintainer 2026-12-28 (relates to REQ-1316, REQ-1317, REQ-2463, REQ-2495), from a comparison with NVIDIA Auto Ontology, where a tester reported that a Snowflake semantic view did not show up and that a Databricks metric view appeared as a simple table with an invented definition. (Claude, the detail the maintainer accepted:) (1) WHAT IS READ: the semantic views of a registered Snowflake source and the Unity Catalog metric views of a registered Databricks source, over the source''s own connection and with its own login. An object that login cannot read is named as not read. (2) THROUGH OSSIE: each definition is turned into an Apache Ossie document and goes through the import and review that already exist (REQ-1316); there is no second importer. Snowflake can give a semantic view as Ossie itself. A Databricks metric view''s definition is YAML, read from the view''s description and converted. The first step of the work is to confirm both on live accounts. (3) WHAT IT BECOMES: suggestions of the kinds discovery already has (REQ-2463). Its logical tables suggest tables where they are not registered, its joins suggest relationships, its metrics and measures suggest metrics (REQ-1317), and its descriptions and synonyms are kept with them. Nothing registers until a person accepts it. (4) A COMPUTED FIELD, a dimension or fact with an expression, is suggested as a column of a view over its table, with the expression translated. (5) NOTHING IS INVENTED. A part that cannot be read or translated is shown with its original text and the reason, and cannot be accepted until a person writes it. A description that AI writes is never shown as the source''s own. (6) IT IS SHOWN FOR WHAT IT IS: a semantic view or metric view is named as one wherever a source''s objects are listed, and is never offered as an ordinary table. (7) THE CHECK: where the source can be queried, a translated metric is run and compared with the value the source''s own semantic or metric view gives for the same grouping, and both are shown. (8) THE ORIGINAL IS KEPT: every suggestion shows the original definition beside the translation, and the accepted item records which semantic or metric view it came from. (9) ACCESS RULES ARE NOT IMPORTED: a row filter, mask or grant on the semantic or metric view, or on a table it reads, is named on the suggestion where it can be seen, so that the steward sets the rule in Provisa. (10) OUT OF SCOPE: publishing metrics back to Snowflake or Databricks as semantic or metric views.'
+  scenario: 'Given a registered Snowflake source with a semantic view that defines a metric, a join and a computed dimension
+
+
+    When metrics are discovered on that source
+
+
+    Then the metric, the relationship and the computed column are suggested, each with its original definition
+
+
+    And nothing is registered until a person accepts it
+
+
+    Given a registered Databricks source with a metric view
+
+
+    When its objects are listed
+
+
+    Then it is shown as a metric view and not offered as an ordinary table
+
+
+    Given a measure whose expression cannot be translated
+
+
+    Then it is suggested with its original text and the reason, and cannot be accepted as it is
+
+
+    Given a translated metric that gives a different value from the source''s own
+
+
+    Then both values are shown on the suggestion
+
+
+    Given a semantic view the source''s login cannot read
+
+
+    Then it is named as not read
+
+
+    Given an uploaded Ossie document with a computed field
+
+
+    Then the field is proposed as a column of a view over its table'
+  related_reqs:
+  - REQ-1316
+  - REQ-1317
+  - REQ-2463
+  - REQ-2495
