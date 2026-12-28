@@ -531,4 +531,8 @@ async def test_the_first_name_approved_makes_a_term_and_an_entity_holding_it(sca
     assert status["items"] and all(i["current"] for i in status["items"]), status
     key = rows[0]["hub_key"]
     record = await _send(srv, "GET", f"/admin/entities/organization/record?key={key}")
-    assert [(m["domain_id"], m["text"]) for m in record["mentions"]] == [("policy", _POLICY)]
+    # The policy belongs to two domains, and each owns a sections table holding its text.
+    assert sorted((m["domain_id"], m["text"]) for m in record["mentions"]) == [
+        ("crm", _POLICY),
+        ("policy", _POLICY),
+    ]
