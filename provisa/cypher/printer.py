@@ -14,7 +14,9 @@ the IR holds, and what the Cypher front end reads back to the same statement.
 It prints the constructs a GraphQL read lowers to (provisa.graphql_front): MATCH and OPTIONAL
 MATCH of node and one-hop relationship patterns with their WHERE, RETURN items, maps, CASE,
 function calls (aggregates among them), COLLECT subqueries with their own ORDER BY, SKIP and
-LIMIT, and the statement's. Anything else is refused by name (CypherPrintRefused), never printed
+LIMIT, and the statement's. It prints too the conditions a write's leading MATCHes are read with
+apart (cypher.write_translator._reads_apart): arithmetic, a negation, quantifiers, list
+comprehensions and reduce. Anything else is refused by name (CypherPrintRefused), never printed
 approximately.
 """
 
@@ -30,12 +32,16 @@ from provisa.gql.expr_ast import (
     CypherExpr,
     FunctionCall,
     IsNull,
+    ListComprehension,
     ListLiteral,
     Literal,
     MapLiteral,
     MapProjection,
     Parameter,
+    Paren,
     Property,
+    Quantifier,
+    Reduce,
     SubqueryExpr,
     Unary,
     Variable,
@@ -74,14 +80,19 @@ def _string(value: str) -> str:
 
 #: How tightly each operator binds: a child binding less tightly than its parent is parenthesised.
 _PRECEDENCE = {"OR": 1, "AND": 2, "NOT": 3}
+#: Arithmetic binds more tightly than a comparison (4); ``^`` and a sign most tightly of all.
+_ARITHMETIC = {"+": 5, "-": 5, "*": 6, "/": 6, "%": 6, "^": 7}
+_SIGN = 8
 _ATOM = 9
 
 
 def _precedence(e: CypherExpr) -> int:
     if isinstance(e, Binary):
-        return _PRECEDENCE.get(e.op.upper(), 4)
+        return _ARITHMETIC.get(e.op, _PRECEDENCE.get(e.op.upper(), 4))
     if isinstance(e, Unary) and e.op.upper() == "NOT":
         return _PRECEDENCE["NOT"]
+    if isinstance(e, Unary) and e.op in ("-", "+"):
+        return _SIGN
     if isinstance(e, IsNull):
         return 4
     return _ATOM
@@ -124,14 +135,31 @@ def expression(e: CypherExpr) -> str:
         selectors = [f".{_name(p)}" for p in e.properties]
         selectors += [f"{_name(k)}: {expression(v)}" for k, v in e.literal_entries]
         return f"{_name(e.var)}{{{', '.join(selectors)}}}"
-    if isinstance(e, Binary) and e.op.upper() in _OPERATORS:
+    if isinstance(e, Binary) and (e.op.upper() in _OPERATORS or e.op in _ARITHMETIC):
         op = e.op.upper()
         p = _precedence(e)
-        # AND and OR associate; a comparison of a comparison is grouped as written.
-        strict = op not in ("AND", "OR")
+        # AND, OR and left-associative arithmetic associate to the left; a comparison of a
+        # comparison, and a power of a power, are grouped as written.
+        strict = op not in ("AND", "OR", "+", "-", "*", "/", "%")
         return f"{_operand(e.left, p, strict=strict)} {op} {_operand(e.right, p, strict=True)}"
+    if isinstance(e, Paren):
+        return f"({expression(e.inner)})"
     if isinstance(e, Unary) and e.op.upper() == "NOT":
         return f"NOT {_operand(e.operand, _PRECEDENCE['NOT'])}"
+    if isinstance(e, Unary) and e.op in ("-", "+"):
+        return f"{e.op}{_operand(e.operand, _SIGN, strict=True)}"
+    if isinstance(e, Quantifier) and e.kind.upper() in ("ALL", "ANY", "NONE", "SINGLE"):
+        where = "" if e.predicate is None else f" WHERE {expression(e.predicate)}"
+        return f"{e.kind.lower()}({_name(e.var)} IN {expression(e.source)}{where})"
+    if isinstance(e, ListComprehension):
+        where = "" if e.predicate is None else f" WHERE {expression(e.predicate)}"
+        project = "" if e.projection is None else f" | {expression(e.projection)}"
+        return f"[{_name(e.var)} IN {expression(e.source)}{where}{project}]"
+    if isinstance(e, Reduce):
+        return (
+            f"reduce({_name(e.accumulator)} = {expression(e.init)}, {_name(e.var)} IN "
+            f"{expression(e.source)} | {expression(e.step)})"
+        )
     if isinstance(e, IsNull):
         return f"{_operand(e.operand, 5)} IS {'NOT ' if e.negated else ''}NULL"
     if isinstance(e, Case) and e.subject is None:

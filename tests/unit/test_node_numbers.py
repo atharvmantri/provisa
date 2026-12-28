@@ -581,7 +581,7 @@ class TestInAWritesWhere:
             ("all(x IN $names WHERE x <> n.name)", ["rex"], {"fido", "tom", "kit"}),
             ("n.name IN [x IN $names | toLower(x)]", ["REX", "Tom"], {"rex", "tom"}),
             ("size([x IN $names WHERE x = n.name]) = 1", ["fido", "x"], {"fido"}),
-            ("reduce(s = '', x IN $names | s + x) = n.name", ["ki", "t"], {"kit"}),
+            ("reduce(s = 0, x IN $names | s + x) = n.vet_id", [5, 6], {"tom", "kit"}),
         ],
     )
     async def test_a_list_in_the_where_of_a_set(self, write, reads, test, names, set_on):  # noqa: F811

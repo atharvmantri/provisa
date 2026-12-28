@@ -107,6 +107,12 @@ AS_NODE_ITEMS = "provisa.asNodeItems"
 #: put in place before the statement is governed (``graph_analytics.node_numbers``).
 NODE_NUMBER = "__provisa_node_number"
 
+#: The meta key by which a translated write whose WHERE reads a list carries the identity of the
+#: rows it writes (``cypher.write_translator``): its engine reads no lambda, so
+#: ``graph_analytics.node_numbers.put_in_write`` reads the rows that WHERE is true of as the role,
+#: and the write is of those by their keys.
+ROW_IDENTITY = "provisa_row_identity"
+
 #: A node's graph identity as text, which the statements the graph session's own writes make find
 #: a node again by (``ephemeral.then``). No function of Cypher's.
 NODE_IDENTITY = "provisa.nodeIdentity"

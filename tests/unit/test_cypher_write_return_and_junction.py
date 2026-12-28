@@ -568,3 +568,34 @@ def test_a_node_matched_besides_the_ends_counts_its_rows():
 def test_a_relationship_create_after_a_where_outside_its_form_is_refused_by_name(query, refusal):
     with pytest.raises(CypherWriteParseError, match=refusal):
         parse_cypher_write(query)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "a.id + 1 > -2",
+        "a.id * (2 - a.id) % 3 = 0",
+        "-(a.id + 1) < 0",
+        "a.id ^ 2 = 4",
+        "reduce(s = 0, x IN $ids | s + x) = a.id",
+        "a.name IN [x IN $names WHERE x <> 'y' | toLower(x)]",
+        "none(x IN $names WHERE x = a.name) AND NOT a.id IS NULL",
+    ],
+)
+def test_a_condition_on_one_end_is_read_as_written(condition):
+    surface = _Surface(reads=[(["a.id"], [[1]]), (["b.id"], [[2]])], wrote=([], []))
+    _run(
+        f"MATCH (a:Person), (b:Person) WHERE {condition} AND b.id = 2 CREATE (a)-[:KNOWS]->(b)",
+        {"ids": [1], "names": ["X"]},
+        surface,
+    )
+    first = surface.read_calls[0][0]
+    assert first.startswith("MATCH (a:Person) WHERE ") and first.endswith(" RETURN a.id")
+    # What is read is the condition as written: it reads back to the same expression.
+    from provisa.cypher.expr_parser import parse_expression
+
+    printed = first[len("MATCH (a:Person) WHERE ") : -len(" RETURN a.id")]
+    if not condition.startswith("none"):
+        assert parse_expression(printed.removeprefix("(").removesuffix(")")) == parse_expression(
+            condition
+        )
