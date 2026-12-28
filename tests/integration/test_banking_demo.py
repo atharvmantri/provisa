@@ -154,7 +154,6 @@ def nodes(tmp_path_factory):
                 },
             )
             srv.start(timeout=600)
-            srv.await_first_builds()
             started.append(srv)
             servers[region] = srv
         # The demo's setup, as start-ui-install.sh runs it against the visitor's node.

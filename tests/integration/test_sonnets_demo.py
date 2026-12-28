@@ -279,7 +279,6 @@ def sandbox_tier(set_up, stack, tmp_path_factory):
         },
     )
     srv.start(timeout=400)
-    srv.await_first_builds()
     try:
         yield srv
     finally:
