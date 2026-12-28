@@ -16,7 +16,8 @@ instantiated alone.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -43,7 +44,7 @@ from provisa.gql.translator_helpers import (
     via_column,
 )
 
-from provisa.gql.translator_types import NODE_COLUMN
+from provisa.gql.translator_types import NODE_COLUMN, CypherTranslateError
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
@@ -210,6 +211,168 @@ def key_names(nm: "NodeMapping") -> list[str]:
     if is_session_node(nm) and not nm.id_column.startswith(PART_KEY):
         return [GRAPH_ID]
     return list(nm.key_columns) if len(nm.key_columns) > 1 else [nm.id_column]
+
+
+#: Meta of the union of types a node of no one type is drawn from (_build_domain_union): the
+#: variable it is drawn as, by which a stage's rows are read again for one type (of_one_type).
+DOMAIN_UNION = "provisa_domain_union"
+
+
+#: Meta of a read of every relationship that reads none (_build_all_rels_union): no relationship
+#: the hop can be, so it matches no row.
+READS_NOTHING = "provisa_reads_nothing"
+
+
+@dataclass(frozen=True, eq=False)
+class CarriedUnion:
+    """A node of no one type a WITH carries as its union's columns, where a later stage may read
+    it as one of its types (of_one_type): a WITH that skips or limits its rows carries none, as
+    its rows of one type are not its rows."""
+
+    #: The WITH (its CTE).
+    stage: str
+    #: Its place among the nodes the WITH carries so, which names the WITH's rows of one type.
+    place: int
+    #: The types the node may be: a graph session's own labels last, so a node of several labels
+    #: is read as the first of them alone (label_map.apart_from), as _read_as_one_type reads it.
+    arms: "tuple[NodeMapping, ...]"
+    #: The variable its stage draws it as from its union; None where it reads it from an earlier
+    #: WITH (``earlier``).
+    drawn: str | None
+    #: Its name in the earlier WITH it is read from, and that WITH's own.
+    earlier: "tuple[str, CarriedUnion] | None"
+
+
+def _branches(query: exp.Expression) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The selects a UNION ALL puts together, in its order; ``query`` alone where it is none."""
+    if isinstance(query, exp.Union) and not query.args.get("distinct"):
+        return [*_branches(query.this), *_branches(query.expression)]
+    return [query]
+
+
+def _union_all(branches: list[exp.Expression]) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    union = branches[0]
+    for branch in branches[1:]:
+        union = exp.Union(this=union, expression=branch, distinct=False)
+    return union
+
+
+def _is_arm_of(arm: exp.Expression, nm: "NodeMapping") -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``arm`` of a union of types reads ``nm``'s nodes (its ``__label``)."""
+    return isinstance(arm, exp.Select) and any(
+        s.alias_or_name == "__label"
+        and isinstance(s.unalias(), exp.Literal)
+        and s.unalias().name == nm.label
+        for s in arm.expressions
+    )
+
+
+def _one_type_arms(
+    branch: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    var: str,
+    nm: "NodeMapping",
+    read: "NodeMapping",
+) -> bool:
+    """Each union ``var`` is drawn from in ``branch`` (a stage's rows, or one reading of them)
+    narrowed in place to ``nm``'s arm, beside its key (``__key<i>``), as _build_domain_union's
+    ``only`` builds it: read from ``read``'s relation, ``nm``'s without the nodes of the arms
+    before it (label_map.apart_from); False where a union of them has no arm of ``nm``, so the
+    branch reads no row of it."""
+    unions = [
+        node
+        for node in branch.walk()
+        if isinstance(node, (exp.Select, exp.Union)) and node.meta.get(DOMAIN_UNION) == var
+    ]
+    if not unions:
+        raise CypherTranslateError(
+            f"A WITH carries {var} as a node of several types, though its rows draw it from no "
+            "union of them"
+        )
+    for union in unions:
+        arms = [arm for arm in _branches(union) if _is_arm_of(arm, nm)]
+        if not arms:
+            return False
+        for arm in arms:
+            assert isinstance(arm, exp.Select)
+            if "__key0" not in arm.named_selects:
+                # An arm of the whole union, not one a reading of the stage built for its type.
+                if read is not nm:
+                    table = arm.args["from_"].this
+                    table.set("this", exp.Identifier(this=read.sql_table_name, quoted=True))
+                arm.select(
+                    *(
+                        exp.alias_(
+                            exp.Column(this=exp.Identifier(this=k, quoted=True)), f"__key{i}"
+                        )
+                        for i, k in enumerate(key_names(nm))
+                    ),
+                    copy=False,
+                )
+        narrowed = _union_all(arms)
+        narrowed.meta[DOMAIN_UNION] = var
+        if narrowed is not union:
+            union.replace(narrowed)
+    return True
+
+
+def arm_place(arms: "tuple[NodeMapping, ...]", nm: "NodeMapping") -> int:
+    """The place of the type ``nm`` among ``arms`` (by identity)."""
+    return next(i for i, arm in enumerate(arms) if arm is nm)
+
+
+def typed_stage_name(stage: str, picks: "dict[str, tuple[CarriedUnion, NodeMapping]]") -> str:
+    """The name of the CTE of the WITH ``stage``'s rows of one type each node ``picks`` names is
+    read as (of_one_type): each node's place among those the WITH carries so, and the place of the
+    type among its arms. Never a type's name, which two types may share once made an identifier."""
+    named = (
+        f"{held.place}t{arm_place(held.arms, nm)}"
+        for held, nm in sorted(picks.values(), key=lambda pick: pick[0].place)
+    )
+    return "__".join((stage, *named))
+
+
+def of_one_type(
+    query: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    drawn: "dict[str, tuple[NodeMapping, NodeMapping]]",
+    carried: "dict[str, Callable[[str], str | None]]",
+) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """A WITH's rows (``query``, a CTE) of the one type ``drawn`` gives each node of no one type
+    the stage draws, by its variable: each union it is drawn from narrowed to that type's arm,
+    which carries its key, and a reading of the stage that draws no node of that type left out.
+    ``carried``: each earlier WITH the stage reads such a node from -> what a reading of the stage
+    reads in its place, by the CTE it reads under that WITH's name (the WITH's rows, or its rows of
+    one type): its rows of the one type (a CTE), read under the earlier WITH's name; None for a
+    reading of rows of another type, left out. A later stage reads the node's rows from it, a hop
+    from the node joined on its key along its type's own relationships (REQ-603)."""
+    query = query.copy()
+    kept = [
+        b
+        for b in _branches(query)
+        if all(_one_type_arms(b, v, nm, read) for v, (nm, read) in drawn.items())
+        and _reads_one_type(b, carried)
+    ]
+    if not kept:
+        raise CypherTranslateError(
+            "A node a WITH carries is read as one of the types it may be, though no row of the "
+            "WITH is of that type"
+        )
+    return _union_all(kept)
+
+
+def _reads_one_type(
+    branch: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    carried: "dict[str, Callable[[str], str | None]]",
+) -> bool:
+    """Each earlier WITH's rows ``branch`` reads (by the WITH's name) read in place as ``carried``
+    gives them; False, the branch left as it is, where one is rows of another type."""
+    reads = [t for t in branch.find_all(exp.Table) if not t.db and t.alias_or_name in carried]
+    named = [(t, carried[t.alias_or_name](t.name)) for t in reads]
+    if any(name is None for _t, name in named):
+        return False
+    for table, name in named:
+        table.set("alias", exp.TableAlias(this=exp.to_identifier(table.alias_or_name)))
+        table.set("this", exp.to_identifier(name))
+    return True
 
 
 def _key_column(alias: str, column: str) -> exp.Column:
@@ -738,6 +901,7 @@ class _UnionMixin:  # mixin for _Translator
                 ),
                 *held_keys,
             ).where(exp.false())
+            nothing.meta[READS_NOTHING] = True
             return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1049,7 +1213,6 @@ class _UnionMixin:  # mixin for _Translator
                 ),
                 copy=False,
             )
-        union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        for branch in branches[1:]:
-            union = exp.Union(this=union, expression=branch, distinct=False)
+        union = _union_all(list(branches))
+        union.meta[DOMAIN_UNION] = var
         return exp.alias_(exp.Subquery(this=union), alias=var, table=True)  # pyright: ignore[reportReturnType]
