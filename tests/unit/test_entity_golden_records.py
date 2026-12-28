@@ -298,9 +298,21 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
         ],
         "hidden_count": 0,
         "domains": ["crm"],
+        "built": True,
     }
     hidden = await router.golden_records(_request("entity_reader"), "party")
-    assert hidden == {"views": [], "hidden_count": 1, "domains": []}
+    assert hidden == {"views": [], "hidden_count": 1, "domains": [], "built": True}
+
+
+@pytest.mark.parametrize("stands", [True, False])
+async def test_the_page_is_told_whether_the_stored_records_stand(adopting, monkeypatch, stands):
+    """After a restart no refresh has run in this process, and the records of the last still
+    stand: the page said there were none, and offered no adoption."""
+    monkeypatch.setattr(
+        "provisa.api._entity_tables.entity_store", lambda _state, _reason: _Built(stands)
+    )
+    listed = await router.golden_records(_request("adopter"), "party")
+    assert listed["built"] is stands
 
 
 async def test_a_form_edit_keeps_the_evidence_while_the_view_is_materialized(adopting):

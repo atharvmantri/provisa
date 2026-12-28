@@ -33,7 +33,7 @@ from fastapi import APIRouter, Request
 
 from provisa.api.admin.capabilities import allowed_domains_request
 from provisa.api.admin.entities_router import _input_judge, _pool, _require_reader
-from provisa.api.admin.entity_golden_router import golden_records
+from provisa.api.admin.entity_golden_router import adopted
 from provisa.api.errors import ApiError
 from provisa.entities import groundings, hub_keys, record_view, store
 from provisa.entities.build import STEWARDS_ALIAS
@@ -562,6 +562,6 @@ async def record(request: Request, name: str, key: str) -> dict:
             c: _detail(hub[c])
             for c in ("norm_name", "first_seen", "last_seen", "retired", "excluded")
         },
-        "golden": _golden(reader, hub, values, await golden_records(request, name)),
+        "golden": _golden(reader, hub, values, await adopted(request, name)),
         "sources": listed,
     }
