@@ -47,12 +47,8 @@ def _sections(text: str) -> list[str]:
     return re.split(r"^#+ .*$", re.sub(r"```.*?```", "", text, flags=re.S), flags=re.M)
 
 
-def _paths(text: str) -> list[str]:
-    return sorted(
-        target.split("#")[0]
-        for target in re.findall(r"\]\(([^)]+)\)", text)
-        if target.split("#")[0]
-    )
+def _targets(text: str) -> list[str]:
+    return sorted(re.findall(r"\]\(([^)]+)\)", re.sub(r"```.*?```", "", text, flags=re.S)))
 
 
 def test_the_languages_are_found() -> None:
@@ -80,7 +76,7 @@ def test_the_code_blocks_are_the_english_ones(language: str) -> None:
 
 @pytest.mark.parametrize("language", _LANGUAGES)
 def test_every_link_goes_where_the_english_one_goes(language: str) -> None:
-    assert _paths(_page(language)) == _paths(_page(""))
+    assert _targets(_page(language)) == _targets(_page(""))
 
 
 @pytest.mark.parametrize("language", _LANGUAGES)
