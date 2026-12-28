@@ -29,7 +29,7 @@ from sqlalchemy import select
 from provisa.api import graph_session
 from provisa.api.rest import cypher_session
 from provisa.cypher.parser import CypherParseError, split_cypher_statements, writes_in
-from provisa.cypher.script import inlined, literal, literals, script
+from provisa.cypher.script import inlined, literal, literals, refuse_unwritten, script
 from provisa.core.schema_org import graph_session_statements
 from provisa.ephemeral import store
 from provisa.gql.spatial import Point
@@ -197,6 +197,33 @@ async def test_it_ends_when_the_principals_rights_change(ada, dbs, ended):
     assert await _kept(dbs) == []
 
 
+@pytest.fixture
+def a_key(monkeypatch):
+    """A real key, so what is kept is encrypted with it (NullEncryption keeps plain text)."""
+    import base64
+    import os
+
+    from provisa.encryption.runtime import configure_encryption, reset_encryption
+
+    monkeypatch.setenv("PROVISA_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+    configure_encryption("local")
+    yield
+    reset_encryption()
+
+
+async def test_its_statements_and_values_are_kept_encrypted(ada, dbs, a_key):
+    state, h = ada
+    await _run(state, h, "CREATE (:Gizmo {secret: $secret})", secret="hush-7731")
+    async with dbs[1].acquire() as conn:
+        found = await conn.execute_core(
+            select(graph_session_statements.c.statement, graph_session_statements.c.params)
+        )
+        [(statement, params)] = found.fetchall()
+    for held in (statement, params):
+        assert b"Gizmo" not in bytes(held) and b"hush-7731" not in bytes(held)
+    assert await _script(state) == "CREATE (:Gizmo {secret: 'hush-7731'});\n"
+
+
 # --- replay -------------------------------------------------------------------------------------
 
 
@@ -307,6 +334,8 @@ _BATCHES = {
     "mixed": [{"v": 1}, {"v": "a"}],
     "strings": [{"v": "1"}, {"v": "true"}],
     "lists": [{"v": [1, -2]}, {"v": [3]}],
+    # A keyword as a property's name: row.order is a property, no ORDER BY.
+    "keyword": [{"order": 1}, {"order": 2}],
 }
 
 
@@ -328,7 +357,7 @@ async def test_a_batch_of_rows_is_carried_as_it_was_given(ada, monkeypatch, dbs,
     assert _kept_as(again) == kept
 
 
-@pytest.mark.parametrize("key", ["order", "set", "a b"])
+@pytest.mark.parametrize("key", ["order", "set", "a b", "a:b"])
 async def test_a_maps_key_is_carried_as_it_was_given(ada, monkeypatch, dbs, key):
     state, h = ada
     await _run(state, h, "CREATE (:N)")
@@ -356,6 +385,32 @@ async def test_rows_written_as_literals_hold_the_values_they_hold(ada):
         {"n": -1, "x": 1.0, "d": dt.date(2026, 1, 2)},
         {"n": -2, "x": -2.5, "d": None},
     ]
+
+
+_SPATIOTEMPORAL = "{d: duration('P14M-3DT4.5S'), p: point({x: 1, y: 2})}"
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        f"UNWIND [{_SPATIOTEMPORAL}] AS row CREATE (:N {{d: row.d, p: row.p}})",
+        # Another row's null: still a duration and a point.
+        f"UNWIND [{_SPATIOTEMPORAL}, {{d: null, p: null}}] AS row "
+        "WITH row WHERE row.d IS NOT NULL CREATE (:N {d: row.d, p: row.p})",
+        f"CREATE (n:N) SET n += {_SPATIOTEMPORAL}",
+    ],
+)
+async def test_a_duration_and_a_point_in_a_map_literal_keep_their_type(ada, made):
+    # The script writes a parameter's rows and maps as literals: what they hold is held as a
+    # CREATE of those values holds it.
+    state, h = ada
+    await _run(state, h, f"CREATE (:N {_SPATIOTEMPORAL})")
+    await _run(state, h, made)
+    [whole, from_map] = await _run(state, h, "MATCH (n:N) RETURN n.d AS d, n.p AS p")
+    assert repr(from_map) == repr(whole)
+    assert isinstance(whole["d"], Duration)
+    [columns] = [c for name, c in _kept_as(h)[0].items() if "anchor" in name]
+    assert ("d", "interval") in columns
 
 
 async def test_a_write_keyword_inside_a_string_or_a_comment_is_no_write():
@@ -413,6 +468,54 @@ async def test_a_value_with_no_literal_is_refused_by_name():
         literal(b"x")
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE (:Toy {b: $b})",
+        # A governed row beside the session's own node: neither is written.
+        "CREATE (:Pets {id: 9, name: 'Max'}), (:Toy {b: $b})",
+        "MATCH (p:Pets) WHERE p.id = 1 CREATE (:Toy {b: $b, name: p.name})",
+    ],
+)
+async def test_a_write_given_a_value_with_no_literal_is_refused_before_it_writes(ada, statement):
+    state, h = ada
+    with pytest.raises(CypherParseError, match="bytes"):
+        await _run(state, h, statement, b=b"x")
+    assert not [sent for sent in h.sent if not sent.startswith("SELECT")]
+    assert "Toy" not in store.graph(h.session).labels and not h.session.tables
+    assert await _run(state, h, "MATCH (p:Pets) RETURN count(p) AS pets") == [{"pets": 3}]
+    assert await _script(state) == ""
+
+
+async def test_a_value_with_no_literal_inside_a_list_is_refused_by_name(ada):
+    state, h = ada
+    with pytest.raises(CypherParseError, match="cannot be set to bytes"):
+        await _run(state, h, "CREATE (:Toy {b: $b})", b=[b"x"])
+    assert not h.session.tables
+
+
+async def test_a_governed_write_given_a_value_with_no_literal_is_written(ada):
+    # The session holds objects, so the layer does the DELETE: it writes model rows alone.
+    state, h = ada
+    await _run(state, h, _GIZMO)
+    await _run(state, h, "MATCH (p:Pets) WHERE p.id = 3 AND $b IS NOT NULL DELETE p", b=b"x")
+    assert h.sent and h.sent[-1].startswith("DELETE")
+    assert await _script(state) == f"{_GIZMO};\n"
+
+
+async def test_a_read_given_a_value_with_no_literal_is_answered(ada):
+    state, h = ada
+    assert await _run(
+        state, h, "MATCH (p:Pets) WHERE $b IS NOT NULL RETURN count(p) AS pets", b=b"x"
+    ) == [{"pets": 3}]
+
+
+async def test_a_parameter_not_given_is_left_to_the_statements_own_error():
+    refuse_unwritten("CREATE (:N {a: $x, b: $y})", {"y": 1})
+    with pytest.raises(CypherParseError, match="bytes has no Cypher literal"):
+        refuse_unwritten("CREATE (:N {a: $x, b: $y})", {"y": b"x"})
+
+
 # --- over HTTP and Bolt -------------------------------------------------------------------------
 
 
@@ -460,3 +563,25 @@ async def test_a_statement_over_bolt_is_in_it(ada, monkeypatch):
         monkeypatch.setattr(graph_session, "write", write)
         await bolt._execute_cypher(statement, {"text": "hi"}, "analyst")
     assert await _script(state) == "CREATE (:Note {text: 'hi'});\n"
+
+
+async def test_a_write_over_bolt_given_a_value_with_no_literal_is_refused(ada, monkeypatch):
+    from provisa.bolt import session as bolt
+
+    state, h = ada
+    state.contexts = {"analyst": SimpleNamespace()}
+    monkeypatch.setattr("provisa.api.app.state", state)
+    monkeypatch.setattr(bolt, "_bolt_label_map", lambda *_a: h.model)
+    statement = "CREATE (:Pets {id: 9, name: 'Max'}), (:Toy {b: $b})"
+    async with graph_session.session_for(state, "ada", ["analyst"], writes=True) as held:
+        h.session = held.session
+        real = graph_session.write
+
+        async def write(text, params, model, session, _state_, _read, _write):
+            return await real(text, params, model, session, h.state, h.read, h.write)
+
+        monkeypatch.setattr(graph_session, "write", write)
+        with pytest.raises(CypherParseError, match="cannot be set to bytes"):
+            await bolt._execute_cypher(statement, {"b": b"x"}, "analyst")
+    assert not [sent for sent in h.sent if not sent.startswith("SELECT")]
+    assert await _script(state) == ""
