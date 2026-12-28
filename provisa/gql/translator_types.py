@@ -30,14 +30,12 @@ class GraphVarKind(str, Enum):
     # is, its JSON says.
     ELEMENT = "ELEMENT"
     MAP = "MAP"  # a map property: a declared object column, returned as a map (REQ-1991)
-    # REQ-345: a map literal -- bare, in a list, collected, or a COLLECT { } subquery's rows. Built
-    # with each value JSON-encoded (so a map of several types is one engine type); the answer
-    # decodes them.
-    JSON_MAP = "JSON_MAP"
     # A list literal of values of several types ([1, 'a', true]): each value JSON-encoded, so the
-    # list is one engine type; the answer decodes them.
+    # list is one engine type; the answer decodes them. REQ-345: a list of map literals likewise,
+    # each map its JSON.
     JSON_LIST = "JSON_LIST"
-    # One value read from such a list ([1, 'a'][0]): its JSON; the answer decodes it.
+    # One value read from such a list ([1, 'a'][0]): its JSON; the answer decodes it. REQ-345: a
+    # map literal returned, answered as its JSON (translator._answer_maps).
     JSON_VALUE = "JSON_VALUE"
     DURATION = "DURATION"  # REQ-2173: a duration's [months, days, microseconds]
     DURATION_LIST = "DURATION_LIST"  # REQ-2173: each item's [months, days, microseconds]

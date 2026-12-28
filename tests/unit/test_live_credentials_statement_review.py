@@ -20,7 +20,7 @@ import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.frozen_heap import cpu_costs
+from tests.redaction_costs import assert_cost_in_proportion
 
 PW = "Kestrel7lampQz"
 
@@ -114,14 +114,11 @@ def test_a_quoted_held_value_in_a_statement_the_dialect_never_reads_is_replaced(
 def test_held_values_among_credential_positions_cost_time_in_proportion(monkeypatch):
     """A held value written many times as a name, with many credential positions after it: each
     held value is checked against the positions in proportion to the text, not to their product."""
-    monkeypatch.setattr(redaction, "STATEMENT_MEMO_SIZE", 0)  # one read again is redacted again
     redaction.note_secret_value("credential", PW)
-    size = 100_000
     unit = "PASSWORD 'harvest' "
 
     def hide(n: int) -> None:
         count = n // (len(PW) + len(unit) + 3)
         redaction.redact_statement(f"x {PW} " * count + unit * count, "acme", "sql")
 
-    took = cpu_costs(hide, size, 2 * size, 3)
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
+    assert_cost_in_proportion(monkeypatch, hide, 100_000)
