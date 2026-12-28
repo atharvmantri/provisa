@@ -45,18 +45,19 @@ export function SideFold({
   };
   if (!open)
     return (
-      <UnstyledButton
-        className="provisa-edge-bar provisa-side-fold-bar"
-        aria-expanded={false}
-        title={t("collapsible.showPanel")}
-        onClick={() => set(true)}
-        data-testid={`${testId}-open`}
-      >
-        <span className="provisa-edge-bar__chevron" aria-hidden="true">
-          ‹
-        </span>
-        <span className="provisa-edge-bar__title">{title}</span>
-      </UnstyledButton>
+      <Tip text={t("collapsible.showPanel")} position="left">
+        <UnstyledButton
+          className="provisa-edge-bar provisa-side-fold-bar"
+          aria-expanded={false}
+          onClick={() => set(true)}
+          data-testid={`${testId}-open`}
+        >
+          <span className="provisa-edge-bar__chevron" aria-hidden="true">
+            ‹
+          </span>
+          <span className="provisa-edge-bar__title">{title}</span>
+        </UnstyledButton>
+      </Tip>
     );
   return (
     <section className="provisa-side-fold" aria-label={title} data-testid={testId}>

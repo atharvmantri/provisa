@@ -59,6 +59,7 @@ export const EMPTY_AGENT: AgentDefinition = {
   updateWhen: null,
   views: [],
   hints: NO_HINTS,
+  sites: [],
 };
 
 /** The agent as its form holds it: what the server adds to a definition it answers is dropped. */
@@ -113,6 +114,7 @@ export function asSaved(agent: AgentDefinition): AgentDefinition {
     openingMessage: orNone(agent.openingMessage),
     updateWhen: orNone(agent.updateWhen),
     suggestedQuestions: written(agent.suggestedQuestions),
+    sites: written(agent.sites),
     contract:
       contract === null || contract.ask.length + contract.results.length === 0
         ? null
@@ -235,3 +237,7 @@ export function sampleVersion(contract: AgentContract, text: string): ResultsVer
     now: null,
   };
 }
+
+/** The choices with what is already chosen among them, so nothing chosen is hidden. */
+export const withChosen = (choices: readonly string[], chosen: readonly string[]) =>
+  [...new Set([...choices, ...chosen])].map((id) => ({ id, label: id }));

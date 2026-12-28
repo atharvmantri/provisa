@@ -480,6 +480,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     arguments
     landingFilter
     readWait
+    freshnessGate
     viewMetrics {
       metrics
       dimensions

@@ -305,6 +305,7 @@ registered_tables = Table(
     Column("landing_filter", Text),
     # REQ-2224: what a read does with nothing landed (provisa.core.models.Table.read_wait).
     Column("read_wait", Integer),
+    Column("freshness_gate", Boolean),  # REQ-860: NULL = inherit source
     Column("gql_naming_convention", Text),
     Column("watermark_column", Text),
     Column("change_signal", Text),  # REQ-929: override source change signal; NULL = inherit
@@ -616,6 +617,8 @@ agents = Table(
     Column("views", JSON, nullable=False, default=list, server_default="[]"),
     # REQ-2478: what its author declares of it as a command (core.command_hints).
     Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-2468: the sites its chat may be embedded in.
+    Column("sites", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
