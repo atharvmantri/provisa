@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
       "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
       "defined_table_registered": "La tabella {{table}} di questa origine è già registrata.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Scegliere la tabella a cui corrisponde almeno un sistema.",
       "mdm_rule_stale": "La tabella o la sua entità è cambiata dopo questo suggerimento: {{what}} non c'è più. Eseguire di nuovo il rilevamento.",
-      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}"
+      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "La richiesta al modello non è riuscita: {{reason}}",
@@ -610,7 +610,6 @@
       "domain_stewards_saved": "Steward del dominio '{{domain}}' salvati",
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
-      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
       "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
@@ -632,7 +631,8 @@
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
       "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
-      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
+      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}",
+      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista."
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -1211,7 +1211,8 @@
       "in_use": "Non eliminato: {{reason}}",
       "call_refused": "L'agente {{name}}: {{reason}}",
       "call_failed": "L'agente {{name}} non ha dato risposta: {{reason}}",
-      "called_per_row": "L'agente {{name}} viene interrogato una volta, mai una volta per riga: chiamalo da solo o in FROM, con valori e senza colonne"
+      "called_per_row": "L'agente {{name}} viene interrogato una volta, mai una volta per riga: chiamalo da solo o in FROM, con valori e senza colonne",
+      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",

@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
       "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
       "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Kies de tabel waaraan ten minste één systeem wordt gekoppeld.",
       "mdm_rule_stale": "De tabel of de entiteit is gewijzigd sinds dit voorstel: {{what}} is er niet meer. Voer de detectie opnieuw uit.",
-      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}"
+      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
@@ -610,7 +610,6 @@
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
-      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
@@ -632,7 +631,8 @@
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
       "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
-      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -1211,7 +1211,8 @@
       "in_use": "Niet verwijderd: {{reason}}",
       "call_refused": "De agent {{name}}: {{reason}}",
       "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
-      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom"
+      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom",
+      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",
