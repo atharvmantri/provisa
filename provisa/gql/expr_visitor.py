@@ -229,6 +229,13 @@ class ExprContext(Protocol):
         """A function call after its args are lowered (Cypher→engine renames/casts live here)."""
         ...
 
+    def resolve_item_function(
+        self, name: str, item: exp.Expression, kind: str
+    ) -> exp.Expression | None:
+        """labels(), type(), keys() or properties() of ``item``, a node or relationship
+        (``kind``) of a list, held as its JSON; None for any other function of it."""
+        ...
+
     def resolve_node_id(
         self, name: str, var: str | None, lowered: exp.Expression
     ) -> exp.Expression:
@@ -1012,6 +1019,11 @@ class ExprLowering:
             keyed = Property(obj=node.obj.args[0], name=node.name)
             if isinstance(keyed.obj, MapLiteral) or self._ctx.reads_map(keyed):
                 return self._lower_Property(keyed)  # properties(m) of a map is m (openCypher)
+            if isinstance(keyed.obj, Variable) and (
+                self._element_vars.get(keyed.obj.name) in ("node", "rel")
+                or self._ctx.graph_kind(keyed.obj.name) in ("node", "relationship")
+            ):
+                return self._lower_Property(keyed)  # properties(n).k is n.k
         if isinstance(node.obj, Variable) and self._element_vars.get(node.obj.name) in (
             "node",
             "rel",
@@ -1950,6 +1962,16 @@ class ExprLowering:
             if var in self._element_vars or var in self._json_vars:
                 var = None
             return self._ctx.resolve_node_id(node.name.lower(), var, self.lower(given))
+        if len(node.args) == 1 and isinstance(node.args[0], Variable):
+            # An item of a list of nodes or relationships, whatever the statement binds its name to
+            # outside the list.
+            kind = self._element_vars.get(node.args[0].name)
+            if kind is not None:
+                found = self._ctx.resolve_item_function(
+                    node.name.lower(), exp.column(node.args[0].name), kind
+                )
+                if found is not None:
+                    return found
         args = [self.lower(a) for a in node.args]
         if (
             node.name.lower() == "range"
