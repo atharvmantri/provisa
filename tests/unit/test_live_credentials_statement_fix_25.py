@@ -24,7 +24,7 @@ import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
+from tests.redaction_costs import assert_cost_in_proportion
 
 DIGITS = "73914826"
 
@@ -129,9 +129,7 @@ def _assert_in_proportion(monkeypatch, build) -> None:
     """Twice the text costs at most about twice the CPU time, the lengths read in turn
     (:func:`tests.frozen_heap.cpu_costs`): read back to back, all three reads of the longer text
     fell in one stretch of a slowed core (unit run 52096906771)."""
-    assert_twice_the_text_about_doubles_the_cost(
-        monkeypatch, lambda n: redaction.redact(build(n), "acme"), 10_000
-    )
+    assert_cost_in_proportion(monkeypatch, lambda n: redaction.redact(build(n), "acme"), 10_000)
 
 
 def test_a_stretch_of_slowed_reads_is_no_cost_of_the_text(monkeypatch):

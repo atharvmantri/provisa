@@ -25,7 +25,7 @@ import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
+from tests.redaction_costs import assert_cost_in_proportion
 
 VALUE = "zebra"
 HELD = "Zr8kQ2mWp9vT4xLb"
@@ -62,9 +62,7 @@ def _kept(sql: str) -> tuple[str, str]:
 def test_unclosed_block_comments_cost_time_in_proportion(monkeypatch, unit, count):
     """92 kB of the second form took 9 s for the kept statement and 9 s for the log line; 46 kB
     took 2.3 s each."""
-    assert_twice_the_text_about_doubles_the_cost(
-        monkeypatch, lambda n: _kept("SELECT " + unit * n), count
-    )
+    assert_cost_in_proportion(monkeypatch, lambda n: _kept("SELECT " + unit * n), count)
 
 
 # Each doubling of a hostile statement at most about doubles the time (REQ-2087, amended
@@ -89,7 +87,7 @@ def test_each_doubling_at_most_about_doubles_the_time(monkeypatch, unit):
         _kept("SELECT " + unit * (size // len(unit)))
 
     for size in (50_000, 100_000):
-        assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, size)
+        assert_cost_in_proportion(monkeypatch, hide, size)
 
 
 def test_a_core_shared_during_one_reading_is_no_cost_of_the_text(monkeypatch):
@@ -109,7 +107,7 @@ def test_a_core_shared_during_one_reading_is_no_cost_of_the_text(monkeypatch):
         return redact(sql, org)
 
     monkeypatch.setattr(redaction, "redact", contended)
-    assert_twice_the_text_about_doubles_the_cost(
+    assert_cost_in_proportion(
         monkeypatch, lambda size: _kept("SELECT " + unit * (size // len(unit))), 50_000
     )
     assert slowed

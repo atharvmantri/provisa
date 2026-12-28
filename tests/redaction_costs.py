@@ -20,7 +20,7 @@ from provisa.security import redaction
 from tests.frozen_heap import cpu_costs
 
 
-def assert_twice_the_text_about_doubles_the_cost(
+def assert_cost_in_proportion(
     monkeypatch: pytest.MonkeyPatch, hide: Callable[[int], object], size: int
 ) -> None:
     """``hide(n)`` hides a text of a length proportional to ``n``: twice ``size`` costs at most
