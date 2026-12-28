@@ -316,17 +316,20 @@ def test_removing_a_join_line_leaves_a_cross_join_and_drawing_it_joins_again():
     )
     assert "CROSS JOIN pet_store.pets AS p" in crossed
     assert crossed.endswith("WHERE p.price > 1000")
-    joined = _edit(
-        crossed,
-        op="addJoin",
-        fromAlias="p",
-        fromColumn="id",
-        toAlias="i",
-        toColumn="pet_id",
-        type="left",
-    )
-    assert _canvas(joined)["joins"] == _canvas(SCENARIO)["joins"]
-    assert joined.endswith("WHERE p.price > 1000")
+    for kind, words in (("inner", "JOIN"), ("left", "LEFT JOIN")):
+        joined = _edit(
+            crossed,
+            op="addJoin",
+            fromAlias="p",
+            fromColumn="id",
+            toAlias="i",
+            toColumn="pet_id",
+            type=kind,
+        )
+        (join,), (first,) = _canvas(joined)["joins"], _canvas(SCENARIO)["joins"]
+        assert join == {**first, "type": kind}
+        assert f"inquiries i {words} pet_store.pets AS p ON p.id = i.pet_id" in joined
+        assert joined.endswith("WHERE p.price > 1000")
 
 
 JOINED = (

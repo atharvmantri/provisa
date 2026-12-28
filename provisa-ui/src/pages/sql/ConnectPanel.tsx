@@ -95,7 +95,7 @@ export function ConnectPanel({
     if (!isChain(route))
       return through.length === 0
         ? t("sqlJoinCanvas.connect.allDirect")
-        : t("sqlJoinCanvas.connect.allThrough", { count: through.length, tables: list(through) });
+        : t("sqlJoinCanvas.connect.allThrough", { tables: list(through) });
     if (route.steps.length === 1) return steps(route, called)[0];
     const many = route.steps.some((s) => s.cardinality === "one-to-many");
     return t(`sqlJoinCanvas.connect.${many ? "manyThrough" : "oneThrough"}`, {

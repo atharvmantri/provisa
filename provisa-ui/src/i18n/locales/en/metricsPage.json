@@ -116,8 +116,7 @@
       "oneThrough": "Each {{from}} row matches one {{to}} row, through {{through}}.",
       "manyThrough": "Each {{from}} row can match many {{to}} rows, through {{through}}.",
       "allDirect": "These tables join to each other directly.",
-      "allThrough_one": "{{tables}} connects all of these tables.",
-      "allThrough_other": "{{tables}} connect all of these tables.",
+      "allThrough": "All of these tables connect through {{tables}}.",
       "onCanvas": "Already on the Canvas",
       "add": "Add these tables"
     }

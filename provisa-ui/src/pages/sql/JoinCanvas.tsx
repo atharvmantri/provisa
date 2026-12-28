@@ -539,7 +539,8 @@ export function JoinCanvas({
           borderBottom: "1px solid var(--border)",
           flexShrink: 0,
           background: "var(--surface)",
-          minHeight: 32,
+          // The height the ask button takes: the Canvas does not move as it comes and goes.
+          minHeight: 36,
         }}
       >
         <Text span fz="0.72rem" c="var(--text-muted)" data-testid="join-canvas-count">
