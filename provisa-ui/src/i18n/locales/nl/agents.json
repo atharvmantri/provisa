@@ -235,6 +235,8 @@
     "imageCommand": "Commando",
     "imageCommandHint": "Een van de commando's van de agent, dat een afbeelding teruggeeft.",
     "widget_image": "Afbeelding",
-    "shippedNote": "Provisa levert deze agent als voorbeeld, dus hij kan niet worden gewijzigd. Dupliceer hem om een eigen agent te maken."
+    "shippedNote": "Provisa levert deze agent als voorbeeld, dus hij kan niet worden gewijzigd. Dupliceer hem om een eigen agent te maken.",
+    "sites": "Sites waarin hij mag worden ingesloten",
+    "sitesHelp": "Eén adres per regel, zoals https://app.example.com. Staat er geen, dan kan geen andere site hem tonen."
   }
 }

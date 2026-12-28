@@ -13,8 +13,11 @@
 
 import { toPascal } from "../../naming";
 
-export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
-export type Target = (typeof TARGETS)[number];
+// The languages are the chat format's (@provisa/agent-react), which states each step's queries in them.
+export {
+  QUERY_LANGUAGES as TARGETS,
+  type QueryLanguage as Target,
+} from "../../../packages/agent-react/src/index";
 
 /** The server's word for a language the question has no form in. */
 export const NOT_APPLICABLE = "NOT_APPLICABLE";
