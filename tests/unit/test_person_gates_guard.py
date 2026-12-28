@@ -104,6 +104,11 @@ EXEMPT: dict[tuple[str, str], str] = {
         "POST",
         "/admin/judgments/findings/{finding_id}/reaffirm",
     ): _RIGHT + "one of resolution.resolve_rights",
+    (
+        "GET",
+        "/admin/platform/debug-trace",
+    ): "the id is who prod's rights are read for: listed to org_settings or the platform's alone, "
+    "which the public role cannot hold",
     ("PUT", "/admin/platform/debug-trace/hint-roles"): _RIGHT + "org_settings in the role's org",
     ("graphql:mutation", "setDomainStewards"): _RIGHT + "org_settings, or stewarding the domain",
     (

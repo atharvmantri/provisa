@@ -134,6 +134,11 @@ async function answer(page: Page) {
         json: { proposals: PROPOSALS, threshold: 0.7, kept_at: 0.7, score_filter: null },
       }),
   );
+  // REQ-2371: an ended run is also read for tables that look like an external MDM's crosswalk.
+  await page.route(
+    (url) => url.pathname.endsWith("/admin/discover/runs/7/mdm-mappings"),
+    (route: Route) => route.fulfill({ json: { suggestions: [], unread: [] } }),
+  );
 }
 
 const overflow = (page: Page) =>
