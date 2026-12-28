@@ -342,6 +342,7 @@ mod tests {
         assert!(from.elapsed() < LONG);
         assert_eq!(queue.progress().accepted, 1);
         assert_eq!(queue.dropped(), 5);
+        assert_eq!(queue.dropped(), 5); // read, not taken
         let mut dropped = queue.take_dropped();
         dropped.sort_by_key(|entry| entry.last);
         let seconds = |at: SystemTime| at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();

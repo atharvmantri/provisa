@@ -258,6 +258,86 @@ def test_what_a_compiled_adapter_dropped_reaches_the_gap_entry(small, store, gap
     assert [row["missing"] for row in gaps.rows] == [5]
 
 
+def test_what_a_compiled_adapter_dropped_is_missing_before_the_writer_takes_it(small, store, gaps):
+    """REQ-2410: the operator is told of what an adapter's requests dropped as soon as they drop,
+    as of a request's own record: not only once the writer, held up by its store, takes the
+    queue's count with its next batch."""
+    record = _record(3)
+    pending: list[Any] = []
+
+    class Queue:
+        """The writer's queue, its adapter dropping five records of one plan while the writer
+        waits on the store."""
+
+        def __init__(self, queue: Any) -> None:
+            self._real = queue
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._real, name)
+
+        def take_dropped(self) -> list[Any]:
+            taken = [*pending, *self._real.take_dropped()]
+            pending.clear()
+            return taken
+
+        @property
+        def dropped(self) -> int:
+            return sum(entry[3] for entry in pending) + self._real.dropped
+
+    held = small.store(_DB)
+    held._queue = Queue(held._queue)  # noqa: SLF001
+    store.gate.clear()
+    small.enqueue(_record(0))
+    assert store.entered.wait(2)  # the writer's thread is in the store's insert
+    pending.append((record, "bob", True, 5, record.logged_at, record.logged_at))
+    assert small.records_missing == 5
+    store.gate.set()
+    _until(lambda: small.records_missing == 0)
+    assert [row["missing"] for row in gaps.rows] == [5]  # counted once
+
+
+def test_what_the_writer_takes_from_the_adapters_count_is_missing_all_the_while(small, store, gaps):
+    """REQ-2410: as the writer moves the adapter's count from its queue into its own, a reader of
+    what is missing sees it whole: never in neither place."""
+    record = _record(3)
+    pending: list[Any] = []
+    seen: list[int] = []
+
+    class Queue:
+        """The writer's queue, read by another thread while the writer takes its count."""
+
+        def __init__(self, queue: Any) -> None:
+            self._real = queue
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._real, name)
+
+        def take_dropped(self) -> list[Any]:
+            taken = [*pending, *self._real.take_dropped()]
+            pending.clear()
+            if taken:  # taken from the queue, not yet the writer's own
+                reader = threading.Thread(target=lambda: seen.append(small.records_missing))
+                reader.start()
+                reader.join(0.2)
+            return taken
+
+        @property
+        def dropped(self) -> int:
+            return sum(entry[3] for entry in pending) + self._real.dropped
+
+    held = small.store(_DB)
+    held._queue = Queue(held._queue)  # noqa: SLF001
+    store.fail_next = 10**6  # the store takes nothing: no gap entry ends the count
+    small.enqueue(_record(0))
+    assert store.entered.wait(2)
+    pending.append((record, "bob", True, 5, record.logged_at, record.logged_at))
+    _until(lambda: seen)
+    assert seen == [5]
+    store.fail_next = 0
+    _until(lambda: small.records_missing == 0)
+    assert [row["missing"] for row in gaps.rows] == [5]
+
+
 def test_what_a_compiled_adapter_dropped_is_said_before_the_writer_takes_it(
     small, store, gaps, monkeypatch
 ):

@@ -36,6 +36,7 @@ registered commands, catalog probes), and a statement that failed any check."""
 
 from __future__ import annotations
 
+import datetime
 import functools
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
@@ -284,12 +285,29 @@ def _lifted_numbers(translation: CypherTranslation) -> dict[int, int]:
     }
 
 
+def _as_translated(written: str, value: Any) -> str:  # noqa: ANN401 -- a bound value
+    """A lifted value as its own text's translation writes it. REQ-409: a WHERE's date and time
+    with no offset is written as the TIMESTAMP cast of its text, and a value bound as a timestamp
+    (its column's type) is that timestamp; any other value is written as its text."""
+    if not isinstance(value, datetime.datetime):
+        return written
+    from sqlglot import exp
+
+    from provisa.gql.translator import _timestamp_literal
+
+    text = written[1:-1].replace("''", "'")
+    return _timestamp_literal(exp.Literal.string(text)).sql(dialect="postgres")
+
+
 def _same_translation(made: Any, first: Any, theirs: Lifted) -> bool:
     """Whether the translation made with its values bound is ``first``, given its values back."""
     if not isinstance(made, CypherTranslation):
         return False
     lifted = _lifted_numbers(made)
-    written = {number: theirs.written[nth] for number, nth in lifted.items()}
+    written = {
+        number: _as_translated(theirs.written[nth], theirs.values[nth])
+        for number, nth in lifted.items()
+    }
     own = [
         (number, name) for number, name in enumerate(made.ordered_params, 1) if number not in lifted
     ]

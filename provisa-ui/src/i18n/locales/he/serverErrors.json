@@ -219,10 +219,10 @@
       "defined_table_range_invalid": "טווח הזמן {{range}} אינו מספר שאחריו s, m, h או d, למשל 1h.",
       "defined_table_engine_reads_live": "מנוע זה קורא את {{source_type}} דרך המחבר שלו, שאין בו טבלאות מוגדרות. בחרו את הטבלה מהרשימה.",
       "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "יש לבחור את הטבלה שלפחות מערכת אחת ממופה אליה.",
       "mdm_rule_stale": "הטבלה או הישות שלה השתנו מאז ההצעה: {{what}} כבר לא שם. יש להריץ את הגילוי שוב.",
-      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}"
+      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "הבקשה למודל נכשלה: {{reason}}",
@@ -610,7 +610,6 @@
       "domain_stewards_saved": "ה-Stewards של התחום '{{domain}}' נשמרו",
       "table_has_dependents": "הטבלה '{{name}}' עדיין נקראת או מוזכרת על ידי אובייקטים אחרים: יש להוציא אותם משימוש או לשנות אותם תחילה",
       "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג.",
-      "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה.",
       "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
       "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת",
       "relationship_column_not_registered": "הקשר '{{relationship}}' מצטרף על עמודה שאינה רשומה בטבלה '{{table}}': {{columns}}. יש לרשום תחילה את העמודה בטבלה.",
@@ -632,7 +631,8 @@
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
       "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
-      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}"
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}",
+      "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה."
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -1211,7 +1211,8 @@
       "in_use": "לא נמחק: {{reason}}",
       "call_refused": "הסוכן {{name}}: {{reason}}",
       "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
-      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה"
+      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה",
+      "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
