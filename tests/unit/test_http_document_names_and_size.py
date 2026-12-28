@@ -153,9 +153,9 @@ def test_other_requests_do_not_wait_for_a_long_document(server, target, limit_ms
     try:
         for _ in range(5):
             waits.clear()
-            served = _state(server)["served"]
+            passed = _state(server)["passed"]
             assert len(_ask(server, target, role=role).body) == size
-            assert _state(server)["served"] > served
+            assert _state(server)["passed"] == passed  # none of them was Python's
             time.sleep(0.1)  # one held up to the document's end has its answer after it
             longest.append(round(max(waits) * 1000, 1))
     finally:
