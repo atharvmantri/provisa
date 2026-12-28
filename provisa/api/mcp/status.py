@@ -34,7 +34,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from provisa.api.admin.capabilities import has_capability_request, require_capability_request
+from provisa.api.admin.capabilities import (
+    acting_role_of_request,
+    has_capability_request,
+    require_capability_request,
+)
 from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.command_tools import CONFIRMED_PATH
 
@@ -187,17 +191,26 @@ async def get_mcp_server(request: Request):  # REQ-1008
 
 
 @router.get("/admin/mcp/chat/status")
-async def mcp_chat_status(request: Request):  # REQ-1804
+async def mcp_chat_status(request: Request, agent: str | None = None):  # REQ-1804
     """Whether Polly (the chat assistant, REQ-1008) has a usable vendor/model/credential.
 
     A cheap preflight the UI calls BEFORE opening the chat panel (REQ-1804), so an unconfigured
     LLM shows an explanatory modal at the toggle button instead of an open, seemingly-broken panel
     that only reveals the problem after the user has already typed a message and sent it.
-    """
-    from provisa.api.app import state
-    from provisa.api.mcp.chat import _llm_configured
 
-    configured, reason = await _llm_configured(state)
+    ``agent`` asks it of that agent's chat, whose model step may name its own provider (REQ-2479).
+    """
+    from provisa.agents.chat_page import plan_of
+    from provisa.agents.plan import model_named
+    from provisa.api.admin.agents_admin import agent_to_use
+    from provisa.api.app import state
+    from provisa.api.mcp.chat import turn_configured
+
+    named = None
+    if agent is not None:
+        held = await agent_to_use(acting_role_of_request(request), agent)
+        named = model_named(plan_of(held))
+    configured, reason = await turn_configured(state, named)
     # The reason names the missing vendor, model or credential: the org administrator's to read.
     return {
         "configured": configured,

@@ -357,10 +357,11 @@ def test_an_action_field_request_is_one_row_the_actions_governed_statement(audit
     ]
 
 
-@pytest.mark.parametrize("left", [True, False], ids=["a write's", "the action's own"])
+@pytest.mark.parametrize("left", [True, False], ids=["a write's", "the pipeline's"])
 def test_a_refusal_after_an_audited_statement_is_one_denial(audited, monkeypatch, left):
     """REQ-1386: a write refused after another statement of the request wrote its row is the
-    request's row; an action that recorded its own refusal leaves the request none."""
+    request's row; so is a refusal the pipeline records of a statement the request runs (the
+    approval hook's denial of an action's governed statement): one refusal is one row."""
     import sqlglot
     from graphql import parse
 
@@ -385,9 +386,8 @@ def test_a_refusal_after_an_audited_statement_is_one_denial(audited, monkeypatch
     mutation = "mutation { delete_orders { affected_rows } }"
     with pytest.raises(PermissionError):
         audited.call(mutation)
-    said = mutation if left else "SELECT * FROM send_invoice"
     assert [(r["query_text_enc"].decode(), r["status_code"]) for r in audited.rows()] == [
-        (said, 403)
+        (mutation, 403)
     ]
 
 
@@ -662,3 +662,28 @@ def test_a_request_whose_statement_has_a_row_of_its_own_still_has_an_outcome(
     monkeypatch.setattr(endpoint, "_handle_query", _action)
     guaranteed.audited.call(_QUERY)
     assert [row["id"] for row in guaranteed.audited.rows()] == [500]
+
+
+def test_a_refusal_answered_by_its_own_code_is_one_denial_naming_its_tables(audited, monkeypatch):
+    """REQ-1386: the complexity guard's refusal of a field's statement is answered 413, and the
+    request's one row is its denial (403), naming the table the statement read though the
+    document's field names none."""
+    from types import SimpleNamespace as _Score
+
+    from provisa.api.data import endpoint
+    from provisa.audit.pipeline import write_denial
+    from provisa.compiler.complexity import ComplexityLimitExceeded
+
+    async def _over_the_limit(*args, **kwargs):
+        await write_denial(
+            "SELECT * FROM customers", "analyst", None, None, audited.harness.state, named=[9]
+        )
+        raise ComplexityLimitExceeded(_Score(score=9, describe=lambda: "9 joins"), 1, "role")  # type: ignore[arg-type]
+
+    monkeypatch.setattr(endpoint, "_handle_query", _over_the_limit)
+    query = "{ send_invoice(id: 1) { ok } }"
+    with pytest.raises(ComplexityLimitExceeded):
+        audited.call(query)
+    assert [
+        (r["query_text_enc"].decode(), r["status_code"], r["table_ids"]) for r in audited.rows()
+    ] == [(query, 403, [9])]
