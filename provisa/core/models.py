@@ -2399,9 +2399,10 @@ class Agent(BaseModel):  # REQ-2465
     @model_validator(mode="after")
     def _its_answers_vary(self) -> "Agent":  # REQ-2478
         if self.hints.deterministic is not None:
+            # REQ-2479: whether an agent is deterministic follows from its plan.
             raise ValueError(
-                f"agent {self.name!r}: an agent's answers may always vary, so it does not declare "
-                "whether it is deterministic"
+                f"agent {self.name!r}: whether an agent is deterministic follows from its plan, "
+                "so it does not declare it"
             )
         return self
 
@@ -2414,7 +2415,7 @@ class Agent(BaseModel):  # REQ-2465
             or layout_refusal(self.layout, contract, self.settings)
             or sources_refusal(self.layout)
             or views_refusal(self.views)
-            or plan_refusal(self.plan)
+            or plan_refusal(self.plan, contract, self.settings, self.commands)
         )
         if refusal is not None:
             raise ValueError(f"agent {self.name!r}: {refusal}")
