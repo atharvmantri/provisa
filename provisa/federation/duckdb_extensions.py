@@ -152,10 +152,17 @@ PATCHED_EXTENSIONS: dict[str, str] = {
 }
 
 
+#: The Rust driver of the engine's kept reads (REQ-2404, federation/duckdb_driver.py), which Provisa
+#: builds from rust/duckdb_driver.rs (packaging/duckdb-ext/driver_extension.py) and carries in the
+#: ``provisa`` repository too. Not required of a staged directory: where it does not load, the
+#: Python driver makes the call.
+DRIVER_EXTENSION = "provisa_driver"
+
+
 def extension_repository(extension: str) -> str | None:
     """The named repository ``extension`` is loaded from (``LOAD <name> FROM <repository>``), or
     None for one DuckDB's own repositories serve."""
-    if extension in PATCHED_EXTENSIONS:
+    if extension in PATCHED_EXTENSIONS or extension == DRIVER_EXTENSION:
         return PROVISA_REPOSITORY
     if extension in EXTENSION_REPOSITORIES:
         return EXTENSION_REPOSITORIES[extension][0]
@@ -522,6 +529,21 @@ def load_extension(con: duckdb.DuckDBPyConnection, extension: str) -> None:
     engine_memory.load(con, extension, load_statement(extension))
     for statement in _EXTENSION_SETTINGS.get(extension, ()):
         con.execute(statement)
+
+
+def repository_file(con: duckdb.DuckDBPyConnection, extension: str) -> Path:
+    """The file ``con``'s database loads ``extension`` of a named repository from: DuckDB keeps it
+    under its extension directory, or its per-user one where none is set, and lists it in
+    ``duckdb_extensions()`` with no path."""
+    repository = extension_repository(extension)
+    assert repository is not None  # only a named repository's extension is kept so
+    (directory,) = engine_memory.first_row(
+        con.execute("SELECT current_setting('extension_directory')")
+    )
+    raw_version, platform = running_version_platform()
+    root = Path(directory) if directory else Path.home() / ".duckdb" / "extensions"
+    kept = root / raw_version / platform / "repositories" / repository
+    return kept / f"{extension}.duckdb_extension"
 
 
 def load_staged(con: duckdb.DuckDBPyConnection, extension: str) -> bool:
