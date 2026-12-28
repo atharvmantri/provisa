@@ -347,8 +347,9 @@ def test_the_last_of_two_values_for_one_comparison_is_the_one_read(server, plain
         assert _ask(server, of(*pair)) == _ask(plain, of(*pair)), pair
 
 
-def test_a_to_one_path_that_matched_several_rows_is_said_in_the_header(server, plain):
-    """Order 1 has one link and order 2 has two: the read is kept from the first's answer."""
+def test_a_to_one_path_that_matches_several_rows_answers_one_as_python_does(server, plain):
+    """Order 1 has one link and order 2 has two: the statement reads one row of a to-one
+    (compiler/sql_selection.py), so the adapter and Python answer the same one."""
 
     def of(order: int) -> str:
         return _target("orders", ("id", "eq", order), fields="id,link.toll")
@@ -357,8 +358,8 @@ def test_a_to_one_path_that_matched_several_rows_is_said_in_the_header(server, p
     served = _state(server)["served"]
     several = _ask(server, of(2))
     assert _state(server)["served"] == served + 1
-    assert "link" in dict(several.headers)["x-provisa-warnings"]
     assert several == _ask(plain, of(2))
+    assert list(_data(several)[0]["link"]) == ["toll"]
 
 
 # -- what stays Python's --------------------------------------------------------------------------

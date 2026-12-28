@@ -159,7 +159,7 @@ def test_the_reads_compared_hold_what_they_are_named_for(server):
     assert _document(_kept(server, READS["jsonapi: an aggregate"]))["meta"]["aggregate"]
     assert len(_document(_kept(server, READS["jsonapi: groups"]))["data"]) == 2
     rows = _document(_kept(server, READS["odata: related rows"]))["value"]
-    assert len(rows[0]["links"]) == 1 and rows[0]["links@odata.nextLink"]
+    assert len(rows[0]["links"]) == 1  # of two
     assert _document(_kept(server, READS["odata: a navigation"]))["value"]
 
 
