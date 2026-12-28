@@ -44,6 +44,7 @@ vi.mock("../../../context/AuthContext", async (original) => ({
 }));
 
 import { AgentPage } from "../../AgentPage";
+import { pageKey, viewKey } from "../agentPage";
 
 const OFFER = {
   name: "sales_desk",
@@ -169,7 +170,8 @@ const text = (words: string) => ({ type: "text", text: words });
 const DONE = { type: "done" };
 
 beforeEach(() => {
-  removeStored("agents.view.sales_desk");
+  removeStored(viewKey("sales_desk"));
+  removeStored(pageKey("sales_desk"));
   idb.clear();
   auth.capabilities = ["chat"];
   page = { settings: [SETTING], page: "own", views: ["results", "chat"], layout: LAYOUT };
@@ -320,6 +322,28 @@ describe("an agent's page", () => {
     });
     await waitFor(() => expect(turns).toHaveLength(2));
     expect(turns[1].body).toMatchObject({ agent: "sales_desk", showing: { amount: 30 } });
+  });
+
+  it("opens on the results it was left showing, with what was being written", async () => {
+    const first = open();
+    (await ask("May")).answer(version(30, "New"), DONE);
+    await waitFor(() => expect(result("sales")).toHaveTextContent("30"));
+    (await ask("With returns")).answer(version(12, "Returns are taken off"), DONE);
+    await waitFor(() => expect(result("sales")).toHaveTextContent("12"));
+    seen("Chat");
+    const updates = await screen.findAllByTestId("agent-update");
+    fireEvent.click(within(updates[0]).getByTestId("agent-open-results"));
+    fireEvent.change(screen.getByTestId("agent-question"), { target: { value: "Only the" } });
+    fireEvent.change(screen.getByTestId("agent-value-region"), { target: { value: "east" } });
+    first.unmount();
+    open();
+    expect(await screen.findByTestId("agent-question")).toHaveValue("Only the");
+    expect(screen.getByTestId("agent-value-region")).toHaveValue("east");
+    expect(result("sales")).toHaveTextContent("30");
+    expect(screen.getByTestId("agent-showing")).toHaveTextContent("Earlier results");
+    // What it says it shows is what the next message starts from.
+    const next = await ask("Only the east");
+    expect(next.body.showing).toEqual({ amount: 30 });
   });
 
   it("opens in the view last used", async () => {

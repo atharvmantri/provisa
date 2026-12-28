@@ -336,7 +336,8 @@
       "view_not_permitted": "Keine Berechtigung, diese Organisation anzuzeigen",
       "org_id_sandbox_prefix": "Org-IDs, die mit {{prefix}} beginnen, sind für Demo-Sandboxes reserviert.",
       "no_suspension": "Keine solche Sperre in dieser Organisation",
-      "suspension_target": "Nennen Sie genau eine aufzuhebende Sperre: ein Token oder eine Person"
+      "suspension_target": "Nennen Sie genau eine aufzuhebende Sperre: ein Token oder eine Person",
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt; eine Änderung an der Organisation braucht eines, das für prod ausgestellt wurde."
     },
     "platform": {
       "control_plane_role_required": "Ein Plattformadministrator ist erforderlich.",

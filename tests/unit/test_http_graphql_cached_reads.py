@@ -107,8 +107,10 @@ def records(server):
 
 def _emptied(url: str) -> None:
     """The store at ``url`` holding no answer. Its write marks stay: rows held hot whose mark is
-    gone are read again before they answer (REQ-231)."""
-    held = redis.Redis.from_url(url)
+    gone are read again before they answer (REQ-231). Its server answers one command at a time,
+    as long as the runner makes each take: no limit of redis-py's own (5 s) is put on the answer,
+    and a server that never answers is dumped by faulthandler_timeout."""
+    held = redis.Redis.from_url(url, socket_timeout=None)
     for key in held.scan_iter("*"):
         if not key.startswith(MARK_PREFIX.encode()):
             held.delete(key)
@@ -118,6 +120,27 @@ def _emptied(url: str) -> None:
 def _nothing_cached(store):
     for database in range(8):  # one for each server these tests and the SQL ones start
         _emptied(store.url(database))
+
+
+def test_the_store_is_emptied_however_long_its_server_takes_to_answer(store):
+    """Unit run 52239112523: the store's server, one command at a time, answered a SCAN of
+    ``_emptied`` after more than the 5 s redis-py 8 waits unless told otherwise, and a test's setup
+    failed on a limit no one chose."""
+    url = store.url(7)
+    redis.Redis.from_url(url).set("answer", "1")
+    taken = threading.Event()
+
+    def busy() -> None:
+        with store._turn:  # another client's command, as long as the runner makes it
+            taken.set()
+            time.sleep(6.0)
+
+    holder = threading.Thread(target=busy)
+    holder.start()
+    taken.wait()
+    _emptied(url)
+    holder.join()
+    assert redis.Redis.from_url(url).keys() == []
 
 
 def _cached(query: str) -> str:

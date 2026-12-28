@@ -9377,6 +9377,7 @@
   "es/serverErrors.json::serverErrors.orgs.retry_not_failed": "Org '{{org}}' is '{{state}}', not 'failed', so there is nothing to retry.",
   "es/serverErrors.json::serverErrors.orgs.self_role_change": "A user cannot change their own role. Ask another administrator.",
   "es/serverErrors.json::serverErrors.orgs.suspension_target": "Name exactly one suspension to lift: a token or a person",
+  "es/serverErrors.json::serverErrors.orgs.token_addresses_another": "This token was issued for environment {{token_env}}; a change to the organization needs one issued for prod.",
   "es/serverErrors.json::serverErrors.orgs.view_not_permitted": "Not permitted to view this org",
   "es/serverErrors.json::serverErrors.platform.control_plane_role_required": "A platform administrator is required.",
   "es/serverErrors.json::serverErrors.platform.right_required": "{{right}} capability required",

@@ -132,6 +132,12 @@ impl<S: Servable + Send + Sync> Org<S> {
         self.plans.end_sources(sources);
     }
 
+    /// Ends the plans that read one of `tables`, those the response cache answers among them.
+    pub fn end_tables(&self, tables: &[i64]) {
+        self.plans.end_tables(tables);
+        self.cached.end_tables(tables);
+    }
+
     /// How many reads are kept.
     pub fn len(&self) -> usize {
         self.plans.len() + self.cached.len()
