@@ -11,9 +11,9 @@
 """The SQL page's Canvas endpoints (REQ-2429): ``POST /data/sql/canvas`` answers what the Canvas
 draws of a statement, and ``POST /data/sql/canvas/edit`` applies one Canvas edit to it. Nothing
 is governed or run: the statement is read and written for the acting role's model, and the UI
-never parses SQL itself."""
+never parses SQL itself. ``POST /data/table-routes`` (REQ-1955) answers how tables connect."""
 
-# Requirements: REQ-2429
+# Requirements: REQ-2429, REQ-1955, REQ-2506
 
 from __future__ import annotations
 
@@ -34,6 +34,16 @@ class CanvasRequest(BaseModel):
 class CanvasEditRequest(BaseModel):
     sql: str
     edit: dict[str, Any]
+
+
+class TableRoutesRequest(BaseModel):
+    """The registered ``tables`` (ids) to connect. ``domains`` limits the in-between tables to
+    those domains, None to none. ``joined`` holds sets of places in ``tables`` that are joined
+    already: each counts as one table."""
+
+    tables: list[int]
+    domains: list[str] | None = None
+    joined: list[list[int]] = []
 
 
 def _context(raw_request: Request, x_provisa_role: str | None):
@@ -73,3 +83,32 @@ async def sql_canvas_edit_endpoint(
     except CanvasEditRefused as exc:
         raise ApiError(400, "data.canvas_edit_refused", str(exc), reason=str(exc)) from exc
     return {"sql": sql, "canvas": canvas_of(sql, ctx)}
+
+
+@router.post("/table-routes")
+async def table_routes_endpoint(
+    raw_request: Request, request: TableRoutesRequest, x_provisa_role: str | None = Header(None)
+) -> dict:
+    """How two or more tables connect along the relationships the role may traverse
+    (compiler.table_paths, the one path finder): the routes, fewest in-between tables first, and
+    whether a bound cut them short. No route is an empty list. No query runs."""
+    from provisa.api.data.sql_canvas import route_answer
+    from provisa.compiler.table_paths import MAX_BETWEEN, find_routes
+
+    ctx = _context(raw_request, x_provisa_role)
+    if any(p not in range(len(request.tables)) for places in request.joined for p in places):
+        raise ApiError(
+            400,
+            "data.table_routes_refused",
+            "joined names a place outside tables",
+            reason="joined names a place outside tables",
+        )
+    try:
+        found = find_routes(ctx, request.tables, domains=request.domains, joined=request.joined)
+    except ValueError as exc:
+        raise ApiError(400, "data.table_routes_refused", str(exc), reason=str(exc)) from exc
+    return {
+        "routes": [route_answer(ctx, r) for r in found.routes],
+        "cut": found.cut,
+        "maxBetween": MAX_BETWEEN,
+    }

@@ -139,8 +139,8 @@ def test_the_scenario_draws_the_tables_the_approved_join_the_ticked_columns_and_
     canvas = _canvas(SCENARIO)
     assert canvas["error"] is None
     assert canvas["tables"] == [
-        {"alias": "i", "tableId": 2, "unjoined": False},
-        {"alias": "p", "tableId": 1, "unjoined": False},
+        {"alias": "i", "tableId": 2, "group": 0, "unjoined": False},
+        {"alias": "p", "tableId": 1, "group": 0, "unjoined": False},
     ]
     assert canvas["joins"] == [
         {
@@ -197,8 +197,8 @@ def test_a_self_join_draws_each_alias_as_its_own_table():
         "SELECT a.price, b.price FROM pet_store.pets a JOIN pet_store.pets b ON a.id = b.id"
     )
     assert canvas["tables"] == [
-        {"alias": "a", "tableId": 1, "unjoined": False},
-        {"alias": "b", "tableId": 1, "unjoined": False},
+        {"alias": "a", "tableId": 1, "group": 0, "unjoined": False},
+        {"alias": "b", "tableId": 1, "group": 0, "unjoined": False},
     ]
     assert canvas["columns"] == [
         {"alias": "a", "column": "price"},
@@ -224,7 +224,7 @@ def test_a_union_is_drawn_read_only_with_its_other_branch_listed():
         "SELECT p.price FROM pet_store.pets p UNION SELECT i.id FROM pet_store.inquiries i"
     )
     assert canvas["editable"] is False
-    assert canvas["tables"] == [{"alias": "p", "tableId": 1, "unjoined": False}]
+    assert canvas["tables"] == [{"alias": "p", "tableId": 1, "group": 0, "unjoined": False}]
     assert [a["kind"] for a in canvas["also"]] == ["union"]
 
 
@@ -637,7 +637,7 @@ async def test_the_endpoints_read_and_edit_for_the_acting_role(monkeypatch):
     monkeypatch.setattr(state, "contexts", {"analyst": _ctx()}, raising=False)
     request = SimpleNamespace(state=SimpleNamespace(role="analyst"))
     drawn = await sql_canvas_endpoint(request, CanvasRequest(sql=SCENARIO), None)
-    assert drawn["tables"][1] == {"alias": "p", "tableId": 1, "unjoined": False}
+    assert drawn["tables"][1] == {"alias": "p", "tableId": 1, "group": 0, "unjoined": False}
     edited = await sql_canvas_edit_endpoint(
         request,
         CanvasEditRequest(
