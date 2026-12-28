@@ -26,12 +26,14 @@ What it is kept under (:func:`slot`):
   rights and the governance settings as a :class:`~provisa.pgwire.governed_plan.ModelView` takes
   them, compared by identity and value on every lookup;
 - the number in force for everything else a plan is decided under (``core.model_epochs``): the
-  org runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables
-  that answer every read (REQ-236: a read sent straight to its source is given no others), the
-  replicas, the source pools and the debug-trace windows. Any change to one moves it, and no plan
-  kept before answers after;
+  org runtimes, the deployment's and the orgs' settings, the materialized views, the replicas, the
+  source pools and the debug-trace windows. Any change to one moves it, and no plan kept before
+  answers after;
 - beside the plan, what is known of its source's tables (``core.source_indexes.turns``): a change
-  of it ends the plans of that source and no other's (:class:`_At`).
+  of it ends the plans of that source and no other's (:class:`_At`);
+- beside the plan, the turn of each table it reads (``core.model_epochs.table_turns``): a change
+  of a table's rows held hot for every read (REQ-236: a read sent straight to its source is given
+  no others) ends the plans that read that table and no other's.
 
 What is answered again on every request, the same as on the full path: its own audit record and
 span attributes (``_Plan.audit_again``, under the principal bound now), a fresh pipeline stamp, the
@@ -103,15 +105,34 @@ def _serves(state: Any) -> bool:
 
 @dataclasses.dataclass(frozen=True)
 class _At:
-    """A request's place among the kept plans, and each source's turn (``source_indexes.turns``) as
-    the request began, before anything was planned by what is known of one."""
+    """A request's place among the kept plans, each source's turn (``source_indexes.turns``) as the
+    request began, before anything was planned by what is known of one, and each table's
+    (``model_epochs.table_turns``), before anything was planned by the rows held hot of one."""
 
     slot: PlanSlot
     turns: Mapping[str, int]
+    table_turns: Mapping[int, int]
 
     def turn(self, plan: _Plan) -> int:
         assert plan.source_id is not None  # _keeps()
         return self.turns.get(plan.source_id, 0)
+
+    def tables(self, plan: _Plan) -> tuple[tuple[int, int], ...]:
+        """The turn of each table ``plan`` reads; a table never changed is at turn 0."""
+        return tuple((table, self.table_turns.get(table, 0)) for table in tables_read(plan))
+
+
+def tables_read(plan: Any) -> list[int]:
+    """Every registered table and view ``plan``'s statement reads, as far as its route recorded
+    them: those it names (``table_ids``), each a row rule reads (``read_table_ids``) and each view
+    read through its expansion (``views_expanded``). A change of the rows held hot of one ends a
+    kept read of it (REQ-2404). None of them hold hot rows (a statement given any is not kept), so
+    a set its route did not record leaves the read reading those tables' source, never older rows."""
+    read = dict.fromkeys(plan.table_ids)
+    for recorded in (plan.read_table_ids, plan.views_expanded):
+        if recorded is not None:
+            read.update(dict.fromkeys(recorded))
+    return list(read)
 
 
 def slot(
@@ -133,6 +154,7 @@ def slot(
 
     epoch = model_epochs.current()  # taken before anything it stands for is read
     turns = source_indexes.turns(state)
+    table_turns = model_epochs.table_turns()
     runtime = acting_runtime(state)
     if role_id not in runtime.surfaces or role_id not in runtime.roles:
         return None  # refused by the full path, under the acting principal
@@ -149,7 +171,7 @@ def slot(
         list(wire_formats) if wire_formats is not None else None,
         epoch,
     )
-    return _At(kept_at, turns)
+    return _At(kept_at, turns, table_turns)
 
 
 #: A plain read's plan holds none of these: each says its answer is more than its one statement
@@ -197,11 +219,13 @@ class _Kept:
     """A kept plan, and when it ends (epoch seconds): as the window of a stored view opens, that
     view may answer the statement in its tables' place (``mv.load_window.readable_now``), and no
     epoch moves to say so. None: no window is to open. ``turn``: its source's, as its request began
-    (:class:`_At`); it answers no request that began under another."""
+    (:class:`_At`); it answers no request that began under another. ``tables``: the turn of each
+    table it reads, as its request began; it answers no request that began after one moved."""
 
     plan: _Plan
     valid_until: float | None
     turn: int
+    tables: tuple[tuple[int, int], ...]
 
 
 def _reads_windowed_view(plan: _Plan, state: Any) -> bool:
@@ -246,7 +270,9 @@ def keep(kept_at: _At | None, plan: Any, state: Any) -> None:
     from provisa.mv.load_window import until_a_window_opens
 
     own = dataclasses.replace(plan, warnings=list(plan.warnings))
-    kept_at.slot.keep(_Kept(own, until_a_window_opens(state), kept_at.turn(own)))
+    kept_at.slot.keep(
+        _Kept(own, until_a_window_opens(state), kept_at.turn(own), kept_at.tables(own))
+    )
 
 
 def served(kept_at: _At | None, user_id: str, statement: str) -> _Plan | None:
@@ -260,6 +286,8 @@ def served(kept_at: _At | None, user_id: str, statement: str) -> _Plan | None:
         return None  # planned in full, and kept in its place
     if kept.turn != kept_at.turn(kept.plan):
         return None  # as above: what is known of its source's tables has changed since
+    if any(kept_at.table_turns.get(table, 0) != turn for table, turn in kept.tables):
+        return None  # as above: the rows held hot of a table it reads have changed since
     template = kept.plan
     assert template.audit_again is not None  # _keeps()
     from provisa.audit.context import AuditIdentity, reset_audit_identity, set_audit_identity
