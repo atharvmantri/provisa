@@ -366,7 +366,7 @@ async def scanned(tmp_path_factory):
         assert {t["handling"] for t in saved["types"]} == {"ignore"}, saved
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
-        for domain in ("sales", "policy"):
+        for domain in ("sales", "policy", "crm"):
             await _links_built(srv, domain)
         yield srv, ids
     finally:
