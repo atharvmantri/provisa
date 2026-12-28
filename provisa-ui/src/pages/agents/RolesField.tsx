@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { ReadRow } from "../../components/form/FormLayout";
+import { FormField, ReadRow } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { RestrictedToCell } from "../../components/RestrictedToCell";
@@ -32,23 +32,28 @@ export function RolesField({
   roles: readonly RoleNode[];
 }) {
   const { t } = useTranslation();
-  if (useFormRead())
-    return (
-      <ReadRow
-        label={t("agents.roles")}
-        value={<RestrictedToCell entries={value} roles={roles} testId="agent-roles" showDefault />}
-      />
-    );
+  const read = useFormRead();
   return (
-    <>
-      <MultiSelect
-        label={t("agents.roles")}
-        required
-        options={withChosen(choices, value)}
-        value={value}
-        onChange={onChange}
-      />
-      <RestrictedToInherited value={value} roles={roles} testId="agent-roles-inherited" />
-    </>
+    <FormField size="medium" hint={t("agents.rolesHint")}>
+      {read ? (
+        <ReadRow
+          label={t("agents.roles")}
+          value={
+            <RestrictedToCell entries={value} roles={roles} testId="agent-roles" showDefault />
+          }
+        />
+      ) : (
+        <>
+          <MultiSelect
+            label={t("agents.roles")}
+            required
+            options={withChosen(choices, value)}
+            value={value}
+            onChange={onChange}
+          />
+          <RestrictedToInherited value={value} roles={roles} testId="agent-roles-inherited" />
+        </>
+      )}
+    </FormField>
   );
 }

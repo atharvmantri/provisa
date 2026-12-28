@@ -128,14 +128,12 @@ export function AgentEssentials({
           data-testid="agent-domain"
         />
       </FormField>
-      <FormField size="medium" hint={t("agents.rolesHint")}>
-        <RolesField
-          value={agent.roles}
-          onChange={(roles) => onChange({ roles })}
-          choices={choices.roles}
-          roles={choices.roleNodes}
-        />
-      </FormField>
+      <RolesField
+        value={agent.roles}
+        onChange={(roles) => onChange({ roles })}
+        choices={choices.roles}
+        roles={choices.roleNodes}
+      />
     </>
   );
 }
