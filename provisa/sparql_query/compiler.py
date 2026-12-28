@@ -460,6 +460,35 @@ def _no_calls(group: _Group, what: str) -> None:
         )
 
 
+def _bound_by(group: _Group) -> set[str]:
+    """The variables ``group`` and the OPTIONALs in it may bind."""
+    return (
+        _pattern_vars(group)
+        | {str(var) for var, _ in group.binds}
+        | set().union(*map(_bound_by, group.optionals))
+    )
+
+
+def _joins_by_required(group: _Group, alternatives: list[_Group]) -> None:
+    """An OPTIONAL holding a UNION is read as ``group`` joined with each alternative: exact while
+    each joins ``group`` by what its required patterns bind. A variable only an earlier OPTIONAL
+    binds is unbound where that one matched nothing, and so joins any; a BIND to a variable
+    ``group`` binds already is no extension of it."""
+    required = _pattern_vars(group) | {str(var) for var, _ in group.binds}
+    optional_only = set().union(*map(_bound_by, group.optionals)) - required
+    for alternative in alternatives:
+        if _pattern_vars(alternative) & optional_only:
+            raise SparqlRefused(
+                "An OPTIONAL holding a UNION that joins by a variable only an earlier OPTIONAL "
+                "binds is not supported"
+            )
+        if {str(var) for var, _ in alternative.binds} & (required | optional_only):
+            raise SparqlRefused(
+                "An OPTIONAL holding a UNION that BINDs a variable the pattern before it binds is "
+                "not supported"
+            )
+
+
 def _unbound(alternative: _Group) -> _Group:
     """An OPTIONAL's alternative as the pattern a solution it did not extend has no match of: its
     BINDs bind nothing a NOT EXISTS keeps, so they are dropped, unless its FILTERs read them."""
@@ -586,6 +615,8 @@ def _alternatives(p: CompValue, names: Iterator[int]) -> list[_Group]:
             return groups
         # An OPTIONAL holding a UNION (SPARQL 18.5, LeftJoin): each solution extended by each
         # alternative it joins, and alone where it joins none of them.
+        for g in groups:
+            _joins_by_required(g, optional)
         return [
             *(g.joined(o) for g in groups for o in optional),
             *(dataclasses.replace(g, absent=[*g.absent, *map(_unbound, optional)]) for g in groups),

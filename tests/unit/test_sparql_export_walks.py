@@ -35,7 +35,7 @@ from provisa.gql.label_map import (
     RelationshipMapping,
 )
 from provisa.gql.translator import cypher_to_sql
-from provisa.sparql_query.compiler import compile_sparql
+from provisa.sparql_query.compiler import SparqlRefused, compile_sparql
 from provisa.sparql_query.export import SparqlExportRefused, ir_to_sparql
 from provisa.sparql_query.vocabulary import Grounding, build_vocabulary
 from provisa.transpiler.transpile import transpile_to_duckdb
@@ -456,6 +456,31 @@ def test_an_optional_holding_a_union_answers_each_branch_and_none(con):
     )
     assert got == expected
     assert ("term:8", None, None) in got
+
+
+_PREFIXES = (
+    "PREFIX rel: <https://data.example.com/vocab/rel/>\n"
+    "PREFIX ontology: <https://data.example.com/vocab/ontology/>\n"
+)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        # ?b is bound only by the OPTIONAL before: unbound where it matched nothing.
+        "?a a ontology:_terms . OPTIONAL { ?a rel:KIND_OF ?b } "
+        "OPTIONAL { { ?b rel:RELATED_TO ?c } UNION { ?b rel:KIND_OF ?c } }",
+        # ?r is bound before the OPTIONAL: its BIND is no extension.
+        "?a a ontology:_terms . BIND(rel:KIND_OF AS ?r) "
+        "OPTIONAL { { ?a rel:KIND_OF ?b . BIND(rel:KIND_OF AS ?r) } "
+        "UNION { ?a rel:RELATED_TO ?b . BIND(rel:RELATED_TO AS ?r) } }",
+    ],
+)
+def test_an_optional_holding_a_union_joined_by_what_may_be_unbound_is_refused(pattern):
+    lm = _model()
+    vocab = build_vocabulary(lm, BASE, _TYPES, Grounding())
+    with pytest.raises(SparqlRefused, match="An OPTIONAL holding a UNION"):
+        compile_sparql(f"{_PREFIXES}SELECT * WHERE {{ {pattern} }}", vocab, lm)
 
 
 def test_a_link_of_no_type_is_a_branch_per_type_between_its_ends():
