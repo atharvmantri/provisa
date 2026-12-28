@@ -333,6 +333,14 @@ describe("agents on the Commands page", () => {
     );
   });
 
+  it("says beside the roles being edited who may use it, with no warning of React's", async () => {
+    const warned = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    expect(await screen.findByText(/An agent gives no one more data than/)).toBeInTheDocument();
+    expect(warned.mock.calls.filter(([m]) => String(m).includes("React.Fragment"))).toEqual([]);
+    warned.mockRestore();
+  });
+
   it("shows the one step of an agent that reasons: the model, what it is given and returns", async () => {
     stored = [
       {

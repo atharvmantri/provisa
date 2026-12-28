@@ -157,8 +157,6 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "components/graph/useSparqlExplorer.ts": ["askTriples"],
   // A translated query.
   "components/graph3d/ontologyCypher.ts": ["cypherAsSparql"],
-  // A chat turn; what its tools change is read again by pollyWrites.ts.
-  "hooks/useMcpChat.ts": ["streamOnce"],
   // Wakes the engine.
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.

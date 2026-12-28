@@ -227,7 +227,9 @@ for (const width of [1280, 1900]) {
     await page.keyboard.press("Escape");
     await shot("agent-step-model");
     await page.getByTestId("agent-save").click();
-    await expect(page.getByTestId("agent-step-0")).toContainText("openai · gpt-5.4-mini");
+    await expect(page.getByTestId("agent-step-0")).toContainText("openai · gpt-5.4-mini", {
+      timeout: 60_000, // the save rebuilds the model first, as above
+    });
     await shot("agent-step-model-read");
     const definition = `${BACKEND_URL}/admin/agent-definitions/${NAME}`;
     const {

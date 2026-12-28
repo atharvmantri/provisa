@@ -12,7 +12,7 @@
 // gives. A step the model does may name its provider and model.
 
 import { useEffect, useState } from "react";
-import { Autocomplete, Code, Loader, Title } from "@mantine/core";
+import { Code, Loader, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -23,9 +23,10 @@ import {
   type StepGiven,
 } from "../../api/agents";
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
+import { EntityLink } from "../../components/EntityLink";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
-import { Select } from "../../components/Select";
+import { Autocomplete, Select } from "../../components/Select";
 import { resultsReturned } from "./agentDraft";
 
 type ModelStep = Extract<AgentStep, { does: "model" }>;
@@ -85,7 +86,14 @@ function fieldsOf(
   if (step.does === "query")
     what.push({ label: t("agents.stepDoes_query"), value: <Code block>{step.sql}</Code> });
   else if (step.does === "command")
-    what.push({ label: t("agents.stepDoes_command"), value: step.command });
+    what.push({
+      label: t("agents.stepDoes_command"),
+      value: (
+        <EntityLink kind="command" id={step.command}>
+          {step.command}
+        </EntityLink>
+      ),
+    });
   else if (step.does === "text")
     what.push({ label: t("agents.stepDoes_text"), value: <Code block>{step.text}</Code> });
   else if (read)

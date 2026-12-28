@@ -34,7 +34,8 @@ export function RolesField({
   const { t } = useTranslation();
   const read = useFormRead();
   return (
-    <FormField size="medium" hint={t("agents.rolesHint")}>
+    // Edited, the hint is the control's own: the cell holds the inherited roles beside it.
+    <FormField size="medium" hint={read ? t("agents.rolesHint") : undefined}>
       {read ? (
         <ReadRow
           label={t("agents.roles")}
@@ -46,6 +47,7 @@ export function RolesField({
         <>
           <MultiSelect
             label={t("agents.roles")}
+            description={t("agents.rolesHint")}
             required
             options={withChosen(choices, value)}
             value={value}
