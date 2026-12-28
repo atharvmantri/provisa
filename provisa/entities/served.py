@@ -214,7 +214,8 @@ def golden_table(entity_name: str, columns: tuple[tuple[str, str], ...] = ()) ->
         primary="hub_key",
         description=(
             f"The {entity_name} golden record: one row per {entity_name} in service, with its "
-            "display name, its aliases and one column per identifier kind and attribute"
+            "display name, its aliases, the source tables it was matched from and one column per "
+            "identifier kind and attribute"
         ),
     )
 

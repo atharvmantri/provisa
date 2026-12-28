@@ -181,6 +181,7 @@ from provisa.entities.model import (
     KEY_ROLE,
     LISTED_ROLE,
     LOCATOR_ROLE,
+    SOURCE_ROLE,
     SUGGESTED_ROLE,
     Entity,
     EntityRefused,
@@ -302,6 +303,9 @@ class Grounding:
     #: REQ-2378: a computed column's expression over its table's stored columns, which the source
     #: holds no column of; None for a stored column.
     formula: exp.Expr | None = None
+    #: The alias SQL serves the table by, where it has one: what a golden record's sources call it
+    #: (a view is registered under a stored name no reader knows).
+    table_alias: str | None = None
 
     @property
     def source_ref(self) -> str:
@@ -460,7 +464,8 @@ HUB_COLUMNS: tuple[tuple[str, str], ...] = (
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
     # name, identifier, attribute, key (a keyed entity's authoritative key, key_space its table),
-    # or broader (a broader entity's hub row, key_space its name).
+    # broader (a broader entity's hub row, key_space its name), or source (a table with a row
+    # matched to the hub row, the value its name).
     ("role", "TEXT"),
     ("key_space", "TEXT"),
     ("value", "TEXT"),
@@ -3297,7 +3302,31 @@ class Resolution:
             where=_is("l.role", "name"),
             distinct=True,
         )
+        # REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): each table with a
+        # row matched to the hub row, whether or not a value of it is kept: once per column linked,
+        # so a reader is told of the table only by a column they read whole. A name found in text
+        # and a crosswalk's row are of no source.
         parts: list[exp.Query] = [identifiers, named, matched]
+        called = {
+            (g.domain_id, g.table_name): g.table_alias or g.table_name for g in self.groundings
+        }
+        parts += [
+            query(
+                [
+                    c("hub_key"),
+                    _as(lit(SOURCE_ROLE), "role"),
+                    _as(null_of("TEXT"), "key_space"),
+                    _as(lit(name), "value"),
+                    c("source_ref"),
+                    _as(boolean(False), "reference"),
+                    _as(null_of("TEXT"), "reason"),
+                ],
+                self._t("link"),
+                where=and_all([_is("domain_id", domain), _is("source_table", table)]),
+                distinct=True,
+            )
+            for (domain, table), name in sorted(called.items())
+        ]
         if e.aliases:
             # One a steward's alias had a part in: matched as a name no alias column says it is.
             told = exists(

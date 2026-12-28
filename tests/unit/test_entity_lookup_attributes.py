@@ -125,7 +125,7 @@ def _reader(con, log: list[str] | None = None):
     return read
 
 
-async def _attribute_values(con, plan) -> set[tuple]:
+async def _attribute_values(con, plan, role: str = "attribute") -> set[tuple]:
     from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
     from provisa.entities.served import values_table
     from tests.unit.test_entities_runner import FakeRuntime, Signals
@@ -139,9 +139,26 @@ async def _attribute_values(con, plan) -> set[tuple]:
     return {
         tuple(r)
         for r in con.execute(
-            f"SELECT key_space, value, source_ref FROM {table} WHERE role = 'attribute'"
+            f"SELECT key_space, value, source_ref FROM {table} WHERE role = '{role}'"
         ).fetchall()
     }
+
+
+@pytest.mark.asyncio
+async def test_a_record_names_its_source_tables_as_sql_serves_them(control_plane):
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): by the table's alias,
+    never the name it is registered by; a table only looked up in is no source."""
+    con = _db()
+    async with _conn(control_plane) as conn:
+        ids = await _model(conn)
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["pets"])
+            .values(alias="animals")
+        )
+        plan = await _plan(conn)
+    kept = await _attribute_values(con, plan, role="source")
+    assert {name for _space, name, _ref in kept} == {"animals"}
 
 
 def _attributes(plan) -> set[str]:

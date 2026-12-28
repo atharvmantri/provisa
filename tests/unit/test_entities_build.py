@@ -226,6 +226,46 @@ def test_identifiers_match_exactly_across_sources_with_scores_of_one(con):
     assert _values(con, "identifier") == [(key, "email_address", "bob@x.com", False, "linked")]
 
 
+def _sources(con, entity="party"):
+    return con.execute(
+        f'SELECT h.display_name, v.value, v.source_ref FROM "values_{entity}" v '
+        f"JOIN \"hub_{entity}\" h USING (hub_key) WHERE v.role = 'source' ORDER BY ALL"
+    ).fetchall()
+
+
+def test_every_table_with_a_row_matched_is_a_source_whether_or_not_its_value_is_kept(con):
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES)."""
+    _refresh(con)
+    # The accounts' email is the customers' own: one identifier is kept, both tables are named.
+    assert len(_values(con, "identifier")) == 1
+    named = [(None, "accounts", "accounts.email"), (None, "customers", "customers.email")]
+    assert _sources(con) == named
+    _refresh(con, at="2026-11-30 11:00:00")
+    assert _sources(con) == named
+
+
+def test_a_table_giving_only_an_attribute_is_a_source_and_one_matching_nothing_is_not(con):
+    con.execute("CREATE TABLE companies (id INTEGER, email VARCHAR, tier VARCHAR)")
+    con.execute("INSERT INTO companies VALUES (5, 'bob@x.com', 'gold')")
+    con.execute("INSERT INTO accounts VALUES (12, 'other@x.com')")
+    email = _g("erp", "companies", "email", "identifier", "email_address")
+    tier = _g("erp", "companies", "tier", "attribute", "tier", survivorship="most_complete")
+    _refresh(con, [CRM_EMAIL, BILLING_EMAIL, email, tier])
+    held = con.execute(
+        "SELECT hub_key, string_agg(DISTINCT value, ',' ORDER BY value) FROM \"values_party\" "
+        "WHERE role = 'source' GROUP BY hub_key ORDER BY 2"
+    ).fetchall()
+    assert [tables for _key, tables in held] == ["accounts", "accounts,companies,customers"]
+
+
+def test_a_name_found_in_text_is_of_no_source(con):
+    con.execute("UPDATE customers SET name = 'Acme'")
+    groundings = [_g("crm", "customers", "name", "name")]
+    _refresh(con, groundings, found=[("acme", "Acme"), ("zenith", "Zenith")])
+    assert {h[1] for h in _hub(con)} == {"Acme", "Zenith"}
+    assert _sources(con) == [("Acme", "customers", "customers.name")]
+
+
 def test_the_key_is_the_same_on_every_engine_and_every_refresh(con):
     _refresh(con)
     first = _hub(con)[0][0]
@@ -334,7 +374,7 @@ def test_rows_are_located_by_their_tables_key_and_a_key_is_never_a_value(con):
     # REQ-2281 (amended 2026-12-14): a name records the column it was read from, as every
     # other value does, so a reader is shown it only where it reads that column whole.
     stored = con.execute('SELECT DISTINCT role, source_ref FROM "values_party"').fetchall()
-    assert stored == [("name", "customers.name")]
+    assert sorted(stored) == [("name", "customers.name"), ("source", "customers.name")]
 
 
 def test_an_identity_relationship_merges_the_rows_it_joins(con):
