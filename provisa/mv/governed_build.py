@@ -360,7 +360,7 @@ async def _governed_plan(state: Any, mv: "MVDefinition", *, route_hint: str | No
     from provisa.transpiler.router import Route
 
     if mv.semantic_sql is not None:
-        semantic = _with_kept_inputs(state, mv, mv.semantic_sql)
+        semantic = _with_kept_inputs(state, mv, _with_named_items(state, mv, mv.semantic_sql))
     elif mv.join_pattern is not None:
         semantic = await _join_semantic_sql(state, mv)
     else:
@@ -379,6 +379,29 @@ async def _governed_plan(state: Any, mv: "MVDefinition", *, route_hint: str | No
     if plan.exec_params:
         raise ViewNotBuildable(mv.id, "its definition carries bound parameters")
     return plan
+
+
+def _with_named_items(state: Any, mv: "MVDefinition", semantic: str) -> str:
+    """REQ-2131: the definition of a view read from its stored rows under a reader's rules, each
+    computed column that says no name given the one those rules know it by
+    (``item_names.named_items``)."""
+    from provisa.compiler.view_expand import parsed_view
+    from provisa.mv.item_names import expands_items, named_items
+    from provisa.mv.view_read import _bitemporal_reads, _stored_reads, lands_stored_read
+    from provisa.pgwire._pipeline import view_commands
+
+    transforms = getattr(state, "column_transforms", None) or {}
+    if (
+        mv.view not in _bitemporal_reads(state)
+        and mv.view not in _stored_reads(state)
+        and not lands_stored_read(semantic, transforms, view_commands(state))
+    ):
+        return semantic
+    named = named_items(parsed_view(semantic), transforms, expands_items(mv, state))
+    if named == parsed_view(semantic):
+        return semantic  # every column of it says its name
+    # Function names as written: a column transform is matched by its registered name.
+    return named.sql(dialect="postgres", normalize_functions=False)
 
 
 def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:

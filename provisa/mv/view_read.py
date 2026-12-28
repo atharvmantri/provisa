@@ -1222,6 +1222,7 @@ async def read_stored_view_tree(
         return False
     from sqlglot import exp  # noqa: PLC0415
 
+    from provisa.mv.item_names import expands_items  # noqa: PLC0415
     from provisa.mv.transform_view_rules import (  # noqa: PLC0415
         RULE_INPUT_PREFIX,
         filters_rows,
@@ -1260,13 +1261,13 @@ async def read_stored_view_tree(
         withheld: tuple[str, ...] = ()
         if history:
             withheld = await _refuse_earlier(node, view, travel, state, tree)
+        # A stored view is registered with its build (app_rebuild: landed, declared or not).
+        build = build_of(view, state)
+        if build is None:
+            raise RuntimeError(f"stored view {view!r} has no build registered")
         held = None
         if not history and filters_rows(definition, gov):
-            # A stored view is registered with its build (app_rebuild: landed, declared or not).
-            mv = build_of(view, state)
-            if mv is None:
-                raise RuntimeError(f"stored view {view!r} has no build registered")
-            held = await stored_rule_inputs(mv, state)
+            held = await stored_rule_inputs(build, state)
         read = reader_rows(
             view_table(view),
             gov.table_map[named],
@@ -1280,6 +1281,7 @@ async def read_stored_view_tree(
             history=history,
             key=histories[view][1].key if history else (),
             without=withheld,
+            expands=expands_items(build, state),
         )
         alias = node.alias_or_name
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))

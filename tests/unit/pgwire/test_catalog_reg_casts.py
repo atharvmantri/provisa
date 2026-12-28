@@ -365,6 +365,19 @@ def test_metabase_select_1_is_named_question_column():
         ("SELECT json_agg(x)", "json_agg"),  # JSONArrayAgg
         ("SELECT ARRAY[1, 2]", "array"),
         ("SELECT current_date", "current_date"),
+        ('SELECT word COLLATE "C"', "word"),
+        ('SELECT (word COLLATE "C")::text', "word"),
+        ("SELECT (x).field", "field"),
+        ("SELECT (x)[1]", "x"),
+        ("SELECT x[1]::text", "x"),
+        ("SELECT (VALUES (1))", "column1"),
+        ("SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x)", "percentile_cont"),
+        ("SELECT (x, y)", "row"),
+        ("SELECT x AT TIME ZONE 'UTC'", "timezone"),
+        ("SELECT INTERVAL '1 day'", "interval"),
+        ("SELECT trim(x)", "btrim"),
+        ("SELECT trim(LEADING 'a' FROM x)", "ltrim"),
+        ("SELECT trim(TRAILING 'a' FROM x)", "rtrim"),
     ],
 )
 def test_an_unaliased_cast_is_named_by_postgresqls_rule(sql, name):

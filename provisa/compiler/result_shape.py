@@ -61,6 +61,10 @@ _PG_TYPNAME = {
 }
 
 
+#: The function PostgreSQL reads each side of a TRIM as.
+_TRIMS = {"BOTH": "btrim", "LEADING": "ltrim", "TRAILING": "rtrim"}
+
+
 class RegisteredType(str):
     """A result column's type that IS a registered column's type — the column is projected as
     itself (bare, aliased, or through a star), so what the model declares for it holds for the
@@ -206,8 +210,20 @@ def _figured(node: exp.Expr) -> tuple[str, int]:
         if strength > 1:
             return inner, strength
         return _cast_type_name(node.to), 1
-    if isinstance(node, (exp.Paren, exp.Window, exp.Filter)):
-        return _figured(node.this)  # a window's or a FILTER's call: the function's own name
+    if isinstance(
+        node, (exp.Paren, exp.Window, exp.Filter, exp.WithinGroup, exp.Collate, exp.Bracket)
+    ):
+        # A window's, a FILTER's or a WITHIN GROUP's call: the function's own name. A COLLATE's
+        # or a subscript's value: its own.
+        return _figured(node.this)
+    if isinstance(node, exp.Tuple):
+        return "row", 2
+    if isinstance(node, exp.AtTimeZone):
+        return "timezone", 2  # the function PostgreSQL reads it as, as it does a TRIM
+    if isinstance(node, exp.Trim):
+        return _TRIMS[(node.text("position") or "BOTH").upper()], 2
+    if isinstance(node, exp.Interval):
+        return "interval", 1  # a constant's cast
     if isinstance(node, exp.Subquery):
         return _sublink_name(node.this), 2
     if isinstance(node, exp.Exists):
@@ -220,6 +236,8 @@ def _figured(node: exp.Expr) -> tuple[str, int]:
         return "array", 2  # ARRAY(SELECT ...)
     if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Func):
         return _figured(node.expression)  # pg_catalog.f(): the function's own name
+    if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Identifier):
+        return node.expression.name, 2  # a field: (row).field
     if isinstance(node, exp.Anonymous):
         return node.name.lower(), 2
     if isinstance(node, exp.Case):
@@ -237,6 +255,8 @@ def _sublink_name(query: exp.Expr) -> str:
     operation's output names are its leftmost select's."""
     if isinstance(query, exp.Subquery):
         return _sublink_name(query.this)
+    if isinstance(query, exp.Values):
+        return "column1"
     (item,) = cast(exp.Query, query).selects
     if isinstance(item, exp.Alias):
         return item.alias
