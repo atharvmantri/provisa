@@ -26,7 +26,11 @@ import type { Domain, ListedColumn, ListedTable, Relationship } from "../types/a
 
 interface DemoConfig {
   domains: { id: string; description: string }[];
-  glossary_terms: { name: string; entity?: object }[];
+  glossary_terms: {
+    name: string;
+    entity?: object;
+    edges?: { to: string; rel_type: string }[];
+  }[];
   tables: {
     table: string;
     alias?: string;
@@ -64,6 +68,12 @@ const idOf = (name: string): number => {
 // As the ERD opens: parameterized tables are left out (REQ-2174).
 const plain = DEMO.tables.filter((t) => !t.columns?.some((c) => c.native_filter_type));
 const ENTITY_TERMS = DEMO.glossary_terms.filter((t) => t.entity !== undefined);
+/** Whether the term is `entity` or a kind of it: a customer, a vet and an employee are each a party. */
+const isKindOf = (term: string | undefined, entity: string): boolean =>
+  term === entity ||
+  (DEMO.glossary_terms.find((t) => t.name === term)?.edges ?? []).some(
+    (e) => e.rel_type === "KIND_OF" && isKindOf(e.to, entity),
+  );
 const hubOf = (entity: string) => 1000 + ENTITY_TERMS.findIndex((t) => t.name === entity);
 
 const TABLES: ListedTable[] = [
@@ -104,8 +114,10 @@ const ENTITIES: EntityTables = {
     name: t.name,
     definition: null,
     hub_table_id: hubOf(t.name),
-    // As the server answers: the tables the entity's term is the class of.
-    tables: plain.filter((p) => p.class_term === t.name).map((p) => idOf(p.alias ?? p.table)),
+    // As the server answers: the tables whose class is the entity's term or a kind of it.
+    tables: plain
+      .filter((p) => isKindOf(p.class_term, t.name))
+      .map((p) => idOf(p.alias ?? p.table)),
     references: [],
   })),
 };
