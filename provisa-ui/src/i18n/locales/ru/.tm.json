@@ -4391,6 +4391,7 @@
   "ru/graph3d.json::graph3d.section_other": "Other",
   "ru/graph3d.json::graph3d.section_reference": "Refers to this entity",
   "ru/graph3d.json::graph3d.section_referenceMany": "Refers to an entity",
+  "ru/graph3d.json::graph3d.section_sourceOf": "Sources of {{entity}}",
   "ru/graph3d.json::graph3d.section_source": "Sources",
   "ru/graph3d.json::graph3d.show": "Show",
   "ru/graph3d.json::graph3d.showColumns": "Expand columns",
