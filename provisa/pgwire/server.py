@@ -3323,7 +3323,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             else:
                 result = governed  # registered-function call: bounded, already materialized
         except PermissionError as exc:
-            self._finalize_audit(governed, 500)
+            self._finalize_audit(governed, 403)  # REQ-1386: refused while it ran
             raise PermissionError(str(exc)) from exc
         except Exception as exc:
             self._finalize_audit(governed, 500)

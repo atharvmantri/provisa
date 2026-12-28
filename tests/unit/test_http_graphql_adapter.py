@@ -989,7 +989,8 @@ def test_turning_the_query_log_on_or_off_reaches_a_kept_read(server, records):
 
 
 def test_a_refusal_is_recorded_with_the_query_log_off(server, records):
-    """And alone: the reads around it, kept or not, leave nothing (REQ-2403)."""
+    """And alone: the reads around it, kept or not, leave nothing (REQ-2403). One refusal is one
+    row, the request's, naming the table it was refused (REQ-1386)."""
     query, *_ = READS["rows"]
     _query_log(server, False)
     try:
@@ -999,7 +1000,10 @@ def test_a_refusal_is_recorded_with_the_query_log_off(server, records):
         refused = _ask(server, '{ s__orders(where: {region: {eq: "west"}}) { id } }', role="masked")
         assert refused.status == 403
         _ask(server, query)
-        assert [row["status_code"] for row in records.take(2)] == [403, 403]
+        (row,) = records.take(1)
+        assert (row["status_code"], row["role_id"]) == (403, "masked"), row
+        assert any("orders" in name for name in row["table_names"]), row
+        assert records.rest() == []
     finally:
         _query_log(server, True)
 

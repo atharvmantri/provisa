@@ -552,6 +552,10 @@ async def _handle_mutation(
         try:
             with _qs_mod.phase("query"):  # REQ-2441
                 result = await _execute_plan(plan, state)
+        except PermissionError as e:
+            # REQ-1386: refused while it ran (a write a Reversible environment cannot keep): the
+            # caller's 403, as a refusal before it ran is (_planned_write).
+            raise ApiError(403, "data.write_not_admitted", str(e), role=role_id) from e
         except Exception as e:  # allow-ble: request boundary — a source or driver error of any type is this mutation's outcome, answered as a 500
             log.exception("Mutation execution failed")
             raise HTTPException(status_code=500, detail=str(e))
