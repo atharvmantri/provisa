@@ -209,3 +209,32 @@ async def test_kept_values_the_hook_refuses_name_their_table(governed, recorded,
     with audit_identity_scope("ada", "http"), pytest.raises(governed.mod.ApprovalDenied):
         await governed.mod.approved_kept_read(said, "analyst", governed.state, None, {1: ["id"]})
     assert recorded == [(403, said, [1], "analyst")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,status",
+    [(PermissionError("said so"), 403), (RuntimeError("broke"), 500)],
+    ids=["refused", "failed"],
+)
+async def test_a_graphql_mutation_refused_while_it_runs_answers_403(monkeypatch, failure, status):
+    """The request's own row records the status it answers (``endpoint.answered_status``)."""
+    from fastapi import HTTPException
+
+    from provisa.api.data import mutations
+
+    async def _planned(*_args, **_named):
+        return object()
+
+    async def _run(*_args, **_named):
+        raise failure
+
+    monkeypatch.setattr(mutations, "_split_action_fields", lambda *_a: ([], ["deleteOrders"]))
+    monkeypatch.setattr(
+        mutations, "compile_mutation", lambda *_a: [SimpleNamespace(response_key="deleteOrders")]
+    )
+    monkeypatch.setattr(mutations, "_planned_write", _planned)
+    monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _run)
+    with pytest.raises(HTTPException) as answered:
+        await mutations._handle_mutation(None, None, SimpleNamespace(source_types={}), None, "r")
+    assert answered.value.status_code == status

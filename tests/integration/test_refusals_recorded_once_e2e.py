@@ -15,7 +15,7 @@ The approval hook's denials are read on test_approval_hook_every_transport's dep
 a write over HTTP SQL, GraphQL and pgwire, a COPY and an ingest push. A write refused while it runs
 is read on a deployment of its own, whose Reversible environment keeps its mutations: an INSERT
 that names no key column is refused as it is kept, past every check before it runs. pgwire cannot
-select an environment, so that refusal is read over HTTP SQL and GraphQL."""
+select an environment, so that refusal is read over HTTP SQL."""
 
 # Requirements: REQ-203, REQ-1386, REQ-1942
 
@@ -262,13 +262,11 @@ def _env_call(boot, method: str, path: str, body=None, env: str | None = None) -
         return exc.code, exc.read().decode()
 
 
-#: An INSERT naming no key column: admitted, and refused as it is kept.
+#: An INSERT naming no key column: admitted, and refused as it is kept. Only the raw-SQL path keeps
+#: a Reversible environment's mutations (pipeline.route_governed): a GraphQL one is written to the
+#: source, so it is not refused here.
 _KEPT_WRITES = {
     "sql_http": ("/data/sql", {"sql": "INSERT INTO sales.orders (region) VALUES ('north')"}),
-    "graphql": (
-        "/data/graphql",
-        {"query": 'mutation { s__insertOrders(input: {region: "north"}) { affected_rows } }'},
-    ),
 }
 
 
