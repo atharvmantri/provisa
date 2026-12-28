@@ -62,6 +62,7 @@ import { AgentPage } from "../../AgentPage";
 import { ChatPanel } from "../../../components/ChatPanel";
 import { resetPollyHintsForTest } from "../../../context/pollyHints";
 import { conversationKey } from "../agentPage";
+import { restoreOwnAnswer, showDemoAnswer } from "../../../tour/askDemo";
 import { readBulk } from "../../../lib/bulkStorage";
 
 const EXAMPLES = ["How many pets per species?", "Inquiries of each user", "List the pets"];
@@ -128,7 +129,7 @@ let turns: Turn[];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
+  if (url.includes("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
   if (url.endsWith("/admin/mcp-server")) return json({ enabled: false, url: null });
   if (url.endsWith(`/admin/agents/${NAME}`))
     return json({
@@ -674,18 +675,50 @@ describe("the kept conversation", () => {
     const second = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.getByTestId("agent-queries")).toHaveTextContent("sql query");
-    // A question typed and not sent is not kept beside the answer of another.
+    // A question typed and not sent is there again with the answer.
     await userEvent.type(screen.getByTestId("agent-question"), "how many pets");
     second.unmount();
     const third = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
-    expect(screen.getByTestId("agent-question")).toHaveValue("");
+    expect(screen.getByTestId("agent-question")).toHaveValue("how many pets");
     await userEvent.click(screen.getByTestId("agent-new-conversation"));
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toBeNull());
     third.unmount();
     open();
     await screen.findByTestId("agent-question");
     expect(screen.queryByTestId("agent-answer-heading")).not.toBeInTheDocument();
+  });
+});
+
+describe("the page as it was left", () => {
+  const asTable = () => within(card().getByTestId("agent-answer-view")).getByLabelText("Table");
+
+  it("shows the answer as the reader last looked at it", async () => {
+    const first = await askedAnd("how many owners", BY_USER);
+    expect(asTable()).not.toBeChecked();
+    await userEvent.click(asTable());
+    first.unmount();
+    open();
+    await screen.findByTestId("agent-answer-title");
+    expect(asTable()).toBeChecked();
+  });
+
+  it("is set aside for the tour's answer and put back after it", async () => {
+    const own = await askedAnd("how many owners", BY_USER);
+    await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toHaveLength(2));
+    await userEvent.type(screen.getByTestId("agent-question"), "and pets");
+    own.unmount();
+    showDemoAnswer();
+    const tour = open();
+    expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent(
+      "How many pets per species",
+    );
+    expect(screen.getByTestId("agent-question")).toHaveValue("");
+    tour.unmount();
+    await restoreOwnAnswer();
+    open();
+    expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
+    expect(screen.getByTestId("agent-question")).toHaveValue("and pets");
   });
 });
 

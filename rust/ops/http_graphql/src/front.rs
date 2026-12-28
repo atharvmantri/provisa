@@ -489,6 +489,7 @@ mod tests {
             epochs: Arc::new(epochs()),
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
             role_limit_ms: None,
             served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None, sessions: None },
             bytes: 0,

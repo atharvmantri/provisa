@@ -39,7 +39,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
 import sqlglot
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
@@ -75,10 +75,31 @@ Given = FromAsk | FromSetting | FromStep | str | int | float | bool | None
 
 
 class ModelStep(_Strict):
-    """A step the model does: today only the one step of an agent that reasons."""
+    """A step the model does: today only the one step of an agent that reasons.
+
+    It may name its ``provider`` (one the organization has set up) and that provider's ``model``;
+    with neither, it is done by the organization's model. A model is one of a provider's, so they
+    are named together. A step that names none is written without them."""
 
     name: str
     does: Literal["model"]
+    provider: str | None = Field(default=None, min_length=1)
+    model: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _named_together(self) -> ModelStep:
+        if (self.provider is None) != (self.model is None):
+            raise ValueError(
+                f"the step {self.name!r} names a provider and a model together, or neither"
+            )
+        return self
+
+    @model_serializer
+    def _as_written(self) -> dict[str, str]:
+        step = {"name": self.name, "does": self.does}
+        if self.provider is not None and self.model is not None:
+            step |= {"provider": self.provider, "model": self.model}
+        return step
 
 
 class QueryStep(_Strict):
@@ -124,6 +145,15 @@ ASKED = re.compile(r"\$\{([a-z_][a-z0-9_]*)\}")
 def reasoning() -> list[PlanStep]:
     """The plan of an agent that reasons."""
     return [ModelStep(name="answer", does="model")]
+
+
+def model_named(plan: Sequence[PlanStep]) -> tuple[str, str] | None:
+    """The provider and model the step of ``plan`` done by the model names, or None when no step
+    names one and the organization's is used."""
+    for step in plan:
+        if isinstance(step, ModelStep) and step.provider is not None and step.model is not None:
+            return step.provider, step.model
+    return None
 
 
 def is_fixed(plan: Sequence[PlanStep]) -> bool:

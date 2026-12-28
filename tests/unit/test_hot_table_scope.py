@@ -666,20 +666,28 @@ async def test_rows_held_for_the_engine_end_no_kept_read(manager, acting):
     the compiled adapters keep of it stands while a join makes its table hot, a write has it loaded
     again, or it stops being hot. What Python concluded of the hot rows does not."""
     epoch, generation = model_epochs.current(), manager.generation
+    tables = model_epochs.tables_current()
     async for change in _changes(manager, acting, _entry()):
         assert model_epochs.current() == epoch, change
+        assert model_epochs.tables_current() == tables, change
         assert manager.generation != generation, change
         generation = manager.generation
 
 
 @pytest.mark.parametrize("held", ["declared hot", "fetched by a statement"])
-async def test_rows_held_for_every_read_end_the_kept_reads(manager, acting, held):
-    """REQ-2404: rows that answer a statement whatever reads it decide a read kept without them."""
+async def test_rows_held_for_every_read_end_the_kept_reads_of_their_table(manager, acting, held):
+    """REQ-2404: rows that answer a statement whatever reads it decide a read of their table kept
+    without them, and no read of another table: their change moves their table's turn alone."""
     if held == "declared hot":
         manager.register_candidate(
             HotTableCandidate(CUSTOMERS, "customers", "id", "pg", "public", {}, every_read=True)
         )
-    epoch = model_epochs.current()
+    epoch, turns = model_epochs.current(), model_epochs.table_turns()
     async for change in _changes(manager, acting, _entry(is_api=held != "declared hot")):
-        assert model_epochs.current() != epoch, change
-        epoch = model_epochs.current()
+        now = model_epochs.table_turns()
+        assert now.get(CUSTOMERS) != turns.get(CUSTOMERS), change
+        assert {t: n for t, n in now.items() if t != CUSTOMERS} == {
+            t: n for t, n in turns.items() if t != CUSTOMERS
+        }, change
+        assert model_epochs.current() == epoch, change
+        turns = now

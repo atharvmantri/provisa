@@ -48,7 +48,7 @@ function OneAgent({ name }: { name: string }) {
     Promise.all([
       fetchAgent(name),
       keptConversation(name),
-      fetchMcpChatStatus(),
+      fetchMcpChatStatus(name),
       fetchMcpServer(),
       mayDefine ? fetchAgentDefinitions() : [],
     ]).then(

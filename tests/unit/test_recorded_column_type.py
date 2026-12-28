@@ -512,6 +512,11 @@ def _model(path: Path) -> tuple[list[dict], dict[tuple[str, str, str], dict[str,
     return tables, listed
 
 
+def _kinds(tables: list[dict]) -> dict[str, str]:
+    """Each source of ``tables`` with a kind of its own."""
+    return {t["source_id"]: t["source_id"] for t in tables}
+
+
 async def _checked(path: Path) -> tuple[list[dict], int]:
     """The configuration's tables after a first check and a second, and how many columns the
     configuration types otherwise than their source."""
@@ -523,7 +528,7 @@ async def _checked(path: Path) -> tuple[list[dict], int]:
             for n, t in listed.get(place, {}).items()
         ]
 
-    drifts, first = await column_drift.found(tables, listing, {}, {})
+    drifts, first = await column_drift.found(tables, listing, {}, {}, _kinds(tables))
     assert drifts == {}
     assert len(first) == sum(
         c["column_name"] in listed.get((t["source_id"], t["schema_name"], t["table_name"]), {})
@@ -535,7 +540,7 @@ async def _checked(path: Path) -> tuple[list[dict], int]:
         for c in t["columns"]:
             key = (t["source_id"], t["schema_name"], t["table_name"], c["column_name"])
             c["listed_type"] = first[key].type if key in first else None
-    drifts, again = await column_drift.found(tables, listing, {}, first)
+    drifts, again = await column_drift.found(tables, listing, {}, first, _kinds(tables))
     assert again == {}
     column_drift.apply(tables, drifts)
     otherwise = sum(

@@ -2690,7 +2690,7 @@ def _with_elements(
     other statement."""
     if dialect not in bound_lists.WITHOUT_LISTS or not _lists_of(tree):
         return None
-    return bound_lists.with_elements(tree, values)
+    return bound_lists.with_elements(tree, values, dialect)
 
 
 def _with_lists_told(

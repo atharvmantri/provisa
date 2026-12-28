@@ -649,10 +649,23 @@ async def register_table(
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
             async with _conn.transaction():
-                from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+                from provisa.api.admin._metric_compile import (
+                    MetricCheck,
+                    metric_refusal,
+                    table_save_reads,
+                )
                 from provisa.compiler.metric_expand import MetricNotCompiled
 
-                _compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                # REQ-2438: the metrics that read the table; every one where a remote GraphQL
+                # table's registration takes nested columns of the source's other tables.
+                _compiled = await MetricCheck.begin(
+                    _conn,
+                    None
+                    if input.source_id in _reg_state.graphql_remote_sources
+                    else await table_save_reads(
+                        _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                    ),
+                )
                 # REQ-1443: a checker table's columns, watermark and promotions come from its contract, not
                 # from the input — the same derivation the YAML loader runs, so both surfaces register the
                 # same table.
