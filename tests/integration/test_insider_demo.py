@@ -248,6 +248,18 @@ def test_a_first_level_reviewer_reads_only_their_own_cases_the_deal_withheld(set
     assert len(rows) == len(everyone)
 
 
+@pytest.mark.parametrize("reviewer", ["reviewer_ana", "reviewer_ben"])
+def test_a_first_level_reviewer_reads_the_recipients_of_their_mail_alone(set_up, reviewer):
+    """The recipients are a materialized view: its own row rule keeps them, not its source's."""
+    sql = 'SELECT DISTINCT message_id FROM "bank"."view_recipient" LIMIT 1000'
+    read = {r["message_id"] for r in query(set_up, sql, reviewer)}
+    sent = 'SELECT id AS message_id FROM "bank"."messages" LIMIT 1000'
+    theirs = {r["message_id"] for r in query(set_up, sent, reviewer)}
+    assert len(query(set_up, sent)) == _declared_rows("messages")  # no row limit cut them
+    every = {r["message_id"] for r in query(set_up, sql)}
+    assert read and read == every & theirs != every
+
+
 @pytest.mark.parametrize("column", ["legal_name", "code_name", "description"])
 def test_a_first_level_reviewer_reads_no_row_of_the_watch_list(set_up, column):
     resp = _post(
