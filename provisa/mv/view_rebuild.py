@@ -246,6 +246,17 @@ def _never_built(mv: "MVDefinition") -> bool:
     return mv.built is None and mv.recorded is None
 
 
+async def built_here_never(state: Any, mv_id: str) -> bool:
+    """Whether ``mv_id`` is a registered view this region builds that no build of it has finished,
+    by this process or the region's record."""
+    from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+
+    mv = state.mv_registry.get(mv_id)
+    if mv is None or not builds_here(mv.region):
+        return False
+    return bool(await settle(state, [mv])) and _never_built(mv)
+
+
 async def _answers_no_rows(state: Any, mvs: Collection["MVDefinition"]) -> dict[str, Any]:
     """Those of ``mvs`` built here, never built, whose table says a read then answers no rows
     (``Table.read_wait``, REQ-2224): each one's registered table, by the view's build id."""
