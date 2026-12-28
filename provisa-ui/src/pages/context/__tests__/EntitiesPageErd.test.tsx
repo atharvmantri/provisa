@@ -191,7 +191,12 @@ const detail = (canEdit: boolean): EntityDetail => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
+  api.fetchGoldenRecords.mockResolvedValue({
+    views: [],
+    hidden_count: 0,
+    domains: [],
+    built: true,
+  });
   api.fetchEntityReferences.mockResolvedValue({ references: {}, names: {}, hidden_count: 0 });
   graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [], hidden_count: 0 });
   localStorage.clear();
