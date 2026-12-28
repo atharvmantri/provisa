@@ -10,17 +10,17 @@
 
 """REQ-2282 (amended 2026-12-02) STATISTICAL TYPES: an org setting with a UI surface.
 
-Each type the statistical model detects is a built-in text entity of its own (:mod:`.builtin`),
-handled one of three ways:
+Each type the statistical model detects (:mod:`.builtin`) is handled one of three ways:
 
-* ``add`` -- each name it finds is a hub row of its text entity, approved by default and marked
-  found by the model, its mention linked to that row by the model's confidence;
+* ``add`` -- each name it finds is a hub row of the entity its type's names are rows of
+  (:mod:`.type_entities`), approved by default and marked found by the model, its mention linked to
+  that row by the model's confidence;
 * ``review`` -- each name it finds is offered to the review list; once approved it is a hub row,
   and the next scan links its mentions (it is then one of the pattern list's names);
 * ``ignore`` -- no mention is kept.
 
 By default organization, person, place and product add and every other type is ignored. A type
-may also be resolved against one table-based entity (organization against company): a mention
+may also be resolved against another entity (organization against company): a mention
 matching one of that entity's values or aliases links to that entity's hub row, and the rest stay
 text-only rows or go to review as the handling says.
 
@@ -40,7 +40,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from provisa.entities.text.builtin import ADD, BY_KEY, BY_LABEL, IGNORE, REVIEW, TYPES, is_builtin
@@ -111,6 +111,9 @@ class TextScanSettings:
     budget: int = DEFAULT_BUDGET[SERVER]
     #: The entities resolved against that take a row found in text: neither closed nor keyed.
     open: frozenset[str] = frozenset()
+    #: The entity in service whose rows each type's names are, by the type's key (REQ-2282, amended
+    #: 2026-12-27); a type none was made for has none.
+    own: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def fingerprint(self) -> str:
@@ -120,7 +123,13 @@ class TextScanSettings:
             (t, s.handling, s.resolve_against, sorted(self.open.intersection(s.resolve_against)))
             for t, s in self.types.items()
         )
-        return hashlib.sha256(json.dumps(listed).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([listed, sorted(self.own.items())]).encode()).hexdigest()
+
+    def widened(self, names: frozenset[str] | None) -> frozenset[str] | None:
+        """The names a tag narrows its scan to, a type's key among them naming its entity too."""
+        if names is None:
+            return None
+        return names | {name for key, name in self.own.items() if BY_KEY[key].entity in names}
 
     def handling_of(self, setting: TypeSetting) -> str:
         """REQ-2282 (amended 2026-12-26): how a name of the type that matched nothing is handled:
@@ -158,6 +167,7 @@ class TextScanSettings:
             and (
                 names is None
                 or BY_KEY[key].entity in names
+                or self.own.get(key) in names
                 or names.intersection(s.resolve_against)
             )
         }
@@ -239,8 +249,8 @@ def parse_settings(
 
 @dataclass(frozen=True)
 class Proposal:
-    """A name the model found for a text entity, under its type's handling (``add`` or
-    ``review``), its span in the text, and the table-based entity it is made a row of instead of its
+    """A name the model found, under its type's entity key (``text_person``) and handling (``add``
+    or ``review``), its span in the text, and the entity it is made a row of instead of its
     type's (:meth:`TextScanSettings.given_to`)."""
 
     entity: str

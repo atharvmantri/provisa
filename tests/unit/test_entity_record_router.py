@@ -295,7 +295,7 @@ def _governance(tables: list[dict], entity: dict, declared: list[dict]) -> dict[
     derives on the entity's own tables."""
     ids = served_ids(tables)
     links = link_inputs(declared, {k: i for (kind, k), i in ids.items() if kind == LINKS}, {})
-    held = held_inputs([entity], declared, [], [], ids, tables, {})
+    held = held_inputs([entity], declared, ids, tables, {})
     roles = list(ROLES.values())
     rules = with_link_rules([], tables, links, roles)
     rules = with_held_rules(rules, tables, held, roles, {})

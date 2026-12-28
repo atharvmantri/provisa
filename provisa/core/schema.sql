@@ -1532,6 +1532,11 @@ ALTER TABLE entities DROP COLUMN IF EXISTS crosswalks;
 -- have read values from, kept after it stops feeding the entity, so a value of a retired hub row is
 -- still judged by the column it came from: [{ref, table_id, column_name}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS value_sources JSONB NOT NULL DEFAULT '[]';
+-- REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text (person,
+-- organization, ...) whose names are the entity's rows, one entity a type at most. text_term: its
+-- term was created for the type, so the term's name is not searched for in prose.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS text_type TEXT UNIQUE;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS text_term BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -1669,12 +1674,12 @@ CREATE TABLE IF NOT EXISTS entity_row_keys (
     PRIMARY KEY (entity, locator)
 );
 
--- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
--- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
--- type's name rules, with its display form, the model's best confidence, how many texts it was
--- found in and a few of them. An 'add' name is approved at once; a 'review' name waits in the
--- review list. An approved name is a name observation the text entity's hub resolves
--- (build.found_observations), marked found by the model here.
+-- REQ-2282: a name the statistical model found, under its type's key (text_person,
+-- text_organization, ...; its type handled 'review' or 'add'): normalized by its type's name rules,
+-- with its display form, the model's best confidence, how many texts it was found in and a few of
+-- them. An 'add' name is approved at once, which keeps it as its type; a 'review' name waits in the
+-- review list. (Amended 2026-12-27) An approved name is a row of the entity its type's names are
+-- rows of (entities.text_type), which resolved_to names.
 CREATE TABLE IF NOT EXISTS text_entity_names (
     entity        TEXT NOT NULL,
     norm_value    TEXT NOT NULL,
@@ -1700,7 +1705,7 @@ CREATE TABLE IF NOT EXISTS text_entity_names (
 -- not known, so it is shown to nobody until a scan finds it again.
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS text_recorded BOOLEAN NOT NULL DEFAULT FALSE;
 -- REQ-2282 (amended 2026-12-26): what a steward made of the name. alias_of: another name of its
--- own type, normalized, whose row it is. resolved_to: the table-based entities it was given to,
+-- own type, normalized, whose row it is. resolved_to: the entities it was given to,
 -- each {"entity"} (a row of its own there) or {"entity", "alias", "canonical"} (a steward's alias).
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS alias_of TEXT;
 ALTER TABLE text_entity_names ADD COLUMN IF NOT EXISTS resolved_to JSONB NOT NULL DEFAULT '[]';

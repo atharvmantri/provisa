@@ -105,6 +105,27 @@ def links_sql(links: exp.Table, entity: str, hub_key: str) -> str:
     )
 
 
+#: What a mention of a record is read as.
+MENTION_READ: tuple[str, ...] = ("source_table", "source_column", "raw_value", "score")
+
+
+def mentions_sql(links: exp.Table, entity: str, hub_key: str) -> str:
+    """The governed read of the mentions of ``hub_key`` in one domain's scanned texts (REQ-2281,
+    amended 2026-12-27, ONE KIND OF ENTITY), the surest first."""
+    from provisa.entities.text.mentions import mention_kind
+    from provisa.entities.text.patterns import ENTITY, PatternKey
+
+    kind = mention_kind(PatternKey(ENTITY, hub_key, entity=entity))
+    return (
+        _read(links, MENTION_READ, _is("entity", kind), _is("hub_key", hub_key))
+        .order_by(
+            exp.Ordered(this=exp.column("score"), desc=True),
+            *(exp.column(c) for c in ("source_table", "source_column", "raw_value")),
+        )
+        .sql(dialect="postgres")
+    )
+
+
 def records_sql(hub: exp.Table) -> str:
     """The governed count of an entity's records: its hub rows neither retired nor excluded."""
     return (

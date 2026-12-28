@@ -1074,7 +1074,6 @@ async def refresh_plan(
             feeding,
             now=now,
             found=plan.found,
-            untold=plan.untold,
             crosswalks=plan.crosswalks,
         )
         mentioning = feeding | set(scanned)
