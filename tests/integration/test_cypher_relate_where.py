@@ -12,11 +12,12 @@
 relationship, is a governed write over HTTP and Bolt (REQ-665, REQ-394), and the WHERE of a SET or
 a DELETE takes a quantifier and a list comprehension (REQ-913).
 
-Its ends are read as the role reads them: a row its row rule hides is no end, a masked column is
-compared as its mask, and a role without the write right writes nothing (REQ-041, REQ-2074).
+Its ends are read as the role reads them: a row its row rule hides is no end, a masked column or a
+join no approved relationship makes is refused as the read refuses it, and a role without the
+write right writes nothing (REQ-041, REQ-038, REQ-2074).
 """
 
-# Requirements: REQ-041, REQ-394, REQ-665, REQ-913, REQ-2074
+# Requirements: REQ-038, REQ-041, REQ-394, REQ-665, REQ-913, REQ-2074
 
 from __future__ import annotations
 
@@ -41,7 +42,7 @@ _READER = "link_reader"
 
 def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str], masked: str = "") -> dict:
     """A table the writer writes and the reader reads with no grant to write it (REQ-2074);
-    ``masked``: a column both read as the constant 'xxx' (REQ-038)."""
+    ``masked``: a column both read masked (REQ-038)."""
     return {
         "source_id": "sales-pg",
         "domain_id": "sales",
@@ -250,14 +251,18 @@ def test_a_relationship_is_created_between_the_nodes_a_where_matches(server, db,
         "CREATE (a)-[:LINKS]->(b)"
     )
     assert _links(db) == {(1, 2), (2, 1), (2, 3)}
-    # A masked column is compared as its mask, never as the value it masks.
-    write("MATCH (a:Items), (b:Items) WHERE a.code = 'c3' AND b.id = 1 CREATE (a)-[:LINKS]->(b)")
+    # A masked column is no condition a read of the role takes (V005): nor a write's.
+    masked = "MATCH (a:Items), (b:Items) WHERE a.code = 'c3' AND b.id = 1 CREATE (a)-[:LINKS]->(b)"
+    if surface == "http":
+        status, refused = _http(server, masked)
+        assert (status, refused["code"]) == (403, "cypher.access_violations"), refused
+        assert "V005" in json.dumps(refused), refused
+    else:
+        from neo4j.exceptions import Forbidden
+
+        with pytest.raises(Forbidden, match="V005"):
+            _bolt(server, masked)
     assert _links(db) == {(1, 2), (2, 1), (2, 3)}
-    write(
-        "MATCH (a:Items), (b:Items) WHERE a.code = 'xxx' AND a.id = 3 AND b.id = 1 "
-        "CREATE (a)-[:LINKS]->(b)"
-    )
-    assert _links(db) == {(1, 2), (2, 1), (2, 3), (3, 1)}
 
 
 @pytest.mark.parametrize("surface", ["http", "bolt"])
