@@ -15,9 +15,10 @@ org schema dropped, temp config removed) so the shared PG is left exactly as fou
 
 from __future__ import annotations
 
+import json
 import os
-import socket
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -424,6 +425,34 @@ class IsolatedServer:
                 time.sleep(1)
         self.stop_process()
         raise RuntimeError(f"isolated server {label} port never bound")
+
+    def await_first_builds(self, *, role: str = "org_admin", timeout: float = 600.0) -> None:
+        """Wait until every enabled materialized view has its first build: it is read from its
+        stored rows alone, so until then a read of it is refused (REQ-1922). A build that failed
+        raises, with what it failed on."""
+        read = json.dumps({"query": "{ mvList { id enabled lastRefreshAt lastError } }"}).encode()
+        request = urllib.request.Request(
+            f"{self.base_url}/admin/graphql",
+            data=read,
+            headers={"Content-Type": "application/json", "X-Provisa-Role": role},
+        )
+        deadline = time.monotonic() + timeout
+        while True:
+            with urllib.request.urlopen(request, timeout=60) as resp:
+                body = json.loads(resp.read())
+            assert not body.get("errors"), body
+            waiting = [
+                v for v in body["data"]["mvList"] if v["enabled"] and v["lastRefreshAt"] is None
+            ]
+            if not waiting:
+                return
+            failed = {v["id"]: v["lastError"] for v in waiting if v["lastError"]}
+            if failed or time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"no first build of {[v['id'] for v in waiting]}: {failed or 'timed out'}\n"
+                    f"{self.dump_stderr_debug()[-3000:]}"
+                )
+            time.sleep(1)
 
     def dump_stderr_debug(self) -> str:
         if self._stderr_file is None:
