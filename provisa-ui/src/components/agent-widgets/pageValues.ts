@@ -20,8 +20,33 @@ import type {
   WidgetSource,
 } from "../../api/agents";
 import type { ChatMsg } from "../../hooks/useMcpChat";
+import type { ChartShape } from "../../pages/nl/answer";
 
 export type PageValues = Record<string, AgentValue>;
+
+/** How a reader looks at a chart: the view chosen for its columns, and what the bars are of. */
+export interface ChartChoice {
+  view: { of: string; as: "chart" | "table" } | null;
+  shape: ChartShape | null;
+}
+
+/** The reader's choices of a page's charts, by place in its layout; a page that keeps none of them
+ *  has null. */
+export interface ChartChoices {
+  held: Record<string, ChartChoice>;
+  choose: (at: string, choice: ChartChoice) => void;
+}
+
+/** What a chart drawn by `block` opens as, and who is told of a choice. */
+export function chartKept(
+  of: { page: { layout: AgentBlock[] }; charts: ChartChoices | null },
+  block: AgentBlock,
+): { kept?: ChartChoice; onChoose?: (choice: ChartChoice) => void } {
+  const { charts } = of;
+  if (charts === null) return {};
+  const at = String(of.page.layout.indexOf(block));
+  return { kept: charts.held[at], onChoose: (choice) => charts.choose(at, choice) };
+}
 
 export interface PageFilter {
   name: string;
