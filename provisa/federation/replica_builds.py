@@ -268,7 +268,7 @@ async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOu
     source, table, sources = await _model_row(state, key)
     await refuse_moved_source(read, source.id)
     await _connected(state, read, source.id)
-    if not gated_by_probe(source):
+    if not gated_by_probe(source, table):
         return await _build_whole_copy(state, key, progress, source, table, sources, read)
     # REQ-855: asked before the source is read, so a change made while it is read is one a later
     # probe finds. Kept with the copy: a gated read compares the probe's answer with it.

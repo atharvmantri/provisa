@@ -2629,6 +2629,8 @@ class Table(
     # allows; N > 0: waits up to N seconds, in place of the request timeout; READ_WAIT_NO_ROWS:
     # answers no rows, with the table's columns, and asks for the landing.
     read_wait: int | None = Field(default=None, ge=READ_WAIT_NO_ROWS)
+    # REQ-860: per-table freshness guarantee; None = inherit the source's freshness_gate.
+    freshness_gate: bool | None = None
     live: LiveDeliveryConfig | None = None  # live query delivery config (Phase AM)
     # REQ-924/926/927: the single watermark column (an existing column). Set → append landing +
     # incremental refresh (WHERE wm > cursor) + poll-path subscription (insert/update grain, no
