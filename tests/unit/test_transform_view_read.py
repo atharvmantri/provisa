@@ -444,19 +444,25 @@ def _ranked_reader(*, row_rule: bool = False, masked: tuple[str, ...] = ()) -> G
 
 
 def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked():
-    """The reader's row rule on the input the view joins filters the stored rows over the kept
-    column; the command's output is computed from every column of the table it is given, so a
-    mask on any of them masks it, while id (from the joined input) stays clear."""
-    state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
-    answered = _answered(
-        RANKED_STATEMENT, state, _ranked_reader(row_rule=True, masked=("raw_address",))
-    )
-    assert f"WHERE {HELD.replace('suppliers__', 's__')} = 'east'" in answered
+    """The command's output is computed from every column of the table it is given, so a mask on
+    any of them masks it, while id (from the joined input) stays clear."""
+    state = _state(MVStatus.FRESH, definition=RANKED)
+    answered = _answered(RANKED_STATEMENT, state, _ranked_reader(masked=("raw_address",)))
     items = _items(answered)
     # a double output keeps its type: NULL, never '***'
     assert items["score"] == "CAST(NULL AS DOUBLE PRECISION)"
     assert items["id"] == '"clean_suppliers"."id"'
     assert "rank_suppliers" not in answered  # no command is called on a read
+
+
+def test_a_row_rule_on_a_table_a_code_command_is_given_beside_its_direct_read_is_refused():
+    """The reader's row rule filters the joined input's rows, not the table the command is given:
+    its output is computed over every supplier, those the rule removes too. With no relationship
+    from the view to filter the command's rows through, the read is refused (REQ-2131, amended
+    2026-11-16: a row rule on an input with no relationship from the view is refused by name)."""
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
+    with pytest.raises(PermissionError, match="V003.*fx.suppliers"):
+        _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
 
 
 def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns():
