@@ -53,6 +53,7 @@ import { entityLink } from "../../lib/entityHref";
 import { servedColumn, servedColumnName, servedTable } from "../../lib/servedNames";
 import { AdoptGoldenRecords } from "./GoldenRecordsSection";
 import type { OpenRecord } from "./useEntityRecord";
+import { TextHandlingLink } from "./textSource";
 
 const SURVIVORSHIP = "survivorship:";
 
@@ -337,6 +338,68 @@ function SourceRecords({ record }: { record: EntityRecord }) {
   );
 }
 
+/** REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): where scanned text names the record. */
+function Mentions({ record }: { record: EntityRecord }) {
+  const { t } = useTranslation();
+  const { mentions, text_type } = record;
+  const page = useListPage(mentions, "entity-record-mentions", {
+    of: `${record.entity}.${record.hub_key}`,
+  });
+  return (
+    <PanelSection title={t("entityRecord.mentions")} data-testid="entity-record-mentions">
+      {text_type !== null && (
+        <Text fz="sm">
+          <TextHandlingLink testId="entity-record-text-handling" />
+        </Text>
+      )}
+      {mentions.length === 0 ? (
+        <Text fz="sm" c="dimmed">
+          {t("entityRecord.noMentions")}
+        </Text>
+      ) : (
+        <div>
+          <div className="card-table-scroll">
+            <ListTable testId="entity-record-mentions-table" minWidth={TABLE_MIN_WIDTH}>
+              <ListHead
+                columns={[
+                  t("entityRecord.table"),
+                  t("entityRecord.column"),
+                  t("entityRecord.text"),
+                  t("entityRecord.score"),
+                ]}
+              />
+              <Table.Tbody>
+                {page.rows.map((m, at) => (
+                  <ListRow
+                    key={`${m.table_id}.${m.column_name}.${at}`}
+                    testId={`entity-record-mention-${at}`}
+                  >
+                    <Table.Td>
+                      <Lines>
+                        <EntityLink kind="table" id={m.table_id}>
+                          <BreakableName name={servedTable(m)} />
+                        </EntityLink>
+                      </Lines>
+                    </Table.Td>
+                    <Table.Td>
+                      <Lines>{servedColumnName(m)}</Lines>
+                    </Table.Td>
+                    <Table.Td className="list-capped">
+                      <Whole text={m.text} />
+                    </Table.Td>
+                    <Table.Td>{Number(m.score.toFixed(3))}</Table.Td>
+                  </ListRow>
+                ))}
+              </Table.Tbody>
+            </ListTable>
+          </div>
+          <ListPager state={page.state} />
+        </div>
+      )}
+    </PanelSection>
+  );
+}
+
 function Lineage({ record }: { record: EntityRecord }) {
   const { t } = useTranslation();
   const { capabilities } = useAuth();
@@ -466,11 +529,14 @@ export function RecordView({
         hrefOf={hrefOf}
       />
     );
+  // A record named in text alone has no source record, and so no lineage from one.
+  const textOnly = record.sources.length === 0 && record.text_type !== null;
   return (
     <PanelBody data-testid="entity-record">
       <GoldenRecord record={record} onAdopted={reload} />
-      <SourceRecords record={record} />
-      <Lineage record={record} />
+      {!textOnly && <SourceRecords record={record} />}
+      {(record.mentions.length > 0 || record.text_type !== null) && <Mentions record={record} />}
+      {!textOnly && <Lineage record={record} />}
       <PanelSection title={t("entityRecord.related")} data-testid="entity-record-related">
         {related}
       </PanelSection>

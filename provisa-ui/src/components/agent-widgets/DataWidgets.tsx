@@ -22,12 +22,19 @@ import { useTranslation } from "react-i18next";
 import type { AgentValue, WidgetRows, WidgetSource } from "../../api/agents";
 import type { AgentResultValue } from "../../hooks/useMcpChat";
 import { RelativeTime } from "../RelativeTime";
-import { isNumber } from "../../pages/nl/answer";
+import { isNumber } from "../../pages/sql/sortGroup";
 import { ResultTable } from "../../pages/nl/ResultTable";
 import type { BlockProps } from "../../pages/agents/AgentBlocks";
 import { readable } from "../../pages/agents/agentPage";
 import { TypedValueInput } from "../../pages/agents/TypedValueInput";
-import { chartKept, boundValues, filtersOf, sourceOf, type PageFilter } from "./pageValues";
+import {
+  chartKept,
+  tableKept,
+  boundValues,
+  filtersOf,
+  sourceOf,
+  type PageFilter,
+} from "./pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "./RowsChart";
 import "./agentWidgets.css";
 
@@ -160,7 +167,11 @@ export function OwnTable(props: BlockProps) {
     <OwnRowsCard {...props}>
       {(r) => (
         <>
-          <ResultTable result={{ columns: r.columns, rows: r.value }} />
+          <ResultTable
+            result={{ columns: r.columns, rows: r.value }}
+            madeBy={r.made_by}
+            {...tableKept(props.of, props.block)}
+          />
           <PartOfRows result={r} />
         </>
       )}

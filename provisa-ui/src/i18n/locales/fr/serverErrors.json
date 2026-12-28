@@ -1156,7 +1156,10 @@
       "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements.",
       "mdm_mapping_missing_column": "{{table}} ne peut pas être une correspondance MDM : il lui manque la colonne {{missing}}. La table canonique de crosswalk MDM a les colonnes {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} ne peut pas être une correspondance MDM : sa lecture exige {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque."
+      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque.",
+      "unknown_text_type": "{{type}} n'est pas un type de nom trouvé dans le texte.",
+      "text_type_keyed": "L'entité {{entity}} possède une clé : seule sa source de référence y ajoute des lignes.",
+      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
@@ -1249,7 +1252,12 @@
       "entity_closed": "L'entité {{entity}} est fermée : seules ses sources de référence y ajoutent des lignes.",
       "name_never_matches": "{{name}} ne peut jamais correspondre à l'entité {{entity}} : ses règles de nom ou ses noms exclus l'interdisent.",
       "alias_of_no_row": "{{name}} n'est pas une ligne à part entière de {{entity}} ; aucun nom ne peut donc en être un alias.",
-      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes."
+      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes.",
+      "type_ignored": "Les noms de type {{type}} sont ignorés. Réglez d'abord le type sur Ajouter ou Revue.",
+      "type_undecided": "Un terme nommé {{type}} existe déjà. Choisissez d'abord l'entité pour ce type.",
+      "term_not_offered": "Aucun terme en service que vous pouvez choisir ne se nomme {{type}}.",
+      "separate_taken": "Un terme nommé {{name}} existe déjà.",
+      "bad_choice": "Choisissez un terme existant, ou un terme distinct, pour un type de nom trouvé dans le texte."
     }
   }
 }

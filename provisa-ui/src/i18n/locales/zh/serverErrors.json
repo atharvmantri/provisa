@@ -1156,7 +1156,10 @@
       "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。",
       "mdm_mapping_missing_column": "{{table}} 不能作为 MDM 映射：缺少列 {{missing}}。规范 MDM 对照表的列为 {{columns}}。",
       "mdm_mapping_parameterized": "{{table}} 不能作为 MDM 映射：读取它需要提供 {{parameters}}。",
-      "mdm_mapping_withdrawn": "{{table}} 已标记为 MDM 映射，但已撤回。请恢复它或清除标记。"
+      "mdm_mapping_withdrawn": "{{table}} 已标记为 MDM 映射，但已撤回。请恢复它或清除标记。",
+      "unknown_text_type": "{{type}} 不是文本中发现的名称类型。",
+      "text_type_keyed": "实体 {{entity}} 有键：只有其权威数据源可以向其中添加行。",
+      "text_type_taken": "文本中发现的 {{type}} 类型名称已是实体 {{entity}} 的记录。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",
@@ -1249,7 +1252,12 @@
       "entity_closed": "实体 {{entity}} 已关闭：只有其权威数据源可以向其中添加行。",
       "name_never_matches": "{{name}} 永远无法匹配实体 {{entity}}：其名称规则或排除的名称不允许。",
       "alias_of_no_row": "{{name}} 不是 {{entity}} 中的独立行，因此任何名称都不能作为它的别名。",
-      "alias_of_other_type": "只有 {{entity}} 的名称才能作为其某一行的别名。"
+      "alias_of_other_type": "只有 {{entity}} 的名称才能作为其某一行的别名。",
+      "type_ignored": "{{type}} 类型的名称已被忽略。请先将该类型设为“添加”或“审核”。",
+      "type_undecided": "名为 {{type}} 的术语已存在。请先为此类型选择实体。",
+      "term_not_offered": "没有您可以选择的名为 {{type}} 的有效术语。",
+      "separate_taken": "名为 {{name}} 的术语已存在。",
+      "bad_choice": "请为文本中发现的名称类型选择现有术语或单独的术语。"
     }
   }
 }

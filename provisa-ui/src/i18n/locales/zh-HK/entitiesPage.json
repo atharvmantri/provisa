@@ -237,7 +237,15 @@
       "suggested": "建議：{{what}}",
       "aliasTarget": "{{entity}}（{{name}} 的別名）",
       "filterPlaceholder": "篩選名稱",
-      "noMatch": "沒有符合篩選條件的名稱。"
+      "noMatch": "沒有符合篩選條件的名稱。",
+      "choiceTitle": "為{{type}}選擇實體",
+      "choiceWhy": "名為「{{name}}」的詞語已存在，因此這些名稱正在等待選擇。",
+      "choiceHelp": "這些名稱會成為現有詞語的實體或獨立詞語的實體的記錄。只需選擇一次，之後的掃描都會遵循。已關閉的實體不接受新記錄。",
+      "choiceLabel": "詞語",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})，已關閉",
+      "choiceSeparate": "新詞語：{{name}}",
+      "chosen": "此類型的名稱現在是 {{entity}} 的記錄。"
     },
     "definedTitle": "定義於",
     "newTitle": "新增實體",
@@ -249,6 +257,10 @@
     "pickNoTerm": "沒有合適的詞語？實體需要先有詞語。",
     "pickCreate": "在詞彙表中建立詞語",
     "pickCreateNamed": "在詞彙表中建立詞語「{{name}}」",
-    "goldenRelationships": "隨之建立的關聯："
+    "goldenRelationships": "隨之建立的關聯：",
+    "definitionGenerated": "自動產生",
+    "textSource": "文字中發現的名稱",
+    "textSourceOf": "在已掃描文字中發現的名稱是此實體的記錄：{{type}}。",
+    "textHandling": "文字中發現的名稱如何處理"
   }
 }

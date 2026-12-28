@@ -13,31 +13,18 @@
 // viewer, and the table preview modal.
 
 import { columnLabel } from "../../lib/columnKeys";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Anchor, Badge, Button, Text, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { ColumnFilterMenu } from "./ColumnFilterMenu";
 import { describeFilter } from "./columnFilterLabel";
-import { notifications } from "@mantine/notifications";
-import {
-  Copy,
-  Check,
-  ChevronDown,
-  ChevronsLeft,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsRight,
-  FileSpreadsheet,
-  FileText,
-  FilterX,
-  Layers,
-  X,
-} from "lucide-react";
+import { ChevronsLeft, ChevronLeft, ChevronRight, ChevronsRight, FilterX, X } from "lucide-react";
 import { COL_MIN, PAGE_SIZES } from "./types";
 import { formatCell } from "./formatCell";
-import { downloadXlsx, type ProvenanceEntry, type XlsxLabels } from "./exportXlsx";
+import type { ProvenanceEntry } from "./exportXlsx";
+import { GridCommands } from "./GridCommands";
 import type { ResultsGridState } from "./useResultsGrid";
 import { useScreenGrid, type ScreenSample } from "../../mcp/screenState";
 import { useDialogParam } from "../../components/modal/useDialogParam";
@@ -48,16 +35,12 @@ import {
   telemetryParamValue,
 } from "../../components/telemetry/traceDetails";
 import { Tip } from "../../components/Tip";
-import {
-  HOVER_BAR_HOST,
-  HOVER_BAR_ICON,
-  HoverBar,
-  HoverBarButton,
-} from "../../components/HoverBar";
+import { HOVER_BAR_HOST } from "../../components/HoverBar";
 import { AskPollyButton, INLINE_POLLY_HOST } from "../../components/InlinePolly";
 import { useInlinePollyReady } from "../../components/inlinePollyReady";
 import { usePolly } from "../../context/pollyState";
 import { columnAsk } from "./inlinePollySql";
+import { GroupRow, SortGroupLabel, ariaSort } from "./SortGroupParts";
 
 interface ResultsGridProps {
   grid: ResultsGridState;
@@ -131,7 +114,6 @@ export function ResultsGrid({
   // Trace/span ids in any column drill down to the full span record.
   // REQ-2277 rule 4: a trace's or span's details open by the URL; the shell draws the dialog.
   const telemetry = useDialogParam(TELEMETRY_PARAM);
-  const [exporting, setExporting] = useState(false);
   const {
     sorts,
     filters,
@@ -158,93 +140,13 @@ export function ResultsGrid({
     totalPages,
     colWidths,
     autoWidths,
-    copiedResults,
     handleSort,
     handleResizeStart,
-    handleCopyResults,
     serverPaged,
     hasMore,
   } = grid;
   const canGoBack = page > 0;
   const canGoForward = serverPaged ? hasMore : page < totalPages - 1;
-
-  // REQ-1441: the caller's facts describe the relation; these describe this export of it.
-  // REQ-1444: the export is the whole relation under the current choices, not the page on screen —
-  // a server-paged caller reads the remaining pages first, so the scope line says "all rows" and
-  // only a caller that cannot read past its page (there is none today) would say otherwise.
-  const handleDownloadXlsx = () => runExport(writeXlsx);
-  const handleDownloadCsv = () => runExport(writeCsv);
-
-  // REQ-1444: both exports take the same rows — the whole relation when the caller can read past
-  // its page, the grid's own rows when it already holds everything.
-  const runExport = async (write: (rows: Record<string, unknown>[]) => void | Promise<void>) => {
-    setExporting(true);
-    try {
-      await write(fetchAllRows ? await fetchAllRows() : displayRows);
-    } catch (e) {
-      notifications.show({ color: "red", message: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const writeCsv = (rows: Record<string, unknown>[]) => {
-    const escape = (v: unknown) => {
-      const s = v == null ? "" : String(v);
-      return s.includes(",") || s.includes('"') || s.includes("\n")
-        ? `"${s.replace(/"/g, '""')}"`
-        : s;
-    };
-    const lines = [displayColumns.map((c) => escape(columnLabel(c))).join(",")];
-    for (const row of rows) lines.push(displayColumns.map((c) => escape(row[c])).join(","));
-    const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${exportName}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const writeXlsx = async (rows: Record<string, unknown>[]) => {
-    const none = t("sqlResultsPanel.provNone");
-    const entries: ProvenanceEntry[] = [
-      ...provenance,
-      { label: t("sqlResultsPanel.provExportedAt"), value: new Date().toISOString() },
-      {
-        label: t("sqlResultsPanel.provScope"),
-        value:
-          serverPaged && !fetchAllRows
-            ? t("sqlResultsPanel.provScopePage", { page: page + 1, pageSize })
-            : t("sqlResultsPanel.provScopeAll"),
-      },
-      { label: t("sqlResultsPanel.provRowsExported"), value: String(rows.length) },
-      {
-        label: t("sqlResultsPanel.provFilters"),
-        value: activeFilters.map((f) => describeFilter(t, f)).join("\n") || none,
-      },
-      {
-        label: t("sqlResultsPanel.provSort"),
-        value: sorts.map((s) => `${columnLabel(s.col)} ${s.dir}`).join(", ") || none,
-      },
-      {
-        label: t("sqlResultsPanel.provGroupBy"),
-        value: groupBy.map(columnLabel).join(", ") || none,
-      },
-    ];
-    const labels: XlsxLabels = {
-      dataSheet: t("sqlResultsPanel.sheetData"),
-      provenanceSheet: t("sqlResultsPanel.sheetProvenance"),
-      fact: t("sqlResultsPanel.provFact"),
-      detail: t("sqlResultsPanel.provDetail"),
-      column: t("sqlResultsPanel.colColumn"),
-      writtenAs: t("sqlResultsPanel.provWrittenAs"),
-      columnsHeading: t("sqlResultsPanel.provColumnsHeading"),
-      typeNumber: t("sqlResultsPanel.provTypeNumber"),
-      typeDate: t("sqlResultsPanel.provTypeDate"),
-      typeText: t("sqlResultsPanel.provTypeText"),
-    };
-    await downloadXlsx(`${exportName}.xlsx`, displayColumns, rows, entries, labels);
-  };
 
   return (
     // minHeight 0: in a box only capped in height (a list that grows to its rows), the grid shrinks
@@ -411,37 +313,21 @@ export function ResultsGrid({
         className={`${HOVER_BAR_HOST} results-grid-host`}
         style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
       >
-        <HoverBar testId="results-grid-commands" label={t("sqlResultsPanel.commands")}>
-          <HoverBarButton
-            label={copiedResults ? t("sqlResultsPanel.copied") : t("sqlResultsPanel.copy")}
-            icon={
-              copiedResults ? (
-                <Check size={HOVER_BAR_ICON} style={{ color: "var(--approve)" }} />
-              ) : (
-                <Copy size={HOVER_BAR_ICON} />
-              )
-            }
-            onClick={handleCopyResults}
-            testId="copy-results-btn"
-            changes={false}
-          />
-          <HoverBarButton
-            label={t("sqlResultsPanel.downloadCsv")}
-            icon={<FileText size={HOVER_BAR_ICON} />}
-            onClick={() => void handleDownloadCsv()}
-            disabled={exporting}
-            testId="download-csv-btn"
-            changes={false}
-          />
-          <HoverBarButton
-            label={t("sqlResultsPanel.downloadXlsx")}
-            icon={<FileSpreadsheet size={HOVER_BAR_ICON} />}
-            onClick={() => void handleDownloadXlsx()}
-            disabled={exporting}
-            testId="download-xlsx-btn"
-            changes={false}
-          />
-        </HoverBar>
+        <GridCommands
+          columns={displayColumns}
+          rows={displayRows}
+          readAll={fetchAllRows}
+          exportName={exportName}
+          provenance={provenance}
+          scope={
+            serverPaged && !fetchAllRows
+              ? t("sqlResultsPanel.provScopePage", { page: page + 1, pageSize })
+              : t("sqlResultsPanel.provScopeAll")
+          }
+          filters={activeFilters.map((f) => describeFilter(t, f)).join("\n")}
+          sorts={sorts}
+          groupBy={groupBy}
+        />
         <div style={{ flex: 1, overflow: "auto" }}>
           {notice ?? (
             <table
@@ -456,117 +342,25 @@ export function ResultsGrid({
               <thead data-changes="false">
                 <tr>
                   {displayColumns.map((c) => {
-                    const sortIdx = sorts.findIndex((s) => s.col === c);
-                    const sortEntry = sortIdx !== -1 ? sorts[sortIdx] : null;
                     const isGroupable = groupable && baseColumns.includes(c);
-                    const groupLevel = groupBy.indexOf(c);
-                    const isGrouped = groupLevel !== -1;
                     return (
                       <th
                         key={c}
-                        className={sortEntry ? "col-sorted" : undefined}
-                        aria-sort={
-                          sortEntry
-                            ? sortEntry.dir === "asc"
-                              ? "ascending"
-                              : "descending"
-                            : undefined
-                        }
+                        className={sorts.some((s) => s.col === c) ? "col-sorted" : undefined}
+                        aria-sort={ariaSort(sorts, c)}
                         style={{
                           width: colWidths[c] ?? autoWidths[c] ?? 140,
                           minWidth: COL_MIN,
                         }}
                         {...(askColumns ? { [INLINE_POLLY_HOST]: "" } : {})}
                       >
-                        <div className="th-label" onClick={() => handleSort(c)}>
-                          {/* REQ-2430: the column's name is the sort control a reader and Polly
-                              reach by name and test id; its click sorts through the row's own, and
-                              Enter and Space sort as a click does. */}
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            aria-label={t("sqlResultsPanel.sortByCol", { label: columnLabel(c) })}
-                            data-testid={`results-sort-${c}`}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                handleSort(c);
-                              }
-                            }}
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              flex: 1,
-                            }}
-                          >
-                            {columnLabel(c)}
-                          </span>
-                          {isGroupable && (
-                            <Tip
-                              text={
-                                isGrouped
-                                  ? t("sqlResultsPanel.ungroupLevel", { level: groupLevel + 1 })
-                                  : t("sqlResultsPanel.groupByCol", { label: columnLabel(c) })
-                              }
-                              named
-                            >
-                              <ActionIcon
-                                component="span"
-                                variant="transparent"
-                                size="xs"
-                                data-testid={`results-group-${c}`}
-                                aria-label={
-                                  isGrouped
-                                    ? t("sqlResultsPanel.ungroupLevel", { level: groupLevel + 1 })
-                                    : t("sqlResultsPanel.groupByCol", { label: columnLabel(c) })
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleGroupBy(c);
-                                }}
-                                style={{ opacity: isGrouped ? 1 : 0.35, flexShrink: 0 }}
-                              >
-                                <Layers
-                                  size={11}
-                                  color={isGrouped ? "var(--primary, #6366f1)" : undefined}
-                                  aria-hidden="true"
-                                />
-                              </ActionIcon>
-                            </Tip>
-                          )}
-                          {isGroupable && isGrouped && (
-                            <Text span fz="0.65rem" c="var(--primary, #6366f1)">
-                              {groupLevel + 1}
-                            </Text>
-                          )}
-                          {sortEntry ? (
-                            <span
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "0.1rem",
-                                flexShrink: 0,
-                                fontSize: "0.62rem",
-                                color: "var(--primary)",
-                              }}
-                            >
-                              {sorts.length > 1 && (
-                                <span style={{ opacity: 0.7 }}>{sortIdx + 1}</span>
-                              )}
-                              <span>{sortEntry.dir === "asc" ? "▲" : "▼"}</span>
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                fontSize: "0.6rem",
-                                color: "var(--text-muted)",
-                                opacity: 0.3,
-                              }}
-                            >
-                              ⇅
-                            </span>
-                          )}
-                        </div>
+                        <SortGroupLabel
+                          col={c}
+                          sorts={sorts}
+                          onSort={handleSort}
+                          groupBy={groupBy}
+                          onGroup={isGroupable ? toggleGroupBy : undefined}
+                        />
                         {baseColumns.includes(c) && (
                           <div style={{ display: "flex", alignItems: "stretch", gap: 0 }}>
                             <Tip text={t("columnFilter.syntaxHint")}>
@@ -652,37 +446,13 @@ export function ResultsGrid({
                 )}
                 {pagedItems.map((item, i) =>
                   item.type === "group" ? (
-                    <tr
+                    <GroupRow
                       key={item.key}
-                      className="clickable"
-                      data-testid={`group-row-${item.col}-${item.value}`}
-                      onClick={() => toggleGroupCollapsed(item.key)}
-                      style={{ background: "var(--surface)", cursor: "pointer" }}
-                    >
-                      <td colSpan={displayColumns.length} style={{ fontWeight: 600 }}>
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "0.3rem",
-                            paddingInlineStart: `${item.level * 16}px`,
-                          }}
-                        >
-                          {collapsedGroups.has(item.key) ? (
-                            <ChevronRight size={12} aria-hidden="true" />
-                          ) : (
-                            <ChevronDown size={12} aria-hidden="true" />
-                          )}
-                          <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                            {columnLabel(item.col)}:
-                          </span>
-                          {item.value}
-                          <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
-                            ({item.count})
-                          </span>
-                        </span>
-                      </td>
-                    </tr>
+                      group={item}
+                      span={displayColumns.length}
+                      collapsed={collapsedGroups.has(item.key)}
+                      onToggle={toggleGroupCollapsed}
+                    />
                   ) : (
                     <tr
                       key={i}

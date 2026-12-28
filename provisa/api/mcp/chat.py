@@ -79,7 +79,13 @@ from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.admin.improvement_requests import ANONYMOUS
-from provisa.api.mcp import code_upload, improvement_tools, polly_plan, standing_approval
+from provisa.api.mcp import (
+    code_upload,
+    improvement_tools,
+    polly_plan,
+    polly_thinking,
+    standing_approval,
+)
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
@@ -487,8 +493,8 @@ _TOOLS: list[Any] = [
         "name": "admin_schema",
         "description": (
             "Read the admin GraphQL schema the UI uses: with kind 'query' or 'mutation', its root "
-            "fields as SDL signatures and descriptions, narrowed by `search` (a word in the name "
-            "or description); with `type`, one input, object or enum type in full. Read this "
+            "fields as SDL signatures and descriptions, narrowed by `search` (words in the name, "
+            "the description or the fields its inputs take, which `takes` names); with `type`, one input, object or enum type in full. Read this "
             "before admin_query or admin_mutation, so the operation you write is one the schema "
             "has, with its real argument and input names."
         ),
@@ -1516,6 +1522,24 @@ _REGISTER_AND_RELATE = (
     + _example(_REGISTER_TABLES_EXAMPLE)
     + "\n\n"
     + CUT
+    + "COMPUTED COLUMNS: a value worked out from one row of a table (a full name from "
+    "first_name and last_name) is a computed column of that table, never a reason for a view. "
+    "TableInput.computedColumns holds them, each {name, expression}: a scalar PostgreSQL "
+    "expression over the row's own columns, which may name another of them, e.g. "
+    "{name: 'full_name', expression: \"first_name || ' ' || last_name\"}. It is read, tagged and "
+    "grounded to a term like any column. "
+    + CUT
+    + "On a registered table, add one with updateTable(input: TableInput!): read the table "
+    "first, then send its sourceId, domainId, schemaName, tableName and version, every column it "
+    "keeps in columns (each name and visibleTo as they are), and computedColumns with the ones it "
+    "has and the new one; a setting left out is kept. "
+    + CUT
+    + "VIEWS: rows that join, filter or aggregate tables are a view, created with registerTable: "
+    "sourceId '__derived__', schemaName 'views', domainId, tableName, viewSql (the SELECT) and "
+    "its output columns. "
+    + CUT
+    + "\n\n"
+    + CUT
     + "RELATIONSHIPS: createRelationship(input: RelationshipInput!)"
     + CUT
     + " (updateRelationship to change one)"
@@ -1773,7 +1797,10 @@ _GUIDANCE = (
     "refused, or queued as a request for approval, exactly as on the admin page -- report its "
     "answer as it came. A UI action that is a REST route and not a mutation (a file upload, a "
     "setting, the organization folder's encryption, a code archive) is found with "
-    "admin_rest_routes and reached with admin_request. "
+    "admin_rest_routes and reached with admin_request. What the user can do on a page you can "
+    "do here, unless their rights refuse it: never say you have no tool for a change because one "
+    "search found nothing or a page shows no control for it. Search again in other words, and "
+    "read the input type of the operation that saves the thing itself. "
     + CUT
     + "Code you wrote for a code source is uploaded with upload_code, never by asking the user for a file; its answer's content_hash "
     "is the source's mappingJson.code {kind: 'upload', upload: <content_hash>}. "
@@ -4189,12 +4216,16 @@ async def _run_chat_anthropic(
         # take longer than 10 minutes" — anthropic-sdk-python#long-requests), also verified live —
         # so this now streams and takes the final assembled Message, identical in shape to what
         # .create() returned, rather than switching the rest of this loop to consume raw events.
+        # The thinking a changed page, tool or answer has cut loose stays out (polly_thinking).
+        sent, digest = polly_thinking.sent(
+            polly_plan.progress_asked(convo), model=model, system=system, tools=tools
+        )
         async with client.messages.stream(
             model=model,
             max_tokens=_MAX_TOKENS,
             system=_cached_system(system),
             tools=_cached_tools(tools),
-            messages=_with_cache_breakpoint(convo),
+            messages=_with_cache_breakpoint(sent),
             **thinking_on(model, _MAX_TOKENS),
             tool_choice=tool_choice,
         ) as stream:
@@ -4303,6 +4334,7 @@ async def _run_chat_anthropic(
             yield _STEPS_SPENT
             break
 
+        reply = [*(_as_sent(b) for b in resp.content), polly_thinking.stamp(digest)]
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
         raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
         proposed, unproposed, raw_blocks, server_calls = _calls_of(
@@ -4386,7 +4418,7 @@ async def _run_chat_anthropic(
             yield {
                 "type": "awaiting_client_tools",
                 # Sent back verbatim in the resume POST, so with no field of the SDK's own.
-                "assistant_content": [_as_sent(b) for b in resp.content],
+                "assistant_content": reply,
                 "server_tool_results": tool_results,
                 "pending": pending,
                 # REQ-1850: every server-only round already completed earlier in THIS turn, in
@@ -4399,14 +4431,14 @@ async def _run_chat_anthropic(
             return
 
         # No client tools this turn — append and continue exactly as before.
-        convo.append({"role": "assistant", "content": resp.content})
+        convo.append({"role": "assistant", "content": reply})
         convo.append({"role": "user", "content": tool_results})
         # REQ-1850: prior_messages travels over SSE as JSON (unlike `convo`, which stays in-process
         # and can hold raw SDK block objects) — must be plain dicts, as assistant_content is.
         prior_messages.append(
             {
                 "role": "assistant",
-                "content": [_as_sent(b) for b in resp.content],
+                "content": reply,
             }
         )
         prior_messages.append({"role": "user", "content": tool_results})
@@ -4610,12 +4642,13 @@ async def _run_chat_aisuite(
                 provider.client,
                 model_name,
                 system_text,
-                convo,
+                polly_plan.progress_asked(convo),
                 tools,
                 last_round=last_round,
             )
         else:
-            oa_messages = [system_message, *_wire_convo_to_openai_messages(convo)]
+            sent = polly_plan.progress_asked(convo)
+            oa_messages = [system_message, *_wire_convo_to_openai_messages(sent)]
             if last_round:
                 oa_messages.append(_LAST_ROUND_INSTRUCTION)
             if model_name.startswith(_GATEWAY_CACHED_MODELS):
