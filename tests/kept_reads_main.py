@@ -10,7 +10,7 @@
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
 compiled adapter has answered, the signals it left, a setting stored, the approval hook configured,
-the orgs' plan set, and the process's GIL held for a while."""
+the orgs' plan set, the hot tier changed, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
@@ -215,6 +215,36 @@ async def _approval_hook(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+async def _hot(request: Request) -> JSONResponse:
+    """Change the default org's hot tier as a busy server does, and say which tables are held hot
+    after: ``{"change": "refresh"}`` loads every held and configured table again from its source,
+    as the refresh interval does; ``{"change": "drop", "table": name}`` stops holding one, as a
+    write does; ``{"change": "moved", "table": name}`` says a registered table's rows held hot for
+    every read changed, as the hot tier says it (``model_epochs.tables_moved``), whether or not it
+    holds any; ``{"change": "look"}`` changes nothing."""
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core.request_context import current_org
+
+    current_org.set(resolve_default_org_id(state.config))
+    manager = state.hot_manager
+    assert manager is not None, "the hot tier is off"
+    asked = await request.json()
+    if asked["change"] == "refresh":
+        await manager.refresh(state.federation_engine)
+    elif asked["change"] == "drop":
+        (table_id,) = [
+            e["table_id"] for e in manager.snapshot() if e["table_name"] == asked["table"]
+        ]
+        await manager.invalidate(table_id)
+    elif asked["change"] == "moved":
+        (table_id,) = [int(t["id"]) for t in state.tables if t["table_name"] == asked["table"]]
+        model_epochs.tables_moved([table_id])
+    else:
+        assert asked["change"] == "look", asked
+    return JSONResponse(sorted(e["table_name"] for e in manager.snapshot() if e["loaded"]))
+
+
 #: The commercial plugin of a test's own, while one is installed (tests/plan_limits_plugin.py).
 _plugin: Any = None
 
@@ -308,6 +338,7 @@ _OWN = Router(
         Route("/test/setting", _setting, methods=["PUT"]),
         Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
         Route("/test/plan", _plan, methods=["GET", "PUT"]),
+        Route("/test/hot", _hot, methods=["PUT"]),
     ]
 )
 

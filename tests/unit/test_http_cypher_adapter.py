@@ -447,6 +447,9 @@ def test_a_value_that_decides_or_is_of_another_type_is_another_read(
     answer = _ask(server, query, {"v": other})
     assert _state(server)["served"] == served
     assert answer == _ask(plain, query, {"v": other})
+    if " IN $v " in query:
+        # REQ-2168: the list the client gives is answered, not refused by both alike.
+        assert [row["t.id"] for row in _rows(answer)] == other
 
 
 def test_a_node_met_for_the_first_time_is_numbered_by_python(server):

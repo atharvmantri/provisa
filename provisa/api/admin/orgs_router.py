@@ -758,6 +758,9 @@ async def org_status(org_id: str, request: Request):  # REQ-1266
 
 @router.put("/{org_id}")
 async def rename_org(org_id: str, body: RenameOrgBody, request: Request):  # REQ-042, REQ-059
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
+    refuse_token_for_another(request, org_id)  # REQ-1503: a change to the organization itself
     _require_platform_admin(request)
     pool = _admin_pool()
     async with pool.acquire() as conn:
@@ -777,6 +780,9 @@ async def rename_org(org_id: str, body: RenameOrgBody, request: Request):  # REQ
 async def set_org_tier(org_id: str, body: OrgTierBody, request: Request):  # REQ-1066
     """Set the org's subscription tier, which every tier-gated feature reads. A platform
     administrator's act: an org does not entitle itself."""
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
+    refuse_token_for_another(request, org_id)  # REQ-1503: a change to the organization itself
     _require_platform_admin(request)
     from provisa.control_plane.entitlements import UnknownTierError, parse_tier
     from provisa.core.org_tier import write_org_tier
@@ -1108,7 +1114,8 @@ async def export_org_config(org_id: str, request: Request):  # REQ-1304
     """
     from provisa.api.admin.config_export import build_live_config_yaml
     from provisa.api.admin.invites_router import _require_org_admin
-    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.core.environments import PROD
+    from provisa.core.request_context import serving
 
     await _require_org_admin(request, org_id, allow_cross_org=False)  # REQ-1605
     async with _admin_pool().acquire() as conn:
@@ -1116,11 +1123,10 @@ async def export_org_config(org_id: str, request: Request):  # REQ-1304
         if exists.fetchone() is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
     await _org_model_db(org_id)  # bind the org's runtime before the exporter reads state
-    token = set_current_org(org_id)
-    try:
+    # REQ-1539: the gate read prod's rights, so what is exported is prod's model, whichever
+    # environment serves the request.
+    with serving(org_id, PROD):
         yaml_text = await build_live_config_yaml()
-    finally:
-        reset_current_org(token)
     return Response(
         content=yaml_text,
         media_type="application/x-yaml",
@@ -1406,12 +1412,12 @@ async def remove_member(org_id: str, user_id: str, request: Request):  # REQ-130
         remove_from_org,
     )
 
-    await _require_org_admin(request, org_id)
+    held = await _require_org_admin(request, org_id)
     model_db = await _org_model_db(org_id)
     if is_root_org(org_id):
         # REQ-2291: leaving the root org takes platform_admin with it; refused by name first.
         await refuse_last_platform_admin(user_id)
-    await require_held_roles_removable(request, model_db, user_id)  # REQ-1327
+    await require_held_roles_removable(request, model_db, user_id, held)  # REQ-1327, REQ-1539
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
     except LastOrgAdminError as exc:
@@ -1450,9 +1456,12 @@ async def leave_org(org_id: str, request: Request):  # REQ-1306
         suppress_auto_join,
     )
 
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
     user_id = _caller_user_id(request)
     if user_id is None:
         raise ApiError(401, "orgs.auth_required_leave", "Authentication required to leave an org")
+    refuse_token_for_another(request, org_id)  # REQ-1503: leaving takes prod's roles with it
     model_db = await _org_model_db(org_id)
     if is_root_org(org_id):
         # REQ-2291: the last platform_admin cannot leave the root org either.

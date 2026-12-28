@@ -267,6 +267,10 @@ class Org:
     def end_sources(self, source_ids: list[str]) -> None:
         """What decided the reads run on ``source_ids`` has changed: they are served no more."""
 
+    def end_tables(self, table_ids: list[int]) -> None:
+        """The rows held hot of ``table_ids`` for every read have changed: the reads of them, those
+        the response cache answers among them, are served no more (REQ-2404)."""
+
     def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
         """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
         served.
@@ -286,6 +290,7 @@ class Org:
         statement: tuple[bytes, list[tuple[str, str]], bool, bytes] | None = None,
         session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
+        tables: list[int],
         source_id: str,
         pool: str,
         valid_until: float | None,
@@ -303,6 +308,8 @@ class Org:
         warnings; and its end, written after the rows and the tail (a SPARQL answer's is its
         field's own). ``path``: the request's target, a ``GET``'s query string with it. ``session``: of a Cypher read, served only to a caller whose graph session, kept
         in that org schema, is known to hold nothing.
+        ``tables``: the registered tables and views it reads, whose hot rows' change ends it
+        (:meth:`end_tables`).
         ``valid_until``: seconds since the epoch at which it is served no more (None: never).
         ``record``: the AuditRecord of the whole request; ``trace``: what its server span is
         written from (``Adapter.take_traces``). False when ``epochs`` are no longer in force, or
@@ -322,6 +329,7 @@ class Org:
         *,
         stats: bool,
         epochs: Epochs,
+        tables: list[int],
         role_limit_ms: int | None,
         rate: tuple[str, int] | None,
         record: object | None,
@@ -348,6 +356,7 @@ class Org:
         around: list[bytes],
         session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
+        tables: list[int],
         role_limit_ms: int | None,
         rate: tuple[str, int] | None,
         record: object | None,
