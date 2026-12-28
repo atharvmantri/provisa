@@ -237,3 +237,7 @@ export function sampleVersion(contract: AgentContract, text: string): ResultsVer
     now: null,
   };
 }
+
+/** The choices with what is already chosen among them, so nothing chosen is hidden. */
+export const withChosen = (choices: readonly string[], chosen: readonly string[]) =>
+  [...new Set([...choices, ...chosen])].map((id) => ({ id, label: id }));

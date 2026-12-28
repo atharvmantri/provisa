@@ -123,12 +123,20 @@ _LAYOUT = [
 ]
 
 
+def _granted_to(roles: Iterable[str]) -> list[str]:
+    """Those of ``roles`` a grant can name. A runtime's roles hold beside them the ephemeral role a
+    set of held roles acts as (REQ-1620), which is never listed: its members reach the agent."""
+    from provisa.security.rights import is_meta_role_id
+
+    return [role for role in roles if not is_meta_role_id(role)]
+
+
 def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
     """The agent as a stored one is read, over ``domains`` and granted to ``roles``."""
     return {
         "name": NAME,
         "domain_id": DOMAIN,
-        "roles": list(roles),
+        "roles": _granted_to(roles),
         "purpose": _PURPOSE,
         "contract": _CONTRACT,
         "other_domains": [d for d in domains if d != DOMAIN],
@@ -151,7 +159,7 @@ def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
 
 def ref(roles: Iterable[str]) -> tuple[str, str, tuple[str, ...]]:
     """The agent as an entitlement list can name it (``repositories.agent.refs``)."""
-    return NAME, DOMAIN, tuple(roles)
+    return NAME, DOMAIN, tuple(_granted_to(roles))
 
 
 async def _shipped(conn: "Connection", roles: Iterable[str]) -> dict[str, Any]:

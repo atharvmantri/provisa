@@ -63,6 +63,7 @@ import { LiveView } from "./LiveView";
 import { useDrawnPage } from "./useDrawnPage";
 import { LANGUAGE_NAMES } from "./languages";
 import { ImageSourceFields } from "./ImageSourceFields";
+import { RolesField } from "./RolesField";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
@@ -73,6 +74,7 @@ import {
   resultsFor,
   retyped,
   startValue,
+  withChosen,
 } from "./agentDraft";
 
 export interface AgentFieldChoices {
@@ -84,16 +86,13 @@ export interface AgentFieldChoices {
   roleNodes: readonly RoleNode[];
 }
 
+const same = (id: string) => ({ id, label: id });
+
 interface FieldsProps {
   agent: AgentDefinition;
   onChange: (change: Partial<AgentDefinition>) => void;
   choices: AgentFieldChoices;
 }
-
-const same = (id: string) => ({ id, label: id });
-/** The choices with what is already chosen among them, so nothing chosen is hidden. */
-const withChosen = (choices: string[], chosen: string[]) =>
-  [...new Set([...choices, ...chosen])].map(same);
 
 /** What an agent must have to exist: its name, domain and roles. */
 export function AgentEssentials({
@@ -129,15 +128,12 @@ export function AgentEssentials({
           data-testid="agent-domain"
         />
       </FormField>
-      <FormField size="medium" hint={t("agents.rolesHint")}>
-        <MultiSelect
-          label={t("agents.roles")}
-          required
-          options={withChosen(choices.roles, agent.roles)}
-          value={agent.roles}
-          onChange={(roles) => onChange({ roles })}
-        />
-      </FormField>
+      <RolesField
+        value={agent.roles}
+        onChange={(roles) => onChange({ roles })}
+        choices={choices.roles}
+        roles={choices.roleNodes}
+      />
     </>
   );
 }
