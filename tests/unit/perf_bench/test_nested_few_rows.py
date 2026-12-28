@@ -226,7 +226,7 @@ def test_the_tables_of_the_draws(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert nr.main(["--busy", *busy, "--few", *few]) == 0
     said = capsys.readouterr().out
     assert "Rounds: busy 3, few rows 3." in said
-    assert "| zone_trips_10 | 2 | pickups | 3 | 6.0 | 9 |" in said
+    assert "| zone_trips_10 | 2 | pickups | 3 | 6.00 | 9 |" in said
     assert "| Hasura | few rows | 1 | 1 | 0 | 0 | 1 |" in said
     assert "few rows: Hasura PG CPU ms" in said
     assert "| zone_trips_10 | busy | Provisa | 1 | no | 0.50 (0.50 to 0.50) |" in said
