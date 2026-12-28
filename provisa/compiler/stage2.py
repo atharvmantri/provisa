@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from contextvars import ContextVar
 import dataclasses
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -2610,8 +2611,22 @@ def _items_starred(select: exp.Expr, star: exp.Expr) -> list[exp.Expr] | None:  
     return None if of and not covered else covered
 
 
+#: While :func:`bind_fields` reads a tree it does not change, the output columns of each query in
+#: it, by the query's id: a CTE every reference of a wide statement asks about is read once.
+_QUERY_COLUMNS: ContextVar[dict[int, Columns] | None] = ContextVar("_QUERY_COLUMNS", default=None)
+
+
 def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
     """The output columns of ``query`` (see :func:`_item_columns`), a write's what it returns."""
+    read = _QUERY_COLUMNS.get()
+    if read is None or names_of is None:
+        return _read_query_columns(query, names_of)
+    if id(query) not in read:
+        read[id(query)] = _read_query_columns(query, names_of)
+    return read[id(query)]
+
+
+def _read_query_columns(query: exp.Expr, names_of: _NamesOf | None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
     joined = False
     while isinstance(query, exp.Subquery):
         joined = joined or bool(query.args.get("joins"))
@@ -3093,6 +3108,20 @@ def bind_fields(
         renamed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
         return name.lower() in held or any(c.name.lower() == name.lower() for c in renamed or [])
 
+    token = _QUERY_COLUMNS.set({})
+    try:
+        _bind_fields(tree, gov_ctx, structured, holds, table_id)
+    finally:
+        _QUERY_COLUMNS.reset(token)
+
+
+def _bind_fields(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    structured: bool,
+    holds: Callable[[exp.Expr, str], bool | None],  # pyright: ignore[reportPrivateImportUsage]
+    table_id: Callable[[exp.Expr], int | None],  # pyright: ignore[reportPrivateImportUsage]
+) -> None:
     for col, shown in shown_to_each(tree):
         parts = [p for k in ("catalog", "db", "table", "this") if (p := col.args.get(k))]
         if len(parts) < 2 or col.meta.get(_GOVERNED) or _inside_governed(col):
@@ -3121,6 +3150,10 @@ def bind_fields(
                 read.meta[_FIELD_OF] = True
         elif len(parts) == 2:
             read.meta[_STAR_OF_FIELDS] = True
+        # The tree changed: a query's columns are read anew.
+        known_columns = _QUERY_COLUMNS.get()
+        assert known_columns is not None  # set by bind_fields for this loop
+        known_columns.clear()
 
 
 def _write_fields_back(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
