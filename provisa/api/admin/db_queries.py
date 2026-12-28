@@ -136,6 +136,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "mdm_mapping, "  # REQ-2281: whether entity builds read it as an MDM's crosswalk
         f"{HOOKED_SOURCE} AS source_approval_hook, "  # ... and for its source's every table
         "read_wait, "  # REQ-2224: what a read does with nothing landed
+        "freshness_gate, "  # REQ-860: its own freshness guarantee, NULL = its source's
         "query_template, "  # REQ-1668/1683/1980: the query a query-API or pipeline table runs
         # REQ-2109: what a bitemporal table maps, and the refresh interval and allowed lateness
         # of the version log of one updated in place (bitemporal_capture).
