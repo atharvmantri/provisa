@@ -26,7 +26,9 @@
 }
 .provisa-loader .pl-arc {
   stroke-linecap: round;
-  stroke-dasharray: 32 68;
+  /* 45% of the ring (162deg): the stem covers about 130deg of the bowl's left side in the same
+     colour, so a shorter arc vanished into it once a turn. */
+  stroke-dasharray: 45 55;
   transform-box: view-box;
   transform-origin: 52px 35px;
 }
