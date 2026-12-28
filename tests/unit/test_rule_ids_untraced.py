@@ -19,7 +19,9 @@ Live, term 1 is "zeta" and 2 "alpha"; in the commit, 1 is "alpha" and 2 "zeta"."
 
 from __future__ import annotations
 
+import duckdb
 import pytest
+import sqlglot
 
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.compiler.rls import RuleNameUnanswered
@@ -408,3 +410,90 @@ async def test_a_view_on_no_governed_relation_is_answered_at_no_time(
     for as_of in (None, _default("as_of")):
         with pytest.raises(GovernanceRefused, match=refused):
             await stood.rows("compiled", _VIEW, as_of)
+
+
+async def test_a_values_fields_no_engine_reads_are_refused_at_an_instant(
+    stand,  # noqa: F811
+    commit,  # noqa: F811
+):
+    stood = stand("versioned", on=APPROVED, rule=_IS_2, glossary="read", book=True)
+    fields = f"SELECT d.s.*, d.name FROM (SELECT STRUCT_PACK(id := t.id) AS s, t.name {_F}) AS d"
+    _define(stood, _held("e.id", f"FROM ({fields}) AS e", "e"))
+    with pytest.raises(duckdb.ParserException):
+        await stood.rows("compiled", _VIEW)
+    await _refused(stood, _VIEW)
+
+
+_OTHER_CASE = (
+    "SELECT CASE WHEN \"T\".name = 'alpha' THEN 100 ELSE 200 END "
+    'FROM ontology._terms AS "T" WHERE t.id = 2'
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        # Governance gives the view the columns it names: a pattern matches no id among them.
+        (f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS('^id$') = 2", "No matching columns"),
+        (
+            _held("d.k", f"FROM (SELECT t.name, COLUMNS('^id$') AS k {_F}) AS d", "d"),
+            "No matching columns",
+        ),
+        (
+            f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS(* EXCLUDE (name, status, term_domains)) = 2",
+            "empty set of columns",
+        ),
+        (
+            f"SELECT {_n()}, {_R} {_F} ORDER BY COLUMNS('^id$') DESC LIMIT 1",
+            "No matching columns",
+        ),
+        # Lowering names "T" apart from t, which is the book: its id is 2 for both terms.
+        (f"SELECT ({_OTHER_CASE}) AS id, {_R} FROM sales.book AS t LIMIT 1", "More than one row"),
+        (
+            f"SELECT x.n AS id, {_R} FROM (SELECT ({_OTHER_CASE}) AS n "
+            "FROM (SELECT b.id FROM sales.book AS b WHERE b.id = 2) AS t) AS x",
+            "More than one row",
+        ),
+    ],
+)
+async def test_a_view_that_reads_no_id_is_the_engines_to_answer(
+    stand,  # noqa: F811
+    commit,  # noqa: F811
+    body,
+    error,
+):
+    stood = _with_book(stand("versioned", on=APPROVED, rule=_IS_R, glossary="read", book=True))
+    _define(stood, body)
+    for as_of in (None, _default("as_of")):
+        with pytest.raises(duckdb.Error, match=error):
+            await stood.rows("compiled", _VIEW, as_of)
+
+
+async def test_an_id_matched_as_text_is_refused_at_an_instant(stand, commit):  # noqa: F811
+    stood = stand("versioned", on=REFS, rule="term_id SIMILAR TO '2'", glossary="read")
+    with pytest.raises(duckdb.BinderException, match="regexp_full_match"):
+        await stood.rows("compiled", _REFS)
+    await _refused(stood, _REFS)
+
+
+@pytest.mark.parametrize("compared", ["#1 = 2", "#2 = 2"])
+def test_an_output_by_number_is_no_expression(compared):
+    with pytest.raises(sqlglot.errors.ParseError):
+        sqlglot.parse_one(f"SELECT 1 WHERE {compared}", read="postgres")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "COLUMNS('^id$') = 2",
+        "COLUMNS('^custId$') = 2 AND region = 'x'",
+        "COLUMNS(*)::text = '2'",
+        "id = 2",
+    ],
+)
+def test_a_rule_on_columns_by_a_pattern_is_saved(rule):
+    """A read without an instant answers it."""
+    from provisa.compiler.rls_validate import validate_rls_predicate
+    from tests.unit.test_rls_validate import ORDERS, PLAIN_NAMING, REGISTRY
+
+    assert validate_rls_predicate(rule, [ORDERS], REGISTRY, naming=PLAIN_NAMING) is None

@@ -101,6 +101,10 @@ _ANSWERED = [
     ),
     ("SELECT t.name AS id, t.status AS id_1 FROM _terms AS t", "s.id_1='a'"),
     (
+        "SELECT x.name FROM _terms AS t, LATERAL (SELECT b.name FROM book AS b WHERE b.id=2) AS x",
+        "s.name='a'",
+    ),
+    (
         "WITH RECURSIVE c AS (SELECT t.name, 0 AS n FROM _terms AS t UNION ALL SELECT c.name, c.n+1 FROM c WHERE c.n<5) SELECT c.name FROM c WHERE c.n=1",
         "s.name='a'",
     ),
@@ -247,6 +251,36 @@ _REFUSED = [
     ),
     (
         "SELECT b.name FROM book AS b WHERE EXISTS (SELECT 1 FROM (SELECT t AS b FROM _terms AS t) AS d WHERE b.id=2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT x.id FROM book AS b, LATERAL (SELECT b.* FROM (SELECT t AS b FROM _terms AS t) AS d) AS x",
+        "s.id=2",
+    ),
+    (
+        "SELECT x.id_1 FROM book AS b, LATERAL (SELECT b.*, 3 AS id, 'x' AS id_1 FROM (SELECT t AS b FROM _terms AS t) AS d) AS x",
+        "s.id_1=2",
+    ),
+    (
+        "SELECT x.id FROM (SELECT d.b.* FROM (SELECT t AS b FROM _terms AS t) AS d, book AS b) AS x",
+        "s.id=2",
+    ),
+    (
+        "SELECT x.id FROM (SELECT (d.b).* FROM (SELECT t AS b FROM _terms AS t) AS d, book AS b) AS x",
+        "s.id=2",
+    ),
+    (
+        "SELECT d.name FROM (SELECT STRUCT_PACK(s := t) AS w, t.name FROM _terms AS t) AS d, book AS s WHERE w.s.id=2",
+        "s.name='a'",
+    ),
+    # A relation an engine finds by its name in another letter case.
+    ('SELECT (SELECT "T".name FROM _terms AS "T" WHERE t.id=2) AS n FROM book AS t', "s.n='a'"),
+    (
+        'SELECT (SELECT MAX(x.name) FROM (SELECT t.* FROM _terms AS "T") AS x WHERE x.id=2) AS n FROM book AS t',
+        "s.n='a'",
+    ),
+    (
+        'WITH "C" AS (SELECT t.id, t.name FROM _terms AS t) SELECT c.name FROM c WHERE c.id=2',
         "s.name='a'",
     ),
     # A recursive CTE gives the next turn its columns in any order.
