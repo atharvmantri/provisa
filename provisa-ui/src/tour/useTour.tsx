@@ -183,7 +183,7 @@ function cleanupPrep(): void {
   } catch {
     /* ignore */
   }
-  restoreOwnAnswer();
+  void restoreOwnAnswer();
 }
 
 // Step index the tour was on when dismissed early (X / Esc / backdrop). Lets the next launch pick

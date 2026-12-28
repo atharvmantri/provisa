@@ -290,16 +290,13 @@ export const drawnInBox = (block: AgentBlock, layout: AgentBlock[]): boolean =>
 
 export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlock[] }) {
   const { t } = useTranslation();
-  const [question, setQuestion] = useState("");
-  const [values, setValues] = useState<Record<string, AgentValue>>(() =>
-    Object.fromEntries(of.ask.map((v) => [v.name, v.default])),
-  );
+  const { question, values } = of.typed;
   const missing = of.ask.some((v) => v.required && !given(values[v.name]));
   const mayAsk = !of.held && question.trim() !== "" && !missing;
   const ask = () => {
     if (!mayAsk) return;
     of.onAsk(questionWith(question, of.ask, values));
-    setQuestion("");
+    of.onTyped({ question: "", values });
   };
   return (
     <Paper withBorder radius="lg" className="nl-ask" data-testid="agent-question-box">
@@ -312,7 +309,7 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
         autosize
         minRows={2}
         maxRows={8}
-        onChange={(e) => setQuestion(e.currentTarget.value)}
+        onChange={(e) => of.onTyped({ question: e.currentTarget.value, values })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -328,7 +325,7 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
               key={v.name}
               {...v}
               value={values[v.name]}
-              onChange={(value) => setValues((held) => ({ ...held, [v.name]: value }))}
+              onChange={(value) => of.onTyped({ question, values: { ...values, [v.name]: value } })}
             />
           ))}
         </Group>

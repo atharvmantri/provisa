@@ -65,9 +65,10 @@ def outlive_deadline() -> None:
 
 
 async def stream_document(send_body: Callable[[], Awaitable[None]]) -> None:
-    """Send a streamed GraphQL document (REQ-2399) with ``send_body``. When the request's deadline
-    passes while it streams, the document ends itself, well formed at status 200: the open list
-    closed and the timeout in its errors (REQ-1905, amended 2026-12-22; ``cache.parts``). The
+    """Send with ``send_body`` a streamed answer that ends itself, well formed at status 200, when
+    the request's deadline passes while it streams (REQ-1905). A GraphQL document (REQ-2399) closes
+    its open list and names the timeout in its errors (amended 2026-12-22; ``cache.parts``); a text
+    search ends with its error message (amended 2026-12-24; ``data.text_search_stream``). The
     connection is never left with an unterminated body.
 
     So nothing is raised into the body: the thread's shield is held while it is sent, and the
