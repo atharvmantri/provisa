@@ -25,6 +25,7 @@ call is refused until one is named).
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Annotated
@@ -300,26 +301,64 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     """The agent the chat of ``body`` is with (REQ-2465), None for Polly's. ``agent`` names it, and
     whether the caller may chat with it is asked with every message; ``showing`` is what its results
     show now, as the last version of them said, and ``values`` the page values its filters are set
-    to."""
-    from provisa.agents.chat_page import AgentTurn
+    to. ``context`` (REQ-2468) is what the application the chat is embedded in says of its screen:
+    data to the model."""
+    from provisa.agents.as_command import asked_of
+    from provisa.agents.chat_page import CONTEXT_LIMIT, AgentTurn
+    from provisa.agents.contract import QUESTION, contract_of
     from provisa.api.admin.agents_admin import agent_to_chat_with
 
     name, showing, values = body.get("agent"), body.get("showing"), body.get("values")
+    given = body.get("asked")
+    context = body.get("context")
     if name is None:
+        if context is not None:
+            raise HTTPException(status_code=400, detail="context is told to an agent: name it")
         return None
     if not isinstance(name, str) or not all(
-        v is None or isinstance(v, dict) for v in (showing, values)
+        v is None or isinstance(v, dict) for v in (showing, values, given)
     ):
         raise HTTPException(
             status_code=400,
-            detail="agent is an agent's name, and showing and values are objects",
+            detail="agent is an agent's name, and showing, values and asked are objects",
         )
-    turn = AgentTurn(await agent_to_chat_with(request, name), showing, values)
+    if context is not None and len(json.dumps(context, ensure_ascii=False)) > CONTEXT_LIMIT:
+        raise HTTPException(
+            status_code=413, detail=f"context is over {CONTEXT_LIMIT} characters: send less of it"
+        )
+    served = await agent_to_chat_with(request, name)
+    # REQ-2479: a message sent with the values of the agent's ask starts it with them, and one with
+    # a fixed plan runs its steps; a message without them is a question of the chat.
+    asked = (
+        None
+        if given is None
+        else {
+            QUESTION: _question(body),
+            **asked_of(contract_of(served.agent), name, given, served.domains),
+        }
+    )
+    turn = AgentTurn(served, showing, values, context=context, asked=asked)
     try:
         turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return turn
+
+
+def _question(body: dict) -> str:
+    """The person's last message of ``body``, the question an agent started with its ask's values
+    answers (REQ-2479)."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        raise HTTPException(status_code=400, detail="messages is a list")
+    said = [
+        m["content"]
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str)
+    ]
+    if not said:
+        raise HTTPException(status_code=400, detail="asked goes with a question the person wrote")
+    return said[-1]
 
 
 class _ChatStream(StreamingResponse):  # REQ-2470
@@ -349,13 +388,21 @@ async def mcp_chat(request: Request):  # REQ-1008
     the SAME trust boundary the admin GraphQL mutations do, not the bare role string.
     """
     require_capability_request(request, "chat")  # REQ-2469
-    import json as _json
-
+    from provisa.agents.embedding import CHAT_FORMAT
     from provisa.api.app import state
     from provisa.api.mcp.chat import run_chat
 
+    # REQ-2468: the role is the verified one, never one the body names.
+    role = getattr(request.state, "role", None)
+    if not role:
+        raise HTTPException(status_code=401, detail="authenticated role required")
     body = await request.json()
-    role = getattr(request.state, "role", None) or body.get("role") or ""
+    # One that names no format was written for the first and only one.
+    if body.get("format", CHAT_FORMAT) != CHAT_FORMAT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"this server speaks chat format {CHAT_FORMAT}, not {body['format']!r}",
+        )
     messages = body.get("messages") or []
     current_route = body.get("current_route") or None  # REQ-1800
     domains = _selected_domains(body)
@@ -388,10 +435,10 @@ async def mcp_chat(request: Request):  # REQ-1008
             )
             async with contextlib.aclosing(turn) as events:
                 async for event in events:
-                    yield f"data: {_json.dumps(event)}\n\n"
+                    yield f"data: {json.dumps(event)}\n\n"
         except (PermissionError, ValueError) as exc:
-            yield f"data: {_json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
         except Exception as exc:  # noqa: BLE001 - surface any LLM/transport failure to the client
-            yield f"data: {_json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
 
     return _ChatStream(_events())

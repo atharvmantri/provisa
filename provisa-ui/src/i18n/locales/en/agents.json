@@ -4,7 +4,6 @@
     "filter": "Filter agents…",
     "new": "Agent",
     "newHelp": "Define an agent: its domain, who may use it, and what it is told.",
-    "all": "All agents",
     "none": "There is no agent you may use yet.",
     "noneMatch": "No agent matches the filter.",
     "clearFilter": "Clear the filter",
@@ -235,6 +234,9 @@
     "image_measure": "Column with the number",
     "imageCommand": "Command",
     "imageCommandHint": "One of the agent's commands, which returns an image.",
-    "widget_image": "Image"
+    "widget_image": "Image",
+    "shippedNote": "Provisa ships this agent as an example, so it cannot be changed. Duplicate it to make your own.",
+    "sites": "Sites it may be embedded in",
+    "sitesHelp": "One address on each line, such as https://app.example.com. With none listed, no other site can show it."
   }
 }

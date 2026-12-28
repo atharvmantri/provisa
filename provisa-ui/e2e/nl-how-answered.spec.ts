@@ -84,6 +84,11 @@ for (const width of [1280, 1900]) {
     await page.goto("/nl"); // the old address leads to the agent's page
     await expect(page).toHaveURL(/\/agents\/ask_your_data$/);
     await expect(page.getByRole("button", { name: QUESTION })).toBeVisible();
+    const [back, title] = [
+      await page.getByTestId("back-to-agents").boundingBox(),
+      await page.getByRole("heading", { level: 1 }).boundingBox(),
+    ];
+    expect(back!.y + back!.height).toBeLessThanOrEqual(title!.y + 1);
     await shot("ask-empty");
     const asked = page.waitForRequest(
       (r) => new URL(r.url()).pathname === "/admin/mcp/chat" && r.method() === "POST",
@@ -110,6 +115,20 @@ for (const width of [1280, 1900]) {
       await how.boundingBox(),
     ];
     expect(howBox!.x).toBeGreaterThanOrEqual(answerBox!.x + answerBox!.width);
+
+    // Closed, it leaves a bar at the side and the answer takes its width; it stays closed.
+    await page.getByTestId("agent-explanation-close").click();
+    await expect(how).toHaveCount(0);
+    const bar = await page.getByTestId("agent-explanation-open").boundingBox();
+    const wide = await card.boundingBox();
+    expect(bar!.width).toBeLessThan(40);
+    expect(bar!.x).toBeGreaterThanOrEqual(wide!.x + wide!.width);
+    expect(wide!.width).toBeGreaterThan(answerBox!.width * 1.5);
+    await shot("ask-side-closed");
+    await page.reload();
+    await expect(page.getByTestId("agent-explanation-open")).toBeVisible();
+    await page.getByTestId("agent-explanation-open").click();
+    await expect(how).toBeVisible();
 
     await card.getByTestId("agent-answer-view").getByText("Table").click();
     await expect(card.getByRole("cell", { name: "Desk" })).toBeVisible();

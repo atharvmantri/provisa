@@ -28,6 +28,8 @@ mod json;
 #[cfg(unix)]
 mod sending;
 #[cfg(unix)]
+mod sparql;
+#[cfg(unix)]
 mod sql;
 #[cfg(unix)]
 mod stats;
@@ -42,7 +44,7 @@ pub mod sessions;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
-    param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
+    param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Hold, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
     Teller, Thrown, Untold, Unwritten, Why, Writing,
 };
 #[cfg(unix)]

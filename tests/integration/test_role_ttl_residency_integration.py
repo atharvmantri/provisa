@@ -167,6 +167,7 @@ def _state(db: Database, backend: _Backend) -> SimpleNamespace:
         region=None,
         landing_filter=None,  # REQ-2062: as the Table model's default, no predicate on landing
         read_wait=None,  # REQ-2224: as the Table model's default, a read waits for the landing
+        freshness_gate=None,
     )
     engine = SimpleNamespace(
         engine=SimpleNamespace(

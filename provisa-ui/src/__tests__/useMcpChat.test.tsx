@@ -37,9 +37,7 @@ describe("useMcpChat current_route", () => {
         "analyst",
         {
           navigate: vi.fn(),
-          confirm: vi.fn(),
           runMutation: vi.fn(),
-          presentChoice: vi.fn(),
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),
@@ -67,9 +65,7 @@ describe("useMcpChat current_route", () => {
     const { result } = renderHook(() =>
       useMcpChat("analyst", {
         navigate: vi.fn(),
-        confirm: vi.fn(),
         runMutation: vi.fn(),
-        presentChoice: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
@@ -109,9 +105,7 @@ describe("useMcpChat streaming text accumulation", () => {
     const { result } = renderHook(() =>
       useMcpChat("analyst", {
         navigate: vi.fn(),
-        confirm: vi.fn(),
         runMutation: vi.fn(),
-        presentChoice: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
@@ -136,9 +130,7 @@ describe("useMcpChat tool strip", () => {
     renderHook(() =>
       useMcpChat("analyst", {
         navigate,
-        confirm: vi.fn(),
         runMutation: vi.fn(),
-        presentChoice: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
@@ -242,9 +234,7 @@ describe("useMcpChat history", () => {
       ({ role }) =>
         useMcpChat(role, {
           navigate,
-          confirm: vi.fn(),
           runMutation: vi.fn(),
-          presentChoice: vi.fn(),
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),

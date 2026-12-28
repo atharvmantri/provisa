@@ -80,7 +80,7 @@ COLUMN_FIELDS = (
 TABLE_FIELDS = (
     "id version sourceId domainId schemaName tableName alias description watermarkColumn changeSignal "
     "probeQuery probeType viewSql dqContract profilerSourceId queryTemplate fileGlob "
-    "sourceFileColumn importSet arguments landingFilter readWait loadProtected offPeakWindow "
+    "sourceFileColumn importSet arguments landingFilter readWait freshnessGate loadProtected offPeakWindow "
     "offPeakTz "
     "materialize mvRefreshInterval mvDebounceQuiet mvDebounceMaxDelay pushDebounceQuiet "
     "pushDebounceMaxDelay mvConsistency mvPreprocess mvHoldOnFailingChecks businessKey "
@@ -119,6 +119,7 @@ _TABLE_AS_IS = (
     "schemaName",
     "tableName",
     "readWait",
+    "freshnessGate",
     "loadProtected",
     "offPeakWindow",
     "offPeakTz",

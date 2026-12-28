@@ -164,6 +164,21 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("agent-update")).toHaveCount(2);
     await shot("agent-chat");
 
+    // The shipped agent is there to be read, with its page drawn, and copied (REQ-2465).
+    await page.goto(`/commands?command=${encodeURIComponent("agent:ask_your_data")}`);
+    await expect(page.getByTestId("agent-shipped")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("agent-edit")).toHaveCount(0);
+    await shot("shipped-read");
+    for (const section of ["instructions", "page"]) {
+      await page.getByTestId(`agent-section-${section}`).click();
+      if (section === "page") {
+        await expect(
+          page.getByTestId("agent-live-view").getByTestId("agent-question-box"),
+        ).toBeVisible();
+      }
+      await shot(`shipped-read-${section}`);
+    }
+
     await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
     await expect(page.getByTestId("agent-read")).toBeVisible({ timeout: 60_000 });
     await shot("agent-read");
