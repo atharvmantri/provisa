@@ -344,8 +344,11 @@ def test_each_list_is_read_where_its_rows_are(server, matched, route):  # noqa: 
     """The tests above read each source directly, and the engine where the rows are of two."""
     for shape, _, test in _TESTS:
         query = shape.format(m=matched, t=test) + " RETURN t.id AS id"
-        if "collect" not in shape:  # a list collected is read where its rows are
-            assert _route(server, query, {"v": [1], "w": [2]}) == route, query
+        if "$" not in shape + test:
+            # A list the statement alone writes stays a column, which SQLite holds none of: the
+            # engine reads it (given_lists).
+            continue
+        assert _route(server, query, {"v": [1], "w": [2]}) == route, query
 
 
 @pytest.mark.parametrize(("matched", "route"), _ROUTES)

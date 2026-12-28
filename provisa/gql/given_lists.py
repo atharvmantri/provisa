@@ -48,23 +48,22 @@ class _NotInlined(Exception):
 
 
 def _given_list(expr: CypherExpr, params: dict[str, Any]) -> bool:
-    """Whether ``expr`` is a list built of the client's parameters and written values alone, by
-    ``+``: each parameter a list or null, and one of them, or a written list, there. A null is
-    held as the list it stands for, which reads it as null."""
-    listed = False
+    """Whether ``expr`` is a list built of the client's parameters, and lists the statement writes,
+    by ``+``: one parameter at least, each a list or null. A null is held as the list it stands
+    for, which reads it as null. A list the statement alone writes stays held as it is: one of
+    several types is held as JSON, its items read by their kinds."""
+    given = False
     for node in walk(expr):
         if isinstance(node, Parameter):
             if node.name not in params or not isinstance(params[node.name], (list, type(None))):
                 return False
-            listed = True
-        elif isinstance(node, ListLiteral):
-            listed = True
+            given = True
         elif isinstance(node, Binary):
             if node.op != "+":
                 return False
-        elif not isinstance(node, (Literal, Paren)):
+        elif not isinstance(node, (ListLiteral, Literal, Paren)):
             return False
-    return listed
+    return given
 
 
 def _replaced(value: Any, given: dict[str, CypherExpr]) -> Any:
