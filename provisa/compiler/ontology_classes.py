@@ -201,6 +201,7 @@ def _row(term_id: int, name: str, columns: list[dict], bindings: list[dict]) -> 
         "pagination": None,
         "landing_filter": None,
         "read_wait": None,
+        "freshness_gate": None,
         "query_template": None,
         "business_key": None,
         "valid_time": None,
