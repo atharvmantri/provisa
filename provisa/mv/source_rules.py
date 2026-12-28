@@ -260,6 +260,7 @@ class _Copier:
             SourceMasks,
             copied_masks,
             hidden_roles_removed,
+            stated_over,
         )
 
         if table_id in self.settled:
@@ -280,13 +281,7 @@ class _Copier:
                 of_sources = copied_masks(
                     given, column["data_type"], carried=carried, chain_of=self.chain_of
                 )
-                # What the registration states itself is kept where it is as strict.
-                started = copied_masks(
-                    [own, SourceMasks(tuple(of_sources), column["data_type"])],
-                    column["data_type"],
-                    carried=True,
-                    chain_of=self.chain_of,
-                )
+                started = stated_over(own, of_sources, chain_of=self.chain_of)
                 alone = copied_masks(
                     [own], column["data_type"], carried=True, chain_of=self.chain_of
                 )

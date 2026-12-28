@@ -12,8 +12,9 @@
 
 A view declared materialized is judged by its own rules (REQ-1922). When it is created, each column
 starts with the masks of the source columns it comes from. Every reader the copy is read by is
-masked at least as its sources mask it: by the one mask where one applies, completely where two
-differ, where the column computes with what is masked, or where the mask does not fit its type. A
+masked where its sources mask it: by the one mask where one applies, completely where two differ,
+where the column computes with what is masked, or where the mask does not fit its type. A mask the
+view's registration states for a reader is its owner's choice, and stands (:func:`stated_over`). A
 column rule reaching a source (REQ-2278) is written out as entries, since it does not reach the
 view: only the view's own list is read."""
 
@@ -139,6 +140,29 @@ def copied_masks(
     for source in sources:
         read = _both(read, _read_of(source, chain_of), _stricter, chain_of)
         read = _pruned(read, chain_of)
+    return _written(read, data_type, carried, chain_of)
+
+
+def stated_over(
+    stated: SourceMasks, copied: Sequence[dict], *, chain_of: Callable[[str], list[str]]
+) -> list[dict]:
+    """The mask list of a view's column whose registration states masks of its own: a reader those
+    mask is masked as they say, its owner's choice; any other as the sources' ``copied`` list
+    does."""
+    of_sources = _read_of(SourceMasks(tuple(copied), stated.data_type), chain_of)
+    read = _both(
+        _read_of(stated, chain_of),
+        of_sources,
+        lambda own, copy: copy if own is None else own,
+        chain_of,
+    )
+    return _written(_pruned(read, chain_of), stated.data_type, True, chain_of)
+
+
+def _written(
+    read: _Read, data_type: str, carried: bool, chain_of: Callable[[str], list[str]]
+) -> list[dict]:
+    """``read`` as the mask list of a column of ``data_type``."""
     if all(reading is None for _to, reading in read):
         return []
     fitted: _Read = []

@@ -23,7 +23,12 @@ import pytest
 
 from provisa.core.models import MaskEntry
 from provisa.security.column_rules import FLOOR
-from provisa.security.copied_masks import SourceMasks, copied_masks, hidden_roles_removed
+from provisa.security.copied_masks import (
+    SourceMasks,
+    copied_masks,
+    hidden_roles_removed,
+    stated_over,
+)
 from provisa.security.inheritance import holds_entry
 from provisa.security.masking import MaskingRule, MaskType, full_mask, masks_report, resolve
 
@@ -89,6 +94,18 @@ def test_two_sources_mask_whoever_either_masks(one, other) -> None:
         a, b = (resolve(LISTS[n], reader, "varchar") for n in (one, other))
         expected = a or b if a is None or b is None else a if a == b else _full()
         assert resolve(copy, reader, "varchar") == expected, reader
+
+
+@pytest.mark.parametrize(("stated", "source"), list(product(LISTS, LISTS)))
+def test_a_mask_the_view_states_stands_and_its_sources_mask_whoever_it_does_not(
+    stated, source
+) -> None:
+    copied = _copied(LISTS[source], carried=False)
+    own = SourceMasks(tuple(LISTS[stated]), "varchar")
+    started = stated_over(own, copied, chain_of=CHAINS.__getitem__)
+    for reader in READERS:
+        mine, theirs = (resolve(masks, reader, "varchar") for masks in (LISTS[stated], copied))
+        assert resolve(started, reader, "varchar") == (mine or theirs), reader
 
 
 @pytest.mark.parametrize("name", LISTS)

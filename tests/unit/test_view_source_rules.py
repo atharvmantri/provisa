@@ -260,6 +260,14 @@ async def test_a_stricter_mask_the_registration_states_is_kept_as_stated(conn):
     assert await _reads(conn, "mail", "email", "steward") == "gone"
 
 
+async def test_a_mask_the_registration_states_stands_on_a_computed_column(conn):
+    own = [{"to": ["reader"], "mask": {"type": "constant", "value": "withheld"}}, {"mask": None}]
+    sql = "SELECT upper(email) AS shout FROM sales.customers"
+    await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("shout", own))]))
+    assert await _reads(conn, "mail", "shout", "reader") == "withheld"
+    assert await _reads(conn, "mail", "shout", "steward") == "abc"
+
+
 async def test_a_column_that_cannot_be_placed_takes_the_masks_of_every_table_read(conn):
     sql = "SELECT x.* FROM sales.customers c, unnest(some_function(c)) AS x"
     await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("whatever"))]))
