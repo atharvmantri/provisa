@@ -27,7 +27,7 @@ import { ResultTable } from "../../pages/nl/ResultTable";
 import type { BlockProps } from "../../pages/agents/AgentBlocks";
 import { readable } from "../../pages/agents/agentPage";
 import { TypedValueInput } from "../../pages/agents/TypedValueInput";
-import { boundValues, filtersOf, sourceOf, type PageFilter } from "./pageValues";
+import { chartKept, boundValues, filtersOf, sourceOf, type PageFilter } from "./pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "./RowsChart";
 import "./agentWidgets.css";
 
@@ -144,7 +144,13 @@ function OwnRowsCard({
 export function OwnChart(props: BlockProps) {
   return (
     <OwnRowsCard {...props}>
-      {(r) => <RowsChart result={r} tableSwitch={props.block.parameters.table_switch === true} />}
+      {(r) => (
+        <RowsChart
+          result={r}
+          tableSwitch={props.block.parameters.table_switch === true}
+          {...chartKept(props.of, props.block)}
+        />
+      )}
     </OwnRowsCard>
   );
 }
