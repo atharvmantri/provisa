@@ -31,11 +31,9 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.test_approval_hook_every_transport import (
-    _READERS,
     _REASON,
     _ROLE,
     _SEED,
-    _refusal,
     deployments,  # noqa: F401 - the module's fixture
     policy,  # noqa: F401 - the module's fixture
     served_policy,  # noqa: F401 - the module's fixture
@@ -43,7 +41,7 @@ from tests.integration.test_approval_hook_every_transport import (
     source,  # noqa: F401 - the module's fixture
 )
 from tests.integration.test_row_filter_every_transport import _http
-from tests.integration.test_write_admission_every_surface import _SURFACES, _copy_in
+from tests.integration.test_write_admission_every_surface import _SURFACES, _copy_in, _pgwire
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -127,11 +125,35 @@ def log(server):  # noqa: F811
 _ONE_DENIAL = [(403, _ROLE, True)]
 
 
-@pytest.mark.parametrize("transport", ["graphql", "sql_http", "pgwire"])
+def _read_graphql(boot) -> str:
+    status, body = _http(boot, _ROLE, "POST", "/data/graphql", {"query": "{ s__orders { id } }"})
+    assert status == 403, (status, body)
+    return body
+
+
+def _read_sql_http(boot) -> str:
+    status, body = _http(boot, _ROLE, "POST", "/data/sql", {"sql": "SELECT id FROM sales.orders"})
+    assert status == 403, (status, body)
+    return body
+
+
+def _read_pgwire(boot) -> str:
+    import psycopg
+
+    with _pgwire(boot, _ROLE) as conn, pytest.raises(psycopg.Error) as refused:
+        conn.execute("SELECT id FROM sales.orders")
+    return str(refused.value)
+
+
+#: Each read sent once: a refusal per request.
+_ONE_READ = {"graphql": _read_graphql, "sql_http": _read_sql_http, "pgwire": _read_pgwire}
+
+
+@pytest.mark.parametrize("transport", sorted(_ONE_READ))
 def test_a_read_the_hook_denies_is_one_denial(server, policy, log, transport):  # noqa: F811
     audit = log()
     policy.deny()
-    assert _REASON in _refusal(_READERS[transport], server)
+    assert _REASON in _ONE_READ[transport](server)
     assert audit.outcomes(1) == _ONE_DENIAL
 
 
