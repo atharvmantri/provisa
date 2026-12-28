@@ -19,6 +19,7 @@ from dataclasses import replace
 
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import unregistered
@@ -317,6 +318,32 @@ def test_an_untagged_session_reads_no_labels_relation(s):
     s.run("MATCH (p:Person {id: 1}) SET p:Star")
     s.run("MATCH (p:Star) REMOVE p:Star")
     assert all(r["l"] == ["Person"] for r in s.run("MATCH (p:Person) RETURN labels(p) AS l"))
+
+
+@pytest.mark.parametrize(
+    "walk",
+    [
+        "MATCH (a)-[x]->(b) RETURN labels(a), labels(b)",
+        "MATCH (a)-[x]-(b) RETURN labels(a), labels(b)",
+        "MATCH (n) RETURN labels(n)",
+    ],
+)
+def test_a_type_the_session_tags_none_of_reads_no_labels_relation(s, walk):
+    """REQ-2176: the labels of a model node of a type the session gives no tag are its type's
+    alone, read without the session's labels relation: with Person tagged, only a Person end looks
+    its tags up, so a read over many types (the catalog's) does not look up each of their rows."""
+    s.run("MATCH (p:Person {id: 1}) SET p:Star")
+    sql = s.sql(walk)
+    # A lookup gathers the labels the session gives one node: ARRAY_AGG over its labels relation.
+    lookups = [
+        q
+        for q in sqlglot.parse_one(sql, read="trino").find_all(exp.Select)
+        if q.args.get("where") is not None
+        and any(isinstance(e, exp.ArrayAgg) for e in q.expressions)
+    ]
+    # Each lookup matches the node by its graph identity, 'Type|key' (select_builder.node_identity).
+    looked_up = {lit.this for q in lookups for lit in q.args["where"].find_all(exp.Literal)}
+    assert "Person" in looked_up and "Pet" not in looked_up, (walk, sql)
 
 
 @pytest.mark.parametrize(
