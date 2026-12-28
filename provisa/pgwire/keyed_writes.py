@@ -47,7 +47,7 @@ CTEs over it alone is refused by name (V006): its other rows are not here to rea
 # Requirements: REQ-039
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -72,6 +72,9 @@ class RowsRead:
     #: target, held there by key): the names of its columns the query reads, in order (the key
     #: read gives their values, :attr:`TwoStepWrite.brought`). Empty: it reads none.
     keys: list[str] = field(default_factory=list)
+    #: The registered type of each of ``columns`` that is a column of the target as it is stored,
+    #: by its name: what types it where the rows hold no value of it.
+    types: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -127,20 +130,37 @@ def _reads(node: exp.Expr, name: str) -> bool:
     )
 
 
-def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
+def split(
+    tree: exp.Expr, key: list[str] | None = None, types: Mapping[str, str] | None = None
+) -> TwoStepWrite:
     """:func:`_split`, the write returning what the statement asked for (REQ-1366, REQ-039): where
     ``tree`` reads the rows the write returns (``WITH .., <w> AS (<write> RETURNING <served>)
     SELECT .. FROM <w>``), a list of columns over ``<w>`` alone is what the write returns, and any
-    other query over ``<w>`` is read over the rows it returns (:func:`_returns_as_asked`). ``tree`` is
-    not changed."""
+    other query over ``<w>`` is read over the rows it returns (:func:`_returns_as_asked`). ``types``: the
+    target's columns' registered types, by their stored names. ``tree`` is not changed."""
     from provisa.compiler.write_admission import the_write
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     two = _split(tree, key)
     if found is not None and found is not tree:
         _returns_as_asked(tree, found, two)
+        if two.over is not None and types is not None:
+            two.over.types = _stored_types(two.write.args["returning"], two.over.columns, types)
         check_over(two)
     return two
+
+
+def _stored_types(
+    returning: exp.Returning, columns: list[str], types: Mapping[str, str]
+) -> dict[str, str]:
+    """The registered type of each of ``columns``, the names ``returning``'s items are read by,
+    that is a column of the target as it is stored: a masked or computed one has none."""
+    values = [e.this if isinstance(e, exp.Alias) else e for e in returning.expressions]
+    return {
+        name: types[value.name]
+        for name, value in zip(columns, values, strict=True)
+        if isinstance(value, exp.Column) and value.name in types
+    }
 
 
 #: The parts of the wrapped form's read of the rows a write returns: its list, its one relation
@@ -515,6 +535,7 @@ def _read_over(
     checked (:func:`check_over`)."""
     import pyarrow as pa
 
+    from provisa.core.catalog_types import column_arrow_type
     from provisa.core.engine_memory import connect
     from provisa.transpiler.transpile import duckdb_lowered, written
 
@@ -526,10 +547,14 @@ def _read_over(
         index = int(node.name) - 1
         assert 0 <= index < len(params), f"${index + 1} is not bound"
         node.replace(exp.convert(params[index]))
-    table = pa.Table.from_arrays(
-        [pa.array([row[at] for row in rows]) for at in range(len(over.columns))],
-        names=over.columns,
-    )
+    arrays = []
+    for at, column in enumerate(over.columns):
+        values = pa.array([row[at] for row in rows])
+        stored = column_arrow_type(over.types.get(column))
+        # No value to type the column by: its registered type, which its functions are chosen by.
+        typed = pa.types.is_null(values.type) and stored is not None
+        arrays.append(values.cast(stored) if typed else values)
+    table = pa.Table.from_arrays(arrays, names=over.columns)
     con = connect()
     try:
         con.register(over.name, table)

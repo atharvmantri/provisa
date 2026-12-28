@@ -4652,7 +4652,7 @@ async def _keyed_write_plan(
                 f"{_other_sources(elsewhere, named)} besides its own ({target_source}) is carried "
                 "by its keys"
             )
-    two = split(tree, key)
+    two = split(tree, key, dict(gov_ctx.all_columns[table_id]))
     if elsewhere:
         # The terms reading another source were applied by the key read; the target cannot read
         # those tables, so the write by key does not carry them, and holds instead each target

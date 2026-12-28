@@ -16,6 +16,8 @@ the column the role is not served, or reads masked, alone, and answers the same 
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import duckdb
 import psycopg
 import pytest
@@ -204,7 +206,10 @@ async def test_a_list_over_a_plain_writes_cte_reads_the_statements_parameters(
     assert [tuple(r) for r in result.rows] == [(2, "Y", 9)]
 
 
-@pytest.mark.parametrize("item", ["ROW(o.*)", "(SELECT x.region FROM (SELECT o.*) AS x)"])
+_REFUSED = ["ROW(o.*)", "(SELECT x.region FROM (SELECT o.*) AS x)"]
+
+
+@pytest.mark.parametrize("item", [*_REFUSED, "upper(o.note)"])
 @pytest.mark.parametrize(
     "write",
     [
@@ -225,10 +230,36 @@ async def test_a_write_across_sources_returns_its_served_columns_by_name(
     for column in elsewhere.state.tables[0]["columns"]:
         if column["column_name"] == "region":
             column["visible_to"] = ["nobody"]
-    try:
-        plan, _seen, _capture = await _planned(elsewhere, write + item)
-    except PermissionError:
-        return  # refused before anything is written
-    returning = plan.keyed_write[0].write.args["returning"]
-    assert returning.find(exp.Star) is None
-    assert "region" not in {c.name for c in returning.find_all(exp.Column)}
+    if item in _REFUSED:
+        with pytest.raises(PermissionError, match="V006"):
+            await _planned(elsewhere, write + item)
+        return
+    plan, _seen, _capture = await _planned(elsewhere, write + item)
+    steps = plan.keyed_write[0]
+    assert steps.over is not None
+    returned = [e.this for e in steps.write.args["returning"].expressions]
+    assert [(type(c), c.name) for c in returned] == [(exp.Column, "id"), (exp.Column, "note")]
+
+
+_TIMED = {
+    "date_trunc('day', at)": ("date_trunc", datetime(2026, 1, 2)),
+    "extract(year FROM at)": ("extract", 2026),
+    "at + interval '1 day'": ("?column?", datetime(2026, 1, 3, 3)),
+}
+
+
+@pytest.mark.parametrize("item", list(_TIMED))
+def test_a_function_is_chosen_by_the_registered_type_where_no_row_has_a_value(item):
+    import sqlglot
+
+    from provisa.pgwire.keyed_writes import answer, split
+
+    tree = sqlglot.parse_one(
+        f'WITH w AS (UPDATE s.t SET n = 1 RETURNING t.shipped AS "at") SELECT {item} FROM w',
+        read="postgres",
+    )
+    steps = split(tree, None, {"shipped": "timestamp", "n": "integer"})
+    name, value = _TIMED[item]
+    rows = [(datetime(2026, 1, 2, 3),), (None,)]
+    assert answer(steps, rows, None, None) == ([name], [(value,), (None,)])
+    assert answer(steps, rows[1:], None, None) == ([name], [(None,)])
