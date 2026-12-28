@@ -337,7 +337,8 @@
       "view_not_permitted": "Not permitted to view this org",
       "org_id_sandbox_prefix": "Org ids beginning {{prefix}} are reserved for demo sandboxes.",
       "no_suspension": "No such suspension in this org",
-      "suspension_target": "Name exactly one suspension to lift: a token or a person"
+      "suspension_target": "Name exactly one suspension to lift: a token or a person",
+      "token_addresses_another": "This token was issued for environment {{token_env}}; a change to the organization needs one issued for prod."
     },
     "platform": {
       "control_plane_role_required": "A platform administrator is required.",

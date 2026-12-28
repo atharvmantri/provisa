@@ -337,7 +337,8 @@
       "view_not_permitted": "Visualizzazione di questa organizzazione non consentita",
       "org_id_sandbox_prefix": "Gli id di organizzazione che iniziano con {{prefix}} sono riservati alle sandbox demo.",
       "no_suspension": "Nessuna sospensione di questo tipo in questa organizzazione",
-      "suspension_target": "Indica esattamente una sospensione da revocare: un token o una persona"
+      "suspension_target": "Indica esattamente una sospensione da revocare: un token o una persona",
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}}; una modifica all'organizzazione ne richiede uno emesso per prod."
     },
     "platform": {
       "control_plane_role_required": "È richiesto un amministratore della piattaforma.",

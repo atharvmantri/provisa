@@ -52,6 +52,7 @@ from __future__ import annotations
 import copy
 import collections
 import dataclasses
+import inspect
 import itertools
 import re
 from collections.abc import Iterator
@@ -1071,13 +1072,31 @@ def _keep_negated_inverse_iris() -> None:
 _keep_negated_inverse_iris()
 
 
+def _settle_arity(action: Any) -> None:
+    """Tell pyparsing how many of (text, location, tokens) a parse action takes. It finds out by
+    trying, on the action's first call, with a count every thread shares: two first parses at once
+    count past the end, and that rule then refuses every query until the process restarts."""
+    held = dict(zip(action.__code__.co_freevars, action.__closure__, strict=True))
+    if "found_arity" not in held:
+        return  # a builtin of one argument, which pyparsing calls as such from the start
+    given = inspect.signature(held["func"].cell_contents).parameters.values()
+    takes = 3 if any(p.kind is p.VAR_POSITIONAL for p in given) else min(len(given), 3)
+    held["limit"].cell_contents = 3 - takes
+    held["found_arity"].cell_contents = True
+
+
 def _parse_outside_packrat_cache() -> None:
     """Parse SPARQL outside pyparsing's packrat cache. The cache is one per process, sized for the
     Cypher expression grammar's nested literals (provisa.cypher.expr_parser, 16 384 entries), and
     every parse through it holds its process-wide lock. rdflib's grammar gains nothing from it:
     through it, the 41-51 KB SPARQL a term's graph opens as took 21-28 s to parse on a CI runner
     (run 52165587512), about six times its uncached time, half the request's 60 s timeout. Each
-    element of the grammar, the rule replaced above included, parses uncached."""
+    element of the grammar, the rule replaced above included, parses uncached.
+
+    Without that lock parses run side by side, so what pyparsing would change in the grammar on a
+    first parse is done here: its rules are merged (``streamline``) and its actions' arity set."""
+    _rdf_parser.QueryUnit.streamline()
+    _rdf_parser.UpdateUnit.streamline()
     seen: set[int] = set()
     stack: list[ParserElement] = [_rdf_parser.QueryUnit, _rdf_parser.UpdateUnit]
     while stack:
@@ -1086,6 +1105,8 @@ def _parse_outside_packrat_cache() -> None:
             continue
         seen.add(id(element))
         setattr(element, "_parse", element._parseNoCache)
+        for action in element.parseAction:
+            _settle_arity(action)
         stack.extend(element.ignoreExprs)
         if isinstance(element, ParseExpression):
             stack.extend(element.exprs)

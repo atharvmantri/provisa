@@ -85,36 +85,54 @@ async def found(
     listing: Lister,
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
+    kinds: Mapping[str, str],
 ) -> Found:
     """What a check of ``tables`` finds, each asked of its source and compared with what is
     ``recorded`` of it; what is ``held`` of a table whose source did not answer. Sources are asked
-    beside each other, so one that is down delays no other."""
-    by_source: dict[str, list[Mapping[str, Any]]] = {}
+    beside each other, so one that is down delays no other but those its engine lists beside it:
+    the sources of one kind (``kinds``, each source's type) are listed through one engine instance,
+    each table after another. An OpenAPI operation answering an untyped map is listed without
+    calling it (``schema_query.listing_without_calls``)."""
+    from provisa.api.admin.schema_query import listing_without_calls
+
+    by_kind: dict[str, dict[str, list[Mapping[str, Any]]]] = {}
     for table in tables:
         if _checked_of(table):
-            by_source.setdefault(table["source_id"], []).append(table)
+            source = table["source_id"]
+            by_kind.setdefault(kinds[source], {}).setdefault(source, []).append(table)
     out = Found({}, {})
-    for of_source in await asyncio.gather(
-        *(_found_of(asked, listing, held, recorded) for asked in by_source.values())
-    ):
-        out.drifts.update(of_source.drifts)
-        out.first.update(of_source.first)
+    token = listing_without_calls.set(True)
+    try:
+        of_kinds = await asyncio.gather(
+            *(_found_of(sources, listing, held, recorded) for sources in by_kind.values())
+        )
+    finally:
+        listing_without_calls.reset(token)
+    for of_kind in of_kinds:
+        out.drifts.update(of_kind.drifts)
+        out.first.update(of_kind.first)
     return out
 
 
 async def _found_of(
-    tables: list[Mapping[str, Any]],
+    sources: Mapping[str, list[Mapping[str, Any]]],
     listing: Lister,
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
 ) -> Found:
-    """:func:`found` of one source's ``tables``, listed one after another through one attach of
-    it: a check follows every save, and an engine instance opened for each of a large source's
-    tables took every core from the requests beside it."""
+    """:func:`found` of the ``tables`` of each of one kind's ``sources``, through one engine
+    instance: a check follows every save, and an engine instance opened for each table, then for
+    each source, took every core from the requests beside it."""
     from provisa.federation.listing_attach import one_attach
 
+    out = Found({}, {})
     async with one_attach():
-        return await _found_through(tables, listing, held, recorded)
+        for of_source in await asyncio.gather(
+            *(_found_through(tables, listing, held, recorded) for tables in sources.values())
+        ):
+            out.drifts.update(of_source.drifts)
+            out.first.update(of_source.first)
+    return out
 
 
 async def _found_through(
@@ -231,8 +249,10 @@ async def settle_column_drift(state: Any) -> None:
     asked = [table for table in _asked(state) if table["source_id"] not in synthetic]
     # Before they are listed: one whose driver comes up meanwhile may have been listed by the engine.
     down = {t["source_id"] for t in asked if driver_down(state, t["source_id"])}
+    # With the tables asked: a source removed while they are listed is still of its kind.
+    kinds = {t["source_id"]: state.source_types[t["source_id"]] for t in asked}
     now, first = await found(
-        asked, resolve_available_columns_metadata, runtime.column_drift, recorded
+        asked, resolve_available_columns_metadata, runtime.column_drift, recorded, kinds
     )
     # Such a source's types are recorded by the first check that finds its driver up.
     first = {key: listed for key, listed in first.items() if key[0] not in down}

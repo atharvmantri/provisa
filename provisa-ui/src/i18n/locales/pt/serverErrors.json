@@ -337,7 +337,8 @@
       "view_not_permitted": "Sem permissão para exibir esta organização",
       "org_id_sandbox_prefix": "Ids de organização que começam com {{prefix}} são reservados para sandboxes de demonstração.",
       "no_suspension": "Nenhuma suspensão desse tipo nesta organização",
-      "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa"
+      "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa",
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}}; uma alteração na organização precisa de um emitido para prod."
     },
     "platform": {
       "control_plane_role_required": "É necessário um administrador da plataforma.",

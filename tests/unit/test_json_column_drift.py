@@ -79,7 +79,12 @@ def recorded(tables):
 
 async def drifts(tables, listing, held):
     """What a check of ``tables`` as they are recorded finds to have drifted."""
-    return (await column_drift.found(tables, listing, held, recorded(tables))).drifts
+    return (await column_drift.found(tables, listing, held, recorded(tables), kinds(tables))).drifts
+
+
+def kinds(tables):
+    """Each source of ``tables`` with its type: all of one kind here."""
+    return {t["source_id"]: "postgresql" for t in tables}
 
 
 def _listed(**columns):

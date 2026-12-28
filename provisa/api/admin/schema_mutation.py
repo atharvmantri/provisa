@@ -73,7 +73,7 @@ from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._logs_source import logs_notes
-from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+from provisa.api.admin._metric_compile import MetricCheck, metric_refusal, table_save_reads
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
 from provisa.compiler.metric_expand import MetricNotCompiled
@@ -5870,7 +5870,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)
                 async with _conn.transaction():
-                    _compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                    # REQ-2438: the metrics that read the table, by its names before and after.
+                    _compiled = await MetricCheck.begin(
+                        _conn,
+                        await table_save_reads(
+                            _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                        ),
+                    )
                     from provisa.api.admin.domain_guard import (
                         require_current_domain,
                         require_move_rules,

@@ -40,7 +40,7 @@ import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
 from provisa.gql import virtual
-from provisa.gql.translator_types import NODE_NUMBER
+from provisa.gql.translator_types import NODE_NUMBER, ROW_IDENTITY
 from provisa.graph_analytics import nodes
 
 #: What marks a returned identity as one to answer as its node's number, and as that number's text.
@@ -82,6 +82,25 @@ def _is_number(node: Any) -> bool:
 
 def used(tree: exp.Expr) -> bool:
     return any(_is_number(n) for n in tree.find_all(exp.Anonymous))
+
+
+def in_write(statement: exp.Expr) -> bool:
+    """Whether :func:`put_in_write` puts anything in ``statement``, a translated write."""
+    return used(statement) or ROW_IDENTITY in statement.meta
+
+
+def _reads_a_list(condition: exp.Expr) -> bool:
+    return condition.find(exp.Lambda) is not None
+
+
+def _a_lambdas_parameter(column: exp.Column) -> bool:
+    """Whether ``column`` names a parameter of a lambda it stands in, not a column."""
+    within = column.find_ancestor(exp.Lambda)
+    while within is not None:
+        if any(p.name == column.name for p in within.expressions):
+            return True
+        within = within.find_ancestor(exp.Lambda)
+    return False
 
 
 # --- the answer ---------------------------------------------------------------------------------
@@ -192,6 +211,20 @@ def _is_text(node: exp.Expr | None) -> bool:
     return isinstance(node, exp.Cast) and node.to.is_type(*exp.DataType.TEXT_TYPES)
 
 
+_JSON_TYPES = (exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+
+
+def _is_json(node: exp.Expr | None) -> bool:
+    """Whether ``node`` is a cast to JSON, or to a list of it: a returned map, or list of maps,
+    answered as its JSON (gql.translator._answer_maps)."""
+    if not isinstance(node, exp.Cast):
+        return False
+    to = node.to
+    if to.is_type(exp.DataType.Type.ARRAY) and to.expressions:
+        to = to.expressions[0]
+    return to.is_type(*_JSON_TYPES)
+
+
 def _alike(items: list[exp.Expr]) -> bool:
     """Whether a list's items are of one type once each id is a string: ids alone, or JSON."""
     return (
@@ -217,6 +250,7 @@ def _held_only(item: exp.Expr) -> bool:
                     and all(isinstance(e, exp.Array) for e in above.expressions)
                 )
                 or (_is_text(above) and node is number)
+                or _is_json(above)
                 or (isinstance(above, exp.Lambda) and above.this is node)
                 or _called(above) in _HOLDER_CALLS
                 or (_called(above) in _ITEM_CALLS and isinstance(node, exp.Lambda))
@@ -781,7 +815,8 @@ class _Putting:
             """``tree`` with each column, bare in a write, of the relation the read names."""
             held = tree.copy()
             for column in held.find_all(exp.Column):
-                column.set("table", exp.to_identifier("_written"))
+                if not _a_lambdas_parameter(column):
+                    column.set("table", exp.to_identifier("_written"))
             return held
 
         query = (
@@ -1172,19 +1207,23 @@ async def put_in_write(
     with every ``id(n)`` of its WHERE in place; the values it binds then, by position.
 
     Compared with values the statement gives, it is a test of the row's key, as in a read, and
-    nothing is read. For any other use (``<``, arithmetic, against a column), the nodes the
-    condition is true of are read as the role, and the write is of those by their keys."""
+    nothing is read. For any other use (``<``, arithmetic, against a column), and where the WHERE
+    reads a list (a quantifier, a comprehension: ROW_IDENTITY), the nodes the condition is true of
+    are read as the role, and the write is of those by their keys."""
     putting = _Putting(statement, state, role, label_map, list(bound), True)
     condition = statement.args["where"].this.copy()
     asked: set[int] = set()
     while (number := _next(statement, asked)) is not None:
         if not await putting.compare(number):
             asked.add(id(number))
-    if used(statement):
-        identity = next(n for n in condition.find_all(exp.Anonymous) if _is_number(n))
-        key = identity.expressions[0].copy()
+    if used(statement) or _reads_a_list(statement.args["where"]):
+        numbered = next((n for n in condition.find_all(exp.Anonymous) if _is_number(n)), None)
+        # The identity of the rows written: an id(n)'s own, or the one a list's write carries.
+        key = (
+            numbered.expressions[0] if numbered is not None else statement.meta[ROW_IDENTITY]
+        ).copy()
         found = await putting.matched(statement.this, key, condition)
-        kept = [c.copy() for c in _conjuncts(condition) if not used(c)]
+        kept = [c.copy() for c in _conjuncts(condition) if not used(c) and not _reads_a_list(c)]
         only = putting.is_one_of(key, found) or exp.false()
         statement.set("where", exp.Where(this=exp.and_(*kept, only)))
     return [bound[n - 1] for n in renumbered(statement)]

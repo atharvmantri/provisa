@@ -29,8 +29,8 @@ import { usePromptHistory } from "./usePromptHistory";
 export type ChatSession = ReturnType<typeof useChatSession>;
 
 /** `agent`: the agent the chat is with; none, it is Polly's. `begun`: the conversation it goes on
- *  from. */
-export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
+ *  from. `typed`: what its prompt box opens with. */
+export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[], typed = "") {
   const { role, selectedRoles } = useAuth();
   // REQ-1812: local-dev/demo (unsecured) auth reconstructs request.state.assignments purely from
   // this header, splitting it on commas (see provisa/auth/middleware.py) — sending only role?.id
@@ -43,7 +43,7 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[]) {
   const roleId = selectedRoles.map((r) => r.id).join(",") || (role?.id ?? "");
   const navigate = useNavigate();
   const location = useLocation();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(typed);
   // REQ-2434: the answer whose follow-up chips the reader hid (its last message), kept with the
   // session so the row stays hidden through closing and opening the panel, until the next answer.
   const [followUpsHiddenFor, setFollowUpsHiddenFor] = useState<ChatMsg | null>(null);

@@ -129,6 +129,15 @@ def literals(statement: str, params: Mapping[str, Any]) -> dict[str, str]:
     return {name: literal(params[name]) for _, _, name in _parameters(statement)}
 
 
+def refuse_unwritten(statement: str, params: Mapping[str, Any]) -> None:
+    """Refuse ``statement`` by name where a value it is given has no Cypher literal (bytes): the
+    graph session's script could not hold it. A parameter it is not given is left to the
+    statement's own error."""
+    for _, _, name in _parameters(statement):
+        if name in params:
+            literal(params[name])
+
+
 def inlined(statement: str, values: Mapping[str, str]) -> str:
     """``statement`` with each parameter it names replaced by its literal in ``values``."""
     out: list[str] = []
