@@ -157,7 +157,12 @@ const PARTY: EntityDetail = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
+  api.fetchGoldenRecords.mockResolvedValue({
+    views: [],
+    hidden_count: 0,
+    domains: [],
+    built: true,
+  });
   localStorage.clear();
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({ references: {}, hidden_count: 0 });
