@@ -26,7 +26,7 @@ import sqlglot.expressions as exp
 
 from provisa.executor.session import StoreBrokerSession, write_table
 from provisa.federation import store_changes
-from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, _local_store_name
 from provisa.federation.materialize_broker import get_broker
 from provisa.federation.store_changes import StoreChanges, Written, written_by
 from tests.bound_statements import duck
@@ -177,7 +177,7 @@ def test_another_processs_write_makes_only_its_table_stale(tmp_path):
     assert _amounts(runtime) == [(10,), (99,)]
     assert _amounts(runtime, "b") == [(10,)]
     moved = {k for k, canary in runtime._store_copy_canary.items() if canary != held[k]}
-    assert len(moved) == 1 and "a" in next(iter(moved)).split("__")
+    assert moved == {_local_store_name("s", "a")}
 
 
 def test_a_sessions_rows_written_in_place_make_only_their_table_stale(store):
