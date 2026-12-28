@@ -60971,8 +60971,10 @@
   priority: SHOULD
   type: ui
   description: Register Table on a neo4j source. A neo4j source has no tables to list, so the Register
-    Table form replaces the schema/table pickers with a table name and a Cypher editor and never introspects
-    the source (no schema, table or column lookups, no discover checkbox, no watermark). Preview runs
+    Table form replaces the schema/table pickers with a table name and a Cypher editor and
+    [SUPERSEDED by REQ-2507, 2026-12-28 -- the form also offers tables read from the graph's own labels and
+    relationship types. Kept here for history; do not implement against it.] never introspects
+    the source (no schema, table or column lookups, no discover checkbox, no watermark) [END SUPERSEDED BLOCK]. Preview runs
     the Cypher through the admin GraphQL query `neo4jPreview(sourceId, cypher)` — up to five rows plus
     the inferred column types in the IR vocabulary (text, integer, double, boolean, json); a failure returns
     as `error`, never as a GraphQL error — seeds the columns table from the result, and the form refuses
@@ -101192,3 +101194,62 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1321
   - REQ-1955
   - REQ-2429
+- id: REQ-2507
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: Table Registration
+  feature: source-registration-explicit-tables
+  priority: SHOULD
+  type: behavioral
+  value: A steward registers a Neo4j graph's nodes and relationships by picking them, with no Cypher to write and no relationships to retype.
+  description: 'Maintainer 2026-12-28 (relates to REQ-295, REQ-296, REQ-1668, REQ-1670, REQ-2170): tables and relationships are suggested from a Neo4j source''s labels, nodes and relationship types, and while writing the query that becomes a table. (Claude, the detail the maintainer accepted:) (1) FROM THE GRAPH: Register Table on a neo4j source offers From the graph beside Write Cypher. It lists the graph''s labels and relationship types with their properties, and the steward ticks the ones wanted. Nothing is registered that was not picked. (2) A LABEL is a table: one row per node, one column per property. (3) A RELATIONSHIP TYPE is always a table of its own: the key of each end and the relationship''s own properties. It is never folded into a key column of one end, which would break when a second link appears. A type found between several pairs of labels is one table per pair. (4) THE LINKS COME WITH IT: a relationship through that table, so Cypher reads the edge under its own type again, and a plain relationship from it to each end, for GraphQL. Where an end''s label is neither registered nor picked, the form says so and offers to add it. (5) WHAT IS MADE IS ORDINARY: Provisa writes the Cypher as the table''s query, and the steward can read and edit it before registering and after, as with one written by hand. (6) THE KEY is what a uniqueness or key constraint declares. Where there is none, a property unique in the data is suggested and the steward confirms it. Neo4j''s internal id is never suggested, since it can change or be reused. (7) WHAT DOES NOT MAP CLEANLY IS SAID in the list: a property holding several types is text, and a node with several labels is a row in each label''s table. (8) READ ON REQUEST: the graph''s schema is read when the steward asks, under a time limit, and the result is kept until they ask again. A read that fails or runs out of time says so, and Write Cypher still works. (9) HELP IN THE CYPHER EDITOR: it completes labels, relationship types and properties from that result. (10) A QUERY THAT RETURNS A WHOLE NODE OR RELATIONSHIP is still not registered (REQ-296), and Preview now offers to rewrite it with each property as a column. (11) AFTER PREVIEW, a column that the query reads from the key property of a label that is already a table is offered as a relationship to that table. It is read from the query, as a.adopter_id is, not guessed from names, and the steward accepts it. (12) FIRST STEP OF THE JOB: check the schema procedures and constraint listing against a live Neo4j, their answers and their cost on a large graph, before the design relies on them. (13) NOT IN THIS VERSION: noticing new labels, types and properties when the source is refreshed.'
+  scenario: 'Given the shelter demo''s Neo4j source, whose Adopter nodes refer one another by REFERRED with referred_on and channel, and a uniqueness constraint on adopter_id
+
+
+    When a steward opens Register Table on it, chooses From the graph and ticks Adopter and REFERRED
+
+
+    Then the form offers a table of adopters keyed by adopter_id and a table of referrals with both ends'' keys, referred_on and channel, each with its Cypher
+
+
+    And registering them also adds the relationship through the referrals table and one from it to each end
+
+
+    And MATCH (a:Adopter)-[r:REFERRED]->(b:Adopter) RETURN a.name, r.channel, b.name in the Cypher explorer answers with every referral
+
+
+    Given the same graph without the constraint
+
+
+    Then adopter_id is suggested as the key and must be confirmed, and Neo4j''s internal id is not offered
+
+
+    Given a steward writing MATCH (a:Adopter) RETURN a
+
+
+    When they press Preview
+
+
+    Then the table is not registered and the form offers the query rewritten with each property as a column
+
+
+    Given the adopters table is registered and a query returning a.adopter_id AS who
+
+
+    When it is previewed
+
+
+    Then a relationship from who to the adopters table is offered
+
+
+    Given a graph whose schema read runs out of time
+
+
+    Then the form says so and a table can still be registered from Cypher'
+  related_reqs:
+  - REQ-295
+  - REQ-296
+  - REQ-1668
+  - REQ-1670
+  - REQ-2170
