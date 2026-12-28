@@ -179,7 +179,7 @@ Before is two runs and after is five, on a host other jobs share. The refreshed 
 | `model` | `schema_boot_id`, `schema_version`: every model, role, filter, mask and relationship change |
 | `governance` | a change to the default row limit or high security |
 | `replicas` | `replica_routes.generation` |
-| `hot` | `hot_manager.generation` |
+| `hot` | a table held in memory for every read (`hot: true`, or rows a statement fetched) loaded or dropped. One held for the engine's reads alone moves nothing: a kept statement has none of its rows, and a GraphQL read that DuckDB or PostgreSQL runs as the engine is given none and holds none |
 | `views` | `mv_registry.generation` |
 | `sources` | a source attached, detached, rebound or given new credentials |
 | `engine` | the federation engine replaced |
@@ -309,7 +309,7 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - Records leave in the order they were accepted, across both kinds and all callers.
 - A full queue drops a statement's own record and counts it (`audit.failure_level` at Best effort). The writer adds the count to a gap entry in the log once the store is back.
 - A denial's record and an admin's engine SQL are not dropped. A full queue holds their caller until its deadline, or 30 s without one, then refuses with `AuditQueueFull`, and the statement fails with it.
-- The adapter calls `accept_or_drop`, which never waits. What it drops is tallied in the queue by plan, user and whether it was served, and the writer takes the tally with its next batch (`take_dropped`).
+- The adapter calls `accept_or_drop`, which never waits. What it drops is tallied in the queue by plan, user and whether it was served, and the writer takes the tally with its next batch (`take_dropped`). Until then the queue's `dropped` reads it without taking it, so the health report's missing-records warning counts it at once (REQ-2410).
 - At Guaranteed no read is kept. Python commits each statement's start before it runs (`audit/start.py`), so every request is Python's.
 - The record is accepted before the first byte of the answer is sent, as now, except in an answer streamed as its rows are read: the compiled adapter hands its records over once every root field is read, after the part of the document already sent (section 7).
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.

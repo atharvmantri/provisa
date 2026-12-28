@@ -4,7 +4,6 @@
     "filter": "Agenten filtern…",
     "new": "Agent",
     "newHelp": "Einen Agenten definieren: seine Domäne, wer ihn verwenden darf und was ihm vorgegeben wird.",
-    "all": "Alle Agenten",
     "none": "Es gibt noch keinen Agenten, den Sie verwenden dürfen.",
     "noneMatch": "Kein Agent entspricht dem Filter.",
     "clearFilter": "Filter löschen",
@@ -235,6 +234,7 @@
     "image_measure": "Spalte mit der Zahl",
     "imageCommand": "Befehl",
     "imageCommandHint": "Einer der Befehle des Agenten, der ein Bild zurückgibt.",
-    "widget_image": "Bild"
+    "widget_image": "Bild",
+    "shippedNote": "Provisa liefert diesen Agenten als Beispiel mit; er kann nicht geändert werden. Duplizieren Sie ihn, um einen eigenen zu erstellen."
   }
 }

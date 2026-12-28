@@ -609,7 +609,6 @@ describe("the answer", () => {
   it("shows a list as a table, and its price by name once Chart is chosen", async () => {
     await askedAnd("show me pets", PETS);
     expect(card().getByRole("cell", { name: "Siamese" })).toBeInTheDocument();
-    expect(card().queryByTestId("agent-no-chart")).not.toBeInTheDocument();
     await userEvent.click(card().getByText("Chart"));
     const bars = () =>
       card()
@@ -635,13 +634,12 @@ describe("the answer", () => {
     expect(card().queryByTestId("nl-chart-category")).not.toBeInTheDocument();
   });
 
-  it("shows an answer with no number as a table and says why it has no chart", async () => {
+  it("shows an answer with no number as a table alone, with no chart offered", async () => {
     await askedAnd("pets", { columns: ["name"], rows: [{ name: "Rex" }] });
     expect(card().getByRole("cell", { name: "Rex" })).toBeInTheDocument();
-    expect(card().getByRole("radio", { name: "Chart" })).toBeDisabled();
-    expect(card().getByTestId("agent-no-chart")).toHaveTextContent(
-      "it needs a numeric column that is not a key",
-    );
+    expect(card().queryByTestId("agent-answer-view")).not.toBeInTheDocument();
+    expect(card().queryByRole("radio")).not.toBeInTheDocument();
+    expect(card().queryByText(/chart/i)).not.toBeInTheDocument();
   });
 
   it("says why there is none, in the agent's reply", async () => {
@@ -735,6 +733,21 @@ describe("how this was answered", () => {
     expect(fact("sent")).toHaveTextContent("The columns and relationships of 2 tables");
     expect(fact("sent")).toHaveTextContent("No row data");
     expect(fact("security")).toHaveTextContent("No row rule for analyst applies here");
+  });
+
+  it("closes to a bar at the side, and stays closed when the page is opened again", async () => {
+    const first = await answeredHow();
+    await userEvent.click(screen.getByTestId("agent-explanation-close"));
+    expect(screen.queryByTestId("nl-how")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /How this was answered/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByTestId("agent-result-answer")).toBeInTheDocument();
+    first.unmount();
+    open();
+    await userEvent.click(await screen.findByTestId("agent-explanation-open"));
+    expect(screen.getByTestId("nl-how")).toBeVisible();
   });
 
   it("names each term used and what it was taken to mean, and no list when none was", async () => {

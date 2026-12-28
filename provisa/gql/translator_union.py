@@ -45,6 +45,7 @@ from provisa.gql.translator_helpers import (
     _const_literal,
     _make_junction_joins,
     edge_properties_column,
+    edge_type_column,
     via_alias_for,
     via_column,
 )
@@ -601,11 +602,17 @@ class _UnionMixin:  # mixin for _Translator
                     *self._tags_pair(tgt_nm, tgt_compound_id, t_tagged),
                 ],
             )
+            # Its type and both ends' keys, as a hop of its one type names it (path_edge_json):
+            # two relationships of two types between the same rows are two (REQ-394).
             edge_id: exp.Expression = exp.DPipe(
                 safe=True,
                 this=exp.DPipe(
                     safe=True,
-                    this=node_key_text(sa, src_nm),
+                    this=exp.DPipe(
+                        safe=True,
+                        this=exp.Literal.string(f"{rm.rel_type}:"),
+                        expression=node_key_text(sa, src_nm),
+                    ),
                     expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(ta, tgt_nm),
@@ -669,6 +676,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Anonymous(this="JSON_OBJECT", expressions=list(edge_props)),
                     edge_properties_column(rel_col),
                 ),
+                exp.alias_(exp.Literal.string(rm.rel_type), edge_type_column(rel_col)),
             ).from_(
                 exp.alias_(
                     exp.Table(
@@ -796,6 +804,10 @@ class _UnionMixin:  # mixin for _Translator
                 _none(rel_col),
                 _none(tgt_col),
                 _none(edge_properties_column(rel_col)),
+                exp.alias_(
+                    exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR")),
+                    edge_type_column(rel_col),
+                ),
                 *held_keys,
             ).where(exp.false())
             return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]

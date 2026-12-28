@@ -902,6 +902,8 @@ def _read_by(table: exp.Table) -> exp.Identifier:
 
 
 def _drop_conditions(select: exp.Select, gone: list[exp.Expression]) -> None:
-    """``select``'s WHERE without the conditions ``gone`` (each one of its conjuncts)."""
+    """``select``'s WHERE without the conditions ``gone`` (each one of its conjuncts). The kept
+    conjuncts are the statement's own nodes, not copies: a session relation inside one (an
+    EXISTS's subquery) is still found and replaced by :func:`expand`."""
     kept = [c for c in _conjuncts(select.args.get("where")) if not any(c is g for g in gone)]
-    select.set("where", exp.Where(this=exp.and_(*kept)) if kept else None)
+    select.set("where", exp.Where(this=exp.and_(*kept, copy=False)) if kept else None)

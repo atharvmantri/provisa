@@ -117,12 +117,13 @@ def attached(state: Any, table: dict) -> bool:
     if not _connector(state, source_type).attaches_built:
         # An engine that cannot present the host's TLS identity (ClickHouse) lands a built source.
         return False
-    from provisa.codesource.manifest import manifest_from_json
+    from provisa.codesource.manifest import STREAM, TABLE, manifest_from_json
     from provisa.codesource.remote_sources import remote_of
+    from provisa.codesource.table import table_export
 
     # A function its kept manifest does not have is served by no pgwire catalog: it is landed.
-    exports = manifest_from_json(remote_of(mapping)["manifest"]).exports
-    if not any(e.name == export_of(table) for e in exports):
+    manifest = manifest_from_json(remote_of(mapping)["manifest"])
+    if table_export(manifest, table, (TABLE, STREAM)) is None:
         return False
     return answered_live(state, table)
 
@@ -179,7 +180,7 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
     (``graphql_remote.executor.with_registered_columns``). A parameter column is an input of the
     call, never a field of the row (REQ-1986)."""
     from provisa.codesource.manifest import Named
-    from provisa.codesource.table import export_of
+    from provisa.codesource.table import reads_table
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.parameters import is_parameter
 
@@ -189,7 +190,7 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
     return all(
         apply_sql_name(c["column_name"]) in held
         for t in state.tables
-        if t["source_id"] == source_id and export_of(t) == export.name
+        if t["source_id"] == source_id and reads_table(export, t)
         for c in t["columns"]
         if not is_parameter(c)
     )

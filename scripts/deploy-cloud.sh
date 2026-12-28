@@ -1545,15 +1545,8 @@ release_demos() {
 # (wake_and_hold). Awaited on /health, which the API answers only once its lifespan, database
 # included, is up.
 ensure_coordinator() {
-  # A restarted API spends ~115s in engine-wake alone: longer than verify_api's budget.
-  local i code
-  for i in $(seq 1 300); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/health") || code="unreachable"
-    [ "$code" = "200" ] && { echo "== coordinator: $SITE/health -> 200 after $((i * 2))s"; return 0; }
-    sleep 2
-  done
-  echo "coordinator $NODE: $SITE/health -> $code (never reached 200 in 600s)" >&2
-  exit 1
+  echo "== coordinator: $NODE"
+  await_health || { echo "coordinator $NODE: its API never answered" >&2; exit 1; }
 }
 
 # The sandbox VM's VPC address, from the instance.
@@ -1857,27 +1850,53 @@ preflight_sandbox_disk() {
   echo "   sandbox disk: about ${pct}% used after the deploy's pull and prune, under Elasticsearch's low watermark (${SANDBOX_ES_LOW_WATERMARK_PCT}%)"
 }
 
-# What starts each mismatch scripts/deploy_schema_types.py's query returns (its MISMATCH_PREFIX).
+# What starts each row scripts/deploy_schema_types.py's queries return: a column of another type
+# (its MISMATCH_PREFIX) and a CHECK constraint that is not schema.sql's (its CHECK_PREFIX).
 SCHEMA_MISMATCH_PREFIX="schema mismatch: "
+SCHEMA_CHECK_PREFIX="check mismatch: "
 
-# Every org schema's control-plane columns against the types the pushed schema.sql gives them,
-# read-only (scripts/deploy_schema_types.py): V1 has no migrations, and on 2026-12-18 an org
-# schema's model_names.table_id was still INTEGER (schema.sql: BIGINT) with six views on it. Each
-# mismatch is named with every view on the column; the deploy changes no database itself.
+# Every org schema's control-plane columns against the types the pushed schema.sql gives them, and
+# every org schema's and public's CHECK constraints against the ones its layout makes, read-only
+# (scripts/deploy_schema_types.py): V1 has no migrations. On 2026-12-18 an org schema's
+# model_names.table_id was still INTEGER (schema.sql: BIGINT) with six views on it; on 2026-12-24
+# the live control DB's reference_citations_citer_kind_check had no 'term', so 521's demo-context
+# task failed. Each column is named with every view on it, each check with the exact statement
+# that brings it to schema.sql; the deploy changes no database itself. $1 is the schema.sql the
+# deploy pushes: the checkout's, or a release tag's (release_schema_check). public's checks are the
+# platform registry's metadata of the checkout that runs this.
 preflight_schema_types() {
-  "$REPO/.venv/bin/python" "$REPO/scripts/deploy_schema_types.py" sql "$REPO/provisa/core/schema.sql" \
+  "$REPO/.venv/bin/python" "$REPO/scripts/deploy_schema_types.py" sql "$1" \
     > "$STAGE/schema_types.sql" \
-    || { echo "schema types: scripts/deploy_schema_types.py could not read schema.sql" >&2; return 1; }
-  local answer mismatches
+    || { echo "schema types: scripts/deploy_schema_types.py could not lay out $1" >&2; return 1; }
+  local answer mismatches checks failed=""
   answer="$(run_sql "$STAGE/schema_types.sql" schema-types | tr -d '\r')" \
     || { echo "schema types: the control plane on $NODE did not answer the check" >&2; return 1; }
-  mismatches="$(grep "^$SCHEMA_MISMATCH_PREFIX" <<<"$answer")" || {
+  if mismatches="$(grep "^$SCHEMA_MISMATCH_PREFIX" <<<"$answer")"; then
+    printf '%s\n' "$mismatches" >&2
+    echo "schema types: $(wc -l <<<"$mismatches" | tr -d ' ') org schema column(s) above are not of schema.sql's type, and the pushed code reads them as it. The deploy alters no database: change each (the views named first), or drop the org, then re-run." >&2
+    failed=1
+  else
     echo "   schema types: every org schema's columns have schema.sql's types"
-    return 0
-  }
-  printf '%s\n' "$mismatches" >&2
-  echo "schema types: $(wc -l <<<"$mismatches" | tr -d ' ') org schema column(s) above are not of schema.sql's type, and the pushed code reads them as it. The deploy alters no database: change each (the views named first), or drop the org, then re-run." >&2
-  return 1
+  fi
+  if checks="$(grep "^$SCHEMA_CHECK_PREFIX" <<<"$answer")"; then
+    printf '%s\n' "$checks" >&2
+    echo "schema checks: $(wc -l <<<"$checks" | tr -d ' ') CHECK constraint(s) above are not schema.sql's, and the pushed code writes what schema.sql allows. The deploy alters no database: run each statement named, then re-run." >&2
+    failed=1
+  else
+    echo "   schema checks: every org schema's and public's CHECK constraints are schema.sql's"
+  fi
+  [ -z "$failed" ]
+}
+
+# A release's schema check, on the coordinator $1 the release replaces, before anything is created:
+# its control DB is the one the new pair is copied from and then moved onto, and the tag's
+# schema.sql is the one the new pair lays out (not the checkout's: 519's walk failed on main's demos).
+release_schema_check() {
+  fetch_release_tag "$RELEASE_TAG" || exit 1
+  git -C "$REPO" show "$RELEASE_TAG:provisa/core/schema.sql" > "$STAGE/release-schema.sql" \
+    || { echo "release: cannot read provisa/core/schema.sql at $RELEASE_TAG" >&2; exit 1; }
+  NODE="$1" preflight_schema_types "$STAGE/release-schema.sql" \
+    || { echo "release: refused before anything was created: the control DB on $1 is not $RELEASE_TAG's schema.sql (each named above)" >&2; exit 1; }
 }
 
 # The one preflight: every check above the arm needs, all of them, then the refusal.
@@ -1896,7 +1915,7 @@ preflight_release() {
     esac
   fi
   case "$TARGET" in
-    api | all | patch | sandbox) preflight_schema_types || failed="$failed schema-types" ;;
+    api | all | patch | sandbox) preflight_schema_types "$REPO/provisa/core/schema.sql" || failed="$failed schema-types" ;;
   esac
   # REQ-918 (amended 2026-12-20): every node whose stack the arm recreates holds the recorded key.
   case "$TARGET" in
@@ -2870,15 +2889,17 @@ release_cutover() {
   release_set PHASE closed
   if [ -n "$HAS_SANDBOX" ]; then
     gce_zonal instances stop "$old_s"
-    # Started again once its coordinator runs on the disks: its tier reads the control DB itself.
+    # Started again once its coordinator answers on the disks: its tier reads the control DB
+    # through it, and its unit fails when the tier is unhealthy at the stack's start (521, after
+    # the cutover: provisa-sandbox unhealthy, compose gave up, provisa.service failed).
     gce_zonal instances stop "$new_s"
   fi
   coordinator_disks_cutover "$old_c" "$new_c" "$CTL_COPY" "$OBJ_COPY"
-  [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$new_s"
   wake_vm "$new_c"
   address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
   open_private_site "$new_c" "$address"
   verify_api
+  [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$new_s"
   close_private_site
   front_door_switch "$new_c" "$address" "${HAS_SANDBOX:+$new_s}"
   release_set PHASE switched CUTOVER_AT "$(date +%s)"
@@ -3007,11 +3028,12 @@ release_rollback() {
     release_set PHASE back-closed
     [ -z "$HAS_SANDBOX" ] || gce_zonal instances stop "$new_s"
     coordinator_disks_back "$new_c" "$old_c"
-    [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
     wake_vm "$old_c"
     address="$(slot_address "$(slot_coordinator_address "$OLD_SLOT")")" || exit 1
     open_private_site "$old_c" "$address"
     verify_api
+    # Once its coordinator answers, as the cutover starts the new one (release_cutover).
+    [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
     close_private_site
     front_door_switch "$old_c" "$address" "${HAS_SANDBOX:+$old_s}"
     release_set PHASE back-switched
@@ -3108,6 +3130,7 @@ case "$TARGET" in
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
     phase_reached created || release_key_matches "$(slot_coordinator "$OLD_SLOT")"
+    phase_reached created || release_schema_check "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
     release_create; { phase_reached closed || release_wake_slot; }; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window

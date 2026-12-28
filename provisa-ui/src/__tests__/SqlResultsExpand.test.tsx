@@ -114,7 +114,9 @@ describe("SQL explorer profile commands", () => {
         analyzeError=""
         sqlText="SELECT id FROM orders"
         setSqlText={vi.fn()}
+        editorViewRef={{ current: null }}
         setRole={vi.fn()}
+        editorViewRef={{ current: null }}
       />,
     );
     const button = screen.getByTestId("download-profile-btn");

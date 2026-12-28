@@ -63,29 +63,23 @@ export function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSw
     columns.measures.includes(chosen.measure) &&
     columns.categories.includes(chosen.category);
   const shape = columns === null ? null : holds ? chosen : chartShape(columns);
-  const switched = tableSwitch && rows.rows.length > 0;
+  // Offered only where there is a chart to switch to.
+  const switched = tableSwitch && columns !== null && rows.rows.length > 0;
   return (
     <Stack gap="sm">
-      {(switched || columns === null) && (
+      {switched && (
         <Group gap="xs" justify="flex-end">
-          {columns === null && rows.rows.length > 0 && (
-            <Text size="xs" c="dimmed" data-testid="agent-no-chart">
-              {t("nlPage.chartNeeds")}
-            </Text>
-          )}
-          {switched && (
-            <SegmentedControl
-              size="xs"
-              aria-label={t("nlPage.answerView")}
-              value={as}
-              onChange={(v) => setView({ of, as: v as "chart" | "table" })}
-              data={[
-                { value: "chart", label: t("nlPage.chart"), disabled: columns === null },
-                { value: "table", label: t("nlPage.table") },
-              ]}
-              data-testid="agent-answer-view"
-            />
-          )}
+          <SegmentedControl
+            size="xs"
+            aria-label={t("nlPage.answerView")}
+            value={as}
+            onChange={(v) => setView({ of, as: v as "chart" | "table" })}
+            data={[
+              { value: "chart", label: t("nlPage.chart") },
+              { value: "table", label: t("nlPage.table") },
+            ]}
+            data-testid="agent-answer-view"
+          />
         </Group>
       )}
       {as === "chart" && columns !== null && shape !== null ? (
