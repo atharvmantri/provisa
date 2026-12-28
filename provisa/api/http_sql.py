@@ -113,6 +113,7 @@ class ObservedStatement(Begun):
         from provisa.core.request_context import require_current_org
         from provisa.core.statement_warnings import raised
         from provisa.mv.load_window import has_windowed_views
+        from provisa.pgwire.served_plan import tables_read
 
         serving = serving_for(self)
         plan, result = self.ran[0]
@@ -156,6 +157,8 @@ class ObservedStatement(Begun):
             org_id, [plan], cached=cached, transport=self.counted_as(plan)
         )
         more["limit_s"] = _role_limit_s(role, f"{self.transport}_http")
+        # REQ-2404: a change of the rows held hot of one of them for every read ends it.
+        more["tables"] = tables_read(plan)
         if cached:
             assert encoded_as is not None  # each front encodes the answer a hit gave
             name, around = encoded_as

@@ -127,7 +127,6 @@ def _build_graph_values(
                 GraphVarKind.PASSTHROUGH,
                 GraphVarKind.ELEMENT,
                 GraphVarKind.MAP,
-                GraphVarKind.JSON_MAP,
                 GraphVarKind.JSON_LIST,
                 GraphVarKind.JSON_VALUE,
                 GraphVarKind.PROPERTIES,  # properties(): its JSON object
