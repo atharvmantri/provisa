@@ -29939,3 +29939,15 @@ Maintainer 2026-12-27 (relates to [REQ-316](#REQ-316), [REQ-599](#REQ-599), [REQ
 **Code:** —
 
 **Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2505 · Compiler & Schema {#REQ-2505}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-27 (relates to [REQ-654](#REQ-654), [REQ-655](#REQ-655), [REQ-2474](#REQ-2474)): pivot has a GraphQL equivalent. (Claude, the detail the maintainer accepted:) (1) THE FORM IS THE ONE THE SCHEMA ALREADY HAS: a {table}_group_by row selects aggregate several times, each under its own alias and with its own where. by is what the pivot groups by, each alias is a column made, and its where picks the rows the column is taken over. There is no pivot argument and no untyped JSON: each value keeps its column's type. (2) EACH SELECTION IS ITS OWN: every aggregate selection of a row is compiled with its own where, functions and columns, and is answered under its own alias, or under aggregate where it has none. All of them are one statement with one GROUP BY. Today only the last selection is compiled, with its result under aggregate, and the others are dropped with no error; that is a defect. (3) A FUNCTION MAY REPEAT within one selection under aliases, such as a: sum { amount } b: sum { quantity }, and each is answered under its alias; the same holds in the {table}_aggregate root field. (4) metrics is refused only in a selection that has a where of its own ([REQ-1319](#REQ-1319)), and is answered in another selection of the same row. (5) NOTHING SELECTED IS DROPPED IN SILENCE: it is answered or the query is refused, naming it. (6) NOT IN THIS VERSION: order_by and having cannot name an alias, so a query is not sorted or filtered by a pivoted column; they go on reading the aggregates of the whole group. (7) UNPIVOT GETS NO GRAPHQL FIELD: its value would have no one type. A view written with SQL UNPIVOT ([REQ-2474](#REQ-2474)) is an ordinary table in GraphQL, with typed columns and the usual rights. (8) The documentation shows the pivot form in GraphQL beside SQL's PIVOT, and the UNPIVOT view as the way to filter, group or page over such values in GraphQL. (9) CONVERT TO API WRITES IT ([REQ-2377](#REQ-2377); maintainer 2026-12-27, seeing it answer that PIVOT has no GraphQL equivalent): a PIVOT over a table, or over a subquery that only picks columns of one, becomes the group_by of rule (1), by naming the columns the PIVOT groups by and each listed name an alias. The plain SQL a PIVOT stands for, an aggregate with FILTER (WHERE ...) or over CASE WHEN, converts to the same query. A surface whose request cannot say it (REST, JSON:API, gRPC) is refused on its own tab with its own reason, not for all. UNPIVOT is still refused, and its message says to save it as a view.
+
+**Code:** —
+
+**Tests:** —
