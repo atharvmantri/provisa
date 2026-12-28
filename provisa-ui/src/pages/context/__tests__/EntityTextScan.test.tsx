@@ -34,6 +34,7 @@ const settings = (canEdit: boolean): TextScanSettings => ({
     {
       type: "organization",
       entity: "text_organization",
+      own: null,
       labels: ["ORG"],
       handling: "add",
       resolve_against: ["company", "customer"],
@@ -41,11 +42,19 @@ const settings = (canEdit: boolean): TextScanSettings => ({
     {
       type: "person",
       entity: "text_person",
+      own: null,
       labels: ["PERSON"],
       handling: "review",
       resolve_against: [],
     },
-    { type: "law", entity: "text_law", labels: ["LAW"], handling: "ignore", resolve_against: [] },
+    {
+      type: "law",
+      entity: "text_law",
+      own: null,
+      labels: ["LAW"],
+      handling: "ignore",
+      resolve_against: [],
+    },
   ],
   placement: "server",
   budget: 200,

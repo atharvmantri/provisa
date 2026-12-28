@@ -517,31 +517,26 @@ async def _hub_row(name: str, key: str, role: str) -> dict:
     raise ApiError(404, "entity.record_not_found", f"No {name} record {key!r}", name=name, key=key)
 
 
-async def _mentions(
-    request: Request, reader: _Reader, name: str, key: str, scanned: Collection[str]
-) -> list[dict]:
-    """Where record ``key`` is mentioned in the scanned texts of the domains ``scanned``, as far as
-    the caller may read them: the text column, the text and the score. A domain's link table shows a
-    mention only to a reader of its text (REQ-2282)."""
-    from provisa.api.mcp.entity_tools import _domain_table
-    from provisa.entities.served import link_table
+async def _mentions(request: Request, reader: _Reader, name: str, key: str) -> list[dict]:
+    """Where record ``key`` is mentioned in scanned text, as far as the caller may read it, the
+    surest first (REQ-2281, amended 2026-12-27, ONE KIND OF ENTITY): the text column, the text and
+    the score."""
+    from provisa.api.app import state
+    from provisa.api.mcp.entity_tools import mentions_read
 
-    sees = _input_judge(request)
     out: list[dict] = []
-    for domain_id in await _link_domains(request, [{"domain_id": d} for d in scanned]):
-        sql = record_view.mentions_sql(_domain_table(link_table(domain_id)), name, key)
-        for table_name, column, text, score in await _governed(sql, reader.role):
-            if not sees(domain_id, table_name, column):
-                continue
-            # A link names its table by domain and name.
-            [table_id, *_] = [
-                t
-                for t, row in sorted(reader.rows.items())
-                if (row["domain_id"], row["table_name"]) == (domain_id, table_name)
-                and any(c["column_name"] == column for c in row["columns"])
-            ]
-            out.append({**reader.place(table_id, column), "text": text, "score": float(score)})
-    return out
+    for domain_id, table_name, column, text, _matched, score in await mentions_read(
+        state, reader.role, request, name, key
+    ):
+        # A link names its table by domain and name; the caller is served the column.
+        table_id = next(
+            t
+            for t, row in sorted(reader.rows.items())
+            if (row["domain_id"], row["table_name"]) == (domain_id, table_name)
+            and any(c["column_name"] == column for c in row["columns"])
+        )
+        out.append({**reader.place(table_id, column), "text": text, "score": score})
+    return sorted(out, key=lambda m: -m["score"])
 
 
 @router.get("/{name}/record")
@@ -549,7 +544,6 @@ async def record(request: Request, name: str, key: str) -> dict:
     """The record of entity ``name`` whose hub key is ``key``, as the caller may read it."""
     from provisa.api.mcp.entity_tools import _domain_table, _values
     from provisa.entities.served import link_table
-    from provisa.entities.text.scope import load_targets
 
     _require_reader(request)
     role = request.state.role
@@ -557,7 +551,6 @@ async def record(request: Request, name: str, key: str) -> dict:
     async with pool.acquire() as acquired:
         conn = cast("Connection", acquired)
         entity = await _entity(conn, name)
-        scanned = {t.domain_id for t in await load_targets(conn)}
         sources = await groundings.entity_sources(conn, name)
         types = await _types(conn, {s["table_id"] for s in sources})
     hub = await _hub_row(name, key, role)
@@ -593,5 +586,7 @@ async def record(request: Request, name: str, key: str) -> dict:
         },
         "golden": _golden(reader, hub, values, await golden_records(request, name)),
         "sources": listed,
-        "mentions": await _mentions(request, reader, name, key, scanned),
+        "mentions": await _mentions(request, reader, name, key),
+        # REQ-2282: the type of name found in text whose names are records of the entity.
+        "text_type": entity["text_type"],
     }

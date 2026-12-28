@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: aaec29cf-fc04-4808-a191-f2e40cf00fdf
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -171,6 +172,15 @@ async def test_the_first_name_a_scan_adds_makes_a_concept_and_its_entity(notes):
         assert (await glossary_repo.terms_named(conn, "organization")) == {term.id: {"*"}}
         # Names found in text are a source of it, so the concept is grounded.
         assert term.id in await glossary_repo.grounded_ids(conn)
+
+
+async def test_its_standard_definition_is_marked_as_generated_until_it_is_edited(notes):
+    await _found(notes, _ORG, _NORTHGATE)
+    entity = (await _listed())["organization"]
+    assert (entity["text_type"], entity["definition_generated"]) == ("organization", True)
+    async with appmod.state.model_db.acquire() as conn:
+        await glossary_repo.set_definition(conn, entity["term_id"], "A client practice.")
+    assert (await _listed())["organization"]["definition_generated"] is False
 
 
 async def test_the_first_name_a_steward_approves_makes_a_concept_and_its_entity(notes):

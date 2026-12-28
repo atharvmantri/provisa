@@ -22,7 +22,9 @@ entity is named one.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from provisa.entities.normalize import NAME_RULES
 
@@ -110,6 +112,14 @@ TYPES: tuple[BuiltinType, ...] = _types()
 BY_KEY: dict[str, BuiltinType] = {t.key: t for t in TYPES}
 BY_ENTITY: dict[str, BuiltinType] = {t.entity: t for t in TYPES}
 BY_LABEL: dict[str, BuiltinType] = {label: t for t in TYPES for label in t.labels}
+
+
+def definition_generated(entity: Mapping[str, Any] | None) -> bool:
+    """Whether the definition of ``entity``'s term is the standard one its type gave it, not edited
+    since; False for a term no type made."""
+    if entity is None or not entity["text_term"]:
+        return False
+    return entity["definition"] == BY_KEY[entity["text_type"]].definition
 
 
 def is_builtin(name: str) -> bool:

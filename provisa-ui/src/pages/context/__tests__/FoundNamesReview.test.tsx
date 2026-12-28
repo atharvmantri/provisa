@@ -17,7 +17,11 @@ import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 import userEvent from "@testing-library/user-event";
 import type { FoundName, FoundNames } from "../../../api/entityText";
 
-const api = vi.hoisted(() => ({ fetchFoundNames: vi.fn(), decideFoundNames: vi.fn() }));
+const api = vi.hoisted(() => ({
+  fetchFoundNames: vi.fn(),
+  decideFoundNames: vi.fn(),
+  chooseTypeEntity: vi.fn(),
+}));
 vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entityText")>()),
   ...api,
@@ -50,9 +54,10 @@ const name = (display_value: string, entity: string, more: Partial<FoundName>): 
 const FOUND: FoundNames = {
   can_decide: true,
   choices: {
-    text_organization: { against: [], expected: { decision: "keep" } },
-    text_law: { against: [], expected: { decision: "keep" } },
+    text_organization: { own: null, against: [], expected: { decision: "keep" } },
+    text_law: { own: null, against: [], expected: { decision: "keep" } },
     text_person: {
+      own: null,
       against: [
         { entity: "vet", open: true },
         { entity: "employee", open: false },
@@ -61,6 +66,7 @@ const FOUND: FoundNames = {
       expected: null,
     },
   },
+  undecided: [],
   hidden_count: 2,
   values: [
     name("Cat 2", "text_organization", { approved: true }),
@@ -100,6 +106,7 @@ describe("FoundNamesReview", () => {
       choices: {
         ...FOUND.choices,
         text_person: {
+          own: null,
           against: [{ entity: "vet", open: true }],
           expected: { decision: "add", entities: ["vet"] },
         },
@@ -176,6 +183,7 @@ describe("FoundNamesReview", () => {
       choices: {
         ...FOUND.choices,
         text_person: {
+          own: null,
           against: [{ entity: "vet", open: true }],
           expected: { decision: "add", entities: ["vet"] },
         },
@@ -278,6 +286,68 @@ describe("FoundNamesReview", () => {
     );
   });
 
+  it("names the entity a type's names are records of", async () => {
+    api.fetchFoundNames.mockResolvedValue({
+      ...FOUND,
+      choices: {
+        ...FOUND.choices,
+        text_organization: { own: "organization", against: [], expected: { decision: "keep" } },
+      },
+    });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    expect(await screen.findByTestId("found-names-resolved-0")).toHaveTextContent(/^organization$/);
+  });
+
+  // REQ-2282 (amended 2026-12-27, NAME ALREADY TAKEN)
+  const TAKEN: FoundNames = {
+    ...FOUND,
+    choices: { text_place: { own: null, against: [], expected: { decision: "keep" } } },
+    undecided: [
+      {
+        type: "place",
+        entity: "text_place",
+        name: "place",
+        separate: "place (from text)",
+        terms: [
+          { term_id: 7, name: "place", domains: ["*"], is_entity: false, open: true },
+          { term_id: 8, name: "place", domains: ["crm"], is_entity: true, open: false },
+        ],
+      },
+    ],
+    values: [name("US", "text_place", {})],
+  };
+
+  it("offers the existing terms or a separate one, never a closed entity's, and no name of the type is kept first", async () => {
+    api.fetchFoundNames.mockResolvedValue(TAKEN);
+    api.chooseTypeEntity.mockResolvedValue({ entity: "place" });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await pick(0);
+    expect(screen.queryByTestId("found-names-accept")).toBeNull();
+    expect(screen.getByTestId("found-names-keep")).toBeDisabled();
+    expect(screen.getByTestId("found-names-choice-save-place")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("found-names-choice-term-place"));
+    const closed = await screen.findByRole("option", { name: "place (crm), closed", hidden: true });
+    expect(closed).toHaveAttribute("data-combobox-disabled", "true");
+    await userEvent.click(
+      screen.getByRole("option", { name: "place (Whole organization)", hidden: true }),
+    );
+    await userEvent.click(screen.getByTestId("found-names-choice-save-place"));
+    await waitFor(() => expect(api.chooseTypeEntity).toHaveBeenCalledWith("text_place", 7));
+    await waitFor(() => expect(api.fetchFoundNames).toHaveBeenCalledTimes(2));
+  });
+
+  it("makes a separate term where that is chosen", async () => {
+    api.fetchFoundNames.mockResolvedValue(TAKEN);
+    api.chooseTypeEntity.mockResolvedValue({ entity: "place (from text)" });
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.click(await screen.findByTestId("found-names-choice-term-place"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "New term: place (from text)", hidden: true }),
+    );
+    await userEvent.click(screen.getByTestId("found-names-choice-save-place"));
+    await waitFor(() => expect(api.chooseTypeEntity).toHaveBeenCalledWith("text_place", null));
+  });
+
   it("rejects a name the scan added at once", async () => {
     render(<FoundNamesReview onSettings={onSettings} />);
     await pick(0);
@@ -303,6 +373,7 @@ describe("FoundNamesReview", () => {
     api.fetchFoundNames.mockResolvedValue({
       can_decide: false,
       choices: {},
+      undecided: [],
       hidden_count: 3,
       values: [],
     });

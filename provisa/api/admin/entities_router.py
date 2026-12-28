@@ -458,13 +458,9 @@ def _hub_table_id(name: str) -> int | None:
     return served_ids(state.tables).get((HUB, name))
 
 
-def _definition_generated(entity: dict) -> bool:
-    from provisa.entities.text.builtin import BY_KEY
-
-    return entity["text_term"] and entity["definition"] == BY_KEY[entity["text_type"]].definition
-
-
 def _public(entity: dict) -> dict:
+    from provisa.entities.text.builtin import definition_generated
+
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
@@ -477,7 +473,7 @@ def _public(entity: dict) -> dict:
         # REQ-2282 (amended 2026-12-27): the type of name found in text whose names are its rows,
         # and whether its term's definition is still the one generated for that type.
         "text_type": entity["text_type"],
-        "definition_generated": _definition_generated(entity),
+        "definition_generated": definition_generated(entity),
         "normalization": entity["normalization"],
         "canonical": entity["canonical"],
         "closed": entity["closed"],

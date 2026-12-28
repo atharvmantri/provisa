@@ -105,6 +105,8 @@ const PARTY: EntityDetail = {
   name: "party",
   term_id: 7,
   hub_table_id: -1007,
+  text_type: null,
+  definition_generated: false,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
@@ -182,6 +184,25 @@ describe("EntityPanel Sources tab", () => {
     expect(within(section).getByText("Sources", { exact: true })).toBeInTheDocument();
     expect(section.textContent).not.toContain("and roles");
     expect(section.textContent).not.toContain("A grounding with a confirmed role is a source");
+  });
+
+  // REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY)
+  it("counts names found in text as a source, and links to the type's handling", async () => {
+    const { panel } = await sourcesTab({
+      ...PARTY,
+      groundings: [],
+      hidden_groundings: 0,
+      text_type: "organization",
+      definition_generated: true,
+    });
+    const source = within(panel).getByTestId("entity-text-source");
+    expect(source).toHaveTextContent("Organization (from text)");
+    expect(within(source).getByTestId("entity-text-handling")).toHaveTextContent(
+      "How names found in text are handled",
+    );
+    expect(panel).not.toHaveTextContent("grounded to no column");
+    await userEvent.click(within(panel).getByTestId("entity-tab-overview"));
+    expect(within(panel).getByTestId("entity-definition-generated")).toHaveTextContent("Generated");
   });
 
   it("draws the Attributes section when the entity has attributes", async () => {

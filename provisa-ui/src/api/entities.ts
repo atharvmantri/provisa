@@ -230,6 +230,10 @@ export interface EntitySummary {
   hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
+  /** REQ-2282: the type of name found in text (person, ...) whose names are records of it. */
+  text_type: string | null;
+  /** The definition is the one generated for that type, which no steward has edited. */
+  definition_generated: boolean;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];
   /** Only the canonical sources mint hub rows. */

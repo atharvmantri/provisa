@@ -447,6 +447,29 @@ def _mention_sql(entity: str, domain_id: str, hub_key: str) -> str:
     )
 
 
+async def mentions_read(
+    state: Any, role: str, request: Any, entity: str, hub_key: str
+) -> list[tuple[str, str, str, str, str, float]]:
+    """Each mention of ``hub_key`` in the scanned texts the caller may read (REQ-2282): its text's
+    domain, table and column, the text, the words that matched and the score. A mention stands in
+    the link table of its text's domain, whose governance is the text's own."""
+    from provisa.api.admin.capabilities import allowed_domains_request
+    from provisa.api.admin.entities_router import _input_judge
+    from provisa.entities.served import LINKS
+
+    allowed = allowed_domains_request(request)
+    sees = _input_judge(request)
+    return [
+        (domain_id, table, column, text, matched, float(score))
+        for domain_id in sorted(await _built(state, LINKS))
+        if _readable(allowed, domain_id)
+        for table, column, text, matched, score in await _governed(
+            _mention_sql(entity, domain_id, hub_key), role
+        )
+        if sees(domain_id, table, column)
+    ]
+
+
 async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str]) -> int:
     """How many of ``hub_key``'s references (its links and its text mentions) stand in the link
     tables of ``domains``, read as the system: only the count leaves here."""
@@ -511,18 +534,16 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
     readable = [d for d in domains if _readable(allowed, d)]
     sees = _input_judge(request)
     links: list[Link] = []
-    mentions: dict[str, dict[str, dict[str, list[dict]]]] = {}
     for domain_id in readable:
         rows = await _governed(_link_sql(entity, domain_id, hub_key), role)
         links.extend(link_of(domain_id, row) for row in rows)
-        for table, column, text, matched, score in await _governed(
-            _mention_sql(entity, domain_id, hub_key), role
-        ):
-            if not sees(domain_id, table, column):
-                continue
-            mentions.setdefault(domain_id, {}).setdefault(table, {}).setdefault(column, []).append(
-                {"text": text, "matched": matched, "score": float(score)}
-            )
+    mentions: dict[str, dict[str, dict[str, list[dict]]]] = {}
+    for domain_id, table, column, text, matched, score in await mentions_read(
+        state, role, request, entity, hub_key
+    ):
+        mentions.setdefault(domain_id, {}).setdefault(table, {}).setdefault(column, []).append(
+            {"text": text, "matched": matched, "score": score}
+        )
     seen = references(
         links, reads_domain=lambda _d: True, sees_column=sees, disclosure=found["disclosure"]
     )
