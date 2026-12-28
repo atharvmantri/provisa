@@ -29,6 +29,8 @@ import { MermaidDiagram } from "../components/MermaidDiagram";
 import { CopySymbolButton } from "../components/CopyButton";
 import { HOVER_BAR_HOST, HoverBar } from "../components/HoverBar";
 import { Tip } from "../components/Tip";
+import { NestedHead, NestedRowOf } from "../components/nested/NestedRows";
+import { flatRowCount, flatRows, nestedTable, type NestedTable } from "../lib/nestedValues";
 
 type ViewMode = "json" | "table" | "stats";
 
@@ -66,96 +68,8 @@ function injectLimitOffset(query: string, limit: number, offset: number): string
   return print(patched);
 }
 
-function flattenObject(obj: Record<string, unknown>, prefix: string, out: Record<string, unknown>) {
-  for (const [key, val] of Object.entries(obj)) {
-    const fullKey = prefix ? `${prefix}.${key}` : key;
-    if (val !== null && typeof val === "object" && !Array.isArray(val)) {
-      flattenObject(val as Record<string, unknown>, fullKey, out);
-    } else if (Array.isArray(val)) {
-      out[fullKey] = JSON.stringify(val);
-    } else if (typeof val === "string" && val.startsWith("{") && val.endsWith("}")) {
-      try {
-        const parsed = JSON.parse(val);
-        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-          flattenObject(parsed as Record<string, unknown>, fullKey, out);
-          continue;
-        }
-      } catch {
-        /* not JSON — treat as plain string */
-      }
-      out[fullKey] = val;
-    } else {
-      out[fullKey] = val;
-    }
-  }
-}
-
-interface ParsedTable {
+interface ParsedTable extends NestedTable {
   key: string;
-  columns: string[];
-  rows: Record<string, unknown>[];
-  arrayColumns: string[];
-}
-
-function parseArrayLen(val: unknown): number {
-  if (!val || typeof val !== "string" || !val.startsWith("[")) return 0;
-  try {
-    return (JSON.parse(val) as unknown[]).length;
-  } catch {
-    return 0;
-  }
-}
-
-function normalizeForCsv(
-  rows: Record<string, unknown>[],
-  arrayColumns: string[],
-  columns: string[],
-): { normColumns: string[]; normRows: Record<string, unknown>[] } {
-  const nonArrayCols = columns.filter((c) => !arrayColumns.includes(c));
-  const normColSet = new Set<string>(nonArrayCols);
-  const normRows: Record<string, unknown>[] = [];
-
-  for (const row of rows) {
-    const base: Record<string, unknown> = {};
-    for (const c of nonArrayCols) base[c] = row[c];
-
-    let seeds: Record<string, unknown>[] = [base];
-    for (const col of arrayColumns) {
-      const raw = row[col];
-      let items: Record<string, unknown>[] = [];
-      if (raw && typeof raw === "string" && raw.startsWith("[")) {
-        try {
-          items = (JSON.parse(raw) as unknown[]).map((item) => {
-            const flat: Record<string, unknown> = {};
-            flattenObject(item as Record<string, unknown>, col, flat);
-            return flat;
-          });
-        } catch {
-          /* leave items empty */
-        }
-      }
-      if (items.length === 0) continue;
-      for (const key of Object.keys(items[0] ?? {})) normColSet.add(key);
-      const next: Record<string, unknown>[] = [];
-      for (const seed of seeds) {
-        for (const item of items) next.push({ ...seed, ...item });
-      }
-      seeds = next;
-    }
-    normRows.push(...seeds);
-  }
-
-  return { normColumns: Array.from(normColSet), normRows };
-}
-
-function computeNormalizedRowCount(
-  rows: Record<string, unknown>[],
-  arrayColumns: string[],
-): number {
-  return rows.reduce((sum, row) => {
-    const product = arrayColumns.reduce((p, col) => p * Math.max(1, parseArrayLen(row[col])), 1);
-    return sum + product;
-  }, 0);
 }
 
 function parseResponse(text: string): ParsedTable[] {
@@ -172,23 +86,18 @@ function parseResponse(text: string): ParsedTable[] {
       if (rootVal === null) continue; // redirected field
       const items = Array.isArray(rootVal) ? rootVal : rootVal ? [rootVal] : [];
       if (items.length === 0) {
-        tables.push({ key: rootKey, columns: [], rows: [], arrayColumns: [] });
+        tables.push({ key: rootKey, ...nestedTable([], []) });
         continue;
       }
 
-      const allRows: Record<string, unknown>[] = [];
-      const columnSet = new Set<string>();
-      for (const item of items) {
-        const flat: Record<string, unknown> = {};
-        flattenObject(item as Record<string, unknown>, "", flat);
-        for (const key of Object.keys(flat)) columnSet.add(key);
-        allRows.push(flat);
-      }
-      const columns = Array.from(columnSet).filter(
-        (col) => !Array.from(columnSet).some((other) => other.startsWith(col + ".")),
+      // A field that answers a plain value (a count) is a column of its own name.
+      const rows = items.map((item) =>
+        typeof item === "object" && item !== null
+          ? (item as Record<string, unknown>)
+          : { [rootKey]: item },
       );
-      const arrayColumns = columns.filter((col) => allRows.some((r) => parseArrayLen(r[col]) > 0));
-      tables.push({ key: rootKey, columns, rows: allRows, arrayColumns });
+      const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+      tables.push({ key: rootKey, ...nestedTable(columns, rows) });
     }
     return tables;
   } catch {
@@ -205,7 +114,8 @@ export function ResponseTableOverlay() {
   const [responseText, setResponseText] = useState("");
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedCsv, setCopiedCsv] = useState(false);
-  const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
+  // Counts the responses shown: another one opens with every row closed.
+  const [responses, setResponses] = useState(0);
   const [expandedStatRows, setExpandedStatRows] = useState<Set<number>>(new Set());
   const [timing, setTiming] = useState<QueryTiming | null>(null);
   const strippingRef = useRef(false);
@@ -309,7 +219,7 @@ export function ResponseTableOverlay() {
     /* eslint-disable react-hooks/set-state-in-effect -- reset user interaction state (sort/tab/expansion/page) when underlying response data changes */
     setSortCol(null);
     setActiveTab(0);
-    setExpandedRows(new Set());
+    setResponses((n) => n + 1);
     setPage(0);
     setPagedResponseText(null);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -321,11 +231,18 @@ export function ResponseTableOverlay() {
   const columns = currentTable?.columns ?? [];
   const rows = useMemo(() => currentTable?.rows ?? [], [currentTable]);
 
+  // Each row with its place in the response, by which an open row stays itself when sorted.
   const sortedRows = useMemo(() => {
-    if (!sortCol) return rows;
-    return [...rows].sort((a, b) => {
-      const av = a[sortCol];
-      const bv = b[sortCol];
+    const placed = rows.map((row, place) => ({ row, place }));
+    if (!sortCol) return placed;
+    // A list sorts by its number of items.
+    const valueOf = (row: Record<string, unknown>) => {
+      const v = row[sortCol];
+      return Array.isArray(v) ? v.length : v;
+    };
+    return placed.sort((a, b) => {
+      const av = valueOf(a.row);
+      const bv = valueOf(b.row);
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
@@ -336,15 +253,6 @@ export function ResponseTableOverlay() {
         : String(bv).localeCompare(String(av));
     });
   }, [rows, sortCol, sortDir]);
-
-  const handleToggleRow = useCallback((i: number) => {
-    setExpandedRows((prev) => {
-      const next = new Set(prev);
-      if (next.has(i)) next.delete(i);
-      else next.add(i);
-      return next;
-    });
-  }, []);
 
   const handleSort = useCallback((col: string) => {
     setSortCol((prev) => {
@@ -457,8 +365,8 @@ export function ResponseTableOverlay() {
 
   const handleDownloadNormalizedCSV = useCallback(() => {
     if (!currentTable || currentTable.columns.length === 0) return;
-    if (currentTable.arrayColumns.length === 0) return;
-    const count = computeNormalizedRowCount(currentTable.rows, currentTable.arrayColumns);
+    if (currentTable.lists.size === 0) return;
+    const count = flatRowCount(currentTable);
     if (count > 10_000) {
       const ok = window.confirm(
         `Normalized export will produce ~${count.toLocaleString()} rows. Continue?`,
@@ -471,11 +379,7 @@ export function ResponseTableOverlay() {
         ? `"${s.replace(/"/g, '""')}"`
         : s;
     };
-    const { normColumns, normRows } = normalizeForCsv(
-      currentTable.rows,
-      currentTable.arrayColumns,
-      currentTable.columns,
-    );
+    const { columns: normColumns, rows: normRows } = flatRows(currentTable);
     const header = normColumns.map(escape).join(",");
     const body = normRows
       .map((row) => normColumns.map((col) => escape(row[col])).join(","))
@@ -597,7 +501,7 @@ export function ResponseTableOverlay() {
         <Tip text="Normalized CSV — arrays expanded into rows (cross-join if multiple arrays)">
           <button
             onClick={handleDownloadNormalizedCSV}
-            disabled={!hasData || !currentTable?.arrayColumns.length}
+            disabled={!hasData || !currentTable?.lists.size}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
               <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z" />
@@ -730,7 +634,7 @@ export function ResponseTableOverlay() {
             <table className="response-table">
               <thead>
                 <tr>
-                  {currentTable?.arrayColumns.length ? <th style={{ width: 24 }} /> : null}
+                  {currentTable && <NestedHead lists={currentTable.lists} />}
                   {columns.map((col) => (
                     <th
                       key={col}
@@ -747,93 +651,17 @@ export function ResponseTableOverlay() {
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {sortedRows.map((row, i) => {
-                  const hasArrays = currentTable?.arrayColumns.length
-                    ? currentTable.arrayColumns.some((c) => parseArrayLen(row[c]) > 0)
-                    : false;
-                  const isExpanded = expandedRows.has(i);
-                  return (
-                    <>
-                      <tr key={i}>
-                        {currentTable?.arrayColumns.length ? (
-                          <td
-                            style={{
-                              width: 24,
-                              cursor: hasArrays ? "pointer" : "default",
-                              textAlign: "center",
-                              userSelect: "none",
-                            }}
-                            onClick={() => hasArrays && handleToggleRow(i)}
-                          >
-                            {hasArrays ? (isExpanded ? "▼" : "▶") : ""}
-                          </td>
-                        ) : null}
-                        {columns.map((col) => {
-                          const len = parseArrayLen(row[col]);
-                          return (
-                            <td key={col}>
-                              {len > 0 ? (
-                                <span className="array-badge">
-                                  [{len} item{len !== 1 ? "s" : ""}]
-                                </span>
-                              ) : row[col] != null ? (
-                                String(row[col])
-                              ) : (
-                                ""
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                      {isExpanded &&
-                        currentTable?.arrayColumns.map((col) => {
-                          const len = parseArrayLen(row[col]);
-                          if (!len) return null;
-                          let subItems: Record<string, unknown>[];
-                          try {
-                            subItems = JSON.parse(row[col] as string) as Record<string, unknown>[];
-                          } catch {
-                            return null;
-                          }
-                          const subColSet = new Set<string>();
-                          const subRows = subItems.map((item) => {
-                            const flat: Record<string, unknown> = {};
-                            flattenObject(item, "", flat);
-                            Object.keys(flat).forEach((k) => subColSet.add(k));
-                            return flat;
-                          });
-                          const subCols = Array.from(subColSet);
-                          return (
-                            <tr key={`${i}-${col}`}>
-                              <td />
-                              <td colSpan={columns.length} style={{ padding: "4px 8px 8px" }}>
-                                <div className="sub-table-label">{col}</div>
-                                <table className="response-table sub-table">
-                                  <thead>
-                                    <tr>
-                                      {subCols.map((c) => (
-                                        <th key={c}>{c}</th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {subRows.map((sr, si) => (
-                                      <tr key={si}>
-                                        {subCols.map((c) => (
-                                          <td key={c}>{sr[c] != null ? String(sr[c]) : ""}</td>
-                                        ))}
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </>
-                  );
-                })}
+              <tbody key={`${responses}:${page}:${activeTab}`}>
+                {currentTable &&
+                  sortedRows.map(({ row, place }) => (
+                    <NestedRowOf
+                      key={place}
+                      row={row}
+                      columns={columns}
+                      lists={currentTable.lists}
+                      draw={(v) => (v != null ? String(v) : "")}
+                    />
+                  ))}
               </tbody>
             </table>
           </div>
