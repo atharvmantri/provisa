@@ -3432,19 +3432,6 @@ CREATE TABLE IF NOT EXISTS graph_session_statements (
     statement BYTEA NOT NULL,
     params    BYTEA NOT NULL
 );
--- Its statements were held as plain text and JSON before: they cannot be read as encrypted ones,
--- so they are deleted (the sessions they built stay) and the columns hold bytes.
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM information_schema.columns
-               WHERE table_schema = current_schema() AND table_name = 'graph_session_statements'
-                 AND column_name = 'statement' AND data_type = 'text') THEN
-        DELETE FROM graph_session_statements;
-        ALTER TABLE graph_session_statements
-            ALTER COLUMN statement TYPE BYTEA USING convert_to(statement, 'UTF8'),
-            ALTER COLUMN params TYPE BYTEA USING convert_to(params::text, 'UTF8');
-    END IF;
-END $$;
 CREATE INDEX IF NOT EXISTS idx_graph_session_statements_user
     ON graph_session_statements (user_id, id);
 
