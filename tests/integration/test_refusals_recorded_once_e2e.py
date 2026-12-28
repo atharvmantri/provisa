@@ -13,9 +13,9 @@ row records it.
 
 The approval hook's denials are read on test_approval_hook_every_transport's deployment: a read and
 a write over HTTP SQL, GraphQL and pgwire, a COPY and an ingest push. A write refused while it runs
-is read on a deployment of its own, whose Reversible environment keeps the mutations of a table
-that declares no primary key: each is refused as it is kept, past every check before it runs.
-pgwire cannot select an environment, so that refusal is read over HTTP SQL and GraphQL."""
+is read on a deployment of its own, whose Reversible environment keeps its mutations: an INSERT
+that names no key column is refused as it is kept, past every check before it runs. pgwire cannot
+select an environment, so that refusal is read over HTTP SQL and GraphQL."""
 
 # Requirements: REQ-203, REQ-1386, REQ-1942
 
@@ -193,7 +193,7 @@ def test_a_push_the_hook_denies_names_its_table(server, policy, log):  # noqa: F
 @pytest.fixture(scope="module")
 def kept():
     """A deployment whose environment ``kept`` keeps its mutations (Reversible) of ``orders``,
-    which declares no primary key."""
+    applied by its key ``id``."""
     boot = WorkerBoot(
         1,
         pg_host=os.environ.get("PG_HOST", "localhost"),
@@ -210,7 +210,12 @@ def kept():
                 "schema": "public",
                 "table": "orders",
                 "columns": [
-                    {"name": "id", "data_type": "integer", "visible_to": [_ROLE]},
+                    {
+                        "name": "id",
+                        "data_type": "integer",
+                        "is_primary_key": True,
+                        "visible_to": [_ROLE],
+                    },
                     {"name": "region", "data_type": "varchar", "visible_to": [_ROLE]},
                 ],
                 "write_grants": config_write_grants([_ROLE], ["id", "region"]),
@@ -257,11 +262,12 @@ def _env_call(boot, method: str, path: str, body=None, env: str | None = None) -
         return exc.code, exc.read().decode()
 
 
+#: An INSERT naming no key column: admitted, and refused as it is kept.
 _KEPT_WRITES = {
-    "sql_http": ("/data/sql", {"sql": "DELETE FROM sales.orders WHERE id = 1"}),
+    "sql_http": ("/data/sql", {"sql": "INSERT INTO sales.orders (region) VALUES ('north')"}),
     "graphql": (
         "/data/graphql",
-        {"query": "mutation { s__deleteOrders(where: {id: {eq: 1}}) { affected_rows } }"},
+        {"query": 'mutation { s__insertOrders(input: {region: "north"}) { affected_rows } }'},
     ),
 }
 
@@ -273,7 +279,7 @@ def test_a_write_refused_while_it_runs_is_one_denial(kept, surface):
         audit = _Log(engine, "orders")
         path, body = _KEPT_WRITES[surface]
         status, answer = _env_call(kept, "POST", path, body, env="kept")
-        assert status == 403 and "primary key" in answer, (status, answer)
+        assert status == 403 and "names every key column" in answer, (status, answer)
         assert audit.outcomes(1) == _ONE_DENIAL
     finally:
         engine.dispose()
