@@ -225,6 +225,114 @@ def test_describe_reads_no_rows():
     assert ch.endswith(" LIMIT 0 FORMAT Parquet")
 
 
+# -- the columns a join or a group's alias reads ----------------------------------------------------
+
+_ROWS = {
+    "zones": (("id", "kind"), "(1, 'a'), (2, 'b'), (5, 'b')"),
+    "tags": (("kind", "id", "note"), "('x', 1, 'n1'), ('b', 2, 'n2'), ('y', 5, 'n5')"),
+}
+_JOINED = {
+    ("ch", "s", name): ClickHouseRelation(
+        "http://ch.example:8123",
+        "s",
+        name,
+        tuple((c, "Int32" if c == "id" else "String") for c in columns),
+        (),
+    )
+    for name, (columns, _) in _ROWS.items()
+}
+
+
+def _answered(sql: str) -> tuple[list[tuple], list[tuple]]:
+    """What ``sql`` answers over the tables themselves, and what it answers once rewritten, each
+    ClickHouse read answered by the query its URL carries over the same rows."""
+    with duckdb.connect() as con:
+        con.execute("ATTACH ':memory:' AS ch")
+        con.execute("USE ch")
+        con.execute("CREATE SCHEMA s")
+        for name, (columns, rows) in _ROWS.items():
+            typed = ", ".join(f"{c} {'INT' if c == 'id' else 'VARCHAR'}" for c in columns)
+            con.execute(f"CREATE TABLE s.{name}({typed})")
+            con.execute(f"INSERT INTO s.{name} VALUES {rows}")
+        out = rewrite(sql, None, _JOINED, deadline_s=None)
+        assert out is not None
+
+        def read(url: re.Match[str]) -> str:
+            query = parse_qs(urlparse(url[1]).query)["query"][0]
+            return f"({query.removesuffix(' FORMAT Parquet')})"
+
+        read_here = re.sub(r"read_parquet\('([^']+)'\)", read, out, flags=re.I)
+        return sorted(con.execute(sql).fetchall()), sorted(con.execute(read_here).fetchall())
+
+
+_OWN = "(VALUES (1, 'x'), (2, 'b'), (5, 'y')) AS o(id, kind)"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT z.id FROM ch.s.zones AS z NATURAL JOIN ch.s.tags AS t",
+        f"SELECT o.id FROM {_OWN} NATURAL JOIN ch.s.zones AS z",
+        "SELECT count(*) FROM ch.s.zones AS z NATURAL JOIN ch.s.tags AS t",
+        "SELECT z.id FROM ch.s.zones AS z NATURAL LEFT JOIN ch.s.tags AS t WHERE t.note = 'n2'",
+        f"SELECT o.id FROM {_OWN} WHERE o.id IN "
+        "(SELECT z.id FROM ch.s.zones AS z NATURAL JOIN ch.s.tags AS t)",
+        f"SELECT g.id FROM ({_OWN} NATURAL JOIN ch.s.zones AS z) AS g",
+        f"SELECT o.id FROM {_OWN} NATURAL JOIN ({_OWN.replace(' o(', ' p(')} "
+        "JOIN ch.s.zones AS z USING (id, kind))",
+        "SELECT z.id FROM ch.s.zones AS z JOIN ch.s.tags AS t USING (id, kind)",
+    ],
+)
+def test_a_join_on_shared_names_reads_every_shared_column(sql):
+    plain, rewritten = _answered(sql)
+    assert rewritten == plain
+
+
+def test_a_natural_join_elsewhere_leaves_the_projection_narrow():
+    out = rewrite(
+        "SELECT o.id FROM (SELECT t.id FROM ch.s.tags AS t) AS o NATURAL JOIN pg.s.orders AS p",
+        None,
+        _JOINED,
+        deadline_s=None,
+    )
+    assert _ch_sql(out or "") == 'SELECT "id" FROM "s"."tags" FORMAT Parquet'
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        "SELECT g.note FROM {group} AS g",
+        "SELECT G.note FROM {group} AS g",
+        "SELECT g.* FROM {group} AS g",
+        "SELECT * FROM {group} AS g",
+        "SELECT * FROM {group}",
+        f"SELECT * FROM {_OWN} JOIN (SELECT 2 AS k) AS k JOIN ch.s.tags AS t ON t.id = k.k "
+        "ON o.id = k.k",
+        "SELECT g FROM {group} AS g",
+        "SELECT g.d FROM {group} AS g(a, b, c, d)",
+        "SELECT h.note FROM ({group} AS g JOIN (SELECT 2 AS n) AS n ON n.n = 2) AS h",
+    ],
+)
+def test_a_column_named_through_a_groups_alias_is_read(read):
+    group = "((SELECT 2 AS k, 'b' AS w) AS o JOIN ch.s.tags AS t ON t.id = o.k)"
+    plain, rewritten = _answered(read.format(group=group))
+    assert rewritten == plain
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.c FROM ch.s.tags AS t(a, b, c) WHERE t.c = 'n2'",
+        "SELECT t.kind FROM ch.s.tags AS t(note, id, kind) WHERE t.note = 'b'",
+        f"SELECT o.id, t.b FROM {_OWN} JOIN ch.s.tags AS t(note, b) ON t.b = o.id AND t.note = 'b'",
+    ],
+)
+def test_a_table_under_other_column_names_is_read_by_them(sql):
+    plain, rewritten = _answered(sql)
+    assert rewritten == plain
+    assert len(plain) == 1
+
+
 # -- runtime + residency -------------------------------------------------------------------------
 
 

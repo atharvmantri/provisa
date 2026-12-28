@@ -15,7 +15,8 @@ HTTP interface answers any ``SELECT ... FORMAT Parquet`` as a Parquet document. 
 a ClickHouse-sourced table in an engine statement is replaced, at query time, by
 ``read_parquet('<http://host:port/?query=...>')`` whose ClickHouse query:
 
-* projects only the columns the statement uses (all of them for ``*`` or a whole-row reference);
+* projects only the columns the statement uses (all of them for ``*``, a whole-row reference, a
+  NATURAL join, which joins on every name both sides hold, or a list of other column names);
 * carries every pushable literal predicate on that table — the top-level ``AND`` conjuncts of the
   table's own SELECT's WHERE and of its INNER/LEFT join's ON, classified by the same
   ``_literal_predicate_target`` REQ-1880 uses (equality, ``IN``, ``BETWEEN``, ranges), with bound
@@ -409,29 +410,46 @@ def _is_write_target(tbl: exp.Table) -> bool:
     return node is not None
 
 
-def _needed_columns(
-    tree: exp.Expr, tbl: exp.Table, select: exp.Select | None, rel: ClickHouseRelation
-) -> list[str]:
-    alias = tbl.alias_or_name.lower()
-    by_lower = {name.lower(): name for name, _ in rel.columns}
-    if select is not None:
-        for proj in select.expressions:
-            star = proj if isinstance(proj, exp.Star) else None
-            if isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
-                if not proj.table or proj.table.lower() == alias:
-                    star = proj.this
-            if star is not None:
-                return [name for name, _ in rel.columns]
+def _names_read_by(tbl: exp.Table) -> list[exp.TableAlias]:
+    """Each alias a statement may name ``tbl``'s columns by, besides the name of the table: its own
+    alias, and that of each parenthesised join it stands in (``(a JOIN b ON ..) AS g``)."""
+    out: list[exp.TableAlias] = []
+    node: exp.Expr | None = tbl
+    while isinstance(node, (exp.Table, exp.Subquery)):
+        alias = node.args.get("alias")
+        if isinstance(alias, exp.TableAlias):
+            out.append(alias)
+        node = node.parent
+        while isinstance(node, exp.Join):
+            # The item a join is written on stands beside it: that item's alias names only itself.
+            item = node.parent
+            node = item.parent if isinstance(item, (exp.Table, exp.Subquery)) else item
+    return out
+
+
+def _needed_columns(tree: exp.Expr, tbl: exp.Table, rel: ClickHouseRelation) -> list[str]:
+    every = [name for name, _ in rel.columns]
+    aliases = _names_read_by(tbl)
+    if any(alias.args.get("columns") for alias in aliases):
+        return every  # AS t(a, b) names the columns by position
+    select = tbl.parent_select
+    # A NATURAL join in the same FROM joins on every name both sides hold, and the names the
+    # other side holds are not known here. (An ASOF join reads all of them too.)
+    if any(j.args.get("method") and j.parent_select is select for j in tree.find_all(exp.Join)):
+        return every
+    if select is not None and any(isinstance(p, exp.Star) for p in select.expressions):
+        return every
+    names = {"", tbl.alias_or_name.lower(), *(alias.name.lower() for alias in aliases)}
+    by_lower = {name.lower(): name for name in every}
     wanted: set[str] = set()
     for col in tree.find_all(exp.Column):
+        if col.table.lower() not in names:
+            continue
         if isinstance(col.this, exp.Star):
-            continue
-        qualifier = col.table.lower()
-        if qualifier and qualifier != alias:
-            continue
+            return every
         name = col.name.lower()
-        if not qualifier and name == alias and name not in by_lower:
-            return [n for n, _ in rel.columns]  # DuckDB whole-row reference: SELECT t0 FROM ...
+        if not col.table and name in names and name not in by_lower:
+            return every  # DuckDB whole-row reference: SELECT t0 FROM ...
         if name in by_lower:
             wanted.add(by_lower[name])
     for join in tree.find_all(exp.Join):
@@ -439,8 +457,8 @@ def _needed_columns(
             if ident.name.lower() in by_lower:
                 wanted.add(by_lower[ident.name.lower()])
     if not wanted:  # e.g. count(*): Parquet needs at least one column
-        return [rel.columns[0][0]]
-    return [name for name, _ in rel.columns if name in wanted]
+        return every[:1]
+    return [name for name in every if name in wanted]
 
 
 def _candidate_conjuncts(tbl: exp.Expr, select: exp.Select | None) -> list[exp.Expr]:
@@ -495,6 +513,8 @@ def _governed_conjuncts(through: ReadThrough) -> list[exp.Expr]:
 def _pushed_predicates(
     tbl: exp.Table, select: exp.Select | None, rel: ClickHouseRelation, params: list | None
 ) -> list[exp.Expr]:
+    if tbl.alias_column_names:
+        return []  # AS t(a, b): a predicate names the columns otherwise than ClickHouse does
     alias = tbl.alias_or_name.lower()
     types = {name.lower(): (name, t) for name, t in rel.columns}
     pushed: list[exp.Expr] = []
@@ -538,13 +558,12 @@ def clickhouse_query(
     return _ch(query), casts
 
 
-def _replacement(url: str, casts: list[tuple[str, str | None]], alias: str) -> exp.Expr:
+def _replacement(url: str, casts: list[tuple[str, str | None]], alias: exp.TableAlias) -> exp.Expr:
     """The DuckDB relation reading ``url``'s Parquet under ``alias``: the scan itself, or a
     subquery casting each column DuckDB reads as text back to its type."""
     scan = exp.Table(this=exp.ReadParquet(expressions=[exp.Literal.string(url)]))
-    named = exp.TableAlias(this=exp.to_identifier(alias, quoted=True))
     if not any(cast for _, cast in casts):
-        scan.set("alias", named)
+        scan.set("alias", alias)
         return scan
     cols = [
         exp.alias_(
@@ -556,7 +575,7 @@ def _replacement(url: str, casts: list[tuple[str, str | None]], alias: str) -> e
         else exp.column(n, quoted=True)
         for n, cast in casts
     ]
-    return exp.Subquery(this=exp.select(*cols).from_(scan), alias=named)
+    return exp.Subquery(this=exp.select(*cols).from_(scan), alias=alias)
 
 
 def _hits(
@@ -607,16 +626,19 @@ def rewrite(
         select = _own_select(tbl)
         through = relation_of(tbl)
         if through is None:
-            columns = _needed_columns(tree, tbl, select, rel)
+            columns = _needed_columns(tree, tbl, rel)
         else:
             keep_read_outputs(tree, through)
-            columns = _needed_columns(through.relation, tbl, select, rel)
+            columns = _needed_columns(through.relation, tbl, rel)
         predicates = _pushed_predicates(tbl, select, rel, params)
         ch_sql, casts = clickhouse_query(rel, columns, predicates, describe=describe)
         url = read_url(rel.base_url, ch_sql, deadline_s=deadline_s, settings=rel.settings)
         planned.append((tbl, url, casts))
     for tbl, url, casts in planned:
-        alias = tbl.alias_or_name
+        alias = exp.TableAlias(
+            this=exp.to_identifier(tbl.alias_or_name, quoted=True),
+            columns=[exp.to_identifier(name, quoted=True) for name in tbl.alias_column_names],
+        )
         if not tbl.alias:
             # An unaliased reference may qualify columns with its catalog/schema; the replacement
             # is aliased by the bare table name, so those qualifiers go.
