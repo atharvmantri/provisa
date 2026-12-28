@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -31,7 +32,7 @@ import pytest
 from provisa.api import http_listener
 from provisa.api.http_listener import WorkerHttpListener, configured_address
 from provisa.core.port_lease import lease_port
-from tests.open_descriptors import open_not_files
+from tests.open_descriptors import in_its_own_process, open_not_files
 
 
 def _app(name: str, delay: float = 0.0):
@@ -92,6 +93,7 @@ def _listener(request, monkeypatch):
     """Every test here runs with uvicorn's own listener and with the compiled one (REQ-2404)."""
     if request.param == "python":
         monkeypatch.setattr(http_listener, "compiled_listener_on", lambda: False)
+    return request.param
 
 
 @pytest.fixture
@@ -123,13 +125,43 @@ def _left_open(count: int) -> set[tuple[int, int, int]]:
     return left
 
 
-def test_a_stopped_worker_leaves_no_descriptor_open():
+def _stopped_workers_leave_none_open(listener: str) -> None:
+    with pytest.MonkeyPatch.context() as patched:
+        if listener == "python":
+            patched.setattr(http_listener, "compiled_listener_on", lambda: False)
+        _Worker("w", lease_port()).stop()  # what one start opens once per process
+        four, one = _left_open(4), _left_open(1)
+    assert len(four) <= len(one) <= 1, f"four left {four}, one left {one}"
+
+
+def test_a_stopped_worker_leaves_no_descriptor_open(_listener):
     """A test process starts many of these workers; each one's loop left open counts toward
     select()'s 1,024 descriptors in every later test of the process. The compiled listener's
     latest start keeps one descriptor until the next start, so what counts is that four leave no
     more open than one."""
-    _Worker("w", lease_port()).stop()  # what one start opens once per process
-    assert len(_left_open(4)) <= len(_left_open(1)) <= 1
+    in_its_own_process(_stopped_workers_leave_none_open, _listener)
+
+
+def test_what_another_thread_opens_is_not_counted_as_the_workers(tmp_path, _listener):
+    """The threads earlier tests leave in the process open descriptors of their own at any time
+    (run 52329097817: a directory, open while four workers were started and stopped)."""
+    opened: list[int] = []
+    checked = threading.Event()
+
+    def open_until_checked():
+        while not checked.wait(0.001) and len(opened) < 200:
+            opened.append(os.open(tmp_path, os.O_RDONLY))
+
+    other = threading.Thread(target=open_until_checked)
+    other.start()
+    try:
+        test_a_stopped_worker_leaves_no_descriptor_open(_listener)
+    finally:
+        checked.set()
+        other.join()
+        for descriptor in opened:
+            os.close(descriptor)
+    assert opened
 
 
 def test_a_worker_serves_the_app_on_its_own_listener(workers):
