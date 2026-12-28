@@ -44,14 +44,14 @@ import {
 } from "../../components/agent-widgets/DataWidgets";
 import { GraphWidget, RecordWidget } from "../../components/agent-widgets/EntityWidgets";
 import type { PageValues } from "../../components/agent-widgets/pageValues";
-import { sourceOf } from "../../components/agent-widgets/pageValues";
+import { chartKept, type ChartChoices, sourceOf } from "../../components/agent-widgets/pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
 import { SideFold } from "../../components/collapsible/SideFold";
 import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
 import "../nl/nl.css";
 import "./agents.css";
-import { madeFor, readable } from "./agentPage";
+import { type Typed, madeFor, readable } from "./agentPage";
 import {
   DomainsBlock,
   GuidanceBlock,
@@ -78,6 +78,10 @@ export interface AgentBlocksOf {
   /** Nothing can be asked now: an answer is being made, or the page is only shown. */
   held: boolean;
   onAsk: (question: string) => void;
+  /** The question being written, which stays through a change of view. */
+  typed: Typed;
+  onTyped: (typed: Typed) => void;
+  charts: ChartChoices | null;
   onSetting: (name: string, value: AgentValue) => void;
   /** The domains asked within; null, every one the agent offers. */
   domains: string[] | null;
@@ -343,6 +347,7 @@ function ChartBlock(props: BlockProps) {
         <RowsChart
           result={r as RowsResult}
           tableSwitch={props.block.parameters.table_switch === true}
+          {...chartKept(props.of, props.block)}
         />
       )}
     </ResultCard>

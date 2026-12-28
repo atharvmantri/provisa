@@ -36,6 +36,7 @@ from graphql import (
     specified_directives,
 )
 
+from provisa.compiler.stated_edges import junction_read
 from provisa.compiler.aggregate_gen import (
     build_agg_fields_type,
     build_aggregate_types,
@@ -602,8 +603,8 @@ def _type_description(t: _TableInfo) -> str | None:
     return append_modeling_tag(description, t.modeling_role, t.modeling_history, t.tags)
 
 
-def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo]) -> bool:
-    """Whether both sides of a relationship are visible to the role. A computed relationship's
+def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo], si: SchemaInput) -> bool:
+    """Whether both sides of a relationship are visible to ``si``'s role. A computed relationship's
     source column is the function's argument and must be visible; a table relationship's join
     columns need not be."""
     src_id = rel["source_table_id"]
@@ -620,7 +621,7 @@ def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo]) -> boo
         return False
     # REQ-1586: a junction-backed edge reaches its rows through its junction, so the role must
     # see the junction too; the join emitter reads it as the edge's second hop.
-    if rel.get("via_table_id") and rel["via_table_id"] not in table_lookup:
+    if not junction_read(rel, table_lookup, si.tables, si.role["id"]):
         return False
     # Both tables are visible: the relationship is offered. Its join columns are read by the
     # engine to join, never returned, so the role need not be able to select them (governance
@@ -1545,7 +1546,7 @@ def generate_schema(
         )
 
     table_lookup: dict[int, _TableInfo] = {t.table_id: t for t in tables}
-    visible_rels = [r for r in si.relationships if _can_see_relationship(r, table_lookup)]
+    visible_rels = [r for r in si.relationships if _can_see_relationship(r, table_lookup, si)]
     gql_types: dict[int, GraphQLObjectType] = {}
 
     _meta_rt = next(

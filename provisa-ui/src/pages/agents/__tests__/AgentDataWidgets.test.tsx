@@ -44,6 +44,7 @@ vi.mock("../../../context/AuthContext", async (original) => ({
 }));
 
 import { AgentPage } from "../../AgentPage";
+import { pageKey, viewKey } from "../agentPage";
 
 const OFFER = {
   name: "profitability",
@@ -191,7 +192,8 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
 }
 
 beforeEach(() => {
-  removeStored("agents.view.profitability");
+  removeStored(viewKey("profitability"));
+  removeStored(pageKey("profitability"));
   idb.clear();
   reads = [];
   refuse = null;
@@ -243,6 +245,24 @@ describe("a profitability agent with data widgets", () => {
     await drawnFor("west");
     expect(reads.at(-1)!.values).toEqual({ region: "west", product: null });
     expect(chats).toEqual([]);
+  });
+
+  it("opens again with the page values it was left with, until it is reset", async () => {
+    const first = open();
+    await drawnFor("east");
+    fireEvent.click(screen.getByTestId("agent-value-region"));
+    fireEvent.click(await screen.findByRole("option", { name: "west", hidden: true }));
+    await drawnFor("west");
+    first.unmount();
+    const second = open();
+    expect(await screen.findByTestId("agent-value-region")).toHaveValue("west");
+    await drawnFor("west");
+    fireEvent.click(screen.getByTestId("agent-reset"));
+    await drawnFor("east");
+    second.unmount();
+    open();
+    expect(await screen.findByTestId("agent-value-region")).toHaveValue("east");
+    await drawnFor("east");
   });
 
   it("reads once for a typed value, when it is left, not for each key", async () => {
