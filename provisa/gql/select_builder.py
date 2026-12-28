@@ -225,11 +225,8 @@ def path_edge_json(
         ),
         expression=tgt_id_cast,
     )
-    own_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        safe=True,
-        this=exp.DPipe(safe=True, this=src_id_cast.copy(), expression=exp.Literal.string("-")),
-        expression=tgt_id_cast.copy(),
-    )
+    # Its identity: two relationships of two types between the same rows are two (REQ-394).
+    own_id: exp.Expression = identity.copy()  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if via is not None and via[1].identity_column is not None:
         # REQ-2176: an edge of its own row is named by it, as a bare edge is.
         identity = via_column(via[0], via[1].identity_column)

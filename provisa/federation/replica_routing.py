@@ -24,6 +24,7 @@ with (``replica_address.addressed_replicas``).
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from collections.abc import Set as AbstractSet
 
 import contextlib
 import contextvars
@@ -135,6 +136,42 @@ def reads_replica(source: Any, table: Any, engine: Any, *, promoted: bool) -> bo
     except UnreachableSource:
         return False
     return strategy is Strategy.MATERIALIZED
+
+
+def reads_in_place(source: Any, table: Any, engine: Any, *, promoted: bool) -> bool:
+    """Whether ``engine`` reads ``table`` live from its source, keeping no replica of it: the
+    engine reaches the source in place and no operator setting puts the table on a replica
+    (``table_floor``). Unlike a False from :func:`reads_replica`, never a type that owns no
+    replica, and a source the engine cannot reach at all raises ``UnreachableSource``."""
+    from provisa.federation.strategy import Strategy, federate
+
+    if not owns_replica(source):
+        return False
+    strategy = federate(
+        source, engine, replicated=table_floor(source, table, promoted=promoted) is not None
+    )
+    return strategy in (Strategy.SCAN, Strategy.VIRTUAL)
+
+
+async def read_in_place(
+    state: Any, keys: AbstractSet[tuple[str, str, str]]
+) -> frozenset[tuple[str, str, str]]:
+    """Of ``keys``, the registered tables of the org ``state`` serves that its engine reads in
+    place (:func:`reads_in_place`): what it keeps no replica of. A key naming no registered table,
+    or a table served from a synthetic copy (REQ-1939), is not among them."""
+    from provisa.logs.held import reading
+
+    registry = await _registry(state)
+    engine = state.federation_engine.engine
+    live: set[tuple[str, str, str]] = set()
+    for reg in registry.registered:
+        key = _replica_key(reg)
+        src = registry.sources.get(reg["source_id"])
+        if key not in keys or src is None or reg["id"] in registry.synthetic:
+            continue
+        if reads_in_place(reading(src, reg), reg, engine, promoted=key in registry.promoted):
+            live.add(key)
+    return frozenset(live)
 
 
 def home_keeps_replica(source: Any, table: Any, region: Any) -> bool:

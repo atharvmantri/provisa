@@ -106,6 +106,7 @@ from provisa.gql.translator_helpers import (
     EitherWay,
     RelEndpoints,
     edge_properties_column,
+    edge_type_column,
     oriented_rel,
     read_as_value,
     via_column,
@@ -2378,6 +2379,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             )
         return exp.column(edge_properties_column(var), table=table)
 
+    def _edge_type(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The type of the relationship ``var`` a read of every relationship holds as its value:
+        the column beside it, or what its value says where an UNWIND gave it (REQ-2168), which
+        has the one column."""
+        if var in self._value_rels and var not in self._cte_sources:
+            held = exp.column(var, table=table)
+            return exp.Anonymous(
+                this="JSON_EXTRACT_SCALAR", expressions=[held, exp.Literal.string("$.type")]
+            )
+        return exp.column(edge_type_column(var), table=table)
+
     def _made_kind(self, expr: CypherExpr) -> str | None:
         """ "node" or "rel" where ``expr`` makes a virtual one, or is a variable a WITH bound to a
         node or relationship held as its JSON; None for any other expression (REQ-2168)."""
@@ -3020,11 +3032,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             src_alias, src_nm, tgt_alias, tgt_nm, is_reversed = ends
             if is_reversed:
                 src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
+            # Its type and both ends' keys, as the union names it (REQ-394).
+            kind = self._rel_var_type_exprs.get(name) or self._rel_var_types[name]
+            named = (
+                exp.DPipe(safe=True, this=kind.copy(), expression=exp.Literal.string(":"))
+                if isinstance(kind, exp.Expression)
+                else exp.Literal.string(f"{kind}:")
+            )
             edge_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 safe=True,
                 this=exp.DPipe(
                     safe=True,
-                    this=node_key_text(src_alias, src_nm),
+                    this=exp.DPipe(
+                        safe=True, this=named, expression=node_key_text(src_alias, src_nm)
+                    ),
                     expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(tgt_alias, tgt_nm),
@@ -3170,6 +3191,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                             quoted=True,
                         )
                     )
+                    exprs.append(
+                        exp.alias_(
+                            self._edge_type(bare, held_in), edge_type_column(key), quoted=True
+                        )
+                    )
                 continue
             if bare is not None and self._is_typed_rel(bare):
                 # A relationship between labelled nodes goes on as its value, as one a union of
@@ -3193,6 +3219,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                         quoted=True,
                     )
                 )
+                # Its type, as type(r) reads it here: read on as a union's edge's (_edge_type).
+                kind = self._temporal_context().relationship_type(bare)
+                assert kind is not None  # _is_typed_rel: a pattern of named types binds it
+                exprs.append(exp.alias_(kind, edge_type_column(key), quoted=True))
                 continue
             if bare is not None and bare in self._path_vars and bare not in self._var_table:
                 # A path goes on as its object, as RETURN p answers it: its nodes and edges are
