@@ -643,6 +643,7 @@ _CREATE_ONLY = {
     "table_write_grants": (
         "id table_id role_id operation columns rows_expr check_expr presets tenant_id"
     ),
+    "table_write_marks": "table_id mark",
     "tag_assignments": (
         "id tag_id object_type source_id table_id column_name relationship_id object_key"
     ),
