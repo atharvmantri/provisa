@@ -1,7 +1,7 @@
 {
   "version": "v0.1.0-alpha.523",
   "previous": "v0.1.0-alpha.522",
-  "date": "2026-12-27",
+  "date": "2026-12-28",
   "features": [],
   "changes": [
     {
@@ -153,7 +153,8 @@
         "Old and new read in steps by the names PostgreSQL folds",
         "A metric condition is also the WHERE where the result cannot change",
         "Keyed mark, literal casts, governance and call-site tests",
-        "A view spec's metric filter is one SQL condition"
+        "A view spec's metric filter is one SQL condition",
+        "bind_fields reads each query's output columns once"
       ]
     },
     {
@@ -330,7 +331,8 @@
         "Tell a failed statement in words no unserved row chooses",
         "One text for each SQLSTATE of a value told to a role",
         "A graph read's stats need query_development; groups led back to are told",
-        "A role held by no record is refused the stats too"
+        "A role held by no record is refused the stats too",
+        "Exasol code kept once told; width_bucket 2201G raises told in their words"
       ]
     },
     {
@@ -470,7 +472,15 @@
       "entries": [
         "The two-step list names only relations it shows, unnamed items stay unnamed",
         "The two-step list names no relation by its schema",
-        "Binary results with no values, nothing of a refused batch kept"
+        "Binary results with no values, nothing of a refused batch kept",
+        "A cursor over what is no query and an interval's fields answer as PostgreSQL does",
+        "A cursor body DuckDB's parser does not read goes to the pipeline"
+      ]
+    },
+    {
+      "scope": "pipeline",
+      "entries": [
+        "An expression where a statement stands is a syntax error"
       ]
     },
     {
@@ -546,18 +556,30 @@
       ]
     },
     {
+      "scope": "source_watch",
+      "entries": [
+        "A stopped worker starts no watch until its shutdown has ended",
+        "A start reopens the watching a raised shutdown left stopped"
+      ]
+    },
+    {
       "scope": "sources",
       "entries": [
         "One reach function, LIVE / PUSH / PULL per type per engine",
         "LIVE / PUSH / PULL in the picker and source form; no freshness for PUSH",
-        "A pushed type drops freshness on a type switch; cadence keeps -1; RSS poll interval says what it governs"
+        "A pushed type drops freshness on a type switch; cadence keeps -1; RSS poll interval says what it governs",
+        "The source form asks the server of the type a picker entry registers as"
       ]
     },
     {
       "scope": "sparql",
       "entries": [
         "Push ORDER BY into a SPARQL table query, and its LIMIT with it",
-        "An ORDER BY ordinal after a star and an output name in another case are not pushed"
+        "An ORDER BY ordinal after a star and an output name in another case are not pushed",
+        "Parse SPARQL outside the process-wide packrat cache",
+        "An OPTIONAL relationship of several types is one OPTIONAL holding a UNION",
+        "Refuse an OPTIONAL holding a UNION joined by what may be unbound",
+        "First queries at once no longer break the parser until a restart"
       ]
     },
     {
@@ -598,6 +620,13 @@
       "scope": "tables",
       "entries": [
         "The tag menu writes tag:NAME into the filter box"
+      ]
+    },
+    {
+      "scope": "test-compose",
+      "entries": [
+        "Greenplum is healthy only after its restart with the opened pg_hba.conf",
+        "Greenplum's healthcheck connects to testdb, created after the restart"
       ]
     },
     {
@@ -643,7 +672,10 @@
         "A held (...) menu lays its row out again once released after its buttons change",
         "A dropped label joins every result label one hop away",
         "The RSS poll interval help links its docs section",
-        "The Polly hints help links its docs section"
+        "The Polly hints help links its docs section",
+        "Found names list draws the count strip and EmptyState",
+        "The found names list has a filter, status counts and an empty state",
+        "A completion loading at blur never opens; polly spec picks from the Domain list"
       ]
     },
     {
