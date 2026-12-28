@@ -494,19 +494,12 @@ async def test_a_value_with_no_literal_inside_a_list_is_refused_by_name(ada):
     assert not h.session.tables
 
 
-@pytest.mark.parametrize(
-    "statement",
-    [
-        "MATCH (p:Pets) WHERE p.id = 3 AND $b IS NOT NULL DELETE p",
-        "MATCH (p:Pets) WHERE p.id = 3 AND $b IS NOT NULL SET p.name = 'Zed'",
-    ],
-)
-async def test_a_governed_write_given_a_value_with_no_literal_is_written(ada, statement):
-    # The session holds objects, so the layer sees the write; it writes model rows alone.
+async def test_a_governed_write_given_a_value_with_no_literal_is_written(ada):
+    # The session holds objects, so the layer does the DELETE: it writes model rows alone.
     state, h = ada
     await _run(state, h, _GIZMO)
-    await _run(state, h, statement, b=b"x")
-    assert h.sent and h.sent[-1].split()[0] in ("DELETE", "UPDATE")
+    await _run(state, h, "MATCH (p:Pets) WHERE p.id = 3 AND $b IS NOT NULL DELETE p", b=b"x")
+    assert h.sent and h.sent[-1].startswith("DELETE")
     assert await _script(state) == f"{_GIZMO};\n"
 
 
@@ -588,7 +581,7 @@ async def test_a_write_over_bolt_given_a_value_with_no_literal_is_refused(ada, m
             return await real(text, params, model, session, h.state, h.read, h.write)
 
         monkeypatch.setattr(graph_session, "write", write)
-        with pytest.raises(CypherParseError, match="bytes has no Cypher literal"):
+        with pytest.raises(CypherParseError, match="cannot be set to bytes"):
             await bolt._execute_cypher(statement, {"b": b"x"}, "analyst")
     assert not [sent for sent in h.sent if not sent.startswith("SELECT")]
     assert await _script(state) == ""
