@@ -21,7 +21,7 @@ import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
+from tests.redaction_costs import assert_cost_in_proportion
 
 TYPED = "Typedpw99x"
 
@@ -52,7 +52,7 @@ def test_set_password_keywords_with_literals_between_cost_time_in_proportion(mon
     def hide(n: int) -> None:
         _kept("SET PASSWORD " + "password '=' " * n)
 
-    assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, 2_500)
+    assert_cost_in_proportion(monkeypatch, hide, 2_500)
 
 
 # High: a role named password takes the PASSWORD keyword as its own value.

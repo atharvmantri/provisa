@@ -22,7 +22,7 @@ import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
-from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
+from tests.redaction_costs import assert_cost_in_proportion
 
 TYPED = "Zq7reviewTen"
 SHORT = "q7z"
@@ -69,7 +69,7 @@ def test_joined_literals_cost_time_in_proportion(monkeypatch, build):
         _kept(text)
         redaction.redact(text, "acme")
 
-    assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, 20_000)
+    assert_cost_in_proportion(monkeypatch, hide, 20_000)
 
 
 # High: a DO block's body written as a plain or E string (``DO 'BEGIN ... END'``) is SQL Postgres
