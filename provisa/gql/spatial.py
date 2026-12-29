@@ -38,6 +38,8 @@ _CRS = {7203: "cartesian", 9157: "cartesian-3d", 4326: "wgs-84", 4979: "wgs-84-3
 _SRID_OF_CRS = {name: srid for srid, name in _CRS.items()}
 # A property of a point -> its place in the engine's list (1-based, the SRID first).
 _COORDINATES = {"x": 2, "y": 3, "z": 4, "longitude": 2, "latitude": 3, "height": 4}
+#: Every property a point has.
+PARTS = frozenset({*_COORDINATES, "srid", "crs"})
 
 
 @dataclass(frozen=True)
@@ -220,6 +222,17 @@ def _is_srid(point: exp.Expression, *srids: int) -> exp.Expression:
     return exp.In(this=_at(point, 1), expressions=[exp.Literal.number(s) for s in srids])
 
 
+def _srid_written(point: exp.Expression) -> int | None:
+    """The reference system of a point the statement writes (constructed), None for another."""
+    held = point.args.get("default") if isinstance(point, exp.Case) else point
+    if not isinstance(held, exp.Array) or not held.expressions:
+        return None
+    first = held.expressions[0]
+    if isinstance(first, exp.Cast) and isinstance(first.this, exp.Literal):
+        return int(first.this.this)
+    return None
+
+
 def distance(a: exp.Expression, b: exp.Expression) -> exp.Expression:
     """point.distance(a, b): the straight line between two cartesian points; in metres, the
     great circle (haversine) between two WGS-84 ones, at their average height and with the
@@ -269,6 +282,9 @@ def distance(a: exp.Expression, b: exp.Expression) -> exp.Expression:
         4326: along(radius),
         4979: root(squared(along(raised)), squared(apart(4))),
     }
+    written = {_srid_written(a), _srid_written(b)} - {None}
+    if len(written) > 1:
+        return exp.Cast(this=exp.Null(), to=exp.DataType.build("DOUBLE"))
     same = exp.EQ(this=_at(a, 1), expression=_at(b, 1))
     return exp.Case(
         ifs=[
@@ -279,6 +295,7 @@ def distance(a: exp.Expression, b: exp.Expression) -> exp.Expression:
                 true=value,
             )
             for srid, value in by_srid.items()
+            if not written or srid in written
         ]
     )
 

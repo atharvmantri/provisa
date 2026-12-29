@@ -211,6 +211,38 @@ def test_a_point_a_session_s_node_holds(monkeypatch):
     assert row["d"] == pytest.approx(1269.9148706779097, rel=1e-9)
 
 
+_PARTS = "x", "y", "z", "longitude", "latitude", "height", "srid", "crs"
+_FLAT = dict(zip(_PARTS, (3.0, 4.0, None, 3.0, 4.0, None, 7203, "cartesian")))
+_RAISED = dict(zip(_PARTS, (12.78, 56.7, 100.0, 12.78, 56.7, 100.0, 4979, "wgs-84-3d")))
+
+
+@pytest.mark.parametrize(
+    ("matched", "held"),
+    [
+        ("MATCH (s:Spot)", "s.loc"),
+        ("MATCH (s)", "s.loc"),
+        ("MATCH (s:Spot) WITH s", "s.loc"),
+        ("MATCH (s:Spot) WITH s, s.loc AS l", "l"),
+        ("MATCH (s:Spot) WITH s, s.loc AS k WITH s, k AS l", "l"),
+    ],
+)
+def test_the_parts_of_a_point_a_session_s_node_holds(monkeypatch, matched, held):
+    s = Session(monkeypatch, {})
+    s.run("CREATE (:Spot {n: 1, loc: point({x: 3, y: 4})})")
+    s.run("CREATE (:Spot {n: 2, loc: point({longitude: 12.78, latitude: 56.7, height: 100})})")
+    parts = ", ".join(f"{held}.{p} AS {p}" for p in _PARTS)
+    assert s.run(f"{matched} RETURN {parts} ORDER BY s.n") == [_FLAT, _RAISED]
+    rows = s.run(
+        f"{matched} RETURN point.distance({held}, point({{x: 0, y: 0}})) AS d ORDER BY s.n"
+    )
+    assert rows == [{"d": 5.0}, {"d": None}]
+
+
+def test_a_distance_of_written_points_reads_only_their_reference_system():
+    sql = _semantic("point.distance(point({x: $n, y: 1}), point({x: 2, y: $n}))")
+    assert "ASIN" not in sql.upper(), sql
+
+
 def test_a_similarity_of_a_map_s_lists(monkeypatch):
     rows = Session(monkeypatch, {}).run(
         "UNWIND $rows AS m RETURN vector.similarity.cosine(m.v, $like) AS c",

@@ -282,6 +282,11 @@ class ExprContext(Protocol):
         """Whether ``expr`` is a property held as one JSON value (a column of type json)."""
         ...
 
+    def is_session_json(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a graph session's property held as JSON, or a variable bound to
+        one: a point, where it has parts."""
+        ...
+
     def resolve_element_value(self, name: str) -> exp.Expression | None:
         """A bound node, relationship or path as the JSON object a list, a map or collect()
         holds, None for any other name."""
@@ -1043,6 +1048,8 @@ class ExprLowering:
             return value if held is None else exp.Cast(this=value, to=held)
         if self._ctx.is_null(node.obj):
             return exp.Null()  # null.k is null (openCypher)
+        if node.name in spatial.PARTS and self._ctx.is_session_json(node.obj):
+            return spatial.point_property(spatial.of_json(self.lower(node.obj)), node.name)
         if not isinstance(node.obj, (MapLiteral, Variable)):
             held = self.lower(node.obj)
             if isinstance(node.obj, Parameter) and self._given_type(node.obj) is dict:
