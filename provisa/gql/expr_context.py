@@ -1168,6 +1168,29 @@ class TranslatorExprContext:
         held = self.property_type(exp.column(expr.obj.name), expr.name)
         return held is not None and held.lower() == "json"
 
+    def is_session_json(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a graph session's property held as JSON (REQ-2176), or a variable a
+        WITH binds to one: never a map, which a session stores none of, so what has parts there
+        is a point."""
+        from provisa.gql.expr_ast import Paren, Property
+        from provisa.gql.label_map import is_session_node
+        from provisa.gql.translator_union import union_labels
+
+        while isinstance(expr, Paren):
+            expr = expr.inner
+        if isinstance(expr, Variable):
+            return expr.name in self._t._session_json_vars and expr.name not in self._over
+        if not (isinstance(expr, Property) and isinstance(expr.obj, Variable)):
+            return False
+        if not self.is_json_property(expr):
+            return False
+        domain = self._t._domain_nodes.get(expr.obj.name)
+        if domain is not None:
+            labels = [self._t._lm.nodes[n] for n in union_labels(self._t._lm, domain)]
+            return all(is_session_node(nm) for nm in labels if expr.name in nm.properties)
+        nm = self._t._var_table.get(expr.obj.name, (None, None))[1]
+        return isinstance(nm, NodeMapping) and is_session_node(nm)
+
     def element_list_kind(self, expr: CypherExpr) -> str | None:
         return self._t._element_list_kind(expr)
 
