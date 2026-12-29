@@ -25,6 +25,7 @@ from provisa.api.role_surface import role_surface
 # Requirements: REQ-222, REQ-256, REQ-266, REQ-267
 
 import base64
+import functools
 import json
 import logging
 from typing import Any, NamedTuple
@@ -900,10 +901,13 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         as_of: str | None = Query(None),
         as_recorded: str | None = Query(None),
     ):
+        from provisa.api import http_rest
+
         auth_role = getattr(request.state, "role", None)
         if not auth_role:
             raise HTTPException(status_code=401, detail="authenticated role required")
         role_id = auth_role
+        observed = await http_rest.observe(request)  # REQ-2404
 
         surface = role_surface(state, role_id)  # one snapshot: parts of one build
         if surface is None:
@@ -915,17 +919,18 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         schema = surface.schema
         ctx = surface.context
 
-        read = rest_read_graphql(
+        lowered = functools.partial(
+            rest_read_graphql,
             surface,
             domain_id,
             table_name,
-            dict(request.query_params),
             limit=limit,
             offset=offset,
             fields=fields,
             as_of=as_of,
             as_recorded=as_recorded,
         )
+        read = lowered(dict(request.query_params))
         table, gql_query, variables = read.table, read.gql_query, read.variables
         is_group_by, is_aggregate = read.is_group_by, read.is_aggregate
         accept = request.headers.get("accept", "application/json").lower()
@@ -1065,7 +1070,13 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         # its X-Provisa-Warnings header (REQ-1350).
         for path in truncated:
             warn(to_one_truncated(path))
-        return Response(content=body, media_type="application/json", headers=cache_headers)
+        response = Response(content=body, media_type="application/json", headers=cache_headers)
+        if observed is not None:
+            observed.answered(plan, result)
+            await observed.keep(
+                request, state, http_rest.Lowered(schema, ctx, compiled, lowered), response
+            )
+        return response
 
     def _command_or_404(request: Request, domain_id: str, command_name: str, read: bool):
         """The role's GraphQL command field offered at this path (REQ-1929), and the role."""
