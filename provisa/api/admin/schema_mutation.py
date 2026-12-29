@@ -5843,6 +5843,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         left out is kept as stored; null, or an empty list, clears it."""
         from provisa.api.admin._hiding_guard import MAY_SAVE_A_TABLE
 
+        # REQ-1531: a table stays in a domain; a save naming none is refused by name.
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
+        if _no_domain is not None:
+            return _no_domain
         # A caller holding no right any part of a save asks; which one it does ask is
         # require_table_save's question.
         require_right_in_domains(info, MAY_SAVE_A_TABLE, ())
@@ -5867,12 +5873,6 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             require_table_save,
         )
 
-        # REQ-1531: a table stays in a domain; a save naming none is refused by name.
-        _no_domain = table_domain_refusal(
-            input.domain_id, input.table_name, input.alias, input.columns
-        )
-        if _no_domain is not None:
-            return _no_domain
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)
         if _tagged is not None:  # REQ-1923 (amended 2026-12-12)
             return MutationResult(
@@ -8444,11 +8444,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         """Trigger a manual refresh of a materialized view. ``full`` rebuilds every valid date of
         a view inheriting its versions, ignoring its watermark (REQ-2109). ``window`` builds the
         view sealed at that business day's close, by the calendar it names (REQ-2120)."""
-        from provisa.api.admin.materialize_right import refresh_refusal
+        from provisa.api.admin.materialize_right import MAY_REFRESH, refresh_refusal
         from provisa.api.app import state
         from provisa.api.data_change_commands import refresh_view
 
-        # REQ-2516: its author's to refresh
+        # REQ-2516: its author's to refresh, in the view's own domain
+        require_right_in_domains(info, MAY_REFRESH, ())
         refusal = await refresh_refusal(_writer_identity(info), state, mv_id)
         if refusal is not None:
             raise PermissionError(refusal)

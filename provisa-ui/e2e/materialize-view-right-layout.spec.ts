@@ -13,48 +13,10 @@
 // request. Who may materialize is the server's answer (tests/unit/test_materialize_view_right.py);
 // here it is given as "becomes a request", so what the form shows for it is what is drawn.
 
-import { test, expect, BACKEND_URL, type Page } from "./coverage";
+import { test, expect, type Page } from "./coverage";
 import { clickHeadAction, openListRowDetail, openTablesPage } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 240_000 });
-
-// A role of its own for every attempt, so one left by an attempt that failed is not in the way.
-const roleOf = (info: { title: string; retry: number }) =>
-  `mv_right_${info.title.match(/\d+/)![0]}_${info.retry}`;
-
-test.beforeEach(async ({ request }, info) => {
-  const made = await request.post(`${BACKEND_URL}/admin/graphql`, {
-    data: {
-      query: "mutation Make($input: RoleInput!) { createRole(input: $input) { success message } }",
-      variables: {
-        input: {
-          id: roleOf(info),
-          description: "Authors views and materializes them",
-          capabilities: ["create_view", "materialize_view"],
-          domainAccess: ["*"],
-          parents: ["org_admin"],
-        },
-      },
-    },
-  });
-  const { data } = (await made.json()) as {
-    data: { createRole: { success: boolean; message: string } };
-  };
-  expect(data.createRole.success, data.createRole.message).toBe(true);
-});
-
-test.afterEach(async ({ request }, info) => {
-  const dropped = await request.post(`${BACKEND_URL}/admin/graphql`, {
-    data: {
-      query: "mutation Drop($id: String!) { deleteRole(id: $id) { success message } }",
-      variables: { id: roleOf(info) },
-    },
-  });
-  const { data } = (await dropped.json()) as {
-    data: { deleteRole: { success: boolean; message: string } };
-  };
-  expect(data.deleteRole.success, data.deleteRole.message).toBe(true);
-});
 
 async function noWiderThanTheWindow(page: Page): Promise<void> {
   const overflow = await page.evaluate(
@@ -78,8 +40,8 @@ for (const width of [1280, 1900]) {
     await page.setViewportSize({ width, height: 1000 });
 
     await page.goto("/security/roles");
-    await page.getByTestId(`role-description-${roleOf(info)}`).click({ timeout: 60_000 });
-    await page.getByTestId(`edit-role-${roleOf(info)}`).click();
+    // The New role form, never saved: the picker is the edit form's too.
+    await page.getByTestId("toggle-role-form").click({ timeout: 60_000 });
     await page.getByRole("textbox", { name: "Capabilities" }).click();
     const tick = page.getByTestId("capability-tick-materialize_view");
     await tick.scrollIntoViewIfNeeded();

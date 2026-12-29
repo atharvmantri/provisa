@@ -47,6 +47,8 @@ RIGHT = "materialize_view"
 MAY_ASK_FOR_A_VIEW = ("create_view", "query_development", "table_registration")
 #: Those and the right a code resolver's form asks, which makes a view too.
 MAY_OPEN_A_VIEW_FORM = (*MAY_ASK_FOR_A_VIEW, "create_relationship")
+#: The rights one of which refreshing a materialized view asks (:func:`refresh_refusal`).
+MAY_REFRESH = ("table_registration", "create_view")
 
 #: The request a save lacking the right becomes.
 REQUEST_TYPE = "materialized_view"
@@ -619,7 +621,7 @@ async def refresh_refusal(identity: Any, state: Any, mv_id: str) -> str | None:
     from provisa.core.repositories import table as table_repo
     from provisa.core.models import DERIVED_SOURCE_ID
 
-    neither = right_domain_refusal(identity, state, ("table_registration", "create_view"), ())
+    neither = right_domain_refusal(identity, state, MAY_REFRESH, ())
     if neither is not None:
         return neither
     refusal = right_domain_refusal(identity, state, "table_registration", ())

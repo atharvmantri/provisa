@@ -695,6 +695,7 @@ functions:
     type: text
   visible_to:
   - developer
+  - sandbox
   - source_admin
   language_bindings:
     graphql:

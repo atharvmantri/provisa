@@ -148,6 +148,8 @@ def raised(monkeypatch):
             mail=types.SimpleNamespace(provider="smtp", base_url="https://app.provisa.test")
         ),
     )
+    # What a view's save asks for is read against the org's column transforms (REQ-2131): none here.
+    monkeypatch.setattr("provisa.api.app.state", types.SimpleNamespace(column_transforms={}))
     monkeypatch.setattr(cr_repo, "create", _create)
     monkeypatch.setattr(rq, "_send", _send)
     monkeypatch.setattr(rq, "ProvisaAssignmentsResolver", lambda _db: _Resolver())
