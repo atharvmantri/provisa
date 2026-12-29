@@ -23,6 +23,10 @@ How a query's parts become the IR:
   Property term's (REQ-2163) -- an edge's ends) are intersected, and each
   combination of one label per node that every triple holds in is one interpretation, a UNION ALL
   part. The parts are bounded by graph.union_limit.
+- An OPTIONAL holding a UNION of one pattern written per edge predicate, each binding ?r to its own
+  (the text "Open as SPARQL" writes a relationship of several types as), is one OPTIONAL whose edge
+  is of any of them, where they are rows of one junction: the statement is read once, not once per
+  type (:func:`_several_type_links`).
 - A property triple binds its object variable to the property, or compares it; an edge triple is a
   relationship; a property path is a path expression under REACH; ``?s ?p ?o`` is each of the
   subject label's predicates in turn, a UNION ALL part each, read as that predicate named is, so
@@ -115,6 +119,7 @@ from provisa.gql.ir import (
 from provisa.compiler.sql_types import LeftOut
 from provisa.gql.iri import parse_subject_iri
 from provisa.gql.label_map import GRAPH_ID, is_session_node
+from provisa.gql.path_expr import _junction_key
 from provisa.gql.terms import subject_key, union_allowance, union_refusal
 from provisa.gql.translator_types import CypherTranslateError
 from provisa.security import universal_regex
@@ -564,6 +569,18 @@ def _joins_by_required(group: _Group, alternatives: list[_Group]) -> None:
             )
 
 
+def _link_place(group: _Group, link: _Group) -> int:
+    """Where among ``group``'s OPTIONALs ``link``, one read as a link of several types, goes:
+    first, so its match is looked for once for each solution of the pattern, not again for each
+    row the OPTIONALs written before it make of that solution (a term with a hundred column
+    references had its links matched a hundred times). The rows are the same: it joins by what the
+    pattern's required part binds (:func:`_joins_by_required`). Last, as written, where its FILTERs
+    read a variable one of the others binds."""
+    read = {v for f in link.filters for v in _expr_vars(f)}
+    read |= {v for t in (*link.present, *link.absent) for v in _all_vars(t)}
+    return len(group.optionals) if read & (_scope_vars(group) - _certain_vars(group)) else 0
+
+
 def _unbound(alternative: _Group) -> _Group:
     """An OPTIONAL's alternative as the pattern a solution it did not extend has no match of: its
     BINDs bind nothing a NOT EXISTS keeps, so they are dropped, unless its FILTERs (an EXISTS or
@@ -839,6 +856,10 @@ def _alternatives(
                 extended.extend(_copied(g).joined(_copied(opt)) for opt in placed)
                 scope = _scope_vars(g) | outer
                 g.absent.extend(_localized(_unbound(opt), scope, names) for opt in placed)
+            elif any(isinstance(p, _LinkOf) for opt in placed for _, p, _ in opt.triples):
+                _joins_by_required(g, placed)  # as the UNION it was written as is
+                at = _link_place(g, placed[0])
+                g.optionals[at:at] = placed
             else:
                 g.optionals.extend(placed)
             alone.append(g)
@@ -1193,6 +1214,153 @@ def _negated_member(arg: Any) -> tuple[Any, bool]:
     return arg, False
 
 
+class _LinkOf(AlternativePath):
+    """An edge of any of several predicates, each a type of one junction, that is one relationship
+    variable, ``name``: its type is what a :class:`_LinkIri` binds."""
+
+    def __init__(self, name: str, *iris: URIRef) -> None:
+        super().__init__(*iris)
+        self.name = name
+
+
+@dataclass(frozen=True)
+class _LinkIri:
+    """The predicate of the edge a :class:`_LinkOf` matched, as a BIND's expression: the IRI of the
+    type the relationship variable ``name`` is of, by type."""
+
+    name: str
+    iris: tuple[tuple[str, str], ...]
+
+    def bound(self) -> Case:
+        kind = FunctionCall("type", [Variable(self.name)])
+        return Case(
+            None,
+            [(Binary("=", kind, Literal(t, "string")), IriConst(iri)) for t, iri in self.iris],
+            None,
+        )
+
+
+def _nested(e: Any) -> Iterator[Any]:
+    """Each value directly in the algebra node or list ``e``, an EXISTS's pattern (which rdflib
+    keeps on the expression's attributes) too; not the variables a node lists as in its scope."""
+    if isinstance(e, CompValue):
+        for key, value in (*e.items(), *e.__dict__.items()):
+            if key not in ("_vars", "PV"):
+                yield value
+    elif isinstance(e, (list, tuple, set, frozenset)):
+        yield from e
+
+
+def _mentions(e: Any, var: RdfVariable) -> int:
+    """How often the algebra ``e`` names ``var``, its answer's columns apart."""
+    if isinstance(e, RdfVariable):
+        return int(e == var)
+    return sum(_mentions(x, var) for x in _nested(e))
+
+
+def _union_sides(p: Any) -> list[Any]:
+    if isinstance(p, CompValue) and p.name == "Union":
+        return [*_union_sides(p.p1), *_union_sides(p.p2)]
+    return [p]
+
+
+def _one_edge_apart(
+    sides: list[Any], vocab: Vocabulary
+) -> tuple[Any, list[Any], list[URIRef]] | None:
+    """The UNION's ``sides`` as one pattern written once per edge predicate, each binding one
+    variable to its own (``?a rel:X ?b . BIND(rel:X AS ?r)``): that variable, the pattern's other
+    triples with the edge's first (its predicate the first side's), and the predicates in turn.
+    None where they are anything else."""
+    var: Any = None
+    shared: tuple | None = None
+    first: list[Any] = []
+    iris: list[URIRef] = []
+    for side in sides:
+        if not (
+            isinstance(side, CompValue)
+            and side.name == "Extend"
+            and isinstance(side.expr, URIRef)
+            and side.p.name == "BGP"
+        ):
+            return None
+        edges = [t for t in side.p.triples if t[1] == side.expr]
+        if len(edges) != 1 or side.expr in iris or str(side.expr) not in vocab.edges:
+            return None
+        rest = [t for t in side.p.triples if t is not edges[0]]
+        shape = (edges[0][0], edges[0][2], collections.Counter(map(repr, rest)))
+        if shared is None:
+            var, shared, first = side.var, shape, [edges[0], *rest]
+        elif side.var != var or shape != shared:
+            return None
+        iris.append(side.expr)
+    return var, first, iris
+
+
+def _of_one_junction(
+    iris: list[URIRef], vocab: Vocabulary, lm: Any
+) -> list[tuple[str, str]] | None:
+    """The type of each edge predicate of ``iris``, with it, where they are types of one junction
+    between the same two labels, which one hop reads together (``[r:A|B]``); None where not."""
+    types: list[tuple[str, str]] = []
+    junctions = set()
+    for iri in iris:
+        edges = vocab.edges[str(iri)]
+        held = lm.aliases.get(edges[0].rel_type) or [
+            m for m in (lm.relationships.get(edges[0].rel_type),) if m is not None
+        ]
+        if len(edges) != 1 or len(held) != 1:
+            return None
+        junctions.add(_junction_key(held[0]))
+        types.append((edges[0].rel_type, str(iri)))
+    return types if len(junctions) == 1 and None not in junctions else None
+
+
+def _several_type_links(
+    e: Any, whole: Any, lowering: "_Lowering", lm: Any, names: Iterator[int]
+) -> None:
+    """In the algebra ``e`` of the query ``whole``, each OPTIONAL holding a UNION of one pattern
+    per edge predicate, each binding ?r to its own, made one pattern whose edge is of any of them.
+    Read as a UNION, the pattern before the OPTIONAL is joined with each side, and read once more
+    where none matched: the query's every walk and OPTIONAL, times its number of types and one.
+
+    Exact where one hop reads the types together (:func:`_of_one_junction`); an end of the edge is
+    the OPTIONAL's own, so what matched is told by a row of it; each of its nodes is of one class;
+    and nothing but the answer reads ?r, whose value is then a choice of IRIs. Any other UNION is
+    read as it was."""
+    for inner in _nested(e):
+        _several_type_links(inner, whole, lowering, lm, names)
+    if not (isinstance(e, CompValue) and e.name == "LeftJoin"):
+        return
+    # The OPTIONAL's own triples (what its FILTER reads) are joined with the UNION.
+    joined = [e.p2.p1, e.p2.p2] if e.p2.name == "Join" else [e.p2]
+    unions = [p for p in joined if p.name == "Union"]
+    others = [p for p in joined if p.name != "Union"]
+    if len(unions) != 1 or any(p.name != "BGP" for p in others):
+        return
+    vocab = lowering.vocab
+    sides = _union_sides(unions[0])
+    found = _one_edge_apart(sides, vocab)
+    if found is None:
+        return
+    var, triples, iris = found
+    types = _of_one_junction(iris, vocab, lm)
+    if types is None or _mentions(whole, var) != len(sides):
+        return
+    (source, _, target), rest = triples[0], triples[1:]
+    ends = [t for t in (source, target) if _is_var(t)]
+    if len(ends) != 2 or source == target or all(_mentions(e.p1, t) for t in ends):
+        return
+    rest += [t for p in others for t in p.triples]
+    if any(_is_var(p) or _is_axiom(p, o) for _, p, o in rest):
+        return
+    if len(lowering.interpretations(_Group([triples[0], *rest]), {})) != 1:
+        return
+    name = f"__link{next(names)}"
+    link = (source, _LinkOf(name, *iris), target)
+    held = CompValue("BGP", triples=[link, *rest])
+    e["p2"] = CompValue("Extend", p=held, expr=_LinkIri(name, tuple(types)), var=var)
+
+
 def _path_expr(path: Any, vocab: Vocabulary) -> PathExpr:
     if isinstance(path, URIRef):
         # REQ-2163 (amended 2026-12-09): an object property's term is the edge of every
@@ -1508,6 +1676,10 @@ class _Lowering:
                 )
                 continue
             sv = node(s)
+            if isinstance(p, _LinkOf):
+                kinds = [t for iri in p.args for t in _edge_types(str(iri), self.vocab)]
+                edges.append((sv, RelPattern(p.name, kinds, None, None, "right"), node(o)))
+                continue
             if isinstance(p, Path):
                 path = _path_expr(p, self.vocab)
                 rel = RelPattern(None, [], None, None, "right", path=path, mode=PathMode.REACH)
@@ -1746,6 +1918,8 @@ class _Lowering:
     def _bound(self, var: str, expr: Any, bindings, labels) -> tuple[CypherExpr, str | None]:
         """What BIND(``expr`` AS ?``var``) binds. A variable is bound as what it is: a subject of
         a variable predicate's edge stays a subject, and a value keeps its datatype."""
+        if isinstance(expr, _LinkIri):
+            return expr.bound(), None
         if isinstance(expr, RdfVariable):
             if str(expr) in bindings:
                 if str(expr) in self._opened:
@@ -2351,7 +2525,19 @@ class _Lowering:
             conditions = []
         for var in bound:
             value, datatype = bindings[var]
-            bindings[var] = (Case(None, [(matched, value)], None), datatype)
+            if (
+                isinstance(value, Case)
+                and value.subject is None
+                and value.default is None
+                and all(isinstance(v, IriConst) for _, v in value.whens)
+            ):
+                # A choice of IRIs stays one: each where the OPTIONAL matched and it is the one.
+                whens: list[tuple[CypherExpr, CypherExpr]] = [
+                    (Binary("AND", matched, c), v) for c, v in value.whens
+                ]
+            else:
+                whens = [(matched, value)]
+            bindings[var] = (Case(None, whens, None), datatype)
         return conditions
 
     def _clauses(
@@ -2380,7 +2566,7 @@ class _Lowering:
                         None, [], None, None, "right", path=_inverse(rel.path), mode=rel.mode
                     )
                 else:
-                    back = RelPattern(None, rel.types, None, None, "left")
+                    back = RelPattern(rel.variable, rel.types, None, None, "left")
                 pattern = PathPattern([n(o), n(s)], [back])
             else:
                 pattern = PathPattern([n(s), n(o)], [rel])
@@ -3644,6 +3830,8 @@ def _compile_algebra(
         and aggregation is None
     )
     lowering = _Lowering(vocab, lm, limit, allowed)
+    if form == "SELECT" and aggregation is None and vocab.session is None:
+        _several_type_links(pattern, algebra, lowering, lm, itertools.count())
     specs = []
     combinations = 0
     alternatives = [
