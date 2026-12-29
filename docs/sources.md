@@ -1916,7 +1916,7 @@ Cypher queries must use property accessors in the `RETURN` clause (`RETURN n.id 
 
 Declare a `neo4j` source and its tables in YAML. Each table requires a `query_template` (the Cypher that produces its rows) and typed columns. The `query_template` key is invalid under any other source type.
 
-A source requires `host`, `port`, and `database`. Rows are fetched by POSTing `{"statements": [{"statement": <cypher>}]}` to `/db/<database>/tx/commit` (the Neo4j HTTP transaction API). A response with a non-empty `errors` list is treated as a failed query, not an empty result.
+A source requires `host`, `port`, and `database`. Set `federation_hints: {use_https: "true"}` to reach it over HTTPS; left out, requests and the login they carry go over plain http. Rows are fetched by POSTing `{"statements": [{"statement": <cypher>}]}` to `/db/<database>/tx/commit` (the Neo4j HTTP transaction API). A response with a non-empty `errors` list is treated as a failed query, not an empty result.
 
 Each column requires `data_type`. The loader maps config types to the API column type used at query time:
 
