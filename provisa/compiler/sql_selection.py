@@ -684,12 +684,14 @@ WALKED_ROWS = "_at"
 
 
 def recursing_walk(tree: exp.Expr) -> bool:
-    """Whether ``tree`` holds a Cypher walk that is one recursion."""
-    return any(
-        cte.alias.startswith(WALK)
-        and any(read.name == cte.alias and not read.db for read in cte.find_all(exp.Table))
-        for cte in tree.find_all(exp.CTE)
-    )
+    """Whether ``tree`` holds a Cypher walk over several tables that is one recursion."""
+    for cte in tree.find_all(exp.CTE):
+        if cte.alias.startswith(WALK):
+            read = list(cte.find_all(exp.Table))
+            tables = {(t.catalog, t.db, t.name) for t in read if t.db}
+            if len(tables) > 1 and any(t.name == cte.alias and not t.db for t in read):
+                return True
+    return False
 
 
 def is_walk_json(node: exp.Expr) -> bool:

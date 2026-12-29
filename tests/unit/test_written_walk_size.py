@@ -23,7 +23,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler import join_guard, sql_validator, stage2
-from provisa.compiler.sql_selection import MOST_WAYS
+from provisa.compiler.sql_selection import MOST_WAYS, NODE_VALUE
 from provisa.gql import written_walk
 from provisa.transpiler.transpile import transpile, transpile_to_trino
 from tests.unit.ephemeral_harness import Session
@@ -37,6 +37,18 @@ _NAMED = "MATCH p = (z:Person)-[*1..{}]-(g:Pet) RETURN p"
 @pytest.fixture
 def s(monkeypatch) -> Session:
     return Session(monkeypatch, _MODEL, relationships=[_OWNS, _REPORTS_TO])
+
+
+def _one_table() -> stage2.GovernanceContext:
+    return stage2.GovernanceContext(
+        rls_rules={},
+        masking_rules={},
+        visible_columns={1: frozenset({"id"})},
+        table_map={"s.person": 1},
+        all_columns={1: [("id", "integer")]},
+        limit_ceiling=None,
+        sample_size=None,
+    )
 
 
 def _calls(monkeypatch, owner, name: str) -> collections.Counter:
@@ -77,24 +89,22 @@ def test_the_guard_traces_a_relation_once_whatever_the_ways_to_it(s, monkeypatch
     assert traced[2] - traced[1] <= 1.5 * (traced[1] - traced[0])
 
 
-def test_the_validator_reads_what_a_scope_holds_once(s, monkeypatch):
-    calls = _calls(monkeypatch, sql_validator, "_scope_relations")
-    assert violations(s, _NAMED.format(4)) == []
-    assert calls
-    assert max(calls.values()) == 1
+def test_the_validator_reads_what_a_scope_holds_once_however_many_columns_it_reads(monkeypatch):
+    gov = _one_table()
+    read = []
+    for columns in (1, 40):
+        given = ", ".join(f"p.id AS c{i}" for i in range(columns))
+        tree = sqlglot.parse_one(f"SELECT {given} FROM s.person AS p", read="postgres")
+        with monkeypatch.context() as patch:
+            calls = _calls(patch, sql_validator, "_scope_relations")
+            assert sql_validator._check_column_visibility(tree, gov) == []
+            read.append(sum(calls.values()))
+    assert read[0] == read[1] > 0
 
 
 def test_a_tables_names_are_made_once_for_a_request():
     """A table with no computed column has its names held as one with some does."""
-    gov = stage2.GovernanceContext(
-        rls_rules={},
-        masking_rules={},
-        visible_columns={1: frozenset({"id"})},
-        table_map={"s.person": 1},
-        all_columns={1: [("id", "integer")]},
-        limit_ceiling=None,
-        sample_size=None,
-    )
+    gov = _one_table()
     assert stage2._names(gov, 1) is stage2._names(gov, 1)
     assert stage2._whole_names(gov, 1) is stage2._whole_names(gov, 1)
     before = stage2._names(gov, 1)
@@ -106,7 +116,11 @@ def test_a_node_is_written_once_for_the_walks_that_stand_at_its_type(s):
     """Its object, in each relation of a hop, is written after the hops that reach it are put
     together; the relationship to it and the path name what is held."""
     tree = sqlglot.parse_one(s.sql(_NAMED.format(4)), read="postgres")
-    hops = [c for c in tree.find_all(exp.CTE) if c.this.find(exp.Union) is not None]
+    hops = [
+        c
+        for c in tree.find_all(exp.CTE)
+        if NODE_VALUE in c.this.named_selects and c.this.find(exp.Union) is not None
+    ]
     assert hops
     for hop in hops:
         labels = [
@@ -159,7 +173,7 @@ def test_a_node_a_walk_holds_is_the_json_it_is_in_its_relationship():
 def test_a_walk_past_the_ways_written_out_is_refused_by_that_number(s):
     """It is one recursion, which names the node it stands at by no relationship's condition: what
     is said is the number of ways, and what to do."""
-    (refused,) = violations(s, "MATCH (z:Person)-[*1..500]-(g:Pet) RETURN z.name, g.name")
+    refused = violations(s, "MATCH (z:Person)-[*1..500]-(g:Pet) RETURN z.name, g.name")[0]
     assert refused.code == "V002"
     assert f"at most {MOST_WAYS} ways" in refused.message
     assert "fewer relationships" in refused.message

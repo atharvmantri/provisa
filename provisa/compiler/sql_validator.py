@@ -1427,15 +1427,6 @@ def tables_outside_relationships(  # REQ-603
                 f"Invalid JOIN: no approved relationship of the type named connects {left} and "
                 f"{right}"
             )
-        elif pair.reason == NOT_EQUALITY and recursing_walk(tree):
-            said = (
-                f"A path of a variable number of relationships over nodes of several types is "
-                f"followed relationship by relationship where they can lead on from one another "
-                f"in at most {MOST_WAYS} ways; this one can in more, or has no greatest number. "
-                f"Give it fewer relationships, or name the types it may take"
-            )
-            if any(v.message == said for v in violations):
-                continue
         elif pair.reason == NOT_EQUALITY:
             said = (
                 f"Invalid JOIN: {left} and {right} are matched by something other than an "
@@ -1450,6 +1441,15 @@ def tables_outside_relationships(  # REQ-603
         violations.append(
             ValidationViolation("V002", said, tables=(pair.left_table, pair.right_table))
         )
+    if violations and recursing_walk(tree):
+        # What refuses it is that it recursed, which its author wrote nothing of: said first.
+        said = (
+            f"A path of a variable number of relationships over nodes of several types is checked "
+            f"relationship by relationship where they lead on from one another in at most "
+            f"{MOST_WAYS} ways; one that can in more, or has no greatest number, is refused. Give "
+            f"it fewer relationships, or name the types it may take"
+        )
+        violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))
     return violations
 
 

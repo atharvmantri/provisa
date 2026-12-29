@@ -115,6 +115,18 @@ def _read_once(shared: dict[str, Any], hops: list[Any]) -> list[tuple[str, Any]]
     return relations
 
 
+def _seeded_in_place(relations: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """``relations``, the first of them, of the walks of no hop, read where it is named where one
+    hop alone reads it: without the key of the node reached, which only an end is read by."""
+    (name, starts), *hops = relations
+    reads = [t for _, hop in hops for t in hop.find_all(exp.Table) if t.name == name and not t.db]
+    if len(reads) != 1:
+        return relations
+    starts.set("expressions", [e for e in starts.selects if not e.alias.startswith("__k")])
+    reads[0].replace(exp.alias_(exp.Subquery(this=starts), reads[0].alias, table=True))
+    return hops
+
+
 def same_key(nm: "NodeMapping", alias: str, side: str, walk: str) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """That ``alias``, a row of ``nm``'s table, is the node the walk's ``side`` (``s`` its start,
     ``k`` the node reached) names."""
@@ -488,6 +500,8 @@ def written_walk(
         relations.append((named(0, start.type_name), at_start()))
     for hop in range(1, most + 1):
         relations += [(named(hop, at), reached(hop, at)) for at in sorted(standing[hop])]
+    if relations and not (least == 0 and start.type_name in ends):
+        relations = _seeded_in_place(relations)
     relations = [*_read_once(shared, [r for _, r in relations]), *relations]
     held = {n for n, _ in relations}
     reaching: dict[str, Any] = {}
