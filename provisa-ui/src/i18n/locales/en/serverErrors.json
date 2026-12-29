@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "Org ids beginning {{prefix}} are reserved for demo sandboxes.",
       "no_suspension": "No such suspension in this org",
       "suspension_target": "Name exactly one suspension to lift: a token or a person",
-      "token_addresses_another": "This token was issued for environment {{token_env}}; a change to the organization needs one issued for prod."
+      "token_addresses_another": "This token was issued for environment {{token_env}}; a change to the organization needs one issued for prod.",
+      "member_by_invitation": "Only a member of your organization can be chosen here. Invite the person to join it first."
     },
     "platform": {
       "control_plane_role_required": "A platform administrator is required.",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "No fields to update",
       "self_role_change": "A user cannot change their own role. Ask another administrator.",
       "user_not_found": "User not found",
-      "username_taken": "User '{{username}}' already exists"
+      "username_taken": "User '{{username}}' already exists",
+      "account_beyond_org": "This account also belongs to another organization or holds a platform right. Only the person or a platform administrator can change it; you can remove it from your organization."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -901,7 +903,7 @@
         "tag_wrong_kind": "This term carries tags ({{tags}}) only a property passes to its columns; it is a {{role}}.",
         "retirement_blocked": "This term was due for retirement on {{retire_on}} but still holds data. Retire it with a successor to take it.",
         "no_data": "This draft concept is connected to no term that holds data.",
-        "approved_not_grounded": "This term is approved but reaches no data, so no agent sees it.",
+        "approved_not_grounded": "This term is approved but reaches no data, so AI does not see it.",
         "path_pending": "Grounded · path pending approval: it reaches data only through terms not yet approved.",
         "path_pending_approve": "Grounded · path pending approval: approving {{approve}} grounds it.",
         "antonym_value": "Its antonym {{antonym}} is bound to {{column}} = '{{antonym_value}}'. The column holds exactly {{values}} and no null over {{rows}} rows, so this term may be {{column}} = '{{value}}'.",
@@ -1223,7 +1225,8 @@
       "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
       "value_refused": "A page value was refused: {{reason}}",
       "widget_refused": "The data of this widget was refused: {{reason}}",
-      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}",
+      "command_outside_domains": "Not saved: the command {{command}} is in the domain {{domain}}, which is not one of the agent's domains. Add {{domain}} under Other domains, or remove the command."
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

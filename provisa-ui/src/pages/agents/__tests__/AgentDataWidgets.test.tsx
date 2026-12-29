@@ -56,6 +56,7 @@ const OFFER = {
   suggestedQuestions: ["Why did the west fall?"],
   chatPage: true,
   uri: "provisa://acme/finance/agents/profitability",
+  mcpAddress: "https://acme/mcp/agents/profitability",
   shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown>): AgentBlock => ({
@@ -142,7 +143,6 @@ function rows(at: number, values: Record<string, unknown>) {
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
   if (url.includes("/admin/mcp/chat/status?agent=")) return json({ configured: true, reason: "" });
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions/profitability/pin")) {
     pinned.push(JSON.parse(init!.body as string));
     layout = [...layout, ADDED];

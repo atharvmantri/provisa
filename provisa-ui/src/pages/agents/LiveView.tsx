@@ -27,6 +27,7 @@ function LivePage({ drawn }: { drawn: Drawn }) {
     ...drawn.of,
     domains: [drawn.of.domainId, ...drawn.of.otherDomains],
     uri: "",
+    mcpAddress: null,
     shipped: false,
   };
   const suggestions = useSuggestions(

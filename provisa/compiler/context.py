@@ -75,8 +75,9 @@ def _lookup_column_type(
 ) -> str:
     """Look up a column's the engine data type.
 
-    Checks compile-time column_types first; falls back to schema_service
-    live the engine query when catalog/schema/table are provided.
+    Checks compile-time column_types first, then the table's computed columns (REQ-2378), whose
+    type is their expression's; falls back to schema_service live the engine query when
+    catalog/schema/table are provided.
     """
     from provisa.compiler.schema_gen import SchemaInput
 
@@ -85,6 +86,17 @@ def _lookup_column_type(
     for meta in col_metas:
         if meta.column_name == column_name:
             return meta.data_type
+    row = next(t for t in si.tables if t["id"] == table_id)
+    computed = row.get("computed_columns") or []
+    if any(c["name"] == column_name for c in computed):
+        from provisa.compiler.computed_expand import types_of
+
+        # The model alone tells it: no engine's catalog holds a computed column, and a source an
+        # engine reads only landed (a GraphQL API on Trino) has no catalog there to ask. An
+        # expression whose inputs do not tell its type (type_of is None) is compared as text, as
+        # any column of no known type is.
+        stored = [{"column_name": m.column_name, "data_type": m.data_type} for m in col_metas]
+        return types_of(row["table_name"], computed, stored)[column_name] or "varchar"
     if catalog and schema and table:
         from provisa.compiler import schema_service
 

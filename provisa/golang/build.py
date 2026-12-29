@@ -102,8 +102,10 @@ def exports_source(package: str, exports: Sequence[str]) -> str:
 
 def directives(text: str, verb: str) -> list[list[str]]:
     """The ``verb`` directives of a go.mod (``require``, ``replace``), single or in a block, each
-    as its words, comments left out."""
+    as its words, comments left out. As the go command reads them, any space or none stands
+    between the verb and a block's parenthesis."""
     out: list[list[str]] = []
+    opens = re.compile(rf"{verb}\s*\(")
     block = False
     for raw in text.splitlines():
         line = raw.split("//", 1)[0].strip()
@@ -112,10 +114,10 @@ def directives(text: str, verb: str) -> list[list[str]]:
                 block = False
             elif line:
                 out.append(line.split())
-        elif line == f"{verb} (":
+        elif opens.fullmatch(line):
             block = True
-        elif line.startswith(f"{verb} "):
-            out.append(line[len(verb) + 1 :].split())
+        elif line.split(maxsplit=1)[:1] == [verb]:
+            out.append(line.split()[1:])
     return out
 
 
@@ -146,6 +148,11 @@ def _replacement(words: list[str], code: Path) -> str:
     """A replace directive of the code's, its local path (``./x``) made the code's. A directory
     outside the code (an absolute path, or one above it) is refused by name: the code's hash does
     not cover it."""
+    if "=>" not in words[1:]:
+        raise BundleRefused(
+            "replace_unreadable",
+            f"the code's go.mod has a replace that names no replacement: {' '.join(words)}",
+        )
     arrow = words.index("=>")
     target = words[arrow + 1 :]
     if len(target) == 1 and target[0].startswith((".", "/")):

@@ -195,7 +195,7 @@ def values_table(entity_name: str) -> ServedTable:
         primary=None,
         description=(
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
-            "each attribute's survivor and the broader entities' hub rows"
+            "each attribute's survivor, the source tables matched and the broader entities' hub rows"
         ),
     )
 
@@ -214,7 +214,8 @@ def golden_table(entity_name: str, columns: tuple[tuple[str, str], ...] = ()) ->
         primary="hub_key",
         description=(
             f"The {entity_name} golden record: one row per {entity_name} in service, with its "
-            "display name, its aliases and one column per identifier kind and attribute"
+            "display name, its aliases, the source tables it was matched from and one column per "
+            "identifier kind and attribute"
         ),
     )
 
