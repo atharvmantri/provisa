@@ -2969,15 +2969,32 @@ def _may_have(item: exp.Expr, name: str) -> bool:  # pyright: ignore[reportPriva
     return known is True or (known is None and name.lower() in _item_columns(item).several)
 
 
-def _refuse_unsure(name: str, items: list[exp.Expr]) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
-    """Refuse (V006) the unqualified ``name``, read of an item farther out and about to be written
-    otherwise, where one of ``items`` may have a column of it: only the engine knows which it is."""
-    for item in items:
-        if _may_have(item, name) and not _has_column(item, name):
-            raise PermissionError(
-                f"[V006] nothing says whether {name!r} is a column of {_alias_of(item)!r}, whose "
-                "item of that name may be several columns: qualify it by its relation's name"
-            )
+def _read_of_unsure(col: exp.Column, items: list[exp.Expr], scopes: list[_Scope]) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """Whether the unqualified ``col``, which names a column or the row of an item farther out, is
+    the select item of that name of one of ``items``, which may be several columns. It is then
+    named by that relation, IN PLACE: the engine reads the column, or finds none and says so.
+    Refused (V006) where the relation's name could itself be read otherwise."""
+    name = col.name
+    unsure = [i for i in items if _may_have(i, name) and not _has_column(i, name)]
+    if not unsure:
+        return False
+    item = unsure[0]
+    said, called = _said_of(item), _alias_of(item)
+    seen = [i for s in scopes for i in s.seen]
+    others = [i for s in scopes for i in (*s.seen, *s.beside) if i is not item]
+    if (
+        len(unsure) > 1
+        or said is None
+        or called.lower() == ITEMS_NAME
+        or not any(i is item for i in seen)
+        or any(_alias_of(i) == called or _has_column(i, called) is not False for i in others)
+    ):
+        raise PermissionError(
+            f"[V006] nothing says whether {name!r} is a column of {called!r}, whose item of that "
+            "name may be several columns: give the relation a name of its own and qualify it"
+        )
+    col.set("table", said.copy())
+    return True
 
 
 def _hides(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) -> bool:
@@ -3548,7 +3565,8 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         relation, out = found.relation, found.out
         as_written = _reads_as(out, col.this) and relation.physical[out] not in relation.hidden
         if not as_written and col.args.get("table") is None:
-            _refuse_unsure(col.name, [*found.nearer, *found.scope.seen])
+            if _read_of_unsure(col, [*found.nearer, *found.scope.seen], _scopes(col)):
+                continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
     # Whose statement it is, and no right of theirs: a stored view is built as this identity
@@ -3623,7 +3641,8 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             found = _resolve(col, gov_ctx)
             if found is not None and not _names_a_row(col, found):
                 continue  # a column of that name, not the row
-            _refuse_unsure(name, named[1])
+            if _read_of_unsure(col, named[1], named[2]):
+                continue
         replacement = _whole_row(relation)
         replacement.meta[_GOVERNED] = True
         if in_list:
@@ -5554,7 +5573,47 @@ class _WriteReads:  # REQ-039
             given = self.gives(relation, parts[at], any_case=True) if at < len(parts) else False
             if given or (given is None and self.postgres and self._registered(relation) is None):
                 return
+            if given is None and self.unsure(relation, parts[at]) and self.alone(relation):
+                return
         self.refuse(parts)
+
+    def unsure(self, relation: exp.Expr, name: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether ``name`` is the alias of a select item of ``relation`` that may be several
+        columns."""
+        from provisa.compiler.relation_columns import columns_given
+
+        return isinstance(name, exp.Identifier) and folded(folded_identifier(name)) in {
+            folded(n) for n in columns_given(relation, self.model).several
+        }
+
+    def alone(self, relation: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether the name of ``relation`` is nothing else's in the write: no relation's, nor a
+        column's of the target or of a relation it reads, whose field an engine might read by it."""
+        name = folded(relation.alias_or_name)
+        if name in {folded(_alias_for(self.target)), folded(self.target.name)}:
+            return False
+        if not name or self.target_registers(name):
+            return False
+        ident = exp.to_identifier(name)
+        return not any(
+            folded(other.alias_or_name) == name
+            or self.gives(other, ident, any_case=True) is not False
+            for other in self.write.find_all(exp.Table, exp.Subquery, exp.Lateral, exp.Unnest)
+            if other is not relation and other is not self.target and other.alias_or_name
+        )
+
+    def item_unsure(self, col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The one relation of a query round the unqualified ``col``, or of the write's, that has
+        an item of its name which may be several columns; None where anything else may go by it."""
+        name = col.this
+        shown = [i for around in self._around(col) for i in around] + self.source
+        maybe = [i for i in shown if self.gives(i, name) is not False]
+        goes_by = {folded(i.alias_or_name) for i in (self.target, *shown)}
+        goes_by.add(folded(self.target.name))
+        if len(maybe) != 1 or folded(name.name) in goes_by or self.target_registers(name.name):
+            return None
+        told = self.unsure(maybe[0], name) and _said_of(maybe[0]) and self.alone(maybe[0])
+        return maybe[0] if told else None
 
     def refuse(self, parts: list[exp.Expr]) -> NoReturn:  # pyright: ignore[reportPrivateImportUsage]
         said = ".".join(p.name for p in parts)
@@ -5567,11 +5626,17 @@ class _WriteReads:  # REQ-039
     def qualify(self, col: exp.Column, relation: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
         """Write the unqualified ``col`` as the column of ``relation`` it is, in place: bare, an
         engine might read it as one of the target's that no model knows."""
-        alias = relation.args.get("alias")
-        name = alias.this if isinstance(alias, exp.TableAlias) else relation.this
-        if not isinstance(name, exp.Identifier) or self.near(col, [name]) is not None:
+        name = _said_of(relation)
+        if name is None or self.near(col, [name]) is not None:
             self.refuse([col.this])
         col.set("table", name.copy())
+
+
+def _said_of(item: exp.Expr) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The name the relation ``item`` is read by, as the statement writes it."""
+    alias = item.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else item.args.get("this")
+    return said if isinstance(said, exp.Identifier) else None
 
 
 def _relation_reads(item: exp.Expr, parts: list[exp.Expr]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -5687,7 +5752,13 @@ def _govern_bare(reads: _WriteReads, node: exp.Expr, by_source: bool) -> None:  
     near = reads.near_gives(node, name)
     if near or _names_an_output_alone(node):
         return
-    if near is None or not isinstance(node, exp.Column) or not isinstance(name, exp.Identifier):
+    if not isinstance(node, exp.Column) or not isinstance(name, exp.Identifier):
+        reads.refuse([name])
+    unsure = reads.item_unsure(node)
+    if unsure is not None and not (by_source and any(unsure is i for i in reads.source)):
+        node.set("table", exp.maybe_copy(_said_of(unsure)))
+        return
+    if near is None:
         reads.refuse([name])
     has = [False if by_source else reads.gives(item, name) for item in reads.source]
     if reads.target_registers(name.name):
@@ -5742,6 +5813,10 @@ def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None
             reads.require(next((i for i in source if _relation_reads(i, parts)), None), parts)
         else:
             has = [reads.gives(item, parts[0]) for item in source] if col is not None else []
+            unsure = reads.item_unsure(col) if col is not None and source else None
+            if col is not None and unsure is not None:
+                reads.qualify(col, unsure)
+                continue
             if col is None or has.count(True) != 1:
                 raise PermissionError(
                     f"[V003] Column {parts[0].name!r} is not visible to this role"
@@ -5893,9 +5968,10 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
             if reads.target_registers(node.name):
                 continue  # the row written has it
             has = [reads.gives(i, node.this) for i in reads.source]
-            if has.count(True) != 1 or None in has:
+            unsure = reads.item_unsure(node)
+            if unsure is None and (has.count(True) != 1 or None in has):
                 continue  # refused with every name the rows written do not have
-            reads.qualify(node, reads.source[has.index(True)])
+            reads.qualify(node, unsure or reads.source[has.index(True)])
         held = bring(node)
         in_list = isinstance(node.parent, exp.Returning)
         node.replace(

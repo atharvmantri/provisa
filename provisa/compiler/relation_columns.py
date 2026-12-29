@@ -54,7 +54,8 @@ class Columns:
     """A relation's columns in order, each by every name it answers to: none for one whose name
     nothing says. ``whole``: whether these are all of them. ``other``: names it may answer to that
     have no place in the order (a column not served, judged by its own rule). ``several``: the
-    aliases of its select items that may be several columns, which an engine may name otherwise."""
+    aliases of its select items that may be several columns, which an engine may name otherwise:
+    whether it has a column of one is not known."""
 
     named: tuple[frozenset[str], ...] = ()
     whole: bool = False
@@ -78,8 +79,9 @@ class Columns:
     def has_name(self, name: str, *, any_case: bool = False) -> bool | None:
         """:meth:`has`, of the folded ``name``."""
         key = folded(name)
-        if any(name in n or (any_case and key in map(folded, n)) for n in self.named):
-            return True
+        held = [n for n in self.named if name in n or (any_case and key in map(folded, n))]
+        if held:
+            return None if any(n <= self.several for n in held) else True
         known = self.whole and all(self.named) and key not in self.other and key not in _SYSTEM
         return False if known else None
 
@@ -169,12 +171,11 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
     named: list[frozenset[str]] = []
     whole, other, several = True, frozenset[str](), frozenset[str]()
     for projection in query.expressions:
-        if not projection.is_star and not gives_one_column(projection):
-            whole = False  # how many columns it gives, and their names, is the engine's to say
-            if isinstance(projection, exp.Alias):
-                several |= {folded_identifier(projection.args["alias"])}
-        elif isinstance(projection, exp.Alias):
-            named.append(frozenset({folded_identifier(projection.args["alias"])}))
+        if isinstance(projection, exp.Alias):
+            alias = frozenset({folded_identifier(projection.args["alias"])})
+            named.append(alias)
+            if not gives_one_column(projection.this):
+                several |= alias
         elif not projection.is_star:
             column = isinstance(projection, exp.Column)
             named.append(frozenset({folded_identifier(projection.this)} if column else ()))

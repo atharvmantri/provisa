@@ -24,6 +24,7 @@ import sqlglot
 import provisa.api.app as app_mod
 from provisa.compiler import stage2
 from provisa.compiler.name_binding import bind_written_columns
+from provisa.compiler.relation_columns import model_columns
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_types import JoinMeta
@@ -139,6 +140,11 @@ _READS = {
         "SELECT (SELECT CAST(c AS text) FROM (SELECT {item} AS c UNION ALL SELECT 2) z LIMIT 1) "
         "AS x " + _JOINED
     ),
+    "LATERAL": (
+        "SELECT z.x "
+        + _JOINED
+        + " CROSS JOIN LATERAL (SELECT CAST(c AS text) AS x FROM (SELECT {item} AS c) q) z"
+    ),
     "a condition": (
         "SELECT a.id "
         + _JOINED
@@ -151,15 +157,40 @@ _READS = {
 @pytest.mark.parametrize("item", _SEVERAL)
 @pytest.mark.parametrize("read", _READS)
 async def test_a_row_is_not_read_by_the_name_of_an_item_of_several_columns(keyed, read, item):
-    sql = _READS[read].format(item=item, key=keyed)
+    with pytest.raises(duckdb.BinderException):
+        await _answers(_READS[read].format(item=item, key=keyed))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", "pg_catalog.unnest(ARRAY['own'])"])
+async def test_such_an_item_of_one_column_is_read_by_its_name(keyed, item):
+    for read in ("cast", "bare", "a CTE", "LATERAL"):
+        for found in await _answers(_READS[read].format(item=item, key=keyed)):
+            assert found == [("own",)], read
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", _SEVERAL)
+async def test_a_row_beside_such_an_item_is_its_served_columns(keyed, item):
+    said = (
+        f"SELECT CAST(c AS text) AS x FROM (SELECT {item} AS c) z CROSS JOIN s.people c "
+        f"JOIN s.acct a ON c.{keyed} = a.held_by"
+    )
+    for ((found,),) in await _answers(said):
+        assert "'id': 1" in found and "real" not in found
+
+
+@pytest.mark.asyncio
+async def test_a_relation_whose_name_may_be_read_otherwise_is_refused(keyed):
+    said = "SELECT (SELECT CAST(c AS text) FROM (SELECT unnest(ARRAY['own']) AS c) a) AS x "
     with pytest.raises(PermissionError, match=_UNSURE):
-        await _answers(sql)
+        await _answers(said + _JOINED.format(key=keyed))
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("item", [*_ONE, "pg_catalog.lower('OWN')"])
 async def test_an_item_of_one_column_is_read_by_its_name(keyed, item):
-    for read in ("cast", "bare", "a CTE"):
+    for read in ("cast", "bare", "a CTE", "LATERAL"):
         for found in await _answers(_READS[read].format(item=item, key=keyed)):
             assert found == [("own",)], read
     for found in await _answers(_READS["a condition"].format(item=item, key=keyed)):
@@ -194,10 +225,11 @@ def test_a_row_read_by_no_item_s_name_is_its_served_columns(on_duckdb):  # noqa:
 
 
 @pytest.mark.parametrize("item", _SEVERAL)
-def test_a_view_body_reads_no_hidden_column_by_the_name_of_an_item_of_several(item):
+def test_a_view_body_reads_no_hidden_column_by_the_name_of_an_item_of_several(on_duckdb, item):  # noqa: F811
     body = f"SELECT (SELECT title FROM (SELECT {item} AS title) q) AS a FROM s.dept x"
-    with pytest.raises(PermissionError, match=_UNSURE):
-        _governed(f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"', _title_hidden())
+    governed = _governed(f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"', _title_hidden())
+    with pytest.raises(duckdb.BinderException):
+        on_duckdb(governed)
 
 
 @pytest.mark.parametrize("item", _SEVERAL)
@@ -230,12 +262,10 @@ _NAMED = {
 
 @pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", "pg_catalog.unnest(ARRAY['own'])"])
 @pytest.mark.parametrize("read", _NAMED)
-def test_a_name_the_statement_cannot_tell_is_refused_unqualified(rows, read, item):  # noqa: F811
+def test_an_array_s_unnest_is_told_by_its_name(rows, read, item):  # noqa: F811
     said = _NAMED[read].format(item=item)
-    with pytest.raises(PermissionError, match=_UNSURE):
-        _governed(said, _gov())
-    qualified = said.replace("SELECT title", "SELECT q.title")
-    assert rows(_governed(qualified, _gov())) == [("own",)]
+    assert rows(_governed(said, _gov())) == [("own",)]
+    assert rows(_governed(said.replace("SELECT title", "SELECT q.title"), _gov())) == [("own",)]
 
 
 @pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", "pg_catalog.unnest(ARRAY['own'])", *_ONE])
@@ -250,14 +280,12 @@ def test_an_item_of_one_column_is_told_by_its_name(rows, read, item):  # noqa: F
     assert rows(_governed(_NAMED[read].format(item=item), _gov())) == [("own",)]
 
 
-def test_a_function_not_known_answers_by_a_qualified_name(on_duckdb):  # noqa: F811
+@pytest.mark.parametrize("read", _NAMED)
+def test_a_function_not_known_is_told_by_its_name(on_duckdb, read):  # noqa: F811
     con = on_duckdb.__closure__[0].cell_contents
     con.execute("CREATE OR REPLACE MACRO not_known(i) AS 'own'")
-    said = _NAMED["published otherwise"].format(item="not_known(1)")
-    with pytest.raises(PermissionError, match=_UNSURE):
-        _governed(said, _gov())
-    qualified = said.replace("SELECT title", "SELECT q.title")
-    assert on_duckdb(_governed(qualified, _gov())) == [("own",)]
+    said = _NAMED[read].format(item="not_known(1)")
+    assert on_duckdb(_governed(said, _gov())) == [("own",)]
 
 
 @pytest.mark.parametrize("item", ["unnest(ARRAY[id])", "not_known(id)", "lower(pay)"])
@@ -299,14 +327,61 @@ def test_a_merge_reads_no_column_of_its_target_by_such_a_name(does, item, served
         _governed(_MERGES[does].format(item=item), _merging(served))
 
 
-@pytest.mark.parametrize("served", [False, True], ids=["hidden", "masked"])
-@pytest.mark.parametrize("item", ["lower('OWN')", "coalesce(NULL, 'own')"])
-def test_a_merge_reads_an_item_of_one_column(item, served):
+@pytest.mark.parametrize("dialect", ["duckdb", "postgres"])
+@pytest.mark.parametrize("item", _SEVERAL)
+@pytest.mark.parametrize(
+    "read", ["CAST(c AS text) FROM (SELECT {i} AS c) z", "c.ssn FROM (SELECT {i} AS ssn) c"]
+)
+def test_nor_its_row_or_a_nearer_relation_s_name(dialect, item, read):
+    gov = _merging(True)
+    gov.dialects = {**gov.dialects, 1: dialect}
+    value = "(SELECT " + read.format(i=item) + ")"
+    with pytest.raises((PermissionError, duckdb.BinderException)):
+        _written(_MERGE + f"THEN UPDATE SET name = {value}", gov)
+
+
+_WRITES = {
+    "a MERGE's source": "MERGE INTO bank.customer c USING (SELECT 1 AS id, {item} AS v) s "
+    "ON c.id = s.id WHEN MATCHED THEN UPDATE SET name = {of}v "
+    "WHEN NOT MATCHED THEN INSERT (id, name) VALUES (s.id, s.v)",
+    "beside a bare name of its target": "MERGE INTO bank.customer c USING (SELECT 1 AS id, "
+    "{item} AS v) s ON c.id = s.id WHEN MATCHED AND email = 'a@x' THEN UPDATE SET name = {of}v",
+    "a query of a MERGE": _MERGE
+    + "THEN UPDATE SET name = (SELECT {of}v FROM (SELECT {item} AS v) s)",
+    "an UPDATE": "UPDATE bank.customer c SET name = {of}v FROM (SELECT 1 AS id, {item} AS v) s "
+    "WHERE c.id = s.id",
+}
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "postgres"])
+@pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", "not_known('own')", "lower('OWN')"])
+@pytest.mark.parametrize("of", ["s.", ""])
+@pytest.mark.parametrize("write", _WRITES)
+def test_a_write_reads_such_an_item_of_one_column(dialect, item, of, write):
+    said = _WRITES[write].replace("(SELECT {item} AS v) s)", "(SELECT {item} AS v) q)")
+    of = "q." if of and "(SELECT {of}v" in said else of
+    gov = _merging(False)
+    gov.dialects = {**gov.dialects, 1: dialect}
+    assert _written(said.format(item=item, of=of), gov) == [("own",)]
+
+
+def _written(said: str, gov: stage2.GovernanceContext) -> list[tuple]:
+    """The names ``bank.customer`` holds once DuckDB has run the write ``said``, governed."""
     con = duckdb.connect()
     con.execute("CREATE SCHEMA bank")
     con.execute("CREATE TABLE bank.customer(id INT PRIMARY KEY, name TEXT, ssn TEXT, email TEXT)")
     con.execute("INSERT INTO bank.customer VALUES (1, 'ann', 'real-ssn', 'a@x')")
+    con.execute("CREATE MACRO not_known(x) AS x")
+    tree = sqlglot.parse_one(said, read="postgres")
+    bind_written_columns(tree, model_columns(gov))
+    con.execute(
+        sqlglot.transpile(stage2.apply_governance(tree, gov), read="postgres", write="duckdb")[0]
+    )
+    return con.execute("SELECT name FROM bank.customer").fetchall()
+
+
+@pytest.mark.parametrize("served", [False, True], ids=["hidden", "masked"])
+@pytest.mark.parametrize("item", ["lower('OWN')", "coalesce(NULL, 'own')"])
+def test_a_merge_reads_an_item_of_one_column(item, served):
     for does, name in (("chooses", "ann"), ("sets", "own")):
-        governed = _governed(_MERGES[does].format(item=item), _merging(served))
-        con.execute(sqlglot.transpile(governed, read="postgres", write="duckdb")[0])
-        assert con.execute("SELECT name FROM bank.customer").fetchall() == [(name,)]
+        assert _written(_MERGES[does].format(item=item), _merging(served)) == [(name,)]
