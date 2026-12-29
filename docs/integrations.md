@@ -564,7 +564,7 @@ Metrics project inside the `_aggregate` root field as a `metrics` block.
 The definition text (`description`, `ai_context`) appears in GraphQL introspection docs, so
 schema-aware tools and codegen pick it up automatically.
 
-### MCP (AI agents)
+### MCP (AI clients) {: #mcp-ai-agents }
 
 Two tools expose metrics to MCP clients:
 
@@ -573,7 +573,7 @@ Two tools expose metrics to MCP clients:
 - **`query_metric`.** Accepts a metric name plus a dimension list and calls the compiler's
   semantic-SQL path, returning the aggregate result.
 
-Agents that call `list_metrics` before constructing a query select a governed metric by name
+AI clients that call `list_metrics` before constructing a query select a governed metric by name
 rather than writing aggregation SQL by hand. The `ai_context` field is the place to put the
 definition text that guides correct selection.
 
