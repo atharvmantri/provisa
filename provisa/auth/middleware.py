@@ -633,7 +633,12 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         """Record last-seen identity in user_profiles (platform control plane).
 
         provider_name is part of the AuthProvider contract; a missing one is a
-        wiring bug, not something to mask with an "unknown" audit record."""
+        wiring bug, not something to mask with an "unknown" audit record.
+
+        REQ-1263: a personal access token carries no sign-in. Its request records that its owner
+        was seen, and who they are only where no row says so yet: what their last sign-in wrote
+        (the address, whether it was verified, the name, the provider) stays as it is."""
+        by_token = identity.credential == "pat"
         assert self._admin_pool is not None
         assert self._provider is not None
         provider_name = self._provider.provider_name
@@ -651,7 +656,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     "last_seen": func.now(),
                 },
                 index_elements=["user_id"],
-                update_columns=["email", "email_verified", "display_name", "provider", "last_seen"],
+                update_columns=["last_seen"]
+                if by_token
+                else ["email", "email_verified", "display_name", "provider", "last_seen"],
             )
         # REQ-1439: the same identity, copied into the tenant plane, so the ops report views can
         # LEFT JOIN a name onto the user_id they log. The platform profile above is the record of
@@ -668,9 +675,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     "updated_at": func.now(),
                 },
                 index_elements=["user_id"],
-                update_columns=["email", "email_verified", "display_name", "updated_at"],
+                update_columns=[]  # insert if absent
+                if by_token
+                else ["email", "email_verified", "display_name", "updated_at"],
             )
-        if identity.credential == "pat":
+        if by_token:
             # REQ-1263: a personal access token carries no sign-in. What its owner's identity
             # provider sent is READ from these mirrors; a request under the token never rewrites
             # them.
@@ -1593,12 +1602,13 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 if _org_binding[1] != named_env[1]:
                     await ensure_org_runtime(active_org_id, _org_binding[1])
 
-        if (
-            _org_binding is None
-            and active_org_id is not None
-            and (request.headers.get("x-provisa-env") or identity.credential_env)
-        ):
-            # An environment is named, in an org whose assignments are the platform read's.
+        if _org_binding is None and active_org_id is not None:
+            # An org whose assignments are the platform read's (the default org, or any org whose
+            # roles come from claims): the environment serving the request is resolved here as
+            # _OrgRoutingMiddleware resolves it -- the one it names, the credential's, or the
+            # membership's pin (REQ-1596) -- so the attributes and derived roles read below are
+            # that environment's. A pinned member naming none is served the pin, never prod's
+            # record of them. One membership read (resolve_selected_env).
             bound = await self._served_binding(
                 request,
                 active_org_id,
@@ -1761,17 +1771,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     return JSONResponse(
                         status_code=403, content={"detail": role_probe.refusal(probe, said)}
                     )
-            if (
-                _org_binding is None
-                and active_org_id is not None
-                and (qualifiers or len(acting_set) > 1)
-            ):
-                # The default org's request: its meta-role is built in the environment it will be
-                # served from, as a tenant org's is above.
-                bound = await self._served_binding(request, active_org_id, identity)
-                if isinstance(bound, JSONResponse):
-                    return bound
-                _org_binding = bound
+            # A meta-role is built in _org_binding: the environment serving the request, resolved
+            # above for every request in an org (None: the default org's prod).
             if qualifiers:
                 # A set naming derived roles acts as its meta-role even with one data role. Named
                 # with no data role it reaches no data, and is refused as such.

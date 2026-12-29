@@ -19,18 +19,26 @@ import logging
 from fastapi import APIRouter, Request
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.core.host_code import refuse_host_code
-from provisa.core.schema_org import tracked_functions, tracked_webhooks
+from provisa.core.command_hints import (
+    CommandHints,
+    as_admin_reads,
+    known_as_admin_reads,
+    usages,
+)
+from provisa.core.schema_org import agents, tracked_functions, tracked_webhooks
 from provisa.security import sandbox_egress  # REQ-2006
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.engine_error_names import client_text
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import TableInput
+    from provisa.core.models import CommandBinding
+    from provisa.core.repositories.command_template import TemplateColumnNotReturned
     from provisa.executor.source_operation import Operation
 
 log = logging.getLogger(__name__)
@@ -93,6 +101,7 @@ def _row_to_function(row: dict) -> dict:
         "languageBindings": row.get("language_bindings") or {},  # REQ-2168
         "sourceType": row.get("source_type"),  # REQ-1986
         "exposedAsTable": row.get("exposed_as_table"),  # REQ-1986
+        "hints": as_admin_reads(row),  # REQ-2478
     }
 
 
@@ -110,6 +119,7 @@ def _row_to_webhook(row: dict) -> dict:
         "description": row.get("description"),
         "kind": row.get("kind", "mutation"),
         "requiresApproval": bool(row["requires_approval"]),  # REQ-209, REQ-1924
+        "hints": as_admin_reads(row),  # REQ-2478
     }
 
 
@@ -148,6 +158,7 @@ async def list_actions(request: Request):  # REQ-205, REQ-209
 
     from provisa.core import builtin_commands
 
+    usage = await usages(state.model_db)  # REQ-2478
     # REQ-1008 (amended 2026-12-02): the system commands Provisa ships, listed first and marked
     # system; their definitions are Provisa's and are not edited here. Each is granted as the
     # org's override row says, else as shipped (defaultVisibleTo); the override row is no command.
@@ -172,6 +183,8 @@ async def list_actions(request: Request):  # REQ-205, REQ-209
     for fn in functions:
         if fn["implKind"] == "statement" and fn["name"] in served:
             fn["contract"] = served[fn["name"]]["contract"]
+    for command in (*functions, *webhooks):
+        command["known"] = known_as_admin_reads(command["name"], False, usage)
     return {"functions": functions, "webhooks": webhooks}
 
 
@@ -216,6 +229,7 @@ class FunctionInput(BaseModel):  # REQ-205, REQ-206, REQ-304, REQ-305, REQ-306
     # table derived from it. Left out, it keeps its stored value; at registration it takes the
     # default (on unless a plain list of the same type exists).
     exposedAsTable: bool | None = None
+    hints: CommandHints = Field(default_factory=CommandHints)  # REQ-2478
 
 
 class WebhookInput(BaseModel):  # REQ-209, REQ-210, REQ-211
@@ -231,6 +245,7 @@ class WebhookInput(BaseModel):  # REQ-209, REQ-210, REQ-211
     description: str | None = None
     kind: str = "mutation"
     requiresApproval: bool = False  # REQ-209, REQ-1924: each call approved before it is made
+    hints: CommandHints = Field(default_factory=CommandHints)  # REQ-2478
 
 
 async def _as_source_operation(body: FunctionInput) -> "Operation | None":
@@ -784,8 +799,9 @@ async def register_function(
     _check_command_bindings(body)  # REQ-2168
     _check_written_table(body)
     from provisa.api.app import state
-    from provisa.core.models import CommandBinding, DatasetColumn, Function, FunctionArgument
+    from provisa.core.models import DatasetColumn, Function, FunctionArgument
     from provisa.core.repositories import function as function_repo
+    from provisa.core.repositories.command_template import TemplateColumnNotReturned
 
     if state.model_db is None:
         raise ApiError(503, "actions.database_not_connected", "Database not connected")
@@ -811,9 +827,8 @@ async def register_function(
         writes_table=body.writesTable,  # REQ-1924, REQ-871
         source_type=_source_type_of(body),  # REQ-1986
         exposed_as_table=body.exposedAsTable,  # REQ-1986
-        language_bindings={  # REQ-2168
-            k: CommandBinding(**v) for k, v in body.languageBindings.items()
-        },
+        hints=body.hints,  # REQ-2478
+        language_bindings=_command_bindings(body),  # REQ-2168
         # REQ-1159: the wire model carries the raw [{name,type}] the UI posts (the update path
         # below writes it straight into a JSON column); the domain model wants the typed contract.
         output_columns=(
@@ -829,7 +844,10 @@ async def register_function(
         await _require_reclassification(
             request, _conn, tracked_functions, body.name, body.kind, body.domainId
         )
-        await function_repo.upsert_function(_conn, func, return_schema=body.returnSchema)
+        try:
+            await function_repo.upsert_function(_conn, func, return_schema=body.returnSchema)
+        except TemplateColumnNotReturned as refused:
+            raise _template_refused(refused) from refused
 
     log.info("Saved tracked function %s", body.name)
     from provisa.api.app import _rebuild_schemas
@@ -861,7 +879,9 @@ async def update_function(
 
     from provisa.core.repositories import data_product as data_product_repo
     from provisa.core.repositories import function as function_repo
+    from provisa.core.repositories.command_template import TemplateColumnNotReturned
 
+    bindings = _command_bindings(body)  # REQ-2168
     stored = None
     if operation is not None and operation.table is not None:
         # REQ-1986: its table attribute is settled against what is stored.
@@ -893,31 +913,35 @@ async def update_function(
             )
         except data_product_repo.MembershipRefused as refused:
             raise ApiError(422, "actions.data_product_domain_mismatch", str(refused)) from refused
-        rowcount = await function_repo.update_function(
-            conn,
-            name,
-            dict(
-                source_id=body.sourceId,
-                schema_name=body.schemaName,
-                function_name=body.functionName,
-                returns=body.returns,
-                arguments=_args_from_ui(body.arguments),
-                visible_to=body.visibleTo,
-                domain_id=body.domainId,
-                description=body.description,
-                kind=body.kind,
-                return_schema=body.returnSchema,
-                output_columns=body.outputColumns,  # REQ-1159
-                impl_kind=body.implKind,
-                binding=body.binding,
-                materialize=body.materialize,
-                requires_approval=body.requiresApproval,  # REQ-1924
-                writes_table=body.writesTable,  # REQ-1924, REQ-871
-                language_bindings=body.languageBindings,  # REQ-2168
-                source_type=_source_type_of(body),  # REQ-1986
-                exposed_as_table=body.exposedAsTable,  # REQ-1986
-            ),
-        )
+        try:
+            rowcount = await function_repo.update_function(
+                conn,
+                name,
+                dict(
+                    source_id=body.sourceId,
+                    schema_name=body.schemaName,
+                    function_name=body.functionName,
+                    returns=body.returns,
+                    arguments=_args_from_ui(body.arguments),
+                    visible_to=body.visibleTo,
+                    domain_id=body.domainId,
+                    description=body.description,
+                    kind=body.kind,
+                    return_schema=body.returnSchema,
+                    output_columns=body.outputColumns,  # REQ-1159
+                    impl_kind=body.implKind,
+                    binding=body.binding,
+                    materialize=body.materialize,
+                    requires_approval=body.requiresApproval,  # REQ-1924
+                    writes_table=body.writesTable,  # REQ-1924, REQ-871
+                    language_bindings=function_repo.stored_bindings(bindings),  # REQ-2168
+                    source_type=_source_type_of(body),  # REQ-1986
+                    exposed_as_table=body.exposedAsTable,  # REQ-1986
+                    hints=body.hints.model_dump(),  # REQ-2478
+                ),
+            )
+        except TemplateColumnNotReturned as refused:
+            raise _template_refused(refused) from refused
 
     if rowcount == 0:
         raise ApiError(404, "actions.function_not_found", f"Function '{name}' not found", name=name)
@@ -967,6 +991,34 @@ async def _refuse_unreachable_mask(conn, columns: list[dict] | None) -> None:  #
         ) from None
 
 
+def _command_bindings(body: FunctionInput) -> "dict[str, CommandBinding]":  # REQ-2168
+    """The command's bindings as the model reads them; one it cannot read is refused (422)."""
+    from pydantic import ValidationError
+
+    from provisa.core.models import CommandBinding
+
+    try:
+        return {k: CommandBinding(**v) for k, v in body.languageBindings.items()}
+    except ValidationError as exc:
+        raise ApiError(
+            422,
+            "actions.command_binding_refused",
+            f"command {body.name!r}: {exc.errors()[0]['msg']}",
+            name=body.name,
+        ) from exc
+
+
+def _template_refused(refused: "TemplateColumnNotReturned") -> ApiError:  # REQ-2466
+    return ApiError(
+        422,
+        "actions.template_column_not_returned",
+        str(refused),
+        name=refused.command,
+        template=refused.template,
+        column=refused.column,
+    )
+
+
 async def _refuse_taken_name(conn, table, name: str, kind: str) -> None:
     """A create makes a new command or webhook: a name one already holds is refused by name
     (409), before anything is written. Changing one is its PUT."""
@@ -974,6 +1026,11 @@ async def _refuse_taken_name(conn, table, name: str, kind: str) -> None:
     if taken is not None:
         raise ApiError(
             409, f"actions.{kind}_exists", f"{kind.capitalize()} '{name}' already exists", name=name
+        )
+    held = select(agents.c.name).where(agents.c.name == name)
+    if (await conn.execute_core(held)).fetchone() is not None:  # REQ-2478: an agent is a command
+        raise ApiError(
+            409, "actions.agent_exists", f"An agent, a command too, is named '{name}'", name=name
         )
 
 
@@ -1070,6 +1127,7 @@ async def create_webhook(
                 "description": body.description,
                 "kind": body.kind,
                 "requires_approval": body.requiresApproval,  # REQ-209, REQ-1924
+                "hints": body.hints.model_dump(),  # REQ-2478
             },
         )
         # REQ-209: a webhook is exposed only after a steward approves it. Approval is tracked
@@ -1139,6 +1197,7 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
                 description=body.description,
                 kind=body.kind,
                 requires_approval=body.requiresApproval,  # REQ-209, REQ-1924
+                hints=body.hints.model_dump(),  # REQ-2478
             ),
         )
 

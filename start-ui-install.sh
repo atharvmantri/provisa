@@ -546,7 +546,8 @@ if [ "$DEMO" = true ]; then
   # process to orphan, no directory to race, no dependence on `stop()` working at all. Org-level
   # ADMIN SETTINGS (org_settings: metadata-export target, AI keys, …) are the exception: they are
   # operator configuration, not demo model state, so they are dumped across the wipe and restored
-  # once the backend has recreated the schema.
+  # once the backend has recreated the schema. text_scan goes with the wipe: it names the entities
+  # found names resolve against, which are the model's.
   _DEMO_CP_DIR="${PROVISA_HOME:-$HOME/.provisa}/demo/control-pg"
   _DEMO_SETTINGS_BAK="${PROVISA_HOME:-$HOME/.provisa}/demo/org_settings.restore.sql"
   # The demo's own data directory, beside its control plane: its organisations' folders (their files
@@ -556,7 +557,7 @@ if [ "$DEMO" = true ]; then
   rm -f "$_DEMO_SETTINGS_BAK"
   if [ -d "$_DEMO_CP_DIR" ]; then
     "$SCRIPT_DIR/.venv/bin/python" -m provisa.core.control_plane_pg dump-table "$_DEMO_CP_DIR" \
-      --table org_settings --out "$_DEMO_SETTINGS_BAK" >/dev/null
+      --table org_settings --without text_scan --out "$_DEMO_SETTINGS_BAK" >/dev/null
     "$SCRIPT_DIR/.venv/bin/python" -m provisa.core.control_plane_pg reset "$_DEMO_CP_DIR"
     echo "Dropped and will rebuild the demo control-plane database — this start reinitializes it."
   fi
@@ -906,6 +907,7 @@ start_headless_nodes() {
       PROVISA_PGWIRE_PORT=0 PROVISA_MCP_PORT=0 PROVISA_BOLT_PORT=0 PROVISA_AIRPORT_PORT=0 \
       GRPC_PORT="$((50051 + 100 * _i))" FLIGHT_PORT="$((8815 + 100 * _i))" \
       "$SCRIPT_DIR/.venv/bin/uvicorn" main:app --host 127.0.0.1 --port "$((PROVISA_API_PORT + _i))" \
+        --timeout-graceful-shutdown 10 \
         >> "$LOG_DIR/backend-$_r.log" 2>&1 &
     HEADLESS_PIDS+=($!)
   done
@@ -1029,6 +1031,7 @@ start_backend() {
     "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/serve_backend.py" uvicorn main:app \
       "${_serve_args[@]}" \
       "${_bind_args[@]}" \
+      --timeout-graceful-shutdown 10 \
       >> "$LOG_DIR/backend.log" 2>&1 &
   BACKEND_PID=$!
   if [ "$FAULTHANDLER" = true ]; then

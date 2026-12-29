@@ -17,13 +17,16 @@
       "webhook_exists": "Webhook '{{name}}' already exists",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
-      "system_command_not_found": "'{{name}}' is not a system command"
+      "system_command_not_found": "'{{name}}' is not a system command",
+      "agent_exists": "An agent, a command too, is named '{{name}}'",
+      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
       "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero",
-      "library_setting_invalid": "library.pdf_structure_by_model is true or false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true or false",
+      "vector_model_price_invalid": "Vector model {{model}}: price_per_million_tokens must be a number at or above zero"
     },
     "ai": {
       "key_required": "{{vendor}} has no API key. Add one under Admin, AI Models.",
@@ -215,7 +218,11 @@
       "defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
       "defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
       "defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
-      "defined_table_registered": "Table {{table}} of this source is already registered."
+      "defined_table_registered": "Table {{table}} of this source is already registered.",
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Choose the table at least one system maps to.",
+      "mdm_rule_stale": "The table or its entity changed since this was suggested: {{what}} is not there now. Run discovery again.",
+      "mdm_sql_refused": "The SQL cannot be read: {{reason}}"
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",
@@ -224,7 +231,8 @@
     },
     "environments": {
       "in_use": "{{env}} is still referred to by {{count}} item(s). Remove or change each one, then delete it again.",
-      "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership."
+      "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership.",
+      "token_addresses_another": "This token was issued for environment {{token_env}} and cannot act on {{env}}."
     },
     "front_door": {
       "coordinator_waking": "The environment is starting. It will be ready in about five minutes.",
@@ -328,7 +336,8 @@
       "view_not_permitted": "Not permitted to view this org",
       "org_id_sandbox_prefix": "Org ids beginning {{prefix}} are reserved for demo sandboxes.",
       "no_suspension": "No such suspension in this org",
-      "suspension_target": "Name exactly one suspension to lift: a token or a person"
+      "suspension_target": "Name exactly one suspension to lift: a token or a person",
+      "token_addresses_another": "This token was issued for environment {{token_env}}; a change to the organization needs one issued for prod."
     },
     "platform": {
       "control_plane_role_required": "A platform administrator is required.",
@@ -622,7 +631,11 @@
       "log_path_refused": "The log of source {{source}}: {{reason}}",
       "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
-      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
+      "trigger_agent_required": "Trigger {{trigger}}: an agent trigger names the agent it starts",
+      "trigger_table_unread": "Trigger {{trigger}}: it is on {{table}}, which your role {{role}} does not read. An agent trigger acts as you, so it is on a table you read",
+      "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view.",
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -748,7 +761,8 @@
       "undefined_variable_properties": "{{clause}} reads {{variable}}, which nothing in the statement binds: a variable is bound by a MATCH pattern, WITH, UNWIND or CALL. Bound here: {{bound}}. Did you mean {{suggestions}}? Each is bound to a label with a property {{variable}}.",
       "non_finite_number": "The answer holds a number JSON cannot carry: {{column}} is {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat and toBoolean of a value that may not convert need PostgreSQL 16 or later on this engine.",
-      "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}"
+      "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}",
+      "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone."
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",
@@ -1142,7 +1156,10 @@
       "library_grounding_only": "Term {{term}} is grounded only on library tables ({{tables}}): they hold no records of it, so it cannot be an entity. Ground it to a table that holds its records first.",
       "mdm_mapping_missing_column": "{{table}} cannot be an MDM mapping: it has no column {{missing}}. The canonical MDM crosswalk table has the columns {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} cannot be an MDM mapping: it needs {{parameters}} given to be read.",
-      "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark."
+      "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark.",
+      "unknown_text_type": "{{type}} is not a type of name found in text.",
+      "text_type_keyed": "Entity {{entity}} is keyed: only its authoritative source adds rows to it.",
+      "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} already has an invitation to #{{channel}}",
@@ -1189,7 +1206,24 @@
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
-      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}"
+      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
+      "approval_empty": "Say in your own words what it may do without asking",
+      "no_question": "No such question of yours waits here",
+      "question_names_no_change": "This question asks for no change",
+      "question_withheld": "What this question is about is not shown to your role, so it cannot be done from here",
+      "site_not_listed": "The agent {{name}} may not be embedded in {{site}}: its owners list the sites it may be embedded in",
+      "name_taken": "Not saved: {{reason}}",
+      "no_page": "The agent {{name}} has no page: it is called as a command",
+      "uses_itself": "Not saved: the agent would use itself: {{circle}}",
+      "in_use": "Not deleted: {{reason}}",
+      "call_refused": "The agent {{name}}: {{reason}}",
+      "call_failed": "The agent {{name}} gave no answer: {{reason}}",
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
+      "no_widget": "The page of {{name}} has no block {{at}}",
+      "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
+      "value_refused": "A page value was refused: {{reason}}",
+      "widget_refused": "The data of this widget was refused: {{reason}}",
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",
@@ -1208,6 +1242,22 @@
     },
     "nl": {
       "examples_not_written": "The language model did not write example questions"
+    },
+    "dashboard": {
+      "unknown_period": "There is no period {{period}}: choose 24h, 7d or 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Choose what to do with at least one name: add it, make it an alias, keep it or reject it.",
+      "entity_not_listed": "{{type}} does not resolve against entity {{entity}}.",
+      "entity_closed": "Entity {{entity}} is closed: only its authoritative sources add rows to it.",
+      "name_never_matches": "{{name}} can never match entity {{entity}}: its name rules or its excluded names rule it out.",
+      "alias_of_no_row": "{{name}} is not a row of its own in {{entity}}, so no name can be an alias of it.",
+      "alias_of_other_type": "Only a name of {{entity}} can be an alias of one of its rows.",
+      "type_ignored": "Names of type {{type}} are ignored. Set the type to Add or Review first.",
+      "type_undecided": "A term named {{type}} already exists. Choose the entity for this type first.",
+      "term_not_offered": "No term in service that you can choose is named {{type}}.",
+      "separate_taken": "A term named {{name}} already exists.",
+      "bad_choice": "Choose an existing term, or a separate one, for a type of name found in text."
     }
   }
 }

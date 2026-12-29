@@ -441,6 +441,8 @@ async def _follow_exclusion(
     # REQ-2141 (amended 2026-12-07): an identifier-tagged column follows its table's Class, and
     # an untagged one leaves it, at once.
     elif moves_identifiers(tag_id, object_type):
+        if await glossary_repo.lacks_computed_ref(conn, table_id):  # REQ-2378
+            await glossary_repo.resync_table_refs(conn, table_id)
         await glossary_repo.rehome_keys(conn, {table_id})
 
 

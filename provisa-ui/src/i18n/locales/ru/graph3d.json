@@ -167,6 +167,7 @@
     "grounding_grounded": "Привязан",
     "grounding_grounded_pending": "Привязан, через черновик",
     "section_source": "Источники",
+    "section_sourceOf": "Источники: {{entity}}",
     "section_reference": "Ссылается на эту сущность",
     "section_referenceMany": "Ссылается на сущность",
     "section_other": "Прочее",

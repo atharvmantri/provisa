@@ -54,6 +54,10 @@ async def _declared(db, *keys: ForeignKey) -> list[RelationshipCandidate]:
     async def no_code(source_id: str):
         raise AssertionError("no code source is registered")
 
+    # Imported before the patch: the collector imports fk_introspect on its first read, and its own
+    # `from ... import declared_keys` would keep the stand-in for every later test in the process.
+    from provisa.discovery import fk_introspect  # noqa: F401
+
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(declared_keys, "declared_keys", read)
         async with db.acquire() as conn:

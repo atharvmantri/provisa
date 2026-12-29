@@ -68,6 +68,11 @@ def admits(domain_id: str) -> bool:
     return scope is None or domain_id in scope
 
 
+class OutsideSelectedDomains(PermissionError):
+    """A statement reading a table of a domain outside the bound scope: a read refused, recorded as
+    a refused write is (REQ-1386)."""
+
+
 def refuse_outside(state: Any, table_ids: Iterable[int]) -> None:
     """Refuse a statement reading a registered table of a domain outside the bound scope.
 
@@ -79,7 +84,7 @@ def refuse_outside(state: Any, table_ids: Iterable[int]) -> None:
     ids = set(table_ids)
     for row in state.tables:
         if row["id"] in ids and row["domain_id"] not in scope:
-            raise PermissionError(
+            raise OutsideSelectedDomains(
                 f"Table {row['table_name']!r} is in domain {row['domain_id']!r}, outside {named()}"
             )
 

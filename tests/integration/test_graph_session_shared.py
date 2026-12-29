@@ -217,12 +217,25 @@ def test_every_connection_and_worker_sees_one_graph_and_a_clear_ends_it_for_all(
     assert held == {
         "labels": [{"label": "Scratch", "nodes": 1, "tagged_model_nodes": 0}],
         "types": [],
+        "statements": 1,
         "empty": False,
     }
     assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
     for _ in range(4):
         status, held = _call(server, "GET", "/data/cypher/session")
-        assert (status, held) == (200, {"labels": [], "types": [], "empty": True})
+        assert (status, held) == (
+            200,
+            {"labels": [], "types": [], "statements": 0, "empty": True},
+        )
+
+
+def _script(boot) -> str:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/cypher/session/script",
+        headers={"x-provisa-role": _ROLE},
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode()
 
 
 def _http_nodes(boot, statement: str) -> list[dict]:
@@ -275,9 +288,65 @@ def test_a_node_has_the_same_properties_alone_and_at_the_end_of_a_relationship(s
             nodes(server, f"MATCH (n:{label}) DETACH DELETE n")
 
 
+def _http_fails(boot, statement: str) -> None:
+    # Refused by the engine as it read the RETURN, so after the writes landed.
+    status, answer = _cypher(boot, statement)
+    assert (status, answer["code"]) == (400, "cypher.engine_refused"), answer
+
+
+def _bolt_fails(boot, statement: str) -> None:
+    from neo4j.exceptions import Neo4jError
+
+    with pytest.raises(Neo4jError):
+        _bolt_values(boot, statement)
+
+
+@pytest.mark.parametrize("fails", [_http_fails, _bolt_fails], ids=["http", "bolt"])
+def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(server, fails):
+    """REQ-2176, amended 2026-12-25: every worker reads the session as it was."""
+    merge = (
+        "MATCH (p:People) MERGE (c:Carer {{name: 'eve'}}) MERGE (p)-[:CARED_FOR_BY]->(c) "
+        "RETURN {} AS day"
+    )
+    kept = merge.format("p.name")
+    empty = {"labels": [], "types": [], "statements": 0, "empty": True}
+    # The session is the principal's, so it holds the labels the tests before this one wrote.
+    assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+    try:
+        fails(server, merge.format("date(p.name)"))
+        for _ in range(4):
+            assert _call(server, "GET", "/data/cypher/session") == (200, empty)
+        assert _script(server) == ""
+        assert _cypher(server, kept)[0] == 200
+        # On a session that holds something, a statement that fails leaves that and no more.
+        fails(
+            server,
+            "MATCH (c:Carer) SET c.n = 1 SET c:Seen WITH c MATCH (p:People)-[r:CARED_FOR_BY]->(c) "
+            "DELETE r RETURN date(c.name) AS day",
+        )
+        status, held = _call(server, "GET", "/data/cypher/session")
+        assert (status, held) == (
+            200,
+            {
+                "labels": [{"label": "Carer", "nodes": 1, "tagged_model_nodes": 0}],
+                "types": [{"type": "CARED_FOR_BY", "relationships": 2}],
+                "statements": 1,
+                "empty": False,
+            },
+        )
+        script = _script(server)
+        assert script == f"{kept};\n"
+        assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+        assert _cypher(server, script)[0] == 200
+        assert _call(server, "GET", "/data/cypher/session") == (200, held)
+    finally:
+        _call(server, "DELETE", "/data/cypher/session")
+
+
 def _http_values(boot, statement: str) -> list[dict]:
     status, read = _cypher(boot, statement)
-    assert status == 200, read
+    # As text, so pytest shows the whole answer (its SQL) rather than a shortened repr.
+    assert status == 200, json.dumps(read)
     return read["rows"]
 
 
@@ -353,14 +422,19 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
         # REQ-394: the id of a node read by no label is its number, as at a hop's end.
         any_node = "MATCH (n) WHERE n.name IN ['ann', 'bo'] RETURN n.name AS n, id(n) AS i"
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
+        ((held,),) = (r.values() for r in values(server, "MATCH (p:Star) RETURN labels(p) AS l"))
+        assert "Star" in held, held
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
-            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
+            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b, labels(a) AS of"
             # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
             # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
             read_rows = values(server, read)
-            assert all(type(i) is int for r in read_rows for i in r.values()), read_rows
+            assert all(type(r[k]) is int for r in read_rows for k in ("a", "b")), read_rows
             own = [r for r in read_rows if values is _bolt_values or r["a"] in ids.values()]
-            assert own == [{"a": ids["bo"], "b": ids["ann"]}], (walk, read_rows)
+            # REQ-2176: the end of a hop of no type has every label the session holds for it.
+            assert [{**r, "of": sorted(r["of"])} for r in own] == [
+                {"a": ids["bo"], "b": ids["ann"], "of": sorted(held)}
+            ], (walk, read_rows)
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
@@ -748,6 +822,27 @@ def _script(boot) -> str:
 
 
 @pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_projection_reads_the_nodes_of_any_of_its_labels(server, rows):
+    """REQ-347: a model label beside a session's own names the nodes of both, however written."""
+    relationships = (
+        "MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target"
+    )
+    try:
+        rows(server, "CREATE (:Scratch {n: 7})")
+        for i, nodes in enumerate(
+            ("(n) WHERE n:People OR n:Scratch", "(n:People|Scratch)", "(n:Scratch|People)")
+        ):
+            (made,) = rows(
+                server,
+                f"CALL gds.graph.project.cypher('either{i}', 'MATCH {nodes} RETURN id(n) AS id', "
+                f"'{relationships}') YIELD nodeCount",
+            )
+            assert made == {"nodeCount": 3}, nodes
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
 def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
     """REQ-2448: gds.pageRank.write sets a property on model nodes and the session's own, each held
     in the session: read back on every worker, in its script, replayed by it, gone at a clear."""
@@ -796,6 +891,43 @@ def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
         assert status == 200, refused
         status, refused = _cypher(
             server, "CALL gds.pageRank.write('people', {writeProperty: 'name'})"
+        )
+        assert status == 400 and "`name`" in json.dumps(refused), refused
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_every_algorithm_writes_as_page_rank_does(server, rows):
+    """REQ-2448: gds.degree.write, as each algorithm that answers a value for each node, sets it on
+    model nodes and the session's own: read back, in the script, and refused on a model column."""
+    read = "MATCH (p:People) RETURN p.name AS name, p.out AS out ORDER BY name"
+    try:
+        rows(server, "CREATE (:Scratch {n: 7})")
+        rows(
+            server,
+            "CALL gds.graph.project.cypher('ranked', "
+            "'MATCH (n:People) RETURN id(n) AS id UNION MATCH (n:Scratch) RETURN id(n) AS id', "
+            "'MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target')",
+        )
+        (row,) = rows(server, "CALL gds.degree.write('ranked', {writeProperty: 'out'})")
+        assert set(row) == {
+            "nodePropertiesWritten",
+            "preProcessingMillis",
+            "computeMillis",
+            "postProcessingMillis",
+            "writeMillis",
+            "centralityDistribution",
+            "configuration",
+        }
+        assert row["nodePropertiesWritten"] == 3
+        assert row["configuration"]["writeProperty"] == "out"
+        # bo's boss is ann: one relationship out of bo.
+        assert [(r["name"], r["out"]) for r in rows(server, read)] == [("ann", 0.0), ("bo", 1.0)]
+        assert rows(server, "MATCH (s:Scratch) RETURN s.out AS out") == [{"out": 0.0}]
+        assert "SET n.out" in _script(server)
+        status, refused = _cypher(
+            server, "CALL gds.degree.write('ranked', {writeProperty: 'name'})"
         )
         assert status == 400 and "`name`" in json.dumps(refused), refused
     finally:
@@ -992,3 +1124,67 @@ def test_an_imputed_relationship_ends_at_the_nodes_as_they_are_shown(server):
                 )
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_native_projection_takes_the_sessions_own_labels_and_types(server, rows):
+    """REQ-2448, REQ-2174: gds.graph.project takes the labels and relationship types the session
+    made beside the model's, as gds.graph.project.cypher does, and an algorithm of each family runs
+    on it: bo IS_BOSS ann; ann and bo each ROAD to stop a, and a ROAD to stop b."""
+    try:
+        rows(
+            server,
+            "MATCH (ann:People {name: 'ann'}) "
+            "CREATE (ann)-[:ROAD]->(:Stop {name: 'a'})-[:ROAD]->(:Stop {name: 'b'})",
+        )
+        rows(
+            server, "MATCH (bo:People {name: 'bo'}), (a:Stop {name: 'a'}) CREATE (bo)-[:ROAD]->(a)"
+        )
+        (made,) = rows(
+            server,
+            "CALL gds.graph.project('mix', ['Sales:People', 'Stop'], ['IS_BOSS', 'ROAD']) "
+            "YIELD nodeCount, relationshipCount",
+        )
+        assert made == {"nodeCount": 4, "relationshipCount": 4}
+        (own,) = rows(
+            server,
+            "CALL gds.graph.project('own', {Halt: {label: 'Stop'}}, {WAY: {type: 'ROAD'}}) "
+            "YIELD nodeCount, relationshipCount",
+        )
+        assert own == {"nodeCount": 2, "relationshipCount": 1}
+        ranked = {
+            r["name"]: r["score"]
+            for r in rows(
+                server,
+                "CALL gds.pageRank.stream('mix') YIELD nodeId, score "
+                "RETURN gds.util.asNode(nodeId).name AS name, score",
+            )
+        }
+        assert set(ranked) == {"ann", "bo", "a", "b"}
+        assert max(ranked, key=ranked.__getitem__) == "b"
+        parts = rows(
+            server,
+            "CALL gds.wcc.stream('mix') YIELD componentId "
+            "RETURN count(DISTINCT componentId) AS parts",
+        )
+        assert parts == [{"parts": 1}]
+        alike = {
+            (r["a"], r["b"]): r["similarity"]
+            for r in rows(
+                server,
+                "CALL gds.nodeSimilarity.stream('mix') YIELD node1, node2, similarity "
+                "RETURN gds.util.asNode(node1).name AS a, gds.util.asNode(node2).name AS b, "
+                "similarity",
+            )
+        }
+        assert alike == {("ann", "bo"): 0.5, ("bo", "ann"): 0.5}
+        walked = rows(
+            server,
+            "MATCH (s:People {name: 'bo'}), (t:Stop {name: 'b'}) "
+            "CALL gds.shortestPath.dijkstra.stream('mix', {sourceNode: s, targetNodes: t}) "
+            "YIELD nodeIds, totalCost "
+            "RETURN [i IN nodeIds | gds.util.asNode(i).name] AS names, totalCost",
+        )
+        assert walked == [{"names": ["bo", "a", "b"], "totalCost": 2.0}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})

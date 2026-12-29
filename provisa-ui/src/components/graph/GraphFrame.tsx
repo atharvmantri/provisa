@@ -100,6 +100,7 @@ interface GraphFrameProps {
   onStop?: (id: string) => void;
   onTableDrop?: (frameId: string, compoundLabel: string) => void;
   onDomainDrop?: (frameId: string, domainLabel: string) => void;
+  onRelationshipDrop?: (frameId: string, type: string) => void;
   /** A vocabulary pill dropped on a SPARQL frame, on the node of its drawing it landed on, if any. */
   onSparqlDrop?: (frameId: string, drop: SparqlDrop, on: DropNode | null) => void;
   /** A node dragged onto another of a Cypher drawing: the paths between the two. */
@@ -167,6 +168,7 @@ export function GraphFrame({
   onStop,
   onTableDrop,
   onDomainDrop,
+  onRelationshipDrop,
   onSparqlDrop,
   onNodePath,
   colorOverrides,
@@ -431,6 +433,7 @@ export function GraphFrame({
     frameId: frame.id,
     onTableDrop,
     onDomainDrop,
+    onRelationshipDrop,
     onSparqlDrop,
     nodeAt: droppedOnNode,
   });
@@ -614,6 +617,7 @@ export function GraphFrame({
               named
             >
               <ActionIcon
+                data-changes="true"
                 variant="subtle"
                 className={`gf-icon-btn${isFavorited?.(editQuery.trim()) ? " gf-icon-btn--on" : ""}`}
                 aria-label={

@@ -10,7 +10,9 @@
 
 // REQ-2465: the agents a person may use, each with its page, and the definitions their owners edit.
 
+import type { CommandHints, KnownHints } from "./actions";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -18,7 +20,7 @@ export type AgentValueType =
   "text" | "number" | "boolean" | "date" | "choice" | "choices" | "domains";
 export type AgentValue = string | number | boolean | string[] | null;
 export type AgentView = "results" | "chat";
-export type AgentResultType = "rows" | "estimates" | "text";
+export type AgentResultType = "rows" | "estimates" | "text" | "image";
 export type BlockWidth = "whole" | "half" | "third";
 
 /** An agent as a person who may use it is offered it. */
@@ -32,6 +34,8 @@ export interface AgentOffer {
   suggestedQuestions: string[];
   chatPage: boolean;
   uri: string;
+  /** The agent Provisa ships, whose name and purpose are said in the reader's language. */
+  shipped: boolean;
 }
 
 interface TypedValue {
@@ -50,10 +54,18 @@ export interface AgentSetting extends TypedValue {
   setter: "definer" | "person";
 }
 
+/** Where an image comes from (REQ-2478): a chart of a result of rows, or a command the agent uses. */
+export interface AgentImageSource {
+  chart?: { result: string; category: string; measure: string } | null;
+  command?: string | null;
+}
+
 export interface AgentResultDeclared {
   name: string;
   type: AgentResultType;
   description: string;
+  /** Of an image alone. */
+  source?: AgentImageSource | null;
 }
 
 export interface AgentBlock {
@@ -64,7 +76,11 @@ export interface AgentBlock {
 
 /** What an agent's page is drawn from. */
 export interface AgentPageLayout {
-  settings: (AgentSetting & { value: AgentValue })[];
+  settings: (AgentSetting & {
+    value: AgentValue;
+    /** The person's role leaves no choice of it, whoever sets it. */
+    fixed: boolean;
+  })[];
   /** Laid out by its owners, or the plain page drawn from its contract. */
   page: "own" | "plain";
   /** The views it offers, the one it opens in first. */
@@ -81,6 +97,38 @@ export interface AgentContract {
   ask: AgentAskValue[];
   results: AgentResultDeclared[];
 }
+
+/** What a step is given: a value written as it is, or one of the ask, a setting or an earlier
+ *  step's rows. */
+export type StepGiven =
+  | string
+  | number
+  | boolean
+  | null
+  | { ask: string }
+  | { setting: string }
+  | { step: string; column: string; row?: number };
+
+/** One step of an agent (REQ-2479). A model step that names no provider and model is done by the
+ *  organization's. */
+export type AgentStep = { name: string } & (
+  | { does: "model"; provider?: string; model?: string }
+  | {
+      does: "query";
+      sql: string;
+      params?: StepGiven[];
+      limit?: StepGiven;
+      offset?: StepGiven;
+      gives?: string | null;
+    }
+  | {
+      does: "command";
+      command: string;
+      arguments?: Record<string, StepGiven>;
+      gives?: string | null;
+    }
+  | { does: "text"; text: string; gives: string }
+);
 
 /** An agent as its owners define it. */
 export interface AgentDefinition {
@@ -102,13 +150,37 @@ export interface AgentDefinition {
   layout: AgentBlock[];
   updateWhen: string | null;
   views: AgentView[];
-  /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
-  plan?: { name: string; does: string }[];
+  /** The sites it may be embedded in (REQ-2468), as in https://app.example.com. */
+  sites: string[];
+  /** Its steps, in order. An agent that reasons is one step, done by the model. */
+  plan: AgentStep[];
+  /** What its author declares of it as a command (REQ-2478). */
+  hints: CommandHints;
+  /** What the server knows of it from its calls; an agent not saved yet has none. */
+  known?: KnownHints;
+  /** The agent Provisa ships: read and copied, never changed. */
+  shipped?: boolean;
+}
+
+/** Whether the agent has a page people open: one with results and no layout has none (REQ-2478). */
+export function hasPage(agent: Pick<AgentDefinition, "chatPage" | "contract" | "layout">): boolean {
+  return agent.chatPage && !((agent.contract?.results.length ?? 0) > 0 && !agent.layout.length);
 }
 
 export interface WidgetParameter {
   name: string;
-  type: "text" | "boolean" | "choice" | "choices" | "setting" | "result";
+  type:
+    | "text"
+    | "boolean"
+    | "choice"
+    | "choices"
+    | "setting"
+    | "result"
+    | "source"
+    | "value"
+    | "filters"
+    | "list"
+    | "typed";
   required: boolean;
   default: unknown;
   options: string[];
@@ -118,9 +190,33 @@ export interface WidgetParameter {
 /** What a block of a layout can be. */
 export interface AgentWidget {
   name: string;
-  group: "page" | "ask" | "answer" | "conversation";
+  group: "page" | "ask" | "answer" | "conversation" | "data" | "action";
   shows: string;
   parameters: WidgetParameter[];
+  /** A data widget draws a result or a source of its own, exactly one of the two. */
+  drawn_from: string[];
+}
+
+/** What a data widget draws when it draws no result (provisa/agents/contract.py, Source): a view, a
+ *  metric or an entity by its name, or a query kept in the block, whose $1, $2... are bound to the
+ *  page values it lists. */
+export interface WidgetSource {
+  kind: "view" | "metric" | "query" | "entity";
+  name: string;
+  sql: string;
+  values: string[];
+  by: string[];
+}
+
+/** The rows a data widget read from its source, as its reader, and when. */
+export interface WidgetRows {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  total_rows: number;
+  truncated: boolean;
+  at: string;
+  /** The statement run; null for a reader who is shown no query (REQ-2469). */
+  statement: string | null;
 }
 
 async function call<T>(op: string, path: string, method = "GET", body?: unknown): Promise<T> {
@@ -169,6 +265,27 @@ export function furtherValues(page: AgentPageLayout, contract: AgentContract): A
   return contract.ask.filter((v) => !drawn.has(v.name));
 }
 
+/** What a save of the person's own values sends, `name` set to `value`: a setting at its default is
+ *  left out, so that it follows the agent when that changes, and so is a choice of no domain, which
+ *  is a choice of all of them, as it is in the navbar. */
+export function ownValues(
+  { settings }: AgentPageLayout,
+  name: string,
+  value: AgentValue,
+): Record<string, AgentValue> {
+  const values = settings
+    .filter((s) => s.setter === "person" && !s.fixed)
+    .map((s) => ({ ...s, value: s.name === name ? value : s.value }));
+  const same = (a: AgentValue, b: AgentValue) =>
+    JSON.stringify(Array.isArray(a) ? [...a].sort() : a) ===
+    JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
+  const none = (s: { type: AgentValueType; value: AgentValue }) =>
+    s.type === "domains" && Array.isArray(s.value) && s.value.length === 0;
+  return Object.fromEntries(
+    values.filter((s) => !same(s.value, s.default) && !none(s)).map((s) => [s.name, s.value]),
+  );
+}
+
 /** Keep the caller's own setting values, all of them; answered with the page they give. */
 export function saveAgentSettings(
   name: string,
@@ -177,7 +294,63 @@ export function saveAgentSettings(
   return call("Agent settings", `agents/${at(name)}/settings`, "PUT", { values });
 }
 
-/** The definitions of the domains the caller may define agents in. */
+/** One thing the agent did by itself for the caller, or asks them (REQ-2471). */
+export interface AgentOwnAction {
+  id: string;
+  at: string;
+  /** The trigger that started it; null in a conversation. */
+  triggerId: string | null;
+  /** What covered it, what it asks, or its closing word; null when withheld. */
+  says: string | null;
+  command: string | null;
+  arguments: Record<string, unknown> | null;
+  statement: string | null;
+  outcome: "running" | "succeeded" | "failed" | "waiting" | "dismissed" | "said";
+  error: string | null;
+  /** The rows a statement changed, as they were before it. */
+  earlier: { rows: Record<string, unknown>[]; total_rows: number } | null;
+  /** Its words, arguments, statement, error and earlier rows were kept, but the caller's role no
+   * longer reads what it read as it did then, so each is null (REQ-2471). */
+  withheld: boolean;
+}
+
+/** What the caller approved an agent to do without asking, and what came of it. */
+export interface AgentApprovalState {
+  approval: { text: string; roles: string[]; givenAt: string } | null;
+  actions: AgentOwnAction[];
+}
+
+export function fetchAgentApproval(name: string): Promise<AgentApprovalState> {
+  return call("Agent approval", `agents/${at(name)}/approval`);
+}
+
+export function giveAgentApproval(name: string, text: string): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "PUT", { text }),
+  );
+}
+
+export function withdrawAgentApproval(name: string): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "DELETE"),
+  );
+}
+
+/** Answer a question that waits: have its change made, or dismiss it. The change may be a command
+ * that registers, changes or removes a served table. */
+export function answerAgentQuestion(
+  name: string,
+  id: string,
+  run: boolean,
+): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent question", `agents/${at(name)}/questions/${at(id)}`, "POST", {
+      run,
+    }),
+  );
+}
+
+/** The definitions of the domains the caller may define agents in, and the shipped agent's. */
 export async function fetchAgentDefinitions(): Promise<AgentDefinition[]> {
   return (await call<{ agents: AgentDefinition[] }>("Agent definitions", "agent-definitions"))
     .agents;
@@ -189,7 +362,24 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   const body: Partial<AgentDefinition> = { ...agent };
   delete body.name;
   delete body.uri;
+  delete body.known;
+  delete body.shipped;
   return body as Omit<AgentDefinition, "name" | "uri">;
+}
+
+/** The providers a model step may name: those the organization has set up. */
+export async function fetchModelProviders(): Promise<string[]> {
+  return (await call<{ providers: string[] }>("Model providers", "agent-models")).providers;
+}
+
+/** The models `provider` serves the organization now. */
+export async function fetchProviderModels(provider: string): Promise<string[]> {
+  return (await call<{ models: string[] }>("Models", `agent-models/${at(provider)}`)).models;
+}
+
+/** One agent's definition: the shipped one's too, which an organization copies. */
+export function fetchAgentDefinition(name: string): Promise<AgentDefinition> {
+  return call("Agent", `agent-definitions/${at(name)}`);
 }
 
 export function saveAgentDefinition(agent: AgentDefinition): Promise<AgentDefinition> {
@@ -214,4 +404,29 @@ export async function deleteAgentDefinition(name: string): Promise<void> {
 
 export async function fetchAgentWidgets(): Promise<AgentWidget[]> {
   return (await call<{ widgets: AgentWidget[] }>("Agent widgets", "agent-widgets")).widgets;
+}
+
+/** The rows of the data widget at `place` on the agent's page, read from its source with the page
+ *  `values` as the caller (REQ-2465). A refusal is thrown, in the server's words. */
+export function fetchWidgetRows(
+  name: string,
+  place: number,
+  values: Record<string, AgentValue>,
+): Promise<WidgetRows> {
+  return call("Agent widget", `agents/${at(name)}/widgets/${place}/rows`, "POST", { values });
+}
+
+/** Put an answer of the conversation on the agent's page as a data widget that reads the query it
+ *  came from whenever the page opens; for whoever may change the agent. */
+export function addAnswerToPage(
+  name: string,
+  widget: "number" | "chart" | "table",
+  sql: string,
+): Promise<AgentDefinition> {
+  return call("Agent", `agent-definitions/${at(name)}/pin`, "POST", { widget, sql });
+}
+
+/** The page of the agent `name` as the caller is offered it. */
+export function fetchAgentPage(name: string): Promise<AgentPageLayout> {
+  return call("Agent page", `agents/${at(name)}/page`);
 }

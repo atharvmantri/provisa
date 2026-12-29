@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import types
+import uuid
 from typing import Any
 
 import duckdb
@@ -66,6 +67,7 @@ from provisa.entities.served import (
     values_table,
 )
 from provisa.transpiler.transpile import transpile
+from tests import helpers as build_helpers
 from tests.unit import test_entities_build as build
 
 
@@ -293,7 +295,7 @@ def _governance(tables: list[dict], entity: dict, declared: list[dict]) -> dict[
     derives on the entity's own tables."""
     ids = served_ids(tables)
     links = link_inputs(declared, {k: i for (kind, k), i in ids.items() if kind == LINKS}, {})
-    held = held_inputs([entity], declared, [], [], ids, tables, {})
+    held = held_inputs([entity], declared, ids, tables, {})
     roles = list(ROLES.values())
     rules = with_link_rules([], tables, links, roles)
     rules = with_held_rules(rules, tables, held, roles, {})
@@ -390,6 +392,8 @@ async def _opened(monkeypatch, control_plane, more=None) -> Any:
             declared,
             await crosswalk_store.mapped_tables(conn, declared, node),
             node,
+            # The only entity in service lists the rows naming none (plans.load_plans).
+            (entity["name"],),
         )
         con = _build(built, declared, walks)
         await _hold_keys(conn, con)
@@ -436,6 +440,16 @@ async def _opened(monkeypatch, control_plane, more=None) -> Any:
 
 async def _record(customer, role: str) -> dict:
     return await router.record(_request(role), "customer", customer.key)
+
+
+#: A random key's text (REQ-2394): a v4 UUID, lowercase.
+_RANDOM_KEY = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _told(record: dict) -> str:
+    """``record`` as its reader is told it, lowercased, each random key in it replaced: a key's
+    text can hold a withheld value's by chance (``...c-1...``), and a key tells nothing of a row."""
+    return _RANDOM_KEY.sub("<key>", json.dumps(record).lower())
 
 
 def _rows(record: dict) -> list[tuple]:
@@ -503,7 +517,31 @@ async def test_a_role_that_cannot_read_crm_sees_only_the_users_row(customer):
     shown = await _record(customer, "no_crm")
     assert _rows(shown) == [("sales", "users", {"id": "7"})]
     assert shown["display_name"] == "Bob Martinez"
-    told = json.dumps(shown).lower()
+    told = _told(shown)
+    for withheld in ("crm", "contacts", "cname", "bobby", "c-1"):
+        assert withheld not in told, withheld
+
+
+async def test_a_withheld_value_is_looked_for_beside_keys_that_hold_its_text(
+    monkeypatch, control_plane
+):
+    """Every random key holds ``c-1``, a withheld row's key lowercased: the record still tells
+    nothing of that row, and the check does not read the keys as telling it."""
+    made = iter(range(1, 1 << 20))
+    monkeypatch.setattr(
+        build_helpers,
+        "uuid",
+        types.SimpleNamespace(
+            uuid4=lambda: uuid.UUID(f"{(n := next(made)):07x}c-1000-4000-8000-{n:012x}")
+        ),
+    )
+    monkeypatch.setattr(build_helpers.KEYRING, "held", {})
+    monkeypatch.setattr(build_helpers.KEYRING, "rows", {})
+    customer = await _opened(monkeypatch, control_plane)
+    shown = await _record(customer, "no_crm")
+    assert "c-1" in json.dumps(shown)
+    assert _rows(shown) == [("sales", "users", {"id": "7"})]
+    told = _told(shown)
     for withheld in ("crm", "contacts", "cname", "bobby", "c-1"):
         assert withheld not in told, withheld
 
@@ -511,9 +549,35 @@ async def test_a_role_that_cannot_read_crm_sees_only_the_users_row(customer):
 async def test_a_row_drawn_from_a_column_the_role_is_not_served_is_not_shown(customer):
     shown = await _record(customer, "no_crm_name")
     assert _rows(shown) == [("sales", "users", {"id": "7"})]
-    told = json.dumps(shown).lower()
+    told = _told(shown)
     for withheld in ("contacts", "cname", "bobby", "c-1"):
         assert withheld not in told, withheld
+
+
+async def test_a_records_mentions_in_text_are_shown_to_the_readers_of_the_text(customer):
+    # REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): each mention with its text and score.
+    customer.con.execute(
+        "INSERT INTO links_crm (entity, hub_key, source_ref, source_table, source_column, "
+        "raw_value, norm_value, score, match) VALUES "
+        "('text:entity:customer', ?, 'contacts.cname', 'contacts', 'cname', 'Bob rang', 'bob', "
+        "0.8, 'mention'), "
+        "('text:entity:customer', ?, 'contacts.cname', 'contacts', 'cname', 'Bob Martinez came', "
+        "'bob martinez', 0.95, 'mention'), "
+        "('text:entity:customer', 'another', 'contacts.cname', 'contacts', 'cname', 'Ann', 'ann', "
+        "1.0, 'mention')",
+        [customer.key, customer.key],
+    )
+    shown = await _record(customer, "steward")
+    assert [
+        (m["table_name"], m["column_name"], m["text"], m["score"]) for m in shown["mentions"]
+    ] == [
+        ("contacts", "cname", "Bob Martinez came", 0.95),
+        ("contacts", "cname", "Bob rang", 0.8),
+    ]
+    assert shown["text_type"] is None
+    # Neither a reader of no domain of the text nor one not served its column is shown one.
+    for role in ("no_crm", "no_crm_name"):
+        assert (await _record(customer, role))["mentions"] == []
 
 
 async def test_a_row_under_a_random_key_has_its_unlinked_value_and_its_cross_reference(referenced):

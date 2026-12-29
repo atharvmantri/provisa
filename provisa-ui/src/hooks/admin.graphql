@@ -395,6 +395,12 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       isAlternateKey
       isProjectedKey
     }
+    computedColumns {
+      name
+      expression
+      dataType
+      piiTerm
+    }
   }
 }
 
@@ -474,6 +480,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     arguments
     landingFilter
     readWait
+    freshnessGate
     viewMetrics {
       metrics
       dimensions
@@ -558,6 +565,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     computedColumns {
       name
       expression
+      dataType
+      piiTerm
     }
   }
 }
@@ -1034,6 +1043,34 @@ query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!
   }
 }
 
+query EmbeddingEstimate(
+  $sourceId: String!
+  $schemaName: String!
+  $tableName: String!
+  $columns: [String!]!
+) {
+  embeddingEstimate(
+    sourceId: $sourceId
+    schemaName: $schemaName
+    tableName: $tableName
+    columns: $columns
+  ) {
+    status
+    columns {
+      name
+      texts
+      tokens
+    }
+    bound
+    perSecond
+    rateMeasured
+    pricePerMillionTokens
+    model
+    service
+    serviceHost
+  }
+}
+
 query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name
@@ -1311,6 +1348,8 @@ query ScheduledTasks {
     kind
     sql
     command
+    agent
+    person
     role
     enabled
     lastRunAt
@@ -2111,6 +2150,7 @@ mutation CreateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   createScheduledTask(
     id: $id
@@ -2124,6 +2164,7 @@ mutation CreateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }
@@ -2142,6 +2183,7 @@ mutation UpdateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   updateScheduledTask(
     id: $id
@@ -2155,6 +2197,7 @@ mutation UpdateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }

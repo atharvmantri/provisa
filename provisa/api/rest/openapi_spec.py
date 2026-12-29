@@ -171,14 +171,41 @@ def _fields_items(
     return {"anyOf": [field_ref, path_form]}
 
 
-def _argument_schema(arg: GraphQLArgument) -> dict[str, Any]:
-    """A command argument's OpenAPI schema, from its GraphQL argument (REQ-1929)."""
+def _takes_any_json(arg: GraphQLArgument) -> bool:
+    """REQ-1924: a JSON argument takes any JSON value, passed to the command as written."""
     named = arg.type
     while isinstance(named, (GraphQLNonNull, GraphQLList)):
         named = named.of_type
-    # REQ-1924: a JSON argument takes any JSON value, passed to the command as written.
-    out: dict[str, Any] = {} if named is JSONScalar else _gql_to_openapi_schema(arg.type)
+    return named is JSONScalar
+
+
+def _body_argument_schema(arg: GraphQLArgument) -> dict[str, Any]:
+    """The OpenAPI schema of a command argument in a JSON request body, where null is a value,
+    from its GraphQL argument (REQ-1929)."""
+    out: dict[str, Any] = {} if _takes_any_json(arg) else _gql_to_openapi_schema(arg.type)
     if arg.default_value is not Undefined:  # REQ-2168: left out, it takes its default
+        out = {**out, "default": arg.default_value}
+    return out
+
+
+def _query_value_schema(gql_type: Any) -> dict[str, Any]:
+    """The OpenAPI schema of a value a query parameter carries: its one type, at every level,
+    never null. Leaving an optional value out is what null means there, and ``required`` alone
+    says whether it may be left out (REQ-1929). Swagger UI compares a required parameter's type
+    with one name, so a list of types refused every value typed in."""
+    if isinstance(gql_type, GraphQLNonNull):
+        gql_type = gql_type.of_type
+    if isinstance(gql_type, GraphQLList):
+        return {"type": "array", "items": _query_value_schema(gql_type.of_type)}
+    return _non_null_openapi_schema(gql_type)
+
+
+def _query_argument_schema(arg: GraphQLArgument) -> dict[str, Any]:
+    """The OpenAPI schema of a command argument given as a query parameter (REQ-1929)."""
+    out: dict[str, Any] = {} if _takes_any_json(arg) else _query_value_schema(arg.type)
+    # REQ-2168: left out, it takes its default. A null default is the argument left out, which
+    # ``required`` says already.
+    if arg.default_value is not Undefined and arg.default_value is not None:
         out = {**out, "default": arg.default_value}
     return out
 
@@ -220,6 +247,8 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
         "required": ["field"],
         "properties": {"field": column, "direction": {"$ref": "#/components/schemas/Direction"}},
     }
+    # Each list's stated default is the empty one, as a table read's is: Swagger UI fills a list of
+    # objects that states none with a made-up example, and sends it.
     # REQ-1986 (BASE OBJECTS): a read that offers no standard clauses lists only its arguments.
     parameters: list[dict[str, Any]] = (
         []
@@ -231,13 +260,19 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
                 "name": "filter",
                 "in": "query",
                 "content": {
-                    "application/json": {"schema": {"type": "array", "items": filter_item}}
+                    "application/json": {
+                        "schema": {"type": "array", "items": filter_item, "default": []}
+                    }
                 },
             },
             {
                 "name": "orderBy",
                 "in": "query",
-                "content": {"application/json": {"schema": {"type": "array", "items": order_item}}},
+                "content": {
+                    "application/json": {
+                        "schema": {"type": "array", "items": order_item, "default": []}
+                    }
+                },
             },
         ]
     )
@@ -249,7 +284,7 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
                 # REQ-2168: an argument that declares no default is required (the binder,
                 # action_exec.bind_named_args, refuses a call that leaves it out).
                 "required": arg.default_value is Undefined,
-                "schema": _argument_schema(arg),
+                "schema": _query_argument_schema(arg),
             }
         )
     return parameters
@@ -266,7 +301,7 @@ def _command_path(cf: CommandField, cmd_name: str, ctx: Any) -> dict[str, Any]:
     if cf.is_read:
         operation["parameters"] = _command_read_parameters(cf)
     else:
-        props = {name: _argument_schema(arg) for name, arg in cf.arguments.items()}
+        props = {name: _body_argument_schema(arg) for name, arg in cf.arguments.items()}
         operation["requestBody"] = {
             "required": bool(props),
             "content": {"application/json": {"schema": {"type": "object", "properties": props}}},
@@ -299,7 +334,9 @@ def generate_rest_openapi_spec(
     if surface is None:
         return _empty_spec()
 
-    schema = surface.schema
+    from provisa.api.person_schema import served_schema
+
+    schema = served_schema(state, role_id, surface.schema)  # REQ-2478: as the person is served it
     query_type = schema.query_type
     if query_type is None:
         return _empty_spec()
@@ -533,11 +570,14 @@ def generate_rest_openapi_spec(
                             "schema": {
                                 "type": "object",
                                 "properties": {
-                                    n: _gql_to_openapi_schema(a.type)
+                                    n: _query_value_schema(a.type)
                                     for n, (_, a) in table_parameters.items()
                                 },
                                 "required": required,
                                 "additionalProperties": False,
+                                # With none required, none is given unless typed in: Swagger UI
+                                # sends a made-up example of an object that states no default.
+                                **({} if required else {"default": {}}),
                             }
                         }
                     },
@@ -937,7 +977,8 @@ SWAGGER_UI_HTML = """\
       });
       bar.append(link, status);
 
-      SwaggerUIBundle({
+      // The app's OpenAPI page reads what its parameters hold from here (swaggerDocs.ts).
+      window.ui = SwaggerUIBundle({
         url: specUrl,
         dom_id: "#swagger-ui",
         presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],

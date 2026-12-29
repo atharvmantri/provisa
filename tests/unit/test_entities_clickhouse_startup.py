@@ -32,7 +32,6 @@ from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import hub_table
-from provisa.entities.text.builtin import TYPES
 from provisa.federation.clickhouse_quoting import ch_ident
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickhouse_engine
@@ -73,21 +72,15 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
 @pytest.fixture
 def model(monkeypatch):
     """The org's model, as the entity reads see it: no entities, groundings, scanned text columns
-    or stated relationships; ``names`` holds each built-in entity's approved names."""
-    names: dict[str, list[tuple[str, str]]] = {}
+    or stated relationships."""
 
     async def _none(conn, *args):
         return []
-
-    async def _approved(conn, entity):
-        return names.get(entity, [])
 
     monkeypatch.setattr("provisa.entities.store.list_entities", _none)
     monkeypatch.setattr("provisa.entities.groundings.entity_sources", _none)
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", _none)
     monkeypatch.setattr("provisa.entities.edge_derivation.stating_relationships", _none)
-    monkeypatch.setattr("provisa.entities.plans.approved_values", _approved)
-    return names
 
 
 def _first_builds(state) -> list[str]:
@@ -131,10 +124,8 @@ def test_a_landed_table_is_answered_from_the_engines_own_tables(clickhouse, chdb
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
 
 
-def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
-    builtin = TYPES[0]
-    model[builtin.entity] = [("acme", "Acme")]
-    hub = hub_table(builtin.entity)
+def test_an_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
+    hub = hub_table("organization")
     assert _stands(clickhouse, hub) is False
 
     # Stored where its materialized view's build targets it: the derived source's replica

@@ -33,6 +33,8 @@ import {
   usePollyRoom,
 } from "./modal/pollyLayer";
 import { usePolly } from "../context/pollyState";
+import { useCapability } from "../hooks/useCapability";
+import { followUps } from "../lib/followUps";
 import { clearPollyHint, setPollyLauncherShown, usePollyHint } from "../context/pollyHints";
 import "./PollyHint.css";
 import { useChatSession } from "../hooks/useChatSession";
@@ -41,14 +43,11 @@ import { ChatConversation } from "./ChatConversation";
 import { ChatChoice, ChatDialogs } from "./ChatRequests";
 import { FormFooter } from "./form/FormLayout";
 import { Tip } from "./Tip";
+import { InlinePollyBox } from "./InlinePolly";
+import { starterKeys } from "./pollyStarters";
+import { useScreenGlance } from "../mcp/screenState";
 
 const DEFAULT_WIDTH = 360;
-
-// REQ-1806: a brief, enumerated demo prompt list shown only before the first message — picked to
-// showcase distinct real capabilities (catalog search, subscription sources, page awareness, the
-// Data Profiler REQ-1934, fakes REQ-1494), plus one that's just for personality. Keys under
-// chatPanel.suggestion in the i18n catalogs; the question sent is the text shown.
-const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fakes"] as const;
 
 /**
  * REQ-1795: the chat assistant panel: Polly's chat session (useChatSession) drawn by the
@@ -62,7 +61,10 @@ const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fak
 
 export function ChatPanel() {
   const { t } = useTranslation();
-  const suggestedQuestions = SUGGESTION_KEYS.map((k) => t(`chatPanel.suggestion.${k}`));
+  // REQ-1806 / REQ-2435: a brief, numbered list shown only before the first message, chosen from
+  // what is on screen (pollyStarters.ts); the question sent is the text shown.
+  const { pathname } = useLocation();
+  const suggestedQuestions = starterKeys(pathname, useScreenGlance(pathname)).map((k) => t(k));
   const navigate = useNavigate();
   const {
     open,
@@ -72,6 +74,7 @@ export function ChatPanel() {
     openPolly,
     closePolly,
     shownExchange,
+    inlineAsk,
   } = usePolly();
 
   // Resizable width (REQ-1795), persisted per browser so it survives closing/reopening the
@@ -92,30 +95,46 @@ export function ChatPanel() {
   usePollyRoom(open ? width : null);
 
   const session = useChatSession();
-  const { messages, busy, clear, pushMessage } = session;
+  const { messages, busy, clear, pushExchange } = session;
+
+  // REQ-2434: the next steps for her last answer, from what it produced: every message of hers
+  // since the reader's last, and the calls that answer made.
+  const canCreateView = useCapability("create_view");
+  const sinceAsked = messages.slice(messages.findLastIndex((m) => m.role === "user") + 1);
+  const nextSteps =
+    messages.length === 0
+      ? []
+      : followUps({
+          tools: session.tools,
+          answer: sinceAsked.map((m) => m.text).join("\n\n"),
+          canCreateView,
+        }).map((k) => t(`chatPanel.followUp.${k}`));
 
   // REQ-2012: a tour step's question and its stored answer join the conversation as an exchange,
   // once for each showing; an exchange already last in the conversation (Back to the step) is not
   // added twice.
-  const chatRef = useRef({ messages, pushMessage });
+  const chatRef = useRef({ messages, pushExchange });
   useEffect(() => {
-    chatRef.current = { messages, pushMessage };
+    chatRef.current = { messages, pushExchange };
   });
   useEffect(() => {
     if (shownExchange === null) return;
-    const { messages: shown, pushMessage: push } = chatRef.current;
+    const { messages: shown, pushExchange: push } = chatRef.current;
     const { question, answer } = shownExchange.exchange;
     const [asked, answered] = shown.slice(-2);
     if (asked?.text === question && answered?.text === answer) return;
-    push({ role: "user", text: question });
-    push({ role: "assistant", text: answer });
+    push(question, answer);
   }, [shownExchange]);
+
+  // REQ-2436: the inline box, with this panel's session.
+  const inline = inlineAsk && (
+    <InlinePollyBox key={inlineAsk.id} ask={inlineAsk} session={session} />
+  );
 
   // REQ-2432: Polly hints. The launcher on screen (Polly closed) is where a hint can show; one
   // ends when she opens or the reader leaves the page whose results it names.
   const hint = usePollyHint();
   const still = useReducedMotion();
-  const { pathname } = useLocation();
   useEffect(() => {
     setPollyLauncherShown(!open);
     return () => setPollyLauncherShown(false);
@@ -130,6 +149,18 @@ export function ChatPanel() {
   if (!open) {
     return (
       <>
+        {inline}
+        {/* REQ-2436: what she asks the reader while the panel is closed (an inline ask's turn, still
+            running after its box closed) is asked over the page, so the turn never waits unseen. */}
+        <ChatDialogs session={session} polly />
+        {session.choiceState !== null && (
+          <Box
+            {...{ [POLLY_ATTR]: "choice" }}
+            style={{ position: "fixed", inset: 0, zIndex: POLLY_Z }}
+          >
+            <ChatChoice session={session} />
+          </Box>
+        )}
         {/* REQ-2432: the hint's sentence is announced once, politely, so the sparkle is never the
             only signal. The region is on screen before the sentence goes into it. */}
         <VisuallyHidden role="status" aria-live="polite" data-testid="polly-hint-announce">
@@ -278,13 +309,16 @@ export function ChatPanel() {
           answeredBy={{ kind: "polly" }}
           placeholder={t("chatPanel.composerPlaceholder")}
           suggestions={suggestedQuestions}
+          followUps={nextSteps}
           offered={offered}
           onOfferDone={() => setOffered(null)}
           onLeave={closePolly}
+          answerActions
         />
         <ChatChoice session={session} />
       </Box>
       <ChatDialogs session={session} polly />
+      {inline}
     </>
   );
 }

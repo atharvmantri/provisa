@@ -36,7 +36,6 @@ EXPLORE_PAGES: frozenset[str] = frozenset(
         "/graph",
         "/sparql",
         "/sql",
-        "/nl",
         "/grpc",
         "/jsonapi",
         "/odata",
@@ -129,13 +128,7 @@ PAGES: dict[str, PollyPage] = {
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
-    "/nl": PollyPage(
-        "Ask your data (Natural Language): type the question into nl-question-input and press "
-        "nl-submit-button with actions, or press an nl-example, which sends itself. The answer "
-        "comes first (nl-answer), as a chart or a table; under it one tab per language "
-        "(nl-tab-sql, -graphql, -cypher, -grpc, -jsonapi, -openapi) says whether its query is "
-        "generating, ready or not available, and the open one has nl-open-button-<language>"
-    ),
+    "/nl": PollyPage("the old address of Ask your data: it opens /agents/ask_your_data"),
     "/grpc": PollyPage(
         "gRPC explorer",
         "state.grpcMethod, state.grpcBody",
@@ -188,11 +181,15 @@ PAGES: dict[str, PollyPage] = {
     "/metrics": PollyPage("governed metrics", tags=True),
     "/agents": PollyPage(
         "the agents the person may use, each with its purpose, its domain, its chat and its "
-        "address for MCP clients; the first is the general chat, /explore. An agent is defined on "
-        "/commands"
+        "address for MCP clients; the first is Ask your data, /agents/ask_your_data. An agent is "
+        "defined on /commands"
     ),
     "/agents/:name": PollyPage(
-        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat"
+        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat. "
+        "/agents/ask_your_data is Ask your data: type a question into agent-question and press "
+        "agent-ask with actions; the answer comes with its rows and how it was answered, and to a "
+        "holder of query_development its query in each language (agent-query-tab-sql, -graphql, "
+        "-cypher, -grpc, -jsonapi, -openapi), the open one with agent-open-<language>"
     ),
     "/data-products": PollyPage(
         "data products",
@@ -261,8 +258,10 @@ PAGES: dict[str, PollyPage] = {
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
         "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
-        "<column> (name, identifier, alias, authoritative key, or not a source; there is no "
-        "surrogate or attribute role -- an entity's attributes come from its term --, an "
+        "<column> (name, identifier, alias, authoritative key; attribute, which keeps the column's "
+        "value in the golden record and matches nothing, for an attribute column of the term's "
+        "Classes, and what such a column is until decided; or leave out, which does neither; "
+        "there is no surrogate role, an "
         "integer key column locating its table's rows is offered no role, and another integer "
         "column is offered identifier only when the org declares a numeric "
         "code kind), started at its confirmed or suggested role; an identifier has its kind "
@@ -377,6 +376,9 @@ PAGES: dict[str, PollyPage] = {
         "entity-record-sources, each source row matched to it entity-record-source-<row> with its "
         "system, table, key, values and what matched it (the match rule and score, the alias "
         "entity-record-alias or the MDM crosswalk row entity-record-reference); "
+        "entity-record-mentions, for a record named in scanned text, each mention the reader may "
+        "read with its table, column, text and score, and entity-record-text-handling to how such "
+        "names are handled (a record named in text alone has no source records and no lineage); "
         "entity-record-lineage, the graph from those rows through the hub to each golden record, "
         "each golden column opening its column lineage; entity-record-related, the records of "
         "other entities it is connected to, drawn as the instance graph described below; and "
@@ -385,14 +387,16 @@ PAGES: dict[str, PollyPage] = {
         "entity-record-problem says why a record cannot be shown. "
         "Overview (entity-tab-overview) "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
-        "survivorship, closed, owner), then Defined in (entity-defined): the library sections "
+        "survivorship, closed, owner; entity-definition-generated marks a definition generated with "
+        "the term until it is edited), then Defined in (entity-defined): the library sections "
         "that define the entity's term, read from its Defined tags, as entity-defined-<name> with "
         "each section entity-defined-<name>-<key>, entity-defined-<name>-empty when none does and "
         "entity-defined-<name>-error when they cannot be read. Sources (entity-tab-sources): "
         "entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
-        "alias, authoritative key) or not a source, and entity-hidden-groundings counting those in "
-        "domains the reader cannot read; entity-attributes, the attributes derived from the term "
+        "alias, authoritative key), attribute, or left out, and entity-hidden-groundings counting those in "
+        "domains the reader cannot read; entity-text-source, shown when names found in scanned text "
+        "are records of the entity, with entity-text-handling to how they are handled; entity-attributes, the attributes derived from the term "
         "(the attribute columns of its Classes, none for a Property or a Concept), each "
         "entity-attribute-<attribute> with its survivorship rule and columns; entity-canonical, "
         "the canonical setting as the ordered list "
@@ -485,22 +489,33 @@ PAGES: dict[str, PollyPage] = {
         "The Found names tab (entities-tab-names, found-names) lists the names the statistical "
         "model found in scanned text, those waiting first: the list found-names-table "
         "(found-names-empty when there is none), one row found-names-item-<n> with the name, its "
-        "type, its status found-names-state-<n> (waiting, added or rejected), confidence, mentions "
-        "and spellings. A type set to review sends its new names there to wait. A steward of the "
-        "Entities domain selects rows, which shows found-names-bulk: found-names-approve makes "
-        "each a row of its text entity, linked by the next scan, and found-names-reject keeps each "
-        "from being added. found-names-hidden counts the names found in text the reader cannot "
+        "type, its status found-names-state-<n> (waiting, added or rejected), what it resolves to or "
+        "is suggested for it found-names-resolved-<n>, confidence, mentions and spellings. A type "
+        "set to review sends every new name there to wait; one set to add sends only the ambiguous "
+        "ones, where it resolves against several entities and one is open. A steward of the "
+        "Entities domain selects rows, which shows found-names-bulk: found-names-accept takes what "
+        "is suggested, shown when every row selected has a suggestion; found-names-add opens "
+        "found-names-add-form, whose found-names-add-entities picks the open entities each name "
+        "becomes a row of; found-names-alias opens found-names-alias-form, whose "
+        "found-names-alias-entity picks an entity or the names' own type and "
+        "found-names-alias-row or found-names-alias-name the name they stand for "
+        "(found-names-apply saves either); found-names-keep makes each a row of its type's entity; "
+        "each is linked by the next scan. found-names-reject keeps each "
+        "from being added. Where a term already has a type's name, the type's names wait and "
+        "found-names-choice-<type> asks a steward once which entity they are records of: "
+        "found-names-choice-term-<type> picks an existing term whose entity is not closed, or a new "
+        "separate term, and found-names-choice-save-<type> saves it. found-names-hidden counts the names found in text the reader cannot "
         "read, found-names-readonly says the stewards decide them, and found-names-problem shows "
         "a refusal. "
         "The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
         "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
-        "detects in prose is a built-in text entity of its own (person, organization, place, "
-        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
-        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "detects in prose (person, organization, place, product, group, event, work_of_art, law, "
+        "language), whose first name added makes a glossary term and entity of the type, one row "
+        "text-scan-type-<type> with "
         "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
-        "place and product add by default) and the optional table-based entity it also resolves "
-        "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "place and product add by default) and the table-based entities it also resolves "
+        "against, in order, text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
         "text-scan-save for the org's administrators",
         "query parameters: tab=<entities, aliases, names or settings>, entity=<name> (its panel), "
         "section=<records, overview, sources, matching or references> (the panel's tab), "

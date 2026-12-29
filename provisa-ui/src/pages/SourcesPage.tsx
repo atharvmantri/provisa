@@ -54,6 +54,7 @@ import type { Source } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { cdcTransportApplicable, sourceChangeSignals } from "../liveCapability";
 import {
+  BACKEND_TYPE,
   BRAND_CARRIER,
   brandSetupDefaults,
   CATEGORIES,
@@ -123,6 +124,7 @@ import { HIVESERVER2, hiveserver2Hints } from "./sources/hiveserver2";
 import { WEBSOCKET, websocketHints } from "./sources/websocket";
 import { RSS, rssHints } from "./sources/rss";
 import { sparqlHints } from "./sources/sparqlGraph";
+import { NEO4J, neo4jHints } from "./sources/neo4j";
 import { SHAREPOINT, sharepointMapping } from "./sources/sharepoint";
 import { SPLUNK, splunkMapping } from "./sources/splunk";
 import { GOOGLE_SHEETS, googleSheetsMapping } from "./sources/googleSheets";
@@ -381,7 +383,8 @@ export function SourcesPage() {
       : emptySourceForm(),
   );
   // Whether the server says a source of this kind states its Cache TTL itself (REQ-1907).
-  const cacheTtlRequired = useCacheTtlRequired(form.type);
+  // Asked of the type the picker's entry registers as (REQ-2492).
+  const cacheTtlRequired = useCacheTtlRequired(BACKEND_TYPE[form.type]);
   // REQ-824: source-level CDC transport (Debezium), entered once per source
   const [cdc, setCdc] = useState<CdcState>({ ...EMPTY_CDC });
   const [authType, setAuthType] = useState("none");
@@ -906,17 +909,24 @@ export function SourcesPage() {
                                                     }) // REQ-1739
                                                   : form.type === "sparql"
                                                     ? sparqlHints(authFields) // REQ-1740
-                                                    : // A type with no dedicated branch above has no UI field this form could
-                                                      // ever reconstruct its federation_hints from -- falling through to {}
-                                                      // unconditionally wiped them on every edit (confirmed: kaggle_owner/
-                                                      // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
-                                                      // the next edit of that same csv/parquet source). Preserve verbatim
-                                                      // instead when editing such a type; a brand-new source has nothing yet.
-                                                      editingSourceId && editingSourceHintsJson
-                                                      ? (JSON.parse(
-                                                          editingSourceHintsJson,
-                                                        ) as Record<string, string>)
-                                                      : {};
+                                                    : form.type === NEO4J
+                                                      ? neo4jHints(
+                                                          authFields,
+                                                          editingSourceId
+                                                            ? editingSourceHintsJson
+                                                            : null,
+                                                        ) // REQ-295
+                                                      : // A type with no dedicated branch above has no UI field this form could
+                                                        // ever reconstruct its federation_hints from -- falling through to {}
+                                                        // unconditionally wiped them on every edit (confirmed: kaggle_owner/
+                                                        // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
+                                                        // the next edit of that same csv/parquet source). Preserve verbatim
+                                                        // instead when editing such a type; a brand-new source has nothing yet.
+                                                        editingSourceId && editingSourceHintsJson
+                                                        ? (JSON.parse(
+                                                            editingSourceHintsJson,
+                                                          ) as Record<string, string>)
+                                                        : {};
       // REQ-147: a Kafka source always says, so one moved back to a plain cluster holds no settings.
       const federationHintsJson =
         form.type === KAFKA || Object.keys(federationHints).length > 0
@@ -1600,6 +1610,7 @@ export function SourcesPage() {
             named
           >
             <ActionIcon
+              data-changes="true"
               aria-label={t("sourcesPage.refreshSchema")}
               data-testid={`sources-refresh-schema-${s.id}`}
               loading={refreshingSourceId === s.id}

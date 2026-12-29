@@ -48,6 +48,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586, REQ-348
     junction_edge_fields,
     oriented_rel,
     via_column,
+    where_matched,
 )
 from provisa.gql.translator_types import NODE_COLUMN
 
@@ -164,7 +165,10 @@ def node_properties_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyri
 
 def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The node ``alias`` reads, as RETURN n and an edge's startNode and endNode are: its
-    identity (node_identity), labels and properties."""
+    identity (node_identity), labels (a graph session's node's every one, labels_pair) and
+    properties."""
+    from provisa.gql.translator_union import labels_pair
+
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -176,6 +180,7 @@ def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore
             exp.Literal.string(nm.table_label),
             exp.Literal.string("properties"),
             node_properties_json(alias, nm),
+            *labels_pair(nm, alias),
         ],
     )
 
@@ -224,11 +229,8 @@ def path_edge_json(
         ),
         expression=tgt_id_cast,
     )
-    own_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        safe=True,
-        this=exp.DPipe(safe=True, this=src_id_cast.copy(), expression=exp.Literal.string("-")),
-        expression=tgt_id_cast.copy(),
-    )
+    # Its identity: two relationships of two types between the same rows are two (REQ-394).
+    own_id: exp.Expression = identity.copy()  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if via is not None and via[1].identity_column is not None:
         # REQ-2176: an edge of its own row is named by it, as a bare edge is.
         identity = via_column(via[0], via[1].identity_column)
@@ -328,7 +330,10 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _var_table: dict
     _graph_vars: dict
     _path_vars: dict
+    _path_steps: dict[str, tuple[list, list]]
+    _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
+    _split_carried: dict[str, tuple[str, list[str]]]
     _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _lm: CypherLabelMap
     _rel_var_types: dict
@@ -503,22 +508,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             path = self._build_path_json(
                 step_nodes, step_edges, getattr(self, "_path_step_either_way", {}).get(path_var)
             )
-            if path_var not in getattr(self, "_optional_paths", set()):
-                return path
-            # An OPTIONAL MATCH's path that matched nothing is null, never a path of null nodes.
-            absent = exp.or_(
-                *(
-                    exp.Is(
-                        this=exp.Column(
-                            this=exp.Identifier(this=nm.id_column, quoted=True),
-                            table=exp.Identifier(this=alias),
-                        ),
-                        expression=exp.Null(),
-                    )
-                    for alias, nm in step_nodes
-                )
-            )
-            return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=path)
+            return self._where_path_matched(path_var, path)
         one_node = self._zero_hop_paths().get(path_var)
         if one_node is not None:
             return self._one_node_path(one_node)
@@ -595,6 +585,31 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 length_val,
             ],
         )
+
+    def _where_path_matched(self, path_var: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """``value``, read of the fixed path ``path_var``: null where its OPTIONAL MATCH matched
+        nothing, never one of a path of null nodes."""
+        matched = self._optional_paths.get(path_var)
+        if matched is None or path_var not in self._path_steps:
+            return value
+        # A hop between two nodes the statement holds (#303) leaves both where it matched none.
+        for where in matched:
+            value = where_matched(where, value)
+        if isinstance(value, exp.Null):
+            return value
+        absent = exp.or_(
+            *(
+                exp.Is(
+                    this=exp.Column(
+                        this=exp.Identifier(this=nm.id_column, quoted=True),
+                        table=exp.Identifier(this=alias),
+                    ),
+                    expression=exp.Null(),
+                )
+                for alias, nm in self._path_steps[path_var][0]
+            )
+        )
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
 
     def _one_node_path(self, var: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """A path of no hops (MATCH p = (a)): its one node, as RETURN a answers it, and no edge."""
@@ -768,9 +783,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             matched = getattr(self, "_rel_var_matched", {}).get(expr_text)
             if matched is not None:
                 # Between two nodes the statement holds (#303): an edge where its condition holds.
-                edge_expr = exp.Case(
-                    ifs=[exp.If(this=matched.copy(), true=edge_expr)], default=exp.null()
-                )
+                edge_expr = where_matched(matched, edge_expr)
             elif expr_text in getattr(self, "_optional_rel_vars", set()):
                 # An OPTIONAL MATCH that matched no relationship binds none: null, not an edge
                 # of null ends.
@@ -802,11 +815,11 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 table=exp.Identifier(this=table_alias),
             )
             tbl_col.meta[LABELS_OF_STAR] = self._one_shape
-            if alias or table_alias != expr_text:
+            # The node's mapping, whatever name the statement gives it.
+            tbl_col.meta[NODE_OF_STAR] = var_info[1]
+            if alias or table_alias != expr_text or expr_text in self._split_carried:
                 # A node a WITH carries is a row of that WITH, beside what else it carries: named
                 # by its variable, it is the node (graph_rewriter) and not every column carried.
-                # The node's mapping rides on the star, for a name the RETURN gives it.
-                tbl_col.meta[NODE_OF_STAR] = var_info[1]
                 return exp.alias_(tbl_col, alias or expr_text)
             return tbl_col
         if expr_text in getattr(self, "_union_columns", {}):
@@ -855,6 +868,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if zone is not None:
                 parsed = temporal.returned_in_zone(parsed, zone)
                 self._graph_vars[name.lower()] = GraphVarKind.ZONED
+        key = self._temporal_context().map_key(expr)
+        if name and key is not None and key.mixed and isinstance(expr, Property):
+            # Integers and floats: each as the map gives it, not both as the float they are
+            # computed with.
+            parsed = self._temporal_context().map_key_json(self._parse_expr(expr.obj), expr.name)
+            self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
         _prop_m = _variable_property(expr)
         if _prop_m:
             _var, _prop = _prop_m
@@ -982,8 +1001,9 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         passthrough_vars = getattr(self, "_passthrough_vars", set())
 
         for item in return_clause.items:
-            expr = item.expression
-            alias = item.alias
+            # properties(m) of a map is the map m, answered as m is, under the name written.
+            expr = self._temporal_context().map_itself(item.expression)
+            alias = item.alias if expr is item.expression else item.alias or item.name.strip()
             is_bare = isinstance(expr, Variable)
             expr_text = expr.name if isinstance(expr, Variable) else ""
 

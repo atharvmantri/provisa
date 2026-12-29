@@ -231,7 +231,7 @@ async def test_what_it_refuses(org, form, code):
 
 async def test_it_names_an_agent_its_person_is_entitled_to(org, monkeypatch):
     """The role is granted helper: a list of hers that leaves it out refuses it as one that does
-    not exist, and one that names it takes it."""
+    not exist, and one that names it takes it. So for the agent Provisa ships."""
 
     async def _hold(*names: str) -> None:
         async with org.acquire() as conn:
@@ -242,14 +242,17 @@ async def test_it_names_an_agent_its_person_is_entitled_to(org, monkeypatch):
 
     await _hold("retail.other")
     refusals = []
-    for name in ("helper", "nobody"):
+    for name in ("helper", "nobody", "ask_your_data"):
         with pytest.raises(ApiError) as refused:
             await _ask(kind="agent_instructions", object=None, agent=name)
         refusals.append((refused.value.code, str(refused.value.detail).replace(name, "")))
-    assert refusals[0] == refusals[1]
+    assert refusals[0] == refusals[1] == refusals[2]
     assert await _listed(BEA) == {}
     await _hold("retail.helper")
     assert (await _ask())["payload"]["context"]["agent"] == "helper"
+    await _hold("meta.ask_your_data")
+    asked = await _ask(agent="ask_your_data")
+    assert asked["payload"]["context"]["agent"] == "ask_your_data"
 
 
 # -- who it goes to --------------------------------------------------------------------------------

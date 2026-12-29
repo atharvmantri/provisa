@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { missingRequired, secretPlaceholder, seedFields } from "./secretFields";
 import {
   Alert,
@@ -134,7 +135,7 @@ export function SecretsServicePanel() {
 
   if (forbidden) return <PlatformRequired />;
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("secretsTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("secretsTab.loading")} />;
 
   return (
     <Stack gap="sm" data-testid="secrets-service">

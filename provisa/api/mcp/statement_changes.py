@@ -403,10 +403,13 @@ def _command_fields(state: Any, role: str, root: str) -> dict[str, dict]:
     """The commands ``role``'s GraphQL schema offers on ``root``, by field name."""
     from provisa.api.command_fields import command_fields
 
+    from provisa.api.person_schema import served_schema
+
     schema = state.schemas.get(role)
     if schema is None:
         return {}
-    return {f.field_name: f.definition for f in command_fields(schema) if f.root == root}
+    served = served_schema(state, role, schema)  # REQ-2478: as the person is served it
+    return {f.field_name: f.definition for f in command_fields(served) if f.root == root}
 
 
 def _root_fields(selecting: Any, fragments: dict[str, Any], read: set[str]) -> Iterator[Any]:
@@ -432,6 +435,7 @@ def _root_fields(selecting: Any, fragments: dict[str, Any], read: set[str]) -> I
 def _judge_sparql(state: Any, role: str, text: str, *, whole: bool = False) -> None:
     """A SERVICE clause calls only a command that reads (api/data/sparql_commands.py), so an update
     is the one change SPARQL makes."""
+    import provisa.sparql_query.compiler  # noqa: F401  # makes rdflib's grammar safe to share
     from rdflib.plugins.sparql.parser import parseUpdate
 
     try:

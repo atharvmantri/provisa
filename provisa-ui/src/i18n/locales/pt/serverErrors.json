@@ -17,13 +17,16 @@
       "webhook_exists": "O webhook '{{name}}' já existe",
       "mask_constant_not_text": "Uma máscara constante em uma coluna que não é de texto é lida como NULL; só é possível salvar NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' é um comando do sistema: a definição não pode ser editada",
-      "system_command_not_found": "'{{name}}' não é um comando do sistema"
+      "system_command_not_found": "'{{name}}' não é um comando do sistema",
+      "agent_exists": "Um agente, que também é um comando, se chama '{{name}}'",
+      "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
       "embedding_library_missing": "O modelo de embeddings {{model}} usa o provedor {{provider}}, que precisa do extra {{extra}} (o módulo {{module}} não está instalado): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modelo vetorial {{model}}: {{field}} deve ser um número inteiro maior que zero",
-      "library_setting_invalid": "library.pdf_structure_by_model é true ou false"
+      "library_setting_invalid": "library.pdf_structure_by_model é true ou false",
+      "vector_model_price_invalid": "Modelo vetorial {{model}}: price_per_million_tokens deve ser um número maior ou igual a zero"
     },
     "ai": {
       "key_required": "{{vendor}} não tem chave. Defina uma em Administração, Modelos de IA.",
@@ -215,7 +218,11 @@
       "defined_table_value_type_unreadable": "Este mecanismo não consegue ler valores Redis do tipo {{value_type}}; consegue ler hash e string.",
       "defined_table_range_invalid": "O intervalo de tempo {{range}} não é um número seguido de s, m, h ou d, como 1h.",
       "defined_table_engine_reads_live": "Este mecanismo lê {{source_type}} pelo próprio conector, que não tem tabelas definidas. Escolha a tabela na lista.",
-      "defined_table_registered": "A tabela {{table}} desta fonte já está registrada."
+      "defined_table_registered": "A tabela {{table}} desta fonte já está registrada.",
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Escolha a tabela à qual pelo menos um sistema corresponde.",
+      "mdm_rule_stale": "A tabela ou sua entidade mudou desde esta sugestão: {{what}} não está mais lá. Execute a descoberta de novo.",
+      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "A solicitação ao modelo falhou: {{reason}}",
@@ -224,7 +231,8 @@
     },
     "environments": {
       "in_use": "{{env}} ainda é referenciado por {{count}} item(ns). Remova ou altere cada um e exclua novamente.",
-      "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro."
+      "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro.",
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}."
     },
     "front_door": {
       "coordinator_waking": "O ambiente está iniciando. Ficará pronto em cerca de cinco minutos.",
@@ -328,7 +336,8 @@
       "view_not_permitted": "Sem permissão para exibir esta organização",
       "org_id_sandbox_prefix": "Ids de organização que começam com {{prefix}} são reservados para sandboxes de demonstração.",
       "no_suspension": "Nenhuma suspensão desse tipo nesta organização",
-      "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa"
+      "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa",
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}}; uma alteração na organização precisa de um emitido para prod."
     },
     "platform": {
       "control_plane_role_required": "É necessário um administrador da plataforma.",
@@ -622,7 +631,11 @@
       "log_path_refused": "O log da fonte {{source}}: {{reason}}",
       "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
       "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
-      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte"
+      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte",
+      "trigger_agent_required": "Gatilho {{trigger}}: um gatilho de agente indica o agente que ele inicia",
+      "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê",
+      "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -748,7 +761,8 @@
       "undefined_variable_properties": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestions}}? Cada uma está vinculada a um rótulo com uma propriedade {{variable}}.",
       "non_finite_number": "A resposta contém um número que o JSON não consegue representar: {{column}} é {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean de um valor que pode não ser convertido exigem PostgreSQL 16 ou posterior neste motor.",
-      "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}"
+      "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
+      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito."
     },
     "requests": {
       "approver_outside_domains": "Seu direito de aprovar relacionamentos não alcança nenhum domínio tocado por esta solicitação ({{domains}})",
@@ -1142,7 +1156,10 @@
       "library_grounding_only": "O termo {{term}} está ancorado apenas em tabelas de biblioteca ({{tables}}): elas não contêm registros dele, portanto ele não pode ser uma entidade. Primeiro ancore-o em uma tabela que contenha seus registros.",
       "mdm_mapping_missing_column": "{{table}} não pode ser um mapeamento de MDM: não tem a coluna {{missing}}. A tabela canônica de crosswalk de MDM tem as colunas {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} não pode ser um mapeamento de MDM: para lê-la é preciso informar {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} está marcada como mapeamento de MDM e foi retirada. Restaure-a ou remova a marca."
+      "mdm_mapping_withdrawn": "{{table}} está marcada como mapeamento de MDM e foi retirada. Restaure-a ou remova a marca.",
+      "unknown_text_type": "{{type}} não é um tipo de nome encontrado no texto.",
+      "text_type_keyed": "A entidade {{entity}} tem chave: somente sua fonte autoritativa adiciona linhas a ela.",
+      "text_type_taken": "Os nomes do tipo {{type}} encontrados no texto já são registros da entidade {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} já tem um convite para #{{channel}}",
@@ -1189,7 +1206,24 @@
       "unknown_reference": "O agente nomeia um item ({{kind}}) que não existe: {{names}}",
       "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
       "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}",
-      "no_chat_page": "O agente {{name}} não tem página de chat"
+      "no_chat_page": "O agente {{name}} não tem página de chat",
+      "approval_empty": "Diga com suas próprias palavras o que ele pode fazer sem perguntar",
+      "no_question": "Nenhuma pergunta sua como essa aguarda aqui",
+      "question_names_no_change": "Esta pergunta não pede nenhuma alteração",
+      "question_withheld": "O assunto desta pergunta não é mostrado à sua função, por isso não pode ser feita a partir daqui",
+      "site_not_listed": "O agente {{name}} não pode ser incorporado em {{site}}: os seus proprietários indicam os sites em que pode ser incorporado",
+      "name_taken": "Não salvo: {{reason}}",
+      "no_page": "O agente {{name}} não tem página: ele é chamado como um comando",
+      "uses_itself": "Não salvo: o agente usaria a si mesmo: {{circle}}",
+      "in_use": "Não excluído: {{reason}}",
+      "call_refused": "O agente {{name}}: {{reason}}",
+      "call_failed": "O agente {{name}} não deu resposta: {{reason}}",
+      "called_per_row": "O agente {{name}} é consultado uma vez, nunca uma vez por linha: chame-o sozinho ou em FROM, com valores e sem coluna",
+      "no_widget": "A página de {{name}} não tem o bloco {{at}}",
+      "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
+      "value_refused": "Um valor da página foi recusado: {{reason}}",
+      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
+      "plan_not_fixed": "O plano não pode ser fixado: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Entre para pedir uma correção.",
@@ -1208,6 +1242,22 @@
     },
     "nl": {
       "examples_not_written": "O modelo de linguagem não escreveu perguntas de exemplo"
+    },
+    "dashboard": {
+      "unknown_period": "Não existe o período {{period}}: escolha 24h, 7d ou 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Escolha o que fazer com pelo menos um nome: adicioná-lo, torná-lo um alias, mantê-lo ou rejeitá-lo.",
+      "entity_not_listed": "{{type}} não é resolvido com a entidade {{entity}}.",
+      "entity_closed": "A entidade {{entity}} está fechada: somente suas fontes autoritativas adicionam linhas a ela.",
+      "name_never_matches": "{{name}} nunca pode corresponder à entidade {{entity}}: as regras de nome ou os nomes excluídos impedem isso.",
+      "alias_of_no_row": "{{name}} não é uma linha própria de {{entity}}, portanto nenhum nome pode ser um alias dela.",
+      "alias_of_other_type": "Somente um nome de {{entity}} pode ser alias de uma de suas linhas.",
+      "type_ignored": "Os nomes do tipo {{type}} são ignorados. Primeiro defina o tipo como Adicionar ou Revisar.",
+      "type_undecided": "Já existe um termo chamado {{type}}. Primeiro escolha a entidade para este tipo.",
+      "term_not_offered": "Nenhum termo em serviço que você possa escolher se chama {{type}}.",
+      "separate_taken": "Já existe um termo chamado {{name}}.",
+      "bad_choice": "Escolha um termo existente, ou um separado, para um tipo de nome encontrado no texto."
     }
   }
 }

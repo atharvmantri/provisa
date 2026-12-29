@@ -528,6 +528,9 @@ export function GraphCanvas({
             outDegree: outDeg,
             degree: deg,
             degreeCentrality: totalReal > 1 ? parseFloat((deg / (totalReal - 1)).toFixed(4)) : 0,
+            ...(gn.properties.componentNo != null
+              ? { componentNo: Number(gn.properties.componentNo) }
+              : {}),
             ...(gn.properties.scl1 != null ? { schema_L1: String(gn.properties.scl1) } : {}),
             ...(gn.properties.scl2 != null ? { schema_L2: String(gn.properties.scl2) } : {}),
             ...(gn.properties.scl3 != null ? { schema_L3: String(gn.properties.scl3) } : {}),

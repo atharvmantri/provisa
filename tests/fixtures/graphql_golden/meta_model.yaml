@@ -11755,6 +11755,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: deterministic
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: domain_id
     data_type: text
     visible_to:
@@ -11768,6 +11772,10 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: idempotent
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: kind
     data_type: text
     visible_to:
@@ -11776,12 +11784,20 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: reaches_outside
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: return_schema
     data_type: jsonb
     visible_to:
     - viewer
   - name: returns
     data_type: text
+    visible_to:
+    - viewer
+  - name: reversible
+    data_type: boolean
     visible_to:
     - viewer
   - name: schema_name
@@ -11817,6 +11833,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: deterministic
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: domain_id
     data_type: text
     visible_to:
@@ -11826,6 +11846,10 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: idempotent
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: inline_return_type
     data_type: jsonb
     visible_to:
@@ -11842,8 +11866,16 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: reaches_outside
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: returns
     data_type: text
+    visible_to:
+    - viewer
+  - name: reversible
+    data_type: boolean
     visible_to:
     - viewer
   - name: timeout_ms

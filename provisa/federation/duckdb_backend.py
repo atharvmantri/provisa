@@ -92,6 +92,8 @@ class DuckDBBackend(NativeEngineBackend):
 
     computes_fakes = True  # REQ-1494: provisa.fakes.duckdb_functions, registered in-process
 
+    keeps_reads = True  # REQ-2404: kept_read
+
     _kept_line: KeptLine | None = None
 
     def kept_line(self, state: Any) -> KeptLine:
@@ -106,6 +108,8 @@ class DuckDBBackend(NativeEngineBackend):
         with self._walk_lock:
             line = self._kept_line
             if line is None or not line.made_for(*made):
+                runtime, threads, _wait_s = made
+                runtime.drive_kept_reads(threads)
                 line = self._kept_line = KeptLine(self, *made)
             return line
 
@@ -115,7 +119,8 @@ class DuckDBBackend(NativeEngineBackend):
         return not _reads_live_relation(self._runtime_for(state), tree)
 
     def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
-        """REQ-2404: as :meth:`execute_sync`. None while a source it reads is not attached: it is
+        """REQ-2404: as :meth:`execute_sync`, its call made by the Rust driver where that loaded
+        (``DuckDBFederationRuntime.run_kept``). None while a source it reads is not attached: it is
         attached under the request's own vault (``_pipeline._org_secrets_bound``)."""
         runtime = self._runtime
         if runtime is None or not self._covers(self._registry_of(state)):
@@ -129,7 +134,7 @@ class DuckDBBackend(NativeEngineBackend):
         ):
             return None
         with source_errors(statement):
-            result = runtime.run_sync(statement)
+            result = runtime.run_kept(statement)
         return told_stream(result, statement)
 
     def _driver_errors(
@@ -323,18 +328,43 @@ def evaluate_over_arrow(sql: str, relation: str, data: Any) -> Any:
 _PARSER = threading.local()
 
 
+def _parser() -> duckdb.DuckDBPyConnection:
+    """This thread's connection for syntax checks, kept for the thread's later checks."""
+    conn = getattr(_PARSER, "conn", None)
+    if conn is None:
+        conn = _PARSER.conn = engine_memory.connect()
+    return conn
+
+
 def parses(sql: str) -> bool:
     """Whether DuckDB's parser (PostgreSQL's grammar) reads ``sql``: a syntax check that runs
     nothing. A clause its grammar holds and DuckDB has no statement for (``TRUNCATE ... CASCADE``)
     is not read. One connection per thread, kept for the thread's later checks."""
-    conn = getattr(_PARSER, "conn", None)
-    if conn is None:
-        conn = _PARSER.conn = engine_memory.connect()
     try:
-        conn.extract_statements(sql)
+        _parser().extract_statements(sql)
     except (duckdb.ParserException, duckdb.NotImplementedException):
         return False
     return True
+
+
+def syntax_error(sql: str) -> str | None:
+    """PostgreSQL's words for ``sql`` when its grammar (DuckDB's parser) does not read it, such
+    as ``syntax error at or near "wat"``; None when the grammar reads it. Runs nothing."""
+    try:
+        _parser().extract_statements(sql)
+    except duckdb.ParserException as refused:
+        return str(refused).splitlines()[0].removeprefix("Parser Error: ")
+    return None
+
+
+def statement_kinds(sql: str) -> list[str] | None:
+    """The kind of each statement ``sql`` holds as DuckDB's parser reads it: ``SELECT``,
+    ``INSERT``, ``CALL`` ...; None when it does not read it, as for a query PostgreSQL reads and
+    DuckDB does not (``SELECT ... FOR UPDATE``). Runs nothing."""
+    try:
+        return [statement.type.name for statement in _parser().extract_statements(sql)]
+    except (duckdb.ParserException, duckdb.NotImplementedException):
+        return None
 
 
 def local_catalog_connection() -> duckdb.DuckDBPyConnection:

@@ -160,7 +160,7 @@ to. A row locator is never one of them, nor written to a link table.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
 
@@ -299,6 +299,9 @@ class Grounding:
     #: An attribute read through this table's lookup of another: ``column_name`` is then the
     #: referencing column.
     lookup: Lookup | None = None
+    #: REQ-2378: a computed column's expression over its table's stored columns, which the source
+    #: holds no column of; None for a stored column.
+    formula: exp.Expr | None = None
 
     @property
     def source_ref(self) -> str:
@@ -735,15 +738,25 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
         if first.dating_column is None
         else cast(func("max", quoted_col(first.dating_column)), "TIMESTAMP")
     )
+    # REQ-2378: a computed column is read by its expression, under its name, as a stored one is.
+    formulas = {g.column_name: g.formula for g in groundings if g.formula is not None}
+
+    def value(column: str) -> exp.Expr:
+        formula = formulas.get(column)
+        return quoted_col(column) if formula is None else formula.copy()
+
     rows = select(
         [
-            *(quoted_col(c) for c in columns),
+            *(
+                exp.alias_(value(c), c, quoted=True) if c in formulas else quoted_col(c)
+                for c in columns
+            ),
             aliased(dated, "seen_at"),
             aliased(row_key_expr(entity.name, first.table_name, first.key_columns), "row_key"),
         ],
         first.table_ref.copy(),
     )
-    rows.set("group", exp.Group(expressions=[quoted_col(c) for c in columns]))
+    rows.set("group", exp.Group(expressions=[value(c) for c in columns]))
 
     def observed(
         column: str,
@@ -1057,10 +1070,6 @@ def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[s
 #: scanned text, so no source table or column holds it.
 FOUND_SOURCE = "text:found"
 
-#: REQ-2281 (amended 2026-12-14): the ``source_ref`` of a found value whose text was not recorded:
-#: no one can tell which text it came from, so it is shown to nobody, and withholds itself alone.
-FOUND_UNTOLD = "text:found, of a text not known"
-
 
 def matched_ref(own: str, alias: str) -> str:
     """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): the ``source_ref`` of a name the
@@ -1143,15 +1152,12 @@ def _named_by(value: exp.Expr) -> exp.Expr:
     return concat([lit("n||"), value])
 
 
-def found_observations(
-    entity: Entity, found: Iterable[tuple[str, str]], untold: Collection[str] = ()
-) -> list[exp.Select]:
+def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[exp.Select]:
     """REQ-2282: each approved value the statistical model found (normalized by the entity's
     rules, and as displayed) as one name observation of its own row, beside the groundings' rows:
     it resolves into the hub row whose name it shares, or is a hub row of its own. An alias is
     matched as the name it stands for, and a negative alias is never observed. It has no source
-    domain, so it is written to no domain's link table. One of ``untold``, the normalized names
-    whose text was not recorded, says so (:data:`FOUND_UNTOLD`)."""
+    domain, so it is written to no domain's link table."""
     out: list[exp.Select] = []
     for norm, display in sorted(found):
         if norm in entity.negative_aliases:
@@ -1163,7 +1169,7 @@ def found_observations(
                 [
                     aliased(lit(entity.name), "entity"),
                     aliased(identity_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
-                    aliased(lit(FOUND_UNTOLD if norm in untold else FOUND_SOURCE), "source_ref"),
+                    aliased(lit(FOUND_SOURCE), "source_ref"),
                     aliased(null_of("TEXT"), "source_table"),
                     aliased(null_of("TEXT"), "source_column"),
                     aliased(lit("name"), "role"),
@@ -1295,7 +1301,6 @@ class Resolution:
         *,
         now: str,
         found: Iterable[tuple[str, str]] = (),
-        untold: Iterable[str] = (),
         crosswalks: Iterable[Crosswalk] = (),
     ) -> None:
         self.entity = entity
@@ -1305,7 +1310,6 @@ class Resolution:
         self.domains = sorted(set(domains))
         self.now = now
         self.found = sorted(set(found))
-        self.untold = frozenset(untold)
         self._attributes = attribute_rules(groundings, entity.name)
         self._suggests = any(g.suggested for g in groundings)
         self.crosswalks = list(crosswalks)
@@ -1413,7 +1417,8 @@ class Resolution:
                 "role": lit(REFUSED_ROLE),
                 "key_space": lit(DISAGREE),
                 "raw_value": c("k.canonical"),
-                "norm_value": c("k.canonical"),
+                # The entity the refused row names (crosswalk.refused_observations).
+                "norm_value": lit(self.entity.name),
                 "canonical": c("k.norm_value"),
             }
             out.append(
@@ -1455,7 +1460,7 @@ class Resolution:
             )
             for d in self.domains
         ]
-        selects.extend(found_observations(self.entity, self.found, self.untold))
+        selects.extend(found_observations(self.entity, self.found))
         if selects:
             obs: exp.Query = union_all(selects)
         else:
@@ -3208,29 +3213,8 @@ class Resolution:
                 [("norm_name", value_expr(e, "name", None, (), col("display_name")))],
                 eq(col("retired"), boolean(True)),
             ),
-            *self._untold_forgotten(hub, shown),
             insert(hub.copy(), HUB_COLUMNS, added),
             update(hub.copy(), [("excluded", flag)]),
-        ]
-
-    def _untold_forgotten(self, hub: exp.Table, shown: tuple[str, ...]) -> list[exp.Expr]:
-        """REQ-2281 (amended 2026-12-14): a retired row loses the found name whose text was not
-        recorded: no reader may be shown it, and it is no longer approved, so nothing reads it."""
-        if not self.untold:
-            return []
-        none = {"display_reason": lit("no_name")}
-        return [
-            update(
-                hub.copy(),
-                [(name, none.get(name, null_of("TEXT"))) for name in shown],
-                and_all(
-                    [
-                        eq(col("retired"), boolean(True)),
-                        in_values(col("display_source"), [lit(FOUND_SOURCE), lit(FOUND_UNTOLD)]),
-                        in_list(col("norm_name"), sorted(self.untold)),
-                    ]
-                ),
-            )
         ]
 
     def _values(self) -> list[exp.Expr]:

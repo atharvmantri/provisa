@@ -836,6 +836,9 @@ class _DockerServiceManager:
             # this session has not given back yet.
             release_stack_slot()
 
+    # Last of the session's ends: a session stopped inside a module (tests/lane_budget.py, Ctrl-C)
+    # ends that module's fixtures in pytest's own sessionfinish, and they still use the stack.
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session, exitstatus):  # pyright: ignore
         if not _needs_shared_stack(session.items):
             return  # no stack was provisioned (collection_finish returned early)
@@ -1144,7 +1147,28 @@ def _the_session_is_a_launched_node():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _audit_writer_lives_with_the_session():
+def _audit_clock_is_read_of_a_database():
+    """The writer that lives with the session reads the clock of the application's control plane on
+    its own thread, whenever it looks. A test that has a stand-in for the application's state then
+    has it ask a mock, whose answer is no time and would be kept for the tests that follow
+    (``ControlClock``). A stand-in tells no time: only a control plane's Database is read."""
+    from provisa.audit.control_clock import ControlClock
+    from provisa.core.database import Database
+
+    read = ControlClock.read
+
+    async def read_of_a_database(self, control_plane):
+        # Its type: a mock made with ``spec=Database`` passes isinstance.
+        if issubclass(type(control_plane), Database):
+            await read(self, control_plane)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(ControlClock, "read", read_of_a_database)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _audit_writer_lives_with_the_session(_audit_clock_is_read_of_a_database):
     """The audit writer's lifetime is its application's (the lifespan starts and stops it). An app
     built in-process by a fixture runs no lifespan, so the session stands in for it: the writer
     is running before any test and is flushed and stopped at session end — which is before the
@@ -1213,18 +1237,21 @@ def _redacting_filter_ends_with_its_test():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _grpc_client_instrumentation_ends_with_its_module():
-    """An application built in this process instruments the PROCESS's gRPC client when it sets up
-    telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's client interceptor hands a
-    server-streaming call back as a bare generator, so a later test's own client lost the call
-    object -- ``trailing_metadata()`` raised AttributeError. A module's instrumentation is undone
-    when the module is done."""
+def _client_instrumentation_ends_with_its_module():
+    """An application built in this process instruments the PROCESS's gRPC and httpx clients when it
+    sets up telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's gRPC interceptor hands
+    a server-streaming call back as a bare generator, so a later test's own client lost the call
+    object -- ``trailing_metadata()`` raised AttributeError. Its httpx wrapper sends a
+    ``traceparent`` with every request, and a request that is part of a trace is one the compiled
+    adapter leaves to Python (REQ-2404), so a later test's own client never saw a read kept. A
+    module's instrumentation is undone when the module is done."""
     yield
     from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-    client = GrpcInstrumentorClient()
-    if client.is_instrumented_by_opentelemetry:
-        client.uninstrument()
+    for client in (GrpcInstrumentorClient(), HTTPXClientInstrumentor()):
+        if client.is_instrumented_by_opentelemetry:
+            client.uninstrument()
 
 
 def _process_span_processors() -> list[tuple[Any, tuple[Any, ...]]]:
@@ -1271,13 +1298,31 @@ def _audit_writer_settled_between_tests():
     """Every test starts with a running writer and leaves nothing queued behind it. A record a
     test pointed at a stand-in database it never made insertable cannot land; the writer holding
     it is stopped (which reports it at error) and replaced, so it does not retry through the
-    tests that follow."""
-    from provisa.audit.writer import flush_audit, shutdown_audit_writer, start_audit_writer
+    tests that follow. What a stopped writer kept of such a record (REQ-2410: a file in the data
+    folder, for a later process to enter) goes with it: the writer after it would report that file
+    in every later test's health report. A writer that looked at the folder while a test had made
+    it unusable is replaced too."""
+    from provisa.audit import gap_files
+    from provisa.audit.writer import (
+        flush_audit,
+        kept_error,
+        shutdown_audit_writer,
+        start_audit_writer,
+    )
 
     start_audit_writer()
+    folder = gap_files.folder()
     yield
-    if not flush_audit(1.0):
+    written = flush_audit(1.0)
+    if not written or kept_error() is not None or gap_files.left_in(folder) != ({}, 0):
         shutdown_audit_writer(0.0)
+        by_schema, _damaged = gap_files.left_in(folder)
+        for path in (path for paths in by_schema.values() for path in paths):
+            with gap_files.taken(path) as left:  # None: a server still running owns it
+                if left is not None:
+                    left.done = True
+        for damaged in folder.glob("*.damaged"):
+            damaged.unlink()
         start_audit_writer()
 
 

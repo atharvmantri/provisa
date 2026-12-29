@@ -49,7 +49,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 _ORG = "entity_text_scan_e2e"
 _ADMIN = "org_admin"
 _NOTE = "Ordered two Widget Pro units on 2026-01-05."
-_POLICY = "Customer email must be encrypted at rest."
+#: REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): an organization the model would find.
+_NORTHGATE = "Northgate Veterinary"
+_POLICY = f"Customer email must be encrypted at rest, by order of {_NORTHGATE}."
 _FIRST_BUILD_SECONDS = 180
 #: REQ-2281 rule 13: a document's text, and what it says of the product.
 _MANUAL = "Before first use, charge the Widget Pro fully."
@@ -176,6 +178,53 @@ async def _tag(srv, tag: str, table_id: int, column: str | None = None) -> None:
         else (f'objectType: "table", tableId: {table_id}')
     )
     await _admin(srv, f'assignTag(input: {{tagId: "{tag}", {place}}})')
+
+
+async def _handle(srv, **handled: str) -> dict:
+    """Each type of name the statistical model detects ignored, but those ``handled``."""
+    setting = await _send(srv, "GET", "/admin/entity-text/settings")
+    return await _send(
+        srv,
+        "PUT",
+        "/admin/entity-text/settings",
+        {
+            "types": [
+                {
+                    "type": t["type"],
+                    "handling": handled.get(t["type"], "ignore"),
+                    "resolve_against": [],
+                }
+                for t in setting["types"]
+            ],
+            "placement": "server",
+            "budget": setting["budget"],
+        },
+    )
+
+
+async def _found_in_the_policy(srv) -> None:
+    """The organization the policy names, waiting for a steward as the model's scan leaves it."""
+    from provisa.entities.text import found
+    from provisa.entities.text.ner import REVIEW, Proposal
+    from provisa.entities.text.scope import load_targets
+
+    at = _POLICY.index(_NORTHGATE)
+    db = srv.plane.org(_ORG)
+    try:
+        async with db.acquire() as conn:
+            [policy] = [t for t in await load_targets(conn) if t.domain_id == "policy"]
+            await found.record_proposals(
+                conn,
+                [
+                    Proposal(
+                        "text_organization", _NORTHGATE, 0.9, REVIEW, (at, at + len(_NORTHGATE))
+                    )
+                ],
+                {("text_organization", _NORTHGATE): _NORTHGATE.lower()},
+                policy,
+            )
+    finally:
+        await db.close()
 
 
 async def _add_policy(srv) -> int:
@@ -313,24 +362,11 @@ async def scanned(tmp_path_factory):
         # which runs the statistical model; this scenario is the phrase matching, so every type is
         # ignored and no model is loaded (the types' handling is covered with the model stubbed,
         # tests/unit/test_entity_text_builtin.py).
-        setting = await _send(srv, "GET", "/admin/entity-text/settings")
-        saved = await _send(
-            srv,
-            "PUT",
-            "/admin/entity-text/settings",
-            {
-                "types": [
-                    {"type": t["type"], "handling": "ignore", "resolve_against": None}
-                    for t in setting["types"]
-                ],
-                "placement": "server",
-                "budget": setting["budget"],
-            },
-        )
+        saved = await _handle(srv)
         assert {t["handling"] for t in saved["types"]} == {"ignore"}, saved
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
-        for domain in ("sales", "policy"):
+        for domain in ("sales", "policy", "crm"):
             await _links_built(srv, domain)
         yield srv, ids
     finally:
@@ -457,3 +493,46 @@ async def test_near_names_are_reviewed_as_aliases_and_a_decision_ends_the_sugges
     assert await suggested() == {}
     [alias] = (await _send(srv, "GET", "/admin/entities/manual"))["aliases"]
     assert (alias["alias"], alias["negative"]) == ("Charging handbooks", False)
+
+
+async def test_the_first_name_approved_makes_a_term_and_an_entity_holding_it(scanned):
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM), REQ-2281 (ONE KIND OF ENTITY).
+    srv, _ids = scanned
+    await _found_in_the_policy(srv)
+    listed = (await _send(srv, "GET", "/admin/entities"))["entities"]
+    assert "organization" not in {e["name"] for e in listed}
+    await _handle(srv, organization="review")
+    decided = {
+        "items": [{"entity": "text_organization", "norm_value": _NORTHGATE.lower()}],
+        "decision": "keep",
+    }
+    assert await _send(srv, "POST", "/admin/entity-text/found-values/decide", decided) == {
+        "decided": 1
+    }
+    await _handle(srv)
+
+    listed = (await _send(srv, "GET", "/admin/entities"))["entities"]
+    [entity] = [e for e in listed if e["name"] == "organization"]
+    assert (entity["text_type"], entity["definition_generated"]) == ("organization", True)
+    term = await _send(srv, "GET", f"/admin/glossary/terms/{entity['term_id']}")
+    assert (term["entity"], term["domains"], term["is_abstract"]) == ("organization", ["*"], True)
+    # The Ontology page's list and its search hold it, grounded by the names found in text.
+    for path in ("/admin/glossary/terms", "/admin/glossary/terms?q=organiz"):
+        [shown] = [t for t in await _send(srv, "GET", path) if t["id"] == entity["term_id"]]
+        assert (shown["name"], shown["grounding"]) == ("organization", "grounded")
+
+    refreshed = await _send(srv, "POST", "/admin/entities/organization/refresh")
+    assert refreshed["scan"]["state"] == "built", refreshed
+    rows = await _sql(srv, "SELECT hub_key, display_name FROM entities.organization")
+    assert [r["display_name"] for r in rows] == [_NORTHGATE]
+
+    # The name is searched for in prose from then on, and its record says where it was found.
+    status = await _send(srv, "POST", "/admin/entity-text/scan", {})
+    assert status["items"] and all(i["current"] for i in status["items"]), status
+    key = rows[0]["hub_key"]
+    record = await _send(srv, "GET", f"/admin/entities/organization/record?key={key}")
+    # The policy belongs to two domains, and each owns a sections table holding its text.
+    assert sorted((m["domain_id"], m["text"]) for m in record["mentions"]) == [
+        ("crm", _POLICY),
+        ("policy", _POLICY),
+    ]

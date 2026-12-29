@@ -67,6 +67,7 @@ class CatalogScope:
         ``column_name``/``visible_to``/``scope``) the acting role is served, by the rule the
         compile applies -- for a table no context compiled yet (REQ-2152), an own-domain column's
         grant narrowed as the build narrows it (REQ-2153)."""
+        from provisa.compiler.computed_expand import served_with
         from provisa.security.inheritance import narrow_own_domain_grants
         from provisa.security.visibility import visible_tables
 
@@ -76,7 +77,7 @@ class CatalogScope:
         for subject in self.subjects:
             for visible in visible_tables([narrowed], subject):
                 served.update(c["column_name"] for c in visible["columns"])
-        return served
+        return served | served_with(table, served)
 
     def answered_columns(self, table: dict) -> set[str] | None:
         """The columns of ``table`` (as :meth:`stored_columns` takes it) the caller is answered;
@@ -143,6 +144,8 @@ def catalog_scope(info: Any) -> CatalogScope:
     )
     from provisa.api.app import state
     from provisa.api.flight.catalog import role_visibility
+    from provisa.compiler.computed_expand import served_with
+    from provisa.security.column_rules import computed_served
     from provisa.security.rights import acting_claims, capabilities_for_claims
     from provisa.security.selected_domains import narrowed
 
@@ -176,10 +179,17 @@ def catalog_scope(info: Any) -> CatalogScope:
     else:
         caps = _resolved_capabilities(identity, state)
         reach = allowed_domains_request(request)
+    visible = role_visibility(state, role) if role else {}
+    for table in state.tables:
+        if role and table["id"] in visible:
+            withheld = {
+                c["name"] for c in table["computed_columns"] if not computed_served(c, role)
+            }
+            visible[table["id"]] |= served_with(table, visible[table["id"]]) - withheld
     scope = CatalogScope(
         whole=False,
         reach=reach,
-        served=role_visibility(state, role) if role else {},
+        served=visible,
         governance=VIEW_GOVERNANCE in caps,
         role=role,
         compiled=frozenset(t["id"] for t in state.tables),

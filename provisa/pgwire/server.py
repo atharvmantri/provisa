@@ -536,9 +536,47 @@ _COPY_RE = re.compile(r"^\s*COPY\b", re.IGNORECASE)
 _DECLARE_CURSOR_RE = re.compile(
     r"^\s*DECLARE\s+(?P<name>\"[^\"]+\"|[A-Za-z_][\w$]*)\s+"
     r"(?:BINARY\s+|INSENSITIVE\s+|ASENSITIVE\s+|(?P<scroll>NO\s+SCROLL|SCROLL)\s+)*"
-    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR\s+(?P<sql>.+?)\s*;?\s*$",
+    # An empty body is still a DECLARE, answered as PostgreSQL answers it (_cursor_body_refusal).
+    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR(?:\s+(?P<sql>.+?))?\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+
+#: What PostgreSQL's grammar reads as a statement of its own that DECLARE takes no cursor over: a
+#: data write or a definition. A statement Provisa serves nowhere (CALL, EXPLAIN) is refused as not
+#: served, as on every surface (REQ-264).
+_NO_CURSOR_KINDS = frozenset(
+    {"INSERT", "UPDATE", "DELETE", "MERGE_INTO", "CREATE", "CREATE_FUNC", "ALTER", "DROP"}
+)
+
+
+def _near_first_word(body: str) -> str:
+    """PostgreSQL's words for a cursor body that opens with no query: its error is at the first
+    word, the one its DECLARE grammar does not take."""
+    return f'syntax error at or near "{body.split()[0]}"'
+
+
+def _cursor_body_refusal(body: str) -> str | None:
+    """PostgreSQL's words when its DECLARE does not take ``body``, the one query a cursor is
+    declared over, answered 42601 as PostgreSQL answers it, before anything runs: an empty body,
+    several statements, or a data write or definition. None for any other body: it is run as
+    any statement is, and refused as it is anywhere (a definition DuckDB's parser does not read,
+    ``create table ssc ()``, is answered as one by the handler)."""
+    from provisa.federation.duckdb_backend import statement_kinds
+
+    kinds = statement_kinds(body)
+    if kinds is None:
+        # DuckDB's parser decides nothing here: PostgreSQL reads queries it does not
+        # (``SELECT ... FOR UPDATE``), so the body goes to the pipeline like any statement.
+        return None
+    if not kinds:
+        return "syntax error at end of input"
+    if len(kinds) > 1:
+        return "cannot insert multiple commands into a prepared statement"
+    if kinds[0] in _NO_CURSOR_KINDS:
+        return _near_first_word(body)
+    return None
+
+
 _FETCH_RE = re.compile(r"^\s*FETCH\b", re.IGNORECASE)
 _MOVE_RE = re.compile(r"^\s*MOVE\b", re.IGNORECASE)
 _CLOSE_CURSOR_RE = re.compile(
@@ -1411,7 +1449,8 @@ def _current_query_said(statement: ClientStatement, client_sql: str) -> ClientSt
 
 def _null_alone(value: Any) -> Any:  # REQ-2171
     """A column of no engine type holds NULL alone, which a coercer is not called with."""
-    raise TypeError(f"a value of no type the statement says: {value!r}")
+    # REQ-2087: named by its type, never the value, as the encoder's own coercer says it
+    raise TypeError(f"a value of no type the statement says: a {type(value).__name__}")
 
 
 #: What an engine calls a column of a bare NULL, which has no type of its own to compare: Trino's
@@ -1512,6 +1551,34 @@ def _describe_typed_array(
     if types[i] != described:
         coerce.append((i, _to_list))
     types[i], oids[i] = described, None
+
+
+def _registered_json(declared: str) -> bool:  # REQ-1965
+    """Whether a result column is a registered column the wire describes as json: a JSON column
+    that does not record the subtype jsonb (REQ-2171)."""
+    from provisa.compiler.result_shape import RegisteredType
+
+    return isinstance(declared, RegisteredType) and _sql_type_to_bvtype(declared) is BVType.JSON
+
+
+def _describe_json(
+    i: int, declared: str, types: list[BVType], oids: list[int | None]
+) -> None:  # REQ-1965
+    """A result column that is a registered JSON column is described as JSON, as Describe says it,
+    whatever reads it: DuckDB returns a PostgreSQL source's jsonb as varchar, the source itself as
+    jsonb, and a copy that holds it as JSON as that."""
+    if types[i] in (BVType.TEXT, BVType.JSONB) and _registered_json(declared):
+        types[i], oids[i] = BVType.JSON, None
+
+
+def _json_sent_in_binary(formats: Sequence[int], read_shape: list[tuple[str, str]] | None) -> bool:
+    """Whether a registered JSON column of an undescribed read is asked for in binary (REQ-1965).
+    It is told to the client as json, and a source's jsonb has another binary form (a version byte
+    first), so the source's own bytes are not forwarded."""
+    if read_shape is None or not any(formats):
+        return False
+    each = formats if len(formats) > 1 else [formats[0]] * len(read_shape)
+    return any(f and _registered_json(declared) for f, (_name, declared) in zip(each, read_shape))
 
 
 def _duckdb_inet(value: Any) -> Any:  # REQ-2167
@@ -1780,6 +1847,9 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         for i, oid in enumerate(getattr(engine_result, "column_type_oids", None) or ()):
             if oid is not None:
                 self._type_oids[i] = oid
+        # After the OID the engine names: a PostgreSQL engine names the source's jsonb.
+        for i, (_name, declared) in enumerate(read_shape or ()):
+            _describe_json(i, declared, self._types, self._type_oids)
 
     def has_results(self) -> bool:
         return len(self._cols) > 0
@@ -3052,6 +3122,12 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # The type OIDs the client was told at Describe (None when the statement was not described)
         # — a raw-DataRow passthrough forwards the source's bytes only where they have that layout.
         described_oids = [_described_oid(t) for _, t in shape] if shape is not None else None
+        if (
+            result_fmt
+            and isinstance(governed, _Plan)
+            and _json_sent_in_binary(result_fmt, _undescribed_read_shape(governed, shape))
+        ):
+            result_fmt = None  # decoded, and encoded as json
 
         from provisa.pgwire._pipeline import serve_stream_through_cache
 
@@ -3247,7 +3323,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             else:
                 result = governed  # registered-function call: bounded, already materialized
         except PermissionError as exc:
-            self._finalize_audit(governed, 500)
+            self._finalize_audit(governed, 403)  # REQ-1386: refused while it ran
             raise PermissionError(str(exc)) from exc
         except Exception as exc:
             self._finalize_audit(governed, 500)
@@ -4680,13 +4756,18 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
-        from provisa.compiler.definitions import definition_refusal
+        from provisa.compiler.definitions import DefinitionNotAvailable, definition_refusal
 
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
         assert m is not None  # caller only dispatches here on a match
         name = _normalize_cursor_name(m.group("name"))
-        inner_sql = m.group("sql")
+        inner_sql = m.group("sql") or ""
+        refused = _cursor_body_refusal(inner_sql)
+        if refused is not None:
+            self._send_pg_error("ERROR", "42601", refused)
+            ctx.mark_error()
+            return
         # PostgreSQL cursors are NO SCROLL (forward-only) unless SCROLL is given explicitly —
         # thread that through so _cursor_move can bound memory for the (overwhelmingly common)
         # forward-only case instead of buffering every row forever (REQ-1862 amendment 2026-09-25).
@@ -4724,7 +4805,10 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             ctx.mark_error()
         except Exception as exc:
             refusal = definition_refusal(exc)
-            if refusal is not None:
+            if isinstance(refusal, DefinitionNotAvailable):
+                # PostgreSQL's DECLARE takes a query: a definition there is a syntax error.
+                self._send_pg_error("ERROR", "42601", _near_first_word(inner_sql))
+            elif refusal is not None:
                 self._send_pg_error("ERROR", "0A000", str(refusal))
             else:
                 self._send_pg_error("ERROR", "42601", str(exc))

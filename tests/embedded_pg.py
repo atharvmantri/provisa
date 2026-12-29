@@ -50,7 +50,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -343,39 +343,54 @@ def _postmaster(data: Path) -> tuple[int, float] | None:
     return (int(recorded[0]), pid_file.stat().st_mtime) if recorded else None
 
 
-def _stop_orphans() -> None:
-    """Stop every embedded server whose starter is gone, and remove its directory: one whose
-    recorded starter is not running, and one with no recorded starter older than
-    ``OWNERLESS_AFTER_SECONDS``. One whose starter runs is left alone. One reaper at a time
-    (``_REAP_LOCK``), so a directory is reaped whole by one of them."""
+@contextmanager
+def reaping() -> Iterator[Callable[[], None]]:
+    """The machine's one reaper (``_REAP_LOCK``), for as long as it is held: gives what reaps. No
+    other process reaps meanwhile, so an orphan made while it is held stays as it was left until
+    the holder reaps it. Every start reaps, so none may be made by the holder: it would wait for
+    itself."""
     RUN_ROOT.mkdir(parents=True, exist_ok=True)
     with open(RUN_ROOT / _REAP_LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # This session's temporary directory too: where servers were started before RUN_ROOT.
-        for root in [
-            *RUN_ROOT.glob(f"{_PREFIX}*"),
-            *Path(tempfile.gettempdir()).glob(f"{_PREFIX}*"),
-        ]:
-            try:
-                if not _orphaned(root):
-                    continue
-            except FileNotFoundError:
-                # A live starter's own stop removed it between the glob and this look: not an
-                # orphan, and already gone.
+        yield _reap
+
+
+def _stop_orphans() -> None:
+    """Stop every embedded server whose starter is gone, and remove its directory (``_reap``), one
+    reaper at a time (``reaping``), so a directory is reaped whole by one of them."""
+    with reaping() as reap:
+        reap()
+
+
+def _reap() -> None:
+    """Stop and remove each orphan, for the holder of ``reaping``: one whose recorded starter is
+    not running, and one with no recorded starter older than ``OWNERLESS_AFTER_SECONDS``. One
+    whose starter runs is left alone."""
+    # This session's temporary directory too: where servers were started before RUN_ROOT.
+    for root in [
+        *RUN_ROOT.glob(f"{_PREFIX}*"),
+        *Path(tempfile.gettempdir()).glob(f"{_PREFIX}*"),
+    ]:
+        try:
+            if not _orphaned(root):
                 continue
-            postmaster = _postmaster(root / "data")
-            # A postmaster that is gone (killed with its PID file left behind) is already stopped;
-            # pg_ctl refuses to stop it, and there is nothing to stop.
-            if postmaster is not None and _running(*postmaster):
-                subprocess.run(
-                    [_bin("pg_ctl"), "-D", str(root / "data"), "-w", "stop", "-m", "immediate"],
-                    check=True,
-                    capture_output=True,
-                )
-            # A killed one left its System V segment, recorded only in the directory removed next:
-            # released first, or it is held until the machine restarts (pg_shared_memory).
-            release_segment(root / "data")
-            shutil.rmtree(root)
+        except FileNotFoundError:
+            # A live starter's own stop removed it between the glob and this look: not an
+            # orphan, and already gone.
+            continue
+        postmaster = _postmaster(root / "data")
+        # A postmaster that is gone (killed with its PID file left behind) is already stopped;
+        # pg_ctl refuses to stop it, and there is nothing to stop.
+        if postmaster is not None and _running(*postmaster):
+            subprocess.run(
+                [_bin("pg_ctl"), "-D", str(root / "data"), "-w", "stop", "-m", "immediate"],
+                check=True,
+                capture_output=True,
+            )
+        # A killed one left its System V segment, recorded only in the directory removed next:
+        # released first, or it is held until the machine restarts (pg_shared_memory).
+        release_segment(root / "data")
+        shutil.rmtree(root)
 
 
 def start_local_postgres(

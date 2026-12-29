@@ -269,7 +269,7 @@ class TestExploreSurfaces:
 
     def test_sparql_is_a_surface_with_its_state_key(self):
         system = _flat(chat_mod._SYSTEM)
-        assert "TEN query surfaces" in system
+        assert "NINE query surfaces" in system
         assert "SPARQL /sparql (state.query)" in system
         tool = _flat(_navigate_tool()["description"])
         assert "/sparql (SPARQL)" in tool
@@ -418,3 +418,36 @@ class TestAnEmojiIsAnAnswer:
         s = _flat(chat_mod._SYSTEM)
         assert "Never treat it as a new search request" in s
         assert "never redo the work or run a new search because of it" in s
+
+
+class TestQueriesShownTagged:  # REQ-2433
+    def test_every_query_shown_is_a_code_block_tagged_with_its_language(self):
+        """REQ-2433: the panel offers a query's editor only for a block tagged with its language."""
+        s = _flat(chat_mod._SYSTEM)
+        assert "Show every query you write in a code block tagged with its language" in s
+        for tag in ("```sql", "```graphql", "```cypher", "```sparql"):
+            assert tag in s
+
+    def test_a_reader_given_no_tool_is_still_told_to_tag_queries(self):
+        """REQ-2246: the rule names no tool, so no reader's guidance leaves it out."""
+        s = _flat(chat_mod._guide().within(frozenset()))
+        assert "Show every query you write in a code block tagged with its language" in s
+
+
+class TestComputedColumnsAndViews:  # REQ-2114, REQ-2378
+    """Asked for a full name on a table, Polly said it needed a view, and that she had no tool to
+    create one."""
+
+    def test_a_value_of_one_row_is_a_computed_column_and_never_a_view(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "is a computed column of that table, never a reason for a view" in s
+        assert "On a registered table, add one with updateTable" in s
+
+    def test_a_view_is_created_with_register_table(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "are a view, created with registerTable: sourceId '__derived__'" in s
+
+    def test_a_search_that_finds_nothing_is_no_missing_tool(self):
+        assert "never say you have no tool for a change because one search found nothing" in _flat(
+            chat_mod._SYSTEM
+        )

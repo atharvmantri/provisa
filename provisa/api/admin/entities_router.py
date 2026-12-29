@@ -30,6 +30,7 @@ import types
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
@@ -459,6 +460,8 @@ def _hub_table_id(name: str) -> int | None:
 
 
 def _public(entity: dict) -> dict:
+    from provisa.entities.text.builtin import definition_generated
+
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
@@ -468,6 +471,10 @@ def _public(entity: dict) -> dict:
         # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
         "kind": entity["kind"],
         "definition": entity["definition"],
+        # REQ-2282 (amended 2026-12-27): the type of name found in text whose names are its rows,
+        # and whether its term's definition is still the one generated for that type.
+        "text_type": entity["text_type"],
+        "definition_generated": definition_generated(entity),
         "normalization": entity["normalization"],
         "canonical": entity["canonical"],
         "closed": entity["closed"],
@@ -702,8 +709,9 @@ async def crosswalk_refusals(
     request: Request, domains: Annotated[list[str] | None, Query()] = None
 ) -> dict:
     """REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE; Context Health): every row of a table
-    marked as an MDM mapping that names an entity and is not applied (``crosswalk.REFUSALS``), each
-    with its table, why, the record it names and its master id, in the domains the caller reaches
+    marked as an MDM mapping that is not applied (``crosswalk.REFUSALS``), each with the entity it
+    names (None for none; one naming no entity in service is listed too, as unknown_entity), its
+    table, why, the record it names and its master id, in the domains the caller reaches
     and from tables whose canonical columns it reads as they are; the others are counted. Only
     those of the navbar's selected ``domains`` (REQ-2259). REQ-1387 (amended 2026-12-15): none of a
     table of a system domain. A marked view is listed, though a derived table is not in Context
@@ -742,14 +750,16 @@ async def crosswalk_refusals(
     return out
 
 
-def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
+def _grounding_row(g: dict, entity: str | None, reference: dict | None, *, attribute: bool) -> dict:
     """A grounding as the entity panel and the Make an entity action list it: its role when
     confirmed, its suggestion, and why it is not a source when it is not one. A foreign key
     (REQ-2281 amended 2026-12-02) takes no role: ``references`` names the entity it references,
-    the relationship and the column it references through, and it is never a source."""
+    the relationship and the column it references through, and it is never a source. ``attribute``
+    (amended 2026-12-27, ATTRIBUTE IS A CHOICE): the entity's Classes hold the column as an
+    attribute, so it is one until a person decides otherwise, and Attribute is offered for it."""
     if reference is not None:
         return {
-            **_grounding_row(g, entity, None),
+            **_grounding_row(g, entity, None, attribute=False),
             "role": None,
             "key_space": None,
             "separator": None,
@@ -789,6 +799,7 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "not_a_source": (
             None if g["role"] is not None else "withdrawn" if g["withdrawn"] else "role_unconfirmed"
         ),
+        "attribute": attribute,
         "references": None,
     }
 
@@ -797,9 +808,11 @@ async def _term_listing(
     conn: "Connection", term_id: int, allowed: frozenset[str] | None
 ) -> dict[str, Any]:
     entity = await groundings.entity_of_term(conn, term_id)
+    attributes = await groundings.attribute_columns(conn, term_id)
     rows = await groundings.with_suggestions(
         conn,
         await groundings.entity_groundings_of(conn, term_id),
+        attributes,
     )
     fks = await groundings.foreign_keys(conn, rows)
     # The entity a foreign key references: the term's, named after it (store.create_entity).
@@ -820,7 +833,12 @@ async def _term_listing(
         "entity": entity,
         "groundings": [
             {
-                **_grounding_row(r, entity, reference(r)),
+                **_grounding_row(
+                    r,
+                    entity,
+                    reference(r),
+                    attribute=(r["table_id"], r["column_name"]) in attributes,
+                ),
                 # The names SQL serves its table and column by, which the pages show.
                 **aliases[(r["table_id"], r["column_name"])],
             }
@@ -863,7 +881,7 @@ async def _confirm(
     conn: "Connection", table_id: int, column_name: str, payload: dict, by: str | None
 ) -> list[str]:
     """Confirm a grounding's role; the entities it feeds, refreshed after."""
-    term_id = await groundings.confirm_role(
+    term_id = await groundings.choose_role(
         conn,
         table_id,
         column_name,
@@ -892,7 +910,8 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
         c = cast("Connection", conn)
         domain = await table_domain(c, table_id)
         try:
-            groundings.check_role(payload["role"], payload["key_space"], payload["separator"])
+            if not groundings.chooses_attribute(**payload):
+                groundings.check_role(**payload)
         except EntityRefused as exc:
             raise _refused(exc) from exc
         if not _holds_grounding_right(request, domain):
@@ -1247,8 +1266,40 @@ async def _refuse_kinds_without_rules(conn: "Connection", name: str) -> None:
             built.rules_for("identifier", g["key_space"])
 
 
+class EntityColumn(BaseModel):
+    """A column of a registered table."""
+
+    table_id: int
+    column_name: str
+
+
+class EntitySource(EntityColumn):
+    """A column that feeds the entity, and the role its values have there."""
+
+    role: str
+    key_space: str | None = None
+    separator: str | None = None
+
+
+class NewEntity(BaseModel):
+    """What an entity is made from. The rules are checked by the store, which names a bad one."""
+
+    term_id: int
+    kind: str = "resolved"
+    sources: list[EntitySource] | None = None
+    not_sources: list[EntityColumn] | None = None
+    normalization: dict[str, Any] | None = None
+    disclosure: str = "count"
+    survivorship: str = "most_complete"
+    fuzzy_threshold: Any = None
+    name_frequency_threshold: Any = None
+    blocking_keys: Any = None
+    block_size_limit: Any = None
+    alias_lists: Any = None
+
+
 @router.post("")
-async def create_entity(request: Request) -> dict:
+async def create_entity(request: Request, new: NewEntity) -> dict:
     """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
     groundings the body lists (``sources``: table id, column, role, key space, separator) in
     the same step. Confirming a role is the right in each column's domain. Refused by name when
@@ -1262,10 +1313,13 @@ async def create_entity(request: Request) -> dict:
     from provisa.api.admin.domain_guard import table_domain
 
     _require_steward(request)
-    body = await request.json()
+    # Only what was sent: a setting left out takes its default where it is read below.
+    body = new.model_dump(exclude_unset=True)
     by = getattr(getattr(request.state, "identity", None), "user_id", None)
     listed = list(body.get("sources") or [])
     withdrawn = list(body.get("not_sources") or [])
+    # The rules stated for each identifier kind, which reach every entity its column feeds.
+    stated = (body.get("normalization") or {}).get("identifier") or {}
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
@@ -1277,16 +1331,19 @@ async def create_entity(request: Request) -> dict:
             )
         try:
             async with c.transaction():
+                grounded: set[int] = set()
                 for source in listed:
-                    await groundings.confirm_role(
+                    term_id = await groundings.choose_role(
                         c,
                         int(source["table_id"]),
                         str(source["column_name"]),
                         role=str(source["role"]),
                         key_space=source.get("key_space"),
                         separator=source.get("separator"),
+                        rules=stated.get(source.get("key_space")),
                         by=by,
                     )
+                    grounded.add(term_id)
                 for column in withdrawn:
                     table_id, column_name = int(column["table_id"]), str(column["column_name"])
                     if not await groundings.remove_role(c, table_id, column_name, by=by):
@@ -1327,12 +1384,16 @@ async def create_entity(request: Request) -> dict:
                         ),
                     )
                 await _refuse_kinds_without_rules(c, name)
+                # A column confirmed here feeds the entities of its broader and narrower terms too.
+                fed = {name}
+                for term_id in grounded:
+                    fed.update(await groundings.entities_fed_by_term(c, term_id))
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
             raise await _refused_to(request, c, exc) from exc
         except ModelNotServable as exc:
             raise _unservable(exc) from exc
-    await _entity_tables.after_grounding_change({name})
+    await _entity_tables.after_grounding_change(fed)
     return {"name": name}
 
 

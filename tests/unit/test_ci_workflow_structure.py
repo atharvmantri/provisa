@@ -1641,6 +1641,7 @@ _RELEASE_ATTACH_ARTIFACTS = {
         "sdk-python-dist",
         "provisa-pyspark-dist",
         "sdk-typescript-dist",
+        "agent-react-dist",
         "vscode-extension-vsix",
         "jdbc-jar",
         "provisa-wheel-*-dist",
@@ -2516,6 +2517,95 @@ def test_a_leg_is_passed_its_secrets_by_name():
         declared = set((leg[True]["workflow_call"].get("secrets") or {}))
         assert read == declared, f"{name} reads {read ^ declared} without declaring it"
         assert set(orchestrator[job].get("secrets") or {}) == declared, job
+
+
+def _sampler_keep(tmp_path, uploader: str, **env: str):
+    """sampler-keep.cjs with its minute made 50 ms, run for a second beside a stand-in uploader."""
+    script = (REPO / "scripts" / "ci" / "lanes" / "sampler-keep.cjs").read_text()
+    minute = "const INTERVAL_MS = 60_000;"
+    assert script.count(minute) == 1
+    keep = tmp_path / "sampler-keep.cjs"
+    keep.write_text(
+        script.replace(minute, "const INTERVAL_MS = 5_000;").replace("}, INTERVAL_MS);", "}, 50);")
+    )
+    dist = tmp_path / "_actions/actions/upload-artifact/v4/dist/upload/index.js"
+    dist.parent.mkdir(parents=True)
+    dist.write_text(uploader)
+    (tmp_path / "provisa").mkdir()
+    node = shutil.which("node")
+    assert node, "node is on every CI runner and dev machine"
+    running = subprocess.Popen(  # noqa: S603 -- the repository's own script
+        [node, str(keep), str(tmp_path / "sampler"), "sampler-live-x"],
+        env={"PATH": os.environ["PATH"], "RUNNER_WORKSPACE": str(tmp_path / "provisa"), **env},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        return running.communicate(timeout=2)[0], running.returncode
+    except subprocess.TimeoutExpired:
+        running.kill()
+        return running.communicate()[0], None
+
+
+_ARTIFACT_TOKEN = {"ACTIONS_RUNTIME_TOKEN": "t", "ACTIONS_RESULTS_URL": "http://results"}
+
+
+def test_the_samples_leave_the_runner_while_the_lane_runs(tmp_path):
+    """Run 52308773230 lost its machine 84 minutes in: no artifact, and no log either, since GitHub
+    has a job's log only once the runner uploads it. The samples go up every minute, under two names
+    in turn, because an upload deletes the artifact it replaces before it writes."""
+    asked = tmp_path / "asked"
+    out, code = _sampler_keep(
+        tmp_path,
+        "const e = process.env;"
+        f"require('fs').appendFileSync({json.dumps(str(asked))}, [e.INPUT_NAME, e.INPUT_PATH,"
+        " e.INPUT_OVERWRITE, 'GITHUB_OUTPUT' in e].join(' ') + '\\n');",
+        GITHUB_OUTPUT="/gone",
+        **_ARTIFACT_TOKEN,
+    )
+    assert code is None, out  # it uploads until killed
+    lines = asked.read_text().splitlines()
+    assert len(lines) >= 3, out
+    for i, line in enumerate(lines):
+        assert line == f"sampler-live-x-{i % 2} {tmp_path / 'sampler'} true false"
+    assert "sampler-live-x-0: uploaded" in out
+
+
+def test_an_upload_of_the_samples_that_fails_is_said_and_the_next_one_still_runs(tmp_path):
+    out, code = _sampler_keep(
+        tmp_path, "console.error('storage refused'); process.exit(3);", **_ARTIFACT_TOKEN
+    )
+    assert code is None, out
+    assert "sampler-live-x-0: NOT uploaded (3)" in out and "storage refused" in out
+    assert "sampler-live-x-1: NOT uploaded (3)" in out
+
+
+def test_the_samples_uploader_refuses_to_start_without_the_artifact_token(tmp_path):
+    out, code = _sampler_keep(tmp_path, "")
+    assert code == 1 and "no artifact token in the environment" in out
+
+
+def test_the_lane_starts_the_samples_uploader_from_an_action_before_the_lane_runs():
+    """Only an action is given the artifact token, and it is exported to no later step."""
+    steps = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"]
+    (job,) = steps.values()
+    names = [s.get("name") for s in job["steps"]]
+    keep = job["steps"][names.index("Keep the samples off the runner")]
+    assert names.index("Sample the runner") < names.index(keep["name"]) < names.index("Prepare")
+    assert keep["if"] == "inputs.sampler"
+    assert keep["uses"].startswith("actions/github-script@")
+    assert "scripts/ci/lanes/sampler-keep.cjs" in keep["with"]["script"]
+    assert "exportVariable" not in keep["with"]["script"]
+    # The uploader it runs is the one the job's own upload steps bring to the runner.
+    assert "actions/upload-artifact@v4" in {s.get("uses") for s in job["steps"]}
+
+
+def test_a_sample_names_the_containers_the_swap_and_the_free_disk():
+    script = (REPO / "scripts" / "ci" / "lanes" / "sampler.sh").read_text()
+    loop = script[script.index("while true; do") :]
+    assert "swap:" in loop and "df -m /" in loop and "containers 2>&1" in loop
+    assert "timeout 10 docker stats --no-stream" in script
 
 
 def test_the_sampler_shows_process_names_and_arguments_and_no_credential():
@@ -6426,3 +6516,39 @@ def test_a_fixed_lane_with_no_recorded_time_is_named(lane_runner, monkeypatch, t
     durations.write_text(json.dumps(recorded))
     monkeypatch.setattr(lane_runner, "DURATIONS", durations)
     assert "neo4j: no recorded time in seconds.json" in lane_runner.overfull()
+
+
+def _gha_layer_caches(text: str) -> list[str]:
+    """The lines of a workflow or action that put image layers in the Actions cache (a buildx
+    cache-from or cache-to of type=gha, in a `with:` value or a `run:` script). A YAML comment is
+    skipped: it may name what it refuses."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#") and re.search(r"\btype=gha\b", line.split(" #")[0])
+    ]
+
+
+def test_the_guard_finds_a_gha_layer_cache_and_skips_a_comment():
+    assert _gha_layer_caches("    cache-to: type=gha,scope=x,mode=max\n") == [
+        "cache-to: type=gha,scope=x,mode=max"
+    ]
+    assert _gha_layer_caches("  run: docker buildx build --cache-from type=gha .\n") == [
+        "run: docker buildx build --cache-from type=gha ."
+    ]
+    assert _gha_layer_caches("    # no type=gha layer cache here\n") == []
+    assert _gha_layer_caches("    cache-to: type=registry,ref=r  # not type=gha\n") == []
+
+
+def test_no_workflow_or_action_keeps_image_layers_in_the_actions_cache():
+    """REQ-1989: no Docker image layers in the Actions cache, on any branch. The cluster lane's
+    type=gha cache (mode=max) was 4.49 GB of a 10 GB store that stood at 10.39 GB on 2026-12-24,
+    so other entries were evicted; and it never hit, a dispatched branch reading only its own
+    ref's entries and main's (release 522 run 51885713219 and nightly run 51940760688: no layer
+    CACHED, 689 s and 736 s spent writing the cache)."""
+    found = [
+        f"{path.relative_to(REPO)}: {line}"
+        for path in [*WORKFLOWS, *ACTIONS]
+        for line in _gha_layer_caches(path.read_text())
+    ]
+    assert found == []

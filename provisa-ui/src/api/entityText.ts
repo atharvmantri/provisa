@@ -16,7 +16,7 @@ import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-/** How a built-in text entity's type is handled (provisa/entities/text/ner.py HANDLINGS). */
+/** How a type of name found in text is handled (provisa/entities/text/ner.py HANDLINGS). */
 export const TEXT_SCAN_HANDLINGS = ["add", "review", "ignore"] as const;
 export type TextScanHandling = (typeof TEXT_SCAN_HANDLINGS)[number];
 
@@ -24,19 +24,20 @@ export const TEXT_SCAN_PLACEMENTS = ["server", "remote"] as const;
 export type TextScanPlacement = (typeof TEXT_SCAN_PLACEMENTS)[number];
 
 /**
- * REQ-2282 (amended 2026-12-02): one type the statistical model detects, a built-in text entity
- * of its own (provisa/entities/text/builtin.py).
+ * REQ-2282: one type of name the statistical model detects (provisa/entities/text/builtin.py).
  */
 export interface TextScanType {
   /** The type's key (person, organization, place, product, ...); value types are never listed. */
   type: string;
-  /** Its built-in text entity (text_person, ...). */
+  /** The key its names are recorded under (text_person, ...). */
   entity: string;
+  /** The entity its names are records of; null before its first name is added. */
+  own: string | null;
   /** The model's labels it gathers (place: GPE, LOC and FAC). */
   labels: string[];
   handling: TextScanHandling;
-  /** The table-based entity a mention also resolves against; null: none. */
-  resolve_against: string | null;
+  /** The table-based entities a mention also resolves against, in the order they are offered. */
+  resolve_against: string[];
 }
 
 export interface TextScanSettings {
@@ -68,9 +69,9 @@ export interface TextScanStatus {
   can_scan: boolean;
 }
 
-/** A name the statistical model found for a built-in text entity (GET /found-values). */
+/** A name the statistical model found (GET /found-values). */
 export interface FoundName {
-  /** Its built-in text entity (text_person, ...). */
+  /** Its type's key (text_person, ...). */
   entity: string;
   /** The name as its type's name rules normalize it: with the entity, what identifies it. */
   norm_value: string;
@@ -81,10 +82,53 @@ export interface FoundName {
   examples: string[];
   approved: boolean;
   rejected: boolean;
+  /** The name of its own type (normalized) it is an alias of. */
+  alias_of: string | null;
+  /** The table-based entities it was given to: a row of its own there, or an alias of `canonical`. */
+  resolved_to: { entity: string; canonical?: string }[];
+}
+
+/**
+ * REQ-2282 (amended 2026-12-26): what a steward makes of found names (provisa/entities/text/
+ * decisions.py): rows of their type, none, rows of each of `entities`, or aliases of `canonical`, a
+ * name of `entity`.
+ */
+export type FoundNameDecision =
+  | { decision: "keep" | "reject" }
+  | { decision: "add"; entities: string[] }
+  | { decision: "alias"; entity: string; canonical: string };
+
+/** What a name of one type may be given to. */
+export interface FoundNameChoices {
+  /** The entity the type's names are records of; null before its first name is added. */
+  own: string | null;
+  /** The entities its type resolves against, in order; only an open one takes a new row. */
+  against: { entity: string; open: boolean }[];
+  /** The decision a waiting name is expected to get; null where there is no settled answer. */
+  expected: FoundNameDecision | null;
+}
+
+/**
+ * REQ-2282 (amended 2026-12-27, NAME ALREADY TAKEN): a type whose names wait because a term of its
+ * plain name exists: a steward chooses once for it.
+ */
+export interface UndecidedType {
+  type: string;
+  /** Its key (text_place, ...). */
+  entity: string;
+  /** The type's plain name, which a term holds. */
+  name: string;
+  /** The name a separate term would take. */
+  separate: string;
+  /** The terms holding the name; one whose entity takes no new record is not open. */
+  terms: { term_id: number; name: string; domains: string[]; is_entity: boolean; open: boolean }[];
 }
 
 export interface FoundNames {
   can_decide: boolean;
+  /** By type key; a steward's only. */
+  choices: Record<string, FoundNameChoices>;
+  undecided: UndecidedType[];
   /** Names found in texts the reader may not read whole. */
   hidden_count: number;
   values: FoundName[];
@@ -106,7 +150,7 @@ export const fetchTextScanSettings = () =>
   call<TextScanSettings>("fetchTextScanSettings", "/admin/entity-text/settings");
 
 export const saveTextScanSettings = (body: {
-  types: { type: string; handling: TextScanHandling; resolve_against: string | null }[];
+  types: { type: string; handling: TextScanHandling; resolve_against: string[] }[];
   placement: TextScanPlacement;
   budget: number;
 }) =>
@@ -132,14 +176,24 @@ export const scanTextNow = () =>
 export const fetchFoundNames = () =>
   call<FoundNames>("fetchFoundNames", "/admin/entity-text/found-values");
 
-/** Approve each name, making it a row of its text entity, or reject it. */
+/** Decide each name, all of them or, where one is refused, none. */
 export const decideFoundNames = (
   items: { entity: string; norm_value: string }[],
-  approve: boolean,
+  decision: FoundNameDecision,
 ) =>
   changesTables(
     call<{ decided: number }>("decideFoundNames", "/admin/entity-text/found-values/decide", {
       method: "POST",
-      body: JSON.stringify({ items, approve }),
+      body: JSON.stringify({ items, ...decision }),
+    }),
+  );
+
+/** The entity the names of the type under `entity` are records of: the existing term's, or (null)
+ * a separate one's, named for its origin. */
+export const chooseTypeEntity = (entity: string, termId: number | null) =>
+  changesTables(
+    call<{ entity: string }>("chooseTypeEntity", "/admin/entity-text/types/choose", {
+      method: "POST",
+      body: JSON.stringify({ entity, term_id: termId }),
     }),
   );

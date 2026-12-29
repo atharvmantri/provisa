@@ -14,10 +14,10 @@ Phrase matching over the patterns the target's tag searches, then the statistica
 detections of the types the target uses, each handled by its setting (:mod:`.ner`). The model is
 needed only when a type is used: with every type ignored no model is loaded.
 
-A KNOWN ENTITY WINS OVER A GUESS (amended 2026-12-26). Where a text names a known entity (one that
-is no built-in text entity), nothing the model found on any of the same words is kept, whatever
-its score: neither its detection in this text, nor a name an earlier detection gave a built-in
-text entity, which is a pattern by now. So the known things are matched first, by themselves: a
+A KNOWN ENTITY WINS OVER A GUESS (amended 2026-12-26). Where a text names a known entity, nothing
+the model found on any of the same words is kept, whatever its score: neither its detection in this
+text, nor a name an entity holds only because a scan added it, which is a pattern by now
+(``Pattern.guess``). So the known things are matched first, by themselves: a
 guessed name, however long, never hides one. A term or a table named on the same words is no
 rival: it says what the text is about, not which record it names.
 """
@@ -28,16 +28,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from provisa.entities.text.builtin import is_builtin
 from provisa.entities.text.matcher import Detector, PhraseMatcher, dedupe
 from provisa.entities.text.ner import TextScanSettings, handle
-from provisa.entities.text.patterns import ENTITY, Pattern, PatternList
+from provisa.entities.text.patterns import ENTITY, PatternList
 from provisa.entities.text.scanner import Scanned
-
-
-def _guessed(pattern: Pattern) -> bool:
-    """Whether ``pattern`` is a name of a built-in text entity: one the model found."""
-    return pattern.key.entity is not None and is_builtin(pattern.key.entity)
 
 
 class Analyzer:
@@ -59,9 +53,9 @@ class Analyzer:
         found before."""
         held = self._matchers.get(names)
         if held is None:
-            listed = self._patterns.narrowed(names)
-            known = tuple(p for p in listed.patterns if not _guessed(p))
-            guessed = tuple(p for p in listed.patterns if _guessed(p))
+            listed = self._patterns.narrowed(self._settings.widened(names))
+            known = tuple(p for p in listed.patterns if not p.guess)
+            guessed = tuple(p for p in listed.patterns if p.guess)
             held = (
                 PhraseMatcher(replace(listed, patterns=known)),
                 PhraseMatcher(replace(listed, patterns=guessed)),
@@ -86,5 +80,11 @@ class Analyzer:
             return Scanned(tuple(dedupe(mentions)))
         assert self._detector is not None  # checked at construction
         detected = [d for d in self._detector.detect(text) if free(d.span)]
-        outcome = handle(detected, used, self._lookup)
+        outcome = handle(
+            detected,
+            used,
+            self._lookup,
+            self._settings.handling_of,
+            self._settings.given_to,
+        )
         return Scanned(tuple(dedupe([*mentions, *outcome.mentions])), tuple(outcome.proposals))

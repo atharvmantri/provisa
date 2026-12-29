@@ -12,10 +12,12 @@
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
+import { useEditorInsert } from "../lib/editorInsert";
 import { useBringDomains, useOutsideNames, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { useModelNames } from "../api/modelNames";
 import { sqlNames, type SqlRelation } from "../lib/queryNames/sql";
 import { outsideDomainsMarks } from "../components/explore/outsideDomainsMarks";
+import { closePendingCompletionOnBlur } from "../components/closePendingCompletionOnBlur";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
@@ -63,6 +65,7 @@ import {
 import { ViewModal } from "./sql/ViewModal";
 import type { Registration } from "./tables/draftTable";
 import { domainToSqlName } from "../naming";
+import { useViewDomains } from "../lib/viewDomains";
 import { timesOffered, withTimeTravel } from "./sql/timeTravelArgs";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 
@@ -76,6 +79,7 @@ const NO_STATEMENTS: StatementResult[] = [];
 export function SqlPage() {
   const { t } = useTranslation();
   const { checkedDomains, ensureDomainChecked } = useDomainFilter();
+  const viewDomains = useViewDomains();
   const navigate = useNavigate();
   const canCreateView = useCapability("create_view");
   const canRequestView = useCapability("query_development");
@@ -383,6 +387,7 @@ export function SqlPage() {
   const sqlExtensions = useMemo(
     () => [
       sqlLanguage,
+      closePendingCompletionOnBlur,
       outsideDomainsMarks(outside, (n) =>
         t("queryDomains.outside", { names: n.text, domain: n.domains.join(", ") }),
       ),
@@ -511,6 +516,8 @@ export function SqlPage() {
     });
     view.focus();
   }, []);
+  // REQ-2433: a query from Polly's answer is put in at this editor's cursor, and not run.
+  useEditorInsert("/sql", insertAtCursor);
 
   const toggleDomain = (d: string) =>
     setExpandedDomains((prev) => {
@@ -610,7 +617,14 @@ export function SqlPage() {
     if (payload.sql == null) return;
     const merged = mergeActive();
     // Handed SQL is machine-written: it arrives formatted, in a fresh tab.
-    const pretty = prettifySql(payload.sql);
+    let pretty = payload.sql;
+    try {
+      pretty = prettifySql(payload.sql);
+    } catch {
+      // By design, not a fallback (REQ-2433): SQL that does not parse (a statement from Polly's
+      // answer with a placeholder in it) cannot be formatted, so it opens exactly as written and
+      // the editor shows where it does not parse, as Prettify does.
+    }
     const tab = emptyTab(newTabId(), nextTabTitle(merged), pretty);
     setTabs([...merged, tab]);
     setActiveTabId(tab.id);
@@ -1023,6 +1037,7 @@ export function SqlPage() {
             {sqlReferencesMetrics && (
               <>
                 <Button
+                  data-changes="false"
                   size="compact-xs"
                   variant="default"
                   onClick={handleShowExpansion}
@@ -1031,6 +1046,7 @@ export function SqlPage() {
                   {t("sqlPage.showExpansion")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="compact-xs"
                   color="orange"
                   variant="light"
@@ -1094,6 +1110,7 @@ export function SqlPage() {
             metrics={metrics}
             sql={sqlText}
             onSqlChange={setSqlText}
+            domains={viewDomains}
             active={topTab === "canvas"}
           />
         </div>
@@ -1178,6 +1195,7 @@ export function SqlPage() {
                 running={running}
                 stopped={stopped}
                 resultError={resultError}
+                editorViewRef={editorViewRef}
                 noQuery={noQueryTab === activeTabId}
                 resultRedirect={resultRedirect}
                 resultRows={resultRows}

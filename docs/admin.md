@@ -309,40 +309,70 @@ mutation {
 
 ### Graph Source Registration
 
-Neo4j and SPARQL sources are registered via REST endpoints (not the GraphQL admin API):
+Register a Neo4j or SPARQL source and its tables with the admin GraphQL API, as the Sources and Register Table forms do. Each table carries the query that produces its rows.
 
 **Neo4j:**
 
-```bash
+```graphql
 # 1. Register the Neo4j source
-curl -X POST http://localhost:8001/admin/sources/neo4j \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "graph", "host": "neo4j", "port": 7474, "database": "neo4j"}'
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7473
+    database: "neo4j"
+    username: "reader"
+    password: "${secret:graph_password}"
+    federationHintsJson: "{\"use_https\": \"true\"}"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+}
+```
 
+`use_https` is the form's HTTPS checkbox. Left out, requests and the login they carry go over plain http. A source declared in the configuration takes it under `federation_hints`, or an `https://` address as its `base_url`, but not both.
+
+```graphql
 # 2. Preview a Cypher query (validates scalar projections)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/preview \
-  -H "Content-Type: application/json" \
-  -d '{"cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age"}'
-
-# 3. Register a table (runs preview+validate automatically)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "people", "cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age", "ttl": 300}'
+query {
+  neo4jPreview(
+    sourceId: "graph"
+    cypher: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+  ) {
+    rows
+    columns { name dataType }
+    error
+  }
+}
 ```
 
-**SPARQL:**
-
-```bash
-# 1. Register the SPARQL source
-curl -X POST http://localhost:8001/admin/sources/sparql \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "kg", "endpoint_url": "http://fuseki:3030/ds/sparql"}'
-
-# 2. Register a table (probes endpoint and infers columns)
-curl -X POST http://localhost:8001/admin/sources/sparql/kg/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "products", "sparql_query": "SELECT ?name ?category WHERE { ?p a :Product ; :name ?name ; :category ?category . }", "ttl": 600}'
+```graphql
+# 3. Register a table
+mutation {
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "people"
+    queryTemplate: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "age", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
+}
 ```
+
+**SPARQL:** the same calls with `type: "sparql"`, the endpoint URL as `host`, and a `SELECT` query as the table's `queryTemplate`. Its preview is `sparqlPreview(sourceId, query)`.
+
+An `updateSource` that changes the address or login moves every table already registered on the source. None is registered again.
 
 Once registered, tables appear in the GraphQL schema and are queryable like any other source.
 
@@ -473,7 +503,7 @@ The left panel lists every registered table in the `ops` domain, sorted by alias
 
 ### What tags are for
 
-A tag is a named label you apply to a table, column, source, role, row rule or other object. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
+A tag is a named label you apply to an object of the model: a source, domain, table, column, relationship, command, command output column, data product, glossary term, row rule, role, metric or agent, or a library document or one of its sections. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
 
 **Ad hoc workflows.** A workflow tag is an ordered set of steps, each carrying an assignee. Assigning the tag to an object puts the object at the first step. The assignee completes it and the object moves to the next. Steps record who acted, when and a note, so the history is the workflow's audit trail. Example: a `pending-steward-review` workflow with two steps, `open` then `reviewed`. Apply it to every table that lacks a domain owner. The Tags report shows each table at its current step and flags the overdue ones.
 
@@ -495,7 +525,7 @@ The `via` column says how the tag got onto the object. `assigned` means someone 
 
 Provisa computes the citation columns and the status each time you read the report and stores none of them. `citations_broken` counts cited sections that no longer exist. `citations_drifted` counts sections whose text changed after they were cited. `citation_missing` is true when the tag requires a citation and the assignment has none. `expired` is true once the expiry date has passed. A row with any of these, a `missing` row, or whose tag definition cites a section that changed, has the status `needs attention`, and `status_reason` lists why. Every other row is `clean`.
 
-You see a row exactly when the tag admin would show you that assignment. A tag on a table, column, relationship, command, data product or row rule needs every domain the object touches. A tag on a source needs one of the source's allowed domains, if it names any. A tag on a glossary term or a library document is read the way the term or document is. A tag on a row rule also needs the `access_config` right. A tag on a role needs `user_management`, unless the role is your own. A tag on a metric needs the metric's role list to name your role.
+You see a row exactly when the tag admin would show you that assignment. A tag on a table, column, relationship, command, data product or row rule needs every domain the object touches. A tag on a domain needs that domain. A tag on a source needs one of the source's allowed domains, if it names any. A tag on a glossary term or a library document is read the way the term or document is. A tag on a row rule also needs the `access_config` right. A tag on a role needs `user_management`, unless the role is your own. A tag on a metric needs the metric's role list to name your role.
 
 Group by `base_tag_id` to see each tag's quality, or by `domain_id` or `object_key` to see what needs attention there.
 

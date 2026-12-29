@@ -233,10 +233,10 @@ class Catalog:
 
     async def agent(self, name: str) -> dict[str, Any] | None:
         """An agent the viewer is entitled to."""
-        from provisa.core.repositories import agent as agent_repo
+        from provisa.agents import ask_your_data
         from provisa.entitlements.runtime import reaches_agent
 
-        found = await agent_repo.get(self._conn, name)
+        found = await ask_your_data.held(self._conn, name, self._state.roles)
         if found is None or not reaches_agent(self._state, self._viewer.role, found):
             return None
         uri = model_uri.agent_uri(self._org, found["domain_id"], found["name"])

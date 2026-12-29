@@ -74,6 +74,11 @@ KIND_DIRS: dict[str, str] = {
     "scheduled_triggers": "triggers",
 }
 
+#: The ``kind`` of a trigger that starts an agent (REQ-2471). It acts for the person who saved it,
+#: whoever saves it and however, so the tree holds none: a load brings none and leaves the
+#: environment's own as they are (``env_deploy``).
+AGENT_TRIGGER = "agent"
+
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
 COLUMN_RULE_KEYS: dict[str, str] = {"tag": "tag_id", "classification": "classification"}
 
@@ -243,7 +248,8 @@ def _assignments_for(
         carried["owner_role_id"] = row["role_id"]
         carried["owner_metric_name"] = row["metric_name"]
         carried["owner_agent_name"] = row["agent_name"]  # REQ-2465: an AGENT tag's, the agent's
-        carried["owner_domain_id"] = None
+        # REQ-1375 (amended 2026-12-08): a DOMAIN tag's file is the domain's (domain.yaml).
+        carried["owner_domain_id"] = row["domain_id"] if row["object_type"] == "domain" else None
         carried["owner_rule_tag_id"] = None
         if row["rls_rule_id"] is not None:
             # A ROW RULE tag is written where its rule is, beside it: the file of the rule's
@@ -310,7 +316,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 rls_by_domain.get(row["id"], []),
                 table="rls_rules",
             ),
-            tags=Child(  # REQ-2208: tags on the domain's row rules
+            tags=Child(  # the domain's own tags, and (REQ-2208) its row rules'
                 "at",
                 OWNER_KEYS,
                 tagged_by_domain.get(row["id"], []),
@@ -621,6 +627,8 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         (org.scheduled_triggers, "id"),  # REQ-1003: one file per trigger
     ):
         for row in await _rows(conn, table, schema):
+            if table is org.scheduled_triggers and row["kind"] == AGENT_TRIGGER:
+                continue  # REQ-2471: its person's own, never carried to another environment
             tree[kind_path(KIND_DIRS[table.name], row[key])] = entity(table.name, row)
 
     # REQ-2189: a saved ERD layout, its tables written as their paths -- a table's serial means

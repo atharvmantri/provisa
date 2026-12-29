@@ -131,7 +131,13 @@ def _mutation(db: Database):
 
 
 def _t(signal, ttl, **kw) -> TableTtl:
-    flags = dict(materialize=False, row_materialize=False, replicate=None, load_protected=None)
+    flags = dict(
+        materialize=False,
+        row_materialize=False,
+        replicate=None,
+        load_protected=None,
+        freshness_gate=None,
+    )
     flags.update(kw)
     return TableTtl("public", "orders", signal, ttl, **flags)
 
@@ -546,7 +552,9 @@ def test_source_lands_leaves_a_non_code_kind_to_the_kind_rule(monkeypatch):
 
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     assert source_lands("postgresql", {}) is False
-    assert source_lands("elasticsearch", {}) is True
+    assert source_lands("cassandra", {}) is True
+    # A built-in code source DuckDB attaches through its code host is read live (REQ-2487).
+    assert source_lands("elasticsearch", {}) is False
     assert source_lands("ingest", {}) is False
 
 
@@ -586,8 +594,10 @@ async def test_the_form_is_told_whether_a_kinds_tables_land(monkeypatch):
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     # DuckDB attaches postgresql and reads it in place; it has no connector for these.
     assert (await kinds.source_kind(None, "postgresql"))["tables_land"] is False
-    for kind in ("elasticsearch", "redis", "microsoft_365"):
+    for kind in ("cassandra", "redis", "microsoft_365"):
         assert (await kinds.source_kind(None, kind))["tables_land"] is True, kind
+    # Elasticsearch is a built-in code source DuckDB attaches live (REQ-2487).
+    assert (await kinds.source_kind(None, "elasticsearch"))["tables_land"] is False
     # A kind that owns no replica is read where it is written.
     assert (await kinds.source_kind(None, "ingest"))["tables_land"] is False
 
@@ -771,7 +781,7 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source_type", ["elasticsearch", "redis", "cassandra", "prometheus"])
+@pytest.mark.parametrize("source_type", ["redis", "cassandra", "prometheus"])
 @pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
 async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
     control_plane, monkeypatch, source_type, signal
@@ -795,6 +805,23 @@ async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
                 await landing_ttl_refusal(conn, "s", source=_s(signal, 300), table=_t(None, None))
                 is None
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
+async def test_an_elasticsearch_table_duckdb_reads_live_needs_no_landing_clock(
+    control_plane, monkeypatch, signal
+):
+    """REQ-2487: DuckDB reads an Elasticsearch source live through its built-in code source, so
+    a table saved under any signal without a cache_ttl is accepted: nothing lands."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
+    async with _db(control_plane, source_type="elasticsearch", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            assert await landing_ttl_refusal(conn, "s", table=_t(signal, None)) is None
 
 
 @pytest.mark.asyncio
@@ -1024,3 +1051,19 @@ def test_kind_lands_pins_code_and_builtin_types_per_engine(monkeypatch, engine_k
 
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
     assert kind_lands(kind) is lands
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "probe", "kafka"])
+@pytest.mark.parametrize("own", [True, False, None])
+async def test_a_tables_own_guarantee_is_saved_whatever_its_change_signal(
+    control_plane, signal, own
+):
+    """REQ-860: the guarantee is a setting a table may state; none is refused at save."""
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+
+    async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            table = _t(signal, 60, freshness_gate=own)
+            got = await landing_ttl_refusal(conn, "s", source=_s("ttl", None), table=table)
+    assert got is None

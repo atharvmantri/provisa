@@ -206,7 +206,7 @@ def test_a_table_a_copy_does_not_write_as_an_insert_does_takes_inserts(
     _cut, table, holds, monkeypatch
 ):
     written = _copied(monkeypatch)
-    with pytest.raises(Exception, match="invalid input syntax for type integer$"):
+    with pytest.raises(Exception, match="a value could not be converted$"):
         _load(_cut, _BAD, monkeypatch, table=table)
     assert _cut.sql(f"SELECT count(*) FROM {holds}") == [(0,)]
     _load(_cut, _GOOD, monkeypatch, table=table)
@@ -226,7 +226,7 @@ def test_a_connection_whose_load_failed_writes_the_next_one(pg):
         pools = SourcePool()
         await pools.add_driver("src", await pg.driver(), "postgres", made_at=0)  # one connection
         try:
-            with pytest.raises(Exception, match="invalid input syntax for type integer$"):
+            with pytest.raises(Exception, match="a value could not be converted$"):
                 await pools.now("a test").load("src", "public", "bulk_load", _COLUMNS, _BAD)
             await pools.now("a test").load("src", "public", "bulk_load", _COLUMNS, _GOOD)
         finally:

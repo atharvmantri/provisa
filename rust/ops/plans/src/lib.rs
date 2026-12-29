@@ -29,6 +29,7 @@ pub enum Stage {
     Sparql,
     Rest,
     JsonApi,
+    OData,
     Grpc,
     /// A GraphQL text parsed and validated, whatever its variables.
     GraphQlDocument,
@@ -54,6 +55,7 @@ impl Stage {
             "sparql" => Self::Sparql,
             "rest" => Self::Rest,
             "jsonapi" => Self::JsonApi,
+            "odata" => Self::OData,
             "grpc" => Self::Grpc,
             "graphql_document" => Self::GraphQlDocument,
             "generated-graphql" => Self::GeneratedGraphQl,
@@ -130,6 +132,9 @@ pub struct Kept<S> {
     /// closing, a replica's freshness bound): not served from then on. None when none is.
     pub valid_until: Option<SystemTime>,
     pub destination: Destination,
+    /// The registered tables and views it reads: a change of the rows held hot of one for every
+    /// read ends it (REQ-2404).
+    pub tables: Arc<[i64]>,
     /// The role's own statement limit (`max_query_time_ms`), when it has one.
     pub role_limit_ms: Option<u64>,
     pub served: S,
@@ -199,6 +204,7 @@ mod tests {
                 source_id: "s".into(),
                 pool: "s".into(),
             },
+            tables: [].into(),
             role_limit_ms: None,
             served: (),
             bytes: 0,
