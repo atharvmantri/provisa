@@ -153,6 +153,10 @@ _DERIVED = "(s.zones t JOIN (SELECT id AS k FROM s.zones) y ON y.k = t.id AND t.
 
 # A rule whose FROM holds a group beside an outer join -> the trips it keeps.
 _BESIDE_OUTER = {
+    f"id IN (SELECT w.id FROM {_NONE}, (s.trips t JOIN (SELECT id AS k FROM s.zones) y ON y.k = t.id)"
+    " AS g RIGHT JOIN s.zones w ON w.id = g.id)": [],
+    f"id IN (SELECT w.id FROM {_NONE}, (s.trips t JOIN (SELECT id AS k FROM s.zones) y ON y.k = t.id)"
+    " AS g FULL JOIN s.zones w ON w.id = g.id)": [],
     # a comma binds looser than the outer join after it
     f"id IN (SELECT w.id FROM {_NONE}, {_PAIR} RIGHT JOIN s.zones w ON w.id = t.id)": [],
     f"id IN (SELECT w.id FROM {_NONE}, {_PAIR} FULL JOIN s.zones w ON w.id = t.id)": [],
@@ -243,6 +247,14 @@ def test_a_join_by_shared_names_after_a_comma(pg, clickhouse, given, on_clickhou
         "sum(g.k) FROM (a RIGHT JOIN b ON b.k = a.id CROSS JOIN (SELECT id AS m FROM c) x) AS g",
         "count(g.m) FROM (a FULL JOIN b ON b.k = a.id CROSS JOIN (SELECT id AS m FROM c) x) AS g",
         "g.id, c.id FROM a NATURAL JOIN c, (a x JOIN b ON b.k = x.id) AS g",
+        "count(*) FROM (SELECT id FROM c WHERE id > 99) AS n, (a JOIN b ON b.k = a.id) AS g"
+        " RIGHT JOIN c ON c.id = g.id",
+        "sum(c.id) FROM (a JOIN b ON b.k = a.id) AS g RIGHT JOIN c ON c.id = g.id"
+        " CROSS JOIN (SELECT id AS m FROM c) AS x",
+        "count(*) FROM (SELECT id FROM c WHERE id > 99) AS n, (a JOIN b ON b.k = a.id) AS g"
+        " FULL JOIN c ON c.id = g.id",
+        "sum(c.id) FROM (a JOIN b ON b.k = a.id) AS g FULL JOIN c ON c.id = g.id"
+        " CROSS JOIN (SELECT id AS m FROM c) AS x",
     ],
 )
 async def test_a_group_beside_an_outer_join_reads_the_same_on_each_engine(
