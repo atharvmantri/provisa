@@ -216,14 +216,14 @@ async def test_each_index_is_recorded_built_by_name(control_plane):
     await _landed(db, ORDERS, landed)
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, _specs())
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     indexer = _Indexer()
     await ri.build_due(db, item, indexer)
     state = await _index_state(db, ORDERS)
     assert state["built"] == [s.name for s in _specs()] == indexer.built
     assert state["failed"] == {}
     async with db.acquire() as conn:
-        assert await ri.due(conn) == []
+        assert await ri.due(conn, lambda: "store-a") == []
 
 
 async def test_a_failed_index_is_kept_with_its_cause_and_the_rest_are_built(control_plane):
@@ -233,7 +233,7 @@ async def test_a_failed_index_is_kept_with_its_cause_and_the_rest_are_built(cont
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     indexer = _Indexer({pk.name: ri.DuplicateKey(["id"], "key (id)=(7) is duplicated")})
     await ri.build_due(db, item, indexer)
     state = await _index_state(db, ORDERS)
@@ -244,7 +244,7 @@ async def test_a_failed_index_is_kept_with_its_cause_and_the_rest_are_built(cont
     assert "key (id)=(7) is duplicated" in failed["error"]
     # Not retried by every pass: the next landing asks again.
     async with db.acquire() as conn:
-        assert await ri.due(conn) == []
+        assert await ri.due(conn, lambda: "store-a") == []
         record = await build_state.read(conn, ORDERS)
     assert record is not None and record.exists  # the landing stands
     # The record an operator's view is built from carries it (REQ-2015).
@@ -260,7 +260,7 @@ async def test_any_other_failure_is_kept_under_its_own_code(control_plane):
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     await ri.build_due(db, item, _Indexer({join.name: RuntimeError("store is away")}))
     failed = (await _index_state(db, ORDERS))["failed"][join.name]
     assert failed == {"error": "store is away", "code": ri.INDEX_FAILED, "columns": ["customer_id"]}
@@ -273,7 +273,7 @@ async def test_a_landing_mid_build_leaves_the_earlier_indexes_to_the_new_one(con
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, first, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     second = first + timedelta(seconds=5)
     indexer = _Indexer()
 
@@ -290,7 +290,7 @@ async def test_a_landing_mid_build_leaves_the_earlier_indexes_to_the_new_one(con
     state = await _index_state(db, ORDERS)
     assert state["for"] == second.isoformat() and state["built"] == [] and state["failed"] == {}
     async with db.acquire() as conn:
-        (again,) = await ri.due(conn)
+        (again,) = await ri.due(conn, lambda: "store-a")
     assert [s.name for s in again.specs] == [pk.name, join.name]
 
 
@@ -301,7 +301,7 @@ async def test_an_abandoned_build_records_nothing(control_plane):
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     await ri.build_due(db, item, _Indexer({pk.name: ri.IndexBuildAbandoned(pk.name)}))
     state = await _index_state(db, ORDERS)
     assert state["built"] == [] and state["failed"] == {}
@@ -528,7 +528,7 @@ async def test_a_landing_is_planned_from_the_model_store_into_the_state_store(
     )
     await replica_builds.plan_indexes(state, ORDERS, landed)
     async with state_db.acquire() as conn:
-        (due,) = await ri.due(conn)
+        (due,) = await ri.due(conn, lambda: "store-a")
     assert due.key == ORDERS
     assert [s.columns for s in due.specs] == [("id",), ("customer_id",)]
 
