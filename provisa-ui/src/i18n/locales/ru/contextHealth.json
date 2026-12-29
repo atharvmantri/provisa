@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Термины",
-    "termsAgentVisible": "Видимые агентам",
+    "termsAgentVisible": "Видимые ИИ",
     "termsFromData": "Утверждённые, с данными",
     "termsNoData": "Утверждённые, без данных",
     "termsDrafts": "Черновики на рассмотрении",

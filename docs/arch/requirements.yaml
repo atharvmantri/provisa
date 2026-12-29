@@ -10938,31 +10938,7 @@
   feature: cypher-and-graph-analytics-writes
   priority: MUST
   type: constraint
-  description: 'Relationships in Cypher cannot be written. They are derived from foreign-key joins in the
-    semantic layer, not stored edges. CREATE, SET, and DELETE cannot target relationship entities. Attempting
-    to write a relationship is a hard error at translation time. (Amended 2026-10-27, JUNCTION RELATIONSHIPS
-    ARE WRITABLE:) Maintainer 2026-10-27: a relationship backed by a registered junction table (REQ-1586)
-    is a row of that table, so Cypher writes it as one. CREATE of such a relationship between two matched
-    nodes inserts the junction row (its two keys and any properties given), DELETE of it deletes that row,
-    and SET of its properties updates that row; each is governed exactly like any other table write on the
-    junction table (write grants, row rules, masks, the role''s admission). A relationship backed by a foreign
-    key or by columns on one of its end tables stays read-only through Cypher, and writing one is refused
-    by name as before. The rule that write clauses never create new labels or relationship types (REQ-661)
-    is unchanged: only registered junction relationships are writable. (Amended 2026-10-27, JUNCTION WRITES
-    ARE CONSTRAINED:) Maintainer 2026-10-27: a junction write adds or removes an instance of a relationship
-    the model already declares; it never creates a new class of relationship. A CREATE naming a relationship
-    type the model does not register, or one registered between other labels than the two nodes it joins,
-    is refused by name at translation, as is any write that would need a new junction table. Both end nodes
-    must already exist (matched in the statement); a relationship write never creates its end nodes. The
-    junction write is governed as any write to that table (writable source, the role''s write grant, row
-    rules, masks, admission), and a write that would break the relationship''s declared keys or cardinality
-    is refused by name. (Amended 2026-10-27, A JUNCTION CREATE MAY END ON ROWS THE SAME STATEMENT CREATES:)
-    2026-10-28, maintainer decision: a governed junction CREATE may end on rows the same statement creates,
-    as a Neo4j client expects (CREATE (a:Person {...}) CREATE (b:Person {...}) CREATE (a)-[:KNOWS {...}]->(b)
-    RETURN a, b, k): the end rows and the junction row are written in one governed write, a generated key
-    is returned as the row''s identity, and RETURN after the CREATE answers the written rows. This replaces
-    ''a relationship write never creates its end nodes''; both ends must still be governed rows of the junction''s
-    end tables.'
+  description: 'Relationships in Cypher cannot be written. They are derived from foreign-key joins in the semantic layer, not stored edges. CREATE, SET, and DELETE cannot target relationship entities. Attempting to write a relationship is a hard error at translation time. (Amended 2026-10-27, JUNCTION RELATIONSHIPS ARE WRITABLE:) Maintainer 2026-10-27: a relationship backed by a registered junction table (REQ-1586) is a row of that table, so Cypher writes it as one. CREATE of such a relationship between two matched nodes inserts the junction row (its two keys and any properties given), DELETE of it deletes that row, and SET of its properties updates that row; each is governed exactly like any other table write on the junction table (write grants, row rules, masks, the role''s admission). A relationship backed by a foreign key or by columns on one of its end tables stays read-only through Cypher, and writing one is refused by name as before. The rule that write clauses never create new labels or relationship types (REQ-661) is unchanged: only registered junction relationships are writable. (Amended 2026-10-27, JUNCTION WRITES ARE CONSTRAINED:) Maintainer 2026-10-27: a junction write adds or removes an instance of a relationship the model already declares; it never creates a new class of relationship. A CREATE naming a relationship type the model does not register, or one registered between other labels than the two nodes it joins, is refused by name at translation, as is any write that would need a new junction table. Both end nodes must already exist (matched in the statement); a relationship write never creates its end nodes. The junction write is governed as any write to that table (writable source, the role''s write grant, row rules, masks, admission), and a write that would break the relationship''s declared keys or cardinality is refused by name. (Amended 2026-10-27, A JUNCTION CREATE MAY END ON ROWS THE SAME STATEMENT CREATES:) 2026-10-28, maintainer decision: a governed junction CREATE may end on rows the same statement creates, as a Neo4j client expects (CREATE (a:Person {...}) CREATE (b:Person {...}) CREATE (a)-[:KNOWS {...}]->(b) RETURN a, b, k): the end rows and the junction row are written in one governed write, a generated key is returned as the row''s identity, and RETURN after the CREATE answers the written rows. This replaces ''a relationship write never creates its end nodes''; both ends must still be governed rows of the junction''s end tables. (Amended 2026-12-29, maintainer: A MODEL''S RELATIONSHIP NAME DOES NOT CLOSE IT TO THE SESSION BETWEEN OTHER TABLES.) What a relationship CREATE or MERGE between two model nodes is, is decided by the relationship''s name and the two tables it joins, not by the name alone. Where the model has that name from the first table to the second, it is a write to the model as before: a row of the registered junction table, or refused by name when the relationship comes from a foreign key. Where the model has the name but not between those two tables, it is a session relationship (REQ-2176), kept in the graph session, never written to a source, and gone when the session ends; the answer says that it was kept in the session only. A read of that type returns the model''s relationships and the session''s, and each end stays the one model node it is: no copy or alias of it is made. This supersedes, here, the refusal of a type registered between other labels than the two nodes it joins and, in REQ-2176, the sentence that a CREATE of a model type between two model nodes is always a junction write. (Amended 2026-12-29, maintainer: A WRITE THE MODEL CAN HOLD UPDATES THE MODEL, ANY OTHER IS THE SESSION''S; FOREIGN KEYS TOO.) The maintainer''s principle: anything written on a model node that could update the model does update it, and otherwise it goes into the graph session. Maintainer, the same day: a write the model could hold and the role may not make becomes a session change too, instead of a refusal. It covers creating a node, creating a relationship and setting a column; the source is not touched, and the answer says that the change was kept in the session only because the role may not write there. A source that takes no writes is the same case. The session''s change is seen by that session alone. It never widens what the role reads: row rules, masks and hidden columns are judged on the source''s own values, never on the session''s. A statement that is wrong in itself (a value of the wrong type, an unknown column in a governed write) is still an error. So a relationship that comes from a foreign key is writable through Cypher. CREATE or MERGE of it between two model rows sets the key column on the row that holds the key, as a governed update of that row (write grant, row rules, masks, admission). When that row already points to this other row it is a no-op: it succeeds, writes nothing and counts no relationship created. When that row already points to a different row, the model cannot hold a second one, so the relationship is a session relationship (REQ-2176), nothing is overwritten, and the answer says it was kept in the session only. The same holds for a CREATE that gives the relationship properties, which a key column cannot hold, and for a join whose key would not name exactly the one row meant. DELETE of a relationship a foreign key gives clears the key column, and is refused by name where the column may not be empty. No write turns a foreign key into a junction table: that is a change of the model. This supersedes the statements above that a relationship backed by a foreign key is read-only through Cypher and that MERGE of one is refused, here and in REQ-2176. (Amended 2026-12-29, maintainer: A DELETE THE ROLE MAY NOT MAKE HIDES THE ROW IN THE SESSION.) The same rule holds for DELETE: a DELETE of a model node or relationship that the role may not make, or that the model cannot take (a source that takes no writes, a key column that may not be empty), hides it in that graph session only, and the answer says so. Every read of the session leaves it out: a match, a count, a path, and the relationships of a hidden node. The source keeps the row, every other session still reads it, and it is back when the session ends. DELETE of a node that still has relationships is an error without DETACH, as it is in Neo4j. Hiding tells a role nothing about a row it may not read. This supersedes, for a session, the refusal of a DELETE of a foreign-key relationship whose column may not be empty. (Amended 2026-12-29, maintainer: ALL WRITES ARE ALLOWED IN A SESSION.) Every write openCypher allows is allowed in a user''s graph session. What the role may write and the model can hold is written to the model; all others are kept as overlays of that session, and the answer says which were kept there and why. So no write is refused because the model has no place for it, because the role has no right to it or because of the form of the statement: the choice is made for each node, relationship and property written, not for the statement, and one statement may do both. REMOVE of a declared property empties its column where the role may write it and it may be empty, and otherwise removes it in the session. DETACH DELETE of a node whose relationships come from foreign keys is made in the model where each key column may be emptied and the role may write it, and otherwise hides the node and its relationships in the session. What is not valid openCypher is still an error. Nothing here widens what a role reads. (Amended 2026-12-29, maintainer: A VALUE THE SOURCE REFUSES IS KEPT IN THE SESSION TOO.) A write the role may make and the source refuses, because the value is not of the column''s type, a required column has no value or a constraint of the source is broken, is kept in that session as an overlay, as any other write the model cannot hold, and the answer says so with the source''s reason as the role may read it: it names no row or value the role may not read. A source that cannot be reached is not a refusal: that is an error, and nothing is kept. This supersedes the sentence above that a value of the wrong type is still an error.'
   use_case: Relationship immutability prevents accidental FK manipulation and keeps relationship metadata
     consistent with the declared join paths.
   code:
@@ -44761,129 +44737,8 @@
   priority: MUST
   type: constraint
   since: 2026-11
-  description: 'platform_admin is a purely control-plane role with ZERO data capabilities anywhere, including
-    root. All data-plane administration (members, invites, sources, tables, governance, querying) belongs
-    to org_admin, in every org including root. Bootstrap grants the claimant BOTH roles in root: org_admin
-    (root is their working org) and platform_admin (deployment operation: infra/engine settings, config
-    reload, org lifecycle, audited orphaned-org recovery grants). The platform_admin role''s capability
-    set drops the admin/superadmin data-wildcard capabilities; the platform_bypass does not bypass any data-plane
-    capability check, even in root. Demo/install config column visible_to lists must not name platform_admin
-    (a control-plane role cannot appear in data grants); they name org_admin, analyst, developer. Single-tenant:
-    one person holding both roles; the roles never merge because org_admin of root must not inherit deployment
-    powers when a second org appears. When an org''s administrators are unreachable, recovery runs through
-    the named, audited grant_org_admin operation: a platform_admin invoking it grants org_admin to a named
-    member of that org, written to that org''s audit trail, and revocable through the same operation. (Amended
-    2026-11-05, THREE LAYERS OF ADMINISTRATION:) Administration is three layers, each depending only on
-    the one below. The platform admin defines the physical infrastructure: regions, the nodes in them, each
-    organization''s stores and engines in its granted regions, [SUPERSEDED by REQ-1327, 2026-11-05 -- package
-    and container registries are the org''s, not the platform''s. Kept here for history; do not implement
-    against it.] mail providers and registries; [END SUPERSEDED BLOCK] it holds no data capability. The
-    org admin defines how the organization''s data is processed on that infrastructure: its sources above
-    all, and the placement and processing around them (a source''s or table''s region, [SUPERSEDED by REQ-1327,
-    2026-11-05 -- residency grants are access policy, the data steward''s. Kept here for history; do not
-    implement against it.] replicate and cache settings, residency grants), and who holds which role. [END
-    SUPERSEDED BLOCK] Specialized roles build on top: views, terms and relationships, triggers, fakes and
-    synthetic data, reports and quality checks, each holding only its own capabilities. Every admin page
-    belongs to one layer, and its settings are editable only by that layer''s role. (Amended 2026-11-05,
-    THE ORG ADMIN MANAGES LOAD:) Part of the org admin''s layer is managing load: understanding how freshness
-    and the other processing settings (live read, replicate, cache ttl, hot tables, load protection, live
-    concurrency caps, per-role rate limits and row caps) trade freshness against the load on sources and
-    the speed of answers, and setting them accordingly. (Amended 2026-11-05, WHERE THE UNCLEAR PAGES BELONG:)
-    Package and container registries belong to the org layer: they say how the org''s code sources are built.
-    AI models belong to the org layer: the org picks its vendor and model and pays with its own key. The
-    platform may open a debug-trace window for an organization as a whole, never for a named role or source
-    in it; tracing a named role or source is the org admin''s. The dashboard''s deployment component health
-    stays visible, read-only, to the org''s observability holders. Every page''s UI gate and its API gate
-    are the same right; a platform route requires the deployment check (platform settings and cross-org),
-    so a single-tenant org admin is never shown a platform page it cannot use; the platform admin keeps
-    only an organization''s lifecycle (create, suspend, tier, delete) and never edits its members, join
-    settings, branding or model branches. (Amended 2026-11-05, THE DATA STEWARD''S LAYER:) The data steward''s
-    job is how the data the org admin provided is used, what it means, and who may see it: registering tables,
-    naming, relationships, views and data products (use); terms, ontology, descriptions, tags and classification
-    (meaning); and what each role may see, through column grants, row rules, masks, fakes for sensitive
-    columns, sensitivity tags and residency grants on roles (access). The steward decides what a role may
-    see; the org admin decides who holds which role; neither does the other''s half. The org admin''s part
-    of residency is placement: a table''s or source''s home region. (Amended 2026-11-05, ROLES AND OUTBOUND
-    SYNCS ARE THE ORG ADMIN''S:) The org admin defines the roles (each role, its capabilities and its parents)
-    as well as who holds them; the data steward grants data access to those roles. The org admin also owns
-    the organization''s outbound data syncs: external catalogs and metadata export, and the other targets
-    the organization''s data or metadata is sent to. (Amended 2026-11-05, THE LAYERS ARE THE STANDARD ROLES''
-    DEFAULTS:) Within an organization the layers are a recommendation, carried by the standard roles'' default
-    capabilities (org_admin, data_steward and the specialized roles): what is enforced is capabilities,
-    so an organization may define its roles to group them differently. Each admin surface is therefore gated
-    by its own capability, never by a role name, so any role can be given it. The boundary between the platform
-    and an organization is not a recommendation: the platform admin holds no data capability and never acts
-    inside an organization''s data, members or model. (Amended 2026-11-05, THE PLATFORM DECIDES THE ORGS
-    AND THEIR ADMINS:) Beyond the infrastructure, the platform admin decides the organizations and their
-    org admins: it creates, suspends, tiers and deletes an organization, and appoints, replaces or removes
-    its org admins (inviting the first, or reassigning when one leaves). Every other member, role and setting
-    inside the organization is the organization''s. (Amended 2026-11-05, HOW THE PLATFORM APPOINTS ORG ADMINS:)
-    The platform admin invites an organization''s admin with an invitation whose role carries user_management
-    in that organization, checked by capability, never by role name; it may send no other invitation into
-    an organization. It replaces or removes an org admin by granting or revoking the role; removing the
-    person from the organization stays the organization''s decision. A debug-trace window over a whole organization
-    is the platform''s; listing, stopping and hinting a role or source window are the org admin''s in that
-    organization, and an org admin lists only its organization''s windows. (Amended 2026-11-05, triggers,
-    tag reads and residency grants:) Scheduled triggers (their page, create/update/delete/toggle, their
-    list and their import) ask query_development: a trigger runs a statement, and it may act only as roles
-    the caller holds. The tag list stays readable by every admin surface that shows tags, as model metadata;
-    changing tags keeps its own rights. A role''s data_residency capability is added or removed by the org
-    admin with the role (user_management); which regions it covers (its residency values) is set by the
-    steward and asks access_config. (Amended 2026-11-08, NAMING IS THE ORG''S; CDC GROUP IS THE DEPLOYMENT''S:)
-    Naming conventions are an org''s setting: the acting org''s convention reaches the naming module through
-    the compile context, not a process-wide value. Default sample size and the remote GraphQL row limit
-    are also an org''s. The CDC consumer group stays with the deployment: it is one Debezium receiver''s
-    identity for the process (maintainer 2026-11-08). (Amended 2026-11-08, ADMIN AND DOCS ARE IN THE USER
-    MENU:) Admin and Docs leave the top navigation for the user menu, below a divider after Profile, Settings
-    and What''s new; Admin is shown only to a caller with an admin right (maintainer 2026-11-08). (Amended
-    2026-11-08, NO SETTINGS ENTRY IN THE USER MENU:) The user menu has no Settings entry: Admin is the one
-    way into administration. (Maintainer 2026-11-08.) (Amended 2026-11-09, EACH PAGE ONE LAYER:) Maintainer
-    2026-11-09: the Redis and materialize-store panels are on a platform page; the Cache page opens to org_settings
-    or table_registration and shows each panel only to the right that holds it. The default lifetime of
-    a materialized view (materialized_views.default_ttl) is the platform''s. (Amended 2026-11-09, TABLE
-    REGISTRATION READS THE MATERIALIZED LIST:) Maintainer 2026-11-09: a role holding table_registration
-    reads the materialized view list and the materialize store information, limited as that list already
-    is to views over tables the caller can read, so the Cache page''s Materialized tab works for it. (Amended
-    2026-11-14, THE APP OPENS ON A PAGE THE ROLE HOLDS; A STEWARD DOES NOT REGISTER:) Maintainer 2026-11-14,
-    from the audit of the standard roles. (1) Opening the app goes to the first navigation page the acting
-    role holds the right for, as the Admin tab already does; no role lands on a refusal. (2) Every add,
-    delete and duplicate action is shown only to a role holding the right the server requires for that write,
-    and a page is gated on the right that governs it, never on another page''s right used as a shared gate.
-    (3) The earlier text saying a data steward registers tables, views and data products is withdrawn: a
-    steward governs meaning and access and does nothing operational (REQ-1944, REQ-2188). (Amended 2026-11-14,
-    THE GATES FOR VIEWS, METRICS AND COMMANDS; BULK ACTIONS; THE DOMAINS PICKER:) Maintainer 2026-11-14,
-    from the audit of the standard roles. (1) Views: the page and its authoring actions ask create_view;
-    a role holding only query_development may request a view, which queues for approval, and does not author
-    one directly; registering a view never asks table_registration. (2) Metrics: authoring asks create_view,
-    in the UI and on the server; a role reads the metrics granted to it. (3) Commands: authoring asks table_registration;
-    a role holding command_execution is shown a read-only list of the commands assigned to it; marking a
-    command read-safe has a control for a role holding access_config. (4) A bulk action bar is shown only
-    to a role holding the page''s write right; a term''s edit and delete are offered only where the server
-    would accept them. (5) Requests and My Secrets open to every member; a view request is decided by approve_view
-    and a relationship request by approve_relationship. (6) The Roles page opens with access_config or user_management
-    and its definition actions ask user_management; row rule actions ask masking_config; triggers ask query_development
-    throughout; data quality has a page on dq_read with actions on dq_rw, and its checks never ask table_registration.
-    (7) The Domains picker lists a domain only when the acting role can read at least one table in it. (Amended
-    2026-11-14, THE SANDBOX EXIT AND THE INVITE BUTTON:) Maintainer 2026-11-14. (1) In the Try it Out logout
-    dialog, Create Organization does what Log Out does: the sandbox account is deleted and the visitor signs
-    out, so their next sign-in has no organization and lands on organization setup. (2) The welcome dialog''s
-    invite button is shown only when the roles being acted as hold user_management. No control changes the
-    role picker on the member''s behalf. (Amended 2026-11-15, A QUERYING ROLE OPENS ON EXPLORE:) Maintainer
-    2026-11-15. A role that holds the query right opens the app on Explore. Every other role opens on its
-    first page in bar order, as before. (Amended 2026-11-16, DELETING AN ORGANIZATION AND GRANTING ORG ADMIN
-    NEED ORG ADMIN:) Maintainer 2026-11-16 (''both need org_admin''; relayed by the audit session). Deleting
-    an organization and granting the org_admin role are done only by an org_admin of that organization;
-    the user_management capability alone allows neither. (Amended 2026-11-16, REVOKING ORG_ADMIN NEEDS ORG_ADMIN,
-    AS GRANTING IT DOES:) Maintainer 2026-11-16. Revoking org_admin from a person needs org_admin, as granting
-    it does, so a holder of user_management alone cannot remove an organization''s administrators. The platform
-    administrator keeps the audited recovery of an organization''s administration. (Amended 2026-11-27 by the lead after verification. The 2026-11-05 text that the platform decides the orgs admins and replaces or removes them by granting or revoking the role is superseded by the 2026-11-16 amendment. Only an org_admin of that organization grants or revokes org_admin; the platform keeps only the audited recovery.) (Amended 2026-11-29, maintainer, supersedes A QUERYING ROLE OPENS ON EXPLORE) The app opens on Sources for every role that can see Sources, because the Explore schema page does not yet scale to large models. A role that cannot see Sources opens on its first page in bar order, as before. (Amended 2026-12-10, AN ORG TAKES ITS NAMING FROM ITSELF:) When a node builds an org other than its own, that org takes naming (domain_prefix, use_domains, convention, sql_convention) only from its own org settings, or the defaults when it sets none; it never inherits the building node''s config file, and building it leaves the node''s own conventions unchanged. The inheritance this requirement describes applies to the node''s own org only. One org is one schema on every node that builds it. (Amended 2026-12-12, EVERY ORG INCLUDING THE NODE''S OWN:) The node''s own org reads its naming from its own org settings like every other org. The config file''s naming is written to those settings when the org is seeded and when an administrator applies the file (REQ-1919); it is never read in their place. This supersedes the 2026-12-10 sentence that the node''s own org inherits the file''s naming. A command''s field name and the naming shown in the settings follow the same rule.'
-  use_case: Multi-tenant SaaS governance requires a hard boundary between the provider's control-plane
-    operations and customer data access. Unified role inheritance conflates recovery capability with standing
-    access and creates a silent backdoor that compliance frameworks (SOC 2, ISO 27001) cannot audit. Separation
-    of planes makes platform_admin's actions inside customer orgs explicit, audited, and revocable, turning
-    a standing privilege into a break-glass intervention available only through audit trails. Even in
-    single-tenant, keeping roles separate allows the platform to scale to multi-tenant without redesigning
-    role semantics.
+  description: 'platform_admin is a purely control-plane role with ZERO data capabilities anywhere, including root. All data-plane administration (members, invites, sources, tables, governance, querying) belongs to org_admin, in every org including root. Bootstrap grants the claimant BOTH roles in root: org_admin (root is their working org) and platform_admin (deployment operation: infra/engine settings, config reload, org lifecycle, audited orphaned-org recovery grants). The platform_admin role''s capability set drops the admin/superadmin data-wildcard capabilities; the platform_bypass does not bypass any data-plane capability check, even in root. Demo/install config column visible_to lists must not name platform_admin (a control-plane role cannot appear in data grants); they name org_admin, analyst, developer. Single-tenant: one person holding both roles; the roles never merge because org_admin of root must not inherit deployment powers when a second org appears. When an org''s administrators are unreachable, recovery runs through the named, audited grant_org_admin operation: a platform_admin invoking it grants org_admin to a named member of that org, written to that org''s audit trail, and revocable through the same operation. (Amended 2026-11-05, THREE LAYERS OF ADMINISTRATION:) Administration is three layers, each depending only on the one below. The platform admin defines the physical infrastructure: regions, the nodes in them, each organization''s stores and engines in its granted regions, [SUPERSEDED by REQ-1327, 2026-11-05 -- package and container registries are the org''s, not the platform''s. Kept here for history; do not implement against it.] mail providers and registries; [END SUPERSEDED BLOCK] it holds no data capability. The org admin defines how the organization''s data is processed on that infrastructure: its sources above all, and the placement and processing around them (a source''s or table''s region, [SUPERSEDED by REQ-1327, 2026-11-05 -- residency grants are access policy, the data steward''s. Kept here for history; do not implement against it.] replicate and cache settings, residency grants), and who holds which role. [END SUPERSEDED BLOCK] Specialized roles build on top: views, terms and relationships, triggers, fakes and synthetic data, reports and quality checks, each holding only its own capabilities. Every admin page belongs to one layer, and its settings are editable only by that layer''s role. (Amended 2026-11-05, THE ORG ADMIN MANAGES LOAD:) Part of the org admin''s layer is managing load: understanding how freshness and the other processing settings (live read, replicate, cache ttl, hot tables, load protection, live concurrency caps, per-role rate limits and row caps) trade freshness against the load on sources and the speed of answers, and setting them accordingly. (Amended 2026-11-05, WHERE THE UNCLEAR PAGES BELONG:) Package and container registries belong to the org layer: they say how the org''s code sources are built. AI models belong to the org layer: the org picks its vendor and model and pays with its own key. The platform may open a debug-trace window for an organization as a whole, never for a named role or source in it; tracing a named role or source is the org admin''s. The dashboard''s deployment component health stays visible, read-only, to the org''s observability holders. Every page''s UI gate and its API gate are the same right; a platform route requires the deployment check (platform settings and cross-org), so a single-tenant org admin is never shown a platform page it cannot use; the platform admin keeps only an organization''s lifecycle (create, suspend, tier, delete) and never edits its members, join settings, branding or model branches. (Amended 2026-11-05, THE DATA STEWARD''S LAYER:) The data steward''s job is how the data the org admin provided is used, what it means, and who may see it: registering tables, naming, relationships, views and data products (use); terms, ontology, descriptions, tags and classification (meaning); and what each role may see, through column grants, row rules, masks, fakes for sensitive columns, sensitivity tags and residency grants on roles (access). The steward decides what a role may see; the org admin decides who holds which role; neither does the other''s half. The org admin''s part of residency is placement: a table''s or source''s home region. (Amended 2026-11-05, ROLES AND OUTBOUND SYNCS ARE THE ORG ADMIN''S:) The org admin defines the roles (each role, its capabilities and its parents) as well as who holds them; the data steward grants data access to those roles. The org admin also owns the organization''s outbound data syncs: external catalogs and metadata export, and the other targets the organization''s data or metadata is sent to. (Amended 2026-11-05, THE LAYERS ARE THE STANDARD ROLES'' DEFAULTS:) Within an organization the layers are a recommendation, carried by the standard roles'' default capabilities (org_admin, data_steward and the specialized roles): what is enforced is capabilities, so an organization may define its roles to group them differently. Each admin surface is therefore gated by its own capability, never by a role name, so any role can be given it. The boundary between the platform and an organization is not a recommendation: the platform admin holds no data capability and never acts inside an organization''s data, members or model. (Amended 2026-11-05, THE PLATFORM DECIDES THE ORGS AND THEIR ADMINS:) Beyond the infrastructure, the platform admin decides the organizations and their org admins: it creates, suspends, tiers and deletes an organization, and appoints, replaces or removes its org admins (inviting the first, or reassigning when one leaves). Every other member, role and setting inside the organization is the organization''s. (Amended 2026-11-05, HOW THE PLATFORM APPOINTS ORG ADMINS:) The platform admin invites an organization''s admin with an invitation whose role carries user_management in that organization, checked by capability, never by role name; it may send no other invitation into an organization. It replaces or removes an org admin by granting or revoking the role; removing the person from the organization stays the organization''s decision. A debug-trace window over a whole organization is the platform''s; listing, stopping and hinting a role or source window are the org admin''s in that organization, and an org admin lists only its organization''s windows. (Amended 2026-11-05, triggers, tag reads and residency grants:) Scheduled triggers (their page, create/update/delete/toggle, their list and their import) ask query_development: a trigger runs a statement, and it may act only as roles the caller holds. The tag list stays readable by every admin surface that shows tags, as model metadata; changing tags keeps its own rights. A role''s data_residency capability is added or removed by the org admin with the role (user_management); which regions it covers (its residency values) is set by the steward and asks access_config. (Amended 2026-11-08, NAMING IS THE ORG''S; CDC GROUP IS THE DEPLOYMENT''S:) Naming conventions are an org''s setting: the acting org''s convention reaches the naming module through the compile context, not a process-wide value. Default sample size and the remote GraphQL row limit are also an org''s. The CDC consumer group stays with the deployment: it is one Debezium receiver''s identity for the process (maintainer 2026-11-08). (Amended 2026-11-08, ADMIN AND DOCS ARE IN THE USER MENU:) Admin and Docs leave the top navigation for the user menu, below a divider after Profile, Settings and What''s new; Admin is shown only to a caller with an admin right (maintainer 2026-11-08). (Amended 2026-11-08, NO SETTINGS ENTRY IN THE USER MENU:) The user menu has no Settings entry: Admin is the one way into administration. (Maintainer 2026-11-08.) (Amended 2026-11-09, EACH PAGE ONE LAYER:) Maintainer 2026-11-09: the Redis and materialize-store panels are on a platform page; the Cache page opens to org_settings or table_registration and shows each panel only to the right that holds it. The default lifetime of a materialized view (materialized_views.default_ttl) is the platform''s. (Amended 2026-11-09, TABLE REGISTRATION READS THE MATERIALIZED LIST:) Maintainer 2026-11-09: a role holding table_registration reads the materialized view list and the materialize store information, limited as that list already is to views over tables the caller can read, so the Cache page''s Materialized tab works for it. (Amended 2026-11-14, THE APP OPENS ON A PAGE THE ROLE HOLDS; A STEWARD DOES NOT REGISTER:) Maintainer 2026-11-14, from the audit of the standard roles. (1) Opening the app goes to the first navigation page the acting role holds the right for, as the Admin tab already does; no role lands on a refusal. (2) Every add, delete and duplicate action is shown only to a role holding the right the server requires for that write, and a page is gated on the right that governs it, never on another page''s right used as a shared gate. (3) The earlier text saying a data steward registers tables, views and data products is withdrawn: a steward governs meaning and access and does nothing operational (REQ-1944, REQ-2188). (Amended 2026-11-14, THE GATES FOR VIEWS, METRICS AND COMMANDS; BULK ACTIONS; THE DOMAINS PICKER:) Maintainer 2026-11-14, from the audit of the standard roles. (1) Views: the page and its authoring actions ask create_view; a role holding only query_development may request a view, which queues for approval, and does not author one directly; registering a view never asks table_registration. (2) Metrics: authoring asks create_view, in the UI and on the server; a role reads the metrics granted to it. (3) Commands: authoring asks table_registration; a role holding command_execution is shown a read-only list of the commands assigned to it; marking a command read-safe has a control for a role holding access_config. (4) A bulk action bar is shown only to a role holding the page''s write right; a term''s edit and delete are offered only where the server would accept them. (5) Requests and My Secrets open to every member; a view request is decided by approve_view and a relationship request by approve_relationship. (6) The Roles page opens with access_config or user_management and its definition actions ask user_management; row rule actions ask masking_config; triggers ask query_development throughout; data quality has a page on dq_read with actions on dq_rw, and its checks never ask table_registration. (7) The Domains picker lists a domain only when the acting role can read at least one table in it. (Amended 2026-11-14, THE SANDBOX EXIT AND THE INVITE BUTTON:) Maintainer 2026-11-14. (1) In the Try it Out logout dialog, Create Organization does what Log Out does: the sandbox account is deleted and the visitor signs out, so their next sign-in has no organization and lands on organization setup. (2) The welcome dialog''s invite button is shown only when the roles being acted as hold user_management. No control changes the role picker on the member''s behalf. (Amended 2026-11-15, A QUERYING ROLE OPENS ON EXPLORE:) Maintainer 2026-11-15. A role that holds the query right opens the app on Explore. Every other role opens on its first page in bar order, as before. (Amended 2026-11-16, DELETING AN ORGANIZATION AND GRANTING ORG ADMIN NEED ORG ADMIN:) Maintainer 2026-11-16 (''both need org_admin''; relayed by the audit session). Deleting an organization and granting the org_admin role are done only by an org_admin of that organization; the user_management capability alone allows neither. (Amended 2026-11-16, REVOKING ORG_ADMIN NEEDS ORG_ADMIN, AS GRANTING IT DOES:) Maintainer 2026-11-16. Revoking org_admin from a person needs org_admin, as granting it does, so a holder of user_management alone cannot remove an organization''s administrators. The platform administrator keeps the audited recovery of an organization''s administration. (Amended 2026-11-27 by the lead after verification. The 2026-11-05 text that the platform decides the orgs admins and replaces or removes them by granting or revoking the role is superseded by the 2026-11-16 amendment. Only an org_admin of that organization grants or revokes org_admin; the platform keeps only the audited recovery.) (Amended 2026-11-29, maintainer, supersedes A QUERYING ROLE OPENS ON EXPLORE) The app opens on Sources for every role that can see Sources, because the Explore schema page does not yet scale to large models. A role that cannot see Sources opens on its first page in bar order, as before. (Amended 2026-12-10, AN ORG TAKES ITS NAMING FROM ITSELF:) When a node builds an org other than its own, that org takes naming (domain_prefix, use_domains, convention, sql_convention) only from its own org settings, or the defaults when it sets none; it never inherits the building node''s config file, and building it leaves the node''s own conventions unchanged. The inheritance this requirement describes applies to the node''s own org only. One org is one schema on every node that builds it. (Amended 2026-12-12, EVERY ORG INCLUDING THE NODE''S OWN:) The node''s own org reads its naming from its own org settings like every other org. The config file''s naming is written to those settings when the org is seeded and when an administrator applies the file (REQ-1919); it is never read in their place. This supersedes the 2026-12-10 sentence that the node''s own org inherits the file''s naming. A command''s field name and the naming shown in the settings follow the same rule. (Amended 2026-12-29, maintainer: MATERIALIZING IS A RIGHT OF ITS OWN) Beside point (1) of the amendment of 2026-11-14, a view that is materialized also asks materialize_view, as REQ-2516 states.'
+  use_case: Multi-tenant SaaS governance requires a hard boundary between the provider's control-plane operations and customer data access. Unified role inheritance conflates recovery capability with standing access and creates a silent backdoor that compliance frameworks (SOC 2, ISO 27001) cannot audit. Separation of planes makes platform_admin's actions inside customer orgs explicit, audited, and revocable, turning a standing privilege into a break-glass intervention available only through audit trails. Even in single-tenant, keeping roles separate allows the platform to scale to multi-tenant without redesigning role semantics.
   code:
   - provisa/security/rights.py
   - provisa/api/admin/orgs_router.py
@@ -44956,22 +44811,13 @@
 
     '
   e2e: true
-  e2e_reason: platform_bypass scoping to control-plane only and role separation (platform_admin never
-    grants data access) are only verifiable end-to-end with real role resolution across both planes and
-    live audit trail writes. Single-tenant role non-merging is only verifiable when the second org appears.
+  e2e_reason: platform_bypass scoping to control-plane only and role separation (platform_admin never grants data access) are only verifiable end-to-end with real role resolution across both planes and live audit trail writes. Single-tenant role non-merging is only verifiable when the second org appears.
   related_reqs:
   - REQ-1297
   - REQ-1298
   - REQ-1303
   - REQ-1305
-  impact_note: 'Formalizes the settled design on 2026-07-29, correcting defective prior recordings in
-    REQ-1303 and REQ-1297. The platform/tenant separation (platform_admin = control-plane only, zero data
-    access anywhere including root; org_admin = all data-plane administration in every org) was the design
-    intent but was contradicted by recorded text ("platform_admin already holds every capability in every
-    org"). Amended REQ-1303 and REQ-1297 now state the separation correctly. REQ-1327 documents the full
-    refined constraint: capability-set changes (no admin/superadmin data wildcards), bootstrap dual-role
-    grant, visible_to lists never naming platform_admin, role non-merging in single-tenant. Invite-escalation
-    validation must ensure platform-level invites never resolve to org_admin (REQ-1298 area).'
+  impact_note: 'Formalizes the settled design on 2026-07-29, correcting defective prior recordings in REQ-1303 and REQ-1297. The platform/tenant separation (platform_admin = control-plane only, zero data access anywhere including root; org_admin = all data-plane administration in every org) was the design intent but was contradicted by recorded text ("platform_admin already holds every capability in every org"). Amended REQ-1303 and REQ-1297 now state the separation correctly. REQ-1327 documents the full refined constraint: capability-set changes (no admin/superadmin data wildcards), bootstrap dual-role grant, visible_to lists never naming platform_admin, role non-merging in single-tenant. Invite-escalation validation must ensure platform-level invites never resolve to org_admin (REQ-1298 area).'
   docs:
   - security.md
 - id: REQ-471
@@ -74359,7 +74205,7 @@
   priority: MUST
   type: behavioral
   target: 2026-Q4
-  description: 'One rule governs the deletion of every kind of object. An object has parts and dependents. Its parts are the things that exist only as part of it -- a table and its columns, the row filters defined on it, its replica, its cache entries -- and they are removed with it. Its dependents are other objects that refer to it -- a view that reads a table, a relationship that joins it, a role that lists a domain, a grant that names a role -- and a dependent blocks the deletion. A deletion names one object. While anything depends on it the deletion is refused, nothing is removed, and the operator is shown every dependent, named and linked to where it is removed or moved; the operator is responsible for that cleanup, through each object''s own action. A reference from an object to itself never blocks it. Dependents are chosen so that there is always something that can be deleted first. A relationship stands on its own and is removed before the tables it joins, so two tables related to each other are not a circle. The one way objects could block each other in a circle is views that read each other, and that is refused when a view is saved, since such views cannot be evaluated. So no legitimate circle exists and there is no deletion of several objects at once. If a damaged control plane nevertheless holds a circle, the deletion is refused and the members are named, so the operator can edit one of them. The parts and dependents of each kind are as follows: a source is blocked by its registered tables; a table or view is blocked by every relationship it takes part in and by the views, metrics and commands that read it, and takes its columns, its row filters, its tags and its data with it; a role is blocked by anyone who holds it and by every grant that names it, each listed with an action that removes the role from that grant; a data product is blocked by its members; a tag takes its assignments with it; an org secret is blocked by any source or configuration that names it; a domain is blocked by everything that refers to it (REQ-1917). Data held for a removed object is removed by background jobs. One function answers what depends on an object, and every deletion path and the refusal shown in the admin pages use it. The rule is checked in the model store (REQ-1919) and holds the same on every control plane; no deletion relies on a database cascade. Each deletion is recorded in the audit trail. Deleting several objects in one request is a possible future feature and is not part of this requirement. (History, 2026-10-02: earlier wordings of this requirement, written the same day and never built, let the operator name a set of objects, and then let a circle be removed whole on the operator''s approval. The maintainer replaced both with the rule above.) (Amended 2026-10-03, RULINGS PER KIND:) Every command and every webhook sits in a domain. A deletion of any kind goes through the guard. A row filter that names a column blocks dropping that column. (Amended 2026-12-12: no longer; dropping the column is CONSEQUENTIAL under REQ-1969, the row filter is flagged needs review and denies its rows until it is fixed.) An org secret is deleted only when no stored value names it; the encrypted authentication columns are searched in memory to answer that. An environment is retired only when nothing refers to it; a visitor''s `ephemeral_*` or `sandbox_*` environment takes its pinned accounts with it. The domain-policy switch is refused while a catalog exists.'
+  description: 'One rule governs the deletion of every kind of object. An object has parts and dependents. Its parts are the things that exist only as part of it -- a table and its columns, the row filters defined on it, its replica, its cache entries -- and they are removed with it. Its dependents are other objects that refer to it -- a view that reads a table, a relationship that joins it, a role that lists a domain, a grant that names a role -- and a dependent blocks the deletion. A deletion names one object. While anything depends on it the deletion is refused, nothing is removed, and the operator is shown every dependent, named and linked to where it is removed or moved; the operator is responsible for that cleanup, through each object''s own action. A reference from an object to itself never blocks it. Dependents are chosen so that there is always something that can be deleted first. A relationship stands on its own and is removed before the tables it joins, so two tables related to each other are not a circle. The one way objects could block each other in a circle is views that read each other, and that is refused when a view is saved, since such views cannot be evaluated. So no legitimate circle exists and there is no deletion of several objects at once. If a damaged control plane nevertheless holds a circle, the deletion is refused and the members are named, so the operator can edit one of them. The parts and dependents of each kind are as follows: a source is blocked by its registered tables; a table or view is blocked by every relationship it takes part in and by the views, metrics and commands that read it, and takes its columns, its row filters, its tags and its data with it; a role is blocked by anyone who holds it and by every grant that names it, each listed with an action that removes the role from that grant; a data product is blocked by its members; a tag takes its assignments with it; an org secret is blocked by any source or configuration that names it; a domain is blocked by everything that refers to it (REQ-1917). Data held for a removed object is removed by background jobs. One function answers what depends on an object, and every deletion path and the refusal shown in the admin pages use it. The rule is checked in the model store (REQ-1919) and holds the same on every control plane; no deletion relies on a database cascade. Each deletion is recorded in the audit trail. Deleting several objects in one request is a possible future feature and is not part of this requirement. (History, 2026-10-02: earlier wordings of this requirement, written the same day and never built, let the operator name a set of objects, and then let a circle be removed whole on the operator''s approval. The maintainer replaced both with the rule above.) (Amended 2026-10-03, RULINGS PER KIND:) Every command and every webhook sits in a domain. A deletion of any kind goes through the guard. A row filter that names a column blocks dropping that column. (Amended 2026-12-12: no longer; dropping the column is CONSEQUENTIAL under REQ-1969, the row filter is flagged needs review and denies its rows until it is fixed.) An org secret is deleted only when no stored value names it; the encrypted authentication columns are searched in memory to answer that. An environment is retired only when nothing refers to it; a visitor''s `ephemeral_*` or `sandbox_*` environment takes its pinned accounts with it. The domain-policy switch is refused while a catalog exists. (Amended 2026-12-29, lead, from fix/view-gate-reads-aliases: A READER IS FOUND BY ANY NAME IT USES.) What reads a table or a column is found by every name SQL may read it by: its registered name, its alias and its naming-convention name, in any letter case, for views, materialized views, metrics, row filters and agents'' queries alike. An alias counts only bare or qualified by the table''s own domain or schema. Two views that read each other by alias are a loop and the save is refused.'
   use_case: Refusing a deletion while something depends on the object keeps every removal a deliberate
     act, as a restricted foreign key does in a relational database. Choosing dependents so that something
     can always go first means the operator can always empty anything, one object at a time.
@@ -90138,22 +89984,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
   feature: product-tour-and-demos-named-demos
   priority: SHOULD
   type: behavioral
-  description: 'A capability demo, "Give an agent your data": can an AI agent be given a retailer''s order data and held
-    to what the person it acts for may see? Its data is the storefront demo''s order database (customers, orders, order
-    lines), reused as the demo''s own Postgres. Its surface is the MCP explorer, the developer''s view of exactly what an
-    outside agent sees over Provisa''s MCP server, its agent answering live (the sandbox''s model through OpenRouter). Two
-    roles: a West support agent reads the West''s customers and their orders, email addresses masked, and no order line;
-    the BI analyst reads every region, no email address, and a view of what each customer''s orders came to. Its tour:
-    the scenario, saying the explorer is the outside agent''s view and Polly the assistant for working in Provisa; the
-    customers table and its rules; as the support agent, a question about its region''s recent customers and how to
-    reach them (tool calls shown as they run, West rows only, emails masked); the explain of that answer''s run_sql call,
-    the statement the agent sent beside the statement that ran for the role, the row filter and mask governance added;
-    a question out of its reach (what each customer''s orders came to), which the agent declines; the analyst asking
-    the same question (other tables, rows and columns); and the Connect Claude Desktop panel, the same server for the
-    visitor''s own agent. The explorer gains what the tour needs: a run_sql call''s badge opens its explain
-    (/data/sql/explain as the explorer''s role), and three tour step kinds -- mcp (a question handed to the explorer,
-    awaited until answered), mcp_explain (the last run_sql call''s explain) and mcp_connect (the panel opened). On the
-    site''s demos page it is the "Give an agent your data" problem class.'
+  description: 'A capability demo, "Give an agent your data": can an AI agent be given a retailer''s order data and held to what the person it acts for may see? Its data is the storefront demo''s order database (customers, orders, order lines), reused as the demo''s own Postgres. Its surface is the MCP explorer, the developer''s view of exactly what an outside agent sees over Provisa''s MCP server, its agent answering live (the sandbox''s model through OpenRouter). Two roles: a West support agent reads the West''s customers and their orders, email addresses masked, and no order line; the BI analyst reads every region, no email address, and a view of what each customer''s orders came to. Its tour: the scenario, saying the explorer is the outside agent''s view and Polly the assistant for working in Provisa; the customers table and its rules; as the support agent, a question about its region''s recent customers and how to reach them (tool calls shown as they run, West rows only, emails masked); the explain of that answer''s run_sql call, the statement the agent sent beside the statement that ran for the role, the row filter and mask governance added; a question out of its reach (what each customer''s orders came to), which the agent declines; the analyst asking the same question (other tables, rows and columns); and the Connect Claude Desktop panel, the same server for the visitor''s own agent. The explorer gains what the tour needs: a run_sql call''s badge opens its explain (/data/sql/explain as the explorer''s role), and three tour step kinds -- mcp (a question handed to the explorer, awaited until answered), mcp_explain (the last run_sql call''s explain) and mcp_connect (the panel opened). On the site''s demos page it is the "Give an agent your data" problem class. (Amended 2026-12-29, lead, from fix/visible-to-ai-label:) The agent data demo''s title is ''Give an AI client your data''.'
   use_case: 'A developer deciding whether to put an AI agent on company data sees the agent held to its user''s role:
     another region''s rows and masked columns never reach it, and each answer shows the governed SQL that ran.'
   scenario: 'Given the agentdata demo started from its bundle
@@ -90538,214 +90369,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: catalog-and-discovery-warehouse-listings
   priority: MUST
   type: behavioral
-  description: 'A data product organises an access request. A role that can see a product but cannot read
-    its members requests the product; the request names the requesting role and the product and goes to
-    the product''s owner role. The owner role approves or declines it. Approval grants the requesting role
-    read on the product''s member tables, through the same grants a steward writes by hand (REQ-2154); declining
-    grants nothing. Requests and their outcomes are listed for the owner role and the requester, and the
-    grants an approval wrote are visible as ordinary grants. (Amended 2026-10-28, THE REQUEST NAMES ONE
-    OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155), and the request names
-    one of the user''s own roles, not Data buyer. Approval grants that role read on the member tables. That
-    role does not inherit Data buyer, so the sample masks and row rule targeted at Data buyer do not reach
-    it: acting as it, the user reads the members under its own grants, masks and row rules. (Amended 2026-10-28,
-    THE REQUEST NAMES ONE OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155),
-    and the request names one of the user''s own roles, not Data buyer. Approval grants that role read on
-    the member tables. That role does not inherit Data buyer, so the sample masks and row rule targeted
-    at Data buyer do not reach it: acting as it, the user reads the members under its own grants, masks
-    and row rules. (Amended 2026-10-28, AN ACCESS REQUEST NAMES A ROLE THAT EXISTS; A ROLE REQUEST COMES
-    FIRST:) A product request is one kind of access request: an access request names a role the requester
-    already holds and asks for read on a set of tables, and a product request''s tables are the product''s
-    members, approved by the product''s owner role. A requester with no suitable role (one holding only
-    Data buyer) first files a role request: a proposed role name, sent to a security admin or org admin,
-    whose approval creates the role and assigns it to the requester and grants nothing. A product request
-    may be drafted attached to a pending role request, but it is sent to the owner only once that role exists;
-    if the role request is declined, the draft ends. Each approver writes only what its own role may write:
-    the owner never creates roles. Later requests name the same role, so a buyer''s purchases accumulate
-    under it. A marketplace is then: give a person Data buyer, they request a role and then a product, and
-    once both are approved they query as that role. (Amended 2026-10-28, THE OWNER JUDGES THE ROLE''S BREADTH:)
-    An access request shows its approver the named role''s breadth: the users holding it (count and list)
-    and any rule that assigns it. Declining always carries a reason. One standard reason, the role is too
-    broad, declines and hands the requester a prefilled role request with this access request attached as
-    its draft, so the narrower path is one step. Other reasons are free text. Provisa does not judge breadth
-    itself; the approver does. (Amended 2026-10-28, REASONS, WITHDRAWAL, NOTIFICATIONS; OWNERS WRITE NO
-    SECURITY RULES:) Every role request and access request states its reason, required free text shown to
-    the approver. A requester may withdraw a pending request, and withdrawal ends it and any draft attached
-    to it. Approval of an access request writes only read grants on the tables: the approver never writes
-    masks, row rules or other security rules and cannot scope a grant; a narrower need is a narrower role,
-    which a security admin makes. Access is revoked through security, as any grant is; the request flow
-    adds no revocation of its own. Requests push notifications by email through Provisa''s outbound mail
-    (REQ-1330): a submitted request to the users holding the approving role (the product''s owner role for
-    an access request, security and org admins for a role request), and an approval, decline or withdrawal
-    to the requester and the approvers. The product page''s Your request strip (REQ-2181) is the in-app
-    view of the same requests. (Amended 2026-10-28, SUGGEST A PRODUCT FROM A LISTED TABLE:) A listed table
-    is not requested directly. A person who finds a listed table (REQ-2153) they need suggests a product:
-    the suggestion names the table, or several tables of the same domain, and states its reason. It goes
-    to the domain''s data product owners and data stewards, with an email notification. A steward builds
-    a product from it, adds the table to an existing product, or declines with a reason; the suggester sees
-    the outcome. Suggestions are counted per table, so a domain sees which listed tables are most wanted.
-    Listed means "it exists, ask us"; a product means "we commit to this". (Amended 2026-10-29, A REQUEST
-    NAMES ROLES AND COLUMNS:) Maintainer 2026-10-31: a person who sees a listed column asks for it directly:
-    an access request names a list of roles and a set of columns, for example from the listed metadata,
-    and needs no data product. Approval writes ordinary grants for those roles on those columns (REQ-2154),
-    so what was granted is visible as any grant is. A product request is the same request with the product''s
-    member columns. (Amended 2026-10-29, THE DATA STEWARD APPROVES A COLUMN REQUEST:) Maintainer 2026-10-31:
-    an access request for columns goes to the data steward of their domain, who approves or declines it.
-    A product request still goes to the product''s owner role. (Amended 2026-10-29, ONE FORM, TWO REQUESTS:)
-    Maintainer 2026-10-31: a request form offers the requester''s existing roles or a new role. Naming a
-    new role creates two requests from the one form: a role request to a holder of user_management (a data
-    steward and a security admin cannot create roles), whose approval creates the role, assigns it to the
-    requester and grants nothing; and a column request to the domain''s data steward, which waits on the
-    role request and ends if it is declined. (Amended 2026-10-29, APPROVING THE ROLE RELEASES THE COLUMN
-    REQUEST:) Maintainer 2026-10-31: the column request is held pending and names no role until the role
-    request is approved. That approval adds the new role to the column request and releases it to the data
-    steward. (Amended 2026-11-11, A PRODUCT LISTS THE ROLES IT IS GRANTED THROUGH:) [SUPERSEDED by REQ-2180
-    (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history;
-    do not implement against it.] Maintainer 2026-11-11. A data product names, when it is published, the
-    roles access to it may be granted through; by default that list is the viewer role. Approving a request
-    is picking one of them (the only one, when the list holds one, already picked), and the approval assigns
-    that role to the requester with entitlements built from the product itself -- its member tables and
-    columns -- so no one writes an entitlement list by hand. [END SUPERSEDED BLOCK] Masks, row rules and
-    anything else applied on read are defined up front, on the listed roles and the product, so what a consumer
-    gets is known before anyone asks. A product whose list is empty cannot be requested. (Amended 2026-11-11,
-    AN OPEN PRODUCT NEEDS NO APPROVAL:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11
-    -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer
-    2026-11-11. A product can be marked open: a request for it is granted at once, through its listed role
-    (viewer by default) with the entitlements built from the product, and recorded like any approval, with
-    no owner to wait for. [END SUPERSEDED BLOCK] It is meant for common reference data many people need,
-    such as the organisation structure. (Amended 2026-11-11, PRODUCT ACCESS COMES IN TWO SIZES:) [SUPERSEDED
-    by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept
-    here for history; do not implement against it.] Maintainer 2026-11-11, simplifying the entitlements
-    built from a product: there are two, and the approval (or the open grant) gives one of them -- the product''s
-    datasets, or its datasets with their data quality results and profiles. [END SUPERSEDED BLOCK] Masks,
-    row rules and anything else applied on read come from the listed role, defined up front. (Amended 2026-11-11,
-    OFFERS:) Maintainer 2026-11-11. Access to a data product is by offers. The product''s owner defines
-    its offers when publishing it; each offer is a role together with two choices, whether it includes the
-    product''s data quality results and whether it includes its profiles, and whether it is open. The default
-    offer is the viewer role with data quality results and without profiles. A requester bids for an offer;
-    the approver accepts or declines that offer as bid, never altering it; [SUPERSEDED by REQ-2180 (amended
-    2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no grant at all (REQ-2180,
-    REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against it.] an open offer is accepted
-    at once and recorded like any acceptance, with no one to wait for (meant for common reference data such
-    as the organisation structure) [END SUPERSEDED BLOCK]. Accepting assigns the offer''s role to the requester
-    with entitlements built from the product -- its datasets, with its data quality results and profiles
-    where the offer includes them -- so no one writes an entitlement list by hand. Masks, row rules and
-    anything else applied on read come from the offer''s role, defined up front. A product with no offers
-    cannot be requested. (Amended 2026-11-11, AN OFFER''S ROLE IS ONE ITS OWNER MAY GRANT:) Maintainer 2026-11-11.
-    A product owner can put in an offer only a role they have the right to grant: the role picker lists
-    only those, and saving an offer with any other role is refused by name. Rights can change after an offer
-    is published, so accepting a bid checks again that the one accepting may grant the offer''s role; [SUPERSEDED
-    by REQ-2180 (amended 2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no
-    grant at all (REQ-2180, REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against
-    it.] an open offer is checked against the right of the owner who published it, and while that right
-    is gone the offer is not accepted, its owner is told, and the offer is listed for review. [END SUPERSEDED
-    BLOCK] (Amended 2026-11-11, AN OFFER''S DATA IS FULL, A SAMPLE VIEW, OR SYNTHETIC:) Maintainer 2026-11-11.
-    Each offer gives one level of data: full (the product''s datasets); a sample, which is one or more views
-    that already exist in the model over the product''s datasets, named on the offer -- accepting it builds
-    entitlements on those views alone, never on the tables beneath them, so no query can widen the sample
-    past what the views express; or synthetic, the product''s shape served by the existing fake-data generator
-    (REQ-1494), with no real records. An offer''s data quality results and profiles stay its own choices;
-    a synthetic offer has no profiles. (Amended 2026-11-11, ONE DEFAULT OFFER:) Maintainer 2026-11-11. A
-    product starts with one offer and only one: the viewer role, the full data, with data quality results,
-    without profiles, not open. Any other offer is the owner''s to add. (Amended 2026-11-11, A SYNTHETIC
-    OFFER NEEDS A PROFILER ON EVERY DATASET:) Maintainer 2026-11-11. Synthetic data is generated from each
-    dataset''s profile (the Data Profiler, REQ-1934), so an offer of synthetic data can be saved only when
-    every dataset of the product has a profiler; one without is named in the refusal. If a dataset''s profiler
-    is later removed, the offer is not accepted, its owner is told, and the offer is listed for review.
-    (Amended 2026-11-11, CONTRACTS ARE DERIVED FROM THE OFFERS:) Maintainer 2026-11-11. An offer always
-    covers all of the product''s datasets, and accepting it gives its terms on each of them. The data contracts
-    are derived from the offers: for every offer, each dataset of the product has a contract that is that
-    offer''s terms applied to that dataset -- its schema as the offer''s role sees it (masked columns stated
-    as masked, row rules stated in words), its data level (the full dataset, the offer''s sample view over
-    it, or synthetic), the data quality promises (always stated; the offer decides whether its results can
-    be read), and its profiles where the offer includes them -- so the contracts are every contract the
-    product can give, and a requester reads the ones an offer would give before bidding. What is written
-    by hand is only what all of a product''s contracts share (owner, description, freshness and support
-    terms), entered once on the product. Changing an offer changes its contracts'' versions, and a change
-    that removes or masks a column is a breaking one. (Amended 2026-11-11, THE UI SHOWS CONTRACTS PER OFFER:)
-    Maintainer 2026-11-11. Where a product''s contracts are shown -- to its owner and to a requester --
-    they are shown per offer, not as one fixed list: the product lists its offers, and each offer opens
-    to the contracts it gives, one per dataset. (Amended 2026-11-11, AN OFFER''S DURATION DATES THE ENTRIES
-    IT ADDS:) Maintainer 2026-11-11. An offer can carry a duration. Accepting it when the requester already
-    holds the offer''s role adds the product''s entitlements to that grant as entries expiring after the
-    duration; when the requester does not hold the role, the role grant is made with them, and both end
-    after the duration. Without a duration nothing accepted expires. (Amended 2026-11-11, EXPIRY IS THE
-    LATEST OF ITS GRANTS:) Maintainer 2026-11-11. A person holds a role once, and an entitlement entry once;
-    when either is granted again (by an offer, an admin, any grant), its expiry becomes the latest of the
-    expiries that granted it, and no expiry is later than any date. An operator who needs a hard end on
-    some access makes a narrower role for it, which no offer grants. Revoking a grant removes what it alone
-    added; it does not bring an extended date back. Before a bid, an offer''s summary states any extension
-    accepting it would make ("extends your viewer role from 31 Dec to no end date"). (Amended 2026-11-11,
-    REQUESTS GO THROUGH HOOKS:) Maintainer 2026-11-11: no one would have Provisa grant roles and entitlements
-    on its own. Provisa defines access (offers, contracts, roles, masks, entitlements) and enforces it on
-    every query, whatever granted it; it does not decide grants. Bidding on an offer, requesting a role
-    or entitlements by any path (the UI, MCP, the API), and cancelling a contract each only fire an outbound
-    request hook, carrying who asks, the offer and its terms (role, data level, entries, duration), the
-    contract versions, the reason and an id that makes a repeat harmless. Whatever receives it decides,
-    and the decision returns through one inbound decision hook (the request id, accepted or declined, who
-    decided, when), which refuses a decision that does not match its request or comes from one who may not
-    grant the role. Where access is held by Provisa (no external identity provider), an accepted decision
-    is applied as an ordinary admin grant of exactly what was requested, attributed to the one who decided,
-    and a cancel as the matching ordinary removal; any elaborate cancel bookkeeping is the receiving system''s.
-    Where access is held by an identity provider, the decision only updates the request''s status, and the
-    grant arrives as claims once that system makes it. With no external identity provider, the default outbound
-    hook writes the request into Provisa''s own request queue, and the approver decides there, through the
-    same decision hook. An offer can be open only when its data is already public -- readable by every member
-    through a role every member holds, which is checked when it is marked open and refused naming what is
-    not public; an open offer is no request at all: the requester sees Query now, no hook fires, and if
-    the data stops being public the offer is flagged for review. (Amended 2026-11-11, A PROFILE SHOWN IS
-    SANITIZED:) Maintainer 2026-11-11. [SUPERSEDED by REQ-2180, 2026-11-11 -- the sections are summary rows
-    that expand in place, not tabs (THE PRODUCT PAGE IS SUMMARY ROWS). Kept here for history; do not implement
-    against it.] A product''s page has a Profile tab beside Offers, Quality, Lineage, Related and Requests.
-    [END SUPERSEDED BLOCK] Wherever a profile is shown -- on that tab, or as part of an offer that includes
-    profiles -- it is a sanitized profile: computed as the viewer''s role sees the data, so a masked or
-    PII-tagged column shows its statistics (type, null rate, distinct count) but none of its values, and
-    no profile shows a value its viewer could not read. (Amended 2026-11-11, EXPIRIES GO TO THE SAME HOOK:)
-    Maintainer 2026-11-11. An expiry is more data on the request: a requested duration or end date travels
-    in the request hook''s payload with the rest of what is asked, and is applied with the grant wherever
-    the grant is made. The expiring-soon and expired events (one setting, one run) are sent to the same
-    outbound hook, so whatever decides requests also hears what is about to end or has ended and can renew
-    it, by a new request, or let it go. (Amended 2026-11-11, AN EXPIRY IS A CANCEL THROUGH THE HOOK:) Maintainer
-    2026-11-11: Provisa cannot stop honouring anything the external identity provider is the authority for.
-    So an expiry is a cancel: when a grant or an entry reaches its date, the expiry run sends "cancel this
-    grant, expired" through the same outbound hook as any cancel, and the authority acts. With an external
-    identity provider, it decides, and Provisa enforces whatever its claims say. With none, the local default
-    applies an expiry cancel at once -- the date was agreed when the grant was made, so it needs no second
-    approval -- as the matching ordinary removal, attributed to the expiry; access ends within the run''s
-    interval. Provisa holds no separate read-time check of an expiry date. (Amended 2026-11-11, THE PRODUCT
-    PAGE IS SUMMARY ROWS:) Maintainer 2026-11-11, after reviewing another product''s data product page,
-    which shows every panel open with a header and subtitle each and reads as overwhelming. A product''s
-    detail is a short header (name, owner, domain, at most three facts: consumers, quality, freshness; and
-    its support contact) above one section per subject in a fixed order -- Offers, Quality, Profile, Lineage,
-    Related, Requests (owners only), Access (its ways in), Ask (suggested questions run as the reader''s
-    role) -- each collapsed to a one-line summary computed from its content, never typed, so the reader
-    scans every section''s state at once and expands one in place for detail. Offers is open at first. Sections
-    have no subtitles, and a graph is drawn only inside an expanded section. Each offer carries its terms
-    of use -- purpose, usage and limitations -- in prose, shown on its card and in its contract. (Amended
-    2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS:) Maintainer 2026-11-11. The request form
-    names who will approve it (the product''s owner, or the authority the request hook reaches); asks what
-    kind of consumer the request is for -- a person, a team, another data product, or an agent; asks its
-    purpose, prefilled from the offer''s stated usage and editable; shows the offer''s terms of use; and
-    is sent only once the requester agrees to them. (Amended 2026-11-11, QUALITY IS STATUS AND COUNTS, NOT
-    A SCORE:) Maintainer 2026-11-11: there is no single quality score for a product or dataset; a weighted
-    number hides which check failed and whether it matters for the reader''s use. Quality is summarised
-    per offer as the worst outcome of the checks its contract promises, how many passed and failed, the
-    failing checks named, and when they last ran (for example: 22 checks, 1 failing: customer_id unique,
-    checked 2h ago). Anywhere a sortable figure is wanted it is the plain count of promised checks passing
-    out of those promised. (Amended 2026-11-14, TERMS OF USE BELONG TO THE OFFER; THE ASK ROW IS THE OWNER''S
-    LIST:) Maintainer 2026-11-14. An offer''s purpose, usage and limitations are part of that offer''s contract;
-    a term the offer leaves empty shows the product''s text, which narrows ''entered once on the product''
-    to the product''s own description. An offer may state no terms of use: the bid form says so plainly
-    and the bid goes ahead. The Ask row''s questions are written by the product''s owner on the product,
-    each with an optional saved query, and run as the reader''s role. (Amended 2026-11-14, A CHANGED LIMITATION
-    IS BREAKING; A BID STATES A PURPOSE:) Maintainer 2026-11-14. (1) Changing an offer''s stated limitation
-    is a breaking change to its contract (next major version), because bidders agreed to the old text. (2)
-    A bid''s stated purpose is named ''purpose'' in storage, the API and the approval hook''s payload; ''reason''
-    is no longer used for it. (Amended 2026-11-16, A SAMPLE DECLARED IN A LOADED FILE IS CHECKED BY THE
-    BUILD AFTER THE LOAD:) Maintainer 2026-11-16. An offer declared in a configuration file is saved by
-    the load; its sample view is checked against the published build by the build that follows the load,
-    not by the load. A sample that does not hold is listed for review with the reason, as an offer whose
-    role is gone is, and does not fail the load. An offer saved through the API is checked against the published
-    build when it is saved, as before. (Amended 2026-11-23, maintainer, A PRODUCT PAGE PREVIEWS CONTRACTS AS THE ACTING ROLE:) On the product page, each offer''s contract (its columns, types and keys, read grants) is previewed as the caller''s current acting role, a meta role when the caller acts as a set of roles (for example Role: All), so the preview shows what that role reads; the contract a consumer is offered and accepts is still the one derived for the offer''s own role, and the page says which role the preview is read as. (Amended 2026-11-24 by the maintainer. An external system returns a decision through the decision hook signed with the organization''s hook secret (X-Provisa-Signature), carrying the decider and the decision time; Provisa verifies the signature and the decider''s authority, and refuses an unsigned, mis-signed or unauthorised decision by name. Signed-in callers decide through the same endpoint.) (Amended 2026-11-24 by the maintainer. A signed decision is accepted whatever its decided_at, since an external approval can arrive late and a decided request cannot be decided again.) (Amended 2026-11-24 by the maintainer. A table''s suggestion count shows as a badge on that table in the Tables page, seen by its domain''s stewards and owners, and opens that table''s suggestions.) (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2340.) (Amended 2026-11-27 after verification. The 2026-10-28 and 2026-10-29 texts in which an approver''s approval creates or grants a role directly are superseded by the 2026-11-11 REQUESTS GO THROUGH HOOKS amendment; role and column requests remain, sent and decided through the hooks.) (Amended 2026-12-20, maintainer, OFFERS ONLY ON A LIVE PRODUCT:) An offer can be made only on a published product, one whose status (REQ-1634) is live. While a product is a draft its page shows no + Offer control and the server refuses an offer created on it by API, by name of the rule. A product that becomes deprecated takes no new offers; offers already made and their contracts stand until the product is retired. (Amended 2026-12-20, maintainer accepted the recommended options, THE DEFAULT OFFER COMES WITH PUBLISHING:) A product''s default offer is created when the product is first published (its status becomes live), not when the product is created, so a draft has no offers. An offer already made may still be edited while its product is deprecated; only a new offer needs a live product.'
+  description: 'A data product organises an access request. A role that can see a product but cannot read its members requests the product; the request names the requesting role and the product and goes to the product''s owner role. The owner role approves or declines it. Approval grants the requesting role read on the product''s member tables, through the same grants a steward writes by hand (REQ-2154); declining grants nothing. Requests and their outcomes are listed for the owner role and the requester, and the grants an approval wrote are visible as ordinary grants. (Amended 2026-10-28, THE REQUEST NAMES ONE OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155), and the request names one of the user''s own roles, not Data buyer. Approval grants that role read on the member tables. That role does not inherit Data buyer, so the sample masks and row rule targeted at Data buyer do not reach it: acting as it, the user reads the members under its own grants, masks and row rules. (Amended 2026-10-28, THE REQUEST NAMES ONE OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155), and the request names one of the user''s own roles, not Data buyer. Approval grants that role read on the member tables. That role does not inherit Data buyer, so the sample masks and row rule targeted at Data buyer do not reach it: acting as it, the user reads the members under its own grants, masks and row rules. (Amended 2026-10-28, AN ACCESS REQUEST NAMES A ROLE THAT EXISTS; A ROLE REQUEST COMES FIRST:) A product request is one kind of access request: an access request names a role the requester already holds and asks for read on a set of tables, and a product request''s tables are the product''s members, approved by the product''s owner role. A requester with no suitable role (one holding only Data buyer) first files a role request: a proposed role name, sent to a security admin or org admin, whose approval creates the role and assigns it to the requester and grants nothing. A product request may be drafted attached to a pending role request, but it is sent to the owner only once that role exists; if the role request is declined, the draft ends. Each approver writes only what its own role may write: the owner never creates roles. Later requests name the same role, so a buyer''s purchases accumulate under it. A marketplace is then: give a person Data buyer, they request a role and then a product, and once both are approved they query as that role. (Amended 2026-10-28, THE OWNER JUDGES THE ROLE''S BREADTH:) An access request shows its approver the named role''s breadth: the users holding it (count and list) and any rule that assigns it. Declining always carries a reason. One standard reason, the role is too broad, declines and hands the requester a prefilled role request with this access request attached as its draft, so the narrower path is one step. Other reasons are free text. Provisa does not judge breadth itself; the approver does. (Amended 2026-10-28, REASONS, WITHDRAWAL, NOTIFICATIONS; OWNERS WRITE NO SECURITY RULES:) Every role request and access request states its reason, required free text shown to the approver. A requester may withdraw a pending request, and withdrawal ends it and any draft attached to it. Approval of an access request writes only read grants on the tables: the approver never writes masks, row rules or other security rules and cannot scope a grant; a narrower need is a narrower role, which a security admin makes. Access is revoked through security, as any grant is; the request flow adds no revocation of its own. Requests push notifications by email through Provisa''s outbound mail (REQ-1330): a submitted request to the users holding the approving role (the product''s owner role for an access request, security and org admins for a role request), and an approval, decline or withdrawal to the requester and the approvers. The product page''s Your request strip (REQ-2181) is the in-app view of the same requests. (Amended 2026-10-28, SUGGEST A PRODUCT FROM A LISTED TABLE:) A listed table is not requested directly. A person who finds a listed table (REQ-2153) they need suggests a product: the suggestion names the table, or several tables of the same domain, and states its reason. It goes to the domain''s data product owners and data stewards, with an email notification. A steward builds a product from it, adds the table to an existing product, or declines with a reason; the suggester sees the outcome. Suggestions are counted per table, so a domain sees which listed tables are most wanted. Listed means "it exists, ask us"; a product means "we commit to this". (Amended 2026-10-29, A REQUEST NAMES ROLES AND COLUMNS:) Maintainer 2026-10-31: a person who sees a listed column asks for it directly: an access request names a list of roles and a set of columns, for example from the listed metadata, and needs no data product. Approval writes ordinary grants for those roles on those columns (REQ-2154), so what was granted is visible as any grant is. A product request is the same request with the product''s member columns. (Amended 2026-10-29, THE DATA STEWARD APPROVES A COLUMN REQUEST:) Maintainer 2026-10-31: an access request for columns goes to the data steward of their domain, who approves or declines it. A product request still goes to the product''s owner role. (Amended 2026-10-29, ONE FORM, TWO REQUESTS:) Maintainer 2026-10-31: a request form offers the requester''s existing roles or a new role. Naming a new role creates two requests from the one form: a role request to a holder of user_management (a data steward and a security admin cannot create roles), whose approval creates the role, assigns it to the requester and grants nothing; and a column request to the domain''s data steward, which waits on the role request and ends if it is declined. (Amended 2026-10-29, APPROVING THE ROLE RELEASES THE COLUMN REQUEST:) Maintainer 2026-10-31: the column request is held pending and names no role until the role request is approved. That approval adds the new role to the column request and releases it to the data steward. (Amended 2026-11-11, A PRODUCT LISTS THE ROLES IT IS GRANTED THROUGH:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer 2026-11-11. A data product names, when it is published, the roles access to it may be granted through; by default that list is the viewer role. Approving a request is picking one of them (the only one, when the list holds one, already picked), and the approval assigns that role to the requester with entitlements built from the product itself -- its member tables and columns -- so no one writes an entitlement list by hand. [END SUPERSEDED BLOCK] Masks, row rules and anything else applied on read are defined up front, on the listed roles and the product, so what a consumer gets is known before anyone asks. A product whose list is empty cannot be requested. (Amended 2026-11-11, AN OPEN PRODUCT NEEDS NO APPROVAL:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer 2026-11-11. A product can be marked open: a request for it is granted at once, through its listed role (viewer by default) with the entitlements built from the product, and recorded like any approval, with no owner to wait for. [END SUPERSEDED BLOCK] It is meant for common reference data many people need, such as the organisation structure. (Amended 2026-11-11, PRODUCT ACCESS COMES IN TWO SIZES:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer 2026-11-11, simplifying the entitlements built from a product: there are two, and the approval (or the open grant) gives one of them -- the product''s datasets, or its datasets with their data quality results and profiles. [END SUPERSEDED BLOCK] Masks, row rules and anything else applied on read come from the listed role, defined up front. (Amended 2026-11-11, OFFERS:) Maintainer 2026-11-11. Access to a data product is by offers. The product''s owner defines its offers when publishing it; each offer is a role together with two choices, whether it includes the product''s data quality results and whether it includes its profiles, and whether it is open. The default offer is the viewer role with data quality results and without profiles. A requester bids for an offer; the approver accepts or declines that offer as bid, never altering it; [SUPERSEDED by REQ-2180 (amended 2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no grant at all (REQ-2180, REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against it.] an open offer is accepted at once and recorded like any acceptance, with no one to wait for (meant for common reference data such as the organisation structure) [END SUPERSEDED BLOCK]. Accepting assigns the offer''s role to the requester with entitlements built from the product -- its datasets, with its data quality results and profiles where the offer includes them -- so no one writes an entitlement list by hand. Masks, row rules and anything else applied on read come from the offer''s role, defined up front. A product with no offers cannot be requested. (Amended 2026-11-11, AN OFFER''S ROLE IS ONE ITS OWNER MAY GRANT:) Maintainer 2026-11-11. A product owner can put in an offer only a role they have the right to grant: the role picker lists only those, and saving an offer with any other role is refused by name. Rights can change after an offer is published, so accepting a bid checks again that the one accepting may grant the offer''s role; [SUPERSEDED by REQ-2180 (amended 2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no grant at all (REQ-2180, REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against it.] an open offer is checked against the right of the owner who published it, and while that right is gone the offer is not accepted, its owner is told, and the offer is listed for review. [END SUPERSEDED BLOCK] (Amended 2026-11-11, AN OFFER''S DATA IS FULL, A SAMPLE VIEW, OR SYNTHETIC:) Maintainer 2026-11-11. Each offer gives one level of data: full (the product''s datasets); a sample, which is one or more views that already exist in the model over the product''s datasets, named on the offer -- accepting it builds entitlements on those views alone, never on the tables beneath them, so no query can widen the sample past what the views express; or synthetic, the product''s shape served by the existing fake-data generator (REQ-1494), with no real records. An offer''s data quality results and profiles stay its own choices; a synthetic offer has no profiles. (Amended 2026-11-11, ONE DEFAULT OFFER:) Maintainer 2026-11-11. A product starts with one offer and only one: the viewer role, the full data, with data quality results, without profiles, not open. Any other offer is the owner''s to add. (Amended 2026-11-11, A SYNTHETIC OFFER NEEDS A PROFILER ON EVERY DATASET:) Maintainer 2026-11-11. Synthetic data is generated from each dataset''s profile (the Data Profiler, REQ-1934), so an offer of synthetic data can be saved only when every dataset of the product has a profiler; one without is named in the refusal. If a dataset''s profiler is later removed, the offer is not accepted, its owner is told, and the offer is listed for review. (Amended 2026-11-11, CONTRACTS ARE DERIVED FROM THE OFFERS:) Maintainer 2026-11-11. An offer always covers all of the product''s datasets, and accepting it gives its terms on each of them. The data contracts are derived from the offers: for every offer, each dataset of the product has a contract that is that offer''s terms applied to that dataset -- its schema as the offer''s role sees it (masked columns stated as masked, row rules stated in words), its data level (the full dataset, the offer''s sample view over it, or synthetic), the data quality promises (always stated; the offer decides whether its results can be read), and its profiles where the offer includes them -- so the contracts are every contract the product can give, and a requester reads the ones an offer would give before bidding. What is written by hand is only what all of a product''s contracts share (owner, description, freshness and support terms), entered once on the product. Changing an offer changes its contracts'' versions, and a change that removes or masks a column is a breaking one. (Amended 2026-11-11, THE UI SHOWS CONTRACTS PER OFFER:) Maintainer 2026-11-11. Where a product''s contracts are shown -- to its owner and to a requester -- they are shown per offer, not as one fixed list: the product lists its offers, and each offer opens to the contracts it gives, one per dataset. (Amended 2026-11-11, AN OFFER''S DURATION DATES THE ENTRIES IT ADDS:) Maintainer 2026-11-11. An offer can carry a duration. Accepting it when the requester already holds the offer''s role adds the product''s entitlements to that grant as entries expiring after the duration; when the requester does not hold the role, the role grant is made with them, and both end after the duration. Without a duration nothing accepted expires. (Amended 2026-11-11, EXPIRY IS THE LATEST OF ITS GRANTS:) Maintainer 2026-11-11. A person holds a role once, and an entitlement entry once; when either is granted again (by an offer, an admin, any grant), its expiry becomes the latest of the expiries that granted it, and no expiry is later than any date. An operator who needs a hard end on some access makes a narrower role for it, which no offer grants. Revoking a grant removes what it alone added; it does not bring an extended date back. Before a bid, an offer''s summary states any extension accepting it would make ("extends your viewer role from 31 Dec to no end date"). (Amended 2026-11-11, REQUESTS GO THROUGH HOOKS:) Maintainer 2026-11-11: no one would have Provisa grant roles and entitlements on its own. Provisa defines access (offers, contracts, roles, masks, entitlements) and enforces it on every query, whatever granted it; it does not decide grants. Bidding on an offer, requesting a role or entitlements by any path (the UI, MCP, the API), and cancelling a contract each only fire an outbound request hook, carrying who asks, the offer and its terms (role, data level, entries, duration), the contract versions, the reason and an id that makes a repeat harmless. Whatever receives it decides, and the decision returns through one inbound decision hook (the request id, accepted or declined, who decided, when), which refuses a decision that does not match its request or comes from one who may not grant the role. Where access is held by Provisa (no external identity provider), an accepted decision is applied as an ordinary admin grant of exactly what was requested, attributed to the one who decided, and a cancel as the matching ordinary removal; any elaborate cancel bookkeeping is the receiving system''s. Where access is held by an identity provider, the decision only updates the request''s status, and the grant arrives as claims once that system makes it. With no external identity provider, the default outbound hook writes the request into Provisa''s own request queue, and the approver decides there, through the same decision hook. An offer can be open only when its data is already public -- readable by every member through a role every member holds, which is checked when it is marked open and refused naming what is not public; an open offer is no request at all: the requester sees Query now, no hook fires, and if the data stops being public the offer is flagged for review. (Amended 2026-11-11, A PROFILE SHOWN IS SANITIZED:) Maintainer 2026-11-11. [SUPERSEDED by REQ-2180, 2026-11-11 -- the sections are summary rows that expand in place, not tabs (THE PRODUCT PAGE IS SUMMARY ROWS). Kept here for history; do not implement against it.] A product''s page has a Profile tab beside Offers, Quality, Lineage, Related and Requests. [END SUPERSEDED BLOCK] Wherever a profile is shown -- on that tab, or as part of an offer that includes profiles -- it is a sanitized profile: computed as the viewer''s role sees the data, so a masked or PII-tagged column shows its statistics (type, null rate, distinct count) but none of its values, and no profile shows a value its viewer could not read. (Amended 2026-11-11, EXPIRIES GO TO THE SAME HOOK:) Maintainer 2026-11-11. An expiry is more data on the request: a requested duration or end date travels in the request hook''s payload with the rest of what is asked, and is applied with the grant wherever the grant is made. The expiring-soon and expired events (one setting, one run) are sent to the same outbound hook, so whatever decides requests also hears what is about to end or has ended and can renew it, by a new request, or let it go. (Amended 2026-11-11, AN EXPIRY IS A CANCEL THROUGH THE HOOK:) Maintainer 2026-11-11: Provisa cannot stop honouring anything the external identity provider is the authority for. So an expiry is a cancel: when a grant or an entry reaches its date, the expiry run sends "cancel this grant, expired" through the same outbound hook as any cancel, and the authority acts. With an external identity provider, it decides, and Provisa enforces whatever its claims say. With none, the local default applies an expiry cancel at once -- the date was agreed when the grant was made, so it needs no second approval -- as the matching ordinary removal, attributed to the expiry; access ends within the run''s interval. Provisa holds no separate read-time check of an expiry date. (Amended 2026-11-11, THE PRODUCT PAGE IS SUMMARY ROWS:) Maintainer 2026-11-11, after reviewing another product''s data product page, which shows every panel open with a header and subtitle each and reads as overwhelming. A product''s detail is a short header (name, owner, domain, at most three facts: consumers, quality, freshness; and its support contact) above one section per subject in a fixed order -- Offers, Quality, Profile, Lineage, Related, Requests (owners only), Access (its ways in), Ask (suggested questions run as the reader''s role) -- each collapsed to a one-line summary computed from its content, never typed, so the reader scans every section''s state at once and expands one in place for detail. Offers is open at first. Sections have no subtitles, and a graph is drawn only inside an expanded section. Each offer carries its terms of use -- purpose, usage and limitations -- in prose, shown on its card and in its contract. (Amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS:) Maintainer 2026-11-11. The request form names who will approve it (the product''s owner, or the authority the request hook reaches); asks what kind of consumer the request is for -- a person, a team, another data product, or an agent; asks its purpose, prefilled from the offer''s stated usage and editable; shows the offer''s terms of use; and is sent only once the requester agrees to them. (Amended 2026-11-11, QUALITY IS STATUS AND COUNTS, NOT A SCORE:) Maintainer 2026-11-11: there is no single quality score for a product or dataset; a weighted number hides which check failed and whether it matters for the reader''s use. Quality is summarised per offer as the worst outcome of the checks its contract promises, how many passed and failed, the failing checks named, and when they last ran (for example: 22 checks, 1 failing: customer_id unique, checked 2h ago). Anywhere a sortable figure is wanted it is the plain count of promised checks passing out of those promised. (Amended 2026-11-14, TERMS OF USE BELONG TO THE OFFER; THE ASK ROW IS THE OWNER''S LIST:) Maintainer 2026-11-14. An offer''s purpose, usage and limitations are part of that offer''s contract; a term the offer leaves empty shows the product''s text, which narrows ''entered once on the product'' to the product''s own description. An offer may state no terms of use: the bid form says so plainly and the bid goes ahead. The Ask row''s questions are written by the product''s owner on the product, each with an optional saved query, and run as the reader''s role. (Amended 2026-11-14, A CHANGED LIMITATION IS BREAKING; A BID STATES A PURPOSE:) Maintainer 2026-11-14. (1) Changing an offer''s stated limitation is a breaking change to its contract (next major version), because bidders agreed to the old text. (2) A bid''s stated purpose is named ''purpose'' in storage, the API and the approval hook''s payload; ''reason'' is no longer used for it. (Amended 2026-11-16, A SAMPLE DECLARED IN A LOADED FILE IS CHECKED BY THE BUILD AFTER THE LOAD:) Maintainer 2026-11-16. An offer declared in a configuration file is saved by the load; its sample view is checked against the published build by the build that follows the load, not by the load. A sample that does not hold is listed for review with the reason, as an offer whose role is gone is, and does not fail the load. An offer saved through the API is checked against the published build when it is saved, as before. (Amended 2026-11-23, maintainer, A PRODUCT PAGE PREVIEWS CONTRACTS AS THE ACTING ROLE:) On the product page, each offer''s contract (its columns, types and keys, read grants) is previewed as the caller''s current acting role, a meta role when the caller acts as a set of roles (for example Role: All), so the preview shows what that role reads; the contract a consumer is offered and accepts is still the one derived for the offer''s own role, and the page says which role the preview is read as. (Amended 2026-11-24 by the maintainer. An external system returns a decision through the decision hook signed with the organization''s hook secret (X-Provisa-Signature), carrying the decider and the decision time; Provisa verifies the signature and the decider''s authority, and refuses an unsigned, mis-signed or unauthorised decision by name. Signed-in callers decide through the same endpoint.) (Amended 2026-11-24 by the maintainer. A signed decision is accepted whatever its decided_at, since an external approval can arrive late and a decided request cannot be decided again.) (Amended 2026-11-24 by the maintainer. A table''s suggestion count shows as a badge on that table in the Tables page, seen by its domain''s stewards and owners, and opens that table''s suggestions.) (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2340.) (Amended 2026-11-27 after verification. The 2026-10-28 and 2026-10-29 texts in which an approver''s approval creates or grants a role directly are superseded by the 2026-11-11 REQUESTS GO THROUGH HOOKS amendment; role and column requests remain, sent and decided through the hooks.) (Amended 2026-12-20, maintainer, OFFERS ONLY ON A LIVE PRODUCT:) An offer can be made only on a published product, one whose status (REQ-1634) is live. While a product is a draft its page shows no + Offer control and the server refuses an offer created on it by API, by name of the rule. A product that becomes deprecated takes no new offers; offers already made and their contracts stand until the product is retired. (Amended 2026-12-20, maintainer accepted the recommended options, THE DEFAULT OFFER COMES WITH PUBLISHING:) A product''s default offer is created when the product is first published (its status becomes live), not when the product is created, so a draft has no offers. An offer already made may still be edited while its product is deprecated; only a new offer needs a live product. (Amended 2026-12-29, lead, from fix/visible-to-ai-label: AN AI CLIENT IS NOT AN AGENT.) The choice under ''Requested for'' that names a program is ''An AI client''; the stored value stays agent. ''Agent'' in the product means an agent of REQ-2465; a program that connects is an AI client or an MCP client.'
   scenario: 'Given a role that sees product P but holds no grant on its member tables
     When it requests P and P''s owner role approves
     Then the role holds read grants on each member table of P and can query them
@@ -100891,3 +100515,151 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2467
   - REQ-2468
   - REQ-2473
+- id: REQ-2515
+  status: proposed
+  target: 2027-Q1
+  group: 5. Query Languages, Compilation & Operations
+  category: Cypher Query Frontend (Phase AU)
+  feature: cypher-and-graph-analytics-translation
+  priority: SHOULD
+  type: behavioral
+  value: Ask a graph question in standard SQL, from any SQL client or BI tool, and join its answer to your tables.
+  description: 'Maintainer 2026-12-29 (relates to REQ-347, REQ-348, REQ-351, REQ-1586, REQ-2135). SQL/PGQ, THE SQL STANDARD''S GRAPH QUERIES (ISO/IEC 9075-16), IS SERVED WHEREVER SQL IS. A GRAPH_TABLE (graph MATCH pattern COLUMNS (...)) in the FROM of a statement is a table of that statement: it can be joined, filtered, grouped and nested like any other, on every surface that takes SQL. (Claude, the detail the maintainer accepted:) (1) ONE BACK END: a front end parses the pattern into the graph IR of REQ-2135 that Cypher and SPARQL are lowered from, and the back end they share writes the SQL; there is no second translator. (2) THE MODEL IS THE GRAPH: the graph is offered ready made from the registered model by the mapping of REQ-351, a table a label, a registered relationship an edge, so nobody declares it; CREATE PROPERTY GRAPH is refused by name, saying so. (3) THE STANDARD''S OWN RULES: what a pattern matches, whether a path may use a relationship twice among it, follows SQL/PGQ and not Cypher; where PostgreSQL has the feature its names, types, errors and catalog are followed. (4) GOVERNED AS ANY READ: a label, relationship or property the role may not see is refused or left out as it is in SQL, and the statement is governed whole. (5) IT ONLY READS: writes and the graph session''s own objects stay with Cypher. (6) IN PARTS: fixed-length patterns first; then variable-length and shortest paths; what is not yet served is refused by name. (Amended 2026-12-29, maintainer: IT IS A POLYFILL.) "we don''t need to support 19 right now. We need a polyfill for this." PostgreSQL 19 was released without SQL/PGQ, so there is no PostgreSQL behaviour to follow, and no engine is asked to have the feature. Provisa writes GRAPH_TABLE out as ordinary joins before the statement reaches an engine, so it answers the same on every engine and source Provisa serves. The SQL/PGQ standard alone decides what a pattern matches; this replaces, in point (3), following PostgreSQL''s names, types, errors and catalog. No engine''s own graph feature is used. (Amended 2026-12-29, maintainer: LABELS ARE THOSE CYPHER FINDS.) A label in GRAPH_TABLE is a registered table, a domain, for every table of it, or an ontology Class, for the rows that belong to it; a row answers to its table''s label and to each Class it is in. As no graph is declared in SQL, a new label is made by defining a Class, never in a statement. (Amended 2026-12-29, maintainer: THE STANDARD FIRST, EXTENSIONS BESIDE IT.) "its fine if we add extensions - but it ought to support the PGQ standard." A statement written to SQL/PGQ means here what the standard says it means, and what the standard has is served, CREATE PROPERTY GRAPH, its labels and properties, and DROP PROPERTY GRAPH included; this replaces the refusal of CREATE PROPERTY GRAPH in point (2). What Provisa adds is named an extension in the docs and never changes what a standard statement means: the graph ready made from the model, a domain or an ontology Class as a label, and a path with no upper limit and no path mode, which stops at the operator''s depth limit. (Claude, the detail:) a declared graph is an object of the model in a domain, authored with the right that authors a view, and holds no data; reading it is judged by the rules of the tables beneath it, as a plain view is. Its labels are those its declaration gives, beside the extensions'' of the ready-made graph alone. A part of the standard not served yet is refused by name and listed in the docs.'
+  scenario: 'Given customers, products and a registered relationship purchased between them
+
+
+    When a SQL client selects from GRAPH_TABLE matching a customer who purchased a product, groups by customer and joins the answer to a regions table
+
+
+    Then the rows are those of the same joins written by hand
+
+
+    And the same statement answers over pgwire, HTTP and Flight SQL
+
+
+    Given a role with a row rule on customers and a mask on their name
+
+
+    When it runs the same statement
+
+
+    Then only its rows come back and the name is masked
+
+
+    When a statement declares CREATE PROPERTY GRAPH
+
+
+    Then it is refused by name, saying the model is already the graph
+
+    '
+  related_reqs:
+  - REQ-347
+  - REQ-348
+  - REQ-351
+  - REQ-1586
+  - REQ-2135
+- id: REQ-2516
+  status: accepted
+  target: 2027-Q1
+  group: 1. Access Governance & Security
+  category: Authorization
+  feature: roles-and-capabilities-platform-admins
+  priority: MUST
+  type: constraint
+  value: The person who releases data from its sources' rules is someone the organization chose to trust with that.
+  description: 'Maintainer 2026-12-29 (relates to REQ-366, REQ-434, REQ-1327, REQ-1531, REQ-1922, REQ-2155). MATERIALIZING A VIEW IS A RIGHT OF ITS OWN: materialize_view. "a view doesn''t sever rights updates - so an mv requires some trust." A plain view follows its sources'' rules as they change; a materialized view has only its own (REQ-1922), so whoever creates one releases data from its sources'' rules, and that is what the right means wherever it is described. The other choice, to treat a materialized view just like its contributors, was turned down: every reader would have to hold the rights of every contributor. (Claude, the detail the maintainer accepted:) (1) WHAT ASKS FOR IT: creating a materialized view, making an existing view materialized, and changing the query of a materialized view, on every way in; it is asked beside the right to author the view. (2) WITHOUT IT the save becomes a request (REQ-434), as a view''s does for an author without the view right, and it is decided by a holder of materialize_view. (3) DOMAINS: it holds in the domains the role is given, for the view''s own domain and for every table the view reads (REQ-1531). (4) WHO HOLDS IT AT FIRST: org_admin alone; an organization grants it to others. (5) NOT TOUCHED: plain views, and refreshing, reading or dropping a materialized view, or editing it without changing its query.'
+  scenario: 'Given a developer who holds create_view and not materialize_view
+
+
+    When they save a plain view
+
+
+    Then it is saved
+
+
+    When they save a materialized view, or make their view materialized
+
+
+    Then nothing is materialized and a request waits for a holder of materialize_view
+
+
+    Given a holder of materialize_view in the sales domain alone
+
+
+    When they materialize a view that reads a finance table
+
+
+    Then it becomes a request, as they do not hold the right in finance
+
+
+    Given an org admin
+
+
+    When they approve the request
+
+
+    Then the materialized view is created
+
+
+    Given a developer without materialize_view and a materialized view in their domain
+
+
+    When they change its description, or refresh it
+
+
+    Then it is done, and a change to its query becomes a request
+
+    '
+  related_reqs:
+  - REQ-366
+  - REQ-434
+  - REQ-1327
+  - REQ-1531
+  - REQ-1922
+  - REQ-2155
+- id: REQ-2517
+  status: accepted
+  target: 2027-Q1
+  group: 7. Result Delivery
+  category: Neo4j Export
+  feature: neo4j-compatibility-export
+  priority: SHOULD
+  type: behavioral
+  value: A Neo4j that people already use is kept up to date from the governed model, with no pipeline to write.
+  description: 'Maintainer 2026-12-29 (relates to REQ-713, REQ-2054). A NEO4J UPLOAD RUNS ON A SCHEDULE: "we should be able to trigger a neo4 upload on a schedule." (Claude, the detail:) (1) An upload is one more thing a trigger runs (REQ-2054), so it has the trigger''s schedule, its firing when a table changes, its role, owner, run record and load limits, and nothing of its own beside them. It can also be run by hand. (2) WHAT IS SENT is a saved Cypher query, whole, read through the governed read as the trigger''s role: rows, columns and masks are what that role is served. (3) WHERE TO is a registered Neo4j source, whose address and login are used; no second place holds a Neo4j password. (4) EACH RUN LEAVES THE TARGET MATCHING THE QUERY''S ANSWER: nodes and relationships are added or updated by their identity, and those an earlier run of the same upload wrote and the answer no longer holds are removed. What the upload did not write is never changed or removed. (5) A run that fails, is refused or passes the export''s limit is recorded as failed with its reason and removes nothing. (Amended 2026-12-29, maintainer: SEND EVERYTHING.) "could you schedule a (*)-[]-(*) to upload (or have an option to send ALL)?" An upload sends a saved query''s answer, as point (2) says, or EVERYTHING: every node, those with no relationship included, and every relationship of the graph the trigger''s role is served. (Claude, the detail:) everything is read one label and one relationship type at a time, never as one union, and in batches; points (3) to (5) hold as they do for a query. A label or type added to the model later is in the next run. A table that cannot be read whole, because it answers only a filtered read, is left out: it is named when the upload is saved and in each run''s record. A session''s own nodes and changes are not part of it. (Amended 2026-12-29, maintainer: SEND THE SESSION.) "also an option to send the session", and "a session is effectively a principal until he clears the graph - there really is no end to a session." An upload can also send a person''s graph session (REQ-2176): the nodes and relationships it made or changed, with the model nodes they touch. It can be sent by hand or on a schedule. A query or everything can be read as the session sees it, its changes included. (Claude, the detail:) whoever sets the schedule sends their own session and no one else''s, and it is read as that person. A scheduled run counts as use, so a session that is uploaded does not run out for lack of use. A run that finds the session gone, cleared or ended because the person''s rights changed, is recorded as failed with that reason and removes nothing.'
+  scenario: 'Given a saved Cypher query, a registered Neo4j source and a trigger that uploads the one to the other every hour
+
+
+    When the hour comes
+
+
+    Then the target holds the nodes and relationships of the query''s answer, with their properties, as the trigger''s role is served them
+
+
+    And the run is recorded on the trigger with how many were added, updated and removed
+
+
+    Given a row the query answered last time has been deleted at its source
+
+
+    When the upload runs again
+
+
+    Then its node is gone from the target
+
+
+    And a node that someone made in the target by hand is still there
+
+
+    Given the Neo4j server cannot be reached
+
+
+    When the upload runs
+
+
+    Then the run is recorded as failed with the reason, and nothing was removed
+
+    '
+  related_reqs:
+  - REQ-713
+  - REQ-2054
