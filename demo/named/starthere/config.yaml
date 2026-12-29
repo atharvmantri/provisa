@@ -735,6 +735,14 @@ metrics:
   visible_to:
   - data_steward
   - pet_analyst
+- name: adoption_inquiries
+  expression: SUM(CASE WHEN inquiries.inquiry_type = 'adoption' THEN 1 ELSE 0 END)
+  datatype: bigint
+  description: Number of inquiries that ask to adopt a pet
+  term: adoption inquiry
+  visible_to:
+  - data_steward
+  - pet_analyst
 data_products:
 - purpose: Pet health records — inventory and referral vets for care history
   domain_id: pet-store
@@ -786,6 +794,14 @@ glossary_terms:
   edges:
   - to: party
     rel_type: KIND_OF
+- name: veterinarian
+  approve: true
+  definition: "The full word for a vet: a practitioner of animal medicine the store refers a pet to."
+  domains:
+  - pet-store
+  edges:
+  - to: vet
+    rel_type: SYNONYM_OF
 - name: vet email
   approve: true
   definition: "The email address the store writes to a vet at; one address, one vet."
@@ -821,6 +837,23 @@ glossary_terms:
   approve: true
   definition: The share of adoption inquiries that end in an adoption.
   calculation_method: The adoption inquiries whose status is converted, divided by every adoption inquiry.
+  domains:
+  - pet-store
+  edges:
+  - to: adoption inquiry
+    rel_type: DERIVED_FROM
+# The adoption_inquiries metric reads what this term names, so the term reaches data (REQ-1387).
+- name: adoption inquiry
+  approve: true
+  definition: "An inquiry from a customer who wants to adopt the pet it is about."
+  domains:
+  - pet-store
+  edges:
+  - to: inquiry type
+    rel_type: VALID_VALUE_OF
+- name: inquiry type
+  approve: true
+  definition: "What a customer's inquiry is about: adopting the pet, or a general question."
   domains:
   - pet-store
 tag_assignments:
