@@ -22,6 +22,7 @@ import pytest
 from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
+from provisa.api.admin._table_ops import _build_columns_for_input
 from provisa.api.admin import domain_guard, schema_mutation, schema_mutation_ops
 from provisa.api.admin.types import ColumnInput
 from provisa.core.models import DERIVED_SOURCE_ID
@@ -80,6 +81,9 @@ async def author(plane, monkeypatch):  # noqa: F811
                 )
                 .values(masks=GONE)
             )
+    # From here a save's columns are built as they are served, each with its masks.
+    for module in (schema_mutation, schema_mutation_ops):
+        monkeypatch.setattr(module, "_build_columns_for_input", _build_columns_for_input)
     identity = types.SimpleNamespace(user_id="u", roles=["support"], acting_roles=["support"])
     return plane, info(identity)
 
@@ -179,7 +183,14 @@ async def test_a_view_made_before_and_registered_again_is_given_its_sources_mask
         assert await table_repo.delete(conn, (await conn.execute_core(found)).scalar_one())
     made = await schema_mutation_ops.register_table(info, _view(MASKED))
     assert made.success, made.message
-    assert (await _held(db))[1][0]["mask"] == GONE[0]["mask"]
+    stored = {
+        "type": "constant",
+        "value": "gone",
+        "pattern": None,
+        "replace": None,
+        "precision": None,
+    }
+    assert (await _held(db))[1][0]["mask"] == stored
     record = await _record(db)
     assert record is not None and record["masks"] == [["pg", "public", "orders", "status"]]
 

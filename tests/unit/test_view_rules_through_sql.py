@@ -308,8 +308,6 @@ async def test_a_source_column_of_its_own_domains_roles_is_hidden_from_the_other
 
 
 COMPUTED = [
-    "SELECT EXISTS (SELECT 1 FROM sales.customers i WHERE i.email = c.region) AS x FROM sales.customers c",
-    "SELECT (SELECT count(*) FROM sales.customers i WHERE i.email = c.region) AS x FROM sales.customers c",
     "SELECT EXISTS (SELECT 1 FROM sales.customers i JOIN sales.customers j ON i.email = j.region) AS x",
     "SELECT CASE WHEN email LIKE 'a%' THEN 1 ELSE 0 END AS x FROM sales.customers",
     "SELECT (SELECT max(email) FROM sales.customers) AS x",

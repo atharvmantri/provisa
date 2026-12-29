@@ -749,7 +749,7 @@ class _Lineage:
         scope = _Scope((), outer)
         rows = [
             [
-                self._expression(value, scope, ctes)
+                self._computed(self._expression(value, scope, ctes))
                 for value in (row.expressions if isinstance(row, exp.Tuple) else [row])
             ]
             for row in values.expressions
@@ -856,7 +856,7 @@ class _Lineage:
         """``found`` as the FROM item ``relation`` gives it: pivoted, and its columns named."""
         for pivot in relation.args.get("pivots") or []:
             self._account(pivot, queries=False)
-            found = _open(found.everything)
+            found = _open(self._computed(found.everything))
         alias = relation.args.get("alias")
         return self._renamed(found, alias) if isinstance(alias, exp.TableAlias) else found
 
@@ -889,6 +889,8 @@ class _Lineage:
         if isinstance(relation, exp.Table):
             if (command := _command_of(relation, self.commands)) is not None:
                 return self._command(relation, command, before, ctes)
+            if (read := self._given_arguments(relation)) is not None:
+                return read
             if not isinstance(relation.this, exp.Expr):  # ROWS FROM (...), or a form not known
                 held = (self._expression(e, before, ctes) for e in relation.iter_expressions())
                 return _open(self._unplaced(before).union(*held))
@@ -903,8 +905,8 @@ class _Lineage:
         of = relation.this if isinstance(relation, exp.Lateral) else relation
         if isinstance(of, exp.Unnest):  # its alias is no part of its value
             values = (self._expression(e, before, ctes) for e in of.expressions)
-            return _open(_NOTHING.union(*values))
-        found = self._expression(of, before, ctes)
+            return _open(self._computed(_NOTHING.union(*values)))
+        found = self._computed(self._expression(of, before, ctes))
         generated = isinstance(of, (exp.GenerateSeries, exp.ExplodingGenerateSeries))
         if not generated and next(of.find_all(exp.Column, exp.Query), None) is None:
             found |= {UNPLACED}  # its rows may be of a table named in no form known here
@@ -956,7 +958,21 @@ class _Lineage:
                     self._expression(query, before, ctes)
             self._account(call.this)
         columns = command.get("output_columns") or []
-        return _Relation(tuple(_Output(c["name"], frozenset(inputs)) for c in columns))
+        lineage = self._computed(frozenset(inputs))
+        return _Relation(tuple(_Output(c["name"], lineage) for c in columns))
+
+    def _computed(self, lineage: Lineage) -> Lineage:
+        """``lineage`` as that of a value computed from it."""
+        return lineage | {COMPUTED} if self.marked else lineage
+
+    def _given_arguments(self, relation: exp.Table) -> _Relation | None:
+        """The columns of the registered table or view ``relation`` reads with arguments, a search
+        table or one read at a time (REQ-1922), asked for ``marked``; None for any other."""
+        if not self.marked or not isinstance(relation.this, exp.Anonymous):
+            return None
+        named = {k: relation.args[k].copy() for k in ("db", "catalog") if relation.args.get(k)}
+        found = self._table(exp.Table(this=exp.to_identifier(relation.this.name), **named), {})
+        return None if UNPLACED in found.everything else found
 
     # --- names ---
 
@@ -1171,8 +1187,7 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
     ) -> _Relation:
         """The columns the select item ``item`` gives."""
-        computed = self.marked and not isinstance(item.unalias(), exp.Column)
-        lineage = frozenset({COMPUTED}) if computed else _NOTHING
+        lineage = _NOTHING if isinstance(item.unalias(), exp.Column) else self._computed(_NOTHING)
         if select.args.get("windows") and item.find(exp.Window) is not None:
             for window in select.args["windows"]:  # an item may name one: OVER w
                 for held in window.iter_expressions():
