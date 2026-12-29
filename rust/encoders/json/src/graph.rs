@@ -264,7 +264,7 @@ impl Rows {
 }
 
 /// Whether `cell` holds a list of exactly `n` entries, at any depth (`list_cap.at_ceiling`).
-fn holds_list_of(cell: &P, n: usize) -> bool {
+pub(crate) fn holds_list_of(cell: &P, n: usize) -> bool {
     match cell {
         P::Str(s) => matches!(s.first(), Some(b'[' | b'{')) && s.len() > 2 * n && json::holds_list_of(s, n),
         P::List(items) => items.len() == n || items.iter().any(|item| holds_list_of(item, n)),

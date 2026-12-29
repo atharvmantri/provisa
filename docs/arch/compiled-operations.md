@@ -524,7 +524,7 @@ PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 
 
 ## 8. The core and its fronts
 
-The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second and Cypher over HTTP the third. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
+The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second, Cypher over HTTP the third, SPARQL the fourth, REST the fifth, JSON:API the sixth and OData the seventh. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
 
 ### What the core does
 
@@ -668,6 +668,68 @@ What a SELECT of two variables over two rows, sent by GET, costs, server process
 | XML | 2.58 ms | 0.24 ms | 337 | 10417 |
 | CSV | 2.24 ms | 0.23 ms | 400 | 11060 |
 | TSV | 2.22 ms | 0.28 ms | 393 | 10321 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The REST front
+
+`GET /data/rest/{domain}/{table}` is read by `rust/ops/http_graphql/src/rest.rs` and served by the statement path SQL's, Cypher's and SPARQL's use (`sql.rs`). `provisa/api/http_rest.py` keeps a read, through the `ObservedStatement` they share `[code]`. `tests/unit/test_http_rest_adapter.py` sends each request to both paths and compares the answers and the audit records.
+
+**What is kept.** A table's rows, its groups (`groupBy`) or its aggregate (`aggregate`), when it is one statement on one PostgreSQL source by the DIRECT route, under the rules of the SQL front for its role, its session values and its row bound.
+
+- **Its name** is its path and its query string as it was sent, with the `filter` apart: that is named by its text without the values the read binds. So where the `filter` stands, and how it is escaped, name no other read.
+- **Its values.** A filter's value under `eq`, `neq`, `gt`, `gte`, `lt` or `lte` is bound when it reaches the statement as a parameter and nowhere else. Python finds out as it does for a value written in a GraphQL text: it lowers and compiles the request again with two other values in its place, by the endpoint's own lowering (`rest.generator.rest_read_graphql`). Both sides number the values by one reader, `rest_filter`. The values of `like` and `in`, `limit`, `offset`, `orderBy`, `fields` and `params` stay in the name.
+- **Its answer** is `{"data": ...}`: the rows as objects, or the aggregate's own object, by the writer Python calls (`json_encoder::surfaces`).
+- **Its span** names the query string of the request itself. The plan is kept from one caller's request, and holds none of that caller's values.
+
+**What stays Python's**, beyond the lists of section 7 and of the SQL front:
+
+| Request or read | Why |
+|---|---|
+| A write, a command under `/commands/`, HEAD | Not a table's read by GET |
+| An `Accept` of CSV, Parquet or Arrow, and a redirect | Another answer form |
+| `as_of` and `as_recorded` | Time travel is planned at each request |
+| A parameter the endpoint does not read (`domains`, `role`), or one sent twice | The middleware may read it, or Python takes the last |
+| A path or a parameter's name that is escaped, a byte that should have been, a `filter` that is not a JSON list of objects | Python reads it by rules of its own |
+| A read of a federated or an API source | Not one statement of PostgreSQL's |
+| An answer nesting a list as long as the role's row limit lets one be: a to-many relationship's rows, a group's (`includeNodes`) | It may have been cut (REQ-005), which Python says |
+| An answer of the response cache | The endpoint keeps no encoded form of it |
+
+What a read costs, server process only, on a macOS development host (2026-12-28), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it reads | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| Rows | 1.44 ms | 0.19 ms | 625 | 9522 |
+| Rows, a bound number in the filter | 1.62 ms | 0.21 ms | 574 | 10570 |
+| An aggregate | 1.05 ms | 0.14 ms | 843 | 11906 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The JSON:API and OData fronts
+
+`GET /data/jsonapi/{domain}/{table}` (and one resource, `/{id}` after it), and `GET /data/odata/{set}` (and a navigation, `{set}({key})/{name}`), are read by `rust/ops/http_graphql/src/whole.rs` and served by the same statement path. `provisa/api/http_documents.py` keeps a read, as `http_rest.py` does `[code]`. `tests/unit/test_http_documents_adapter.py` compares both paths.
+
+**What is kept.** A read of one statement, under the rules of the REST front: a page of resources with those it includes, one resource, an aggregate or groups; a page of an entity set with its expansions, or a navigation.
+
+- **Its name** is its target as it was sent, its path still escaped, and for OData the scheme and the `Host` too. The document's links repeat the query string, and OData's name the service by its scheme and host. So these reads bind no value: one that differs in a filter's value is kept apart.
+- **Its answer** is written by the document its router wrote it by (`json_encoder::Document`), which holds everything but the rows. Python's own answer is the same object given its batches, so there is one writer. It is written of all the rows at once, off the event loop when they hold more than 20,000 cells or 128 KB.
+
+**What stays Python's**, beyond the REST front's list:
+
+| Request or read | Why |
+|---|---|
+| `page[total]=true`, `$count` | Two statements |
+| `$top=0`, `$metadata`, the service document, `openapi.json` | No statement |
+| One resource, or a navigation, whose row is gone | Python answers 404 |
+| A read a replica's old copy may answer | The document says so before its rows |
+| An `Accept` or `Content-Type` of JSON:API's own type with a parameter, or an `Accept` that names any other type but `*/*` and `application/*` | Python negotiates it |
+
+What a read costs, server process only, on a macOS development host (2026-12-28), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it reads | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| JSON:API, a page with an included to-one resource | 1.55 ms | 0.15 ms | 538 | 7112 |
+| OData, a page with an expanded to-one row | 1.79 ms | 0.16 ms | 512 | 5877 |
 
 One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
 
