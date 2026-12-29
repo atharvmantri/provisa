@@ -141,6 +141,7 @@ function RowDetail({
       <Group gap="xs">
         {expanded !== null && (
           <Button
+            data-changes="false"
             size="xs"
             variant="default"
             onClick={onToggle}
@@ -227,6 +228,7 @@ function EdgeDetail({ graph, line }: { graph: HubGraph; line: InstanceEdge }) {
       {read?.more && (
         <Group>
           <Button
+            data-changes="true"
             size="xs"
             variant="default"
             onClick={() => readMore(read.edges)}

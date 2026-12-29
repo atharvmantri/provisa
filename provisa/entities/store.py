@@ -47,7 +47,6 @@ from provisa.entities.blocking import validate_keys
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
     DISCLOSURES,
-    KEY_ROLE,
     KINDS,
     SURVIVORSHIP,
     Entity,
@@ -365,7 +364,21 @@ def _entity_select():
 async def get_entity(conn: "Connection", name: str) -> dict | None:
     """The entity ``name`` with its term's definition, or None."""
     row = (await conn.execute_core(_entity_select().where(entities.c.name == name))).fetchone()
-    return None if row is None else _entity_row(row)
+    return None if row is None else await _with_live_canonical(conn, _entity_row(row))
+
+
+async def _with_live_canonical(conn: "Connection", entity: dict) -> dict:
+    """``entity`` with the canonical sources that hold a role for it now. REQ-2281: a canonical
+    source lapses with its role, as the role does when its column is grounded to another term, and
+    stands again once the role does."""
+    if entity["canonical"]:
+        from provisa.entities.groundings import canonical_columns
+
+        live = await canonical_columns(conn, entity["term_id"], entity["kind"])
+        entity["canonical"] = [
+            c for c in entity["canonical"] if (int(c["table_id"]), c["column_name"]) in live
+        ]
+    return entity
 
 
 async def list_entities(conn: "Connection") -> list[dict]:
@@ -375,7 +388,7 @@ async def list_entities(conn: "Connection") -> list[dict]:
             _entity_select().where(entities.c.retired.is_(False)).order_by(entities.c.name)
         )
     ).fetchall()
-    return [_entity_row(r) for r in rows]
+    return [await _with_live_canonical(conn, _entity_row(r)) for r in rows]
 
 
 async def resolve_no_longer_against(conn: "Connection", name: str, *, by: str | None) -> None:
@@ -657,10 +670,11 @@ async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) ->
     """REQ-2281 (amended 2026-12-01): canonical sources are name and identifier groundings of the
     entity, in precedence, each once. Anything else is refused by name. A keyed entity's one
     canonical source is its authoritative key (amended 2026-12-03), and nothing else."""
-    from provisa.entities.groundings import entity_kind, entity_sources
+    from provisa.entities.groundings import canonical_roles, entity_kind, entity_sources
 
-    keyed = await entity_kind(conn, name) == "keyed"
-    roles = (KEY_ROLE,) if keyed else ("name", "identifier")
+    kind = await entity_kind(conn, name)
+    keyed = kind == "keyed"
+    roles = canonical_roles(kind)
     sources = {
         (s["table_id"], s["column_name"]): s
         for s in await entity_sources(conn, name)

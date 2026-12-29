@@ -2488,6 +2488,15 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
     already imports ``provisa.pgwire._pipeline``; a pgwire import of ``provisa.api.flight.server``
     would create a mutual package dependency import-linter has no contract for today but the
     layering does not want)."""
+    from provisa.core.read_live import ReadNotLive, live
+
+    if live() and await _reads_row_level(state, plan.physical_tree):
+        # REQ-2471: a table replicated row by row is read from its row cache, whether the model
+        # answers the plan or not.
+        raise ReadNotLive(
+            "it reads a table replicated row by row, whose rows are read from its row cache, so "
+            "it cannot be read from the source itself"
+        )
     answers = answers_in_force(state)
     if answers is not None and not answers.asks_residency(plan):
         # REQ-2403: the model answers it: every table the plan reads is read live here, or from a

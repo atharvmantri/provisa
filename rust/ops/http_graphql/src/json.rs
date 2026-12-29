@@ -261,6 +261,15 @@ pub fn encoded(data: &[u8], count: usize) -> Option<Encoding<'_>> {
     rest.is_empty().then_some(Encoding { rows: rows?, parts })
 }
 
+/// A list of objects, each its names with their values' texts, slices of `text`; None for any other
+/// JSON, and for one Python reads otherwise.
+pub fn entries(text: &str) -> Option<Vec<Vec<(Cow<'_, str>, &str)>>> {
+    let mut at = Reader { text, at: 0 };
+    let list = at.value(0)?;
+    at.end()?;
+    items(list)?.into_iter().map(|entry| Reader { text: entry, at: 0 }.object(1)).collect()
+}
+
 fn segment(text: &str) -> Option<Segment<'_>> {
     let held = items(text)?;
     let string = |text| Reader { text, at: 0 }.string();

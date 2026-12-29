@@ -111,6 +111,7 @@ function MetricCanvasCard({
           {metric.name}
         </Text>
         <ActionIcon
+          data-changes="false"
           type="button"
           variant="transparent"
           size="xs"
@@ -134,6 +135,7 @@ function MetricCanvasCard({
         )}
         {metric.dimensions.map((dim) => (
           <Checkbox
+            data-changes="false"
             key={dim}
             size="xs"
             label={dimensionLabel(dim)}
@@ -179,7 +181,7 @@ type DrawnTable = SqlCanvasModel["tables"][number];
 /** Where an edit's new cards sit, told once the server has named them. */
 type PlaceAdded = (added: DrawnTable[]) => [alias: string, at: Point][];
 
-const cardHeight = (columns: number) => columnsTop(true) + columns * COL_ROW_H;
+const cardHeight = (rows: number) => columnsTop(true) + rows * COL_ROW_H;
 
 export function JoinCanvas({
   tables,
@@ -251,12 +253,14 @@ export function JoinCanvas({
     return () => window.removeEventListener("resize", measure);
   }, [active]);
   const drawnTables = useMemo(() => {
-    const held = (model === null ? [] : model.tables).flatMap((tb) => {
+    if (model === null) return [];
+    const held = model.tables.flatMap((tb) => {
       const tbl = tableById.get(tb.tableId);
-      return tbl ? [{ alias: tb.alias, group: tb.group, unjoined: tb.unjoined, tbl }] : [];
+      const expressions = model.expressions.filter((e) => e.alias === tb.alias);
+      return tbl ? [{ ...tb, tbl, expressions }] : [];
     });
     const placed = autoPlace(
-      held.map((d) => cardHeight(d.tbl.columns.length)),
+      held.map((d) => cardHeight(d.tbl.columns.length + d.expressions.length)),
       width,
     );
     return held.map((d, i) => {
@@ -269,7 +273,7 @@ export function JoinCanvas({
   const extent = useMemo(() => {
     const boxes = drawnTables.map((d) => ({
       right: d.x + CARD_W,
-      bottom: d.y + cardHeight(d.tbl.columns.length),
+      bottom: d.y + cardHeight(d.tbl.columns.length + d.expressions.length),
     }));
     return {
       width: Math.max(0, ...boxes.map((b) => b.right)) + MARGIN,
@@ -375,7 +379,7 @@ export function JoinCanvas({
       x: d.x,
       y: d.y,
       w: CARD_W,
-      h: cardHeight(d.tbl.columns.length),
+      h: cardHeight(d.tbl.columns.length + d.expressions.length),
     }));
     const aliases = routeAliases(route);
     const columns = route.tables.map((tb) => tableById.get(tb.tableId)?.columns ?? []);
@@ -611,6 +615,7 @@ export function JoinCanvas({
         {metric === null && (
           <Tip text={t("sqlJoinCanvas.onlyMatchesHelp")}>
             <Checkbox
+              data-changes="false"
               size="xs"
               label={t("sqlJoinCanvas.onlyMatches")}
               checked={onlyMatches}
@@ -872,6 +877,11 @@ export function JoinCanvas({
                         : d.alias
                     }
                     tbl={d.tbl}
+                    expressions={{
+                      rows: d.expressions,
+                      onRemove: (written) =>
+                        void edit({ op: "removeExpression", alias: d.alias, sql: written }),
+                    }}
                     onMove={(x, y) => setPositions((p) => new Map(p).set(d.alias, { x, y }))}
                     onRemove={() => void edit({ op: "removeTable", alias: d.alias })}
                     onStartConnect={(colName) => handleStartConnect(d.alias, colName)}

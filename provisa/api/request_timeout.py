@@ -137,7 +137,9 @@ async def serve_within_deadline(
         await send(message)
 
     try:
-        await app(scope, receive, checked_send)
+        # Bound here too, so that a wait of the route the deadline ended leaves it as the timeout.
+        with request_deadline.bound(deadline):
+            await app(scope, receive, checked_send)
     except Exception as exc:
         with shield.lock:
             shield.settle()

@@ -386,7 +386,7 @@ def _split_by_key(engine: Any, governed: str, key: tuple[str, ...] = ("id",)) ->
 
             keys = run(two.read, None) if two.read is not None else None
             out = [r for s, v in writes(two, keys) for r in run(s, v if keys is not None else None)]
-            return answer(two, out, None)[1]
+            return answer(two, out, None, keys)[1]
         finally:
             conn.rollback()
 
@@ -418,7 +418,7 @@ def _two_steps_on_duckdb(two: Any) -> list[tuple]:
         con.execute("CREATE UNIQUE INDEX customer_id ON sales.customer (id)")
         keys = run(two.read, None) if two.read is not None else None
         out = [r for s, v in writes(two, keys) for r in run(s, v if keys is not None else None)]
-        return answer(two, out, None)[1]
+        return answer(two, out, None, keys)[1]
     finally:
         con.close()
 

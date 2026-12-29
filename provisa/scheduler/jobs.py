@@ -979,13 +979,16 @@ def unschedule_org(scheduler: "AsyncIOScheduler | None", org_id: str) -> int:  #
 
 
 async def reap_demo_sandboxes() -> None:  # REQ-2006
-    """Delete the demo sandboxes no request has reached for ``sandbox.idle_ttl`` seconds. Run by
-    the sandbox tier, the one process that opens their files."""
+    """Delete the demo sandboxes no request has reached for ``sandbox.idle_ttl`` seconds, and the
+    visits kept long enough (demo_visits.KEPT). Run by the sandbox tier, the one process that opens
+    their files."""
     from provisa.api.demo_sandbox import reap_expired
+    from provisa.api.demo_visits import forget_old
 
     reaped = await reap_expired()
     if reaped:
         logger.info("demo sandboxes reaped: %s", ", ".join(reaped))
+    await forget_old()
 
 
 async def queue_late_demo_templates() -> None:  # REQ-2049

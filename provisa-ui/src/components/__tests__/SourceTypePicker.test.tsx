@@ -255,6 +255,31 @@ describe("SourceTypePicker", () => {
     });
   });
 
+  it("counts on the All chip every type All lists, as the category chips count theirs", async () => {
+    render(
+      <SourceTypePicker
+        opened
+        onClose={vi.fn()}
+        // Kafka stands in two categories, so All lists it twice.
+        groups={[...GROUPS, { group: "NoSQL", items: [{ value: "kafka", label: "Kafka" }] }]}
+        value=""
+        onPick={vi.fn()}
+      />,
+    );
+    const list = await screen.findByTestId("source-type-picker-body");
+    expect(list.querySelectorAll("[data-picker-row]")).toHaveLength(5);
+    // The chip's test id is on its input; the label beside it is what shows.
+    expect(screen.getByText("All (5)")).toBeInTheDocument();
+    expect(screen.getByText("Streaming (1)")).toBeInTheDocument();
+    // A search or a chosen category changes neither count.
+    fireEvent.change(screen.getByTestId("source-type-picker-search"), {
+      target: { value: "mssql" },
+    });
+    fireEvent.click(screen.getByTestId("source-type-picker-cat-Streaming"));
+    expect(screen.getByText("All (5)")).toBeInTheDocument();
+    expect(screen.getByText("Streaming (1)")).toBeInTheDocument();
+  });
+
   it("a category chip shows only that category", async () => {
     open();
     fireEvent.click(await screen.findByTestId("source-type-picker-cat-Streaming"));
