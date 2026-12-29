@@ -124,6 +124,39 @@ class Field:
         ``columns``: each one's name, a variable's or the column that says a row was cut."""
 
     @staticmethod
+    def of_rest(
+        template: Template,
+        lender: Lender[Any],
+        columns: list[Any],
+        read: list[tuple[int, int]],
+        *,
+        alias: str | None,
+        to_one: dict[str, str],
+        cut_at: int | None,
+        list_limit: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field:
+        """The answer of a REST read of a table (REQ-222), all but its last brace: its rows, or the
+        aggregate named ``alias``. ``list_limit``: as :meth:`of_cypher`'s. The rest as the
+        constructor's."""
+
+    @staticmethod
+    def of_document(
+        template: Template,
+        lender: Lender[Any],
+        document: object,
+        read: list[tuple[int, int]],
+        *,
+        to_one: dict[str, str],
+        cut_at: int | None,
+        list_limit: int | None,
+        record: object | None,
+    ) -> Field:
+        """The whole answer of a JSON:API or OData read, written by ``document``
+        (``provisa._encoders.json.Document``). The rest as :meth:`of_rest`'s."""
+
+    @staticmethod
     def by_python(
         open: bytes,
         template: Template,
@@ -271,7 +304,9 @@ class Org:
         """The rows held hot of ``table_ids`` for every read have changed: the reads of them, those
         the response cache answers among them, are served no more (REQ-2404)."""
 
-    def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
+    def holds(
+        self, scheme: str, path: str, headers: _Headers, body: bytes, role: str | None
+    ) -> bool:
         """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
         served.
         ``role``: its principal's; None on a deployment with no authentication, where it is the
@@ -280,6 +315,7 @@ class Org:
     def keep(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -318,6 +354,7 @@ class Org:
     def keep_cached(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -345,6 +382,7 @@ class Org:
     def keep_encoded(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -410,7 +448,8 @@ class Front:
     answers; nothing of an answer is sent before they are read. ``graphql``, ``sql`` and
     ``cypher``: how the requests to ``/data/graphql``, ``/data/sql`` and ``/data/cypher`` are
     answered; ``sparql``: those to ``/data/sparql``, in each form of answer (JSON, XML, CSV,
-    TSV)."""
+    TSV); ``rest``: those of a table under ``/data/rest``;
+        ``jsonapi`` and ``odata``: those under ``/data/jsonapi`` and ``/data/odata``."""
 
     def __new__(
         cls,
@@ -423,6 +462,9 @@ class Front:
         sql: Answers,
         cypher: Answers,
         sparql: list[Answers],
+        rest: Answers,
+        jsonapi: Answers,
+        odata: Answers,
         batch_rows: int,
         dated: bool,
         access_log: bool,
@@ -500,6 +542,7 @@ class Adapter:
             _Address,
             str | None,
             str | None,
+            str | None,
             int,
             int,
             list[int],
@@ -508,7 +551,7 @@ class Adapter:
         ]
     ]:
         """Each request answered since the last call whose read was kept with a ``trace``: that,
-        the client's and the server's addresses, the Host and User-Agent sent, when it began and
+        the client's and the server's addresses, the Host, the User-Agent and a ``GET``'s query string as sent, when it began and
         how long it took in nanoseconds, how long each root field's read did, the rows its audit
         record counts, and for an answer the response cache gave how long finding it and writing
         it took, without the time it was being sent."""
@@ -538,3 +581,9 @@ def written(query: str) -> list[tuple[int, int]]:
     """Where each value written in ``query`` stands, in order: the start and the end of its text,
     in characters. The adapter reads the one numbered ``n`` as the variable named ``str(n)``
     (REQ-1877)."""
+
+def rest_filter(target: str) -> tuple[str, list[tuple[int, int]]] | None:
+    """The ``filter`` of the REST read ``target`` asks for, and where each value in it that a kept
+    read may bind stands, in order: the start and the end of its text, in characters. The adapter
+    reads the one numbered ``n`` as the variable named ``str(n)``. None when it reads no such
+    request."""

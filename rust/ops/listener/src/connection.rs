@@ -107,7 +107,8 @@ where
             }
             let mut next = held.split_off(size);
             let mut owed = Owed::new(client, &mut next, &shop.scratch);
-            let outcome = adapter.answer(&held, (peer, local), close, &mut owed).await;
+            let scheme = if shop.tls.is_some() { "https" } else { "http" };
+            let outcome = adapter.answer(&held, (peer, local, scheme), close, &mut owed).await;
             match outcome {
                 Outcome::Answer(answer) => {
                     if client.write_all(&answer.bytes).await.is_err() || client.flush().await.is_err() {
