@@ -274,6 +274,43 @@ _BOUND_STATEMENTS = {
         ("a", "b", "c"),
         [("Ann", None, None), ("Bo", "Cy", "Acme"), ("Cy", None, None), ("Di", None, None)],
     ),
+    # A MATCH takes a relationship once (issue #443): Ann likes two people, the others one each.
+    "two relationships of one junction": (
+        "MATCH (b:People)<-[:LIKES]-(a:People)-[:LIKES]->(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Bo", "Cy"), ("Ann", "Cy", "Bo")],
+    ),
+    "two relationships of one junction, or none": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:LIKES]->(b:People)<-[:LIKES]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Cy", "Bo"), ("Bo", "Cy", "Ann"), ("Cy", None, None), ("Di", None, None)],
+    ),
+    "two relationships of one foreign key": (
+        "MATCH (a:People)-[:KNOWS]-(b:People)-[:KNOWS]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Bo", "Cy"), ("Cy", "Bo", "Ann")],
+    ),
+    "two relationships of one foreign key, or none": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:KNOWS]->(b:People)<-[:KNOWS]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [(n, None, None) for n in ("Ann", "Bo", "Cy", "Di")],
+    ),
+    "two relationships of one junction, counted": (
+        "MATCH (a:People) RETURN a.name AS a, "
+        "COUNT { (a)-[:LIKES]->(b:People)<-[:LIKES]-(c:People) } AS n",
+        ("a", "n"),
+        [("Ann", 1), ("Bo", 1), ("Cy", 0), ("Di", 0)],
+    ),
+    "two relationships of one junction exist": (
+        "MATCH (a:People) WHERE EXISTS { (a)-[:LIKES]->(b:People)<-[:LIKES]-(c:People) } "
+        "RETURN a.name AS a",
+        ("a",),
+        [("Ann",), ("Bo",)],
+    ),
 }
 
 _CASES = [
