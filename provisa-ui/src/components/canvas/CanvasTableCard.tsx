@@ -263,6 +263,7 @@ export function CanvasTableCard({
           </Text>
         )}
         <ActionIcon
+          data-changes="false"
           type="button"
           variant="transparent"
           size="xs"

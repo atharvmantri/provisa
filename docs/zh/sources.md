@@ -1899,7 +1899,7 @@ Cypher 查询必须在 `RETURN` 子句中使用属性访问（`RETURN n.id AS id
 
 在 YAML 中声明一个 `neo4j` 数据源及其表。每张表都需要一个 `query_template`（产生其行数据的 Cypher）以及有类型的列。`query_template` 键在任何其他数据源类型下都是非法的。
 
-一个数据源需要 `host`、`port` 和 `database`。 行数据通过向 `/db/<database>/tx/commit`（Neo4j HTTP 事务 API）POST `{"statements": [{"statement": <cypher>}]}` 来获取。响应中的 `errors` 列表非空会被视为查询失败，而不是空结果。
+一个数据源需要 `host`、`port` 和 `database`。 设置 `federation_hints: {use_https: "true"}` 以通过 HTTPS 连接；若不设置，请求及其携带的登录凭据会经未加密的 http 传输。行数据通过向 `/db/<database>/tx/commit`（Neo4j HTTP 事务 API）POST `{"statements": [{"statement": <cypher>}]}` 来获取。响应中的 `errors` 列表非空会被视为查询失败，而不是空结果。
 
 每一列都需要 `data_type`。加载器将配置类型映射到查询时使用的 API 列类型：
 
