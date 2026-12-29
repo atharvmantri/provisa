@@ -201,7 +201,8 @@ async def moves(control_plane, envs, monkeypatch) -> _Moves:  # noqa: F811
     for store in (prod, dev):
         async with store.acquire() as conn:
             for domain in ("sales", "finance", "entities"):
-                await conn.execute_core(insert(domains).values(id=domain))
+                # The schema of prod seeds the entities domain; dev's is laid out empty.
+                await conn.upsert(domains, {"id": domain}, index_elements=["id"], update_columns=[])
             for source, kind in (("pg", "postgresql"), (DERIVED_SOURCE_ID, "derived")):
                 await conn.execute_core(insert(sources).values(id=source, type=kind))
             for name, domain in (("orders", "sales"), ("ledger", "finance")):
