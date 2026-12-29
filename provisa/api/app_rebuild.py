@@ -29,7 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.view_builds import view_build_id
 from provisa.compiler.view_expand import view_key
 from provisa.federation.replica_address import view_table_name
-from provisa.mv.source_rules import defined_sql, judged_by_their_own, settle, stored_alone
+from provisa.mv.source_rules import defined_sql, judged_by_their_own, stored_alone
 from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
@@ -318,10 +318,6 @@ async def store_what_the_build_generates(state: Any) -> None:
         from provisa.entities.views import sync as _sync_entity_views
 
         await _sync_entity_views(conn)
-        # REQ-1922: a view that waits for a table bound to a Class, or for its author's right to a
-        # domain, has the change this build follows.
-        async with conn.transaction():
-            await settle(conn)
         # REQ-1914: each registered view's definition row, with its registration and so before the
         # stamp read: a first build writes only its build row, never the model.
         await register_view_definitions(conn, state)
@@ -346,8 +342,8 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
-        # REQ-1922: the views declared materialized whose columns have been given their sources'
-        # rules: read from their stored rows, by their own rules alone.
+        # REQ-1922: the views declared materialized that have rules of their own: read from their
+        # stored rows, by those alone.
         _own_rules: set[str] = set()
         _ruled_alone = await judged_by_their_own(conn)
         from provisa.entities.served import stored_view_of as _entity_view_of
@@ -475,7 +471,7 @@ async def _register_user_views_in_state(
             elif _vr["id"] in _ruled_alone or stored_alone(_vr, _transforms, _code_commands):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
                 # it reads. REQ-1922: a view judged by its own rules is read from its stored rows
-                # too; one whose rules are not copied yet is its SQL, judged by its sources'.
+                # too; one made before a view had any is its SQL, judged by its sources'.
                 from provisa.mv.models import stored_table_ref
 
                 _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)

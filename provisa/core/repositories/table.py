@@ -1295,7 +1295,7 @@ async def _upsert(
                 column_name=col.name,
                 visible_to=_ungrant_control_plane(col.visible_to, _control_plane),
                 masks=_stored_masks[col.name],
-                # REQ-1922: kept through a save, which copies its rules again where they are due.
+                # REQ-1922: kept through a save, which copies nothing again.
                 rules_from=_was.rules_from if (_was := _decided.get(col.name)) else None,
                 alias=getattr(col, "alias", None),
                 description=getattr(col, "description", None),

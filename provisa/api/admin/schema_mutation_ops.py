@@ -519,10 +519,7 @@ async def register_table(
                 _pool = await _get_pool()
                 async with _pool.acquire() as _conn:
                     await require_view_within_domains(
-                        info,
-                        cast("Connection", _conn),
-                        input.view_sql,
-                        materialize=bool(input.materialize),
+                        info, cast("Connection", _conn), input.view_sql
                     )
         except PermissionError:
             return await _queue_creation_request(info, "view", input)
@@ -929,11 +926,7 @@ async def register_table(
                     )
                     # REQ-1922: a materialized view starts with its sources' masks and hidden columns.
                     if table_id is not None:
-                        from provisa.api.admin.domain_guard import author_roles
-
-                        await source_rules.copy_source_rules(
-                            _conn, _rules_before, only=table_id, author=author_roles(info)
-                        )
+                        await source_rules.copy_source_rules(_conn, _rules_before, only=table_id)
                 except TagNotSupplied as _tag:
                     raise TableSaveRefused(
                         MutationResult(

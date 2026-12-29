@@ -371,7 +371,7 @@ def _owned_reads(state: Any) -> set[str]:
 
 
 def _own_rules(state: Any) -> set[str]:
-    """REQ-1922: the views declared materialized, once each of their columns has its sources' rules
+    """REQ-1922: the views declared materialized that have rules of their own
     (``source_rules.judged_by_their_own``): each is judged as the table it is, by its own
     domain, column visibility, masks and row rules. The rules on what it is built from are not its
     readers'."""

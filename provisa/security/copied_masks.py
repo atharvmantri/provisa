@@ -132,19 +132,14 @@ def copied_masks(
     *,
     carried: bool,
     chain_of: Callable[[str], list[str]],
-    tested: Iterable[SourceMasks] = (),
 ) -> list[dict]:
     """The mask list a view's column of ``data_type`` starts with, made from ``sources``.
     ``carried``: it holds their values as they are; one computed from them is read completely
-    masked by whoever any of them is masked for, as any is by whoever a column ``tested`` on the
-    way to it is masked for."""
+    masked by whoever any of them is masked for."""
     read: _Read = [(None, None)]
     for source in sources:
         read = _both(read, _read_of(source, chain_of), _stricter, chain_of)
         read = _pruned(read, chain_of)
-    for source in tested:
-        masked = [(to, None if r is None else _FULL) for to, r in _read_of(source, chain_of)]
-        read = _pruned(_both(read, masked, _stricter, chain_of), chain_of)
     return _written(read, data_type, carried, chain_of)
 
 

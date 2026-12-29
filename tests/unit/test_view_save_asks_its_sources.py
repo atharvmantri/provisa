@@ -127,15 +127,6 @@ async def test_saving_a_view_to_read_another_domain_is_refused(author, name):
     assert await _held(db) == (ORDERS, [])
 
 
-async def test_a_column_saved_to_read_another_source_column_has_its_masks(author):
-    db, info = author
-    await _registered(author)
-    moved = await as_read(db, _view("SELECT status AS x FROM sales.orders"))
-    done = await schema_mutation.Mutation().update_table(info, moved)
-    assert done.success, done.message
-    assert (await _held(db))[1][0]["mask"] == GONE[0]["mask"]
-
-
 async def _record(db) -> dict | None:
     async with db.acquire() as conn:
         found = (
@@ -190,19 +181,7 @@ async def test_a_view_made_before_and_registered_again_is_given_its_sources_mask
     assert made.success, made.message
     assert (await _held(db))[1][0]["mask"] == GONE[0]["mask"]
     record = await _record(db)
-    assert record is not None and record["sources"] == [["pg", "public", "orders", "status"]]
-
-
-async def test_registering_the_table_a_view_waits_for_gives_the_view_its_rules(author):
-    db, info = author
-    made = await schema_mutation_ops.register_table(info, _view("SELECT id AS x FROM sales.late"))
-    assert made.success, made.message
-    assert await _record(db) == {"awaits": ["sales.late"], "author": ["support"]}
-    made = await schema_mutation_ops.register_table(info, _input(table_name="late"))
-    assert made.success, made.message
-    record = await _record(db)
-    assert record is not None and record["awaits"] == []
-    assert record["sources"] == [["pg", "public", "late", "id"]]
+    assert record is not None and record["masks"] == [["pg", "public", "orders", "status"]]
 
 
 async def test_two_tables_of_one_name_are_told_apart_by_how_each_is_qualified(author):
@@ -231,36 +210,6 @@ async def _over_hr(author, *, materialize: bool = False) -> None:
 THROUGH = "SELECT m AS x FROM sales.mid"
 
 
-async def test_a_materialized_view_through_a_view_over_another_domain_is_refused(
-    author, monkeypatch
-):
-    """REQ-1922: once it is stored its own rules alone keep hr's rows."""
-    from provisa.api.admin import request_queue
-
-    told = []
-
-    async def tell(_state, _org_id, row):
-        told.append(row["request_type"])
-
-    monkeypatch.setattr(request_queue, "tell_members", tell)
-    db, info = author
-    await _over_hr(author)
-    await schema_mutation_ops.register_table(info, _view(THROUGH))
-    assert len(told) == 1  # asked of those who may, and not made
-    async with db.acquire() as conn:
-        made = select(registered_tables.c.id).where(registered_tables.c.table_name == "standing")
-        assert (await conn.execute_core(made)).all() == []
-    await _registered(author)
-    with pytest.raises(PermissionError, match="hr"):
-        await schema_mutation.Mutation().update_table(info, await as_read(db, _view(THROUGH)))
-
-
-async def test_a_view_judged_by_its_sources_may_still_read_through_one(author):
-    await _over_hr(author)
-    made = await schema_mutation_ops.register_table(author[1], _view(THROUGH, materialize=False))
-    assert made.success, made.message
-
-
 async def test_a_view_judged_by_its_own_rules_opens_what_it_holds(author):
     """Its readers need no domain but its own, nor does who reads it from another view."""
     await _over_hr(author, materialize=True)
@@ -268,37 +217,52 @@ async def test_a_view_judged_by_its_own_rules_opens_what_it_holds(author):
     assert made.success, made.message
 
 
-async def _role(db, *reached: str) -> None:
-    from provisa.core.schema_org import roles
-
-    async with db.acquire() as conn:
-        await conn.execute_core(roles.delete().where(roles.c.id == "support"))
-        await conn.execute_core(
-            insert(roles).values(id="support", capabilities=AUTHOR, domain_access=list(reached))
-        )
+SOURCE_MASKS = {
+    "text": {"type": "constant", "value": "gone"},
+    "null": {"type": "constant", "value": None},
+    "regex": {"type": "regex", "pattern": "^(.).*$", "replace": "$1***"},
+}
 
 
-@pytest.mark.parametrize("reaches", [False, True])
-@pytest.mark.parametrize("by", ["name", "count", "through"])
-async def test_a_table_registered_later_is_asked_of_the_views_author(author, reaches, by):
-    """REQ-1531: whoever registers the table, it is the view's author who is to reach it."""
-    from provisa.mv.source_rules import judged_by_their_own
+@pytest.mark.parametrize("mask", SOURCE_MASKS)
+async def test_an_author_who_changes_no_mask_saves_a_view_given_one(author, mask):
+    """REQ-1922: a copied mask is stored as a save stores one, so a save that sends it back as it
+    was read changes no mask, and needs no right to."""
+    from provisa.api.admin.types import mask_entry_types
+    from provisa.api.mcp.table_edit import mask_inputs
 
     db, info = author
-    await _role(db, "sales", *(["hr"] if reaches else []))
-    sql = "SELECT ssn AS x FROM hr.late" if by != "count" else "SELECT count(*) AS x FROM hr.late"
-    if by == "through":
-        mid = _view("SELECT ssn AS m FROM hr.late", "mid", "m", materialize=False)
-        made = await schema_mutation_ops.register_table(_nobody(), mid)
-        assert made.success, made.message
-        sql = THROUGH
-    made = await schema_mutation_ops.register_table(info, _view(sql))
-    assert made.success, made.message
-    columns = [ColumnInput(name="ssn", data_type="varchar", visible_to=["support"])]
-    late = _input(table_name="late", domain_id="hr", columns=columns)
-    made = await schema_mutation_ops.register_table(_nobody(), late)
-    assert made.success, made.message
+    masks = [{"to": ["support"], "mask": SOURCE_MASKS[mask]}, {"to": None, "mask": None}]
     async with db.acquire() as conn:
-        assert bool(await judged_by_their_own(conn)) is reaches
-    record = await _record(db)
-    assert record is not None and record["awaits"] == ([] if reaches else ["domain hr"])
+        orders = select(registered_tables.c.id).where(registered_tables.c.table_name == "orders")
+        await conn.execute_core(
+            update(table_columns)
+            .where(
+                table_columns.c.table_id == orders.scalar_subquery(),
+                table_columns.c.column_name == "status",
+            )
+            .values(masks=masks)
+        )
+    made = await schema_mutation_ops.register_table(info, _view(MASKED))
+    assert made.success, made.message
+    held = (await _held(db))[1]
+    assert held[0]["to"] == ["support"] and held[0]["mask"]["type"] == SOURCE_MASKS[mask]["type"]
+    again = await as_read(db, _view(MASKED))
+    again.description = "Said better."
+    again.columns[0].masks = mask_inputs(mask_entry_types(held))
+    done = await schema_mutation.Mutation().update_table(info, again)
+    assert done.success, done.message
+    assert (await _held(db))[1] == held
+
+
+async def test_an_edit_that_leaves_the_definition_is_not_asked_of_its_sources_domains(author):
+    """REQ-1531: a view over another domain, made by one who reaches it, is described by one who
+    does not."""
+    db, info = author
+    sql = "SELECT id AS x FROM hr.staff"
+    made = await schema_mutation_ops.register_table(_nobody(), _view(sql))
+    assert made.success, made.message
+    again = await as_read(db, _view(sql))
+    again.description = "Said better."
+    done = await schema_mutation.Mutation().update_table(info, again)
+    assert done.success, done.message

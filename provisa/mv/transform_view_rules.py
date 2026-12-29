@@ -39,7 +39,6 @@ read. So:
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import re
 from collections import Counter
@@ -327,78 +326,9 @@ def with_rule_inputs(
 #: finds, a function not known that is given nothing. A reader any rule narrows is refused it.
 UNPLACED = (-1, "")
 _NOTHING: Lineage = frozenset()
-
-#: What else stands in a lineage asked for with what tells of each value (:class:`Telling`): what an
-#: expression computing the value is written as, what a clause testing a column on the way to it
-#: is, and, at :data:`_TESTED` less twice a table's id, a column so tested; at one less, one whose
-#: test keeps some rows and not others (:func:`_as_filter`).
-_WRITTEN, _WRITTEN_TEST, _TESTED = -2, -3, -10
-
-
-@dataclass(frozen=True)
-class Telling:
-    """What a lineage is asked for with: beside the columns each value is computed from, every
-    column tested on the way to it -- which tells of it as an EXISTS does -- and the expression
-    that computes it. ``address``: what names a table wherever the model is held. ``related``: the
-    column pairs of the registered relationships, both ways: such a pair compared relates rows."""
-
-    address: Callable[[int], object]
-    related: Collection[tuple[tuple[int, str], tuple[int, str]]]
-
-
-@dataclass(frozen=True)
-class Told:
-    """A lineage asked for by :class:`Telling`, told apart. ``computed``: some expression, or a
-    name not surely placed, stands between a column and the value. ``placed``: every source of it is
-    known. ``filtering``: of those tested, the columns by whose values the view has a row or has
-    not: how many it has answers a guess at them, whatever its columns show."""
-
-    given: Lineage
-    tested: Lineage
-    filtering: Lineage
-    expression: tuple[str, ...]
-    computed: bool
-    placed: bool
-
-
-def told(lineage: Lineage) -> Told:
-    """``lineage`` told apart."""
-    return Told(
-        given=frozenset(c for c in lineage if c[0] >= 0),
-        tested=frozenset(((_TESTED - t) // 2, c) for t, c in lineage if t <= _TESTED),
-        filtering=frozenset(
-            ((_TESTED - t) // 2, c) for t, c in lineage if t <= _TESTED and (_TESTED - t) % 2
-        ),
-        expression=tuple(sorted(c for t, c in lineage if t in (_WRITTEN, _WRITTEN_TEST))),
-        computed=any(t == _WRITTEN for t, _ in lineage),
-        placed=UNPLACED not in lineage,
-    )
-
-
-def _as_tested(lineage: Lineage) -> Lineage:
-    """``lineage`` as what a clause tests, of which nothing is given."""
-
-    def tested(entry: tuple[int, str]) -> tuple[int, str]:
-        number, name = entry
-        if number == _WRITTEN:
-            return _WRITTEN_TEST, name
-        return (_TESTED - 2 * number, name) if number >= 0 else entry
-
-    return frozenset(map(tested, lineage))
-
-
-def _as_filter(lineage: Lineage) -> Lineage:
-    """``lineage`` as what a condition tests, which keeps some rows and not others."""
-    return frozenset(
-        (number - 1, name) if number <= _TESTED and (_TESTED - number) % 2 == 0 else (number, name)
-        for number, name in _as_tested(lineage)
-    )
-
-
-def _of_data(lineage: Lineage) -> bool:
-    """Whether ``lineage`` holds a column, or what may be one, and not writing alone."""
-    return any(number not in (_WRITTEN, _WRITTEN_TEST) for number, _ in lineage)
-
+#: What stands in a lineage asked for ``marked`` where an expression, and no column as it is, gives
+#: the value (REQ-1922).
+COMPUTED = (-2, "")
 
 #: The nodes an expression is written with whose value is of what they hold alone.
 _KNOWN_NODES = (
@@ -460,20 +390,17 @@ class _Relation:
     in the order the engine has them. ``table_id``: of a registered table or view.
     ``computing``: a recursive query's own rows, before what they derive from is found.
     ``renamed``: the columns of a registered table that a column list names anew, by the names they
-    had, which the build reads them by too where no relation beside them has one of that name.
-    ``chosen``: what is tested on the way to its rows (:class:`Telling`), which every value of
-    whatever reads it tells of."""
+    had, which the build reads them by too where no relation beside them has one of that name."""
 
     outputs: tuple[_Output, ...]
     ordered: bool = True
     table_id: int | None = None
     computing: bool = False
     renamed: tuple[_Output, ...] = ()
-    chosen: Lineage = frozenset()
 
     @property
     def everything(self) -> Lineage:
-        return self.chosen.union(*(o.lineage for o in self.outputs))
+        return _NOTHING.union(*(o.lineage for o in self.outputs))
 
     @property
     def told(self) -> bool:
@@ -578,7 +505,7 @@ class _Lineage:
         given: bool,
         joined_by: Callable[[exp.Column], bool] = lambda _column: False,
         of_values: bool = True,
-        telling: Telling | None = None,
+        marked: bool = False,
     ) -> None:
         from provisa.mv.view_read import view_names  # noqa: PLC0415
 
@@ -592,16 +519,10 @@ class _Lineage:
         self.commands = {name.lower(): command for name, command in commands.items()}
         self.given = given
         self.joined_by = joined_by
+        self.marked = marked
         #: Whether a value derives from what every query inside it gives (:meth:`_value`): not where
         #: the columns a condition tests are asked for, which are those it names.
         self.of_values = of_values
-        #: What tells of each value beside what it is computed from, where that is asked for.
-        self.telling = telling
-        #: What is tested on the way to the rows of the query being read (:class:`Telling`), or
-        #: to the value of the select item being read.
-        self.choosing: Lineage = _NOTHING
-        self.viewing = 0  # the views whose bodies are being read
-        self.recursing = 0  # the recursive queries being read
         self.chosen: set[tuple[int, str]] = set()  # what every WHERE and HAVING read tests
         self.read_views: dict[str, _Relation] = {}
         self.computing = 0  # the recursive queries whose rows are being found
@@ -642,8 +563,7 @@ class _Lineage:
             columns = [found for way in ways for found in way if found is not None]
             if columns:
                 return _NOTHING.union(*columns)
-        every = _NOTHING.union(*(r.everything for r in tables))
-        return every if _of_data(every) else every | {UNPLACED}
+        return _NOTHING.union(*(r.everything for r in tables)) or frozenset({UNPLACED})
 
     def _sighted(self, table: exp.Table) -> _Relation | None:
         """The columns of what ``table`` reads, whatever is in sight of it; None for the rows of
@@ -679,18 +599,6 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
         outer: _Scope | None = None,
     ) -> _Relation:
-        """The columns ``query`` gives, and what is tested on the way to its rows."""
-        around, self.choosing = self.choosing, _NOTHING
-        found = self._of_query(query, ctes, outer)
-        chosen, self.choosing = found.chosen | self.choosing, around
-        return replace(found, chosen=chosen)
-
-    def _of_query(
-        self,
-        query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        ctes: Mapping[str, _Relation],
-        outer: _Scope | None,
-    ) -> _Relation:
         ctes = self._with(query, ctes, outer)
         if isinstance(query, exp.Subquery):
             if _in_parentheses(query.this):
@@ -706,7 +614,7 @@ class _Lineage:
             else:
                 found = self._set_operation(query, ctes, outer)
             # Its clauses read the columns it gives, and may read those around it.
-            self._clauses(query, _Scope((("", found),), outer, sure=False), ctes, found)
+            self._clauses(query, _Scope((("", found),), outer, sure=False), ctes)
             return found
         if isinstance(query, exp.Select):
             scope = self._scope(query, ctes, outer)
@@ -721,18 +629,14 @@ class _Lineage:
             scope = replace(scope, unnamed=unnamed)
             for clause in ("where", "having"):
                 if (condition := query.args.get(clause)) is not None:
-                    tested = self._tested(condition, scope, ctes)
-                    self.chosen |= tested
-                    self._choose(condition, tested, scope)
+                    self.chosen |= self._tested(condition, scope, ctes)
             if (condition := query.args.get("qualify")) is not None:
                 # What it tests chooses the rows, which every column tells of.
                 tested = self._tested(condition, scope, ctes)
-                self._choose(condition, tested, scope)
-                if self.of_values and self.telling is None:
+                if self.of_values:
                     outputs = [replace(o, lineage=o.lineage | tested) for o in outputs]
-            given = _Relation(tuple(outputs), ordered)
-            self._clauses(query, scope, ctes, given)
-            return given
+            self._clauses(query, scope, ctes)
+            return _Relation(tuple(outputs), ordered)
         # A write that returns rows, or a form of query not known here.
         scope = _Scope((), outer)
         held = (self._expression(e, scope, ctes) for e in query.iter_expressions())
@@ -743,12 +647,10 @@ class _Lineage:
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         scope: _Scope,
         ctes: Mapping[str, _Relation],
-        given: _Relation,
     ) -> None:
-        """Read the clauses that order, fold or cut the rows of ``query``, which gives
-        ``given``, those written after parentheses around it too, which read the names it does.
-        An engine may read a named query of a clause after parentheses as the one inside them or
-        the one around them: as both."""
+        """Read the clauses that order, fold or cut the rows of ``query``, those written after
+        parentheses around it too, which read the names it does. An engine may read a named query
+        of a clause after parentheses as the one inside them or the one around them: as both."""
         known = [ctes]
         while True:
             for clause in _CLAUSES:
@@ -757,204 +659,12 @@ class _Lineage:
                     if not isinstance(node, exp.Expr):  # none, or a flag
                         continue
                     for named in known:
-                        if self.telling is None:
-                            self._beside(node, scope, named)
-                        elif clause != "windows" and (clause != "order" or self._cuts(query)):
-                            self._chosen_by_clause(node, scope, named, given)
-                        self._account_told(node)
+                        self._beside(node, scope, named)
             around = query.parent
             if not isinstance(around, exp.Subquery) or not _in_parentheses(query):
                 return
             known.append(self.named_at[id(around)])
             query = around
-
-    # --- what is tested on the way ---
-
-    def _choose(
-        self,
-        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        tested: Lineage,
-        scope: _Scope,
-    ) -> None:
-        """Take what the clause ``node`` tests as what chooses the rows of the query being read."""
-        if self.telling is not None and _of_data(tested):
-            groups = isinstance(node, (exp.Group, exp.Distinct, exp.Order))
-            marked = _as_tested if groups else _as_filter
-            self.choosing |= marked(tested | self._written(node, tested, scope))
-
-    def _cuts(self, query: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        """Whether the order of the rows of ``query`` chooses some of them: it is cut to some, or
-        is read by what may cut it. That of the whole definition's rows is not kept."""
-        cut = any(query.args.get(clause) is not None for clause in ("limit", "offset"))
-        return cut or query.parent is not None or bool(self.viewing)
-
-    def _chosen_by_clause(
-        self,
-        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        scope: _Scope,
-        ctes: Mapping[str, _Relation],
-        given: _Relation,
-    ) -> None:
-        """Take what a clause that orders, folds or cuts the rows tests. A number there is the
-        output of that place, and ALL is every one."""
-        tested = self._tested(node, scope, ctes)
-        keys = node.args.get("on") if isinstance(node, exp.Distinct) else node
-        listed = [] if keys is None else keys.expressions
-        every = given.everything
-        if not isinstance(node, (exp.Limit, exp.Offset, exp.Fetch)):
-            for held in listed:
-                key = held.this if isinstance(held, exp.Ordered) else held
-                if isinstance(key, exp.Literal) and key.is_int:
-                    at = int(key.name) - 1
-                    sure = given.told and 0 <= at < len(given.outputs)
-                    tested |= given.outputs[at].lineage if sure else every
-                elif isinstance(key, (exp.Var, exp.Column)) and key.name.upper() == "ALL":
-                    tested |= every
-            if isinstance(node, exp.Group) and node.args.get("all"):
-                tested |= every
-        self._choose(node, tested, scope)
-
-    def _account_told(self, node: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
-        """Take ``node``, a clause read for what it tests, as accounted for."""
-        if self.telling is not None:
-            self._account(node)
-
-    def _merged(
-        self,
-        join: exp.Join,
-        before: Collection[tuple[str, _Relation]],
-        joined: Collection[tuple[str, _Relation]],
-    ) -> None:
-        """Take the columns ``join`` compares by their names alone (USING, NATURAL), those of what
-        is ``joined`` with those of what is ``before`` it, as tested."""
-        assert self.telling is not None
-        names = [name.copy() for name in join.args.get("using") or []]
-        if (join.args.get("method") or "").upper() == "NATURAL":
-            sides = [[o for _, r in side for o in r.outputs] for side in (before, joined)]
-            if any(o.any_name for side in sides for o in side):
-                every = _NOTHING.union(*(o.lineage for side in sides for o in side))
-                self.choosing |= _as_filter(every)
-                return
-            held = {_key(o.name) for o in sides[0]}
-            names += [
-                exp.to_identifier(o.name, quoted=True) for o in sides[1] if _key(o.name) in held
-            ]
-        for name in names:
-            column = exp.Column(this=name)
-            one, other = (self._of_side(side, column) for side in (before, joined))
-            if not self._relates(one, other):
-                self.choosing |= _as_filter(one | other)
-
-    def _of_side(self, side: Collection[tuple[str, _Relation]], column: exp.Column) -> Lineage:
-        """What ``column`` of the relations of one side of a join derives from; every column there,
-        where none is known by its name."""
-        found = [held for _, r in side if (held := self._find(r, column)[0]) is not None]
-        return _NOTHING.union(*(found or [r.everything for _, r in side]))
-
-    def _relates(self, one: Lineage, other: Lineage) -> bool:
-        """Whether columns of these lineages, each held as it is, are a registered relationship's
-        key: compared, they relate the rows."""
-        assert self.telling is not None
-        if told(one).computed or told(other).computed:
-            return False
-        return any((a, b) in self.telling.related for a in one for b in other)
-
-    def _related(self, node: exp.Expr, scope: _Scope) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        """Whether ``node`` compares the key of a registered relationship."""
-        if self.telling is None or not isinstance(node, exp.EQ):
-            return False
-        sides: list[exp.Column] = []
-        for side in (node.left, node.right):
-            while isinstance(side, (exp.Cast, exp.Paren)):
-                side = side.this
-            if not isinstance(side, exp.Column):
-                return False
-            sides.append(side)
-        one, other = (self._column(side, scope) for side in sides)
-        return self._relates(one, other)
-
-    # --- how it is written ---
-
-    def _plain(self, value: exp.Expr, scope: _Scope) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        """Whether ``value`` is a column of a relation in sight, as it is."""
-        return isinstance(value, exp.Column) and any(
-            value.table in ("", name) or _key(value.table) == name
-            for around in scope.around()
-            for name, relation in around.items
-            if self._find(relation, value)[1]
-        )
-
-    def _written(
-        self,
-        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        lineage: Lineage,
-        scope: _Scope,
-    ) -> Lineage:
-        """What ``node``, deriving from ``lineage``, is written as, each column in it as what it
-        stands for: the same only while everything down to the stored columns is. In a recursive
-        query, whose columns stand for each other, as its own text."""
-        if self.telling is None:
-            return _NOTHING
-        if self.recursing:
-            return self._text(node)
-        copied = node.copy()
-        columns = list(copied.find_all(exp.Column))
-        if isinstance(node, exp.Column):
-            text = "?"
-        else:
-            for column in columns:
-                if column.find_ancestor(exp.Query) is None:
-                    column.replace(exp.Placeholder())
-                else:  # what it stands for is among what the query gives, or tests
-                    for part in ("table", "db", "catalog"):
-                        column.set(part, None)
-            for table in copied.find_all(exp.Table):  # read by whatever name it has now
-                if isinstance(table.this, exp.Identifier):
-                    table.set("this", exp.to_identifier("_"))
-                    table.set("db", None)
-                    table.set("catalog", None)
-            text = copied.sql(dialect="postgres", comments=False)
-        read = [c for c in node.find_all(exp.Column) if _outside(c, node)]
-        stand_for = [self._named(self._column(c, scope)) for c in read]
-        if not read:  # a count of rows, and the like, is of what is read
-            stand_for = [self._named(r.everything) for _, r in scope.items]
-        return self._digest(text, stand_for, self._named(lineage))
-
-    def _text(self, node: exp.Expr) -> Lineage:  # pyright: ignore[reportPrivateImportUsage]
-        """What ``node`` is written as, its text alone."""
-        if self.telling is None:
-            return _NOTHING
-        return self._digest(node.sql(dialect="postgres", comments=False))
-
-    def _digest(self, *of: object) -> Lineage:
-        return frozenset({(_WRITTEN, hashlib.sha256(repr(of).encode()).hexdigest()[:32])})
-
-    def _named(self, lineage: Lineage) -> list[str]:
-        """``lineage`` as text that every holder of the model has for it."""
-        assert self.telling is not None
-        address = self.telling.address
-
-        def named(number: int, name: str) -> str:
-            if number >= 0:
-                return repr((address(number), name))
-            if number <= _TESTED:
-                return repr(("tested", address((_TESTED - number) // 2), name))
-            return repr((number, name))
-
-        return sorted(named(*entry) for entry in lineage)
-
-    def _computed(
-        self,
-        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        scope: _Scope,
-        ctes: Mapping[str, _Relation],
-    ) -> Lineage:
-        """:meth:`_value`, with how it is written where it is no column as it is."""
-        lineage = self._value(node, scope, ctes)
-        said = node.unalias()
-        return (
-            lineage if self._plain(said, scope) else lineage | self._written(said, lineage, scope)
-        )
 
     def _beside(
         self,
@@ -965,10 +675,7 @@ class _Lineage:
         """Read what stands beside the columns of a query and gives them nothing. Inside a value
         it does: the value tells of the rows it is of. A condition of a query in it is one of the
         definition's wherever it stands."""
-        if self.telling is not None:
-            self._choose(node, self._tested(node, scope, ctes), scope)
-            self._account(node)
-        elif self.within is None:
+        if self.within is None:
             if not self.of_values:
                 self._tested(node, scope, ctes)
             self._account(node)
@@ -988,16 +695,11 @@ class _Lineage:
             return ctes
         local = dict(ctes)
         own = [_folded(cte.args["alias"].this) for cte in with_.expressions]
-        recursive = bool(with_.args.get("recursive"))
-        # Its columns stand for each other: how any is written is how they all are.
-        written = _as_tested(self._text(with_)) if recursive else _NOTHING
 
         def each() -> list[_Relation]:
             for name, cte in zip(own, with_.expressions):
                 body = self.of_query(cte.this, local, outer)
-                local[name] = replace(
-                    self._renamed(body, cte.args["alias"]), chosen=body.chosen | written
-                )
+                local[name] = self._renamed(body, cte.args["alias"])
             return [local[name] for name in own]
 
         def settled() -> bool:
@@ -1009,17 +711,14 @@ class _Lineage:
                 before = now
             return False
 
-        if not recursive:
+        if not with_.args.get("recursive"):
             each()
             return local
         local.update(dict.fromkeys(own, _Relation((), computing=True)))
-        self.recursing += 1
         self.computing += 1
         found = settled()
         self.computing -= 1
-        found = found and settled()
-        self.recursing -= 1
-        if not found:
+        if not (found and settled()):
             every = _NOTHING.union(*(local[name].everything for name in own))
             local.update(dict.fromkeys(own, _open(every | {UNPLACED})))
         return local
@@ -1029,11 +728,6 @@ class _Lineage:
     ) -> _Relation:
         left = self.of_query(query.this, ctes, outer)
         right = self.of_query(query.expression, ctes, outer)
-        self.choosing |= left.chosen | right.chosen
-        if self.telling is not None and not isinstance(query, exp.Union):
-            # What either gives chooses the rows of the other.
-            self.choosing |= _as_filter(left.everything | right.everything)
-            self.choosing |= _as_tested(self._digest(type(query).__name__))
         by_position = not any(query.args.get(k) for k in ("by_name", "side", "kind", "on"))
         same = len(left.outputs) == len(right.outputs) and left.told and right.told
         if by_position and (same or self.computing):
@@ -1045,7 +739,7 @@ class _Lineage:
                 ),
                 left.ordered,
             )
-        every = left.everything | right.everything | self._text(query)
+        every = left.everything | right.everything
         outputs = left.outputs if by_position else (*left.outputs, *right.outputs)
         return _Relation(tuple(replace(o, lineage=every) for o in outputs), ordered=False)
 
@@ -1055,7 +749,7 @@ class _Lineage:
         scope = _Scope((), outer)
         rows = [
             [
-                self._expression(value, scope, ctes) | self._text(value)
+                self._expression(value, scope, ctes)
                 for value in (row.expressions if isinstance(row, exp.Tuple) else [row])
             ]
             for row in values.expressions
@@ -1080,36 +774,20 @@ class _Lineage:
         # Its body reads none of the queries being computed, and what it derives from is kept.
         computing, self.computing = self.computing, 0
         within, self.within = self.within, None
-        recursing, self.recursing = self.recursing, 0
-        self.viewing += 1
         body = self.of_definition(self.views[view])
-        self.viewing -= 1
-        self.computing, self.within, self.recursing = computing, within, recursing
+        self.computing, self.within = computing, within
         table_id = view_table_id(view, self.table_map)
         if table_id is not None:
-            registered = self.by_column(list(self.columns_of(table_id).values()), body)
+            registered = _by_column(list(self.columns_of(table_id).values()), body)
             of_body = [
                 replace(o, lineage=o.lineage | {(table_id, o.name)})
                 for o in body.outputs
                 if o.name not in registered
             ]
             of_table = [_Output(c, seen | {(table_id, c)}) for c, seen in registered.items()]
-            body = _Relation(
-                (*of_table, *of_body), ordered=False, table_id=table_id, chosen=body.chosen
-            )
+            body = _Relation((*of_table, *of_body), ordered=False, table_id=table_id)
         self.read_views[view] = body
         return body
-
-    def by_column(self, columns: Collection[str], relation: _Relation) -> dict[str, Lineage]:
-        """:func:`_by_column`; one no output surely is, is not held as it is."""
-        found = _by_column(columns, relation)
-        if self.telling is None:
-            return found
-        held = _held_as(columns, {o.name for o in relation.outputs})
-        for column, name in held.items():
-            if not (relation.find(name)[1] or relation.find(column)[1]):
-                found[column] |= self._digest("not placed", column)
-        return found
 
     def _scope(
         self, select: exp.Select, ctes: Mapping[str, _Relation], outer: _Scope | None
@@ -1131,7 +809,6 @@ class _Lineage:
         merges = False
         left = len(items)  # where what a join here is to begins
         for relation in relations:
-            first = len(items)
             if isinstance(join := relation.parent, exp.Join):
                 method = (join.args.get("method") or "").upper()
                 merges = merges or bool(join.args.get("using")) or bool(method)
@@ -1148,7 +825,6 @@ class _Lineage:
                 items += inside
             else:
                 found = self._relation(relation, _Scope(tuple(items), outer), ctes)
-                self.choosing |= found.chosen
                 found = _sharing(self._shaped(found, relation), join, items[left:])
                 items.append((_key(relation.alias_or_name), found))
             joined = [j.this for j in relation.args.get("joins") or []]
@@ -1157,9 +833,7 @@ class _Lineage:
                 for clause in ("on", "match_condition"):
                     if (condition := join.args.get(clause)) is not None:
                         self._beside(condition, _Scope(tuple(items), outer), ctes)
-                if self.telling is not None:
-                    self._merged(join, items[left:first], items[first:])
-                elif (within := self.within) is not None:
+                if (within := self.within) is not None:
                     for name in join.args.get("using") or []:
                         key = exp.Column(this=name.copy())
                         within.lineage |= self._bare(key, _Scope(tuple(items), outer))
@@ -1182,7 +856,7 @@ class _Lineage:
         """``found`` as the FROM item ``relation`` gives it: pivoted, and its columns named."""
         for pivot in relation.args.get("pivots") or []:
             self._account(pivot, queries=False)
-            found = _open(found.everything | self._text(pivot))
+            found = _open(found.everything)
         alias = relation.args.get("alias")
         return self._renamed(found, alias) if isinstance(alias, exp.TableAlias) else found
 
@@ -1192,7 +866,7 @@ class _Lineage:
         if not names or found.computing:
             return found
         if not found.told or len(names) > len(found.outputs):
-            every = found.everything | self._text(alias)
+            every = found.everything
             return _Relation((*(_Output(n, every) for n in names), *_open(every).outputs))
         listed = found.outputs[: len(names)]
         given = [_Output(n, o.lineage) for n, o in zip(names, listed)]
@@ -1217,9 +891,7 @@ class _Lineage:
                 return self._command(relation, command, before, ctes)
             if not isinstance(relation.this, exp.Expr):  # ROWS FROM (...), or a form not known
                 held = (self._expression(e, before, ctes) for e in relation.iter_expressions())
-                return _open(self._unplaced(before).union(self._text(relation), *held))
-            if (read := self._with_arguments(relation, before, ctes)) is not None:
-                return read
+                return _open(self._unplaced(before).union(*held))
             relation = relation.this
         if isinstance(relation, exp.Values):
             return self.of_query(relation, ctes, before)
@@ -1231,50 +903,12 @@ class _Lineage:
         of = relation.this if isinstance(relation, exp.Lateral) else relation
         if isinstance(of, exp.Unnest):  # its alias is no part of its value
             values = (self._expression(e, before, ctes) for e in of.expressions)
-            return self._made_of(self._text(of).union(*values))
-        found = self._expression(of, before, ctes) | self._text(of)
+            return _open(_NOTHING.union(*values))
+        found = self._expression(of, before, ctes)
         generated = isinstance(of, (exp.GenerateSeries, exp.ExplodingGenerateSeries))
         if not generated and next(of.find_all(exp.Column, exp.Query), None) is None:
             found |= {UNPLACED}  # its rows may be of a table named in no form known here
-        return self._made_of(found)
-
-    def _made_of(self, arguments: Lineage) -> _Relation:
-        """The rows a call makes of its ``arguments``, which tell how many there are."""
-        made = _open(arguments)
-        if self.telling is None or not _of_data(arguments):
-            return made
-        return replace(made, chosen=_as_filter(arguments))
-
-    def _with_arguments(
-        self, relation: exp.Table, before: _Scope, ctes: Mapping[str, _Relation]
-    ) -> _Relation | None:
-        """The registered table or view that ``relation`` reads with arguments (a search table, one
-        read at a time), whose rows they choose; None for any other call, and where what tells of a
-        value is not asked for."""
-        from provisa.compiler.naming import table_id_of  # noqa: PLC0415
-
-        call = relation.this
-        if self.telling is None or not isinstance(call, exp.Anonymous):
-            return None
-        named = exp.Table(
-            this=exp.to_identifier(call.name, quoted=True),
-            **{
-                part: held.copy()
-                for part in ("db", "catalog")
-                if (held := relation.args.get(part)) is not None
-            },
-        )
-        if (
-            view_of(named, self.views, self.view_names) is None
-            and table_id_of(named, self.table_map) is None
-        ):
-            return None
-        found = self._table(named, {})
-        given = _NOTHING.union(*(self._expression(e, before, ctes) for e in call.expressions))
-        self._account(call)
-        # Said with what the rows are of: they are other rows by other arguments.
-        written = self._text(call)
-        return replace(found, chosen=found.chosen | _as_filter(given | written))
+        return _open(found)
 
     def _table(self, table: exp.Table, ctes: Mapping[str, _Relation]) -> _Relation:
         """The CTE, view or registered table ``table`` names: a CTE whose name is written so, else
@@ -1295,7 +929,7 @@ class _Lineage:
             found.append(_Relation(outputs, table_id=table_id))
         if len(found) == 1:
             return found[0]
-        every = self._text(table).union(*(r.everything for r in found))
+        every = _NOTHING.union(*(r.everything for r in found))
         return _open(every if found else frozenset({UNPLACED}))
 
     def _command(
@@ -1333,7 +967,7 @@ class _Lineage:
         every = every.union(
             *(held or _NOTHING for s in scope.around() for held in s.named.values())
         )
-        return every if _of_data(every) or self.computing else every | {UNPLACED}
+        return every if every or self.computing else frozenset({UNPLACED})
 
     def _find(self, relation: _Relation, column: exp.Column) -> tuple[Lineage | None, bool]:
         """What ``column``, read of ``relation``, derives from (:meth:`_Relation.find`)."""
@@ -1452,9 +1086,8 @@ class _Lineage:
         if not self.of_values:
             return self._expression(node, scope, ctes)
         around, self.within = self.within, _Within()
-        choosing, self.choosing = self.choosing, _NOTHING
-        found = self._expression(node, scope, ctes) | self.choosing
-        inside, self.within, self.choosing = self.within, around, choosing
+        found = self._expression(node, scope, ctes)
+        inside, self.within = self.within, around
         if around is not None:
             around.lineage |= inside.lineage
         return found | (inside.lineage - {UNPLACED})
@@ -1497,17 +1130,12 @@ class _Lineage:
         if isinstance(node, exp.Column):
             self._account_star(node)
             return _NOTHING if self.joined_by(node) else self._name_tested(node, scope)
-        if self._related(node, scope):
-            self._account(node)
-            return _NOTHING
         if isinstance(node, exp.Columns):
             self._account(node, queries=False)
             return self._unplaced(scope)
         if isinstance(node, (exp.Query, exp.Table, exp.Values)):
-            unseen = isinstance(node.parent, exp.Exists) and not _chooses_rows(node)
-            if unseen and self.telling is not None:
-                return self.of_query(node, ctes, scope).chosen
             read = self._expression(node, scope, ctes)
+            unseen = isinstance(node.parent, exp.Exists) and not _chooses_rows(node)
             return _NOTHING if unseen else read
         return _NOTHING.union(*(self._tested(e, scope, ctes) for e in node.iter_expressions()))
 
@@ -1543,21 +1171,20 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
     ) -> _Relation:
         """The columns the select item ``item`` gives."""
-        lineage = _NOTHING
+        computed = self.marked and not isinstance(item.unalias(), exp.Column)
+        lineage = frozenset({COMPUTED}) if computed else _NOTHING
         if select.args.get("windows") and item.find(exp.Window) is not None:
             for window in select.args["windows"]:  # an item may name one: OVER w
                 for held in window.iter_expressions():
                     lineage |= self._value(held, scope, ctes)
-                lineage |= self._written(window, lineage, scope)
         if (names := _transformed(item, self.transforms)) is not None:
             # REQ-2131: a transform's call stands for its output columns, each computed from all
             # of its inputs.
             lineage = lineage.union(*(self._value(e, scope, ctes) for e in item.expressions))
-            lineage |= self._written(item, lineage, scope)
             return _Relation(tuple(_Output(name, lineage) for name in names))
         if (starred := self._starred(item, scope, ctes)) is not None:
             return starred
-        lineage |= self._computed(item, scope, ctes)
+        lineage |= self._value(item, scope, ctes)
         if not gives_one_column(item):
             return _open(lineage, _said(item) if isinstance(item, exp.Alias) else "")
         certain = isinstance(item, (exp.Alias, exp.Column))
@@ -1593,7 +1220,6 @@ class _Lineage:
                 # either, and of one further out where no engine must read the nearest.
                 either = [c or _NOTHING for c in columns]
                 either += [self._column(item, scope)]
-                either += [self._text(item)]
                 either += [self._value(e.this, scope, ctes) for e in star.args.get("replace") or []]
                 return _open(_NOTHING.union(*either))
             if not nearest.sure:
@@ -1604,7 +1230,7 @@ class _Lineage:
             _of_star(e.this): _folded(e.args["alias"]) for e in star.args.get("rename") or []
         }
         replaced = {
-            ("", _key(e.alias)): self._computed(e.this, scope, ctes)
+            ("", _key(e.alias)): self._value(e.this, scope, ctes)
             for e in star.args.get("replace") or []
         }
         optioned = bool(left_out or renamed or replaced)
@@ -1638,16 +1264,6 @@ class _Lineage:
                 outputs.append(replace(o, name=called, lineage=lineage, shared=False))
         ordered = all(r.told for _, r in covered) and not (scope.merges and len(covered) > 1)
         return _Relation(tuple(outputs), ordered)
-
-
-def _outside(column: exp.Column, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``column`` of ``node`` is read in no query inside it."""
-    around: exp.Expr | None = column  # pyright: ignore[reportPrivateImportUsage]
-    while around is not None and around is not node:
-        around = around.parent
-        if around is not node and isinstance(around, exp.Query):
-            return False
-    return not isinstance(node, exp.Query) or column is node
 
 
 def _sharing(
@@ -1792,7 +1408,7 @@ def output_lineage(
     *,
     given: bool = True,
     joined_by: Callable[[exp.Column], bool] = lambda _column: False,
-    telling: Telling | None = None,
+    marked: bool = False,
 ) -> _Relation:
     """Each output column of ``definition`` with the registered columns, by their physical names,
     it is computed from (``columns_of``: each name a table's star gives, to its column;
@@ -1802,9 +1418,8 @@ def output_lineage(
     column of the tables it is given (REQ-2249), or, not ``given``, from none of them. What is not
     placed derives from everything the relations in its sight hold (:class:`_Lineage`), and each
     output from every column a name of the definition that was not read could mean. A key of a
-    registered relationship (``joined_by``) relates rows where a clause names it. ``telling``:
-    each lineage holds what tells of the value too (:func:`told`), and the relation what is tested on
-    the way to its rows."""
+    registered relationship (``joined_by``) relates rows where a clause names it. ``marked``: an
+    output some expression computes holds :data:`COMPUTED` beside its columns."""
     lineage = _Lineage(
         table_map,
         columns_of,
@@ -1814,30 +1429,13 @@ def output_lineage(
         commands,
         given,
         joined_by,
-        telling=telling,
+        marked=marked,
     )
     found = lineage.of_definition(definition)
     if not lineage.unread:
         return found
-    unread = lineage.unread
-    if telling is not None:
-        unread |= frozenset({(_WRITTEN, "unread")})
-    outputs = tuple(replace(o, lineage=o.lineage | unread) for o in found.outputs)
+    outputs = tuple(replace(o, lineage=o.lineage | lineage.unread) for o in found.outputs)
     return replace(found, outputs=outputs)
-
-
-def told_by_column(columns: Collection[str], relation: _Relation) -> dict[str, Told]:
-    """What tells of each registered column of a view, its definition giving ``relation``, asked
-    for by a :class:`Telling`."""
-    found = _by_column(columns, relation)
-    held = _held_as(columns, {o.name for o in relation.outputs})
-    out: dict[str, Told] = {}
-    filtering = told(relation.chosen).filtering
-    for column, name in held.items():
-        of = replace(told(found[column] | relation.chosen), filtering=filtering)
-        sure = relation.find(name)[1] or relation.find(column)[1]
-        out[column] = of if sure else replace(of, computed=True)
-    return out
 
 
 def rows_chosen_by(
@@ -2987,16 +2585,15 @@ async def views_to_rebuild(state: Any) -> list["MVDefinition"]:
     is built with the rules in force by its first build.
 
     A view a domain owns (REQ-2282: its library tables; REQ-2281: its entity views) is never one:
-    it is read under its own rules alone, so its build keeps no input column for a reader's. Nor
-    is a view declared materialized (REQ-1922)."""
+    it is read under its own rules alone, so its build keeps no input column for a reader's."""
     from provisa.compiler.stage2 import context_table_map  # noqa: PLC0415
     from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
     from provisa.compiler.name_binding import NameNotBound  # noqa: PLC0415
     from provisa.mv.view_inputs import model_definition  # noqa: PLC0415
-    from provisa.mv.view_read import _own_rules, _owned_reads, _stored_reads, build_of  # noqa: PLC0415
+    from provisa.mv.view_read import _owned_reads, _stored_reads, build_of  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
-    stored_reads = _stored_reads(state) - _owned_reads(state) - _own_rules(state)
+    stored_reads = _stored_reads(state) - _owned_reads(state)
     if not stored_reads:
         return []
     table_map = context_table_map(state.view_context)

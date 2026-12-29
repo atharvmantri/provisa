@@ -5428,6 +5428,8 @@
   "fr/maskList.json::maskList.presetParam.last": "Last",
   "fr/maskList.json::maskList.presets": "Common masks",
   "fr/maskList.json::maskList.presetsAria": "Common masks for entry {{n}}",
+  "fr/maskList.json::maskList.copied_masks": "Masks copied from {{columns}}. They are now the view's own: its owner can change them.",
+  "fr/maskList.json::maskList.copied_readers": "Restriction copied from {{columns}}. It is now the view's own: its owner can change it.",
   "fr/maskList.json::maskList.readsNull": "Reads as NULL: this column is not text, so a constant mask can only be NULL.",
   "fr/maskList.json::maskList.regex": "Regex",
   "fr/maskList.json::maskList.regexLabel": "regex {{pattern}} → {{replace}}",

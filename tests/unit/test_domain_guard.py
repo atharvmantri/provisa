@@ -194,7 +194,6 @@ class TestViewReadDomains:
                 _Info(_Identity(["sales_developer"])),
                 conn,
                 "SELECT * FROM orders JOIN ledger ON 1=1",
-                materialize=False,
             )
 
     @pytest.mark.asyncio
@@ -204,7 +203,6 @@ class TestViewReadDomains:
             _Info(_Identity(["sales_developer"])),
             conn,
             "SELECT * FROM orders",
-            materialize=False,
         )
 
 

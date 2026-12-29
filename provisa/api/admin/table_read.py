@@ -209,8 +209,8 @@ class _Members:
 def _view_body(state: Any, table: dict) -> str | None:
     """What a withdrawn VIEW's reference becomes for its steward's read; None for a table.
 
-    A view that is not materialized is its SQL, read live, as is a materialized one not judged by
-    its own rules yet (``source_rules.judged_by_their_own``). Any other is read from its
+    A view that is not materialized is its SQL, read live, as is a materialized one with no rules
+    of its own (``source_rules.judged_by_their_own``). Any other is read from its
     stored rows, whatever their age, and never from what it is built from (REQ-1922): until it
     has been built once the read answers as any read does whose copy is still being built. A
     withdrawn view's build is kept registered and disabled (app_rebuild): nothing schedules it,

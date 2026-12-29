@@ -22,7 +22,7 @@ import pytest
 from sqlalchemy import insert, select, update
 
 from provisa.core.models import DERIVED_SOURCE_ID
-from provisa.core.schema_org import registered_tables, sources, table_columns
+from provisa.core.schema_org import registered_tables, sources
 from provisa.federation import native_backend
 from tests.unit.test_rebuild_overtaken import _ask, state  # noqa: F401
 from tests.unit.test_view_source_rules import _column, _load, _masked, _table, _view
@@ -91,11 +91,9 @@ class _Org:
         name: str = "view_mail",
         *,
         copied=True,
-        author: list[str] | None = None,
     ) -> None:
-        """The table ``name`` of ``raw`` saved by itself, as the admin API stores it, by one who
-        acts as the roles of ``author``; not ``copied``: as it was stored before a view's columns
-        were given rules."""
+        """The table ``name`` of ``raw`` saved by itself, as the admin API stores it; not ``copied``:
+        as it was stored before a view's columns were given rules."""
         from provisa.core import model_change
         from provisa.core.config_loader import parse_config_dict
         from provisa.core.repositories import table as table_repo
@@ -108,12 +106,7 @@ class _Org:
                 table_id = await table_repo.upsert(conn, model)
                 assert table_id is not None
                 if copied:
-                    await copy_source_rules(
-                        conn,
-                        before,
-                        only=table_id,
-                        author=author,
-                    )
+                    await copy_source_rules(conn, before, only=table_id)
         await self.build(raw)
 
     async def owner_sets(self, raw: dict[str, Any], **values: Any) -> None:
@@ -153,30 +146,6 @@ async def test_a_view_declared_in_a_file_is_read_by_its_own_rules(org):
     assert not _withheld(await _ask("reader", READ))
 
 
-@pytest.mark.parametrize("how", ["save", "load"])
-@pytest.mark.parametrize("column", ["email", "ssn", "upper(email)"])
-async def test_a_column_read_from_another_source_column_starts_with_its_rules(org, how, column):
-    await org.load(_raw([SOURCE], [PLAIN]))
-    raw = _raw([SOURCE], [_mail(f"SELECT {column} AS x FROM sales.customers")])
-    await (org.save(raw) if how == "save" else org.load(raw))
-    assert org.alone()
-    await _withheld_from_reader_alone()
-
-
-async def test_a_looser_mask_of_the_source_before_is_not_kept_for_the_one_now(org):
-    source = _table("customers", _column("city", _masked({"type": "regex", "pattern": "^(.).*$",
-                    "replace": "$1***"})), _column("email", _masked(GONE)))  # fmt: skip
-    await org.load(_raw([source], [_mail("SELECT city AS x FROM sales.customers")]))
-    held = _mail("SELECT email AS x FROM sales.customers")
-    async with org.state.model_db.acquire() as conn:
-        found = await conn.execute_core(
-            select(table_columns.c.masks).where(table_columns.c.column_name == "x")
-        )
-        held["columns"][0]["masks"] = found.scalar_one()  # the save sends what it read
-    await org.save(_raw([source], [held]))
-    assert "GONE" in await _ask("reader", READ)
-
-
 async def test_a_mask_the_owner_set_outlives_a_change_of_source(org):
     raw = _raw([SOURCE], [PLAIN])
     await org.load(raw)
@@ -212,59 +181,6 @@ async def test_what_the_owner_tightened_stays_when_its_file_is_loaded_again(org,
         assert "is not visible to this role" in await _ask("reader", READ)
 
 
-async def test_a_plain_view_read_through_and_redefined_changes_the_source(org):
-    def raw(column: str) -> dict:
-        through = _view("mid", f"SELECT {column} AS m FROM sales.customers", _column("m"),
-                        materialize=False)  # fmt: skip
-        return _raw([SOURCE], [through, _mail("SELECT m AS x FROM sales.view_mid")])
-
-    await org.load(raw("region"))
-    assert not _withheld(await _ask("reader", READ))
-    await org.save(raw("email"), "view_mid")
-    await _withheld_from_reader_alone()
-
-
-async def test_a_materialized_view_read_and_redefined_changes_the_source(org):
-    def raw(column: str) -> dict:
-        through = _view("mid", f"SELECT {column} AS m FROM sales.customers", _column("m"))
-        return _raw([SOURCE], [through, _mail("SELECT m AS x FROM sales.view_mid")])
-
-    await org.load(raw("region"))
-    await org.save(raw("email"), "view_mid")
-    assert org.alone()
-    await _withheld_from_reader_alone()
-
-
-async def test_a_file_that_does_not_declare_a_view_states_no_mask_of_it(org):
-    """The plain view it reads through is redefined by the file: what the view was given of the
-    column before is no choice of its owner's."""
-    source = _table("customers", _column("city", _masked({"type": "regex", "pattern": "^(.).*$",
-                    "replace": "$1***"})), _column("email", _masked(GONE)))  # fmt: skip
-    mail = _mail("SELECT m AS x FROM sales.view_mid")
-
-    def mid(column: str) -> dict:
-        sql = f"SELECT {column} AS m FROM sales.customers"
-        return _view("mid", sql, _column("m"), materialize=False)
-
-    await org.load(_raw([source], [mid("city")]))
-    await org.save(_raw([source], [mid("city"), mail]))
-    assert "$1***" in await _ask("reader", READ)
-    await org.load(_raw([source], [mid("email")]))
-    assert org.alone()
-    assert "GONE" in await _ask("reader", READ)
-
-
-async def test_a_view_waits_for_a_source_not_registered_yet(org):
-    view = _mail("SELECT email AS x FROM sales.customers")
-    other = _table("orders", _column("id"))
-    await org.load(_raw([other], []))
-    await org.save(_raw([other], [view]))
-    assert not org.alone()
-    await org.save(_raw([other, SOURCE], [view]), "customers")
-    assert org.alone()
-    await _withheld_from_reader_alone()
-
-
 async def test_a_view_that_starts_to_have_its_own_rules_is_due_every_column(org):
     from provisa.codesource.columns import COLUMN_TRANSFORM
     from provisa.core.schema_org import tracked_functions
@@ -290,9 +206,7 @@ async def test_a_view_that_starts_to_have_its_own_rules_is_due_every_column(org)
     async with org.state.model_db.acquire() as conn, model_change.scope("test"):
         before = await stored_rules(conn)
         model = next(t for t in parse_config_dict(raw(applied)).tables if t.view_sql)
-        await copy_source_rules(
-            conn, before, only=await table_repo.upsert(conn, model), author=None
-        )
+        await copy_source_rules(conn, before, only=await table_repo.upsert(conn, model))
     await org.save(raw("SELECT email AS x, region AS t FROM sales.customers"))
     assert org.alone()
     await _withheld_from_reader_alone()
@@ -341,9 +255,7 @@ async def test_one_made_again_is_read_by_its_own_rules(org):
         async with conn.transaction():  # as registerTable restores a view removed
             before = await stored_rules(conn)
             await table_repo.restore_registered(conn, model)
-            await copy_source_rules(
-                conn, before, only=await table_repo.upsert(conn, model), author=None
-            )
+            await copy_source_rules(conn, before, only=await table_repo.upsert(conn, model))
     await org.build(raw)
     assert org.alone()
     await _withheld_from_reader_alone()
@@ -369,6 +281,30 @@ async def test_a_table_only_its_domain_keeps_from_a_role_hides_nothing(org):
     source = {**_table("customers", _column("email", readers=["steward"])), "domain_id": "hr"}
     await org.load(_raw([source], [_mail("SELECT email AS x FROM hr.customers")]))
     assert not (await _ask("reader", READ)).startswith("refused")
+
+
+async def test_a_column_hidden_in_a_domain_under_the_readers_is_hidden(org):
+    source = {**_table("customers", _column("email", readers=["steward"])), "domain_id": "eu"}
+    raw = _raw([source], [_mail("SELECT email AS x FROM eu.customers")])
+    raw["domains"].append({"id": "eu", "parent_domain_id": "sales"})
+    await org.load(raw)
+    assert org.alone()
+    await _withheld_from_reader_alone()
+
+
+@pytest.mark.parametrize("how", ["load", "save"])
+async def test_a_source_column_of_its_own_domains_roles_is_hidden_from_the_others(org, how):
+    source = _table(
+        "customers", _column("id"), _column("email", readers=["steward"], scope="own-domain")
+    )
+    raw = _raw([source], [_mail("SELECT email AS x FROM sales.customers")])
+    if how == "load":
+        await org.load(raw)
+    else:
+        await org.load(_raw([source], []))
+        await org.save(raw)
+    assert org.alone()
+    await _withheld_from_reader_alone()
 
 
 COMPUTED = [
@@ -448,3 +384,26 @@ async def test_a_view_over_an_ontology_class_starts_with_its_tables_rules(org):
     await org.save(_raw([SOURCE], [_mail("SELECT mail_address AS x FROM ontology.person")]))
     assert org.alone()
     await _withheld_from_reader_alone()
+
+
+@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("data_type", ["integer", "timestamp", "boolean"])
+async def test_a_file_that_gives_a_column_another_type_keeps_it_masked_or_open(
+    org, data_type, opened
+):
+    regex = {"type": "regex", "pattern": "^(.).*$", "replace": "$1****"}
+    source = _table("customers", _column("id"), _column("email", _masked(regex)))
+
+    def raw(kind: str) -> dict[str, Any]:
+        view = _mail("SELECT email AS x FROM sales.customers")
+        view["columns"][0]["data_type"] = kind
+        return _raw([source], [view])
+
+    await org.load(raw("varchar"))
+    if opened:
+        await org.owner_sets(raw("varchar"), masks=[])
+    await org.load(raw(data_type))
+    assert org.alone()
+    told = await _ask("reader", READ)
+    assert not told.startswith("refused"), told
+    assert ("NULL" in told) is not opened, told

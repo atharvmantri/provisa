@@ -5883,17 +5883,22 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         ),
                     )
                     from provisa.api.admin.domain_guard import (
-                        author_roles,
                         require_current_domain,
                         require_move_rules,
                         require_view_within_domains,
                     )
 
                     await require_current_domain(info, _conn, model)  # REQ-1531
-                    if input.view_sql:  # REQ-1531: and each table it reads, as registering it asks
-                        await require_view_within_domains(
-                            info, _conn, input.view_sql, materialize=bool(input.materialize)
+                    if (
+                        input.materialize
+                        and input.view_sql
+                        and (
+                            _stored is None
+                            or input.view_sql != _stored["view_sql"]
+                            or not _stored["materialize"]
                         )
+                    ):  # REQ-1531, REQ-1922: a changed definition is asked what registering it asks
+                        await require_view_within_domains(info, _conn, input.view_sql)
                     from provisa.core.object_version import (
                         TABLE,
                         ObjectGone,
@@ -6160,11 +6165,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             confirmed=input.confirmed,  # REQ-1969
                         )
                         # REQ-1922: a column added to a materialized view, and each of one made so,
-                        # starts with its sources' masks and hidden columns, as does one read from
-                        # another source column than before.
+                        # starts with its sources' masks and hidden columns.
                         if table_id is not None:
                             await source_rules.copy_source_rules(
-                                _conn, _rules_before, only=table_id, author=author_roles(info)
+                                _conn, _rules_before, only=table_id
                             )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (

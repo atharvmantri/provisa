@@ -455,8 +455,8 @@ table_columns = Table(
     Column("path", Text),
     Column("data_type", Text),
     Column("masks", JSON, nullable=False, default=list, server_default="[]"),  # REQ-2059
-    # REQ-1922: the source columns a materialized view's column was given its masks and role
-    # restrictions from (mv/source_rules.py); NULL where it never was.
+    # REQ-1922: the source columns whose masks and role restrictions a materialized view's column
+    # started with (mv/source_rules.py); NULL where it has no rules of the view's own.
     Column("rules_from", JSON(none_as_null=True)),
     Column("is_primary_key", Boolean, nullable=False, server_default=false()),
     # REQ-2190: the source declares the column NOT NULL, as recorded when it was registered.

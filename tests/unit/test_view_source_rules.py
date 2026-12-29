@@ -161,9 +161,7 @@ async def test_a_column_computed_from_a_masked_one_is_masked_completely(conn):
     await _load(conn, _raw([CUSTOMERS], [_view("mail", sql, _column("shout"), _column("top"))]))
     assert await _reads(conn, "mail", "shout", "reader") == "****"
     assert await _reads(conn, "mail", "shout", "steward") == "abc"
-    # A row for each value of the masked column: what stands beside it is of one of them.
-    assert await _reads(conn, "mail", "top", "reader") == "****"
-    assert await _reads(conn, "mail", "top", "steward") == "abc"
+    assert (await _held(conn, "mail"))["top"][0] == []
 
 
 @pytest.mark.parametrize(("other", "read"), [(PARTIAL, "a***"), (LAST, "****")])
@@ -334,7 +332,7 @@ async def test_saving_copies_only_for_the_columns_the_save_adds(conn):
             before = await stored_rules(conn)
             table_id = await table_repo.upsert(conn, model)
             assert table_id is not None
-            await copy_source_rules(conn, before, only=table_id, author=None)
+            await copy_source_rules(conn, before, only=table_id)
     assert (await _held(conn, "mail"))["email"][0] == []
     assert await _reads(conn, "mail", "again", "reader") == "a***"
 
@@ -417,7 +415,7 @@ async def golden_animal(control_plane):
                     ),
                 )
                 assert table_id is not None
-                await copy_source_rules(conn, before, only=table_id, author=None)
+                await copy_source_rules(conn, before, only=table_id)
 
         yield conn, adopt
 

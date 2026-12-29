@@ -2534,7 +2534,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
     # REQ-1922: once the tags and column rules its sources are masked by are in place.
-    await source_rules.copy_source_rules(conn, rules_before, declared=config.tables, author=None)
+    await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
     return failed_feeds
