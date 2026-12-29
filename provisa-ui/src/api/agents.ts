@@ -12,6 +12,7 @@
 
 import type { CommandHints, KnownHints } from "./actions";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -97,6 +98,38 @@ export interface AgentContract {
   results: AgentResultDeclared[];
 }
 
+/** What a step is given: a value written as it is, or one of the ask, a setting or an earlier
+ *  step's rows. */
+export type StepGiven =
+  | string
+  | number
+  | boolean
+  | null
+  | { ask: string }
+  | { setting: string }
+  | { step: string; column: string; row?: number };
+
+/** One step of an agent (REQ-2479). A model step that names no provider and model is done by the
+ *  organization's. */
+export type AgentStep = { name: string } & (
+  | { does: "model"; provider?: string; model?: string }
+  | {
+      does: "query";
+      sql: string;
+      params?: StepGiven[];
+      limit?: StepGiven;
+      offset?: StepGiven;
+      gives?: string | null;
+    }
+  | {
+      does: "command";
+      command: string;
+      arguments?: Record<string, StepGiven>;
+      gives?: string | null;
+    }
+  | { does: "text"; text: string; gives: string }
+);
+
 /** An agent as its owners define it. */
 export interface AgentDefinition {
   name: string;
@@ -117,12 +150,16 @@ export interface AgentDefinition {
   layout: AgentBlock[];
   updateWhen: string | null;
   views: AgentView[];
-  /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
-  plan?: { name: string; does: string }[];
+  /** The sites it may be embedded in (REQ-2468), as in https://app.example.com. */
+  sites: string[];
+  /** Its steps, in order. An agent that reasons is one step, done by the model. */
+  plan: AgentStep[];
   /** What its author declares of it as a command (REQ-2478). */
   hints: CommandHints;
   /** What the server knows of it from its calls; an agent not saved yet has none. */
   known?: KnownHints;
+  /** The agent Provisa ships: read and copied, never changed. */
+  shipped?: boolean;
 }
 
 /** Whether the agent has a page people open: one with results and no layout has none (REQ-2478). */
@@ -257,7 +294,63 @@ export function saveAgentSettings(
   return call("Agent settings", `agents/${at(name)}/settings`, "PUT", { values });
 }
 
-/** The definitions of the domains the caller may define agents in. */
+/** One thing the agent did by itself for the caller, or asks them (REQ-2471). */
+export interface AgentOwnAction {
+  id: string;
+  at: string;
+  /** The trigger that started it; null in a conversation. */
+  triggerId: string | null;
+  /** What covered it, what it asks, or its closing word; null when withheld. */
+  says: string | null;
+  command: string | null;
+  arguments: Record<string, unknown> | null;
+  statement: string | null;
+  outcome: "running" | "succeeded" | "failed" | "waiting" | "dismissed" | "said";
+  error: string | null;
+  /** The rows a statement changed, as they were before it. */
+  earlier: { rows: Record<string, unknown>[]; total_rows: number } | null;
+  /** Its words, arguments, statement, error and earlier rows were kept, but the caller's role no
+   * longer reads what it read as it did then, so each is null (REQ-2471). */
+  withheld: boolean;
+}
+
+/** What the caller approved an agent to do without asking, and what came of it. */
+export interface AgentApprovalState {
+  approval: { text: string; roles: string[]; givenAt: string } | null;
+  actions: AgentOwnAction[];
+}
+
+export function fetchAgentApproval(name: string): Promise<AgentApprovalState> {
+  return call("Agent approval", `agents/${at(name)}/approval`);
+}
+
+export function giveAgentApproval(name: string, text: string): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "PUT", { text }),
+  );
+}
+
+export function withdrawAgentApproval(name: string): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "DELETE"),
+  );
+}
+
+/** Answer a question that waits: have its change made, or dismiss it. The change may be a command
+ * that registers, changes or removes a served table. */
+export function answerAgentQuestion(
+  name: string,
+  id: string,
+  run: boolean,
+): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent question", `agents/${at(name)}/questions/${at(id)}`, "POST", {
+      run,
+    }),
+  );
+}
+
+/** The definitions of the domains the caller may define agents in, and the shipped agent's. */
 export async function fetchAgentDefinitions(): Promise<AgentDefinition[]> {
   return (await call<{ agents: AgentDefinition[] }>("Agent definitions", "agent-definitions"))
     .agents;
@@ -270,7 +363,18 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   delete body.name;
   delete body.uri;
   delete body.known;
+  delete body.shipped;
   return body as Omit<AgentDefinition, "name" | "uri">;
+}
+
+/** The providers a model step may name: those the organization has set up. */
+export async function fetchModelProviders(): Promise<string[]> {
+  return (await call<{ providers: string[] }>("Model providers", "agent-models")).providers;
+}
+
+/** The models `provider` serves the organization now. */
+export async function fetchProviderModels(provider: string): Promise<string[]> {
+  return (await call<{ models: string[] }>("Models", `agent-models/${at(provider)}`)).models;
 }
 
 /** One agent's definition: the shipped one's too, which an organization copies. */

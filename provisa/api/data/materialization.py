@@ -26,7 +26,7 @@ import json
 import logging
 import secrets
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -504,21 +504,23 @@ def _semantic_table(meta: Any, alias: str | None = None) -> exp.Table:
     )
 
 
-async def _join_keys(join, ctx, role_id: str) -> list:
+async def _join_keys(join, ctx, read: Callable[[exp.Expr], Awaitable[list]]) -> list:
     """The values a join or an ``IN (SELECT ...)`` gives a parameter (REQ-1986): ``join.query``,
-    the read the binder derived from the statement, sent through the one pipeline as ``role_id``
-    -- each governed relation in it read again as the registered table it is -- so the role's
-    row rules choose the rows and its masks the values the source is asked for."""
-    from provisa.compiler.governed_relation import relations
-    from provisa.core.request_context import current_session_vars
-    from provisa.pgwire._pipeline import _execute_plan
-    from provisa.pgwire.own_statement import govern_own_statement
+    the read the binder derived from the governed statement, read by ``read`` as a step of that
+    statement -- each governed relation in it as governance put it, over the registered table it
+    reads -- so the role's row rules choose the rows and its masks the values the source is asked
+    for. It is never governed again: a view a rule reads stands in it as its definition, which
+    names its tables as their source does (``view_read.expand_rule_views``, REQ-1893)."""
+    from provisa.compiler.governed_relation import reads_now, relations
 
     # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
     # is never rewritten.
     tree = join.query.copy()
     for relation in relations(tree):
         table = relation.table
+        if reads_now(table):
+            # A rule's own relation, as governance put it: of a table the role need not be served.
+            continue
         metas = [
             m
             for m in ctx.tables.values()
@@ -530,11 +532,9 @@ async def _join_keys(join, ctx, role_id: str) -> list:
             raise LookupError(
                 f"{table.name!r}, read for a parameter's values, is not in the role's model"
             )
-        relation.relation.replace(_semantic_table(metas[0], relation.alias))
-    # A view's own rules stay in it, under governance's names: Provisa's own (REQ-266).
-    plan = await govern_own_statement(tree, role_id, session_vars=current_session_vars.get())
-    result = await _execute_plan(plan)
-    return [row[0] for row in result.rows]
+        # The governed statement's own name for it, which the step is lowered from.
+        table.replace(_semantic_table(metas[0], table.alias or None))
+    return await read(tree)
 
 
 def fed_join_parameters(state, table_ids: Iterable[int], tree: exp.Expr) -> set[str]:
@@ -589,14 +589,15 @@ async def bind_statement(
     state,
     ctx,
     table_ids: Iterable[int],
-    role_id: str,
+    read_keys: Callable[[exp.Expr], Awaitable[list]],
     parameters: set[str],
 ):
     """REQ-1986: the one step that binds the parameters of the tables a governed statement reads
     (``nf_extractor.bind_parameters``), for every surface: what each read is asked for, with a
     join's distinct values read first and the calls capped by the operator's setting. Returns
     ``nf_extractor.Bound``, whose statement is ``tree`` bound in place (REQ-913).
-    ``parameters``: the parameter columns that bind here."""
+    ``parameters``: the parameter columns that bind here. ``read_keys``: the rows' first values
+    of a read cut out of the governed statement, routed as a step of it (:func:`_join_keys`)."""
     from provisa.compiler.nf_extractor import bind_parameters
     from provisa.core import settings_registry
     from provisa.core.parameter_binding import CALLS_SETTING
@@ -619,7 +620,7 @@ async def bind_statement(
         real=_real_parameters(state, table_ids),
         cap=settings_registry.value(CALLS_SETTING),
     )
-    keys = {join: await _join_keys(join, ctx, role_id) for join in binding.joins}
+    keys = {join: await _join_keys(join, ctx, read_keys) for join in binding.joins}
     return binding.bound(keys)
 
 
@@ -676,7 +677,12 @@ def landing_ttl(table: dict, state, endpoint_ttl: int | None = None) -> int:  # 
     its source or the organisation says, unless the table itself sets a TTL; then the rows each
     set of arguments answers are reused for it. Any other table's is the first one set of its own,
     its source's, the response cache's default and, for an API endpoint, the endpoint's. A TTL of
-    0 is set: the rows are never kept."""
+    0 is set: the rows are never kept. A read live (``core.read_live``, REQ-2471) keeps and
+    reuses none: 0."""
+    from provisa.core.read_live import live
+
+    if live():
+        return 0
     own = table.get("cache_ttl")
     if own is not None:
         return int(own)
@@ -2341,7 +2347,10 @@ async def _materialize_api_to_engine_cache(
     values_cte_entries: dict = {}
     dropped_tables: dict[str, str] = {}
     table_ids = tuple(table_ids)
-    hot_mgr = getattr(state, "hot_manager", None)
+    from provisa.core.read_live import live
+
+    # REQ-2471: a read live answers from no rows held hot, and holds none it fetches.
+    hot_mgr = None if live() else getattr(state, "hot_manager", None)
     reads = [r for r in statement_reads(state, exec_tree, table_ids, read_args) if r.row]
     if not reads:
         return cache_rewrites, values_cte_entries, dropped_tables

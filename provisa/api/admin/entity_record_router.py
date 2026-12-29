@@ -33,7 +33,7 @@ from fastapi import APIRouter, Request
 
 from provisa.api.admin.capabilities import allowed_domains_request
 from provisa.api.admin.entities_router import _input_judge, _pool, _require_reader
-from provisa.api.admin.entity_golden_router import golden_records
+from provisa.api.admin.entity_golden_router import adopted
 from provisa.api.errors import ApiError
 from provisa.entities import groundings, hub_keys, record_view, store
 from provisa.entities.build import STEWARDS_ALIAS
@@ -517,6 +517,28 @@ async def _hub_row(name: str, key: str, role: str) -> dict:
     raise ApiError(404, "entity.record_not_found", f"No {name} record {key!r}", name=name, key=key)
 
 
+async def _mentions(request: Request, reader: _Reader, name: str, key: str) -> list[dict]:
+    """Where record ``key`` is mentioned in scanned text, as far as the caller may read it, the
+    surest first (REQ-2281, amended 2026-12-27, ONE KIND OF ENTITY): the text column, the text and
+    the score."""
+    from provisa.api.app import state
+    from provisa.api.mcp.entity_tools import mentions_read
+
+    out: list[dict] = []
+    for domain_id, table_name, column, text, _matched, score in await mentions_read(
+        state, reader.role, request, name, key
+    ):
+        # A link names its table by domain and name; the caller is served the column.
+        table_id = next(
+            t
+            for t, row in sorted(reader.rows.items())
+            if (row["domain_id"], row["table_name"]) == (domain_id, table_name)
+            and any(c["column_name"] == column for c in row["columns"])
+        )
+        out.append({**reader.place(table_id, column), "text": text, "score": score})
+    return sorted(out, key=lambda m: -m["score"])
+
+
 @router.get("/{name}/record")
 async def record(request: Request, name: str, key: str) -> dict:
     """The record of entity ``name`` whose hub key is ``key``, as the caller may read it."""
@@ -562,6 +584,9 @@ async def record(request: Request, name: str, key: str) -> dict:
             c: _detail(hub[c])
             for c in ("norm_name", "first_seen", "last_seen", "retired", "excluded")
         },
-        "golden": _golden(reader, hub, values, await golden_records(request, name)),
+        "golden": _golden(reader, hub, values, await adopted(request, name)),
         "sources": listed,
+        "mentions": await _mentions(request, reader, name, key),
+        # REQ-2282: the type of name found in text whose names are records of the entity.
+        "text_type": entity["text_type"],
     }

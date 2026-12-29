@@ -10,7 +10,7 @@
 
 """``main:app`` with routes of a test's own (tests/unit/test_http_graphql_adapter.py): what the
 compiled adapter has answered, the signals it left, a setting stored, the approval hook configured,
-the orgs' plan set, and the process's GIL held for a while."""
+the orgs' plan set, the hot tier changed, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, http_cypher, http_graphql, otel_setup
+from provisa.api import build_after_answer, http_cypher, http_graphql, http_sparql, otel_setup
 from provisa.core import egress, model_epochs
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
@@ -44,7 +44,7 @@ class _Last(logging.Handler):
 
 
 # Why a read was not kept, in the server's log and in its state.
-for _front in ("http_graphql", "http_sql", "http_cypher"):
+for _front in ("http_graphql", "http_sql", "http_cypher", "http_sparql"):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
@@ -64,6 +64,18 @@ async def _begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
 
 http_cypher.begun = _begun_where_kept  # type: ignore[assignment]
 
+_begun_sparql = http_sparql.begun
+
+
+async def _sparql_begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
+    """As :func:`_begun_where_kept`, of a SPARQL read: none where KEPT_READS_NO_SPARQL is set."""
+    if os.environ.get("KEPT_READS_NO_SPARQL") == "1" or "baggage" in raw_request.headers:
+        return None
+    return await _begun_sparql(raw_request, path, kind)
+
+
+http_sparql.begun = _sparql_begun_where_kept  # type: ignore[assignment]
+
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
 
@@ -82,21 +94,29 @@ def _counted_served(*args: Any) -> Any:
 served_plan.served = _counted_served
 
 
-#: The statements the DuckDB engine has begun to run (``run_sync``), whoever asked, and those whose
-#: first rows it has found, or that have ended.
+#: The statements the DuckDB engine has begun to run (``run_sync`` and ``run_kept``), whoever asked,
+#: those whose first rows it has found, or that have ended, and those its Rust driver answered.
 _duckdb_runs: collections.Counter[str] = collections.Counter()
-_run_sync = DuckDBFederationRuntime.run_sync
+_run_sync = DuckDBFederationRuntime._run_sync
+_driven = DuckDBFederationRuntime._driven
 
 
-def _counted_run(self: DuckDBFederationRuntime, statement: Any) -> Any:
+def _counted_run(self: DuckDBFederationRuntime, statement: Any, driver: Any) -> Any:
     _duckdb_runs["begun"] += 1
     try:
-        return _run_sync(self, statement)
+        return _run_sync(self, statement, driver)
     finally:
         _duckdb_runs["opened"] += 1
 
 
-DuckDBFederationRuntime.run_sync = _counted_run  # type: ignore[method-assign]
+def _counted_driven(self: DuckDBFederationRuntime, *args: Any) -> Any:
+    opened = _driven(self, *args)
+    _duckdb_runs["driven"] += opened is not None
+    return opened
+
+
+DuckDBFederationRuntime._run_sync = _counted_run  # type: ignore[method-assign]
+DuckDBFederationRuntime._driven = _counted_driven  # type: ignore[method-assign]
 
 
 async def _state(_request: Request) -> JSONResponse:
@@ -115,6 +135,7 @@ async def _state(_request: Request) -> JSONResponse:
             "served": http_graphql.served(),
             "pgwire_served": _pgwire["served"],
             "duckdb_runs": _duckdb_runs["begun"],
+            "duckdb_driven": _duckdb_runs["driven"],
             "duckdb_running": _duckdb_runs["begun"] - _duckdb_runs["opened"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
@@ -203,6 +224,36 @@ async def _approval_hook(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+async def _hot(request: Request) -> JSONResponse:
+    """Change the default org's hot tier as a busy server does, and say which tables are held hot
+    after: ``{"change": "refresh"}`` loads every held and configured table again from its source,
+    as the refresh interval does; ``{"change": "drop", "table": name}`` stops holding one, as a
+    write does; ``{"change": "moved", "table": name}`` says a registered table's rows held hot for
+    every read changed, as the hot tier says it (``model_epochs.tables_moved``), whether or not it
+    holds any; ``{"change": "look"}`` changes nothing."""
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core.request_context import current_org
+
+    current_org.set(resolve_default_org_id(state.config))
+    manager = state.hot_manager
+    assert manager is not None, "the hot tier is off"
+    asked = await request.json()
+    if asked["change"] == "refresh":
+        await manager.refresh(state.federation_engine)
+    elif asked["change"] == "drop":
+        (table_id,) = [
+            e["table_id"] for e in manager.snapshot() if e["table_name"] == asked["table"]
+        ]
+        await manager.invalidate(table_id)
+    elif asked["change"] == "moved":
+        (table_id,) = [int(t["id"]) for t in state.tables if t["table_name"] == asked["table"]]
+        model_epochs.tables_moved([table_id])
+    else:
+        assert asked["change"] == "look", asked
+    return JSONResponse(sorted(e["table_name"] for e in manager.snapshot() if e["loaded"]))
+
+
 #: The commercial plugin of a test's own, while one is installed (tests/plan_limits_plugin.py).
 _plugin: Any = None
 
@@ -244,9 +295,10 @@ otel_compat.register_query_instruments(_counted, _counted)
 
 
 async def _signals(request: Request) -> JSONResponse:
-    """The server spans of the requests to ``path`` (GraphQL's when it names none), newest first,
-    and what was counted."""
-    name = f"POST {request.query_params.get('path', '/data/graphql')}"
+    """The server spans of the requests to ``path`` (GraphQL's when it names none) by ``method``
+    (POST when it names none), newest first, and what was counted."""
+    method = request.query_params.get("method", "POST")
+    name = f"{method} {request.query_params.get('path', '/data/graphql')}"
     # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
     assert otel_setup.spans_handed_on()
     spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
@@ -295,6 +347,7 @@ _OWN = Router(
         Route("/test/setting", _setting, methods=["PUT"]),
         Route("/test/approval-hook", _approval_hook, methods=["PUT"]),
         Route("/test/plan", _plan, methods=["GET", "PUT"]),
+        Route("/test/hot", _hot, methods=["PUT"]),
     ]
 )
 

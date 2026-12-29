@@ -1136,6 +1136,9 @@ async def _handle_neo4j_table(conn: "Connection", tbl: Table, src: Source) -> No
         port=src.port,
         database=src.database,
         base_url=src.base_url or None,  # as written; resolved at each call
+        hints=src.federation_hints,  # REQ-295: whether it is reached over HTTPS
+        username=src.username,  # REQ-295: the login, as written too
+        password=src.password,
         table_name=tbl.table_name,
         query_template=tbl.query_template,
         columns=tbl.columns,
@@ -2780,8 +2783,11 @@ def _validate_triggers(config) -> None:  # REQ-2054
     commands = {f.name: [a.name for a in f.arguments] for f in config.functions}
     tables = {f"{t.source_id}.{t.schema_name}.{t.table_name}" for t in config.tables}
     roles = {r.id for r in config.roles} | set(SYSTEM_ROLE_IDS)
+    agents = {a.name for a in config.agents}  # REQ-2471
     for trigger in config.scheduled_triggers:
-        refused = trigger_refusal(trigger, commands=commands, tables=tables, roles=roles)
+        refused = trigger_refusal(
+            trigger, commands=commands, tables=tables, roles=roles, agents=agents
+        )
         if refused is not None:
             raise ValueError(refused)
 
@@ -2889,6 +2895,7 @@ def _validate_landing_ttl(config) -> None:  # REQ-1907
     amended 2026-09-30). A table that lands only because the engine cannot reach its source is
     judged on the read path (role_ttl.require_landing_ttl)."""
     from provisa.core.source_registry import is_live_only
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.federation.role_ttl import lands_from_config, missing_landing_ttl
 
     sources_by_id = {s.id: s for s in config.sources}
@@ -2928,7 +2935,7 @@ def _validate_landing_ttl(config) -> None:  # REQ-1907
             source.change_signal,
             table.cache_ttl,
             source.cache_ttl,
-            gated=source.freshness_gate,
+            gated=resolved_freshness_gate(source, table),
         )
         if err is not None:
             raise ValueError(f"table {table.table_name!r} (source {source.id!r}): {err}")

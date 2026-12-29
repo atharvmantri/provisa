@@ -464,8 +464,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 messages, nrows, ncols = self._exec_engine_flight(plan, fmt)
             else:
                 messages, nrows, ncols = self._exec_direct_plan(plan, fmt)
-        except Exception:
-            self._finalize_audit(plan, 500, session)
+        except Exception as exc:
+            from provisa.audit.pipeline import failed_status
+
+            self._finalize_audit(plan, failed_status(exc), session)  # REQ-1386: refused, 403
             raise
         plan.row_count = nrows
         self._finalize_audit(plan, 200, session)

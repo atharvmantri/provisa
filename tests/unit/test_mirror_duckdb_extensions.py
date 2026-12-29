@@ -91,9 +91,9 @@ def test_the_wheel_fill_order_names_crypto_and_every_mirrored_community_extensio
     sys.modules["duckdb_ext_collect_mirror"] = collect
     spec.loader.exec_module(collect)
 
-    # Every extension the mirror carries is in exactly one part, the patched ones among them.
-    patched = _mirror()._patched().patched_names()
-    assert sorted(collect.PRIORITY) == sorted([*_mirror()._sources(), *patched])
+    # Every extension the mirror carries is in exactly one part, those Provisa builds among them.
+    built = [*_mirror()._patched().patched_names(), "provisa_driver"]
+    assert sorted(collect.PRIORITY) == sorted([*_mirror()._sources(), *built])
     assert "airport" in collect.PRIORITY
     # gsheets has no DuckDB 2.0 build (REQ-1998: the engine no longer attaches it, a sheet lands
     # through the Sheets API), and the wheel pins DuckDB 2.0, so there is nothing to mirror.
@@ -199,6 +199,9 @@ def test_what_duckdb_installs_is_never_left_in_the_mirror(tmp_path, monkeypatch)
     monkeypatch.setattr(mirror.duckdb, "connect", connect)
     monkeypatch.setattr(mirror, "_sources", lambda: {"mssql": "community", "crypto": "query_farm"})
     monkeypatch.setattr(mirror, "_patched", lambda: _FakePatched())
+    # The driver's build and proof are tests/unit/test_duckdb_rust_driver.py's.
+    driver = {"name": "provisa_driver", "repo": "provisa", "loaded": True, "required": True}
+    monkeypatch.setattr(mirror, "_mirror_driver", lambda *_: driver)
     real_rmtree = mirror.shutil.rmtree
 
     def locked_rmtree(path, ignore_errors=False):  # Windows: the loaded files cannot be removed

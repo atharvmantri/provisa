@@ -18,7 +18,7 @@ pub mod why;
 pub use file::{param, CellEncoder, CellWriting, FileRead};
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
-pub use record::{pending, record, Meter, Pending, Recorder};
+pub use record::{pending, record, Hold, Meter, Pending, Recorder};
 pub use replicas::{judged, Judged, Judges, Replica};
 pub use run::{Client, Limits};
 pub use source::{
@@ -153,12 +153,22 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Records(Mutex<Vec<Pending>>);
+    struct Records(Arc<Mutex<Vec<Pending>>>);
 
     impl Recorder for Records {
         fn record(&self, record: Pending) -> bool {
             self.0.lock().unwrap().push(record);
             true
+        }
+
+        fn hold(&self) -> Option<Box<dyn Hold>> {
+            Some(Box::new(Records(self.0.clone())))
+        }
+    }
+
+    impl Hold for Records {
+        fn record(self: Box<Self>, record: Pending) {
+            self.0.lock().unwrap().push(record);
         }
     }
 
@@ -191,6 +201,7 @@ mod tests {
             epochs: Arc::new(epochs()),
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
             role_limit_ms: None,
             served: Held { template: Template::new(written, slots).unwrap(), run, recorder },
             bytes: 0,

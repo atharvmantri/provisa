@@ -16,7 +16,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
-  Anchor,
   Button,
   Code,
   Group,
@@ -62,6 +61,8 @@ import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
 import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
+import { AgentApproval } from "./AgentApproval";
+import { BackToAgents } from "./BackToAgents";
 import {
   AgentBlocks,
   askedWithin,
@@ -72,8 +73,13 @@ import {
 import {
   changedResults,
   keepConversation,
+  keepPage,
+  keptPage,
   lastExchange,
   madeFor,
+  openingDomains,
+  openingTyped,
+  openingVersion,
   openingView,
   rememberView,
   titled,
@@ -105,17 +111,19 @@ export function AgentOpen({
   const { offer, page, ask } = opened;
   const { title, purpose } = titled(t, offer);
   const [view, setView] = useState<AgentView>(() => openingView(offer.name, page));
-  const [version, setVersion] = useState<ResultsVersion | null>(
-    () => versionsOf(begun).at(-1) ?? null,
-  );
+  // The page opens as its viewer left it.
+  const [kept] = useState(() => keptPage(offer.name));
+  const [version, setVersion] = useState(() => openingVersion(begun, kept));
   const [changed, setChanged] = useState(NONE);
-  const [domains, setDomains] = useState<string[] | null>(null);
+  const [domains, setDomains] = useState(() => openingDomains(offer.domains, kept));
+  const [typed, setTyped] = useState(() => openingTyped(ask, kept));
+  const [charts, setCharts] = useState(kept?.charts ?? {});
   const [refused, setRefused] = useState<string | null>(null);
-  // REQ-2465: the page values its filters set. It opens with their defaults, or with those of the
-  // results it last showed; a message changes them (update_results), and Reset puts back the opening.
+  // REQ-2465: the page values its filters set. It opens with those it was left with, else their
+  // defaults; a message changes them (update_results), and Reset puts back the opening.
   const openValues = useMemo(() => openingValues(page.layout), [page.layout]);
   const [values, setValues] = useState<PageValues>(() =>
-    keptValues(openValues, versionsOf(begun).at(-1)?.values),
+    keptValues(openValues, (kept ?? version)?.values),
   );
 
   // What a request says is read as it is sent: a turn that updated the results and goes on after
@@ -145,12 +153,25 @@ export function AgentOpen({
     },
     values: () => (Object.keys(openValues).length > 0 ? sent.current.values : undefined),
   };
-  const session = useChatSession(agent, begun);
-  const { messages, busy, error } = session;
-  // Kept once each answer ends: a person who leaves the page finds it as it was.
+  const session = useChatSession(agent, begun, kept?.draft);
+  const { messages, busy, error, draft } = session;
+  // Kept while no answer is being made: a person who leaves the page finds it as it was, and one who
+  // leaves during an answer finds it as they asked, their question back in its box.
   useEffect(() => {
     if (!busy) keepConversation(offer.name, messages);
   }, [busy, messages, offer.name]);
+  useEffect(() => {
+    if (busy) return;
+    const shown = version === null ? -1 : versionsOf(messages).indexOf(version);
+    keepPage(offer.name, {
+      shown: shown === -1 ? null : shown,
+      values,
+      domains,
+      typed,
+      draft,
+      charts,
+    });
+  }, [busy, messages, version, values, domains, typed, draft, charts, offer.name]);
 
   const open = (next: AgentView) => {
     // Leaving the results is having seen them.
@@ -242,6 +263,12 @@ export function AgentOpen({
     onSeen,
     held: busy || !model.configured,
     onAsk: askHere,
+    typed,
+    onTyped: setTyped,
+    charts: {
+      held: charts,
+      choose: (at, choice) => setCharts((held) => ({ ...held, [at]: choice })),
+    },
     onSetting: (name, value) => void setSetting(name, value),
     domains,
     onDomains: (chosen) => {
@@ -293,7 +320,7 @@ export function AgentOpen({
         </Group>
         <AgentBlocks
           blocks={resultBlocks(page.layout)}
-          of={{ ...blocksOf, version: made, made: null, changed: NONE, held: true }}
+          of={{ ...blocksOf, version: made, made: null, changed: NONE, held: true, charts: null }}
         />
         {add}
       </Stack>
@@ -324,15 +351,15 @@ export function AgentOpen({
     <>
       <WorkSurfaceHeader
         open={
-          <Group gap="xs" wrap="nowrap">
-            <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
-              {t("agents.all")}
-            </Anchor>
-            <Text component="h1" size="lg" fw={600} m={0} truncate title={purpose ?? undefined}>
-              {title}
-            </Text>
-            <RoutePageHelp placement="own" />
-          </Group>
+          <Stack gap={0} align="flex-start">
+            <BackToAgents />
+            <Group gap="xs" wrap="nowrap" maw="100%">
+              <Text component="h1" size="lg" fw={600} m={0} truncate title={purpose ?? undefined}>
+                {title}
+              </Text>
+              <RoutePageHelp placement="own" />
+            </Group>
+          </Stack>
         }
         status={
           busy
@@ -366,6 +393,7 @@ export function AgentOpen({
                 data-testid="agent-view"
               />
             )}
+            <AgentApproval name={offer.name} busy={busy} />
             {drawnAtOpening && (
               <Button
                 size="xs"

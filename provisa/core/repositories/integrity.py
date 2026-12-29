@@ -439,6 +439,8 @@ REFERENCES: tuple[Reference, ...] = (
     _part("tag_assignments", "metric_name", "metric"),
     _part("tag_assignments", "agent_name", "agent"),  # REQ-2465
     _part("agent_setting_values", "agent_name", "agent"),  # REQ-2465
+    _part("agent_approvals", "agent_name", "agent"),  # REQ-2471
+    _part("agent_own_actions", "agent_name", "agent"),
     # REQ-2478: what its calls took says nothing of the next command of the name.
     _part("command_usage", "command", "agent"),
     _part("command_usage", "command", "command"),

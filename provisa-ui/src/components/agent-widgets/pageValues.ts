@@ -20,8 +20,55 @@ import type {
   WidgetSource,
 } from "../../api/agents";
 import type { ChatMsg } from "../../hooks/useMcpChat";
+import type { ChartShape } from "../../pages/nl/answer";
+import type { GridSort } from "../../pages/sql/sortGroup";
 
 export type PageValues = Record<string, AgentValue>;
+
+/** How a reader ordered a table of the columns `of`. */
+export interface TableChoice {
+  of: string;
+  sorts: GridSort[];
+  groupBy: string[];
+}
+
+/** How a reader looks at a chart: the view chosen for its columns, what the bars are of, and the
+ *  order of its table, absent until they sort or group it. */
+export interface ChartChoice {
+  view: { of: string; as: "chart" | "table" } | null;
+  shape: ChartShape | null;
+  table?: TableChoice;
+}
+
+/** The reader's choices of a page's charts, by place in its layout; a page that keeps none of them
+ *  has null. */
+export interface ChartChoices {
+  held: Record<string, ChartChoice>;
+  choose: (at: string, choice: ChartChoice) => void;
+}
+
+/** What a chart drawn by `block` opens as, and who is told of a choice. */
+export function chartKept(
+  of: { page: { layout: AgentBlock[] }; charts: ChartChoices | null },
+  block: AgentBlock,
+): { kept?: ChartChoice; onChoose?: (choice: ChartChoice) => void } {
+  const { charts } = of;
+  if (charts === null) return {};
+  const at = String(of.page.layout.indexOf(block));
+  return { kept: charts.held[at], onChoose: (choice) => charts.choose(at, choice) };
+}
+
+/** The same for a table drawn by `block`. */
+export function tableKept(
+  of: { page: { layout: AgentBlock[] }; charts: ChartChoices | null },
+  block: AgentBlock,
+): { kept?: TableChoice; onChoose?: (table: TableChoice) => void } {
+  const { kept, onChoose } = chartKept(of, block);
+  return {
+    kept: kept?.table,
+    onChoose: onChoose && ((table) => onChoose({ view: null, shape: null, table })),
+  };
+}
 
 export interface PageFilter {
   name: string;

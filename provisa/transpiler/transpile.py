@@ -1042,6 +1042,32 @@ def _duckdb_steps(tree: exp.Expr, said: str, generated: bool) -> exp.Expr:
     return tree
 
 
+#: The keywords DuckDB reads as a column where one goes by that name, each with the call that gives
+#: the same value: what a select list names a column by is read before the keyword's own value.
+_KEYWORD_CALLS: dict[type[exp.Expr], tuple[str, str]] = {
+    exp.CurrentTimestamp: ("current_timestamp", "get_current_timestamp"),
+    exp.CurrentDate: ("current_date", "current_date"),
+    exp.CurrentTime: ("current_time", "get_current_time"),
+    exp.Localtimestamp: ("localtimestamp", "current_localtimestamp"),
+    exp.Localtime: ("localtime", "current_localtime"),
+    exp.SessionUser: ("session_user", "session_user"),
+    exp.CurrentCatalog: ("current_catalog", "current_catalog"),
+}
+
+_KEYWORD_SAID = re.compile(r"\b(?:current_|localtime|session_user)", re.IGNORECASE)
+
+
+def _keywords_as_calls(tree: exp.Expr) -> None:  # REQ-039
+    """Write each keyword of :data:`_KEYWORD_CALLS` as its call, in place, where ``tree`` names a
+    column by it: DuckDB refuses ``current_date AS "current_date"``, the name PostgreSQL gives that
+    item, and reads the 1 in ``SELECT 1 AS "current_date", current_date``."""
+    named = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+    for node in list(tree.find_all(*_KEYWORD_CALLS)):
+        keyword, call = _KEYWORD_CALLS[type(node)]
+        if keyword in named:
+            node.replace(exp.Anonymous(this=call))
+
+
 def _duckdb_literals(said: str, tree: exp.Expr) -> exp.Expr:
     """:func:`pg_literals.postgres_literals_tree`, walked where ``said`` may hold its work."""
     if _LITERALS_SAID.search(said) is None:  # REQ-913: walk-test, decides only the walk
@@ -1729,6 +1755,13 @@ def postgres_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
         return exp.Case(ifs=[exp.If(this=valid, true=cast)])
 
     return tree.transform(_lowered)
+
+
+def postgres_respect_nulls(tree: exp.Expr) -> exp.Expr:
+    """``tree`` for a PostgreSQL server, which has no RESPECT NULLS: each is left out, as the semantic
+    SQL keeps it (``semantic_dialect``). A window function there respects nulls, so it means the
+    same without it."""
+    return tree.transform(lambda node: node.this if isinstance(node, exp.RespectNulls) else node)
 
 
 def postgres_empty_arrays(tree: exp.Expr) -> exp.Expr:
@@ -2683,7 +2716,7 @@ def _with_elements(
     other statement."""
     if dialect not in bound_lists.WITHOUT_LISTS or not _lists_of(tree):
         return None
-    return bound_lists.with_elements(tree, values)
+    return bound_lists.with_elements(tree, values, dialect)
 
 
 def _with_lists_told(
@@ -2992,10 +3025,12 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
-        from provisa.transpiler import clickhouse_ordered_aggregates
+        from provisa.transpiler import clickhouse_comma_joins, clickhouse_ordered_aggregates
 
         # REQ-2167, REQ-2474: an ordered string_agg or array_agg, for its aggregates take no order.
         tree = clickhouse_ordered_aggregates.ordered(tree)
+        # REQ-2167: a RIGHT or FULL JOIN after a comma, which it reads left to right.
+        tree = clickhouse_comma_joins.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
@@ -3078,6 +3113,9 @@ def _lowered(
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.
         for name in tree.find_all(exp.Identifier):
             name.set("quoted", True)
+    # REQ-913: walk-test, decides only the walk
+    if target_dialect == "duckdb" and _KEYWORD_SAID.search(said):
+        _keywords_as_calls(tree)
     _tells_no_mark(said, tree, target_dialect)
     return tree, identify
 
@@ -3162,6 +3200,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_json_text_lists(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
+    if "RESPECT NULLS" in said.upper():
+        tree = postgres_respect_nulls(tree)
     if distinct_rows.DISTINCT_ROWS in said:
         tree = distinct_rows.compared_as_jsonb(tree)
     return tree

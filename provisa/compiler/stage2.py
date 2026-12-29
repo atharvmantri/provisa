@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from contextvars import ContextVar
 import dataclasses
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -32,14 +33,15 @@ from provisa.compiler.cte_utils import (
     lead_with,
     names_a_cte_in_scope,
     one_with,
-    physical_tables,
     reads_of,
     relations_given,
     shown_to,
 )
 from provisa.compiler.governed_relation import (
     OWN_IDENTIFIER,
+    READS_THROUGH_VIEWS,
     RULE_NAME,
+    mark_read_now,
     SOURCE_NAME,
     StatementReads,
     keep_each_read,
@@ -2645,8 +2647,22 @@ def _items_starred(select: exp.Expr, star: exp.Expr) -> list[exp.Expr] | None:  
     return None if of and not covered else covered
 
 
+#: While :func:`bind_fields` reads a tree it does not change, the output columns of each query in
+#: it, by the query's id: a CTE every reference of a wide statement asks about is read once.
+_QUERY_COLUMNS: ContextVar[dict[int, Columns] | None] = ContextVar("_QUERY_COLUMNS", default=None)
+
+
 def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
     """The output columns of ``query`` (see :func:`_item_columns`), a write's what it returns."""
+    read = _QUERY_COLUMNS.get()
+    if read is None or names_of is None:
+        return _read_query_columns(query, names_of)
+    if id(query) not in read:
+        read[id(query)] = _read_query_columns(query, names_of)
+    return read[id(query)]
+
+
+def _read_query_columns(query: exp.Expr, names_of: _NamesOf | None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
     joined = False
     while isinstance(query, exp.Subquery):
         joined = joined or bool(query.args.get("joins"))
@@ -3128,6 +3144,20 @@ def bind_fields(
         renamed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
         return name.lower() in held or any(c.name.lower() == name.lower() for c in renamed or [])
 
+    token = _QUERY_COLUMNS.set({})
+    try:
+        _bind_fields(tree, gov_ctx, structured, holds, table_id)
+    finally:
+        _QUERY_COLUMNS.reset(token)
+
+
+def _bind_fields(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    structured: bool,
+    holds: Callable[[exp.Expr, str], bool | None],  # pyright: ignore[reportPrivateImportUsage]
+    table_id: Callable[[exp.Expr], int | None],  # pyright: ignore[reportPrivateImportUsage]
+) -> None:
     for col, shown in shown_to_each(tree):
         parts = [p for k in ("catalog", "db", "table", "this") if (p := col.args.get(k))]
         if len(parts) < 2 or col.meta.get(_GOVERNED) or _inside_governed(col):
@@ -3156,6 +3186,10 @@ def bind_fields(
                 read.meta[_FIELD_OF] = True
         elif len(parts) == 2:
             read.meta[_STAR_OF_FIELDS] = True
+        # The tree changed: a query's columns are read anew.
+        known_columns = _QUERY_COLUMNS.get()
+        assert known_columns is not None  # set by bind_fields for this loop
+        known_columns.clear()
 
 
 def _write_fields_back(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
@@ -3830,7 +3864,8 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
     those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. Every
     way a rule is applied, a read's or a write's, comes here, so each is judged against the model
-    (:func:`qualified_filter`). A rule that reached ``gov_ctx`` as its author wrote it -- a
+    (:func:`qualified_filter`), and what it reads is read now, whatever time the statement reads
+    at (:func:`mark_read_now`, REQ-1893). A rule that reached ``gov_ctx`` as its author wrote it -- a
     region's, an action's or a domain's, put in by the context that applies it -- has its tables
     named here, the one point every rule passes into a query, like a role's (REQ-1366,
     :func:`_name_rule_tables`)."""
@@ -3862,7 +3897,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     computed = {
         name: tree.sql(dialect="postgres") for name, tree in gov_ctx.computed_columns.get(tid, [])
     }
-    return qualified_filter(
+    applied = qualified_filter(
         rule,
         alias,
         column_types,
@@ -3882,6 +3917,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             *(gov_ctx.published_name.get((tid, name), apply_sql_name(name)) for name in physical),
         },
     )
+    return mark_read_now(applied)
 
 
 def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
@@ -4617,7 +4653,7 @@ def _govern_selects(
 
 def _refuse_hidden(col: exp.Column, tid: int, gov_ctx: GovernanceContext) -> None:
     if not _served(gov_ctx, tid, registered_name(gov_ctx, tid, col.name)):
-        raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+        raise PermissionError(f"[V003] Column {_said(col)!r} is not visible to this role")
 
 
 def _served_returning(target: exp.Table, tid: int, gov_ctx: GovernanceContext) -> exp.Returning:
@@ -4665,6 +4701,7 @@ def _read_returned(
     returned by the write too, governed, under a name of governance's own."""
     reads = reads_of(tree)
     returning = write.args["returning"]
+    _name_computed(returning)
     served = _served_returning(target, tid, gov_ctx)
     write.set("returning", served)
     alias = _alias_for(target)
@@ -4719,6 +4756,32 @@ def _read_returned(
     tree.set("with_", led)
     keep_reads(led, reads)
     return tree
+
+
+def _keep_as_written(returning: exp.Returning) -> None:
+    """Keep each unnamed computed item of ``returning`` as the statement wrote it, on the item,
+    before governance names or replaces a column in it (:func:`_name_computed`)."""
+    for item in returning.expressions:
+        if not isinstance(item, (exp.Alias, exp.Column, exp.Star, exp.Columns)):
+            item.meta[_AS_WRITTEN] = item.copy()
+
+
+def _name_computed(returning: exp.Returning) -> None:
+    """Alias, in place, each unnamed computed item of ``returning`` by the name PostgreSQL gives
+    it as the statement wrote it: an engine that names a column by its text would answer
+    governance's own names in it (REQ-039)."""
+    from provisa.transpiler.function_macros import column_name
+
+    for item in returning.expressions:
+        written = item.meta.pop(_AS_WRITTEN, None)
+        if written is None:
+            continue
+        for col in written.find_all(exp.Column):
+            if isinstance(col.this, exp.Identifier):
+                col.set("this", exp.to_identifier(folded_identifier(col.this), quoted=True))
+        alias = exp.Alias(alias=exp.to_identifier(column_name(written), quoted=True))
+        item.replace(alias)
+        alias.set("this", item)
 
 
 def _returned_as_carried(
@@ -4962,7 +5025,8 @@ def _keyed_write(
 def _govern_conflict(reads: _WriteReads) -> None:
     """``INSERT ... ON CONFLICT DO UPDATE`` may read the row it inserts (``EXCLUDED``) and
     constants, never the existing row: any other name is refused, so no conflict update reads a
-    value the role is not served (REQ-039)."""
+    value the role is not served (REQ-039). A column the role reads masked is, as one it is not
+    served is (:func:`_as_exposed`), read into itself alone (:data:`_INTO_ITSELF`)."""
     conflict = reads.write.args.get("conflict")
     if conflict is None:
         return
@@ -4981,9 +5045,21 @@ def _govern_conflict(reads: _WriteReads) -> None:
                 or folded(named[0].name) != "excluded"
                 or not reads.target_registers(named[1].name)
             ):
+                said = [n.name for n in named]
+                if isinstance(node, exp.Column):
+                    said[-1] = _said(node)  # as the statement wrote it, not as registered
                 raise PermissionError(
                     f"[V003] ON CONFLICT DO UPDATE may read EXCLUDED and constants, not the "
-                    f"existing row's {'.'.join(n.name for n in named)!r}"
+                    f"existing row's {'.'.join(said)!r}"
+                )
+            assert isinstance(node, exp.Column)  # any other is refused above
+            if _INTO_ITSELF in node.meta:
+                continue
+            physical = node.meta.get(_REGISTERED)
+            if physical is None or (reads.tid, physical) in reads.gov_ctx.masking_rules:
+                raise PermissionError(
+                    f"[V003] ON CONFLICT DO UPDATE may write EXCLUDED's {_said(node)!r}, which the "
+                    "role does not read as it is, into that column alone"
                 )
 
 
@@ -5014,13 +5090,28 @@ def _target_column(target: exp.Table, col: exp.Column, tid: int, gov_ctx: Govern
     registered = _registered_column(col, {col.table: tid}, gov_ctx)
     physical = registered_name(gov_ctx, tid, col.name)
     if not whole or registered is None or registered[1] != physical:
-        raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+        raise PermissionError(f"[V003] Column {_said(col)!r} is not visible to this role")
     _refuse_faked(tid, physical, gov_ctx)
     return physical
 
 
 #: On a column a write reads of its target: the registered column it is.
 _REGISTERED = trusted_mark("provisa_registered_column")
+#: On a column of the row an INSERT ... ON CONFLICT supplies (``EXCLUDED``) that is the whole value
+#: its own column is set to (``SET c = EXCLUDED.c``): the registered column it is. It is read
+#: nowhere else, so a role not served it may write it. In any other place it is read: the value may
+#: be the column's default or a trigger's, not the caller's.
+_INTO_ITSELF = trusted_mark("provisa_written_into_itself")
+#: On an unnamed item of a write's RETURNING: the item as the statement wrote it, which names it.
+_AS_WRITTEN = trusted_mark("provisa_returning_item")
+#: On a column of the target a write names, renamed to the registered column it reads: the name
+#: the statement wrote, which an error about it names.
+_SAID = trusted_mark("provisa_said_name")
+
+
+def _said(col: exp.Column) -> str:
+    """The name the statement wrote ``col`` by, before it was named as registered."""
+    return col.meta.get(_SAID, col.name)
 
 
 def _exposed_name(tid: int, physical: str, gov_ctx: GovernanceContext) -> str:
@@ -5064,6 +5155,7 @@ def _name_as_registered(reads: _WriteReads, col: exp.Column, stored: bool) -> No
     if physical == col.name:
         return
     said = folded_identifier(col.this)
+    col.meta.setdefault(_SAID, col.name)
     col.set("this", exp.Identifier(this=physical, quoted=True))
     if isinstance(col.parent, exp.Returning):
         col.replace(exp.alias_(col.copy(), said, quoted=True))
@@ -5075,6 +5167,8 @@ def _name_target_columns(reads: _WriteReads) -> None:
     the grant is judged on, what is written and what is read are then the one column. Left as
     written: a name inside a query of the write, which is read over governed relations and bound
     there, one another relation of the write may have, and one the table registers no column by."""
+    from provisa.compiler.write_admission import columns_set
+
     write, tid, gov_ctx = reads.write, reads.tid, reads.gov_ctx
     stored = bool(write.meta.get(STORED_NAMES))
     if isinstance(write.this, exp.Schema):
@@ -5087,11 +5181,11 @@ def _name_target_columns(reads: _WriteReads) -> None:
         if not isinstance(col.this, exp.Identifier):
             continue
         written = id(col) in assigned
+        inserted = not written and isinstance(write, exp.Insert) and folded(col.table) == "excluded"
         if not written and col.table:
             db = col.args.get("db")
             if db is not None and folded(db.name) != folded(reads.target.db):
                 continue  # a field of a column
-            inserted = isinstance(write, exp.Insert) and folded(col.table) == "excluded"
             if not inserted and not reads.names_target(col):
                 continue
         elif not written:
@@ -5104,6 +5198,16 @@ def _name_target_columns(reads: _WriteReads) -> None:
         _name_as_registered(reads, col, stored)
         if written:
             col.meta.pop(_REGISTERED, None)
+    conflict = write.args.get("conflict")
+    for item in conflict.expressions if conflict is not None else []:
+        # Named above, both sides: ``SET c = EXCLUDED.c``, alone or in a list of columns.
+        for column, value in columns_set(item) or []:
+            if (
+                isinstance(value, exp.Column)
+                and folded(value.table) == "excluded"
+                and value.meta.get(_REGISTERED) == column.name
+            ):
+                value.meta[_INTO_ITSELF] = value.meta.pop(_REGISTERED)
 
 
 def _parts_assigned(write: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -5133,9 +5237,11 @@ def _as_exposed(tree: exp.Expr, tid: int, gov_ctx: GovernanceContext) -> None:  
     for col in tree.find_all(exp.Column):
         physical = col.meta.pop(_REGISTERED, None)
         if physical is None:
-            continue
-        if not _served(gov_ctx, tid, physical):
-            raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+            physical = col.meta.pop(_INTO_ITSELF, None)
+            if physical is None:
+                continue
+        elif not _served(gov_ctx, tid, physical):
+            raise PermissionError(f"[V003] Column {_said(col)!r} is not visible to this role")
         out = _exposed_name(tid, physical, gov_ctx)
         if out != col.name:
             col.set("this", exp.Identifier(this=out, quoted=True))
@@ -5263,6 +5369,87 @@ _LIST_LAMBDAS = frozenset(
 
 #: What a write's RETURNING reads the row before the write and after it by (PostgreSQL 18).
 _RETURNED_ROWS = frozenset({"old", "new"})
+
+
+def _lambda_parameter(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether the name ``node`` is a parameter of a lambda round it, one a list function (DuckDB)
+    takes after its list: ``x`` in ``list_filter(l, x -> x > 1)``."""
+    said = folded(node.name)
+    within = node.find_ancestor(exp.Lambda)
+    while within is not None:
+        call = within.parent
+        taken = (
+            isinstance(call, exp.Anonymous)
+            and call.name.lower() in _LIST_LAMBDAS
+            and call.expressions[0] is not within
+        ) or (isinstance(call, (exp.ArrayFilter, exp.Transform)) and within.arg_key == "expression")
+        if taken and any(folded(p.name) == said for p in within.expressions):
+            return True
+        within = within.find_ancestor(exp.Lambda)
+    return False
+
+
+def _parameter_fields(reads: _WriteReads) -> None:
+    """Write each field of a lambda's parameter the write reads (``x.a``) as one of the parameter
+    alone (``(x).a``), in place, where no relation round it goes by that name or is known to have
+    a column by it: DuckDB reads ``x.a`` as a field of a column ``x`` before the parameter's, and a
+    table may hold a column the model does not know. Any other is left to be judged as a column."""
+    if reads.postgres:
+        return
+    for node in list(reads.write.find_all(exp.Identifier)):
+        dot = node.parent
+        if not isinstance(dot, exp.Dot) or dot.this is not node or not _lambda_parameter(node):
+            continue
+        if _inside_governed(node) or reads.near(node, [node]) is not None:
+            continue
+        if any(_relation_reads(item, [node]) for item in [reads.target, *reads.source]):
+            continue
+        if reads.target_registers(node.name) or reads.near_gives(node, node) is not False:
+            continue
+        if any(reads.gives(item, node) is not False for item in reads.source):
+            continue
+        node.replace(exp.paren(node.copy()))
+
+
+def _dotted_calls(write: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Write each call the write makes as DuckDB reads it, in place, where its target's engine is
+    DuckDB: ``x.f(a)`` is ``f(x, a)`` (``t.region.upper()`` is ``upper(t.region)``), ``x`` a name
+    or an expression. Its name is then a column read as any other is: served, masked or refused.
+    A name of ``pg_catalog`` stays a schema's; one of more than four parts is left as written."""
+    from provisa.compiler.write_admission import _target
+
+    if isinstance(write, exp.TruncateTable):
+        return
+    named, _listed = _target(write)  # pyright: ignore[reportArgumentType]
+    tid = _table_id_for_node(named, gov_ctx)
+    if tid is None or gov_ctx.dialects.get(tid) != "duckdb":
+        return
+    for dot in reversed(list(write.find_all(exp.Dot))):
+        call = dot.expression
+        if not isinstance(call, exp.Anonymous):
+            continue
+        parts: list[exp.Identifier] = []
+        held: exp.Expr = dot.this  # pyright: ignore[reportPrivateImportUsage]
+        while isinstance(held, exp.Dot) and isinstance(held.expression, exp.Identifier):
+            parts.insert(0, held.expression)
+            held = held.this
+        if isinstance(held, exp.Identifier):
+            parts.insert(0, held)
+            if folded(parts[0].name) == "pg_catalog" or len(parts) > 4:
+                continue
+            keys = ("this", "table", "db", "catalog")
+            first: exp.Expr = (  # pyright: ignore[reportPrivateImportUsage]
+                held.copy()  # a lambda's parameter, as the parser holds one
+                if len(parts) == 1 and _lambda_parameter(held)
+                else exp.Column(
+                    **{k: p.copy() for k, p in zip(keys, reversed(parts), strict=False)}
+                )
+            )
+        elif parts:
+            continue  # a field of an expression's result
+        else:
+            first = held.copy()
+        dot.replace(exp.Anonymous(this=call.this, expressions=[first, *call.expressions]))
 
 
 def _named_by(item: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -5469,19 +5656,7 @@ class _WriteReads:  # REQ-039
         called = len(parts) > 1 and not isinstance(parts[1], (exp.Identifier, exp.Star))
         if called and (self.postgres or folded(parts[0].name) == "pg_catalog"):
             return True
-        said = folded(parts[0].name)
-        within = node.find_ancestor(exp.Lambda) if len(parts) == 1 else None
-        while within is not None and not self.postgres:
-            call = within.parent
-            if (
-                isinstance(call, exp.Anonymous)
-                and call.name.lower() in _LIST_LAMBDAS
-                and call.expressions[0] is not within
-                and any(folded(p.name) == said for p in within.expressions)
-            ):
-                return True
-            within = within.find_ancestor(exp.Lambda)
-        return False
+        return len(parts) == 1 and not self.postgres and _lambda_parameter(node)
 
     def require(self, relation: exp.Expr | None, parts: list[exp.Expr]) -> None:  # pyright: ignore[reportPrivateImportUsage]
         """Refuse (V003) the qualified name ``parts`` unless ``relation``, which its qualifier
@@ -5731,6 +5906,11 @@ def _judge_returned_reads(reads: _WriteReads, returning: exp.Returning) -> None:
                 raise PermissionError(f"[V003] Column {read!r} is not visible to this role")
 
 
+#: The join methods whose ``*`` is every column of each side, as an ON join's is: an ASOF join
+#: and a positional one (DuckDB). A NATURAL join merges the columns its sides share.
+_JOINS_KEEPING_COLUMNS = frozenset({"", "ASOF", "POSITIONAL"})
+
+
 def _is_star(expr: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     return isinstance(expr, exp.Star) or (
         isinstance(expr, exp.Column) and isinstance(expr.this, exp.Star)
@@ -5789,7 +5969,7 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
     for expr in returning.expressions:
         if isinstance(expr, exp.Star):
             merged = any(
-                j.args.get("using") or j.args.get("method")
+                j.args.get("using") or j.args.get("method", "") not in _JOINS_KEEPING_COLUMNS
                 for item in reads.source
                 if (j := item.find_ancestor(exp.Join, type(reads.write))) is not None
                 and isinstance(j, exp.Join)
@@ -5846,7 +6026,9 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
 
 def _refuse_whole_rows_beside(reads: _WriteReads, returning: exp.Returning) -> None:
     """Refuse (V006) the target's whole row in a RETURNING that reads another relation, or old or
-    new, too: the rows written carry their key, or those rows, there (:func:`_read_returned`)."""
+    new, too: the rows written carry their key, or those rows, there (:func:`_read_returned`). So
+    is a star or COLUMNS inside an expression (V003), which reads every column of them."""
+    _refuse_unnamed_reads(reads.write, returning)
     rows = {folded(_alias_for(reads.target)), folded(reads.target.name)}
     for node, parts in _names_read(returning):
         starred = _is_star(node) and node.parent is not returning
@@ -5908,6 +6090,9 @@ def _govern_write(
         named, _listed = _target(write)  # pyright: ignore[reportArgumentType]
         named_id = _table_id_for_node(named, gov_ctx)
         if named_id is not None:  # None: refused by admission
+            if write.args.get("returning") is not None:
+                _keep_as_written(write.args["returning"])
+            _parameter_fields(_WriteReads(write, named, named_id, gov_ctx))
             _name_target_columns(_WriteReads(write, named, named_id, gov_ctx))
     # The CTEs of the statement the write reads where it stands in one of them.
     ahead = ctes_read(write, tree.args["with_"]) if write is not tree else None
@@ -6118,6 +6303,7 @@ def govern(
     if write is not None:
         if isinstance(write, exp.Merge):
             _conditions_of_whens(write)
+        _dotted_calls(write, gov_ctx)
         bind_fields(tree, gov_ctx)
         bind_written_columns(tree, model_columns(gov_ctx))
         tree = _govern_write(tree, write, gov_ctx, session_vars, params)
@@ -6260,13 +6446,18 @@ def read_table_ids(
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
 ) -> list[int]:
-    """The registered tables the governed statement ``tree`` reads, by id, rule tables included."""
-    ids: list[int] = []
-    for tbl in physical_tables(tree):
-        tid = _table_id_for_node(tbl, gov_ctx)
-        if tid is not None and tid not in ids:
-            ids.append(tid)
-    return ids
+    """The registered tables the governed statement ``tree`` reads, by id, rule tables included:
+    those a rule reads through a view its definition has replaced, and that view, among them
+    (``governed_relation.READS_THROUGH_VIEWS``)."""
+    ids: dict[int, None] = {}
+    for node in tree.find_all(exp.Table, exp.Query):
+        if isinstance(node, exp.Query):
+            ids.update(dict.fromkeys(node.meta.get(READS_THROUGH_VIEWS, ())))
+        elif not names_a_cte_in_scope(node):
+            tid = _table_id_for_node(node, gov_ctx)
+            if tid is not None:
+                ids[tid] = None
+    return list(ids)
 
 
 def reduce_sources_for_routing(  # REQ-863, REQ-913

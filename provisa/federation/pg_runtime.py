@@ -40,7 +40,7 @@ import psycopg2.errors
 import psycopg2.extensions
 import psycopg2.pool
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
@@ -290,15 +290,18 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
         # interrupt (REQ-1905): a raise between the two would lose the slot for good.
-        budget = request_deadline.remaining()
-        wait = _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            if not self._slots.acquire(timeout=wait):
-                raise psycopg2.pool.PoolError(
-                    f"no engine connection freed within {wait:.1f}s "
-                    f"(all {self.maxconn} checked out)"
+            if not self._slots.acquire(timeout=wait.s):
+                raise wait.ended(
+                    psycopg2.pool.PoolError(
+                        f"no engine connection freed within {wait.named_s:.1f}s "
+                        f"(all {self.maxconn} checked out)"
+                    )
                 )
             try:
                 con = super().getconn(key)
@@ -696,10 +699,10 @@ class _AdbcConnectionPool(_IdleClosing):
         return True
 
     def getconn(self) -> Any:
-        budget = request_deadline.remaining()
-        deadline = time.monotonic() + (
-            _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
-        )
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
+        deadline = time.monotonic() + wait.s
         # One section the request's deadline does not interrupt (REQ-1905): a raise after a
         # connection left the pool, or was counted, and before the caller held it would lose it.
         shield = request_deadline.shielded()
@@ -724,9 +727,11 @@ class _AdbcConnectionPool(_IdleClosing):
                             raise
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not self._not_empty.wait(remaining):
-                        raise RuntimeError(
-                            f"no ADBC engine connection freed within {_POOL_WAIT_S:.0f}s "
-                            f"(all {self._maxconn} checked out)"
+                        raise wait.ended(
+                            RuntimeError(
+                                f"no ADBC engine connection freed within {wait.named_s:.0f}s "
+                                f"(all {self._maxconn} checked out)"
+                            )
                         )
 
     def putconn(self, con: Any) -> None:
@@ -1108,7 +1113,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 # shared-loop fix moved it off the main thread (it stopped blocking OTHER
                 # concurrent requests, but this query's own call still paid the full re-ANALYZE
                 # cost every time).
-                cur.execute(_analyze(remote))
+                #
+                # A code host's foreign table is the exception (PgCodeHostConnector's
+                # never_analyzed): the host refuses the storage function ANALYZE asks it.
+                if not details.get("never_analyzed"):
+                    cur.execute(_analyze(remote))
         elif (
             "server_ddl" in details
         ):  # file_fdw (csv) — per-table foreign table from column metadata

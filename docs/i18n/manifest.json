@@ -33,6 +33,7 @@
     "migration/hasura-v2.md",
     "secrets.md",
     "ontology.md",
+    "entity-resolution.md",
     "entities-gleif-wikidata.md",
     "environments.md",
     "cli.md",

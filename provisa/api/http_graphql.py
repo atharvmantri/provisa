@@ -25,7 +25,9 @@ read and to keep again. Any read of which something else decides is left to Pyth
 
 WHAT ENDS A KEPT READ. ``provisa.core.model_epochs``: one number, moved after every change to
 anything a read is decided under. The adapter is told at once, and serves no read kept under
-another. What changes with no write in this process is looked at by :meth:`_Serving._tend`.
+another. What changes with no write in this process is looked at by :meth:`_Serving._tend`. What is
+known of a source ends the reads run on that source alone, and the rows held hot of a table for
+every read the reads of that table alone (each kept with the tables it reads).
 
 WHAT THE ADAPTER LEAVES TO PYTHON, done by one thread (:meth:`_Serving._tend`): connections for
 psycopg's pool to close, the access log, the metered egress, the requests' spans and metrics, and
@@ -42,6 +44,7 @@ deadline, as a PostgreSQL read waits for its connection."""
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import contextlib
 import contextvars
@@ -51,6 +54,7 @@ import logging
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable, Collection, Generator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -87,8 +91,17 @@ _BYTES = 64 * 1024 * 1024
 _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
+_SPARQL_PATH = "/data/sparql"
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql", "/data/cypher")
+_PATHS = (_PATH, "/data/sql", "/data/cypher", _SPARQL_PATH)
+#: The media type of each form a SPARQL answer is written in, in the adapter's order
+#: (sparql_query.results.RESULT_FORMATS), as the route's Response names it.
+SPARQL_MEDIA = (
+    b"application/sparql-results+json",
+    b"application/sparql-results+xml",
+    b"text/csv; charset=utf-8",
+    b"text/tab-separated-values; charset=utf-8",
+)
 
 #: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
 #: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
@@ -153,6 +166,12 @@ class _Front:
     secured: bool
 
 
+def _under_now() -> tuple[int, int, int]:
+    """The numbers a read is decided under, as they stand: ``Begun``'s ``generation``, ``sources``
+    and ``tables``."""
+    return model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
+
+
 class _Serving:
     """This process's adapter: one, however many sockets its servers listen on."""
 
@@ -172,13 +191,16 @@ class _Serving:
         self._stopping = threading.Event()
         # What no write in this process announces: the licence notice and the debug-trace windows.
         self._unannounced: Any = None
+        #: The glossary's version in each org whose SPARQL reads are kept, and when it was read.
+        self._glossaries: dict[str, Any] = {}
+        self._glossaries_read_at = 0.0
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
         self._refused_under = (0, 0)
         # The lines of the sources whose statements Python's drivers run.
         self.lines = kept_reads.Lines(self.adapter)
         # The access log lines and the spans of requests answered, not written yet (_write_held).
-        self._unlogged: collections.deque[tuple[str, int, str, int]] = collections.deque()
+        self._unlogged: collections.deque[tuple[str, int, str, str, int]] = collections.deque()
         self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
         self._cancelling: threading.Thread | None = None
 
@@ -189,8 +211,9 @@ class _Serving:
 
         self._stopping.clear()
         self._unannounced = None
+        self._glossaries = {}
         self._open = True
-        model_epochs.watch(self._moved, self._sources_moved)
+        model_epochs.watch(self._moved, self._sources_moved, self._tables_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -230,6 +253,13 @@ class _Serving:
             if org is not None:
                 org.end_sources(list(source_ids))
 
+    def _tables_moved(self, table_ids: Collection[int]) -> None:
+        """The rows held hot of these tables for every read have changed: the reads of them end, in
+        every org (REQ-2404)."""
+        with self._lock:
+            for org in self._orgs.values():
+                org.end_tables(list(table_ids))
+
     @property
     def serving(self) -> bool:
         return self._open
@@ -241,13 +271,13 @@ class _Serving:
             return True
         with self._lock:
             return (
-                self._refused_under == (model_epochs.current(), model_epochs.sources_current())
+                self._refused_under == _under_now()
                 and request.refused(org_id, role) in self._refused
             )
 
     def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
-        under = (observed.generation, observed.sources)
+        under = (observed.generation, observed.sources, observed.tables)
         with self._lock:
             if self._refused_under != under or len(self._refused) >= _ENTRIES:
                 self._refused.clear()
@@ -264,24 +294,28 @@ class _Serving:
         **kept: Any,
     ) -> bool:
         """Keep a read decided under ``observed.generation``, unless something has moved since, or
-        what is known of a source has (``observed.sources``: of which is not asked, it is rare).
+        what is known of a source has (``observed.sources``: of which is not asked, it is rare), or
+        the rows held hot of a table for every read have (``observed.tables``: as rare).
         ``read``: the variables it binds and its fields, or of one the response cache answers,
         that cache, the key and what its front keeps such a read by (``Begun.hit_keeper``)."""
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
-        answers = [self._answers_at(state, path) for path in _PATHS]
+        graphql, sql, cypher = (self._answers_at(state, path) for path in _PATHS[:-1])
+        sparql = [self._answers_at(state, _SPARQL_PATH, media) for media in SPARQL_MEDIA]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
                 return False
             if model_epochs.sources_current() != observed.sources:
+                return False
+            if model_epochs.tables_current() != observed.tables:
                 return False
             org = self._orgs.get(org_id)
             if org is None:
                 org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
                 self._front = None
             if self._front != front:
-                published = self._built(state, front, *answers)
+                published = self._built(state, front, graphql, sql, cypher, sparql)
                 if published is None:
                     return False
                 self.adapter.publish(published)
@@ -325,18 +359,22 @@ class _Serving:
         with self._lock:
             return self._answers.setdefault(url, answers)
 
-    def _answers_at(self, state: Any, path: str) -> http_graphql.Answers:
-        """How the requests to ``path`` are answered."""
+    def _answers_at(
+        self, state: Any, path: str, media: bytes = b"application/json"
+    ) -> http_graphql.Answers:
+        """How the requests to ``path`` are answered, in ``media``."""
         from provisa.core.limits import http_transport_for_path, request_timeout_for
 
         transport = http_transport_for_path(path)
         assert transport is not None  # each of _PATHS is a transport's (core/limits.py)
         graphql = path == _PATH
-        answer = ANSWER_HEADERS if graphql else SQL_ANSWER_HEADERS
+        answer = ANSWER_HEADERS if graphql else answer_headers(media)
         return http_graphql.Answers(
             timeout_s=request_timeout_for(transport),
             headers=self._headers_of(state, path, answer),
-            hit=self._headers_of(state, path, hit_headers(_AGE, None if graphql else LENGTH)),
+            hit=self._headers_of(
+                state, path, hit_headers(_AGE, None if graphql else LENGTH, media)
+            ),
             warned=self._headers_of(state, path, answer, warned=_WARNED),
         )
 
@@ -365,6 +403,7 @@ class _Serving:
         graphql: http_graphql.Answers,
         sql: http_graphql.Answers,
         cypher: http_graphql.Answers,
+        sparql: list[http_graphql.Answers],
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -395,6 +434,7 @@ class _Serving:
             graphql=graphql,
             sql=sql,
             cypher=cypher,
+            sparql=sparql,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -488,14 +528,67 @@ class _Serving:
             if not everything and model_changing():
                 return
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._unlogged))):
-                ip, port, path, status = self._unlogged.popleft()
-                _access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", path, "1.1", status)
+                ip, port, method, target, status = self._unlogged.popleft()
+                _access.info(
+                    '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", method, target, "1.1", status
+                )
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._untraced))):
                 record_served(*self._untraced.popleft())
 
+    async def _glossaries_moved(self, state: Any) -> bool:
+        """Whether the glossary of an org whose SPARQL reads are kept is not what they were
+        planned under, read at most once each ``kept_reads.TEND_S``. A SPARQL read is planned over
+        the vocabulary built from its terms (``sparql_router.vocabulary_for``), whose version
+        Python reads at each request; no write to them moves the model's epoch (REQ-2403)."""
+        from provisa.core.environments import PROD
+        from provisa.core.repositories.glossary_version import glossary_version
+        from provisa.core.request_context import serving
+
+        now = time.monotonic()
+        if now - self._glossaries_read_at < kept_reads.TEND_S:
+            return False
+        self._glossaries_read_at = now
+        with self._lock:
+            held = [o for o in self._glossaries if o in self._orgs and len(self._orgs[o])]
+        versions: dict[str, Any] = {}
+        # The reads answer within one interval, or are unread: a read that hangs would hold the
+        # tend loop, and with it the end of every kept read (docs/arch/compiled-operations.md).
+        deadline = asyncio.get_running_loop().time() + kept_reads.TEND_S
+        for org_id in held:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    # A kept read is of an org's production environment (kept_reads.check_org).
+                    with serving(org_id, PROD):
+                        async with state.model_db.acquire() as conn:
+                            versions[org_id] = await glossary_version(conn)
+            except Exception:
+                # Unknown is not unchanged: nothing is served until the control plane answers,
+                # and Python's own read of the version decides each SPARQL request.
+                log.exception("the glossary of org %s was not read; no kept read is served", org_id)
+                versions[org_id] = "unread"
+        with self._lock:
+            moved = any(self._glossaries.get(org_id) != at for org_id, at in versions.items())
+            self._glossaries.update(versions)
+        return moved
+
+    def glossary_holds(self, org_id: str, version: Any) -> bool:
+        """Whether a SPARQL read planned under the glossary's ``version`` in ``org_id`` may be kept:
+        it is the version the reads kept there were planned under, or the first. Another ends
+        those reads, and is the one they are planned under from now."""
+        with self._lock:
+            held = self._glossaries.setdefault(org_id, version)
+            self._glossaries[org_id] = version
+        if held == version:
+            return True
+        model_epochs.moved()
+        return False
+
     async def _look(self, state: Any) -> None:
         """End every kept read when the licence notice, or the operator's debug-trace windows as
-        another process wrote them, are not what they were."""
+        another process wrote them, are not what they were, or when the glossary of an org whose
+        SPARQL reads are kept is not what they were planned under. The first look has nothing to
+        compare the notice and the windows with; a glossary it reads is compared with the version
+        each kept read was planned under (``glossary_holds``), so a change before it ends them."""
         from provisa.api.middleware.response_headers import request_headers
         from provisa.core import trace_scope
 
@@ -511,11 +604,12 @@ class _Serving:
                 # and Python's own read of the windows decides each request.
                 log.exception("the debug-trace windows were not read; no kept read is served")
                 windows = "unread"
+        glossaries = await self._glossaries_moved(state)
         seen = ([request_headers(state, path) for path in _PATHS], windows)
-        if seen != self._unannounced:
-            self._unannounced = seen
-            if not first:
-                model_epochs.moved()
+        moved = glossaries or (not first and seen != self._unannounced)
+        self._unannounced = seen
+        if moved:
+            model_epochs.moved()
 
 
 def _parts(headers: list[tuple[bytes, bytes]]) -> _Parts:
@@ -637,6 +731,7 @@ class Begun:
 
     generation: int
     sources: int  # model_epochs.sources_current, before anything was decided
+    tables: int  # model_epochs.tables_current, before anything was decided
     asked: _Asked
     secured: bool
     records: list[AuditRecord]
@@ -794,6 +889,7 @@ class Observed(Begun):
                 limit_s=self.limit_s,
                 record=self.records[-1],
                 trace=trace,
+                tables=_tables_read(self.fields),
                 **more,
             )
 
@@ -874,22 +970,27 @@ def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
 ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
-#: The same of ``/data/sql`` and ``/data/cypher``, whose document goes whole behind its length.
-SQL_ANSWER_HEADERS = [
-    (b"x-provisa-cache", b"MISS"),
-    (b"content-length", LENGTH),
-    (b"content-type", b"application/json"),
-]
 
 
-def hit_headers(age: bytes, length: bytes | None = None) -> list[tuple[bytes, bytes]]:
+def answer_headers(media: bytes = b"application/json") -> list[tuple[bytes, bytes]]:
+    """Those of ``/data/sql``, ``/data/cypher`` and ``/data/sparql``, whose document goes whole
+    behind its length, in ``media``."""
+    return [(b"x-provisa-cache", b"MISS"), (b"content-length", LENGTH), (b"content-type", media)]
+
+
+SQL_ANSWER_HEADERS = answer_headers()
+
+
+def hit_headers(
+    age: bytes, length: bytes | None = None, media: bytes = b"application/json"
+) -> list[tuple[bytes, bytes]]:
     """Those of an answer the response cache gave, ``age`` seconds old; ``length``: a document's
     that goes whole behind it."""
     return [
         (b"x-provisa-cache", b"HIT"),
         (b"x-provisa-cache-age", age),
         *([] if length is None else [(b"content-length", length)]),
-        (b"content-type", b"application/json"),
+        (b"content-type", media),
     ]
 
 
@@ -912,7 +1013,11 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     from provisa.audit.writer import request_records
 
     scope = raw_request.scope
-    if scope["method"] != "POST" or scope["path"] != path or scope["query_string"]:
+    # A SPARQL query alone may be asked with GET, in its query string (SPARQL 1.1 Protocol).
+    asked_by_get = path == _SPARQL_PATH and scope["method"] == "GET" and scope["query_string"]
+    if scope["path"] != path or not (
+        asked_by_get or (scope["method"] == "POST" and not scope["query_string"])
+    ):
         return None
     named = raw_request.headers.get(_FAILURE_HEADER)
     if named is not None:
@@ -925,12 +1030,19 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     observed = kind(
         generation=generation,
         sources=model_epochs.sources_current(),
-        asked=_Asked(path, headers, await raw_request.body()),
+        tables=model_epochs.tables_current(),
+        asked=_Asked(_target(scope), headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
     )
     request_records.set(observed.records)
     return observed
+
+
+def _target(scope: Any) -> str:
+    """The request's target as it was sent: its path, and a GET's query string."""
+    query = scope["query_string"]
+    return scope["path"] + ("?" + query.decode("latin-1") if query else "")
 
 
 def observed_request() -> Observed | None:
@@ -972,6 +1084,19 @@ def _check_request(directives: Any, *, cached: bool) -> None:
         directives = replace(directives, cache_opt_in=False, cache_ttl=None)
     if directives != QueryDirectives():
         raise kept_reads.Pythons("it says how it is to be answered")
+
+
+def _tables_read(fields: list[Any]) -> list[int]:
+    """Every registered table and view the fields read: those each names, its views unexpanded,
+    and those its governed statement reads (``served_plan.tables_read``). A change of the rows held
+    hot of one for every read ends the kept read (REQ-2404)."""
+    from provisa.pgwire.served_plan import tables_read
+
+    read: dict[int, None] = {}
+    for answered in fields:
+        read.update(dict.fromkeys(answered.compiled.table_ids))
+        read.update(dict.fromkeys(tables_read(answered.plan)))
+    return list(read)
 
 
 def _check_plan(answered: Any, state: Any) -> None:

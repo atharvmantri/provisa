@@ -182,8 +182,9 @@ async def test_a_result_asked_for_as_a_file_is_a_download_in_the_chat(monkeypatc
     )
     # The rows for the model, then the file for the user.
     assert sql_runs == [
-        {"limit": None, "redirect": False},
-        {"limit": None, "redirect": True, "redirect_format": "parquet"},
+        # A call the model made carries no bound values (a fixed plan's steps do, REQ-2479).
+        {"limit": None, "redirect": False, "params": None},
+        {"limit": None, "redirect": True, "redirect_format": "parquet", "params": None},
     ]
     artifact = next(e for e in events if e["type"] == "artifact")
     assert artifact == {"type": "artifact", "kind": "file", **_HANDLE}

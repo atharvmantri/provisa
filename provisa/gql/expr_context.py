@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import temporal, virtual
+from provisa.gql import spatial, temporal, virtual
 from provisa.gql.given_maps import MapKey, holds_map, holds_nothing, key_types
 from provisa.gql.label_map import (
     LABELS_COLUMN,
@@ -362,6 +362,10 @@ def _label_names(nm: "NodeMapping", labels: list[str]) -> bool:
 #: matched either way) and null where the relationship is absent.
 ENDPOINT_OF = "provisa_endpoint"
 
+#: Meta key on the row of a stage a node variable a WITH carries lowers to (resolve_variable): the
+#: variable's name, which the row's alias does not say -- several variables share one stage.
+VARIABLE_OF = "provisa_variable"
+
 #: A graph function read from the JSON of a path or relationship a list holds or a WITH carries
 #: (_element_part): its key in that JSON, and whether it is a list (JSON[]).
 _ELEMENT_PARTS: dict[str, tuple[str, bool]] = {
@@ -431,11 +435,16 @@ class TranslatorExprContext:
         # inside CTE ``alias`` — resolve to that qualified column. Returning the bare CTE table alias
         # instead makes the engine read the whole-row struct (rendered client-side as [object Object]).
         if meta is None and alias != name and name in self._t._cte_sources:
-            return _col(name, alias)
+            held = _col(name, alias)
+            held.meta[VARIABLE_OF] = name
+            return held
         # An UNWIND variable is its UNNEST's column, not the alias's whole row (a struct).
         if meta is None and alias in self._t._unwind_aliases:
             return _col(name, alias)
-        return exp.column(alias)
+        row = exp.column(alias)
+        if alias != name:
+            row.meta[VARIABLE_OF] = name
+        return row
 
     def _json_node_property(
         self, node: exp.Expression, name: str, labels: list[str]
@@ -894,6 +903,10 @@ class TranslatorExprContext:
             # The zone it names, which a node it is written to keeps (REQ-2173, REQ-2176), as a
             # client's date time in a map keeps its own (given_maps.key_types).
             return MapKey(temporal.SQL_TYPES[kind], zone=self.temporal_zone(expr))
+        if kind == temporal.DURATION:
+            return MapKey(temporal.SQL_TYPES[kind])
+        if kind == spatial.POINT:
+            return MapKey(spatial.SQL_TYPE, point=True)
         if isinstance(expr, Property) and isinstance(expr.obj, Variable):
             registered = self.property_type(exp.column(expr.obj.name), expr.name)
             if registered is not None and _MAP_VALUE_TYPE.fullmatch(registered.strip()):
@@ -1329,6 +1342,8 @@ class TranslatorExprContext:
         from provisa.gql import temporal
 
         key = self.map_key(node)
+        if key is not None and key.point:
+            return spatial.POINT
         if key is not None:
             return temporal.kind_of_type(key.type) if key.type is not None else None
         if not isinstance(node.obj, Variable):
@@ -1412,7 +1427,7 @@ class TranslatorExprContext:
         once -- MATCH (a:A), (b:X) counts a once per X; collect(x) is the list of the elements
         themselves, as RETURN x answers each, the rows where x is unbound left out. None where
         ``arg`` is no such variable."""
-        var = self._arg_var(arg)
+        var = arg.meta.get(VARIABLE_OF) or self._arg_var(arg)
         if fn == "count" and distinct:
             of = self._made_identity(arg)
             if of is not None:
@@ -1504,6 +1519,10 @@ class TranslatorExprContext:
         if args and isinstance(args[0], exp.Null):
             return exp.Null()  # nodes(null), length(null): null (openCypher)
         var = self._arg_var(args[0]) if args else None
+        if var is not None:
+            # A variable held under another name (a node a WITH carries as its rows) is lowered
+            # to that name, and says which variable it is.
+            var = args[0].meta.get(VARIABLE_OF, var)
         result = None
         if var is not None:
             result = self._graph_scalar_fn(name, var)
@@ -1522,8 +1541,7 @@ class TranslatorExprContext:
         ):
             # Of a node or relationship held as its JSON in a WITH's or an UNWIND's rows: the
             # properties it says.
-            held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
-            return held if name == "properties" else self._set_keys(held)
+            return self._properties_part(name, element)
         if result is None and name == "keys" and len(args) == 1:
             if element is not None and self._holds_json_map(element.name):
                 return _anon("JSON_KEYS", _anon("TO_JSON", args[0]))
@@ -1547,6 +1565,22 @@ class TranslatorExprContext:
         if result is None:
             raise NotImplementedError(f"graph function {name!r} unresolved for {var!r}")
         return result
+
+    def _properties_part(self, name: str, element: exp.Expression) -> exp.Expression:
+        """properties() or keys() of ``element``, a node or relationship held as its JSON."""
+        held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
+        return held if name == "properties" else self._set_keys(held)
+
+    def resolve_item_function(
+        self, name: str, item: exp.Expression, kind: str
+    ) -> exp.Expression | None:
+        if kind not in ("node", "rel"):
+            return None
+        if name in ("keys", "properties"):
+            return self._properties_part(name, item)
+        if name == ("labels" if kind == "node" else "type"):
+            return self._element_fn(name, item, known=True)
+        return None
 
     def resolve_node_id(
         self, name: str, var: str | None, lowered: exp.Expression
@@ -1617,9 +1651,11 @@ class TranslatorExprContext:
             if held is not None:
                 return held
             if nm is not None:
-                return exp.Array(
-                    value_constructor=False, expressions=[exp.Literal.string(nm.label)]
-                )
+                # A model node: its type's label and the tags the session gives it.
+                from provisa.gql.translator_union import model_labels
+
+                alias = t._var_table[var][0]
+                return model_labels(t._lm, nm, node_identity(alias, nm))
             # A node matched with no label: the label of the table its row is from.
             if var in t._domain_nodes:
                 return exp.Array(value_constructor=False, expressions=[_col("__label", var)])
@@ -1680,24 +1716,31 @@ class TranslatorExprContext:
             )
         if name == "type":
             if var in t._all_rels_rel_vars:
-                # A read of every relationship: the type its row's edge names.
-                return _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.type"))
-            named = t._rel_var_type_exprs.get(var)
-            if named is not None:
-                return named.copy()  # an alternation: the type its row's discriminator names
-            rel_type = t._rel_var_types.get(var)
-            if rel_type is None:
-                return None
-            absent = self.relationship_absent(var)
-            if absent is None:
-                return exp.Literal.string(rel_type)
-            # An OPTIONAL MATCH that matched none binds null, whose type is null.
-            if absent == exp.true():
-                return exp.Null()
-            return exp.Case(
-                ifs=[exp.If(this=absent, true=exp.Null())], default=exp.Literal.string(rel_type)
-            )
+                # A read of every relationship: the type its row's edge names, held beside it.
+                return t._edge_type(var)
+            return self.relationship_type(var)
         return None
+
+    def relationship_type(self, var: str) -> exp.Expression | None:
+        """type(r) of the relationship ``var`` a pattern of named types binds: its one type, the
+        type its row's discriminator names (an alternation), or null where an OPTIONAL MATCH
+        matched none; None for a variable no such pattern binds."""
+        t = self._t
+        named = t._rel_var_type_exprs.get(var)
+        if named is not None:
+            return named.copy()  # an alternation: the type its row's discriminator names
+        rel_type = t._rel_var_types.get(var)
+        if rel_type is None:
+            return None
+        absent = self.relationship_absent(var)
+        if absent is None:
+            return exp.Literal.string(rel_type)
+        # An OPTIONAL MATCH that matched none binds null, whose type is null.
+        if absent == exp.true():
+            return exp.Null()
+        return exp.Case(
+            ifs=[exp.If(this=absent, true=exp.Null())], default=exp.Literal.string(rel_type)
+        )
 
     @staticmethod
     def _element_fn(name: str, element: exp.Expression, known: bool = False) -> exp.Expression:

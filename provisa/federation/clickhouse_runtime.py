@@ -85,7 +85,7 @@ from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
-from provisa.federation import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache, clickhouse_outer_joins
 from provisa.executor.drivers.clickhouse import read_rows
 from provisa.executor.result import QueryResult, ResultStream
 
@@ -272,14 +272,19 @@ class _CHBackend(Protocol):
 MAX_QUERY_SIZE = 64 * 1024 * 1024
 
 
-def _settings(qid: str, sql: str) -> dict[str, str]:
+def _request_settings(sql: str) -> dict[str, str]:
     """A statement's settings. ``session_timezone`` is a setting of this request alone, so nothing
     keeps it (REQ-2171). It is what timezone() and an instant read without a zone go by, and no
     more: what a statement reads of a stored column has the zone written into it
     (transpiler.zoned_instants). ``max_query_size`` is read before the statement is parsed."""
-    settings = {"query_id": qid, "max_query_size": str(MAX_QUERY_SIZE)}
+    settings = {"max_query_size": str(MAX_QUERY_SIZE)}
     zone = told_as(sql, clickhouse_spelling, "ClickHouse")
     return settings if zone is None else {**settings, "session_timezone": zone}
+
+
+def _settings(qid: str, sql: str) -> dict[str, str]:
+    """:func:`_request_settings` and the statement's id, which the HTTP client takes among them."""
+    return {"query_id": qid, **_request_settings(sql)}
 
 
 def _with_setting(tree: exp.Expr, name: str, value: str) -> exp.Expr:
@@ -332,7 +337,10 @@ class _ServerBackend:
             "password": password,
             "autogenerate_session_id": False,
         }
-        self._client = clickhouse_connect.get_client(**self._conn_args)
+        self._client = clickhouse_connect.get_client(
+            **self._conn_args,
+            settings={clickhouse_outer_joins.SETTING: clickhouse_outer_joins.ON},
+        )
         clickhouse_condition_cache.turn_off(self._client)
 
     def _kill(self, query_id: str) -> None:
@@ -469,7 +477,7 @@ class _NativeBackend:
     Lower framing overhead than HTTP on large transfers; needs the native port (9000/9440) open.
     """
 
-    zone_in_statement = False  # sent among the request's settings (_settings)
+    zone_in_statement = False  # sent among the request's settings (_request_settings)
 
     def __init__(self, *, host: str, port: int, username: str, password: str) -> None:
         from clickhouse_driver import Client
@@ -477,11 +485,15 @@ class _NativeBackend:
         self._conn_args = {"host": host, "port": port, "user": username, "password": password}
         # server_side_params: the driver sends {pN:Type} values to the server as typed query
         # parameters instead of formatting them into the SQL text itself.
-        # The condition cache's setting goes with every statement. The driver does not mark it
+        # These settings go with every statement. The driver does not mark the condition cache's
         # important, and a server that has no such setting (before 25.3) passes over one so sent.
         self._client = Client(
             **self._conn_args,
-            settings={"server_side_params": True, clickhouse_condition_cache.SETTING: 0},
+            settings={
+                "server_side_params": True,
+                clickhouse_condition_cache.SETTING: 0,
+                clickhouse_outer_joins.SETTING: clickhouse_outer_joins.ON,
+            },
         )
         _engine_text_connections(self._client)
 
@@ -502,7 +514,9 @@ class _NativeBackend:
     def write(self, sql: str, params: dict | None = None) -> None:
         qid = str(uuid.uuid4())
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
-            self._client.execute(sql, _native_values(params), query_id=qid)
+            self._client.execute(
+                sql, _native_values(params), query_id=qid, settings=_request_settings(sql)
+            )
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         # with_column_types=True → (rows, [(name, type), ...]); the driver stub types execute() as a
@@ -510,7 +524,11 @@ class _NativeBackend:
         qid = str(uuid.uuid4())
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
             result = self._client.execute(
-                sql, _native_values(params), with_column_types=True, query_id=qid
+                sql,
+                _native_values(params),
+                with_column_types=True,
+                query_id=qid,
+                settings=_request_settings(sql),
             )
         rows, cols = cast("tuple[list[tuple], list[tuple[str, str]]]", result)
         return [tuple(r) for r in rows], [c[0] for c in cols]
@@ -595,6 +613,7 @@ class _EmbeddedBackend:
         self._session = session.Session(path) if path else session.Session()
         # Read before a statement is parsed, so a setting of the session, not of the statement.
         self._set("max_query_size", str(MAX_QUERY_SIZE))
+        self._set(clickhouse_outer_joins.SETTING, clickhouse_outer_joins.ON)
         # A chdb older than the setting refuses its name. This process owns the engine, so nothing
         # keeps it from being changed.
         known = clickhouse_condition_cache.held("value").sql("clickhouse")

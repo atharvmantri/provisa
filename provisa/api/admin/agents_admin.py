@@ -29,10 +29,19 @@ What a person sees and sets of an agent they may use:
   each setting with its value for the caller. What the chat page and the embedded chat draw.
 * ``PUT /admin/agents/{name}/settings`` -- the caller's own values, all of them: a setting left out
   goes back to its default. Answered with the page.
+* ``GET /admin/agents/{name}/approval`` -- what the caller approved it to do without asking
+  (REQ-2471), what it did by itself for them, and the questions that wait for them.
+* ``PUT /admin/agents/{name}/approval`` -- give or edit it: the text, for the roles the caller acts
+  as. ``DELETE`` withdraws it.
+* ``POST /admin/agents/{name}/questions/{id}`` -- answer one that waits: have its change made, as
+  the caller, or dismiss it.
 * ``GET /admin/agent-widgets`` -- the widgets a layout block may be, each with its parameters.
 * ``POST /admin/agents/{name}/widgets/{at}/rows`` -- the rows of the data widget at that place of
   its page, read from the source it names with the page values given, as the caller
   (``agents.widgets``). It asks for the entitlement alone: the page opens drawn without a model.
+
+A browser page of another site is answered of an agent only where the agent lists that site
+(REQ-2468); its MCP address is no page and asks for no listing.
 
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 
@@ -51,10 +60,11 @@ An environment deploy, merge or undo that changes an agent asks for ``agent_rw``
 (:func:`agent_change_right`).
 """
 
-# Requirements: REQ-2465, REQ-2219, REQ-2469
+# Requirements: REQ-2465, REQ-2219, REQ-2468, REQ-2469, REQ-2471
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -84,6 +94,7 @@ from provisa.agents.contract import (
     settings_of,
     values_in_force,
 )
+from provisa.agents.embedding import elsewhere
 from provisa.agents.mcp_address import ServedAgent
 from provisa.agents.offer import Reach, offered
 from provisa.agents.plan import reasoning
@@ -117,6 +128,7 @@ if TYPE_CHECKING:
     from provisa.core.models import Agent, ProvisaConfig
 
 router = APIRouter(prefix="/admin", tags=["admin", "agents"])
+log = logging.getLogger(__name__)
 
 AGENT_RW = Capability.AGENT_RW.value
 
@@ -144,14 +156,38 @@ class AgentBody(BaseModel):
     layout: list[Any] = Field(default_factory=list)
     update_when: str | None = None
     views: list[Any] = Field(default_factory=list)
+    sites: list[str] = Field(default_factory=list)  # REQ-2468
     # Its steps (agents.plan); left out, those of an agent that reasons.
     plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
+
+
+class FixPlanBody(BaseModel):
+    """A run of the agent that answered: its conversation, and the values of the ask it was
+    started with (REQ-2479)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[dict[str, Any]] = Field(min_length=1)
+    asked: dict[str, Any] = Field(default_factory=dict)
 
 
 class SettingValuesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, Any]
+
+
+class ApprovalBody(BaseModel):  # REQ-2471
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
+class AnswerBody(BaseModel):  # REQ-2471
+    model_config = ConfigDict(extra="forbid")
+
+    #: Have the change made; false dismisses the question.
+    run: bool
 
 
 class WidgetRowsBody(BaseModel):
@@ -257,6 +293,34 @@ async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
     return held
 
 
+def _require_site(request: Request, agent: Mapping[str, Any]) -> None:  # REQ-2468
+    """Refuse a page of a site ``agent`` does not list, naming both. Asked once the caller is found
+    entitled to the agent, so that it tells no one else that there is one."""
+    from provisa.api.app import state
+    from provisa.core.mail import public_org_origin
+
+    # A caller who is no browser names no site, and the configured addresses are not read for it.
+    if "origin" not in request.headers:
+        return
+    own: set[str] = set()
+    if state.config is not None:
+        configured = state.config.mail.base_url
+        own = {
+            configured.strip().rstrip("/"),
+            public_org_origin(configured, require_active_org_id(request)),
+        }
+    site = elsewhere(request.headers, own)
+    if site is not None and site not in agent["sites"]:
+        raise ApiError(
+            403,
+            "agents.site_not_listed",
+            f"The agent {agent['name']!r} may not be embedded in {site}: its owners list the sites "
+            "it may be embedded in",
+            name=agent["name"],
+            site=site,
+        )
+
+
 async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
     """The agent ``name`` as its MCP address serves it to the caller: the entitlement alone is
     asked, and what it names is offered as far as the caller's own rights reach."""
@@ -293,6 +357,7 @@ async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
     _require_user(request)
     require_capability_request(request, Capability.CHAT.value)
     held = await agent_to_use(acting_role_of_request(request), name)
+    _require_site(request, held)
     if not held["chat_page"] or is_headless(held):
         raise ApiError(
             404,
@@ -320,6 +385,7 @@ async def list_agents(request: Request) -> dict:
 async def get_agent(request: Request, name: str) -> dict:
     _require_user(request)
     held = await agent_to_use(acting_role_of_request(request), name)
+    _require_site(request, held)
     offer = offered(held, _reach(request))
     assert offer is not None  # agent_to_use refused whoever is not entitled to it
     return _offer_answer(request, offer)
@@ -327,25 +393,55 @@ async def get_agent(request: Request, name: str) -> dict:
 
 @router.get("/agent-definitions")
 async def list_definitions(request: Request) -> dict:
+    """The agents of the domains the caller may define agents in, and the one Provisa ships, an
+    example whoever may define an agent anywhere reads and copies (REQ-2465)."""
     from provisa.api.app import state
-    from provisa.core.repositories import agent as agent_repo
 
     require_capability_request(request, AGENT_RW)
     within = right_reach(getattr(request.state, "identity", None), state, AGENT_RW)
     async with _db().acquire() as conn:
-        held = await agent_repo.list_all(conn)
+        held = await ask_your_data.all_held(conn, state.roles)
     usage = await usages(_db())  # REQ-2478
     return {
         "agents": [
-            {**_definition(request, a), "known": known_as_admin_reads(a["name"], True, usage)}
+            {
+                **_definition(request, a),
+                "known": known_as_admin_reads(a["name"], True, usage),
+                "shipped": a["name"] == ask_your_data.NAME,
+            }
             for a in held
-            if within is None or a["domain_id"] in within
+            if within is None or a["name"] == ask_your_data.NAME or a["domain_id"] in within
         ]
     }
 
 
 def _definition(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
-    return {**_answer(request, agent), "hints": as_admin_reads(agent)}
+    # The shipped agent works in every domain, "No domain" (the empty id) among them; a definition
+    # names none by an empty name (models.Agent), so it is read, drawn and copied without it.
+    others = [d for d in agent["other_domains"] if d]
+    return {
+        **_answer(request, {**agent, "other_domains": others}),
+        "hints": as_admin_reads(agent),
+    }
+
+
+@router.get("/agent-models")
+async def list_model_providers(request: Request) -> dict:
+    """The providers a model step may name (REQ-2479): those the organization has set up, their
+    names alone, for whoever may define an agent."""
+    from provisa.api.admin.ai_models_router import providers_set_up
+
+    require_capability_request(request, AGENT_RW)
+    return {"providers": await providers_set_up()}
+
+
+@router.get("/agent-models/{provider}")
+async def list_provider_models(request: Request, provider: str) -> dict:
+    """The models ``provider`` serves the organization, for the same people."""
+    from provisa.api.admin.ai_models_router import models_of
+
+    require_capability_request(request, AGENT_RW)
+    return {"provider": provider, "models": await models_of(provider)}
 
 
 @router.get("/agent-definitions/{name}")
@@ -391,7 +487,8 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             stored = set() if held is None else {held["domain_id"]}
             require_right_in_domains_request(request, AGENT_RW, stored | {agent.domain_id})
             try:
-                check_command_names([command_of(agent.model_dump())])  # REQ-2478
+                # REQ-2478: its names alone are checked, which no command's hints change.
+                check_command_names([command_of(agent.model_dump(), {})])
                 await agent_repo.upsert(conn, agent)
             except agent_repo.AgentNameTaken as exc:
                 raise ApiError(409, "agents.name_taken", str(exc), name=name) from exc
@@ -421,7 +518,8 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
     """The page the definition would draw, for the live view beside its form; nothing is kept."""
     require_capability_request(request, AGENT_RW)
     agent = _checked(name, body)
-    require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
+    if name != ask_your_data.NAME:  # read as get_definition reads it
+        require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
     held = agent.model_dump()
     domains = list(dict.fromkeys([agent.domain_id, *agent.other_domains]))
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
@@ -430,6 +528,30 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
         "page": parts.page(name, {}),
         "contract": describe(parts.contract, parts.settings, domains, {}, {}),
     }
+
+
+@router.post("/agent-definitions/{name}/plan")
+async def fix_plan(request: Request, name: str, body: FixPlanBody) -> dict:
+    """Fix the plan (REQ-2479): the steps of the run ``body`` gives, as the agent's plan, for its
+    author to read, edit and save as any change of the agent. Nothing is kept here."""
+    from provisa.agents.as_command import asked_of
+    from provisa.agents.plan_fix import PlanNotFixed, fixed
+    from provisa.api.mcp.chat import ANSWER_NOW_PREFIX
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    async with _db().acquire() as conn:
+        held = await agent_repo.get(conn, name)
+    if held is None:
+        raise _not_found(name)
+    require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+    domains = [held["domain_id"], *held["other_domains"]]
+    asked = asked_of(contract_of(held), name, body.asked, domains)
+    try:
+        plan = fixed(held, body.messages, asked, ANSWER_NOW_PREFIX)
+    except PlanNotFixed as exc:
+        raise ApiError(422, "agents.plan_not_fixed", str(exc), reason=str(exc)) from exc
+    return {"plan": [step.model_dump() for step in plan.steps], "notes": plan.notes}
 
 
 @router.delete("/agent-definitions/{name}")
@@ -557,6 +679,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
     offer = None if held is None else offered(held, _reach(request))
     if held is None or offer is None:
         raise _not_found(name)
+    _require_site(request, held)
     layout = None if is_headless(held) else [LayoutBlock.model_validate(b) for b in held["layout"]]
     # REQ-2469: a generated query is shown to a holder of query_development alone.
     if layout is not None and not has_capability_request(
@@ -703,6 +826,142 @@ async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
             await agent_repo.upsert(conn, agent)
     await _serve_agents_as_stored()
     return _answer(request, agent.model_dump())
+
+
+async def _approval(request: Request, name: str) -> dict:
+    """What the caller approved the agent to do, what it did and what it asks."""
+    from provisa.agents import approvals
+    from provisa.api.app import state
+    from provisa.api.engine_error_names import client_value
+    from provisa.api.mcp.standing_approval import read_the_same
+
+    person = _agent_user(request)
+    role = acting_role_of_request(request)
+    async with _db().acquire() as conn:
+        held = await approvals.given(conn, name, person)
+        kept = await approvals.listed(conn, name, person)
+
+    # What an action kept, its words, statement, arguments, error and earlier values, is shown
+    # only to a role that reads what it read as that role did then (reviews 3 and 4): words a
+    # run closed with may quote rows read under a role since taken.
+    same = read_the_same(state, role)
+    shown = {k["id"]: same(k["read_as"]) for k in kept}
+
+    def withheld_or(k: Mapping[str, Any], value: Any) -> Any:
+        return value if shown[k["id"]] else None
+
+    return {
+        "approval": None
+        if held is None
+        else {"text": held.text, "roles": list(held.roles), "givenAt": held.given_at},
+        "actions": [
+            {
+                "id": k["id"],
+                "at": k["at"],
+                "triggerId": k["trigger_id"],
+                "says": withheld_or(k, k["says"]),
+                "command": k["command"],
+                "arguments": withheld_or(k, k["arguments"]),
+                "statement": withheld_or(k, k["statement"]),
+                "outcome": k["outcome"],
+                "error": client_value(withheld_or(k, k["error"])),
+                "earlier": withheld_or(k, k["earlier"]),
+                # Kept, but not shown to the role the caller acts as now.
+                "withheld": not shown[k["id"]],
+            }
+            for k in kept
+        ],
+    }
+
+
+@router.get("/agents/{name}/approval")
+async def get_approval(request: Request, name: str) -> dict:  # REQ-2471
+    _agent_user(request)
+    await agent_to_use(acting_role_of_request(request), name)
+    return await _approval(request, name)
+
+
+@router.put("/agents/{name}/approval")
+async def give_approval(request: Request, name: str, body: ApprovalBody) -> dict:  # REQ-2471
+    from provisa.agents import approvals
+    from provisa.api.app import state
+    from provisa.api.mcp.standing_approval import roles_named
+
+    person = _agent_user(request)
+    role = acting_role_of_request(request)
+    await agent_to_use(role, name)
+    text = body.text.strip()
+    if not text:
+        raise ApiError(
+            422, "agents.approval_empty", "Say in your own words what it may do without asking"
+        )
+    async with _db().acquire() as conn:
+        await approvals.give(conn, name, person, text, roles_named(state, role))
+    return await _approval(request, name)
+
+
+@router.delete("/agents/{name}/approval")
+async def withdraw_approval(request: Request, name: str) -> dict:  # REQ-2471
+    """Open to whoever gave one, entitled to the agent still or not: a person can always take back
+    what they approved."""
+    from provisa.agents import approvals
+
+    person = _agent_user(request)
+    async with _db().acquire() as conn:
+        await approvals.withdraw(conn, name, person)
+    return await _approval(request, name)
+
+
+@router.post("/agents/{name}/questions/{question_id}")
+async def answer_question(
+    request: Request, name: str, question_id: str, body: AnswerBody
+) -> dict:  # REQ-2471
+    """The change runs as the caller, within the agent's domains; how it ended is on its row, a
+    refusal of the caller's own rights among it."""
+    from provisa.agents import approvals, mcp_address
+    from provisa.api.app import state
+    from provisa.api.mcp import standing_approval
+
+    person = _agent_user(request)
+    served = await agent_at_mcp_address(request, name)
+    async with _db().acquire() as conn:
+        async with conn.transaction():  # one refused below waits on
+            taken = await approvals.take_question(
+                conn,
+                name,
+                person,
+                question_id,
+                approvals.RUNNING if body.run else approvals.DISMISSED,
+            )
+            if taken is None:
+                raise ApiError(404, "agents.no_question", "No such question of yours waits here")
+            if body.run and taken["command"] is None and taken["statement"] is None:
+                raise ApiError(422, "agents.question_names_no_change", "It asks for no change")
+            # A question shown withheld is not done unseen (review 4): the rollback leaves it
+            # waiting, and it may still be dismissed.
+            role = acting_role_of_request(request)
+            if body.run and not standing_approval.still_read_as(state, role, taken["read_as"]):
+                raise ApiError(
+                    403,
+                    "agents.question_withheld",
+                    "What this question is about is not shown to your role, so it cannot be done "
+                    "from here",
+                )
+    if body.run:
+        with mcp_address.serving(served):
+            try:
+                await standing_approval.answer(
+                    state,
+                    role,
+                    taken,
+                    scope=served.scope(),
+                    request=request,
+                )
+            except Exception as failed:  # allow-ble: kept on the question's row, which is answered below; its text may quote rows the person read, so only its kind is logged (REQ-2471, review 8, B2)
+                log.error(
+                    "agent %s: the change a person had made failed: %s", name, type(failed).__name__
+                )
+    return await _approval(request, name)
 
 
 @router.get("/agent-widgets")
