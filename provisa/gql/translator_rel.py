@@ -1092,12 +1092,12 @@ class _RelJoinMixin:  # mixin for _Translator
         if id(candidates[0][0]) in self._alternation_types:
             self._name_alternation_types(rel, candidates[0][0], tgt_alias)
         if joined:
-            either_way = _either_way(clause, candidates)
-            edge = self._joined_edge(
-                rel,
+            _type, near, near_nm, far, far_nm, is_reversed, via = self._rel_step_endpoints[id(rel)]
+            edge = JoinedEdge(
                 candidates[0][0],
-                held_target,
-                self._rel_step_either_way[id(rel)] if either_way else None,
+                (near, near_nm, far, far_nm, is_reversed),
+                None if via is None else via[0],
+                self._rel_step_either_way[id(rel)] if _either_way(clause, candidates) else None,
             )
             self._match_joined_once(edge, clause.optional, joins)
             if rel.variable:
@@ -1105,32 +1105,6 @@ class _RelJoinMixin:  # mixin for _Translator
         elif rel.variable:
             self._joined_edge_of.pop(rel.variable, None)  # What the name was before a WITH.
         return from_expr, joins, False
-
-    def _joined_edge(
-        self,
-        rel: "RelPattern",
-        rm: "RelationshipMapping",
-        held_target: bool,
-        either_way: EitherWay | None,
-    ) -> JoinedEdge:
-        """The relationship ``rm`` of the hop just joined (_build_candidate_joins)."""
-        _type, src_alias, src_nm, tgt_alias, tgt_nm, is_reversed, via = self._rel_step_endpoints[
-            id(rel)
-        ]
-        via_alias = None if via is None else via[0]
-        if via is not None:
-            matched = is_bound(via[0], via[1].source_reads[0])
-        elif held_target and id(rel) in self._rel_step_matched:
-            matched = self._rel_step_matched[id(rel)]
-        else:
-            matched = is_bound(tgt_alias, tgt_nm.id_column)
-        return JoinedEdge(
-            rm,
-            (src_alias, src_nm, tgt_alias, tgt_nm, is_reversed),
-            via_alias,
-            either_way,
-            matched,
-        )
 
     def _bound_rel_hop(
         self,

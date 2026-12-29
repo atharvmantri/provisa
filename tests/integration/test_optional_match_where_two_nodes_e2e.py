@@ -237,6 +237,13 @@ _STATEMENTS = {
         ("pairs", "known"),
         [(16, 1)],
     ),
+    # A foreign key of a table to itself, read either way: Bo's two, never one there and back.
+    "two relationships of one foreign key": (
+        "MATCH (a:People)-[:KNOWS]-(b:People)-[:KNOWS]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Bo", "Cy"), ("Cy", "Bo", "Ann")],
+    ),
 }
 
 
@@ -286,12 +293,6 @@ _BOUND_STATEMENTS = {
         "RETURN a.name AS a, b.name AS b, c.name AS c",
         ("a", "b", "c"),
         [("Ann", "Cy", "Bo"), ("Bo", "Cy", "Ann"), ("Cy", None, None), ("Di", None, None)],
-    ),
-    "two relationships of one foreign key": (
-        "MATCH (a:People)-[:KNOWS]-(b:People)-[:KNOWS]-(c:People) "
-        "RETURN a.name AS a, b.name AS b, c.name AS c",
-        ("a", "b", "c"),
-        [("Ann", "Bo", "Cy"), ("Cy", "Bo", "Ann")],
     ),
     "two relationships of one foreign key, or none": (
         "MATCH (a:People) OPTIONAL MATCH (a)-[:KNOWS]->(b:People)<-[:KNOWS]-(c:People) "

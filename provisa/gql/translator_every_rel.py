@@ -37,7 +37,6 @@ from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.sql_types import key_list
 from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
 from provisa.gql.translator_helpers import (
@@ -106,8 +105,6 @@ class JoinedEdge:
     via_alias: str | None
     #: Where a row matched it forward, and backward, for one matched either way by one join.
     either_way: EitherWay | None
-    #: Where the hop matched: what an OPTIONAL MATCH's later hops are held to.
-    matched: exp.Expression  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def ways(self) -> "list[tuple[exp.Expression | None, _Ends]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Each way a row may read it: where it does (None: every row), and the relationship's own
@@ -276,18 +273,19 @@ class _EveryRelMixin:  # mixin for _Translator
         none of the relationships the hops before it in the MATCH bound. A required MATCH's rows
         are filtered; an ``optional`` one's hop matches no such relationship."""
         apart = [
-            (earlier, condition)
+            condition
             for earlier in self._joined_edges
             if (condition := self._another_edge(edge, earlier)) is not None
         ]
         self._joined_edges.append(edge)
         if not optional:
-            self._held_end_conditions.extend(condition for _earlier, condition in apart)
-            return
-        for earlier, condition in apart:
-            # Read where the earlier hop matched nothing, the condition would hold of its nulls.
-            held = _both(earlier.matched.copy(), condition)
-            joins[-1] = {**joins[-1], "on": _both(joins[-1]["on"], held)}
+            self._held_end_conditions.extend(apart)
+        elif apart:
+            # That the hop reads another relationship is true of an earlier hop's nulls too, so it
+            # does not hold the join to that hop: its own condition does, or what it is held to
+            # (_optional_step_holds_earlier).
+            last = joins[-1]
+            joins[-1] = {**last, "own": last["on"], "on": _both(last["on"], _and_all(apart))}
 
     def _another_edge(self, edge: JoinedEdge, earlier: JoinedEdge) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """That ``edge`` is not the relationship ``earlier`` is; None where it never can be (of
@@ -337,9 +335,9 @@ class _EveryRelMixin:  # mixin for _Translator
             for when_earlier, ends_earlier in earlier.ways():
                 either = [exp.not_(w.copy()) for w in (when, when_earlier) if w is not None]
                 either += self._ends_apart(edge.rm, ends, ends_earlier)
-                differ = exp.or_(*either) if either else exp.false()
-                apart.append(cast("exp.Expression", differ))
-        return cast("exp.Expression", exp.and_(*apart))
+                differ = cast("exp.Expression", exp.or_(*either) if either else exp.false())
+                apart.append(exp.paren(differ) if isinstance(differ, exp.Or) else differ)
+        return _and_all(apart)
 
     def _ends_apart(
         self, rm: "RelationshipMapping", ends: "_Ends", ends_earlier: "_Ends"
@@ -348,12 +346,12 @@ class _EveryRelMixin:  # mixin for _Translator
         such relationship at most (the row that refers to the other's key), else in either end.
         None where both pairs are read from the same rows."""
         source, target = zip(ends, ends_earlier, strict=True)
-        if rm.target_expr is None and key_list(rm.target_read) == tuple(key_names(target[0][1])):
+        if rm.target_expr is None and [rm.target_read] == key_names(target[0][1]):
             told_by = [source]
         elif (
             rm.source_expr is None
             and rm.source_constant is None
-            and key_list(rm.source_read) == tuple(key_names(source[0][1]))
+            and [rm.source_read] == key_names(source[0][1])
         ):
             told_by = [target]
         else:

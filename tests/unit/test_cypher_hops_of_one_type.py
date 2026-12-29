@@ -18,8 +18,10 @@ DuckDB; the rows expected are enumerated from the edges the tables hold."""
 
 from __future__ import annotations
 
+import dataclasses
 from collections import Counter
 
+import duckdb
 import pytest
 import sqlglot
 
@@ -35,6 +37,7 @@ from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CypherTranslateError
 from tests.unit.ephemeral_harness import Session
+from tests.unit.test_cypher_min_hops import _node, _rel
 from tests.unit.test_cypher_translator_correctness import _rows as _term_rows
 from tests.unit.test_cypher_translator_correctness import terms  # noqa: F401  (fixture)
 from tests.unit.test_optional_match_where_two_nodes import _MODEL as PEOPLE
@@ -185,7 +188,7 @@ def _from_one_paper(columns: tuple[str, ...], one_match: bool) -> list[tuple]:
         ("MATCH (p:Papers)-[:MOVES]->(v:Venues) MATCH (p)-[:MOVES]->(w:Venues)", False),
         ("MATCH (v:Venues)<-[:MOVES]-(p:Papers)-[:MOVES]->(w:Venues)", True),
         ("MATCH (p:Papers)-[:MOVES]->(v:Venues), (p)-[:MOVES]->(w:Venues)", True),
-        ("MATCH (p:Papers) WITH p MATCH (v:Venues)<-[:MOVES]-(p)-[:MOVES]->(w:Venues)", True),
+        ("MATCH (p:Papers) WITH p MATCH (p)-[:MOVES]->(v:Venues), (p)-[:MOVES]->(w:Venues)", True),
         ("MATCH (p:Papers)-[:MOVES]->(v:Venues) WITH p, v MATCH (p)-[:MOVES]->(w:Venues)", False),
     ],
 )
@@ -272,8 +275,8 @@ def test_a_hop_beside_a_relationship_named_again_takes_another(con, columns):
     got = _answer(
         con,
         columns,
-        "MATCH (p:Papers)-[r:MOVES]->(v:Venues) MATCH (p)-[r]->(v)<-[:MOVES]-(q:Papers) "
-        "RETURN p.id, v.id, q.id",
+        "MATCH (p:Papers)-[r:MOVES]->(v:Venues) MATCH (x:Papers)-[r]->(v)<-[:MOVES]-(q:Papers) "
+        "RETURN x.id, v.id, q.id",
     )
     assert Counter(got) == Counter(
         (p, v, q) for i, (p, v, _) in edges for j, (q, w, _) in edges if v == w and i != j
@@ -358,6 +361,85 @@ def test_two_hops_between_nodes_of_one_table(people, types, ways):
     assert Counter(got) == Counter(expected + alone)
 
 
+#: Books and shelves: a book is IN a shelf's room, one column of the shelf's key of two, and ABOUT
+#: a shelf's topic, which is the key of neither.
+_BOOKS = [(1, 7, 1, "art"), (2, 7, 1, "art"), (3, 7, 2, "law"), (4, 8, 1, "sea")]
+_SHELVES = [(7, 1, "art"), (7, 2, "art"), (8, 1, "law")]
+
+
+def _library() -> CypherLabelMap:
+    shelf = dataclasses.replace(
+        _node("Shelf", "shelves"),
+        id_column="room",
+        key_columns=("room", "num"),
+        properties={"room": "room", "num": "num", "topic": "topic"},
+    )
+    book = dataclasses.replace(_node("Book", "books"), properties={"id": "id", "topic": "topic"})
+    in_room = dataclasses.replace(_rel("IN", "Book", "Shelf", "room"), join_target_column="room")
+    about = dataclasses.replace(_rel("ABOUT", "Book", "Shelf", "topic"), join_target_column="topic")
+    return CypherLabelMap(
+        nodes={"Book": book, "Shelf": shelf}, relationships={"IN": in_room, "ABOUT": about}
+    )
+
+
+@pytest.mark.parametrize("rel_type", ["IN", "ABOUT"])
+@pytest.mark.parametrize("optional", [False, True])
+def test_a_foreign_key_on_no_whole_key(rel_type, optional):
+    """Each is told by both its ends: a book has several of its shelves, a shelf several books."""
+    library = _library()
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS pg")
+    con.execute("CREATE SCHEMA pg.public")
+    con.execute("CREATE TABLE pg.public.books (id INT, room INT, num INT, topic VARCHAR)")
+    con.execute("CREATE TABLE pg.public.shelves (room INT, num INT, topic VARCHAR)")
+    con.executemany("INSERT INTO pg.public.books VALUES (?, ?, ?, ?)", _BOOKS)
+    con.executemany("INSERT INTO pg.public.shelves VALUES (?, ?, ?)", _SHELVES)
+    edges = [
+        (b, (room, num))
+        for b, at_room, _num, of in _BOOKS
+        for room, num, topic in _SHELVES
+        if (at_room == room if rel_type == "IN" else of == topic)
+    ]
+
+    def answer(query: str) -> Counter:
+        sql, _, graph_vars = cypher_to_sql(parse_cypher(query), library, {})
+        sql = apply_graph_rewrites(sql, graph_vars, library)
+        return Counter(con.execute(sql.sql(dialect="duckdb")).fetchall())
+
+    for hops, expected in (
+        (
+            f"(b)-[:{rel_type}]->(s:Shelf)<-[:{rel_type}]-(c:Book)",
+            [
+                (a, *s, c, None, None)
+                for i, (a, s) in enumerate(edges)
+                for j, (c, t) in enumerate(edges)
+                if s == t and i != j
+            ],
+        ),
+        (
+            f"(b)-[:{rel_type}]->(s:Shelf), (b)-[:{rel_type}]->(t:Shelf)",
+            [
+                (a, *s, None, *t)
+                for i, (a, s) in enumerate(edges)
+                for j, (c, t) in enumerate(edges)
+                if a == c and i != j
+            ],
+        ),
+    ):
+        far = "c.id, NULL AS x, NULL AS y" if "c:Book" in hops else "NULL AS x, t.room, t.num"
+        returned = f"RETURN b.id, s.room, s.num, {far}"
+        if optional:
+            held = {row[0] for row in expected}
+            alone = [(b, *[None] * 5) for b, *_ in _BOOKS if b not in held]
+            got = answer(f"MATCH (b:Book) OPTIONAL MATCH {hops} {returned}")
+            assert got == Counter(expected + alone)
+        else:
+            assert answer(f"MATCH {hops.replace('(b)', '(b:Book)', 1)} {returned}") == Counter(
+                expected
+            )
+    con.close()
+
+
 def _people(con, query: str) -> list[tuple]:
     return con.execute(_people_sql(query).sql(dialect="duckdb")).fetchall()
 
@@ -410,7 +492,7 @@ def test_an_alternation_and_one_of_its_types_take_two_relationships(terms):  # n
 
 def test_a_sessions_two_relationships_between_one_pair_are_two(monkeypatch):
     """REQ-2176: each is a row with an id of its own, whichever label its ends are named by."""
-    s = Session(monkeypatch)
+    s = Session(monkeypatch, {})
     s.run("CREATE (a:A:X)-[:T]->(b:B), (a)-[:T]->(b), (:A)-[:T]->(:B)")
     for near, far in (("A", "A"), ("A", "X")):
         query = f"MATCH (x:{near})-[:T]->(b:B)<-[:T]-(y:{far}) RETURN count(*) AS n"
