@@ -90,8 +90,9 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
       then?.();
     } catch (e) {
       refused(e);
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   };
 
   const close = () => {
