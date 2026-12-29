@@ -633,8 +633,11 @@ describe("the answer", () => {
     const head = () => card().getByRole("heading", { name: "Answer" }).parentElement!;
     const inHead = () =>
       [...head().querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
-    // What changed is said beside the title, and the switch comes after it.
-    expect(inHead()).toEqual(["agent-changed-answer", "agent-answer-view"]);
+    expect(inHead()).toEqual(["agent-answer-view"]);
+    // An update is marked beside the title, and the switch stays after the mark.
+    const fewer = { ...BY_USER, rows: BY_USER.rows.slice(0, 1) };
+    await (await askFor("only Frank Lee")).answer(...answer(fewer));
+    await waitFor(() => expect(inHead()).toEqual(["agent-changed-answer", "agent-answer-view"]));
     await userEvent.click(within(head()).getByLabelText("Table"));
     expect(card().getByRole("cell", { name: "Frank Lee" })).toBeInTheDocument();
     expect(within(head()).getByTestId("agent-answer-view")).toBeInTheDocument();
