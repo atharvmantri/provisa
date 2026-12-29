@@ -78,6 +78,7 @@ async def desk(org, monkeypatch):  # noqa: F811
     }
     state.admin_db = None
     state.multitenancy = False
+    state.auth_middleware_active = False
     state.org_registry = OrgRegistry()
     state.user_attributes = {}
     state.settings_overrides = {"derived_roles": []}

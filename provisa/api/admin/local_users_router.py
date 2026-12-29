@@ -24,6 +24,9 @@ from sqlalchemy import delete as _delete, func, insert, select, update
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    is_unsecured_user,
+    request_identity,
     require_account_roles_grantable,
     require_held_roles_removable,
     require_roles_removable,
@@ -138,8 +141,7 @@ async def _require_account_management(request: Request) -> "EnvRights | None":  
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.admin.env_rights import org_rights
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if is_anonymous(request):
         return None  # dev mode — no auth configured
     org_id = getattr(request.state, "active_org_id", None)
     if org_id is None:
@@ -256,7 +258,7 @@ def _reject_self_role_change(request: Request, user_id: str) -> None:  # REQ-130
     """403 when the caller is targeting their own role assignment."""
     identity = getattr(request.state, "identity", None)
     actor = getattr(identity, "user_id", None) if identity is not None else None
-    if actor == "anonymous":
+    if is_unsecured_user(actor):
         actor = None
     if is_self_role_change(actor, user_id):
         raise ApiError(403, "users.self_role_change", SELF_ROLE_CHANGE_MESSAGE)
@@ -351,10 +353,9 @@ def _acts_across_orgs(request: Request) -> bool:
     from provisa.api.app import state
     from provisa.security.rights import can_act_cross_org
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if is_anonymous(request):
         return True
-    return can_act_cross_org(_resolved_capabilities(identity, state))
+    return can_act_cross_org(_resolved_capabilities(request_identity(request), state))
 
 
 @router.delete("/{user_id}")

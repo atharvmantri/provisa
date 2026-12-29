@@ -20,7 +20,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import delete, func, insert, select, update
 
-from provisa.api.admin._platform_guard import refuse_token_for_another_env
+from provisa.api.admin._platform_guard import (
+    is_unsecured,
+    is_unsecured_user,
+    refuse_token_for_another_env,
+)
 from provisa.api.errors import ApiError
 from provisa.auth.models import verified_email
 from provisa.auth.scram_store import write_verifier
@@ -595,7 +599,7 @@ async def _auto_join_offers(request: Request) -> list[dict]:
     if not state.multitenancy:
         return []
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         return []
     email = verified_email(identity)
     if not email:
@@ -741,9 +745,7 @@ async def register(body: RegisterRequest, request: Request):
     # deployment's users: it needs user_management, as creating one at /admin/users does. Being
     # signed in alone creates nothing.
     identity = getattr(request.state, "identity", None)
-    authenticated = (
-        identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous"
-    )
+    authenticated = identity is not None and not is_unsecured(identity)
     if authenticated:
         from provisa.api.admin.capabilities import require_capability_request
         from provisa.core.request_context import current_org
@@ -894,7 +896,7 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(
             401, "auth.redeem_auth_required", "Authentication required to redeem an invite"
         )
@@ -1012,7 +1014,7 @@ async def delete_sandbox_account(request: Request):
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
-    if user_id in (None, "anonymous"):
+    if user_id is None or is_unsecured_user(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     refuse_token_for_another_env(request)
 
@@ -1068,7 +1070,7 @@ async def update_profile(body: ProfileUpdate, request: Request):
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1503: the profile is the account's, which a token issued for another environment than
     # prod does not reach.
@@ -1125,7 +1127,7 @@ async def delete_account(request: Request, confirm: str | None = None):
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
-    if user_id in (None, "anonymous"):
+    if user_id is None or is_unsecured_user(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1503: the account leaves every org with it, which a token issued for another
     # environment than prod does not reach, as setting one's own password and leaving one org.
