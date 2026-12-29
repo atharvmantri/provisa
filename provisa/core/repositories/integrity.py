@@ -298,7 +298,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("relationships", "source_table_id", "table", "relationship", "id", ends=_ENDS),
     _dep("relationships", "target_table_id", "table", "relationship", "id", ends=_ENDS),
     _dep("relationships", "via_table_id", "table", "relationship", "id", ends=_ENDS),
-    _dep("registered_tables", "view_sql", "table", "table", "id", match=Match.READS, by="read_as"),
+    _dep("registered_tables", "view_sql", "table", "table", "id", match=Match.READS, by="name"),
     _dep(
         "materialized_views",
         "source_tables",
@@ -555,7 +555,12 @@ def _relations_in_sql(sql: str) -> tuple[set[tuple[str, str]], set[str]]:
             relations.add((table.db, table.name))
     relations |= _tables_passed_to_calls(statement)
     # A column's qualifier that is a table in FROM, or its alias, is that table, wherever it is.
-    standing = {t.alias_or_name for t in statement.find_all(exp.Table)}
+    # A CTE's own name stands only where the CTE is in scope (_qualified_by_a_cte).
+    standing = {
+        t.alias_or_name
+        for t in statement.find_all(exp.Table)
+        if t.alias or not names_a_cte_in_scope(t)
+    }
     for column in statement.find_all(exp.Column):
         if column.table and column.table not in standing and not _qualified_by_a_cte(column):
             relations.add((column.db, column.table))
@@ -682,11 +687,14 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
 def _sought(reference: Reference, attributes: Mapping[str, Any]) -> Any:
     """What ``reference``'s column holds when it refers to the object of ``attributes``: with
     ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438), and for a table an agent's
-    layout draws, any of the names SQL reads it by (REQ-2465)."""
+    layout draws, any of the names SQL reads it by (REQ-2465); with ``READS``, its name and the
+    places SQL reads it in."""
     if reference.match is Match.MENTIONS_ANY or (
         reference.match is Match.LAYOUT and reference.to == "table"
     ):
         return attributes["names"]
+    if reference.match is Match.READS:
+        return attributes["read_as"]
     return attributes[reference.by]
 
 
