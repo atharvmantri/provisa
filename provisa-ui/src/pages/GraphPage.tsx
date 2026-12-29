@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { NoQueryMessage } from "../components/NoQueryMessage";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
@@ -360,6 +361,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   // Run ``query`` and put what it answered in frame ``id``: one result per statement it holds.
   const answer = useCallback(
     async (id: string, query: string, start: number) => {
+      void noteQueryRun();
       requests.current.get(id)?.controller.abort();
       const token = ++lastToken.current;
       const controller = new AbortController();

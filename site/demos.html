@@ -364,6 +364,16 @@
     // coordinator on any hit; the response is not read (an opaque no-cors reply), and a warm-up
     // that fails changes nothing for the visitor, who is answered the waking page on click.
     fetch("https://cloud.provisa.dev/health", { mode: "no-cors", cache: "no-store" }).catch(() => {});
+
+    // Visits to a demo are counted by the link that brought them: a label on this page's own address
+    // (/demos?from=hn) goes on to the demo, which cannot see it otherwise; without one, this site is
+    // the link. Nothing is stored in the browser.
+    const label = new URLSearchParams(location.search).get("from") ?? "provisa.dev";
+    for (const link of document.querySelectorAll('a[href^="https://cloud.provisa.dev/demos/"]')) {
+      const demo = new URL(link.href);
+      demo.searchParams.set("from", label);
+      link.href = demo.href;
+    }
   </script>
 
   <footer class="footer">
