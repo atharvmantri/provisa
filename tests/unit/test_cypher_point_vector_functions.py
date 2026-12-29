@@ -17,6 +17,7 @@ Trino with none of the IR's names left. Each was refused as an unknown function.
 
 from __future__ import annotations
 
+import asyncio
 import math
 
 import pytest
@@ -241,6 +242,14 @@ def test_the_parts_of_a_point_a_session_s_node_holds(monkeypatch, matched, held)
 def test_a_distance_of_written_points_reads_only_their_reference_system():
     sql = _semantic("point.distance(point({x: $n, y: 1}), point({x: 2, y: $n}))")
     assert "ASIN" not in sql.upper(), sql
+
+
+def test_a_write_s_where_reads_columns_named_as_a_point_s_parts(monkeypatch):
+    columns = {"id": "INTEGER", "x": "DOUBLE", "y": "DOUBLE"}
+    s = Session(monkeypatch, {"Spot": (columns, "(1, 3, 4), (2, 6, 8)")})
+    asyncio.run(s.write("MATCH (n:Spot) WHERE n.x > 5 SET n.y = 0", {}))
+    held = s.duck.execute("SELECT id, y FROM s.spot ORDER BY id").fetchall()
+    assert held == [(1, 4.0), (2, 0.0)]
 
 
 def test_a_similarity_of_a_map_s_lists(monkeypatch):
