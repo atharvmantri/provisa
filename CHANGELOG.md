@@ -5,9 +5,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## v0.1.0-alpha.524
 
-Released 2026-12-28.
+Released 2026-12-29.
 
 ### Changes
+
+#### 524
+
+- Three stand-ins follow the product, and says what this release does
 
 #### admin
 
@@ -15,6 +19,9 @@ Released 2026-12-28.
 - Dashboard Use aggregated in the audit store; cache rate over cacheable reads; most-missed text
 - organization-wide acts read prod rights and keep a token to its environment
 - One environment rule for tokens on platform and account routes
+- One check for a deployment with no sign-in
+- The account routes answer for the caller's own organization
+- People join an organization by invitation when a deployment has several
 
 #### agents
 
@@ -114,6 +121,7 @@ Released 2026-12-28.
 
 - PIVOT and UNPIVOT are the plain SQL they stand for
 - A PIVOT reads columns by the names a table serves
+- The column forms PostgreSQL does not have are refused by name
 
 #### computed-columns
 
@@ -262,6 +270,8 @@ Released 2026-12-28.
 #### errors
 
 - written-raise rule ported from fix/r522-732922-1
+- A refusal raised by a cast, a UDF or in a later batch is told in its words
+- A cast's error is told in its words only where it is a refusal by name
 
 #### federation
 
@@ -288,6 +298,9 @@ Released 2026-12-28.
 
 - A tag rule on a computed column masks or hides it
 - A computed column is judged by its name in validation
+- Writes answer supplied values, calls and joined columns as reads do
+- Upserts without a list, and RETURNING beside another source, read as written
+- A conflict update writes a supplied column into itself, and RETURNING names what it computes
 
 #### graph
 
@@ -366,6 +379,10 @@ Released 2026-12-28.
 - Leave an argument-only table out of the breed question path
 - Hold each example to the tables the job's selection names for it
 
+#### orgs
+
+- The status route answers the creator and the platform administrator
+
 #### params
 
 - A parameter's values are read as the statement governed them
@@ -378,6 +395,12 @@ Released 2026-12-28.
 - A jsonb registered as json is json read straight from its source too
 - A PostgreSQL engine's jsonb is told and sent as json where registered so
 - Keep a served plan only when its callers share it
+- A two-step write computes its RETURNING over the rows served, and a SET names its column alone
+- A computed RETURNING item reads a column with no value by its registered type
+- A two-step write reads its comment's values, and a keyword it returns by its name
+- A write across sources names no session user its source does not answer
+- A two-step write tells no database, schema or user its source does not answer
+- A write split over two sources keeps the caller's parameters in place
 
 #### polly
 
@@ -474,6 +497,10 @@ Released 2026-12-28.
 - A list past the driver limit is written in the statement
 - SQL Server binds 2098 values beside its statement
 - SQL Server binds 2097 values to a statement
+- A keyword is written so that an engine reads the keyword
+- A writer registered for DuckDB later is still read
+- A DuckDB macro named with its schema is written out too
+- A macro in a schema of the source is its own, and a clock written as a call reads the zone
 
 #### trino
 

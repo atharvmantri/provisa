@@ -15,6 +15,7 @@
     "edit": "Editar",
     "editNamed": "Editar {{name}}",
     "copyAddress": "Copiar la dirección MCP",
+    "mcpAddress": "Dirección MCP",
     "helpUse": "Cada agente tiene una página de chat, salvo que sus propietarios no le hayan dado ninguna, y una dirección a la que puede conectarse cualquier cliente MCP. A través de un agente solo llega a los datos que sus propios roles ya alcanzan.",
     "helpViews": "Es una sola conversación vista de dos maneras. Resultados muestra el estado actual de lo que el agente mantiene al día. Chat muestra toda la conversación, con los resultados tal como estaban en cada actualización.",
     "helpUpdates": "Solo una actualización del agente cambia los resultados; una pregunta aparte los deja como están. En Chat, abra una actualización anterior para que sus resultados vuelvan a ser los actuales.",
