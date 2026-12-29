@@ -2714,7 +2714,8 @@ def _output_columns(
         return UNKNOWN
     if gives_one_column(of):
         return _named_so(output.alias_or_name)
-    return Columns(several=frozenset({output.alias_or_name.lower()}))
+    alias = frozenset({output.alias_or_name.lower()})
+    return Columns((alias,), several=alias)
 
 
 def _starred_columns(
@@ -2969,7 +2970,7 @@ def _may_have(item: exp.Expr, name: str) -> bool:  # pyright: ignore[reportPriva
     return known is True or (known is None and name.lower() in _item_columns(item).several)
 
 
-def _read_of_unsure(col: exp.Column, items: list[exp.Expr], scopes: list[_Scope]) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+def _read_of_unsure(col: exp.Column, items: list[exp.Expr]) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """Whether the unqualified ``col``, which names a column or the row of an item farther out, is
     the select item of that name of one of ``items``, which may be several columns. It is then
     named by that relation, IN PLACE: the engine reads the column, or finds none and says so.
@@ -2978,6 +2979,7 @@ def _read_of_unsure(col: exp.Column, items: list[exp.Expr], scopes: list[_Scope]
     unsure = [i for i in items if _may_have(i, name) and not _has_column(i, name)]
     if not unsure:
         return False
+    scopes = _scopes(col)
     item = unsure[0]
     said, called = _said_of(item), _alias_of(item)
     seen = [i for s in scopes for i in s.seen]
@@ -3565,7 +3567,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         relation, out = found.relation, found.out
         as_written = _reads_as(out, col.this) and relation.physical[out] not in relation.hidden
         if not as_written and col.args.get("table") is None:
-            if _read_of_unsure(col, [*found.nearer, *found.scope.seen], _scopes(col)):
+            if _read_of_unsure(col, [*found.nearer, *found.scope.seen]):
                 continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
@@ -3641,7 +3643,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             found = _resolve(col, gov_ctx)
             if found is not None and not _names_a_row(col, found):
                 continue  # a column of that name, not the row
-            if _read_of_unsure(col, named[1], named[2]):
+            if _read_of_unsure(col, named[1]):
                 continue
         replacement = _whole_row(relation)
         replacement.meta[_GOVERNED] = True
@@ -5564,7 +5566,12 @@ class _WriteReads:  # REQ-039
             within = within.find_ancestor(exp.Lambda)
         return False
 
-    def require(self, relation: exp.Expr | None, parts: list[exp.Expr]) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    def require(
+        self,
+        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+        relation: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
+        parts: list[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    ) -> None:
         """Refuse (V003) the qualified name ``parts`` unless ``relation``, which its qualifier
         names, has the column. One nothing says the columns of is read on PostgreSQL alone, where
         its name can only be the relation's."""
@@ -5573,7 +5580,7 @@ class _WriteReads:  # REQ-039
             given = self.gives(relation, parts[at], any_case=True) if at < len(parts) else False
             if given or (given is None and self.postgres and self._registered(relation) is None):
                 return
-            if given is None and self.unsure(relation, parts[at]) and self.alone(relation):
+            if given is None and self.unsure(relation, parts[at]) and self.alone(relation, node):
                 return
         self.refuse(parts)
 
@@ -5586,9 +5593,9 @@ class _WriteReads:  # REQ-039
             folded(n) for n in columns_given(relation, self.model).several
         }
 
-    def alone(self, relation: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        """Whether the name of ``relation`` is nothing else's in the write: no relation's, nor a
-        column's of the target or of a relation it reads, whose field an engine might read by it."""
+    def alone(self, relation: exp.Expr, node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether the name of ``relation`` is nothing else's that ``node`` is shown: no relation's,
+        nor a column's, whose field an engine might read by it."""
         name = folded(relation.alias_or_name)
         if name in {folded(_alias_for(self.target)), folded(self.target.name)}:
             return False
@@ -5598,8 +5605,8 @@ class _WriteReads:  # REQ-039
         return not any(
             folded(other.alias_or_name) == name
             or self.gives(other, ident, any_case=True) is not False
-            for other in self.write.find_all(exp.Table, exp.Subquery, exp.Lateral, exp.Unnest)
-            if other is not relation and other is not self.target and other.alias_or_name
+            for other in [i for shown in self._around(node) for i in shown] + self.source
+            if other is not relation
         )
 
     def item_unsure(self, col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -5612,7 +5619,7 @@ class _WriteReads:  # REQ-039
         goes_by.add(folded(self.target.name))
         if len(maybe) != 1 or folded(name.name) in goes_by or self.target_registers(name.name):
             return None
-        told = self.unsure(maybe[0], name) and _said_of(maybe[0]) and self.alone(maybe[0])
+        told = self.unsure(maybe[0], name) and _said_of(maybe[0]) and self.alone(maybe[0], col)
         return maybe[0] if told else None
 
     def refuse(self, parts: list[exp.Expr]) -> NoReturn:  # pyright: ignore[reportPrivateImportUsage]
@@ -5724,7 +5731,7 @@ def _govern_merge_when(reads: _WriteReads, when: exp.When) -> None:
             elif len(named) > 1:
                 near = reads.near(node, named)
                 read = near or next((i for i in reads.source if _relation_reads(i, named)), None)
-                reads.require(read, named)
+                reads.require(node, read, named)
             else:
                 _govern_bare(reads, node, by_source)
     if isinstance(then, exp.Update):
@@ -5810,12 +5817,13 @@ def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None
                 col.set("db", None)
                 col.set("catalog", None)
         elif len(parts) > 1:
-            reads.require(next((i for i in source if _relation_reads(i, parts)), None), parts)
+            read = next((i for i in source if _relation_reads(i, parts)), None)
+            reads.require(node, read, parts)
         else:
             has = [reads.gives(item, parts[0]) for item in source] if col is not None else []
             unsure = reads.item_unsure(col) if col is not None and source else None
             if col is not None and unsure is not None:
-                reads.qualify(col, unsure)
+                col.set("table", exp.maybe_copy(_said_of(unsure)))
                 continue
             if col is None or has.count(True) != 1:
                 raise PermissionError(
@@ -6019,9 +6027,8 @@ def _govern_merge(reads: _WriteReads) -> None:
             if isinstance(node, exp.Column) and reads.names_target(node):
                 _read_masked(reads, node)
             elif not reads.reads_nothing(node, parts):
-                reads.require(
-                    next((i for i in reads.source if _relation_reads(i, parts)), None), parts
-                )
+                read = next((i for i in reads.source if _relation_reads(i, parts)), None)
+                reads.require(node, read, parts)
     whens = write.args.get("whens")
     for when in whens.expressions if whens is not None else []:
         _govern_merge_when(reads, when)

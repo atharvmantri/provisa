@@ -66,8 +66,10 @@ class Columns:
         """These, the first of them under the names ``listed``; ``whole``: with no other."""
         if not listed:
             return self
-        named = (*(frozenset({n}) for n in listed), *self.named[len(listed) :])
-        return Columns(named, self.whole or whole, self.other, self.several)
+        kept = self.named[len(listed) :]
+        several = self.several.intersection(frozenset().union(*kept))
+        named = (*(frozenset({n}) for n in listed), *kept)
+        return Columns(named, self.whole or whole, self.other, several)
 
     def has(self, column: exp.Column, *, any_case: bool = False) -> bool | None:
         """Whether one is called what ``column`` is; None where nothing says. ``any_case``: in any

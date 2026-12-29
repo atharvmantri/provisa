@@ -365,19 +365,57 @@ def test_a_write_reads_such_an_item_of_one_column(dialect, item, of, write):
     assert _written(said.format(item=item, of=of), gov) == [("own",)]
 
 
+_FROM_ACCT = (
+    "MERGE INTO bank.customer c USING {source} ON c.id = s.id WHEN MATCHED THEN UPDATE SET name = "
+)
+_READING_A_TABLE = {
+    "the alias it has inside": _FROM_ACCT.format(
+        source="(SELECT s.id, {item} AS v FROM bank.acct s) s"
+    )
+    + "s.v",
+    "another inside": _FROM_ACCT.format(source="(SELECT a.id, {item} AS v FROM bank.acct a) s")
+    + "s.v",
+    "unqualified": _FROM_ACCT.format(source="(SELECT s.id, {item} AS v FROM bank.acct s) s") + "v",
+    "named by a list": _FROM_ACCT.format(source="(SELECT 1, {item} AS v) s(id, w)") + "s.w",
+    "an UPDATE": "UPDATE bank.customer c SET name = s.v FROM "
+    "(SELECT s.id, {item} AS v FROM bank.acct s) s WHERE c.id = s.id",
+    "returned": "UPDATE bank.customer c SET email = 'e' FROM "
+    "(SELECT a.id, {item} AS v FROM bank.acct a) q WHERE c.id = q.id RETURNING q.v",
+    "returned unqualified": "UPDATE bank.customer c SET email = 'e' FROM "
+    "(SELECT a.id, {item} AS v FROM bank.acct a) q WHERE c.id = q.id RETURNING v",
+    "returned of a query": "UPDATE bank.customer c SET email = 'e' FROM (SELECT 1 AS id, {item} "
+    "AS v) q WHERE c.id = q.id RETURNING (SELECT v FROM (SELECT {item} AS v) z)",
+}
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "postgres"])
+@pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", "not_known('own')", "lower('OWN')"])
+@pytest.mark.parametrize("write", _READING_A_TABLE)
+def test_a_write_reads_such_an_item_beside_a_table_s_columns(dialect, item, write):
+    gov = _merging(False)
+    gov.dialects = {**gov.dialects, 1: dialect, 2: dialect}
+    assert _written(_READING_A_TABLE[write].format(item=item), gov) == [("own",)]
+
+
+_NAMES = "SELECT name FROM bank.customer"
+
+
 def _written(said: str, gov: stage2.GovernanceContext) -> list[tuple]:
-    """The names ``bank.customer`` holds once DuckDB has run the write ``said``, governed."""
+    """The names ``bank.customer`` holds once DuckDB has run the write ``said``, governed; what it
+    returns, where it has a RETURNING."""
     con = duckdb.connect()
     con.execute("CREATE SCHEMA bank")
     con.execute("CREATE TABLE bank.customer(id INT PRIMARY KEY, name TEXT, ssn TEXT, email TEXT)")
     con.execute("INSERT INTO bank.customer VALUES (1, 'ann', 'real-ssn', 'a@x')")
+    con.execute("CREATE TABLE bank.acct(id INT PRIMARY KEY, cust_ssn TEXT, bal INT)")
+    con.execute("INSERT INTO bank.acct VALUES (1, 'real-ssn', 5)")
     con.execute("CREATE MACRO not_known(x) AS x")
     tree = sqlglot.parse_one(said, read="postgres")
     bind_written_columns(tree, model_columns(gov))
-    con.execute(
+    answer = con.execute(
         sqlglot.transpile(stage2.apply_governance(tree, gov), read="postgres", write="duckdb")[0]
-    )
-    return con.execute("SELECT name FROM bank.customer").fetchall()
+    ).fetchall()
+    return answer if " RETURNING " in said else con.execute(_NAMES).fetchall()
 
 
 @pytest.mark.parametrize("served", [False, True], ids=["hidden", "masked"])
