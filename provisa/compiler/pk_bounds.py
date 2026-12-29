@@ -57,6 +57,31 @@ def _flatten_or(
     return [expr]
 
 
+_OPERANDS = frozenset({"this", "expression"})
+
+#: The nodes a row-level bound may be made of (maintainer, 2026-10-05), each with every argument
+#: that is read of it. ``negate`` is IS NOT NULL and NOT LIKE, ``symmetric`` BETWEEN SYMMETRIC.
+_BOUND_NODES: dict[type[exp.Expr], frozenset[str]] = {
+    **{t: _OPERANDS for t in (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)},
+    exp.And: _OPERANDS,
+    exp.Or: _OPERANDS,
+    exp.Not: frozenset({"this"}),
+    exp.Paren: frozenset({"this"}),
+    exp.In: frozenset({"this", "expressions"}),
+    exp.Between: frozenset({"this", "low", "high", "symmetric"}),
+    exp.Like: _OPERANDS | {"negate"},
+    exp.Is: _OPERANDS | {"negate"},
+    exp.Column: frozenset({"this", "table", "db", "catalog"}),
+}
+
+
+def _is_read_whole(node: exp.Expr) -> bool:
+    """Whether every argument ``node`` was given is one read of it: one that is not may change
+    what it says, so nothing is taken from such a node."""
+    known = _BOUND_NODES.get(type(node))
+    return known is not None and all(name in known for name, held in node.args.items() if held)
+
+
 def _literal_value(e: exp.Expr, params: list[Any] | None = None) -> tuple[Any, bool]:
     """(value, resolved) -- resolved=False for anything not a concrete value (a subquery, a column
     reference, a function call): the caller must treat that predicate as unbounded, never guess a
@@ -109,7 +134,7 @@ def _matches_pk_column(
 ) -> str | None:
     """The key column ``col`` is of the table read by ``name``. An unqualified one is the table's
     only when the table is the one relation its SELECT reads: a join could make it another's."""
-    if not isinstance(col, exp.Column) or col.name not in pk_columns:
+    if not isinstance(col, exp.Column) or not _is_read_whole(col) or col.name not in pk_columns:
         return None
     return col.name if col.table == name or (sole_table and not col.table) else None
 
@@ -155,7 +180,9 @@ def _of_an_unmatched_row(term: exp.Expr) -> bool | None:
         if decides in sides:
             return decides
         return None if None in sides else not decides
-    return True if isinstance(term, exp.Is) else None
+    if isinstance(term, exp.Is):
+        return not term.args.get("negate")  # IS NOT NULL
+    return None
 
 
 #: The kinds of join whose rows are pairs their ON holds of, or the left rows with or without one.
@@ -283,6 +310,8 @@ def _key_condition(
     """The key column ``cond`` bounds and the values it names: ``key = value``, ``key IN (..)``,
     or an OR made only of equalities on one key column. None for anything else -- an OR with any
     other branch holds of rows whatever their key."""
+    if not _is_read_whole(cond):
+        return None
     columns = tuple(keys)
     if isinstance(cond, exp.Or):
         found = [_match_pk_eq(c, name, columns, sole_table) for c in _flatten_or(cond)]
@@ -393,11 +422,6 @@ class FilterBound:
         return self.where.sql(dialect="postgres")
 
 
-#: The predicate shapes a row-level filter may be made of (maintainer, 2026-10-05).
-_FILTER_COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
-_FILTER_CONNECTIVES = (exp.And, exp.Or, exp.Not, exp.Paren)
-
-
 def _filter_value(e: exp.Expr, params: list[Any] | None) -> exp.Expr | None:
     """``e`` as a literal the filter can carry: a literal as written, or a bound parameter
     resolved from ``params``. None for anything else (a column, a function, a subquery)."""
@@ -415,7 +439,7 @@ def _filter_column(
     """``e`` as one of the table's own columns, unqualified, or None when it is not one: a
     qualified column must name the table as it is read; an unqualified one is the table's only
     when the table is the one relation its SELECT reads (a join could make it another's)."""
-    if not isinstance(e, exp.Column) or e.name not in columns:
+    if not isinstance(e, exp.Column) or not _is_read_whole(e) or e.name not in columns:
         return None
     if e.table != name and (e.table or not sole_table):
         return None
@@ -436,51 +460,36 @@ def _filter_term(
     def column(e: exp.Expr) -> exp.Expr | None:
         return _filter_column(e, name, columns, sole_table)
 
-    def term(e: exp.Expr) -> exp.Expr | None:
-        if isinstance(e, exp.Paren):
-            inner = term(e.this)
-            return None if inner is None else exp.Paren(this=inner)
+    def value(e: exp.Expr) -> exp.Expr | None:
+        return _filter_value(e, params)
+
+    def operands(e: exp.Expr) -> dict[str, Any]:
+        """``e``'s operands as the filter carries them, None for one it cannot."""
         if isinstance(e, (exp.And, exp.Or)):
-            left, right = term(e.left), term(e.right)
-            if left is None or right is None:
-                return None
-            return type(e)(this=left, expression=right)
-        if isinstance(e, exp.Not):
-            inner = term(e.this)
-            return None if inner is None else exp.Not(this=inner)
-        if isinstance(e, _FILTER_COMPARISONS):
-            for col_side, val_side in ((e.left, e.right), (e.right, e.left)):
-                col, val = column(col_side), _filter_value(val_side, params)
-                if col is not None and val is not None:
-                    left, right = (col, val) if col_side is e.left else (val, col)
-                    return type(e)(this=left, expression=right)
-            return None
+            return {"this": term(e.this), "expression": term(e.expression)}
+        if isinstance(e, (exp.Not, exp.Paren)):
+            return {"this": term(e.this)}
         if isinstance(e, exp.In):
-            col = column(e.this)
-            if col is None or e.args.get("query") is not None:
-                return None
-            values = [_filter_value(v, params) for v in e.args.get("expressions") or []]
-            if not values or any(v is None for v in values):
-                return None
-            return exp.In(this=col, expressions=values)
+            values = [value(v) for v in e.expressions]
+            whole = values and all(v is not None for v in values)
+            return {"this": column(e.this), "expressions": values if whole else None}
         if isinstance(e, exp.Between):
-            col = column(e.this)
-            low = _filter_value(e.args["low"], params)
-            high = _filter_value(e.args["high"], params)
-            if col is None or low is None or high is None:
-                return None
-            return exp.Between(this=col, low=low, high=high)
-        if isinstance(e, exp.Like):
-            col, pattern = column(e.this), _filter_value(e.expression, params)
-            if col is None or pattern is None or e.args.get("escape") is not None:
-                return None
-            return exp.Like(this=col, expression=pattern)
+            low, high = value(e.args["low"]), value(e.args["high"])
+            return {"this": column(e.this), "low": low, "high": high}
         if isinstance(e, exp.Is):
-            col = column(e.this)
-            if col is None or not isinstance(e.expression, exp.Null):
-                return None
-            return exp.Is(this=col, expression=exp.Null())
-        return None
+            null = e.expression.copy() if isinstance(e.expression, exp.Null) else None
+            return {"this": column(e.this), "expression": null}
+        if isinstance(e, exp.Like) or column(e.this) is not None:
+            return {"this": column(e.this), "expression": value(e.expression)}
+        return {"this": value(e.this), "expression": column(e.expression)}
+
+    def term(e: exp.Expr) -> exp.Expr | None:
+        if isinstance(e, exp.Column) or not _is_read_whole(e):
+            return None
+        read = operands(e)
+        if any(operand is None for operand in read.values()):
+            return None
+        return type(e)(**{**e.args, **read})  # with every flag it was given
 
     return term(cond)
 

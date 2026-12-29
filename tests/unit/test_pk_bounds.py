@@ -13,8 +13,14 @@ from dataclasses import dataclass, field
 
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
-from provisa.compiler.pk_bounds import extract_pk_bounds, scope_predicates
+from provisa.compiler.pk_bounds import (
+    _BOUND_NODES,
+    extract_filter_bound,
+    extract_pk_bounds,
+    scope_predicates,
+)
 
 
 @dataclass
@@ -241,6 +247,8 @@ def test_a_condition_binds_the_side_its_join_may_drop(sql, bound):
         ("NOT (o.x IS NOT NULL OR o.y = 1)", True),
         ("NOT (o.x IS NOT NULL)", False),
         ("NOT o.x = 1", True),
+        ("NOT o.x IS NULL", True),
+        ("o.x NOT LIKE 'a%'", True),
     ],
 )
 def test_a_condition_true_of_a_row_that_matched_none_does_not_bind_it(term, binds):
@@ -250,3 +258,75 @@ def test_a_condition_true_of_a_row_that_matched_none_does_not_bind_it(term, bind
     assert bool(scope_predicates(left.args["joins"][0].this)[1:]) is binds
     inner = _ast(f"SELECT * FROM c JOIN orders o ON o.x = c.x WHERE {term}")
     assert len(scope_predicates(inner.args["joins"][0].this)) == 2
+
+
+#: Each node a filter is made of, as a statement writes it.
+_WRITTEN = {
+    exp.EQ: "x = 1",
+    exp.NEQ: "x <> 1",
+    exp.GT: "x > 1",
+    exp.GTE: "x >= 1",
+    exp.LT: "1 < x",
+    exp.LTE: "x <= -1",
+    exp.And: "x = 1 AND y = 2",
+    exp.Or: "x = 1 OR y = 2",
+    exp.Not: "NOT x = 1",
+    exp.Paren: "(x = 1)",
+    exp.In: "x IN (1, 2)",
+    exp.Between: "x BETWEEN 2 AND 1",
+    exp.Like: "x LIKE 'a%'",
+    exp.Is: "x IS NULL",
+    exp.Column: "x = 1",
+}
+
+
+def _fetched(asked: exp.Expr) -> str | None:
+    """The text of the filter fetched for ``asked``, unquoted as it was written."""
+    table = _Table("s", "public", "orders", [_Col("id", is_primary_key=True), _Col("x"), _Col("y")])
+    bound = extract_filter_bound(table, "orders", [asked], sole_table=True)
+    return None if bound is None else bound.predicate.replace('"', "")
+
+
+def test_every_node_a_filter_is_made_of_is_walked():
+    assert set(_WRITTEN) == set(_BOUND_NODES)
+
+
+@pytest.mark.parametrize("node", _WRITTEN, ids=lambda n: n.__name__)
+def test_a_filter_is_fetched_as_it_was_asked_with_every_flag_of_its_nodes(node):
+    """Each argument sqlglot gives a node is carried to the source, or no filter is taken: one
+    dropped would fetch other rows (``IS NOT NULL`` without its ``negate`` is ``IS NULL``)."""
+    assert _fetched(_ast(_WRITTEN[node])) == _WRITTEN[node]
+    for flag in node.arg_types:
+        asked = _ast(_WRITTEN[node])
+        flagged = asked.find(node)
+        if flagged.args.get(flag):
+            continue  # an operand, written above
+        flagged.set(flag, exp.to_identifier("z") if flag in ("table", "db", "catalog") else True)
+        fetched = _fetched(asked)
+        if flag in _BOUND_NODES[node] and node is not exp.Column:
+            assert fetched == asked.sql(dialect="postgres") != _WRITTEN[node]
+        else:
+            assert fetched is None or node is exp.Column and flag in ("db", "catalog")
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "x IS NOT NULL",
+        "x NOT LIKE 'a%'",
+        "x BETWEEN SYMMETRIC 2 AND 1",
+        "NOT x BETWEEN SYMMETRIC 2 AND 1",
+        "NOT (x IS NOT NULL OR y NOT LIKE 'a%')",
+        "NOT x IN (1, NULL)",
+    ],
+)
+def test_the_forms_postgresql_writes_a_flag_by_are_fetched_as_asked(asked):
+    assert _fetched(_ast(asked)) == asked
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["x LIKE 'a!%' ESCAPE '!'", "x ILIKE 'a%'", "x IS NOT TRUE", "x IN (SELECT 1)", "x = y"],
+)
+def test_a_form_the_filter_does_not_read_is_no_filter(asked):
+    assert _fetched(_ast(asked)) is None
