@@ -17,15 +17,15 @@ It is a convenience to the view's owner, a starting point to edit: nothing done 
 follows, and nothing is copied again or taken back when the definition changes.
 
 A column so given its rules holds the record of it (``table_columns.rules_from``): the source
-columns whose rules were copied, and what the configuration file that declares it, if one does,
-states of it. A view with no record was made before a view had rules of its own, and is judged by
+columns whose rules were copied, and what its registration stated of it: a configuration file that
+states the same again leaves it as its owner made it. A view with no record was made before a view had rules of its own, and is judged by
 its sources until it is made again."""
 
-# Requirements: REQ-1531, REQ-1922, REQ-2059, REQ-2163, REQ-2278, REQ-2281
+# Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2278, REQ-2281
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -185,7 +185,7 @@ async def copy_source_rules(
         saved = {only} & now.columns.keys()
     else:
         raise ValueError("copy_source_rules is given a table registered, or those declared")
-    due: dict[int, dict[str, dict | None]] = {}
+    due: dict[int, dict[str, dict]] = {}
     for table_id in saved:
         columns, was = now.columns[table_id], before.columns.get(table_id, {})
         if table_id not in now.ruled_alone:
@@ -198,25 +198,22 @@ async def copy_source_rules(
         if table_id in before.ruled_alone and not own and declared is None:
             continue  # made before a view had rules of its own: an ordinary save changes nothing
         for name, held in columns.items():
-            stated = None
-            if declared is not None:
-                stated = {"masks": _bare(held.masks), "readers": held.readers}
+            stated = {"masks": _bare(held.masks), "readers": held.readers}
             record = was[name].record if own and name in was else None
-            # A mask is of its column's type: one a file gives another type starts with one of that.
-            retyped = record and was[name].masks and was[name].data_type != held.data_type
-            if record is None or (stated is not None and (record["stated"] is None or retyped)):
+            if record is None:
                 due.setdefault(table_id, {})[name] = stated
-            elif stated is not None:
-                # What the file states as it did before stays as its owner made it since.
-                kept: dict[str, Any] = {}
+            elif declared is not None:
+                # What the file states as its registration did stays as its owner made it since.
+                kept: dict[str, Any] = {"rules_from": {**record, "stated": stated}}
                 if stated["masks"] == record["stated"]["masks"]:
-                    kept["masks"] = was[name].masks
+                    kept["masks"] = await _fitted(conn, was[name], held.data_type)
                 if stated["readers"] == record["stated"]["readers"]:
                     kept["visible_to"] = was[name].readers
-                if record["stated"] != stated:
-                    kept["rules_from"] = {**record, "stated": stated}
-                if kept:
-                    await table_repo.update_column_values(conn, table_id, name, kept)
+                loaded = {
+                    "masks": held.masks, "visible_to": held.readers, "rules_from": held.record
+                }  # fmt: skip
+                if changed := {k: v for k, v in kept.items() if v != loaded[k]}:
+                    await table_repo.update_column_values(conn, table_id, name, changed)
     if not due:
         return
     own_rules = {t for t in now.ruled_alone if t in due or now.recorded(t)}
@@ -224,6 +221,23 @@ async def copy_source_rules(
     with one_reading(conn):  # every column of an entity's asks what feeds it
         for table_id in due:
             await copier.settle(table_id)
+
+
+async def _fitted(conn: "Connection", held: Held, data_type: str | None) -> list[dict]:
+    """The mask list of ``held`` for its column registered with ``data_type``: a mask that does not
+    fit that type masks completely, as one that did not would fail the model's build."""
+    from provisa.core.repositories import role
+    from provisa.security.copied_masks import SourceMasks, copied_masks
+    from provisa.security.inheritance import role_chains
+
+    if held.data_type == data_type or held.data_type is None or data_type is None:
+        return held.masks
+    chains = role_chains(await role.list_all(conn))
+    own = SourceMasks(tuple(_bare(held.masks)), held.data_type)
+    fitted = copied_masks(
+        [own], data_type, carried=True, chain_of=lambda reader: chains.get(reader, [reader])
+    )
+    return _bare(fitted)
 
 
 async def _registered(conn: "Connection", declared: Iterable["Table"]) -> set[int]:
@@ -265,10 +279,9 @@ async def _applied(conn: "Connection") -> tuple[dict[str, dict], dict[str, dict]
     return transforms, commands
 
 
-def _names(rows: Iterable[dict]) -> tuple[dict[str, int], dict[str, set[int]]]:
-    """Each name a definition may call a registered table by, to the table; and to every table it
-    may be, where more than one is. A domain's name for a table comes before a schema's
-    (REQ-1366)."""
+def _names(rows: Iterable[dict]) -> dict[str, int]:
+    """Each name a definition may call a registered table by that is one table's alone, to the
+    table. A domain's name for a table comes before a schema's (REQ-1366)."""
     from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
     from provisa.compiler.table_spellings import row_spellings
 
@@ -284,25 +297,7 @@ def _names(rows: Iterable[dict]) -> tuple[dict[str, int], dict[str, set[int]]]:
             if len(parts) == 2 and parts[0] == domain:
                 of_domain.setdefault(".".join(parts), set()).add(row["id"])
     chosen = {name: of_domain.get(name, ids) for name, ids in every.items()}
-    folded: dict[str, set[int]] = {}  # by any letter case, which engines differ on
-    for name, ids in every.items():
-        folded.setdefault(name.lower(), set()).update(ids)
-    return {name: next(iter(ids)) for name, ids in chosen.items() if len(ids) == 1}, folded
-
-
-async def domains_named(conn: "Connection", names: Collection[str]) -> set[str]:
-    """The domains of the tables a definition calls by ``names`` (each qualified as it is there):
-    those of every table a name may mean. A name no registered table has gives none."""
-    found = await conn.execute_core(
-        select(registered_tables).where(registered_tables.c.retired.is_(False))
-    )
-    rows = {r.id: dict(r._mapping) for r in found.fetchall()}
-    table_map, may_name = _names(rows.values())
-    out: set[str] = set()
-    for name in names:
-        meant = {table_map[name]} if name in table_map else may_name.get(name.lower(), set())
-        out |= {rows[t]["domain_id"] for t in meant}
-    return out
+    return {name: next(iter(ids)) for name, ids in chosen.items() if len(ids) == 1}
 
 
 async def _roles(conn: "Connection") -> tuple[dict[str, dict], dict[str, list[str]]]:
@@ -317,13 +312,6 @@ async def _roles(conn: "Connection") -> tuple[dict[str, dict], dict[str, list[st
     stored = await role.list_all(conn)
     roles = domain_tree.flatten_role_domains(with_own_domains(stored), parents)
     return {r["id"]: r for r in flatten_role_dicts(roles)}, role_chains(stored)
-
-
-def name_said(table: exp.Table) -> str:
-    """The name the reference ``table`` is written with, qualified as it is: a search table's, or
-    one read at a time, is that its arguments follow. Empty for one that names nothing."""
-    name = table.this.name if isinstance(table.this, exp.Anonymous) else table.name
-    return ".".join(p for p in (table.catalog, table.db, name) if p) if name else ""
 
 
 async def _classes(conn: "Connection", texts: Iterable[str]) -> dict[str, str]:
@@ -345,8 +333,8 @@ class _Copier:
     """The model as registered, and the columns due (:func:`copy_source_rules`)."""
 
     conn: "Connection"
-    #: The columns due of each view, with what a configuration file states of each.
-    due: Mapping[int, Mapping[str, dict | None]]
+    #: The columns due of each view, with what its registration states of each.
+    due: Mapping[int, Mapping[str, dict]]
     rows: dict[int, dict]
     columns: dict[int, dict[str, dict]]
     table_map: dict[str, int]
@@ -363,7 +351,7 @@ class _Copier:
 
     @classmethod
     async def of(
-        cls, conn: "Connection", due: Mapping[int, Mapping[str, dict | None]], own: set[int]
+        cls, conn: "Connection", due: Mapping[int, Mapping[str, dict]], own: set[int]
     ) -> "_Copier":
         """``own``: the views with rules of their own, those due among them."""
         from provisa.compiler.view_expand import view_key
@@ -398,7 +386,7 @@ class _Copier:
             due,
             rows,
             columns,
-            _names(rows.values())[0],
+            _names(rows.values()),
             *await _applied(conn),
             with_computed_rules(await column_rule.ruled_columns(conn), rows.values()),
             *await _roles(conn),

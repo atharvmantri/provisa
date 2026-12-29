@@ -5885,20 +5885,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     from provisa.api.admin.domain_guard import (
                         require_current_domain,
                         require_move_rules,
-                        require_view_within_domains,
                     )
 
                     await require_current_domain(info, _conn, model)  # REQ-1531
-                    if (
-                        input.materialize
-                        and input.view_sql
-                        and (
-                            _stored is None
-                            or input.view_sql != _stored["view_sql"]
-                            or not _stored["materialize"]
-                        )
-                    ):  # REQ-1531, REQ-1922: a changed definition is asked what registering it asks
-                        await require_view_within_domains(info, _conn, input.view_sql)
                     from provisa.core.object_version import (
                         TABLE,
                         ObjectGone,

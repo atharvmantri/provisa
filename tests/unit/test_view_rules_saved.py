@@ -8,11 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Saving a view over again asks of its definition what registering it does: that whoever saves it
-reaches the domain of each table it reads (REQ-1531), and that its columns have the rules of the
-source columns they are read from (REQ-1922)."""
+"""What a view's columns are given of their sources' rules through the admin API's registration and
+save (REQ-1922)."""
 
-# Requirements: REQ-1531, REQ-1922
+# Requirements: REQ-1922
 
 from __future__ import annotations
 
@@ -23,7 +22,7 @@ from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
 from provisa.api.admin._table_ops import _build_columns_for_input
-from provisa.api.admin import domain_guard, schema_mutation, schema_mutation_ops
+from provisa.api.admin import schema_mutation, schema_mutation_ops
 from provisa.api.admin.types import ColumnInput
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, table_columns
@@ -111,26 +110,6 @@ async def _held(db) -> tuple[str, list]:
     return row.view_sql, row.masks
 
 
-ORDERS = "SELECT id AS x FROM sales.orders"
-
-
-async def _registered(author) -> None:
-    made = await schema_mutation_ops.register_table(author[1], _view(ORDERS))
-    assert made.success, made.message
-
-
-@pytest.mark.parametrize(
-    "name", ["hr.staff", "staff", "public.staff", "hr.staff(as_of => '2026-01-15')"]
-)
-async def test_saving_a_view_to_read_another_domain_is_refused(author, name):
-    db, info = author
-    await _registered(author)
-    moved = await as_read(db, _view(f"SELECT ssn AS x FROM {name}"))
-    with pytest.raises(PermissionError, match="hr"):
-        await schema_mutation.Mutation().update_table(info, moved)
-    assert await _held(db) == (ORDERS, [])
-
-
 async def _record(db) -> dict | None:
     async with db.acquire() as conn:
         found = (
@@ -195,22 +174,6 @@ async def test_a_view_made_before_and_registered_again_is_given_its_sources_mask
     assert record is not None and record["masks"] == [["pg", "public", "orders", "status"]]
 
 
-async def test_two_tables_of_one_name_are_told_apart_by_how_each_is_qualified(author):
-    db, _info = author
-    async with db.acquire() as conn:
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.table_name == "staff")
-            .values(table_name="orders", schema_name="people")
-        )
-        assert await domain_guard.view_read_domains(conn, ORDERS) == {"sales"}
-        theirs = "SELECT ssn FROM hr.orders"
-        assert await domain_guard.view_read_domains(conn, theirs) == {"hr"}
-        # Said by its name alone it may be either.
-        either = "SELECT id FROM orders"
-        assert await domain_guard.view_read_domains(conn, either) == {"hr", "sales"}
-
-
 async def _over_hr(author, *, materialize: bool = False) -> None:
     """sales.mid, a view over hr.staff made by one who reaches hr."""
     mid = _view("SELECT ssn AS m FROM hr.staff", "mid", "m", materialize=materialize)
@@ -264,16 +227,3 @@ async def test_an_author_who_changes_no_mask_saves_a_view_given_one(author, mask
     done = await schema_mutation.Mutation().update_table(info, again)
     assert done.success, done.message
     assert (await _held(db))[1] == held
-
-
-async def test_an_edit_that_leaves_the_definition_is_not_asked_of_its_sources_domains(author):
-    """REQ-1531: a view over another domain, made by one who reaches it, is described by one who
-    does not."""
-    db, info = author
-    sql = "SELECT id AS x FROM hr.staff"
-    made = await schema_mutation_ops.register_table(_nobody(), _view(sql))
-    assert made.success, made.message
-    again = await as_read(db, _view(sql))
-    again.description = "Said better."
-    done = await schema_mutation.Mutation().update_table(info, again)
-    assert done.success, done.message

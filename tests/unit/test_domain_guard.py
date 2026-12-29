@@ -162,14 +162,16 @@ class _FakeConn:
         self._by_name = by_name
 
 
-async def _fake_domains_named(conn, names):
-    return {conn._by_name[name]["domain_id"] for name in names if name in conn._by_name}
+async def _fake_find_by_table_name(conn, name):
+    return conn._by_name.get(name)
 
 
 class TestViewReadDomains:
     @pytest.fixture(autouse=True)
     def _patch_repo(self, monkeypatch):
-        monkeypatch.setattr("provisa.mv.source_rules.domains_named", _fake_domains_named)
+        monkeypatch.setattr(
+            "provisa.core.repositories.table.find_by_table_name", _fake_find_by_table_name
+        )
 
     @pytest.mark.asyncio
     async def test_it_collects_the_domain_of_every_table_read(self):
@@ -200,9 +202,7 @@ class TestViewReadDomains:
     async def test_a_view_within_the_members_domain_passes(self, multi_domain, registry):
         conn = _FakeConn({"orders": {"domain_id": "sales"}})
         await guard.require_view_within_domains(
-            _Info(_Identity(["sales_developer"])),
-            conn,
-            "SELECT * FROM orders",
+            _Info(_Identity(["sales_developer"])), conn, "SELECT * FROM orders"
         )
 
 

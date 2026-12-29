@@ -384,11 +384,12 @@ async def test_a_view_over_an_ontology_class_starts_with_its_tables_rules(org):
     await _withheld_from_reader_alone()
 
 
-@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("masked", ["reader", "steward", None])
 @pytest.mark.parametrize("data_type", ["integer", "timestamp", "boolean"])
-async def test_a_file_that_gives_a_column_another_type_keeps_it_masked_or_open(
-    org, data_type, opened
+async def test_a_file_that_gives_a_column_another_type_keeps_whom_its_owner_masked_it_for(
+    org, data_type, masked
 ):
+    """Copied for the reader; its owner has masked it for the steward since, or for no one."""
     regex = {"type": "regex", "pattern": "^(.).*$", "replace": "$1****"}
     source = _table("customers", _column("id"), _column("email", _masked(regex)))
 
@@ -398,10 +399,31 @@ async def test_a_file_that_gives_a_column_another_type_keeps_it_masked_or_open(
         return _raw([source], [view])
 
     await org.load(raw("varchar"))
-    if opened:
-        await org.owner_sets(raw("varchar"), masks=[])
+    if masked != "reader":
+        await org.owner_sets(raw("varchar"), masks=_masked(regex, masked) if masked else [])
     await org.load(raw(data_type))
     assert org.alone()
-    told = await _ask("reader", READ)
-    assert not told.startswith("refused"), told
-    assert ("NULL" in told) is not opened, told
+    for role in ("reader", "steward"):
+        told = await _ask(role, READ)
+        assert not told.startswith("refused"), told
+        assert ("NULL" in told) is (role == masked), told
+
+
+async def test_a_file_first_loaded_over_a_saved_view_keeps_what_its_owner_made_of_it(org):
+    """Its rules were copied as it was saved, and are not again as a file comes to declare it."""
+    raw = _raw([SOURCE], [_mail("SELECT email AS x FROM sales.customers")])
+    await org.load(_raw([SOURCE], []))
+    await org.save(raw)
+    await _withheld_from_reader_alone()
+    await org.owner_sets(raw, masks=[])
+    await org.load(raw)
+    assert org.alone()
+    assert not _withheld(await _ask("reader", READ))
+
+
+async def test_a_mask_a_file_newly_states_stands_over_the_copy(org):
+    view = _mail("SELECT email AS x FROM sales.customers")
+    await org.load(_raw([SOURCE], [view]))
+    view["columns"][0]["masks"] = [{"mask": {"type": "constant", "value": "MINE"}}]
+    await org.load(_raw([SOURCE], [view]))
+    assert "MINE" in await _ask("steward", READ)
