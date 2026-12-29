@@ -30,7 +30,6 @@ from provisa.core.schema_org import (
     domains,
     materialized_views,
     registered_tables,
-    roles,
     sources,
     table_columns,
 )
@@ -66,9 +65,6 @@ async def plane(control_plane) -> Database:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
         for domain in ("sales", "raw"):
             await conn.execute_core(insert(domains).values(id=domain))
-        await conn.execute_core(
-            insert(roles).values(id="analyst", capabilities=[], domain_access=["sales"])
-        )
         await table_repo.upsert(conn, _orders("id", ("qty", "seats"), "customerId"))
     return db
 
