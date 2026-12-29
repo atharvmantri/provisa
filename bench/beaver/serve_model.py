@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).parents[2]))
 ROLE = "org_admin"
 HEADERS = {"X-Provisa-Role": ROLE}
 ARMS = ("derived", "assisted")
+INSTALL_CONFIG = Path(__file__).parents[2] / "config" / "provisa-install.yaml"
 
 
 def accepted(proposal: dict[str, Any], threshold: float) -> bool:
@@ -215,6 +216,10 @@ def main() -> int:
     config = Path(home) / "config.yaml"
     empty = {"naming": {"domain_prefix": False, "rules": []}, "domains": [], "roles": []}
     empty |= {"sources": [], "tables": [], "relationships": []}
+    # The agent's search_catalog needs an embedding model: the one every install registers, which
+    # runs on this machine with no key. It ranks what a search finds and builds nothing.
+    shipped = yaml.safe_load(INSTALL_CONFIG.read_text())
+    empty["vector_models"] = shipped["vector_models"]
     config.write_text(yaml.safe_dump({"auth": {"provider": "none"}, **empty}))
     server = IsolatedServer(
         f"beaver_{args.dataset}_{args.arm}",

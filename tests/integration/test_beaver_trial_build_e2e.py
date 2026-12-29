@@ -22,7 +22,12 @@ import pymysql
 import pytest
 import yaml
 
-pytestmark = [pytest.mark.integration, pytest.mark.requires_mysql]
+# requires_vector: the catalog search ranks with a local embedding model, in that lane.
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.requires_mysql,
+    pytest.mark.requires_vector,
+]
 
 REPO = Path(__file__).resolve().parents[2]
 DATABASE = "beaver_made_up"
