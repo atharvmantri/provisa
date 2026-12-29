@@ -375,6 +375,14 @@ _UUID = "6f1c0c9e-8a3e-4a9e-9d5b-000000000001"
         ("timestamptz", "2024-01-02 03:04:05+00", datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)),
         ("timestamptz", "2024-01-02 03:04:05", None),
         ("bytea", b"a", None),
+        ("hugeint", "42", 42),
+        ("int64", "42", 42),
+        # Types that are no text, and are compared by their source's own rule.
+        ("uniqueidentifier", "42", None),
+        ("citext", "a", None),
+        ("inet", "10.0.0.1", None),
+        ("money", "42.005", None),
+        (None, 42, None),
     ],
 )
 def test_a_key_is_the_value_its_column_s_type_holds(data_type, value, key):

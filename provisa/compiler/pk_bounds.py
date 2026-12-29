@@ -360,15 +360,24 @@ _KEY_VALUES: dict[str, Callable[[Any], Any]] = {
 }
 
 
-def key_value(value: Any, data_type: str) -> Any | None:
+def key_value(value: Any, data_type: str | None) -> Any | None:
     """``value``, not NULL, as a value of a key column registered as ``data_type``, or None when
     it is none of that type (REQ-1865): a row of the replica is found, and one gone from the source
-    dropped, by comparing keys, and ``'42'`` is not ``42`` there though PostgreSQL reads it so."""
-    from provisa.core.ir_types import to_ir
+    dropped, by comparing keys, and ``'42'`` is not ``42`` there though PostgreSQL reads it so.
 
+    None too of a type whose own rule compares it: ``to_ir`` reads a type it does not know as
+    text, and a uniqueidentifier, a citext or an inet is not equal as its text is."""
+    from provisa.compiler.sql_types import is_integer_type, is_text_type
+    from provisa.core.ir_types import SUBTYPES, to_ir
+
+    if data_type is None or data_type.strip().lower() in SUBTYPES:
+        return None
     if re.match(r"(bp|n)?char(acter)?\b(?!\s+varying)", data_type.strip().lower()):
         return None  # compared by the source without the spaces it holds the value with
-    read = _KEY_VALUES.get(to_ir(data_type))
+    held_as = "bigint" if is_integer_type(data_type) else to_ir(data_type)
+    if held_as == "text" and not is_text_type(data_type):
+        return None
+    read = _KEY_VALUES.get(held_as)
     try:
         return None if read is None else read(value)
     except (ValueError, InvalidOperation):
