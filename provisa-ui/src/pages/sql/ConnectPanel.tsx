@@ -244,6 +244,7 @@ export function ConnectPanel({
                     </Text>
                   ) : (
                     <Button
+                      data-changes="false"
                       size="compact-xs"
                       variant="light"
                       mt={6}

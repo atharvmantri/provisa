@@ -677,7 +677,12 @@ def landing_ttl(table: dict, state, endpoint_ttl: int | None = None) -> int:  # 
     its source or the organisation says, unless the table itself sets a TTL; then the rows each
     set of arguments answers are reused for it. Any other table's is the first one set of its own,
     its source's, the response cache's default and, for an API endpoint, the endpoint's. A TTL of
-    0 is set: the rows are never kept."""
+    0 is set: the rows are never kept. A read live (``core.read_live``, REQ-2471) keeps and
+    reuses none: 0."""
+    from provisa.core.read_live import live
+
+    if live():
+        return 0
     own = table.get("cache_ttl")
     if own is not None:
         return int(own)
@@ -2342,7 +2347,10 @@ async def _materialize_api_to_engine_cache(
     values_cte_entries: dict = {}
     dropped_tables: dict[str, str] = {}
     table_ids = tuple(table_ids)
-    hot_mgr = getattr(state, "hot_manager", None)
+    from provisa.core.read_live import live
+
+    # REQ-2471: a read live answers from no rows held hot, and holds none it fetches.
+    hot_mgr = None if live() else getattr(state, "hot_manager", None)
     reads = [r for r in statement_reads(state, exec_tree, table_ids, read_args) if r.row]
     if not reads:
         return cache_rewrites, values_cte_entries, dropped_tables
