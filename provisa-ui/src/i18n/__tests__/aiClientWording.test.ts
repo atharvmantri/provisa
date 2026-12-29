@@ -78,6 +78,7 @@ const TEXTS: Record<string, string[]> = {
   referenceLibrary: ["referenceLibrary"],
   relationshipsPage: ["relationshipsPage"],
   pageCommands: ["pageCommands"],
+  dataProductOffers: ["dataProductOffers.consumerKind_agent"],
   tour: [
     ...TOUR_STEPS.map((step) => `tour.steps.${step}`),
     "tour.demos.banking",
