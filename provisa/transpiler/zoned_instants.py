@@ -386,20 +386,34 @@ def _with_value(node: exp.Expr) -> exp.Expr:
     return marked
 
 
+def _read_once(form: exp.Expr, value: exp.Expr) -> exp.Expr:
+    """``form`` with ``value`` where :data:`_HELD_VALUE` marks it, evaluated once (matching.once):
+    written at each place, a nested form would grow by a power of its depth (REQ-913)."""
+    from provisa.transpiler.polyfill import matching  # the grid's rows read this module
+
+    def of(held: matching.Bindings) -> exp.Expr:
+        return form.transform(
+            lambda n: (
+                held[_HELD_VALUE].copy()
+                if isinstance(n, exp.Column) and n.name == _HELD_VALUE
+                else n
+            )
+        )
+
+    return matching.once("clickhouse", {_HELD_VALUE: value}, of, {})
+
+
 def _form(node: exp.Expr, engine: _Engine, dialect: str) -> exp.Expr | None:
     if isinstance(node, exp.TimestampTrunc) and node.args.get("zone") is not None:
         return None  # the start of a unit at the zone the call names: a function's form, or none
     value = node.expression if isinstance(node, exp.Extract) else node.this
-    plain = _plain_form(node, value, engine, dialect)
     held = dialect == "clickhouse" and _computed(value)
-    instant = (
-        _instant_form(node, exp.column(_HELD_VALUE) if held else value, engine, dialect)
-        if _may_be_instant(value)
-        else None
-    )
+    read = exp.column(_HELD_VALUE) if held else value
+    plain = _plain_form(node, read, engine, dialect)
+    instant = _instant_form(node, read, engine, dialect) if _may_be_instant(value) else None
     if instant is None:
-        return plain
-    v = exp.column(_HELD_VALUE) if held else _written(value, dialect)
+        return _read_once(plain, value) if held and plain is not None else plain
+    v = read if held else _written(value, dialect)
     asked = engine.is_instant(v)
     if dialect == "clickhouse" and _is_day(node):
         # Its own Date (DATE(), CAST AS DATE) holds 1970 to 2149: a day is Date32's.
@@ -410,9 +424,7 @@ def _form(node: exp.Expr, engine: _Engine, dialect: str) -> exp.Expr | None:
         otherwise = plain
     form: exp.Expr = exp.Case(ifs=[exp.If(this=asked, true=instant)], default=otherwise)
     if held:
-        form = form.transform(
-            lambda n: value.copy() if isinstance(n, exp.Column) and n.name == _HELD_VALUE else n
-        )
+        form = _read_once(form, value)
     if isinstance(node, exp.Cast) and node.to.this in _TEXTS:
         # The text the statement says it is, which a function's overload reads (sha256(c::varchar)
         # is refused), and c::varchar(5) the text cut.
