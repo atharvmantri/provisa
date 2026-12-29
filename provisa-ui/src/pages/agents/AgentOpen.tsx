@@ -62,6 +62,7 @@ import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
 import { AgentApproval } from "./AgentApproval";
+import { AgentAddress } from "./AgentAddress";
 import { BackToAgents } from "./BackToAgents";
 import {
   AgentBlocks,
@@ -93,7 +94,6 @@ export function AgentOpen({
   begun,
   onPage,
   model,
-  mcpAddress,
   editTo,
 }: {
   opened: AgentOpened;
@@ -102,8 +102,6 @@ export function AgentOpen({
   onPage: (page: AgentPageLayout) => void;
   /** Whether the organization has an AI model for a chat, and why not. */
   model: McpChatStatus;
-  /** Its address for MCP clients; null where the MCP server is off. */
-  mcpAddress: string | null;
   /** Its form, for a person who may define it. */
   editTo: { to: string; state: unknown } | null;
 }) {
@@ -359,6 +357,7 @@ export function AgentOpen({
               </Text>
               <RoutePageHelp placement="own" />
             </Group>
+            {offer.mcpAddress !== null && <AgentAddress address={offer.mcpAddress} />}
           </Stack>
         }
         status={
@@ -440,9 +439,9 @@ export function AgentOpen({
               ? t("agents.noModelUnsaid")
               : t("agents.noModel", { reason: model.reason })}
           </Text>
-          {mcpAddress !== null && (
+          {offer.mcpAddress !== null && (
             <Text size="sm" mt={4}>
-              {t("agents.noModelMcp")} <Code>{mcpAddress}</Code>
+              {t("agents.noModelMcp")} <Code>{offer.mcpAddress}</Code>
             </Text>
           )}
         </Alert>

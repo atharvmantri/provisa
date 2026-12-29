@@ -1539,11 +1539,15 @@ class Query:  # REQ-021, REQ-042
         through its source) is left out; ``include_withdrawn`` lists it, marked withdrawn, to a
         caller who may preview it (table registration reaching its domain)."""
         with _stage(_tracer, "admin.schema_introspect"):
-            from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+            from provisa.api.admin.capabilities import (
+                _identity_from_info,
+                _resolved_capabilities,
+                no_rights_asked,
+            )
             from provisa.api.app import state as _state
 
             identity = _identity_from_info(info)
-            if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+            if no_rights_asked(info):
                 user_can_deploy = True  # dev mode — no auth, allow all
             else:
                 caps = _resolved_capabilities(identity, _state)

@@ -338,7 +338,8 @@
       "org_id_sandbox_prefix": "以 {{prefix}} 開頭的組織 ID 保留給示範沙盒。",
       "no_suspension": "此組織中沒有這樣的暫停",
       "suspension_target": "請指定恰好一個要解除的暫停：一個權杖或一個人員",
-      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的；更改組織需要為 prod 簽發的權杖。"
+      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的；更改組織需要為 prod 簽發的權杖。",
+      "member_by_invitation": "此處只能選擇您組織的成員。請先邀請此人加入組織。"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理員。",
@@ -727,7 +728,8 @@
       "no_fields_to_update": "沒有可更新的欄位",
       "self_role_change": "使用者不可更改自己的角色。請要求另一位管理員處理。",
       "user_not_found": "找不到使用者",
-      "username_taken": "用戶 '{{username}}' 已存在"
+      "username_taken": "用戶 '{{username}}' 已存在",
+      "account_beyond_org": "此帳戶亦屬於其他組織，或擁有平台權限。只有本人或平台管理員可以更改；您可以將其從您的組織中移除。"
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -902,7 +904,7 @@
         "tag_wrong_kind": "該詞彙帶有只有屬性才會傳給其欄位的標籤（{{tags}}）；它是 {{role}}。",
         "retirement_blocked": "該詞彙原定於 {{retire_on}} 停用，但仍有數據。請指定接收數據的繼任者後再停用。",
         "no_data": "此草稿概念未連接到任何持有資料的術語。",
-        "approved_not_grounded": "此術語已批准，但未到達任何資料，因此沒有智能體能看到它。",
+        "approved_not_grounded": "此術語已批准，但未到達任何資料，因此 AI 看不到它。",
         "path_pending": "已錨定 · 路徑待批准：它只經過尚未批准的術語到達資料。",
         "path_pending_approve": "已錨定 · 路徑待批准：批准 {{approve}} 後它即錨定。",
         "antonym_value": "其反義詞 {{antonym}} 綁定到 {{column}} = '{{antonym_value}}'。該欄在 {{rows}} 列中恰好包含 {{values}}，且沒有 null，因此此術語可能是 {{column}} = '{{value}}'。",
@@ -1224,7 +1226,8 @@
       "approval_empty": "請用您自己的話說明它無需詢問即可做甚麼",
       "no_question": "這裡沒有等待您處理的此類問題",
       "question_names_no_change": "此問題不要求任何更改",
-      "question_withheld": "此問題的內容不會向你的角色顯示，因此無法在此執行"
+      "question_withheld": "此問題的內容不會向你的角色顯示，因此無法在此執行",
+      "command_outside_domains": "未儲存：命令 {{command}} 位於網域 {{domain}}，該網域不屬於該代理的網域。請在「其他網域」中加入 {{domain}}，或移除該命令。"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",

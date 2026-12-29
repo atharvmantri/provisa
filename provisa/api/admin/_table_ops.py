@@ -500,26 +500,41 @@ async def column_field_refusal(pool, input, columns: list) -> "MutationResult | 
 async def write_out_pivots(pool, input) -> "MutationResult | None":  # REQ-2474
     """A view's definition is stored with each PIVOT and UNPIVOT in it as the SQL it stands for, as
     one with a ``metric()`` call is (REQ-1318), so every step that reads it reads plain SQL. The
-    refusal when one names no plain SQL. ``input`` is a registration or an edit."""
+    refusal when one names no plain SQL, or when the definition holds a column form only DuckDB
+    has (REQ-039), which no statement could read it with. ``input`` is a registration or an
+    edit."""
     from sqlglot.errors import SqlglotError
 
     from provisa.api.admin.types import MutationResult
     from provisa.compiler import pivot
+    from provisa.compiler.column_forms import column_forms
+    from provisa.compiler.view_expand import parsed_view
     from provisa.core.repositories import table as table_repo
 
-    if not input.view_sql or not pivot.mentions(input.view_sql):
+    def not_saved(reason: str) -> MutationResult:
+        return MutationResult(
+            success=False,
+            message=f"View {input.table_name!r} was not saved. {reason}",
+            code="schema.view_pivot_refused",
+            params={"view": input.table_name, "reason": reason},
+        )
+
+    if not input.view_sql:
+        return None
+    try:
+        forms = column_forms(parsed_view(input.view_sql))
+    except SqlglotError:
+        forms = []  # no statement to hold one: the steps below answer a definition not read
+    if forms:
+        return not_saved("; ".join(forms))
+    if not pivot.mentions(input.view_sql):
         return None
     async with pool.acquire() as conn:
         tables = await table_repo.list_all(conn)
     try:
         input.view_sql = pivot.plain_definition(input.view_sql, tables)
     except (pivot.PivotRefused, SqlglotError) as refused:
-        return MutationResult(
-            success=False,
-            message=f"View {input.table_name!r} was not saved. {refused}",
-            code="schema.view_pivot_refused",
-            params={"view": input.table_name, "reason": str(refused)},
-        )
+        return not_saved(str(refused))
     return None
 
 

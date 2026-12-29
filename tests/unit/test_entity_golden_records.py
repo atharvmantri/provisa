@@ -70,7 +70,10 @@ def _run(sql: str) -> list[tuple]:
         # REQ-2281 (amended 2026-12-14): a name is held once per column it was read from.
         "('a', 'name', NULL, 'alphabet'), ('a', 'name', NULL, 'alphabet'), "
         "('a', 'identifier', 'lei', 'L1'), "
-        "('a', 'attribute', 'credit limit', '500'), ('c', 'identifier', 'lei', 'L2')"
+        "('a', 'attribute', 'credit limit', '500'), ('c', 'identifier', 'lei', 'L2'), "
+        # A source is held once per column linked, too.
+        "('a', 'source', NULL, 'vendors'), ('a', 'source', NULL, 'accounts'), "
+        "('a', 'source', NULL, 'accounts')"
     )
     return db.execute(sqlglot.transpile(sql, read="postgres", write="duckdb")[0]).fetchall()
 
@@ -81,14 +84,21 @@ def test_the_record_view_is_one_row_per_hub_row_in_service():
         "hub_key",
         "display_name",
         "aliases",
+        "sources",
         "lei",
         "credit_limit",
     ]
     rows = _run(golden.record_sql("party", columns))
     assert sorted(rows) == [
-        ("a", "Alphabet", "alphabet; google parent", "L1", "500"),
-        ("b", "No Values", None, None, None),
+        ("a", "Alphabet", "alphabet; google parent", "accounts, vendors", "L1", "500"),
+        ("b", "No Values", None, None, None, None),
     ]
+
+
+def test_a_value_of_the_name_of_the_sources_column_is_refused_by_name():
+    with pytest.raises(EntityRefused) as refused:
+        golden.record_columns("party", [{"role": "attribute", "key_space": "Sources"}])
+    assert refused.value.params == {"entity": "party", "column": "sources"}
 
 
 def test_a_keyed_entitys_records_carry_their_authoritative_key():
@@ -203,6 +213,7 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
         "hub_key",
         "display_name",
         "aliases",
+        "sources",
         "email_address",
     ]
     assert [c.name for c in given.columns if c.is_primary_key] == ["hub_key"]

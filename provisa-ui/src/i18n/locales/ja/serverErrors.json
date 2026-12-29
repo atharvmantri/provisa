@@ -338,7 +338,8 @@
       "org_id_sandbox_prefix": "{{prefix}} で始まる組織 ID はデモサンドボックス用に予約されています。",
       "no_suspension": "この組織にそのような停止はありません",
       "suspension_target": "解除する停止を 1 つだけ指定してください: トークンまたはユーザー",
-      "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたものです。組織を変更するには prod 用に発行されたトークンが必要です。"
+      "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたものです。組織を変更するには prod 用に発行されたトークンが必要です。",
+      "member_by_invitation": "ここで選択できるのは組織のメンバーのみです。先にその人を組織に招待してください。"
     },
     "platform": {
       "control_plane_role_required": "プラットフォーム管理者が必要です。",
@@ -727,7 +728,8 @@
       "no_fields_to_update": "更新するフィールドがありません",
       "self_role_change": "ユーザーは自分自身のロールを変更できません。別の管理者に依頼してください。",
       "user_not_found": "ユーザーが見つかりません",
-      "username_taken": "ユーザー '{{username}}' はすでに存在します"
+      "username_taken": "ユーザー '{{username}}' はすでに存在します",
+      "account_beyond_org": "このアカウントは別の組織にも所属しているか、プラットフォーム権限を保持しています。変更できるのは本人またはプラットフォーム管理者のみです。ご自身の組織から削除することはできます。"
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -902,7 +904,7 @@
         "tag_wrong_kind": "この用語には、プロパティだけが列に渡すタグ（{{tags}}）が付いています。この用語は {{role}} です。",
         "retirement_blocked": "この用語は {{retire_on}} に廃止される予定でしたが、まだデータを持っています。データを引き継ぐ後継を指定して廃止してください。",
         "no_data": "この下書きの概念は、データを持つどの用語にもつながっていません。",
-        "approved_not_grounded": "この用語は承認済みですがデータに到達しないため、どのエージェントにも見えません。",
+        "approved_not_grounded": "この用語は承認済みですがデータに到達しないため、AI には見えません。",
         "path_pending": "紐付け済み · 経路が承認待ち: まだ承認されていない用語を通じてのみデータに到達します。",
         "path_pending_approve": "紐付け済み · 経路が承認待ち: {{approve}} を承認すると紐付け済みになります。",
         "antonym_value": "反意語 {{antonym}} は {{column}} = '{{antonym_value}}' にバインドされています。この列は {{rows}} 行にわたって {{values}} のみを持ち、null はありません。そのため、この用語は {{column}} = '{{value}}' である可能性があります。",
@@ -1224,7 +1226,8 @@
       "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
       "no_question": "そのような回答待ちの質問はここにありません",
       "question_names_no_change": "この質問は変更を求めていません",
-      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません"
+      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません",
+      "command_outside_domains": "保存されませんでした。コマンド {{command}} はドメイン {{domain}} にあり、これはエージェントのドメインに含まれていません。「その他のドメイン」に {{domain}} を追加するか、コマンドを外してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

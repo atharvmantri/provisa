@@ -13,18 +13,7 @@
 // edited.
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import {
-  ActionIcon,
-  Badge,
-  Button,
-  Card,
-  Code,
-  Group,
-  Stack,
-  Table,
-  Tabs,
-  Text,
-} from "@mantine/core";
+import { ActionIcon, Badge, Button, Card, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -36,7 +25,6 @@ import {
   saveAgentDefinition,
   type AgentDefinition,
 } from "../../api/agents";
-import { CopyButton } from "../../components/CopyButton";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { entityName } from "../../components/entityName";
 import { FormFooter, FormLayout, FormRead, FormSections } from "../../components/form/FormLayout";
@@ -57,6 +45,7 @@ import { RestrictedToCell } from "../../components/RestrictedToCell";
 import { notifySuccess } from "../../lib/notifySuccess";
 import type { Role } from "../../types/auth";
 import { AGENT_SECTIONS, asSaved, draftOf, type AgentSection } from "./agentDraft";
+import { AgentAddress } from "./AgentAddress";
 import { AgentEssentials, AgentFields, type AgentFieldChoices } from "./AgentFields";
 
 /** The agents, each opened in the panel by a click on its row. */
@@ -258,7 +247,6 @@ export function AgentPanel({
   section,
   onSection,
   choices,
-  mcpAddress,
   mayChat,
   onSaved,
   onDuplicate,
@@ -270,7 +258,6 @@ export function AgentPanel({
   section: AgentSection;
   onSection: (section: AgentSection) => void;
   choices: AgentFieldChoices;
-  mcpAddress: string | null;
   mayChat: boolean;
   onSaved: () => Promise<void>;
   onDuplicate: () => void;
@@ -278,11 +265,13 @@ export function AgentPanel({
 }) {
   const { t } = useTranslation();
   const tabs = <SectionTabs value={section} onChange={onSection} />;
+  const address = agent.mcpAddress ? <AgentAddress address={agent.mcpAddress} /> : null;
   if (editing)
     return (
       <AgentEdit
         agent={agent}
         tabs={tabs}
+        address={address}
         section={section}
         choices={choices}
         onDone={() => onEditing(false)}
@@ -311,14 +300,7 @@ export function AgentPanel({
               {t("agents.open")}
             </Button>
           )}
-          {mcpAddress !== null && (
-            <Group gap={4} wrap="nowrap" miw={0}>
-              <Code className="agent-card__address" title={mcpAddress}>
-                {mcpAddress}
-              </Code>
-              <CopyButton text={mcpAddress} size={14} hint={t("agents.copyAddress")} />
-            </Group>
-          )}
+          {address}
         </Group>
       )}
       <FormRead>
@@ -367,6 +349,7 @@ export function AgentPanel({
 function AgentEdit({
   agent,
   tabs,
+  address,
   section,
   choices,
   onDone,
@@ -374,6 +357,8 @@ function AgentEdit({
 }: {
   agent: AgentDefinition;
   tabs: ReactNode;
+  /** Its MCP address, to copy; null where the MCP server is off. */
+  address: ReactNode;
   section: AgentSection;
   choices: AgentFieldChoices;
   onDone: () => void;
@@ -402,6 +387,7 @@ function AgentEdit({
     <form id="agent-form" onSubmit={save} data-testid="agent-form">
       <PanelBody>
         {tabs}
+        {section === "command" && address}
         <FormLayout>
           <FormSections active={section} fallback="command" onSections={noSections}>
             <AgentFields
