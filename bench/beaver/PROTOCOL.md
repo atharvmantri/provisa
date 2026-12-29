@@ -23,6 +23,9 @@ by fixed rules, and this arm tests that.
 An agent sees a glossary term only when it has a definition and leads to an approved term. The derived arm has
 neither, so its agent sees tables, columns, keys and joins, and no terms. The assisted arm adds the terms.
 
+In both Provisa arms, `search_catalog` ranks tables with the embedding model that every Provisa install registers. It
+runs on the same machine with no key, and it plays no part in building the model.
+
 BEAVER's databases are reported to declare no foreign keys. With none declared, the derived arm finds joins by key
 value overlap alone: Provisa compares the values of every pair of comparable columns between two tables. Its weak
 spot is numeric ids. Two unrelated columns numbered 1 to N overlap by coincidence, and Provisa marks such pairs as a

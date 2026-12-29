@@ -13,7 +13,7 @@
     "addMetric": "Define a metric: a named measure every query computes the same way.",
     "invite": "Invite a person by email and choose the roles they hold.",
     "reviewsDue": "Show only the documents whose review date has passed.",
-    "addDocument": "Add a document whose text the glossary and agents can cite.",
+    "addDocument": "Add a document whose text the glossary and AI can cite.",
     "addDomain": "Add a domain: a group of tables with its own owners and rights.",
     "addPackageRegistry": "Add a registry that code sources install their packages from.",
     "addOrg": "Create an organization with its own users, data and settings.",

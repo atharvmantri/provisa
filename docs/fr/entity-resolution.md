@@ -101,7 +101,7 @@ La gouvernance des entités dans Provisa est limitée. Elle couvre les règles q
 | Ajouter des [alias](ontology.md#alias-columns), et des noms qui ne correspondent jamais | La prochaine actualisation les applique |
 | Exclure un lien ou un enregistrement entier | Il reste exclu à chaque actualisation jusqu'à ce que l'exclusion soit annulée |
 
-L'onglet **Correspondance** de l'entité liste ses exclusions et les annule. Vous en créez une via l'API d'administration, ou en approuvant une demande qu'un agent a faite par MCP.
+L'onglet **Correspondance** de l'entité liste ses exclusions et les annule. Vous en créez une via l'API d'administration, ou en approuvant une demande qu'un client IA a faite par MCP.
 
 **Mise à niveau depuis 0.1.0-alpha.521 ou antérieur.** Ces versions formaient `hub_key` à partir de la valeur propre de l'enregistrement. Les clés sont désormais aléatoires : une décision enregistrée contre une ancienne clé ne correspond à aucun enregistrement, et Provisa la supprime au premier démarrage après la mise à niveau. Vous perdez les liens et enregistrements exclus, les relations exclues entre enregistrements, et les décisions sur l'endroit où un texte mentionne un enregistrement. Ce que vous aviez exclu revient à la prochaine actualisation. Avant la mise à niveau, notez les exclusions de l'onglet **Correspondance** de chaque entité, puis recréez-les ensuite.
 
@@ -336,9 +336,9 @@ Le hub appartient au domaine Entités. Pour produire des rapports sur ses enregi
 
 **Afficher l'ERD**, sur la page Entités, dessine vos entités et les relations qui les relient. Chaque entité est une boîte pour les tables qui l'alimentent, et le bouton de la boîte la déploie vers elles. Une table qui ne fait que référencer une entité, comme une commande contenant la clé d'un client, reste hors de la boîte, dessinée en contour et reliée par une ligne pointillée. Choisissez une entité pour ouvrir ses enregistrements et ses sources à côté du diagramme. Voir [Carte des entités](ontology.md#entity-map).
 
-### Outils d'entité pour les agents {: #entity-tools-for-agents }
+### Outils d'entité pour les clients IA {: #entity-tools-for-ai-clients }
 
-Les agents atteignent les entités par le [serveur MCP](integrations.md#mcp-ai-agents), sous le propre rôle de l'appelant.
+Les clients IA atteignent les entités par le [serveur MCP](integrations.md#mcp-ai-agents), sous le propre rôle de l'appelant.
 
 | Outil | Ce qu'il fait |
 | --- | --- |
@@ -350,4 +350,4 @@ Les agents atteignent les entités par le [serveur MCP](integrations.md#mcp-ai-a
 | `request_entity_exclusion` | Demande aux intendants de l'entité d'exclure un lien ou un enregistrement |
 | `request_entity_grounding` | Demande aux intendants d'une colonne d'en faire une source de l'entité |
 
-Un agent ne peut pas modifier une entité. Les deux derniers outils émettent des demandes, et un intendant les tranche.
+Un client IA ne peut pas modifier une entité. Les deux derniers outils émettent des demandes, et un intendant les tranche.
