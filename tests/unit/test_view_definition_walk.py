@@ -94,6 +94,33 @@ async def test_what_is_tested_on_the_way_masks_what_is_read(org, shape):  # noqa
     await _withheld_from_reader_alone()
 
 
+FILTERS = [
+    "join_values", "join_table", "join_using", "join_natural", "where", "where_in_view",
+    "where_exists", "having", "except", "union_branch", "recursive", "column_list", "grouped_join",
+    "lateral",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("read", ["SELECT count(*) AS n FROM sales.view_mail", "through"])
+@pytest.mark.parametrize("shape", FILTERS)
+async def test_the_number_of_rows_a_masked_column_keeps_is_withheld(org, shape, read):  # noqa: F811
+    """A guess at a masked value, asked of how many rows the view has."""
+    raw = _over(TESTS_A_MASKED_COLUMN[shape])
+    count = "SELECT count(*) AS n FROM sales.view_mail"
+    raw["views"].append(_view("rows", count, _column("n")))
+    await org.load(raw)
+    assert org.alone()
+    said = "SELECT n FROM sales.view_rows" if read == "through" else read
+    assert (await _ask("reader", said)).startswith("refused")
+    assert not (await _ask("steward", said)).startswith("refused")
+
+
+async def test_a_view_grouped_by_a_masked_column_is_read_masked(org):  # noqa: F811
+    """Its rows are one for each value, none kept or left out: masked whole, and not hidden."""
+    await org.load(_over(f"SELECT email AS x, count(*) AS y FROM {C} GROUP BY email"))
+    assert "'****' AS \"x\"" in await _ask("reader", READ)
+
+
 @pytest.mark.parametrize("shape", TESTS_A_MASKED_COLUMN)
 async def test_what_is_tested_on_the_way_hides_what_is_read(org, shape):  # noqa: F811
     hidden = _table(

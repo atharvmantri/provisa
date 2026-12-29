@@ -330,7 +330,8 @@ _NOTHING: Lineage = frozenset()
 
 #: What else stands in a lineage asked for with what tells of each value (:class:`Telling`): what an
 #: expression computing the value is written as, what a clause testing a column on the way to it
-#: is, and, at :data:`_TESTED` less a table's id, a column so tested.
+#: is, and, at :data:`_TESTED` less twice a table's id, a column so tested; at one less, one whose
+#: test keeps some rows and not others (:func:`_as_filter`).
 _WRITTEN, _WRITTEN_TEST, _TESTED = -2, -3, -10
 
 
@@ -349,10 +350,12 @@ class Telling:
 class Told:
     """A lineage asked for by :class:`Telling`, told apart. ``computed``: some expression, or a
     name not surely placed, stands between a column and the value. ``placed``: every source of it is
-    known."""
+    known. ``filtering``: of those tested, the columns by whose values the view has a row or has
+    not: how many it has answers a guess at them, whatever its columns show."""
 
     given: Lineage
     tested: Lineage
+    filtering: Lineage
     expression: tuple[str, ...]
     computed: bool
     placed: bool
@@ -362,7 +365,10 @@ def told(lineage: Lineage) -> Told:
     """``lineage`` told apart."""
     return Told(
         given=frozenset(c for c in lineage if c[0] >= 0),
-        tested=frozenset((_TESTED - t, c) for t, c in lineage if t <= _TESTED),
+        tested=frozenset(((_TESTED - t) // 2, c) for t, c in lineage if t <= _TESTED),
+        filtering=frozenset(
+            ((_TESTED - t) // 2, c) for t, c in lineage if t <= _TESTED and (_TESTED - t) % 2
+        ),
         expression=tuple(sorted(c for t, c in lineage if t in (_WRITTEN, _WRITTEN_TEST))),
         computed=any(t == _WRITTEN for t, _ in lineage),
         placed=UNPLACED not in lineage,
@@ -376,9 +382,17 @@ def _as_tested(lineage: Lineage) -> Lineage:
         number, name = entry
         if number == _WRITTEN:
             return _WRITTEN_TEST, name
-        return (_TESTED - number, name) if number >= 0 else entry
+        return (_TESTED - 2 * number, name) if number >= 0 else entry
 
     return frozenset(map(tested, lineage))
+
+
+def _as_filter(lineage: Lineage) -> Lineage:
+    """``lineage`` as what a condition tests, which keeps some rows and not others."""
+    return frozenset(
+        (number - 1, name) if number <= _TESTED and (_TESTED - number) % 2 == 0 else (number, name)
+        for number, name in _as_tested(lineage)
+    )
 
 
 def _of_data(lineage: Lineage) -> bool:
@@ -764,7 +778,9 @@ class _Lineage:
     ) -> None:
         """Take what the clause ``node`` tests as what chooses the rows of the query being read."""
         if self.telling is not None and _of_data(tested):
-            self.choosing |= _as_tested(tested | self._written(node, tested, scope))
+            groups = isinstance(node, (exp.Group, exp.Distinct, exp.Order))
+            marked = _as_tested if groups else _as_filter
+            self.choosing |= marked(tested | self._written(node, tested, scope))
 
     def _cuts(self, query: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
         """Whether the order of the rows of ``query`` chooses some of them: it is cut to some, or
@@ -817,7 +833,7 @@ class _Lineage:
             sides = [[o for _, r in side for o in r.outputs] for side in (before, joined)]
             if any(o.any_name for side in sides for o in side):
                 every = _NOTHING.union(*(o.lineage for side in sides for o in side))
-                self.choosing |= _as_tested(every)
+                self.choosing |= _as_filter(every)
                 return
             held = {_key(o.name) for o in sides[0]}
             names += [
@@ -827,7 +843,7 @@ class _Lineage:
             column = exp.Column(this=name)
             one, other = (self._of_side(side, column) for side in (before, joined))
             if not self._relates(one, other):
-                self.choosing |= _as_tested(one | other)
+                self.choosing |= _as_filter(one | other)
 
     def _of_side(self, side: Collection[tuple[str, _Relation]], column: exp.Column) -> Lineage:
         """What ``column`` of the relations of one side of a join derives from; every column there,
@@ -922,7 +938,7 @@ class _Lineage:
             if number >= 0:
                 return repr((address(number), name))
             if number <= _TESTED:
-                return repr(("tested", address(_TESTED - number), name))
+                return repr(("tested", address((_TESTED - number) // 2), name))
             return repr((number, name))
 
         return sorted(named(*entry) for entry in lineage)
@@ -1016,7 +1032,7 @@ class _Lineage:
         self.choosing |= left.chosen | right.chosen
         if self.telling is not None and not isinstance(query, exp.Union):
             # What either gives chooses the rows of the other.
-            self.choosing |= _as_tested(left.everything | right.everything)
+            self.choosing |= _as_filter(left.everything | right.everything)
             self.choosing |= _as_tested(self._digest(type(query).__name__))
         by_position = not any(query.args.get(k) for k in ("by_name", "side", "kind", "on"))
         same = len(left.outputs) == len(right.outputs) and left.told and right.told
@@ -1227,7 +1243,7 @@ class _Lineage:
         made = _open(arguments)
         if self.telling is None or not _of_data(arguments):
             return made
-        return replace(made, chosen=_as_tested(arguments))
+        return replace(made, chosen=_as_filter(arguments))
 
     def _with_arguments(
         self, relation: exp.Table, before: _Scope, ctes: Mapping[str, _Relation]
@@ -1258,7 +1274,7 @@ class _Lineage:
         self._account(call)
         # Said with what the rows are of: they are other rows by other arguments.
         written = self._text(call)
-        return replace(found, chosen=found.chosen | _as_tested(given | written))
+        return replace(found, chosen=found.chosen | _as_filter(given | written))
 
     def _table(self, table: exp.Table, ctes: Mapping[str, _Relation]) -> _Relation:
         """The CTE, view or registered table ``table`` names: a CTE whose name is written so, else
@@ -1816,8 +1832,9 @@ def told_by_column(columns: Collection[str], relation: _Relation) -> dict[str, T
     found = _by_column(columns, relation)
     held = _held_as(columns, {o.name for o in relation.outputs})
     out: dict[str, Told] = {}
+    filtering = told(relation.chosen).filtering
     for column, name in held.items():
-        of = told(found[column] | relation.chosen)
+        of = replace(told(found[column] | relation.chosen), filtering=filtering)
         sure = relation.find(name)[1] or relation.find(column)[1]
         out[column] = of if sure else replace(of, computed=True)
     return out

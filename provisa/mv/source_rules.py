@@ -16,7 +16,8 @@ tells what is copied, through plain views, views judged by their sources, ontolo
 table expressions and derived tables: for each column the source columns its value is computed
 from, those tested on the way to it (an EXISTS, a join's condition, a WHERE, a HAVING, a GROUP BY,
 a DISTINCT ON, an ORDER BY that cuts), which mask and hide it as wholly as one it computes with
-does, and the expression that computes it; for the view, the tables it reads and their domains.
+does -- and one that decides which rows the view has, masked for a role, hides the view from it --
+and the expression that computes it; for the view, the tables it reads and their domains.
 
 Run in the transaction that registers the view, after its rows are written. Each column holds the
 record of it (``table_columns.rules_from``): the source columns its rules were copied from, the
@@ -65,13 +66,14 @@ class _Origin:
     """Where a column comes from: the source columns its value is ``given`` by, and those only
     ``tested`` on the way to it; whether it holds one's values as they are (``carried``); how it is
     ``written``, down to the stored columns; and whether everything it may be of is known
-    (``placed``)."""
+    (``placed``). ``filtering``: those of the ones tested that decide which rows its view has."""
 
     given: frozenset[_Column] = frozenset()
     tested: frozenset[_Column] = frozenset()
     carried: bool = True
     written: frozenset[str] = frozenset()
     placed: bool = True
+    filtering: frozenset[_Column] = frozenset()
 
     def fed(self, by: "_Origin") -> "_Origin":
         """This one, a source column of it being filled from ``by``."""
@@ -81,6 +83,7 @@ class _Origin:
             self.carried and by.carried,
             self.written | by.written,
             self.placed and by.placed,
+            self.filtering | by.filtering,
         )
 
 
@@ -889,7 +892,13 @@ class _Copier:
                 if masks != _bare(column["masks"]):
                     values["masks"] = await self._stamped(table_id, column, masks)
             if readers_due:
-                hidden = hidden.union(unseen, *(self._hidden(s) for s in sources))
+                hidden = hidden.union(
+                    unseen,
+                    *(self._hidden(s) for s in sources),
+                    # The number of its rows tells of them, which no mask of a column covers: a
+                    # statement so filtered is refused who reads them masked (V005).
+                    *(self._masked_for(s) for s in origin.filtering),
+                )
             readers = hidden_roles_removed(column["visible_to"], hidden, self.chains)
             if readers != column["visible_to"]:
                 values["visible_to"] = readers
@@ -1022,6 +1031,15 @@ class _Copier:
         masks = copied_masks(of, "varchar", carried=False, chain_of=self.chain_of)
         return SourceMasks((*masks, *floor_entries(rules)), "varchar")
 
+    def _masked_for(self, column: _Column) -> frozenset[str]:
+        """The roles ``column`` is read masked by."""
+        from provisa.security.masking import resolve
+
+        if (held := self._masks(column)) is None:
+            return frozenset()
+        masks = list(held.masks)
+        return frozenset(r for r, c in self.chains.items() if resolve(masks, c, held.data_type))
+
     def _hidden_whole(self, table_id: int) -> frozenset[str]:
         """The roles every column of table ``table_id`` is hidden from (:meth:`_hidden`)."""
         columns = [self._hidden((table_id, name)) for name in self.model.columns[table_id]]
@@ -1119,14 +1137,26 @@ class _Origins:
         out: dict[str, _Origin] = {}
         for name, told in told_by_column(list(self.model.columns[table_id]), relation).items():
             origin = _Origin(
-                told.given, told.tested, not told.computed, frozenset(told.expression), told.placed
+                told.given,
+                told.tested,
+                not told.computed,
+                frozenset(told.expression),
+                told.placed,
+                told.filtering,
             )
             for source in told.given:
                 origin = origin.fed(await self._of_entity(source))
             for source in told.tested:
                 more = await self._of_entity(source)
+                every = more.given | more.tested
                 origin = origin.fed(
-                    replace(more, given=frozenset(), tested=more.given | more.tested, carried=True)
+                    replace(
+                        more,
+                        given=frozenset(),
+                        tested=every,
+                        carried=True,
+                        filtering=every if source in told.filtering else frozenset(),
+                    )
                 )
             out[name] = origin
         return out | self._version_times(table_id, {o.name for o in relation.outputs}, out)
