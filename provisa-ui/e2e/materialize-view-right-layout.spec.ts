@@ -42,6 +42,9 @@ for (const width of [1280, 1900]) {
     await page.goto("/security/roles");
     // The New role form, never saved: the picker is the edit form's too.
     await page.getByTestId("toggle-role-form").click({ timeout: 60_000 });
+    await page.getByTestId("add-granted-role").click();
+    // The menu hands focus back to its button as it closes; a field clicked before then loses it.
+    await expect(page.getByTestId("add-granted-role")).toHaveCount(0);
     await page.getByRole("textbox", { name: "Capabilities" }).click();
     const tick = page.getByTestId("capability-tick-materialize_view");
     await tick.scrollIntoViewIfNeeded();
