@@ -327,6 +327,37 @@ async def test_a_column_that_tells_of_a_masked_one_is_masked(org, sql):
     await _withheld_from_reader_alone()
 
 
+OPEN = [
+    "SELECT region AS x FROM sales.customers WHERE id LIKE 'a%'",
+    "SELECT region AS x, EXISTS (SELECT 1 FROM sales.customers i WHERE i.email = c.region) AS y FROM sales.customers c",
+    "SELECT region AS x FROM sales.customers ORDER BY email",
+    "WITH p AS (SELECT id FROM sales.customers WHERE email = 'a') SELECT region AS x FROM sales.customers",
+]
+
+
+@pytest.mark.parametrize("sql", OPEN)
+async def test_what_tells_nothing_of_a_masked_column_stays_open(org, sql):
+    await org.load(_raw([SOURCE], [_mail(sql)]))
+    assert org.alone()
+    assert not _withheld(await _ask("reader", READ))
+
+
+async def test_a_column_joined_to_a_masked_one_by_a_relationships_key_stays_open(org):
+    guessed = {
+        "id": "guessed",
+        "source_table_id": "guesses",
+        "target_table_id": "customers",
+        "source_column": "guess",
+        "target_column": "email",
+        "cardinality": "many-to-one",
+    }
+    joined = "SELECT g.guess AS x FROM sales.customers c JOIN sales.guesses g ON g.guess = c.email"
+    guesses = _table("guesses", _column("guess"))
+    await org.load(_raw([SOURCE, guesses], [_mail(joined)], relationships=[guessed]))
+    assert org.alone()
+    assert not _withheld(await _ask("reader", READ))
+
+
 async def test_two_tables_of_one_name_are_told_apart_by_their_domain(org):
     ours = _table("people", _column("name"))
     theirs = {**_table("people", _column("name", _masked(GONE))), "domain_id": "hr",
