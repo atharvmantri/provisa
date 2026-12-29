@@ -1225,7 +1225,8 @@
       "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
       "value_refused": "Um valor da página foi recusado: {{reason}}",
       "widget_refused": "Os dados deste widget foram negados: {{reason}}",
-      "plan_not_fixed": "O plano não pode ser fixado: {{reason}}"
+      "plan_not_fixed": "O plano não pode ser fixado: {{reason}}",
+      "command_outside_domains": "Não salvo: o comando {{command}} está no domínio {{domain}}, que não é um dos domínios do agente. Adicione {{domain}} em Outros domínios ou remova o comando."
     },
     "improvement_request": {
       "sign_in_required": "Entre para pedir uma correção.",

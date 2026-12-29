@@ -1225,7 +1225,8 @@
       "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
       "value_refused": "ページの値が拒否されました: {{reason}}",
       "widget_refused": "このウィジェットのデータは拒否されました: {{reason}}",
-      "plan_not_fixed": "プランを固定できません: {{reason}}"
+      "plan_not_fixed": "プランを固定できません: {{reason}}",
+      "command_outside_domains": "保存されませんでした。コマンド {{command}} はドメイン {{domain}} にあり、これはエージェントのドメインに含まれていません。「その他のドメイン」に {{domain}} を追加するか、コマンドを外してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

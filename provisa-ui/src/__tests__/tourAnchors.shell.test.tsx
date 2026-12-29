@@ -64,6 +64,7 @@ describe("the steps on surfaces of their own", () => {
         openingMessage: null,
         suggestedQuestions: [],
         chatPage: true,
+        mcpAddress: null,
         shipped: true,
       },
       "/admin/agents/ask_your_data/page": {

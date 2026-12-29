@@ -15,6 +15,7 @@
     "edit": "Bearbeiten",
     "editNamed": "{{name}} bearbeiten",
     "copyAddress": "MCP-Adresse kopieren",
+    "mcpAddress": "MCP-Adresse",
     "helpUse": "Jeder Agent hat eine Chatseite, sofern seine Eigentümer nicht darauf verzichtet haben, und eine Adresse, mit der sich jeder MCP-Client verbinden kann. Über einen Agenten erreichen Sie nur die Daten, die Ihre eigenen Rollen bereits erreichen.",
     "helpViews": "Es ist ein Gespräch in zwei Ansichten. Ergebnisse zeigt den aktuellen Stand dessen, was der Agent fortlaufend aktualisiert. Chat zeigt das gesamte Gespräch mit den Ergebnissen, wie sie bei jeder Aktualisierung waren.",
     "helpUpdates": "Nur eine Aktualisierung durch den Agenten ändert die Ergebnisse; eine Zwischenfrage lässt sie unverändert. Öffnen Sie im Chat eine frühere Aktualisierung, um deren Ergebnisse wieder zu den aktuellen zu machen.",

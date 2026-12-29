@@ -1225,7 +1225,8 @@
       "no_source": "Blok {{at}} van de pagina van {{name}} leest geen rijen uit een eigen bron",
       "value_refused": "Een paginawaarde is geweigerd: {{reason}}",
       "widget_refused": "De gegevens van deze widget zijn geweigerd: {{reason}}",
-      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}"
+      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}",
+      "command_outside_domains": "Niet opgeslagen: het commando {{command}} ligt in het domein {{domain}}, dat geen domein van de agent is. Voeg {{domain}} toe onder Andere domeinen of verwijder het commando."
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

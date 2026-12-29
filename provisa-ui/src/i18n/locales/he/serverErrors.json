@@ -1225,7 +1225,8 @@
       "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
       "value_refused": "ערך של הדף נדחה: {{reason}}",
       "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
-      "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}"
+      "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}",
+      "command_outside_domains": "לא נשמר: הפקודה {{command}} נמצאת בתחום {{domain}}, שאינו אחד מתחומי הסוכן. הוסיפו את {{domain}} תחת תחומים נוספים, או הסירו את הפקודה."
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",
