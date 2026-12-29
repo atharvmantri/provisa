@@ -548,13 +548,12 @@ class _UnionMixin:  # mixin for _Translator
         _union_columns: dict[str, list[str]]
         _union_arms: dict[str, list[NodeMapping]]
         _graph_id_unions: set[str]
-        _labels_unions: set[str]
         _one_shape: bool
         _ast: Any
 
         def _reads_value(self, var: str | None) -> bool: ...
 
-        def _reads(self) -> list: ...
+        def _labels_are_read(self, var: str) -> bool: ...
 
         def _node_as_one_value(self, var: str) -> bool: ...
 
@@ -650,14 +649,13 @@ class _UnionMixin:  # mixin for _Translator
 
         src_props_wanted = carried(src_props_of or src_col)
         tgt_props_wanted = carried(tgt_props_of or tgt_col)
-        from provisa.gql.translator import labels_read
 
         def tagged(var: str) -> bool:
             """Whether the end ``var`` lands in names the tags a graph session gives its model
             node: the statement reads its labels, or the node as a value a later clause may read
             them of (REQ-2176)."""
             return tags_given(self._lm) and (
-                ends_read or self._reads_value(var) or labels_read(self._reads(), var)
+                ends_read or self._reads_value(var) or self._labels_are_read(var)
             )
 
         src_tagged = tagged(src_props_of or src_col)
@@ -1221,9 +1219,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.alias_(graph_identity(walk, nm, None), alias=GRAPH_ID), copy=False
                 )
             self._graph_id_unions.add(var)
-            from provisa.gql.translator import labels_read
-
-            if labels_read(self._reads(), var):
+            if self._labels_are_read(var):
                 # REQ-2176: a session node carries every label the session holds for it, which
                 # its relation names (ephemeral.read); a model node its own.
                 for branch, nm in zip(branches, arms):
@@ -1235,7 +1231,6 @@ class _UnionMixin:  # mixin for _Translator
                         )
                     )
                     branch.select(exp.alias_(labels, alias=LABELS_COLUMN), copy=False)
-                self._labels_unions.add(var)
 
         if not branches:
             if not had_resolvable:

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from provisa.api.role_surface import role_surface
 
+import functools
 import json
 import logging
 from typing import Any
@@ -844,6 +845,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         request: Request, domain_id: str, table_name: str, resource_id: str | None
     ):
         """A collection read, or with ``resource_id`` the single-resource lookup."""
+        from provisa.api.http_documents import observe_jsonapi
+
         refused = _negotiation_refusal(request)
         if refused is not None:
             return refused
@@ -862,6 +865,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         if not auth_role:
             return _jsonapi_error_response(401, "Unauthorized", "authenticated role required")
         role_id = auth_role
+        observed = await observe_jsonapi(request)  # REQ-2404
 
         # REQ-544: the request's response-cache opt-in, which JSON:API states only in its
         # headers: x-provisa-cache / x-provisa-cache-ttl, or Cache-Control: max-age=N.
@@ -1184,7 +1188,9 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
             from provisa.executor.json_encoders import (
                 jsonapi_aggregate,
+                jsonapi_aggregate_document,
                 jsonapi_group_by,
+                jsonapi_group_by_document,
                 result_batches,
             )
 
@@ -1196,21 +1202,30 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 # synthesized — groupKey's field names are the `by:` argument's, which
                 # _build_group_by_graphql_query put through apply_gql_name — so both are renamed
                 # back to the physical spelling the caller's ?groupBy= and ?include= used.
-                body = jsonapi_group_by(
-                    agg_batches,
-                    agg_compiled.columns,
-                    resource_type=table_name,
-                    scalar_names=gql_to_physical,
-                    rel_names=list(rel_gql_to_physical.items()),
-                    rel_scalar_names=rel_scalar_gql_to_physical,
+                names: dict[str, Any] = {
+                    "resource_type": table_name,
+                    "scalar_names": gql_to_physical,
+                    "rel_names": list(rel_gql_to_physical.items()),
+                    "rel_scalar_names": rel_scalar_gql_to_physical,
+                }
+                body = jsonapi_group_by(agg_batches, agg_compiled.columns, **names)
+                written = functools.partial(
+                    jsonapi_group_by_document, agg_compiled.columns, **names
                 )
             else:
                 body = jsonapi_aggregate(agg_batches, agg_compiled.columns, agg_compiled.agg_alias)
-            return Response(
+                written = functools.partial(
+                    jsonapi_aggregate_document, agg_compiled.columns, agg_compiled.agg_alias
+                )
+            response = Response(
                 content=body,
                 media_type=JSONAPI_CONTENT_TYPE,
                 headers=build_cache_headers(agg_result.cache_entry),  # REQ-536
             )
+            if observed is not None:
+                observed.answered(agg_plan, agg_result)
+                await observed.keep(request, state, agg_compiled, written, response)
+            return response
 
         # REQ-257: ?include=rel1,rel2.rel3 — sideload related resources as a compound document,
         # following each approved relationship to any depth (REQ-1929).
@@ -1383,7 +1398,12 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         from fastapi.responses import Response
 
         from provisa.core.statement_warnings import as_entries, warn
-        from provisa.executor.json_encoders import jsonapi, result_batches, warnings_json
+        from provisa.executor.json_encoders import (
+            jsonapi,
+            jsonapi_document,
+            result_batches,
+            warnings_json,
+        )
         from provisa.executor.serialize import to_one_truncated
 
         # REQ-2194: the Rust encoder writes the compound document from the result's Arrow
@@ -1391,8 +1411,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         # row came back; where no probe row could be asked for, a full page is all that is
         # known), REQ-1417's physical names, REQ-257's included resources and linkage, the
         # counted total (never a page's length), REQ-1350's warnings and the pagination links.
-        body, truncated = jsonapi(
-            result_batches(result),
+        document = functools.partial(
+            jsonapi_document,
             compiled.columns,
             resource_type=table_name,
             page_size=page_size,
@@ -1414,6 +1434,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             warnings=warnings_json(as_entries()),
             single=resource_id is not None,
         )
+        body, truncated = jsonapi(result_batches(result), *document.args, **document.keywords)
         if resource_id is not None and body.startswith(b'{"data":null'):
             return _jsonapi_error_response(
                 404, "Not Found", f"No {table_name} resource has id {resource_id!r}"
@@ -1424,10 +1445,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             warn(to_one_truncated(path))
 
         # REQ-536: HIT (with the entry's age) when the resource rows came from the response cache.
-        return Response(
+        response = Response(
             content=body,
             media_type=JSONAPI_CONTENT_TYPE,
             headers=build_cache_headers(result.cache_entry),
         )
+        if observed is not None and not want_total:  # a total is a second statement's
+            observed.answered(plan, result)
+            await observed.keep(request, state, compiled, document, response)
+        return response
 
     return jsonapi_router

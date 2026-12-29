@@ -178,7 +178,7 @@ class ConnectionLoop:
         task = self.loop.create_task(body, context=context)
         shield = request_deadline.shielded()
         try:
-            return self.loop.run_until_complete(task)
+            return request_deadline.run_until_complete(self.loop, task)
         except BaseException as raised:
             with shield.lock:
                 shield.settle()
