@@ -21,6 +21,7 @@ import socket
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psutil
@@ -901,6 +902,42 @@ def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured,
                 session.resume()
         time.sleep(0.5)  # what they were sent has begun
         _until(lambda: waiting() == 0)
+
+
+def _checks_column_types(boot: WorkerBoot) -> int:
+    """How many checks of the sources' column types (REQ-2320) wait on a lock of ``kinds``."""
+    engine = sa.create_engine(boot.url)
+    with engine.connect() as conn:
+        count = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                "AND datname = current_database() AND query LIKE 'SELECT MAX(SCALE(%kinds%'"
+            )
+        ).scalar_one()
+    engine.dispose()
+    return count
+
+
+def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
+    """A worker reads the scale of each unsized numeric column every 15 minutes and after each build
+    (REQ-2320). Begun while the table is locked, that read is no request's and waits as long as the
+    lock is held; the statements of the requests beside it end at their time limit."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    described = "UPDATE registered_tables SET description = {} WHERE table_name = 'kinds'"
+    _set(server, limits__request_timeout=2)
+    try:
+        with ThreadPoolExecutor(1) as caller, _locked(server, "kinds") as waiting:
+            _write(server, described.format("'Built again.'"))
+            _until(lambda: _checks_column_types(server) == 1)
+            for sent in ({}, _PYTHONS):
+                late = caller.submit(_ask, server, sql, **sent)
+                _until(lambda: waiting() == 1)  # the request's own statement is counted
+                assert late.result().status == 504
+                _until(lambda: waiting() == 0)
+            assert _checks_column_types(server) == 1
+    finally:
+        _write(server, described.format("NULL"))
+        _set(server, limits__request_timeout=None)
 
 
 def test_callers_at_once_each_read_their_own(secured):
