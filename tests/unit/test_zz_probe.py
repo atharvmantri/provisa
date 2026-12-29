@@ -20,12 +20,12 @@ SEEN = sa.text(
 )
 
 
-@pytest.fixture(scope="module", params=range(24))
+@pytest.fixture(scope="module", params=range(4))
 def fresh(request, postgres):  # noqa: F811
     yield from secured.__wrapped__(postgres)
 
 
-@pytest.mark.parametrize("fresh", range(24), indirect=True)
+@pytest.mark.parametrize("fresh", range(4), indirect=True)
 def test_fresh(fresh):
     booted, left, first = time.time(), [], {}
     stop = threading.Event()
@@ -42,9 +42,16 @@ def test_fresh(fresh):
     watcher = threading.Thread(target=watch)
     watcher.start()
     try:
-        for n in range(8):
+        for n in range(16):
+            if n % 2:  # what the attribute tests write before the time limit's test
+                t._write(
+                    fresh,
+                    "INSERT INTO user_attributes (user_id, name, value) "
+                    f"VALUES ('hurried{n}', 'team', '8')",
+                )
             who = t._signed_in(fresh, f"hurried{n}", "brief")
-            t._stays_kept(fresh, SQL, role="brief", **who)
+            t._ask(fresh, SQL, role="brief", **who)
+            time.sleep(n * 0.2)
             with t._locked(fresh, "kinds") as waiting:
                 t0 = time.time()
                 a = t._ask(fresh, SQL, role="brief", **who).status
@@ -63,4 +70,5 @@ def test_fresh(fresh):
             print("OTHER at", round(r[7] - booted, 2), r)
         for r in left:
             print("LEFT", r)
-    assert not left, left
+    print("ROUNDS", [(r[0], [q[8] for q in r[6]]) for r in left])
+    raise AssertionError("shows what it saw")
