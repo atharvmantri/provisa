@@ -155,7 +155,7 @@ async def test_a_retired_columns_name_does_not_hide_the_column_now_served_by_it(
 async def test_a_row_filter_naming_the_column_by_alias_holds_it(plane):
     async with plane.acquire() as conn:
         rule = RLSRule(
-            table_id="orders_raw", role_id="analyst", filter="seats > 1", description="Test rule."
+            table_id="bookings", role_id="analyst", filter="seats > 1", description="Test rule."
         )
         await rls_repo.upsert(conn, rule)
         assert [r.kind for r in await _blocks_drop(conn, "orders_raw", "qty")] == ["row_filter"]
