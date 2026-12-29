@@ -88,7 +88,7 @@
     "discardTitle": "Dit voorgestelde document verwerpen?",
     "discardConsequence": "‘{{title}}’ wordt verwijderd en geen assistent put er nog uit.",
     "helpWhat": "Een kleine, gekozen set referentiedocumenten (beleid, regelgeving, contracten, processen), toegevoegd via bestand of URL. Geen documentopslag.",
-    "helpWho": "Polly antwoordt eruit en citeert de passages. AI-agents die via de MCP-server van Provisa zijn verbonden, doorzoeken haar (search_reference_library). 'Termen vinden' leest haar om glossariumtermen en definities voor te stellen.",
+    "helpWho": "Polly antwoordt eruit en citeert de passages. AI-clients die via de MCP-server van Provisa zijn verbonden, doorzoeken haar (search_reference_library). 'Termen vinden' leest haar om glossariumtermen en definities voor te stellen.",
     "helpSees": "Een assistent die voor een rol handelt, gebruikt alleen behouden documenten in domeinen die de rol leest, plus documenten voor de hele organisatie.",
     "helpEmbedding": "De secties van elk domein worden, net als elke kolom in natuurlijke taal, ingebed met het embeddingmodel van de organisatie en op betekenis doorzocht; als dat model verandert, worden ze vanzelf opnieuw ingebed.",
     "reviewsDueOnly": "Openstaande beoordelingen",

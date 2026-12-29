@@ -12,8 +12,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 import duckdb
@@ -260,10 +260,10 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
                 conn.execute(*args)
                 return _answered(conn, statement)
 
-    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def load(self, load: RowLoad) -> None:  # REQ-586
-        """The rows in INSERTs of many, in one transaction: on the file opened once for the whole
-        load, or on a pooled connection of a database in memory."""
+    @contextmanager
+    def _begun(self) -> Iterator[Any]:
+        """A connection in one transaction: of the file opened once for the whole block, or a
+        pooled one of a database in memory."""
         held = (
             self._opened_to_write()
             if _is_file(self._database)
@@ -272,13 +272,35 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         with held as conn, request_deadline.cancel_on_deadline(conn.interrupt):
             conn.begin()
             try:
-                for statement in load.statements(self.load_limits):
-                    conn.execute(*statement.args(self.bind_style))
+                yield conn
                 conn.commit()
             except BaseException as exc:
                 if not _is_broken(exc) and not request_deadline.interrupted(exc):
                     conn.rollback()
                 raise
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction."""
+        with self._begun() as conn:
+            for statement in load.statements(self.load_limits):
+                conn.execute(*statement.args(self.bind_style))
+
+    @contextmanager
+    def _one_transaction(self) -> Iterator[Callable[[BoundStatement], QueryResult]]:
+        with self._begun() as conn:
+            conn.execute(LOSSLESS_ARROW)
+
+            def run(statement: BoundStatement) -> QueryResult:
+                conn.execute(*statement.args(self.bind_style))
+                return _answered(conn, statement)
+
+            yield run
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        return self._one_transaction()
 
     # Async only for the DirectDriver awaitable contract; closes synchronously in-thread.
     @property

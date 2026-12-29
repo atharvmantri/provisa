@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Termen",
-    "termsAgentVisible": "Zichtbaar voor agents",
+    "termsAgentVisible": "Zichtbaar voor AI",
     "termsFromData": "Goedgekeurd, met data",
     "termsNoData": "Goedgekeurd, zonder data",
     "termsDrafts": "Concepten in beoordeling",

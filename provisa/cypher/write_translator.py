@@ -1244,6 +1244,9 @@ class _MatchedRowWhere:
     def is_json_property(self, expr: Any) -> bool:
         return False
 
+    def is_session_json(self, expr: Any) -> bool:
+        return False  # its node is a model table's row, never a graph session's
+
     def is_null(self, expr: Any) -> bool:
         from provisa.gql.expr_ast import Literal
 

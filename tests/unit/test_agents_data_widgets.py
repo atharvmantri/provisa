@@ -623,6 +623,10 @@ async def test_an_answer_is_pinned_to_the_page_by_whoever_may_change_the_agent(o
     pin = agents_admin.PinBody(widget="chart", sql="SELECT region, total FROM sales.orders")
     with pytest.raises(ApiError):
         await agents_admin.pin_answer(_request("seller"), "sales_desk", pin)
+    # One of another domain is answered as one that does not exist.
+    with pytest.raises(ApiError) as absent:
+        await agents_admin.pin_answer(_request("finance_steward"), "sales_desk", pin)
+    assert (absent.value.code, absent.value.params) == ("agents.not_found", {"name": "sales_desk"})
     await agents_admin.pin_answer(_request("sales_steward"), "sales_desk", pin)
     held = await _held(org)
     assert held is not None

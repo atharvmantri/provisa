@@ -901,7 +901,7 @@
         "tag_wrong_kind": "Ce terme porte des étiquettes ({{tags}}) que seule une propriété transmet à ses colonnes ; c'est un(e) {{role}}.",
         "retirement_blocked": "Ce terme devait être retiré le {{retire_on}} mais porte encore des données. Retirez-le avec un successeur qui les reprenne.",
         "no_data": "Ce concept en brouillon n'est relié à aucun terme qui contient des données.",
-        "approved_not_grounded": "Ce terme est approuvé mais n'atteint aucune donnée ; aucun agent ne le voit donc.",
+        "approved_not_grounded": "Ce terme est approuvé mais n'atteint aucune donnée ; l'IA ne le voit donc pas.",
         "path_pending": "Ancré · chemin en attente d'approbation : il n'atteint les données qu'au moyen de termes pas encore approuvés.",
         "path_pending_approve": "Ancré · chemin en attente d'approbation : approuver {{approve}} l'ancre.",
         "antonym_value": "Son antonyme {{antonym}} est lié à {{column}} = '{{antonym_value}}'. La colonne contient exactement {{values}} et aucun null sur {{rows}} lignes ; ce terme peut donc être {{column}} = '{{value}}'.",

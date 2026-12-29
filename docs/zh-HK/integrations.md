@@ -553,14 +553,14 @@ GROUP BY region, month;
 
 定義文字（`description`、`ai_context`）會出現在 GraphQL introspection 文件中，因此具結構描述感知能力的工具及程式碼產生器可以自動取得這些內容。
 
-### MCP（AI 代理程式） {: #mcp-ai-agents }
+### MCP（AI 用戶端） {: #mcp-ai-agents }
 
 有兩個工具向 MCP 用戶端公開指標：
 
 - **`list_metrics`**——傳回該工作階段可見的所有受治理指標，包含 `name`、`description` 及 `ai_context`。
 - **`query_metric`**——接受一個指標名稱及一份維度清單，並呼叫編譯器的語義 SQL 路徑，傳回聚合結果。
 
-在建構查詢之前先呼叫 `list_metrics` 的代理程式，會依名稱選取一個受治理指標，而非自行手寫聚合 SQL。`ai_context` 欄位正是用來放置引導正確選取的定義文字之處。
+在建構查詢之前先呼叫 `list_metrics` 的 AI 用戶端，會依名稱選取一個受治理指標，而非自行手寫聚合 SQL。`ai_context` 欄位正是用來放置引導正確選取的定義文字之處。
 
 ### Arrow Flight {: #arrow-flight }
 
