@@ -863,11 +863,18 @@ def _parameter(values: list[Any], value: Any) -> exp.Parameter:
     return exp.Parameter(this=exp.Literal.number(len(values)))
 
 
-def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, list[Any]]]:
+def writes(
+    two: TwoStepWrite, rows: list[tuple] | None, params: list | None = None
+) -> list[tuple[exp.Expr, list[Any]]]:
     """The second step's statements, each with the values its ``$n`` bind: the write as it is
     when it needs no key read, else one for each set of new values and held values the key read's
     ``rows`` give (a DELETE: one for each set of held values), :data:`BATCH` keys a statement. A
-    key read more than once is written once, with the first values read for it."""
+    key read more than once is written once, with the first values read for it.
+
+    ``params``: the values the statement's own ``$n`` bind. A write by key keeps the statement's
+    WHERE and RETURNING, so it binds those they name first, and what was read after them."""
+    from provisa.codesource.columns_stage import own_params
+
     if two.read is None:
         return [(two.write.copy(), [])]
     assert rows is not None
@@ -885,11 +892,17 @@ def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, 
         assert len(held) == len(two.held), "the key read gives each held column's value"
         changes = tuple(zip(two.columns, row[width : width + sets], strict=True)) if sets else ()
         groups.setdefault((changes, held), []).append(row)
+    template = two.write.copy()
+    if sets:
+        # What the SET computes was read with the keys: its own parameters go with it.
+        for assignment in template.expressions:
+            assignment.set("expression", exp.null())
+    template, own = own_params(template, params or [])
     statements: list[tuple[exp.Expr, list[Any]]] = []
     for (changes, held), grouped in groups.items():
         for at in range(0, len(grouped), BATCH):
-            values: list[Any] = []
-            statement = two.write.copy()
+            values: list[Any] = list(own)
+            statement = template.copy()
             for assignment, (_column, value) in zip(statement.expressions, changes, strict=True):
                 assignment.set("expression", _parameter(values, value))
             for placeholder in list(statement.find_all(exp.Placeholder)):
