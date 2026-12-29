@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "Gli id di organizzazione che iniziano con {{prefix}} sono riservati alle sandbox demo.",
       "no_suspension": "Nessuna sospensione di questo tipo in questa organizzazione",
       "suspension_target": "Indica esattamente una sospensione da revocare: un token o una persona",
-      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}}; una modifica all'organizzazione ne richiede uno emesso per prod."
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}}; una modifica all'organizzazione ne richiede uno emesso per prod.",
+      "member_by_invitation": "Qui è possibile scegliere solo un membro della propria organizzazione. Invitare prima la persona a unirsi."
     },
     "platform": {
       "control_plane_role_required": "È richiesto un amministratore della piattaforma.",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "Nessun campo da aggiornare",
       "self_role_change": "Un utente non può modificare il proprio ruolo. Chiedere a un altro amministratore.",
       "user_not_found": "Utente non trovato",
-      "username_taken": "L'utente '{{username}}' esiste già"
+      "username_taken": "L'utente '{{username}}' esiste già",
+      "account_beyond_org": "Questo account appartiene anche a un'altra organizzazione o possiede un diritto di piattaforma. Solo la persona stessa o un amministratore della piattaforma può modificarlo; puoi rimuoverlo dalla tua organizzazione."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -1223,7 +1225,8 @@
       "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
       "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
       "widget_refused": "I dati di questo widget sono stati negati: {{reason}}",
-      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}"
+      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}",
+      "command_outside_domains": "Non salvato: il comando {{command}} è nel dominio {{domain}}, che non è uno dei domini dell'agente. Aggiungi {{domain}} in Altri domini oppure rimuovi il comando."
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",

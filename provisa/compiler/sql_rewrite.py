@@ -112,6 +112,7 @@ _NUMERIC_TYPES = {
     "bigint",
     "real",
     "double",
+    "double precision",  # REQ-2378: a computed column's type, as PostgreSQL names it
     "decimal",
     "numeric",
 }

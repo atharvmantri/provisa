@@ -296,12 +296,13 @@ class ObservedSql(ObservedStatement):
 
 @dataclass(frozen=True)
 class Written:
-    """How an answer's rows were written: each column's name, its type, and whether its values are
-    written as integers."""
+    """How an answer's rows were written: each column's name, its type, whether its values are
+    written as integers, and whether as the JSON their text holds."""
 
     names: list[str]
     types: list[str] | None
     integers: list[bool]
+    jsons: list[bool]  # REQ-1965
     #: Whether a column is an array of decimals, whose elements Python alone writes (REQ-2171).
     decimal_arrays: bool
 
@@ -582,7 +583,7 @@ def _field(
         b'{"data":{"sql":',
         template_of(statement, slots),
         plan.handles(state).get(plan.source_id).lender,
-        list(zip(names, written.integers, strict=True)),
+        list(zip(names, written.integers, written.jsons, strict=True)),
         result.libpq_columns,
         exact=exact_decimals(),  # REQ-2171
         cut_at=cut_at(plan),
