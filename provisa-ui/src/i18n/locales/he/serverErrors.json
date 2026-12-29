@@ -1215,6 +1215,7 @@
       "name_taken": "לא נשמר: {{reason}}",
       "no_page": "לסוכן {{name}} אין דף: קוראים לו כפקודה",
       "uses_itself": "לא נשמר: הסוכן היה משתמש בעצמו: {{circle}}",
+      "command_outside_domains": "לא נשמר: הפקודה {{command}} נמצאת בתחום {{domain}}, שאינו אחד מתחומי הסוכן. הוסיפו את {{domain}} תחת תחומים נוספים, או הסירו את הפקודה.",
       "in_use": "לא נמחק: {{reason}}",
       "call_refused": "הסוכן {{name}}: {{reason}}",
       "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",

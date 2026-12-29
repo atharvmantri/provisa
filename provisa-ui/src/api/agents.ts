@@ -34,6 +34,8 @@ export interface AgentOffer {
   suggestedQuestions: string[];
   chatPage: boolean;
   uri: string;
+  /** The address an MCP client reaches it at; null where the MCP server is off. */
+  mcpAddress: string | null;
   /** The agent Provisa ships, whose name and purpose are said in the reader's language. */
   shipped: boolean;
 }
@@ -135,6 +137,9 @@ export interface AgentDefinition {
   name: string;
   /** Its address, which the server gives; an agent not saved yet has none. */
   uri?: string;
+  /** The address an MCP client reaches it at, which the server gives as it gives `uri`; null where
+   *  the MCP server is off. */
+  mcpAddress?: string | null;
   domainId: string;
   roles: string[];
   purpose: string | null;

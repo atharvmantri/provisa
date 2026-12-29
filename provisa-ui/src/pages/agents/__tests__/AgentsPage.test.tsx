@@ -100,9 +100,7 @@ describe("the Agents page", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Copy the MCP address" }));
     expect(writeText).toHaveBeenCalledWith("https://acme/mcp/agents/sales_desk");
     vi.unstubAllGlobals();
-    expect(
-      within(screen.getByTestId("agent-night_run")).queryByTestId("agent-address"),
-    ).toBeNull();
+    expect(within(screen.getByTestId("agent-night_run")).queryByTestId("agent-address")).toBeNull();
   });
 
   it("offers no chat of an agent without a chat page, and none without the chat right", async () => {

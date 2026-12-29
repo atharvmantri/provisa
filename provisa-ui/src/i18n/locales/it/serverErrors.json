@@ -1215,6 +1215,7 @@
       "name_taken": "Non salvato: {{reason}}",
       "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",
       "uses_itself": "Non salvato: l'agente userebbe se stesso: {{circle}}",
+      "command_outside_domains": "Non salvato: il comando {{command}} è nel dominio {{domain}}, che non è uno dei domini dell'agente. Aggiungi {{domain}} in Altri domini oppure rimuovi il comando.",
       "in_use": "Non eliminato: {{reason}}",
       "call_refused": "L'agente {{name}}: {{reason}}",
       "call_failed": "L'agente {{name}} non ha dato risposta: {{reason}}",

@@ -1215,6 +1215,7 @@
       "name_taken": "保存されませんでした: {{reason}}",
       "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
       "uses_itself": "保存されませんでした。エージェントが自分自身を使用することになります: {{circle}}",
+      "command_outside_domains": "保存されませんでした。コマンド {{command}} はドメイン {{domain}} にあり、これはエージェントのドメインに含まれていません。「その他のドメイン」に {{domain}} を追加するか、コマンドを外してください",
       "in_use": "削除されませんでした: {{reason}}",
       "call_refused": "エージェント {{name}}: {{reason}}",
       "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",

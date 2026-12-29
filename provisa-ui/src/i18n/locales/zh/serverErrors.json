@@ -1215,6 +1215,7 @@
       "name_taken": "未保存：{{reason}}",
       "no_page": "代理 {{name}} 没有页面：它作为命令被调用",
       "uses_itself": "未保存：该代理会使用它自己：{{circle}}",
+      "command_outside_domains": "未保存：命令 {{command}} 位于域 {{domain}}，该域不属于该代理的域。请在“其他域”中添加 {{domain}}，或移除该命令。",
       "in_use": "未删除：{{reason}}",
       "call_refused": "代理 {{name}}：{{reason}}",
       "call_failed": "代理 {{name}} 没有给出答案：{{reason}}",

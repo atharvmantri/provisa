@@ -1215,6 +1215,7 @@
       "name_taken": "Nicht gespeichert: {{reason}}",
       "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
       "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
+      "command_outside_domains": "Nicht gespeichert: Der Befehl {{command}} liegt in der Domäne {{domain}}, die nicht zu den Domänen des Agenten gehört. Fügen Sie {{domain}} unter „Weitere Domänen“ hinzu oder entfernen Sie den Befehl.",
       "in_use": "Nicht gelöscht: {{reason}}",
       "call_refused": "Der Agent {{name}}: {{reason}}",
       "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",

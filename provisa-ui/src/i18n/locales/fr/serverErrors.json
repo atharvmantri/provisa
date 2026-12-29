@@ -1215,6 +1215,7 @@
       "name_taken": "Non enregistré : {{reason}}",
       "no_page": "L'agent {{name}} n'a pas de page : il est appelé comme une commande",
       "uses_itself": "Non enregistré : l'agent s'utiliserait lui-même : {{circle}}",
+      "command_outside_domains": "Non enregistré : la commande {{command}} se trouve dans le domaine {{domain}}, qui ne fait pas partie des domaines de l'agent. Ajoutez {{domain}} sous Autres domaines ou retirez la commande.",
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",

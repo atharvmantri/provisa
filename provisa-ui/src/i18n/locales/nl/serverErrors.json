@@ -1215,6 +1215,7 @@
       "name_taken": "Niet opgeslagen: {{reason}}",
       "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
       "uses_itself": "Niet opgeslagen: de agent zou zichzelf gebruiken: {{circle}}",
+      "command_outside_domains": "Niet opgeslagen: het commando {{command}} ligt in het domein {{domain}}, dat geen domein van de agent is. Voeg {{domain}} toe onder Andere domeinen of verwijder het commando.",
       "in_use": "Niet verwijderd: {{reason}}",
       "call_refused": "De agent {{name}}: {{reason}}",
       "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
