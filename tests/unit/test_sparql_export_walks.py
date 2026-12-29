@@ -483,6 +483,140 @@ def test_an_optional_holding_a_union_joined_by_what_may_be_unbound_is_refused(pa
         compile_sparql(f"{_PREFIXES}SELECT * WHERE {{ {pattern} }}", vocab, lm)
 
 
+#: The demo's link types, each a type of the one junction.
+_TEN_LINKS = [
+    "ANTONYM_OF", "DERIVED_FROM", "KIND_OF", "PART_OF", "PREFERRED_TERM_FOR",
+    "RELATED_TO", "REPLACES", "SYNONYM_OF", "TRANSLATION_OF", "VALID_VALUE_OF",
+]  # fmt: skip
+
+
+def _read_back_sql(cypher: str) -> str:
+    """The SQL of ``cypher`` opened as SPARQL and read back by the SPARQL front end."""
+    lm = _model()
+    compiled = compile_sparql(_export(cypher), build_vocabulary(lm, BASE, _TYPES, Grounding()), lm)
+    assert compiled.ast is not None
+    sql, _, graph_vars = cypher_to_sql(compiled.ast, lm, {})
+    return apply_graph_rewrites(sql, graph_vars, lm).sql(dialect="postgres")
+
+
+def test_a_term_graph_s_sql_does_not_grow_with_the_number_of_link_types(monkeypatch):
+    """A term graph opened as SPARQL reads its links of every type as one hop: its statement scans
+    each table as often for the demo's ten link types as for two. Read as a UNION it was the whole
+    statement once per type and once more where none matched, and each control-plane PostgreSQL
+    backend that planned it kept over 1 GB (runs 52155099657, 52308773230)."""
+    walk = next(w for w in _WALKS["walks"] if w["name"] == "Hops 1 from one root, every layer")
+    two = _read_back_sql(walk["cypher"])
+    monkeypatch.setitem(_WALKS["graph"], "links", _TEN_LINKS)
+    assert "KIND_OF|RELATED_TO" in walk["cypher"]
+    ten = _read_back_sql(walk["cypher"].replace("KIND_OF|RELATED_TO", "|".join(_TEN_LINKS)))
+    assert all(f"'{t}'" in ten for t in _TEN_LINKS)
+    for table in ("_terms", "_term_edges", "_term_refs", "registered_tables", "table_columns"):
+        assert ten.count(f'"{table}"') == two.count(f'"{table}"'), table
+    assert ten.count("UNION ALL") == two.count("UNION ALL")
+    assert len(ten) < 1.5 * len(two)
+
+
+_KIND, _RELATED = (
+    f"{{ ?b a ontology:_terms . ?a rel:{t} ?b . BIND(rel:{t} AS ?r) }}"
+    for t in ("KIND_OF", "RELATED_TO")
+)
+
+
+@pytest.mark.parametrize(
+    "optional, one_hop",
+    [
+        (f"{_KIND} UNION {_RELATED}", True),
+        # The links into ?a, and an end the OPTIONAL's other triples and FILTER read.
+        ("{ ?b rel:KIND_OF ?a . BIND(rel:KIND_OF AS ?r) } "
+         "UNION { ?b rel:RELATED_TO ?a . BIND(rel:RELATED_TO AS ?r) }", True),
+        (f"{_KIND} UNION {_RELATED} ?b terms:id ?n . FILTER(?n != 2)", True),
+        (f"{_KIND} UNION {_RELATED} ?u a ontology:_terms . ?u terms:id ?n . "
+         "?u (rel:KIND_OF|^rel:KIND_OF)? ?b . FILTER(?n = 2)", True),
+        # The same type twice is two solutions.
+        (f"{_KIND} UNION {_KIND}", False),
+        # A type that is no row of the terms' junction, between other ends.
+        (f"{_KIND} UNION {{ ?b a meta:registered_tables . ?a rel:GROUNDS ?b . "
+         "BIND(rel:GROUNDS AS ?r) }", False),
+        # A FILTER of the OPTIONAL reads what is outside it.
+        (f"{_KIND} UNION {_RELATED} FILTER(?a_id = 1)", True),
+        ("{ ?b a ontology:_terms . ?a rel:KIND_OF ?b . BIND(rel:KIND_OF AS ?r) } "
+         "UNION { ?b a ontology:_terms . ?a rel:RELATED_TO ?b . BIND(rel:KIND_OF AS ?r) }", False),
+    ],
+)  # fmt: skip
+def test_a_link_of_several_types_read_as_one_hop_answers_what_the_union_does(
+    con, monkeypatch, optional, one_hop
+):
+    """Every solution as often: the rows of the OPTIONAL's UNION read as one hop are the rows of
+    the statement written once per type, and once where none matched."""
+    lm = _model()
+    vocab = build_vocabulary(lm, BASE, _TYPES, Grounding())
+    sparql = (
+        f"{_PREFIXES}PREFIX meta: <https://data.example.com/vocab/meta/>\n"
+        "PREFIX terms: <https://data.example.com/vocab/ontology/_terms#>\n"
+        "SELECT ?a ?r ?b WHERE { ?a a ontology:_terms . ?a terms:id ?a_id . "
+        f"OPTIONAL {{ {optional} }} }}"
+    )
+
+    def answer():
+        compiled = compile_sparql(sparql, vocab, lm)
+        assert compiled.ast is not None
+        parts = 1 + len(compiled.ast.union_parts)
+        rows = [
+            tuple(_sparql_value(r[k]) for k in ("a", "r", "b"))
+            for r in _rows(con, compiled.ast, lm)
+        ]
+        return parts, sorted(rows, key=repr)
+
+    parts, rows = answer()
+    monkeypatch.setattr("provisa.sparql_query.compiler._several_type_links", lambda *_a: None)
+    union_parts, union_rows = answer()
+    assert rows == union_rows
+    assert any(r[1] is not None for r in rows) and any(r[1] is None for r in rows)
+    assert (parts == 1) == one_hop and union_parts > 1
+
+
+@pytest.mark.parametrize(
+    "link_filter, link_first",
+    [
+        ("", True),
+        # Its FILTER reads what the OPTIONAL before it binds: it stays after that one.
+        (" FILTER(?m != 3)", False),
+    ],
+)
+def test_a_link_of_several_types_is_matched_before_the_optionals_written_before_it(
+    con, monkeypatch, link_filter, link_first
+):
+    """The link is looked for once for each solution of the pattern, not again for each row an
+    OPTIONAL written before it makes of that solution: joined after the ten references of a term,
+    it took PostgreSQL 6 to 22 s where the links first take 0.1 s (run 52420906738). Same rows."""
+    lm = _model()
+    vocab = build_vocabulary(lm, BASE, _TYPES, Grounding())
+    sparql = (
+        f"{_PREFIXES}PREFIX terms: <https://data.example.com/vocab/ontology/_terms#>\n"
+        "SELECT ?a ?r ?b ?c WHERE { ?a a ontology:_terms . "
+        "OPTIONAL { ?c a ontology:_terms . ?c rel:KIND_OF ?a . ?c terms:id ?m } "
+        f"OPTIONAL {{ {{ {_KIND} UNION {_RELATED} }}{link_filter} }} }}"
+    )
+
+    def answer():
+        compiled = compile_sparql(sparql, vocab, lm)
+        assert compiled.ast is not None
+        matched = [
+            [n.variable for n in m.pattern.nodes] for m in compiled.ast.match_clauses if m.optional
+        ]
+        rows = [
+            tuple(_sparql_value(r[k]) for k in ("a", "r", "b", "c"))
+            for r in _rows(con, compiled.ast, lm)
+        ]
+        return matched, sorted(rows, key=repr)
+
+    matched, rows = answer()
+    assert ["b" in nodes for nodes in matched] == [link_first, not link_first], matched
+    monkeypatch.setattr("provisa.sparql_query.compiler._several_type_links", lambda *_a: None)
+    assert rows == answer()[1]
+    assert any(r[3] is not None for r in rows) and any(r[1] is not None for r in rows)
+
+
 def test_a_link_of_no_type_is_a_branch_per_type_between_its_ends():
     """``[r]`` from a term to a term is each type the vocabulary has from terms to terms -- the
     term links, not the hops to the meta elements -- each a branch of the OPTIONAL's UNION."""

@@ -107,17 +107,27 @@ def test_a_stream_reads_past_one_arrow_batch(driver):
     assert last == (n - 1,)
 
 
-def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
+@pytest.mark.parametrize(
+    ("message", "told"),
+    [
+        ("integer out of range", "integer out of range"),
+        ("value ' || range || ' is out of range", "numeric value out of range (SQLSTATE 22003)"),
+    ],
+    ids=["a constant of the statement", "a value of the row"],
+)
+def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver, message, told):
     """DuckDB's reader meets the engine's error only as it produces the batch that holds it: it is
-    raised as PostgreSQL's own error (duckdb_arrow.answered_batches), and the driver goes on."""
+    raised as PostgreSQL's own error (duckdb_arrow.answered_batches), and the driver goes on. It is
+    told as one met in the first batch is: in its words where the statement writes them whole, and
+    by its condition where they hold a row's value (REQ-2087, REQ-2167, amended 2026-12-26)."""
     from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS
 
     # Far enough that the first batches are read before it: DuckDB's threads run ahead of the
     # reader, so at 400,000 rows about one read in thirteen under load met it before the first.
     late = 2_000_000
     sql = (
-        f"SELECT CASE WHEN range = {late} THEN error('{MARK} 22003: integer out of "
-        f"range{END}') ELSE range END AS id FROM range({late + 1})"
+        f"SELECT CASE WHEN range = {late} THEN error('{MARK} 22003: {message}{END}') "
+        f"ELSE range END AS id FROM range({late + 1})"
     )
 
     async def run():
@@ -131,8 +141,6 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
 
     first, error, after = asyncio.run(run())
     assert len(first) == FETCH_CHUNK_ROWS
-    # Over a row, a sentence that names a type is told by its condition (raised_sentences).
-    told = "numeric value out of range (SQLSTATE 22003)"
     assert (error.sqlstate, str(error)) == ("22003", told)
     assert after.rows == [(42,)]
 

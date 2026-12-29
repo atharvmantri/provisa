@@ -197,7 +197,7 @@ async def test_propose_fakes_on_an_unprofiled_demo_table_is_refused_by_name(demo
 
 
 async def test_a_json_column_refuses_a_method_fake_and_its_family_says_so_first(demo):
-    """employee.contact is jsonb (phone, email, ssn fields): its family is other, which no fake
+    """employee.contact is jsonb (phone and email fields): its family is other, which no fake
     method fits; set_column_fake is refused naming the column, and a field of it is no column."""
     [employee] = await _tool(demo, "find_table_id", {"domain": "shelter", "table": "employee"})
     fakes = await _tool(demo, "get_table_fakes", {"table_id": employee["id"]})

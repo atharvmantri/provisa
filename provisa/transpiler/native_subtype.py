@@ -127,7 +127,8 @@ def marked_read(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
 def resolve_reads(tree: exp.Expr, dialect: str) -> exp.Expr:
     """``tree`` (to be written in ``dialect``) with every read marker replaced by the subtype's
     read form there, in place: the value as PostgreSQL's canonical text (REQ-2171)."""
-    for node in list(tree.find_all(exp.Anonymous)):
+    # The innermost first: a form takes a copy of its value, which may test another column's text.
+    for node in reversed(list(tree.find_all(exp.Anonymous))):
         found = marked_read(node)
         if found is None:
             continue

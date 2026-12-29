@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -190,6 +191,13 @@ def main() -> int:
     if not command:
         parser.error("a command to run beside the server is needed after --")
 
+    home = tempfile.mkdtemp(prefix="beaver-trial-")
+    # Set before Provisa is imported, for this process, which lays out the control plane, and the
+    # server it starts. The keyring is the test suite's: a CI runner has none. A home of its own, or
+    # a run on a person's machine would use their ~/.provisa.
+    os.environ["PYTHON_KEYRING_BACKEND"] = "tests._memory_keyring.MemoryKeyring"
+    os.environ["PROVISA_DATA_DIR"] = os.environ["PROVISA_HOME"] = home
+
     from tests.integration.isolated_server import IsolatedServer, free_port
 
     connect = {
@@ -200,31 +208,29 @@ def main() -> int:
         "database": args.dataset,
     }
     mcp_port = free_port()
-    with tempfile.TemporaryDirectory() as home:
-        config = Path(home) / "config.yaml"
-        empty = {"naming": {"domain_prefix": False, "rules": []}, "domains": [], "roles": []}
-        empty |= {"sources": [], "tables": [], "relationships": []}
-        config.write_text(yaml.safe_dump({"auth": {"provider": "none"}, **empty}))
-        server = IsolatedServer(
-            f"beaver_{args.dataset}_{args.arm}",
-            engine="duckdb",
-            config=str(config),
-            control_plane="own",
-            # The derived model is built with no AI: its server is given no key to call one with.
-            env={"PROVISA_MCP_PORT": str(mcp_port)}
-            | (
-                {"ANTHROPIC_API_KEY": "", "OPENROUTER_API_KEY": ""} if args.arm == "derived" else {}
-            ),
-        )
-        server.start()
-        try:
-            record = build(Api(server.base_url), args.dataset, args.arm, connect)
-            args.record.write_text(json.dumps(record, indent=2))
-            print(json.dumps(record))
-            url = f"http://127.0.0.1:{mcp_port}/mcp"
-            return subprocess.run(command, env={**os.environ, "PROVISA_MCP_URL": url}).returncode
-        finally:
-            server.stop_process()
+    config = Path(home) / "config.yaml"
+    empty = {"naming": {"domain_prefix": False, "rules": []}, "domains": [], "roles": []}
+    empty |= {"sources": [], "tables": [], "relationships": []}
+    config.write_text(yaml.safe_dump({"auth": {"provider": "none"}, **empty}))
+    server = IsolatedServer(
+        f"beaver_{args.dataset}_{args.arm}",
+        engine="duckdb",
+        config=str(config),
+        control_plane="own",
+        # The derived model is built with no AI: its server is given no key to call one with.
+        env={"PROVISA_MCP_PORT": str(mcp_port)}
+        | ({"ANTHROPIC_API_KEY": "", "OPENROUTER_API_KEY": ""} if args.arm == "derived" else {}),
+    )
+    server.start()
+    try:
+        record = build(Api(server.base_url), args.dataset, args.arm, connect)
+        args.record.write_text(json.dumps(record, indent=2))
+        print(json.dumps(record))
+        url = f"http://127.0.0.1:{mcp_port}/mcp"
+        return subprocess.run(command, env={**os.environ, "PROVISA_MCP_URL": url}).returncode
+    finally:
+        server.stop_process()
+        shutil.rmtree(home)
 
 
 if __name__ == "__main__":

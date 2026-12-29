@@ -114,10 +114,10 @@ def _loaded() -> duckdb.DuckDBPyConnection:
         held.close()
     con.execute(
         "CREATE TABLE src.employees (id INTEGER, first_name VARCHAR, last_name VARCHAR, "
-        "hire_date VARCHAR, department VARCHAR, contact JSON)"
+        "hire_date VARCHAR, department VARCHAR, ssn VARCHAR, contact JSON)"
     )
     con.executemany(
-        "INSERT INTO src.employees VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO src.employees VALUES (?, ?, ?, ?, ?, ?, ?)",
         [[*list(e.values())[:-1], json.dumps(e["contact"])] for e in shelter._EMPLOYEES],
     )
     for view in read_config_with_includes(_DEMO)["tables"]:
