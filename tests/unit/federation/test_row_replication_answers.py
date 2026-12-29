@@ -328,6 +328,11 @@ async def test_a_join_after_the_row_level_table_does_not_hide_the_keys_to_fetch(
     assert await shop.joined("c.id = 5", then=after) == [42, 43, 44]
 
 
+async def test_a_condition_on_the_join_column_narrows_the_keys_asked_for(shop):
+    assert await shop.joined("o.customer_id = 5") == [42, 43, 44]
+    assert shop.fetches == ["['customer_id'] [(5,)]"]
+
+
 async def test_a_grouped_join_is_answered(shop):
     assert await shop.joined("c.id = 5", tail="GROUP BY o.id ORDER BY o.id") == [42, 43, 44]
 
@@ -408,6 +413,23 @@ async def test_rows_past_their_horizon_are_reaped_and_newer_ones_kept(shop):
     assert shop.held() == [50]
 
 
+async def test_a_row_read_by_key_is_stamped_in_utc_wherever_the_store_is(tmp_path, monkeypatch):
+    """DuckDB's TIMESTAMP holds no zone: a stamp given with one is stored as the machine's local
+    time, and read back as UTC it made a row just landed hours old in New York."""
+    shop = _Shop(_DuckStore(tmp_path), monkeypatch)
+    landed: list[dict] = []
+    apply_cdc = shop.store.broker.apply_cdc
+
+    def _apply(schema, table, columns, pk_columns, events):
+        landed.extend(event.row for event in events)
+        return apply_cdc(schema, table, columns, pk_columns, events)
+
+    monkeypatch.setattr(shop.store.broker, "apply_cdc", _apply)
+    assert await shop.by_key(42) == [42]
+    stamps = [landed[0][name] for name in ("_row_cached_at", "_row_expires_at")]
+    assert [at.tzinfo for at in stamps] == [None, None]
+
+
 async def test_a_reaped_customer_is_not_remembered_as_read(shop):
     """An operator who lengthens the TTL after the rows went must not find the customer empty."""
     assert await shop.joined("c.id = 5") == [42, 43, 44]
@@ -429,7 +451,9 @@ async def test_a_table_never_read_has_nothing_to_reap(shop):
     assert await _reap(shop) == 0
 
 
-async def test_a_change_event_refreshes_only_the_rows_already_cached(shop, monkeypatch):
+@pytest.mark.parametrize("version", [0, 3])
+async def test_a_change_event_refreshes_only_the_rows_already_cached(shop, monkeypatch, version):
+    """``version``: of the source's connection, whose rows are kept apart (REQ-1914)."""
     from contextlib import asynccontextmanager
 
     from provisa.events import queue
@@ -451,20 +475,20 @@ async def test_a_change_event_refreshes_only_the_rows_already_cached(shop, monke
 
     monkeypatch.setattr(queue, "post_event", _post)
     monkeypatch.setattr(queue, "fan_out", _fan_out)
+    monkeypatch.setattr(qr, "row_cache_version", lambda _state, _source_id: version)
     shop.state.tenant_db = SimpleNamespace(acquire=_acquire)
     node = source_node("shop", "sales", "orders")
 
     async def _changed(*ids: int) -> dict[str, int]:
         return await handle_row_materialize_cdc(
             shop.state,
-            schema="main",
-            table=_REPLICA,
             pk_columns=["id"],
             events=[SimpleNamespace(row={"id": i}, operation="update") for i in ids],
             node=node,
         )
 
     assert await _changed(42) == {"cached": 0, "dropped": 1}  # before anything was read
-    await shop.by_key(42)
+    bound = PkBound("shop", "sales", "orders", ("id",), ((42,),))
+    await qr.ensure_rows_resident(shop.state, [bound], reader_role=None)
     assert await _changed(42, 43) == {"cached": 1, "dropped": 1}
     assert [e["payload"] for e in posted] == [{"keys": [[42]]}]

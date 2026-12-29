@@ -26,8 +26,8 @@ from provisa.compiler.pk_bounds import FilterBound
 from provisa.federation import row_filter
 from tests.bound_statements import Binds
 from provisa.federation.store_connection import (
-    filter_fetched_at_duckdb_native,
     filter_record_table,
+    filters_fetched_at_duckdb_native,
     replace_filtered_rows_duckdb_native,
 )
 
@@ -132,10 +132,10 @@ def test_a_filter_s_rows_are_replaced_and_its_fetch_recorded_in_one_transaction(
 
     rows = con.execute("SELECT id, status FROM r.orders ORDER BY id").fetchall()
     assert rows == [(2, "new"), (3, "key"), (4, "new")]
-    at = filter_fetched_at_duckdb_native(
-        con, catalog="memory", schema="r", table="orders", filter_hash="h1"
+    at = filters_fetched_at_duckdb_native(
+        con, catalog="memory", schema="r", table="orders", digests=["h1", "h2"]
     )
-    assert at == datetime(2026, 10, 5, 12, 0, 0)
+    assert at == {"h1": datetime(2026, 10, 5, 12, 0, 0)}
     assert filter_record_table("orders") == "orders__filters"
 
 
@@ -163,10 +163,10 @@ def test_a_failed_replace_leaves_the_replica_and_the_record_as_they_were(tmp_pat
         _replace(con, _spool(tmp_path, []), "no_such_column > 1")
     assert con.execute("SELECT id FROM r.orders").fetchall() == [(1,)]
     assert (
-        filter_fetched_at_duckdb_native(
-            con, catalog="memory", schema="r", table="orders", filter_hash="h1"
+        filters_fetched_at_duckdb_native(
+            con, catalog="memory", schema="r", table="orders", digests=["h1"]
         )
-        is None
+        == {}
     )
 
 
@@ -409,7 +409,7 @@ class _RecordingStore:
 
     async def execute_core(self, statement):
         self.statements.append(statement)
-        return SimpleNamespace(fetchone=lambda: None)
+        return SimpleNamespace(fetchall=lambda: [])
 
 
 def test_a_filter_s_record_is_created_in_its_schema_when_the_schema_is_not_there_yet(monkeypatch):
