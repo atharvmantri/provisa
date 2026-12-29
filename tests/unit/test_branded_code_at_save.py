@@ -121,6 +121,7 @@ async def org(control_plane, tmp_path, monkeypatch):
 
     runtime = OrgRuntime(org_id=ORG)
     state = SimpleNamespace(
+        auth_middleware_active=False,  # no sign-in configured (AppState.auth_middleware_active)
         _active_runtime=lambda: runtime,
         model_db=control_plane.org(),
         admin_db=admin,

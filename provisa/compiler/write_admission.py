@@ -71,7 +71,6 @@ from provisa.compiler.cte_utils import (
     folded_identifier,
     names_a_cte_in_scope,
     registered_spelling,
-    relation_named,
     relations_of,
 )
 from provisa.compiler.definitions import NotAvailableHere
@@ -83,10 +82,13 @@ from provisa.compiler.rls import (
     _said,
     _qualified_predicate,
     all_of,
+    refuse_row_shadowed,
+    relation_of,
     relation_said,
     any_of,
     cast_session_terms,
     every_row,
+    written_as_said,
 )
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
@@ -1014,9 +1016,12 @@ def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
     """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
     in it -- read under a reserved name of its own, and each column that names one requalified to
     it. Nothing the rule reads then answers to a name a client's statement may give the target, so
-    the rule's references to its row bind to the row under whatever alias the client chose."""
+    the rule's references to its row bind to the row under whatever alias the client chose. Which
+    relation a column names is :func:`rls.relation_of`'s to say, as on a read: beside
+    ``s.zones AS trips``, ``s.trips.id`` is no column of it. ``rule``'s tables are named by now
+    (``rls.name_tables_as_registered``), which that reading takes."""
     rule = rule.copy()
-    columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
+    columns = [(column, relation_of(column)) for column in rule.find_all(exp.Column)]
     reserved: dict[int, str] = {}
     for query in rule.find_all(exp.Select):
         for item in relations_of(query):
@@ -1052,14 +1057,24 @@ def over_target(
     by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias.
     The bound rule is governance's own (``stage2.as_governance_own``): the tables it reads are
     read as its author defined them, not through the writer's row rules and masks on them, as a
-    read's rule reads them (REQ-263)."""
-    from provisa.compiler.stage2 import _alias_for, _own_rule, as_governance_own  # noqa: PLC0415
+    read's rule reads them (REQ-263). A relation inside a join group the rule gives an alias keeps
+    its own name: where that is the target's alias, the row cannot be named beside it, and the
+    rule is refused (:func:`rls.refuse_row_shadowed`)."""
+    from provisa.compiler.stage2 import (  # noqa: PLC0415
+        _alias_for,
+        _named_rule,
+        _own_rule,
+        as_governance_own,
+    )
 
+    if written_as_said(rule):
+        rule = _named_rule(rule, gov)
     bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
     alias = _alias_for(table)
     for column in bound.find_all(exp.Column):
         qualifier = column.args.get("table")
         if isinstance(qualifier, exp.Identifier) and qualifier.name == TARGET:
+            refuse_row_shadowed(column, alias)
             column.set("table", exp.to_identifier(alias, quoted=True))
     return as_governance_own(bound)
 
