@@ -80,6 +80,7 @@ from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
+from provisa.gql.shortest_by_length import reads_itself
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
 from provisa.gql.group_by import GroupByMixin, _has_aggregate
@@ -2322,14 +2323,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
-                result = result.with_(walk_name, as_=walk_expr, recursive=True)
+                result = result.with_(walk_name, as_=walk_expr, copy=False)
             defined = made
             result = result.with_(cte_name, as_=cte_query)
             for typed_name, typed_query in typed.get(cte_name, []):
                 result = result.with_(typed_name, as_=typed_query)
         for cte_name, cte_expr in self._recursive_ctes[defined:]:
-            result = result.with_(cte_name, as_=cte_expr, recursive=True)
-        if self._recursive_ctes:
+            result = result.with_(cte_name, as_=cte_expr, copy=False)
+        if any(reads_itself(walk) for _name, walk in self._recursive_ctes):
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
         return result, order_exprs

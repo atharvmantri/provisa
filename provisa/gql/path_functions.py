@@ -725,6 +725,24 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
 
         is_all_paths = pf.func_name.lower() == "allpaths"
 
+        if needs_recursive and not (in_parts or by_limit):
+            from provisa.gql.shortest_by_length import shortest_by_length
+
+            by_length = shortest_by_length(
+                self,
+                clause,
+                pf.func_name,
+                rel,
+                ((src_var, src_nm), (tgt_var, tgt_nm)),
+                allowed_rels,
+                frozenset(id(r) for r in backward),
+                (min_hops, max_hops),
+                against_walk,
+                tgt_held,
+            )
+            if by_length is not None:
+                return by_length
+
         if needs_recursive:
             return self._translate_path_recursive_branch(
                 clause,
