@@ -91,7 +91,8 @@ class Api:
         query = f"mutation($v: {input_type}!) {{ {field}(input: $v) {{ success message }} }}"
         body = self.call("POST", "/admin/graphql", {"query": query, "variables": {"v": value}})
         if "errors" in body or not body["data"][field]["success"]:
-            raise RuntimeError(f"{field} was refused")
+            # Its reason names tables, so it goes no further than the runner's own log (trial.sh).
+            raise RuntimeError(f"{field} was refused: {json.dumps(body)[:2000]}")
 
 
 def build(api: Api, dataset: str, arm: str, connect: dict[str, Any]) -> dict[str, Any]:
@@ -116,6 +117,9 @@ def build(api: Api, dataset: str, arm: str, connect: dict[str, Any]) -> dict[str
             "database": connect["database"],
             "username": connect["user"],
             "password": connect["password"],
+            # DuckDB does not read MySQL in place, so its tables are served from copies, and a copy
+            # is registered only with a refresh time. The data never changes: a day outlasts a run.
+            "cacheTtl": 86400,
         },
     )
     for table, columns in tables.items():
