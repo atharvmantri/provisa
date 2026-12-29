@@ -272,7 +272,9 @@ async def test_a_favorite_copied_from_a_browser_twice_is_kept_once(model):
 async def api(model, monkeypatch):
     # Sign-in on: the deployment has an auth section (state.auth_config, read by AuthMiddleware's
     # wiring); `None` is a deployment that signs nobody in.
-    state = SimpleNamespace(model_db=model.db, auth_config={"provider": "basic"})
+    state = SimpleNamespace(
+        model_db=model.db, auth_config={"provider": "basic"}, auth_middleware_active=True
+    )
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     monkeypatch.setattr(favorites_router, "_reader", lambda _request: model.reads.reader())
     caller: dict[str, Any] = {"user": "ada"}
@@ -397,18 +399,29 @@ async def test_an_anonymous_caller_keeps_no_favorites(api):
     response = await api.client.get("/admin/favorites")
     assert response.status_code == 401
     assert response.json()["code"] == "favorite.sign_in_required"
-    api.caller["user"] = "anonymous"
     response = await api.client.post(
         "/admin/favorites", json={"kind": "query", "label": "x", "language": "sql", "text": _SQL}
     )
     assert response.status_code == 401
 
 
+async def test_a_signed_in_person_whose_id_is_anonymous_keeps_their_own(api):
+    """With sign-in on the id is only a name a directory holds: the favorites are that person's."""
+    api.caller["user"] = "anonymous"
+    made = await api.client.post(
+        "/admin/favorites", json={"kind": "query", "label": "x", "language": "sql", "text": _SQL}
+    )
+    assert made.status_code == 200, made.text
+    async with api.model.db.acquire() as conn:
+        kept = (await conn.execute_core(select(favorites.c.user_id))).scalars().all()
+    assert kept == ["anonymous"]
+
+
 # --- sign-in off: the dev identity (REQ-2425 amended 2026-12-21) ----------------------------
 
 
 async def test_with_sign_in_off_favorites_are_kept_and_listed_under_dev(api):
-    api.state.auth_config = None
+    api.state.auth_config, api.state.auth_middleware_active = None, False
     api.caller["user"] = "anonymous"
     made = await api.client.post(
         "/admin/favorites",
@@ -438,13 +451,13 @@ async def test_with_sign_in_off_the_devs_favorites_are_not_a_signed_in_persons(a
                 text=_SQL,
                 reader=api.model.reads.reader(),
             )
-    api.state.auth_config = None
+    api.state.auth_config, api.state.auth_middleware_active = None, False
     api.caller["user"] = "anonymous"
     assert (await api.client.get("/admin/favorites")).json() == {"favorites": []}
 
 
 async def test_with_sign_in_off_a_request_with_no_identity_is_still_refused(api):
-    api.state.auth_config = None
+    api.state.auth_config, api.state.auth_middleware_active = None, False
     api.caller["user"] = None
     response = await api.client.get("/admin/favorites")
     assert response.status_code == 401
@@ -454,7 +467,7 @@ async def test_with_sign_in_off_a_request_with_no_identity_is_still_refused(api)
 async def test_the_dev_identity_is_the_favorites_alone(api):
     """The dev identity names the favorites' owner and nothing else: the request keeps the server-wide
     anonymous identity, and every other route sees that identity."""
-    api.state.auth_config = None
+    api.state.auth_config, api.state.auth_middleware_active = None, False
     api.caller["user"] = "anonymous"
     made = await api.client.post(
         "/admin/favorites",

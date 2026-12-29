@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "以 {{prefix}} 開頭的組織 ID 保留給示範沙盒。",
       "no_suspension": "此組織中沒有這樣的暫停",
       "suspension_target": "請指定恰好一個要解除的暫停：一個權杖或一個人員",
-      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的；更改組織需要為 prod 簽發的權杖。"
+      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的；更改組織需要為 prod 簽發的權杖。",
+      "member_by_invitation": "此處只能選擇您組織的成員。請先邀請此人加入組織。"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理員。",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "沒有可更新的欄位",
       "self_role_change": "使用者不可更改自己的角色。請要求另一位管理員處理。",
       "user_not_found": "找不到使用者",
-      "username_taken": "用戶 '{{username}}' 已存在"
+      "username_taken": "用戶 '{{username}}' 已存在",
+      "account_beyond_org": "此帳戶亦屬於其他組織，或擁有平台權限。只有本人或平台管理員可以更改；您可以將其從您的組織中移除。"
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -1223,7 +1225,8 @@
       "no_source": "{{name}} 頁面的區塊 {{at}} 不從自己的數據源讀取行",
       "value_refused": "頁面值被拒絕：{{reason}}",
       "widget_refused": "此小工具的數據被拒絕：{{reason}}",
-      "plan_not_fixed": "無法固定計劃：{{reason}}"
+      "plan_not_fixed": "無法固定計劃：{{reason}}",
+      "command_outside_domains": "未儲存：命令 {{command}} 位於網域 {{domain}}，該網域不屬於該代理的網域。請在「其他網域」中加入 {{domain}}，或移除該命令。"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",
