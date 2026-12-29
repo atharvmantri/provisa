@@ -34,6 +34,8 @@ from provisa.compiler.cte_utils import (
     names_a_cte_in_scope,
 )
 from provisa.compiler.relation_columns import UNKNOWN, RegisteredColumns, columns_given
+from provisa.pgcatalog_core.pg17_procs import PROCS
+from provisa.transpiler.node_names import pg_call_name
 
 
 class NameNotBound(PermissionError):  # REQ-2204
@@ -155,7 +157,7 @@ def _exposed(node: exp.Expr) -> tuple[exp.Identifier | None, str]:
     return None, ""
 
 
-def _is_comma(join: exp.Join) -> bool:
+def is_comma(join: exp.Join) -> bool:
     """Whether ``join`` is a comma of FROM, which ends the join a later ON may read."""
     return not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
 
@@ -245,7 +247,7 @@ class _Walk:
         side = list(given)  # what an ON reads: its own join's two sides, not past a comma
         for join in joins or []:
             read = self._item(join.this, [*before, *given], held, around)
-            both = read if _is_comma(join) else [*side, *read]
+            both = read if is_comma(join) else [*side, *read]
             self._children(join, _Around(_Scope(both, held), around), but=("this",))
             if gives_columns(join):  # else nothing past its ON reads what it joined
                 side = both
@@ -590,13 +592,40 @@ def _one_column(node: exp.Expr) -> bool:
     return isinstance(body, exp.GenerateSeries) and not node.args.get("ordinality")
 
 
+#: The types PostgreSQL's functions return that may be a row: ``record``, and those its arguments
+#: say. ``upper`` and ``lower`` give the second of a range alone, whose bounds are values.
+_MAY_BE_ROWS = frozenset({2249, 2283, 5077})
+#: The functions that give one value a row, whatever their arguments: PostgreSQL's, by its catalog,
+#: and DuckDB's ``range``.
+_OF_ONE_VALUE = (
+    frozenset(p[1] for p in PROCS) - {p[1] for p in PROCS if p[17] in _MAY_BE_ROWS}
+) | {"upper", "lower", "range"}
+
+
+def names_first_column(node: exp.Expr) -> bool:
+    """Whether ``node``'s alias is the name of its first column too: a function of one value a
+    row, beside which ``WITH ORDINALITY`` puts the row's number."""
+    if _columns_named(node):
+        return False
+    body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
+    if isinstance(body, exp.Unnest):
+        return len(body.expressions) == 1
+    if isinstance(body, exp.GenerateSeries):
+        return True
+    return (
+        isinstance(body, exp.Func)
+        and node.text("db").lower() in ("", "pg_catalog")
+        and pg_call_name(body) in _OF_ONE_VALUE
+    )
+
+
 def rename_item(node: exp.Expr, was: str, name: str) -> None:
-    """``node``, an item of FROM read by ``was``, read by ``name``; the column of a function of
-    one keeps the name it had."""
+    """``node``, an item of FROM read by ``was``, read by ``name``; the column of a function that
+    had its name keeps it."""
     ident = exp.to_identifier(name, quoted=True)
     alias = node.args.get("alias")
     columns = list(alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
-    if not columns and names_its_column(node):
+    if not columns and names_first_column(node):
         columns = [exp.to_identifier(was, quoted=True)]
     if isinstance(alias, exp.TableAlias):
         alias.set("this", ident)

@@ -18,6 +18,7 @@ from contextvars import ContextVar
 import dataclasses
 from dataclasses import dataclass, field
 from functools import cached_property
+import itertools
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
 
 import sqlglot.expressions as exp
@@ -63,11 +64,18 @@ from provisa.compiler.rls import (
     written_as_said,
 )
 from provisa.compiler.name_binding import (
+    is_comma,
+    names_first_column,
     names_its_column,
     rename_item,
     shown_to_each,
 )
-from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, UNKNOWN, Columns
+from provisa.compiler.relation_columns import (
+    RECORD_FUNCTION_COLUMNS,
+    UNKNOWN,
+    Columns,
+    columns_given,
+)
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
@@ -2032,6 +2040,10 @@ def _columns_read(
     column: one named only there is not here."""
     from provisa.compiler.naming import apply_sql_name
 
+    given = tbl.args.get("alias")
+    called = given.this if isinstance(given, exp.TableAlias) else tbl.this
+    if reads.columns.get(("", alias.lower())) and _folded(called) not in {o for o, _ in columns}:
+        return None  # its row, though a column of it goes by that name in another letter case
     named = names_read_of(tbl, alias, [out for out, _ in columns], reads)
     if named is None:
         return None
@@ -2513,9 +2525,18 @@ def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPr
         item = pending.pop(0)
         items.append(item)
         pending[:0] = [j.this for j in item.args.get("joins") or []]
-        if isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query):
+        if _is_group(item):
             pending.insert(0, item.this)  # a parenthesised join: its items, not one relation
     return items
+
+
+def _is_group(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether the FROM item ``item`` is a join in parentheses, and no query: one led by a derived
+    table (``((SELECT ..) x JOIN y ..)``) is, unless a name of its own hides those in it."""
+    return isinstance(item, exp.Subquery) and (
+        not isinstance(item.this, exp.Query)
+        or (isinstance(item.this, exp.Subquery) and not item.args.get("alias"))
+    )
 
 
 def _items_shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -2561,18 +2582,17 @@ def _scopes(node: exp.Expr) -> list[_Scope]:  # pyright: ignore[reportPrivateImp
         if isinstance(parent, exp.Join):
             joins.append(parent)
         if isinstance(parent, exp.Select):
-            items = _read_in_condition(_items_shown(parent, node), joins, left_by)
+            past, items = _read_in_condition(_items_shown(parent, node), joins, left_by)
             within = None  # the item ``node`` is in; not what the statement hangs on one
             in_from = below.arg_key in ("from_", "joins")
             for i, item in enumerate(items if in_from else ()):
                 child = left_by.get(id(item))
-                group = isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
-                if child is not None and child.arg_key not in _HUNG_ON and not group:
+                if child is not None and child.arg_key not in _HUNG_ON and not _is_group(item):
                     within = i
             if below.arg_key == "with_":
                 scopes.append(_Scope(parent, [], items, joins))
             elif within is None:
-                scopes.append(_Scope(parent, items, [], joins))
+                scopes.append(_Scope(parent, items, past, joins))
             elif not scopes or isinstance(items[within], exp.Lateral):
                 # A function's arguments see the items before it too.
                 scopes.append(_Scope(parent, items[:within], items[within + 1 :], joins))
@@ -2589,14 +2609,25 @@ def _read_in_condition(
     items: list[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     joins: list[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     left_by: dict[int, exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
-) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """Of the FROM items ``items``, those up to the last of the join whose condition the reference
-    stands in, the innermost of ``joins`` (those round it): no engine reads one after it there."""
+) -> tuple[list[exp.Expr], list[exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items ``items`` as a reference in the condition of a join, the innermost of
+    ``joins`` (those round it), is shown them: no engine reads one after that join there, and
+    PostgreSQL none but the join's two sides, which end at a comma and at the parentheses round
+    them. The items before those, which DuckDB reads, and the two sides; every one is shown where
+    it stands in no condition."""
     on = next((j for j in joins if left_by[id(j)].arg_key != "this"), None)
     if on is None:
-        return items
+        return [], items
     last = max((n for n, item in enumerate(items) if _stands_in(item, on)), default=-1)
-    return items[: last + 1]
+    around = [n for n, item in enumerate(items) if _is_group(item) and _stands_in(on, item.this)]
+    starts = [n + 1 for n in around]
+    left = on.parent
+    if isinstance(left, exp.Select):
+        before = itertools.takewhile(lambda j: j is not on, left.args["joins"])
+        left = next((j.this for j in reversed(list(before)) if is_comma(j)), None)
+    starts += [n for n, item in enumerate(items) if item is left]
+    first = max(starts, default=0)
+    return items[:first], items[first : last + 1]
 
 
 def _stands_in(node: exp.Expr, around: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -2623,7 +2654,9 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> Columns: 
     listed = [name.lower() for name in item.alias_column_names]
     of = item.this if isinstance(item, exp.Lateral) else item
     if isinstance(of, exp.Values) or (
-        isinstance(of, exp.Subquery) and isinstance(of.this, (exp.Query, exp.Values))
+        isinstance(of, exp.Subquery)
+        and isinstance(of.this, (exp.Query, exp.Values))
+        and not _is_group(of)
     ):
         return _listed_columns(of, listed, names_of)
     if isinstance(of, exp.Subquery):
@@ -2633,21 +2666,28 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> Columns: 
     cte = cte_in_scope(of)
     if cte is not None:
         first = [name.lower() for name in cte.alias_column_names]
-        given = _listed_columns(cte.this, first, names_of)
-        return _under(given, listed, names_of)
+        return _listed_columns(cte.this, listed + first[len(listed) :], names_of)
     held = None if names_of is None else names_of(of)
     return _under(UNKNOWN if held is None else _named_so(*held), listed, names_of)
 
 
 def _listed_columns(query: exp.Expr, listed: list[str], names_of: _NamesOf | None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
-    """The output columns of ``query``, its first named as ``listed``: a list as long as its select
-    list leaves none of the aliases there."""
+    """The output columns of ``query``, its first named as ``listed``. A name there takes the place
+    of the alias of the select item it stands over; an item past the list keeps its own, whatever
+    number of columns those before it are."""
     given = _under(_query_columns(query, names_of), listed, names_of)
     of = query.unnest() if isinstance(query, exp.Subquery) else query
     items = of.expressions if isinstance(of, exp.Select) else []
-    if len(listed) < len(items) or not items or any(i.is_star for i in items):
+    if names_of is not None or not listed or not items:
         return given
-    return dataclasses.replace(given, several=frozenset())
+    star = next((n for n, item in enumerate(items) if item.is_star), len(items))
+    over = min(star, len(listed))
+    rest = [_output_columns(of, item, names_of) for item in items[over:]]
+    kept = Columns(
+        sum((e.named for e in rest), ()), several=frozenset().union(*(e.several for e in rest))
+    ).under(listed[over:])
+    named = (*(frozenset({n}) for n in listed[:over]), *kept.named)
+    return Columns(named, given.whole, several=kept.several)
 
 
 def _under(given: Columns, listed: list[str], names_of: _NamesOf | None) -> Columns:
@@ -3010,11 +3050,15 @@ def _has_column(item: exp.Expr, name: str, names_of: _NamesOf | None = None) -> 
     if known is not None:
         return known
     # A function of one column gives it its own name; one of several says none.
+    return True if _is_function(item) and _alias_of(item) == name.lower() else None
+
+
+def _is_function(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether the FROM item ``item`` is a function's rows."""
     of = item.this if isinstance(item, exp.Lateral) else item
-    function = not isinstance(of, (exp.Subquery, exp.Table)) or not isinstance(
+    return not isinstance(of, (exp.Subquery, exp.Table)) or not isinstance(
         of.this, (exp.Identifier, exp.Query)
     )
-    return True if function and _alias_of(item) == name.lower() else None
 
 
 def _may_have(item: exp.Expr, name: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -3024,11 +3068,38 @@ def _may_have(item: exp.Expr, name: str) -> bool:  # pyright: ignore[reportPriva
     return known is True or (known is None and name.lower() in _item_columns(item).several)
 
 
+def _has_as_spelled(item: exp.Expr, col: exp.Column) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``item``, no governed relation, has the column the unqualified ``col`` names, in the
+    letter case PostgreSQL reads it in. False where only a name of another letter case is there,
+    which DuckDB alone would read; None where nothing says."""
+    given = columns_given(item, lambda _table: None)
+    if given.has(col):
+        return True
+    name = _folded(col.this)
+    called = given.several.union(*given.named)
+    if not called and _is_function(item):
+        called = frozenset({_alias_of(item)})  # its one column's name, or its row's
+    elif given.has(col) is None:
+        return None
+    alike = {n for n in called if n.lower() == name.lower()}
+    return False if alike and name not in alike else None
+
+
+def _named_by_alias(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``item`` is a function whose alias names what its bare name reads: its one column, or
+    its row where it has several, which nothing here says. Under another alias it is read by that."""
+    of = item.this if isinstance(item, exp.Lateral) else item
+    if isinstance(of, (exp.Subquery, exp.Values)) or not _is_function(item):
+        return False
+    return bool(_alias_of(item)) and not item.alias_column_names and not names_first_column(item)
+
+
 def _unsure_item(col: exp.Column, select: exp.Select | None) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """The FROM item the unqualified ``col`` reads where that has a select item of its name which
     may be several columns: one of the nearest statement, none beyond ``select``, to show ``col``
-    such an item. True where a join there merges the column (USING): each side then has it, or the
-    engine refuses the join. False where there is none. Refused (V006) where two there may be."""
+    such an item. True where it is read as it is written: a join there merges the column (USING), and
+    each side then has it or the engine refuses the join; or see :func:`_only`. False where there is
+    none. Refused (V006) where two there may be."""
     for scope in _scopes(col):
         unsure = [i for i in scope.seen if _may_have(i, col.name) and not _has_column(i, col.name)]
         if unsure:
@@ -3041,8 +3112,9 @@ def _unsure_item(col: exp.Column, select: exp.Select | None) -> exp.Expr | bool:
 def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """The FROM item with a column the unqualified ``col`` names but for its letter case, perhaps,
     where a governed relation farther out exposes one of that name hidden from the reader: an
-    engine that compares the case reads past the item. None where there is no such relation, or a
-    join's USING says the item has the column as ``col`` is written."""
+    engine that compares the case reads past the item. None where there is no such relation, or
+    the items surely have the column as ``col`` is written: a join's USING says so, or
+    :func:`_only`."""
     if col.args.get("table") or isinstance(col.this, exp.Star) or _names_another_output(col):
         return None
     scopes = _scopes(col)
@@ -3057,15 +3129,23 @@ def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | No
     for relation in (_relation(i) for s in scopes[at + 1 :] for i in (*s.seen, *s.beside)):
         out = None if relation is None else relation.exposed(col.name, False, gov_ctx)
         if relation is not None and out is not None and relation.physical[out] in relation.hidden:
-            return _only(held, scopes[at], col)
+            of = _only(held, scopes[at], col)
+            return of if isinstance(of, exp.Expr) else None
     return None
 
 
-def _only(items: list[exp.Expr], scope: _Scope, col: exp.Column) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """The one of ``items`` of ``scope`` that may have the column ``col``, or the first of those a
-    join merges it of, which holds its value unless the join keeps rows of the other side alone.
-    Refused (V006) where several may."""
+def _only(items: list[exp.Expr], scope: _Scope, col: exp.Column) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]
+    """The one of ``items`` of ``scope`` that may have the column ``col``; of several a join merges
+    it of, one that holds its value: the first, or the last where each join keeps the rows of its
+    right side. True where several there may and one surely has it as ``col`` is written: any engine
+    then reads it there, or says it is ambiguous. Refused (V006) where nothing says which."""
+    near = [i for i in scope.seen if _relation(i) is None and _may_have(i, col.name)]
+    if len(near) > 1 and any(_has_as_spelled(i, col) for i in near):
+        return True
+    items = [i for i in items if _has_as_spelled(i, col) is not False] or items
     kept = {(j.args.get("side") or "").upper() for j in _joins_shown(scope)}
+    if len(items) > 1 and _merges(scope, col.name) and kept == {"RIGHT"}:
+        return items[-1]
     if len(items) > 1 and (not _merges(scope, col.name) or kept & {"RIGHT", "FULL"}):
         raise PermissionError(
             f"[V006] nothing says which relation {col.name!r} is a column of: qualify it"
@@ -3098,8 +3178,8 @@ def _joined_by(scope: _Scope, col: exp.Column) -> bool:
 def _read_of_item(tree: exp.Expr, col: exp.Column, item: exp.Expr, *, stored: bool) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """Name the unqualified ``col`` by the FROM item ``item``, IN PLACE: the engine reads its column
     of that name, or finds none and says so. The item is given an alias of its own where its name
-    could itself be read otherwise, or it has none."""
-    called = _alias_of(item)
+    could itself be read otherwise, or it has none. A function is read by its alias alone."""
+    called, written = _alias_of(item), col.this
     if not called:
         item.set("alias", exp.TableAlias(this=exp.to_identifier(_free_alias(tree, "q"))))
     elif called.lower() == ITEMS_NAME or any(
@@ -3108,7 +3188,13 @@ def _read_of_item(tree: exp.Expr, col: exp.Column, item: exp.Expr, *, stored: bo
         for i in (*s.seen, *s.beside)
     ):
         _own_alias(tree, item, stored=stored)
-    col.set("table", exp.maybe_copy(_said_of(item)))
+    if called and names_first_column(item):  # DuckDB names it as the function
+        rename_item(item, called, called)
+    if _named_by_alias(item) and written.name.lower() == called.lower():
+        col.set("this", exp.maybe_copy(_said_of(item)))
+        _keep_output_name(col, written)
+    else:
+        col.set("table", exp.maybe_copy(_said_of(item)))
 
 
 def _free_alias(tree: exp.Expr, alias: str) -> str:  # pyright: ignore[reportPrivateImportUsage]
@@ -3470,7 +3556,7 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
     reference to it with it, but one DuckDB reads as a select item (:func:`_left_to_item`). No FROM
     names two items alike: that is refused before (:mod:`name_binding`)."""
     alias = _alias_of(item)
-    of_its_column = names_its_column(item)
+    of_its_column, by_alias = names_first_column(item), _named_by_alias(item)
 
     def owner(col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
         """The nearest item with a column of the alias's name, or that may have one, which the bare
@@ -3489,7 +3575,7 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
             continue
         holder = owner(col) if whole and not of_its_column else None
         if holder is None or holder is item:
-            reads.append((col, whole and holder is None))
+            reads.append((col, whole and (holder is None or by_alias)))
         elif not _has_column(holder, alias):
             unsure.append(col)
     name = exp.to_identifier(_free_alias(tree, alias), quoted=True)
@@ -3499,6 +3585,10 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
             _keep_output_name(col, exp.to_identifier(alias, quoted=True))
         else:
             col.set("table", name.copy())
+            if by_alias and _folded(col.this) == alias:  # its one column has its alias's name
+                called = col.this
+                col.set("this", name.copy())
+                _keep_output_name(col, called)
     rename_item(item, alias, name.name)
     relation = _relation(item)
     if relation is not None:
@@ -3783,7 +3873,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
         if named is None or relation is None or not _private_columns(relation):
             continue
         if not isinstance(col.this, exp.Star):
-            holder = _column_before_row(col, named)
+            holder = _column_before_row(col, named, gov_ctx)
             if isinstance(holder, exp.Expr):
                 _read_of_item(tree, col, holder, stored=stored)
             if holder:
@@ -3838,22 +3928,33 @@ def _field_of_row(
 def _column_before_row(
     col: exp.Column,
     named: tuple[exp.Expr, list[exp.Expr], list[_Scope]],  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
 ) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]
     """What the unqualified ``col`` reads rather than the whole row of the item ``named``
     (:func:`_named`) finds by its name: the item nearer, of those ``col`` is shown, that has a
     column of that name or may have one, by whose name it is to be read -- an engine that finds
     none there, or none in that letter case, would read the row. True where it is read as it is
     written: of a governed relation, a function that has no alias, or a join's USING. False where
-    there is none: an item ``col`` only stands beside gives it nothing on PostgreSQL."""
+    there is none: an item ``col`` only stands beside gives it nothing on PostgreSQL, nor does a
+    column of another letter case."""
     item, _, scopes = named
+
+    def called_so(i: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        relation = _relation(i)
+        if relation is None:
+            return _has_as_spelled(i, col) is not False
+        return relation.exposed(col.name, bool(col.this.quoted), gov_ctx) is not None
+
     for scope in scopes:
         if any(item is i for i in scope.seen):
             break
-        held = [i for i in scope.seen if _may_have(i, col.name)]
+        held = [i for i in scope.seen if _may_have(i, col.name) and called_so(i)]
         if any(_relation(i) is not None for i in held) or (held and _joined_by(scope, col)):
             return True
         if held:
             one = _only(held, scope, col)
+            if not isinstance(one, exp.Expr):
+                return one
             called = bool(_alias_of(one)) or isinstance(one, (exp.Subquery, exp.Values))
             return one if called or _folded(col.this) != col.name.lower() else True
     return False
@@ -3903,9 +4004,7 @@ def _merging_joins(select: exp.Select) -> bool:
         or j.args.get("kind") == "NATURAL"
         for holder in (select, *items)
         for j in holder.args.get("joins") or []
-    ) or any(
-        isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query) for item in items
-    )
+    ) or any(map(_is_group, items))
 
 
 def _expand_stars(
