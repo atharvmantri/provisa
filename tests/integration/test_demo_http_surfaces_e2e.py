@@ -139,7 +139,7 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
         for row in body["rows"]
         for node in (row.get("r") or {}).get("nodes", [])
     }
-    assert len(nodes) == 78, sorted(nodes)
+    assert len(nodes) == 78, (len(body["rows"]), sorted(nodes))
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):
@@ -314,29 +314,13 @@ def test_every_label_of_the_demo_is_counted(instance):
     tables of the Petstore API, whose photoUrls is read as photo_urls. Counted before and after
     its rows are read, since a read may leave them held for the next one."""
     for _ in range(2):
-        before = len(instance.backend_log())
         resp = httpx.get(f"{instance.url}/data/graph-counts", headers=_ADMIN, timeout=_TIMEOUT)
         assert resp.status_code == 200, resp.text
         counts = resp.json()["label_counts"]
-        uncounted = {k: e["error"] for k, e in counts.items() if e["count"] is None}
-        said = [
-            line[:4000]
-            for line in instance.backend_log()[before:].splitlines()
-            if "[MAT]" in line or "hot" in line.lower() or "photo" in line
-        ]
-        if uncounted:
-            refused = [
-                httpx.post(
-                    f"{instance.url}/data/cypher",
-                    headers=_ADMIN,
-                    json={"query": f"MATCH (n:{label}) RETURN count(n) AS cnt", "params": {}},
-                    timeout=_TIMEOUT,
-                ).text
-                for label in uncounted
-            ]
-            raise AssertionError("\n".join([str(uncounted), *refused, *said]))
+        assert {k: e["error"] for k, e in counts.items() if e["count"] is None} == {}
         assert counts["Ontology:Pet"]["count"] > 0, counts
-        _cypher_ok(instance, "MATCH (n:PetStore:PetByStatus) RETURN n LIMIT 5")
+        body = _cypher_ok(instance, "MATCH (n:PetStore:PetByStatus) RETURN n.photoUrls AS urls")
+        assert any(row["urls"] for row in body["rows"]), body
         _cypher_ok(instance, "MATCH (n:Ontology:Pet) RETURN n LIMIT 5")
 
 
