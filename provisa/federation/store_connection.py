@@ -607,7 +607,10 @@ def read_row_cache_duckdb_native(
 def filter_record_table(table: str) -> str:
     """The table, beside a row-level replica, recording what was fetched into it whole and when:
     each filter (REQ-1915), and each value of a column a join read the table by (REQ-1865)."""
-    return f"{table}__filters"
+    from provisa.federation.replica_address import _bounded
+
+    # Within the identifier limit: PostgreSQL would cut a longer name to the replica's own.
+    return _bounded(f"{table}__filters", f"{table}\0filters")
 
 
 def replace_filtered_rows_duckdb_native(

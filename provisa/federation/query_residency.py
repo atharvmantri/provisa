@@ -1722,9 +1722,12 @@ def resolve_landing_args_for(source: Any, table: Any, dialect: str | None) -> An
     return resolve_landing_args(source, table, platform=dialect)
 
 
-def _key_probe(select: exp.Select, pending: list[Any], keys: list[exp.Expr]) -> None:
-    """Make ``select``, a copy of a statement, ask for ``keys`` alone: the join columns of the
-    row-level tables its joins ``pending`` read, taken from the relations they are joined to.
+def _key_probe(select: exp.Select, pending: dict[str, tuple[Any, Any, str]]) -> list[str]:
+    """Make ``select``, a copy of a statement, ask for the join keys alone of the row-level tables
+    ``pending`` (replica -> its join, the column it is joined to, the name to answer under), and
+    return the ones it asks for: each whose key is on a relation wholly here. A key on a table
+    that is itself still pending, or joined after one, waits for the next pass: some of its rows
+    may be cached already, and their keys are not all of them.
 
     Nothing of a pending table may be here yet, so nothing it would decide may hide a key: its
     join is an outer one, as is each later join on a column of it, and a condition that reads any
@@ -1756,7 +1759,7 @@ def _key_probe(select: exp.Select, pending: list[Any], keys: list[exp.Expr]) -> 
         )
 
     for join in select.args.get("joins") or []:
-        first = any(join is p for p in pending)
+        first = any(join is p for p, _key, _name in pending.values())
         if not first and not reads_absent(join):
             continue
         alias = join.this.alias_or_name
@@ -1772,13 +1775,19 @@ def _key_probe(select: exp.Select, pending: list[Any], keys: list[exp.Expr]) -> 
             join.set("on", exp.true())  # a cross join, or one on a value it takes from the left
     where = select.args.get("where")
     if where is not None:
-        asked = [c.copy().transform(as_equal) for c in _flatten_and(where.this)]
-        kept = [c for c in asked if not reads_absent(c)]
+        terms = [c.copy().transform(as_equal) for c in _flatten_and(where.this)]
+        kept = [c for c in terms if not reads_absent(c)]
         select.set("where", exp.Where(this=exp.and_(*kept)) if kept else None)
     for clause in ("group", "having", "qualify", "windows", "order", "limit", "offset", "locks"):
         select.set(clause, None)
-    select.set("expressions", keys)
+    asked = {
+        name: exp.alias_(key.copy(), alias)
+        for name, (_join, key, alias) in pending.items()
+        if not reads_absent(key)
+    }
+    select.set("expressions", list(asked.values()))
     select.set("distinct", exp.Distinct())
+    return list(asked)
 
 
 def _probe_values(probe: exp.Expr, params: list[Any]) -> list[Any]:
@@ -1929,6 +1938,7 @@ async def pushdown_row_materialize(
         )
 
     landed_this_call: set[str] = set()
+    keyless: set[str] = set()  # asked for, and joined to no value: nothing to fetch
     remaining = set(all_joins)
     loader = SourceRowLoader(
         engine,
@@ -1938,7 +1948,7 @@ async def pushdown_row_materialize(
     )
 
     for _pass in range(len(all_joins)):
-        still_pending = {name for name in remaining if name not in landed_this_call}
+        still_pending = {name for name in remaining if name not in landed_this_call | keyless}
         if not still_pending:
             break
 
@@ -1952,7 +1962,8 @@ async def pushdown_row_materialize(
             # table name ("bench_contains_edge") -- an aliased join's ON-condition columns are
             # always alias-qualified, never re-qualified back to the physical table name.
             kc = join_key_column(joins_by_name[name])
-            if kc is None:
+            keyed = [c for c in tables_by_name[name].columns if c.is_primary_key]
+            if kc is None or len(keyed) != 1:
                 skip.add(name)  # never guessed -- bound by a key predicate (REQ-1915)
                 continue
             key_cols[name] = kc
@@ -1961,14 +1972,15 @@ async def pushdown_row_materialize(
         if not still_pending:
             break
 
-        _key_probe(
+        asked = _key_probe(
             pass_tree,
-            [joins_by_name[name] for name in key_cols],
-            [
-                exp.alias_(other_expr.copy(), _pushdown_alias(tables_by_name[name]))
+            {
+                name: (joins_by_name[name], other_expr, _pushdown_alias(tables_by_name[name]))
                 for name, (_target_col, other_expr) in key_cols.items()
-            ],
+            },
         )
+        if not asked:
+            break
         # A failed probe propagates, same as a failed keyed fetch below: breaking out left every
         # pending table unlanded with no error surfaced.
         probe = engine.bound(probe_tree, _probe_values(pass_tree, params or []))
@@ -1977,7 +1989,7 @@ async def pushdown_row_materialize(
         )
 
         made_progress = False
-        for name in list(still_pending):
+        for name in asked:
             target_col, _ = key_cols[name]
             alias = _pushdown_alias(tables_by_name[name])
             if alias not in result.column_names:
@@ -1985,15 +1997,14 @@ async def pushdown_row_materialize(
             idx = result.column_names.index(alias)
             values = sorted({row[idx] for row in result.rows if row[idx] is not None})
             if not values:
+                keyless.add(name)
+                made_progress = True
                 continue
             table = tables_by_name[name]
             source = sources_by_id.get(table.source_id)
             if source is None:
                 continue
-            pk_columns = [c.name for c in table.columns if c.is_primary_key]
-            if len(pk_columns) != 1:
-                continue
-            real_pk = pk_columns[0]
+            real_pk = next(c.name for c in table.columns if c.is_primary_key)
             args = resolve_landing_args_for(source, table, backend.dialect)
             reader_ttl, reap_horizon = _row_cache_ttls(table, source, reader_role)
             address = row_cache_address(
