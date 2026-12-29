@@ -12,30 +12,34 @@
 directed), each taking no relationship twice (REQ-348): not the schema's shortest route alone.
 The paths expected are counted from the rows' own edges, with no part of the compiler."""
 
-# Requirements: REQ-348, REQ-576, REQ-751
+# Requirements: REQ-348, REQ-576, REQ-603, REQ-751, REQ-2135
 
 import json
 from collections import Counter
 
-import duckdb
 import pytest
+import sqlglot
 
+from provisa.compiler import join_guard
+from provisa.core import engine_memory
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.assembler import take_overrun
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import CypherTranslateError
 from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit.test_cypher_min_hops import _node
 
 #: Label -> (table, its foreign keys, its rows: id, then each key). An order reaches an employee
-#: by its customer in two hops, and by its product and that product's maker in three.
+#: by its customer in two hops, and by its product and that product's maker in three; an employee
+#: may have a mentor, who is one too.
 _GRAPH = {
     "Orders": ("orders", ("customer_id", "product_id"), [(1, 1, 1), (2, 1, 2), (3, 2, 1)]),
     "Customers": ("customers", ("rep_id",), [(1, 1), (2, None)]),
     "Products": ("products", ("maker_id",), [(1, 1), (2, 1)]),
     "Makers": ("makers", ("lead_id",), [(1, 2)]),
-    "Employees": ("employees", (), [(1,), (2,)]),
+    "Employees": ("employees", ("mentor_id",), [(1, None), (2, 1), (3, 2)]),
 }
 #: Type -> (its source, the foreign key, its target).
 _LINKS = {
@@ -44,7 +48,9 @@ _LINKS = {
     "REP": ("Customers", "rep_id", "Employees"),
     "MADE_BY": ("Products", "maker_id", "Makers"),
     "LED_BY": ("Makers", "lead_id", "Employees"),
+    "MENTOR": ("Employees", "mentor_id", "Employees"),
 }
+_IDS = {table: i for i, (table, _, _) in enumerate(_GRAPH.values(), 1)}
 
 
 def _model() -> CypherLabelMap:
@@ -63,8 +69,32 @@ def _model() -> CypherLabelMap:
     return CypherLabelMap(nodes=nodes, relationships=rels)
 
 
+def _refused(cypher: str, registered_without: str | None = None) -> list[str]:
+    """What the relationship guard (REQ-603) refuses in the statement, every link registered but
+    ``registered_without``."""
+    lm = _model()
+    sql, _, graph_vars = cypher_to_sql(parse_cypher(cypher), lm, {})
+    registered = set()
+    for name, (source, key, target) in _LINKS.items():
+        if name != registered_without:
+            a, b = _IDS[_GRAPH[source][0]], _IDS[_GRAPH[target][0]]
+            registered |= {(a, b, key, "id"), (b, a, "id", key)}
+    columns = {_IDS[table]: {"id", "name", *keys} for table, keys, _ in _GRAPH.values()}
+    found = join_guard.unrelated_tables(
+        sqlglot.parse_one(
+            apply_graph_rewrites(sql, graph_vars, lm).sql(dialect="postgres"), read="postgres"
+        ),
+        resolve_table_id=lambda t: _IDS.get(t.name),
+        columns_of=lambda table_id: columns[table_id],
+        registered=registered,
+        exempt_table=lambda _table_id: False,
+        same_remote_source=lambda a, b: False,
+    )
+    return [f.reason for f in found]
+
+
 def _run(cypher: str, lm: CypherLabelMap | None = None) -> list[dict]:
-    con = duckdb.connect()
+    con = engine_memory.connect()  # planned as every database Provisa opens is (#418)
     con.execute("ATTACH ':memory:' AS pg")
     con.execute("CREATE SCHEMA pg.public")
     for table, keys, rows in _GRAPH.values():
@@ -86,15 +116,23 @@ def _run(cypher: str, lm: CypherLabelMap | None = None) -> list[dict]:
     return take_overrun([dict(zip(names, r)) for r in cur.fetchall()])
 
 
+def _node_of(identity: str) -> tuple[str, int]:
+    label, key = identity.split("|")
+    return label, int(key)
+
+
+#: Every edge of the rows: its type, its source and its target.
+_EDGES = {
+    (name, (source, row[0]), (target, row[1 + _GRAPH[source][1].index(key)]))
+    for name, (source, key, target) in _LINKS.items()
+    for row in _GRAPH[source][2]
+    if row[1 + _GRAPH[source][1].index(key)] is not None
+}
+
+
 def _trails(low: int, high: int, types: set[str]) -> Counter:
     """Every path from an order to an employee of ``low`` to ``high`` hops, by its nodes."""
-    edges = [
-        ((source, row[0]), (target, row[1 + _GRAPH[source][1].index(key)]))
-        for name, (source, key, target) in _LINKS.items()
-        if name in types
-        for row in _GRAPH[source][2]
-        if row[1 + _GRAPH[source][1].index(key)] is not None
-    ]
+    edges = [(a, b) for name, a, b in _EDGES if name in types]
     found: Counter = Counter()
 
     def go(nodes: tuple, taken: frozenset[int]) -> None:
@@ -117,12 +155,17 @@ def _paths(rows: list[dict]) -> Counter:
         path = json.loads(row["p"])
         out[tuple((n["label"], int(n["id"].split("|")[-1])) for n in path["nodes"])] += 1
         assert len(path["edges"]) == len(path["nodes"]) - 1
+        # Each hop is one of the graph's edges, named from its own source to its own target.
+        for edge, *ends in zip(path["edges"], path["nodes"], path["nodes"][1:]):
+            start, end = (_node_of(edge[side]["id"]) for side in ("startNode", "endNode"))
+            assert (edge["type"], start, end) in _EDGES
+            assert {start, end} == {_node_of(n["id"]) for n in ends}
     return out
 
 
 @pytest.mark.parametrize(
     ("star", "low", "high"),
-    [("*..2", 1, 2), ("*..3", 1, 3), ("*3..4", 3, 4), ("*..6", 1, 6), ("*", 1, 99)],
+    [("*..2", 1, 2), ("*..3", 1, 3), ("*3..4", 3, 4), ("*2", 2, 2), ("*..5", 1, 5)],
 )
 def test_every_path_within_the_bound_is_answered(star, low, high):
     expected = _trails(low, high, set(_LINKS))
@@ -137,6 +180,7 @@ def test_both_routes_are_walked_though_one_is_shorter():
     }
     assert routes == {
         ("Orders", "Customers", "Employees"),
+        ("Orders", "Customers", "Employees", "Employees"),
         ("Orders", "Products", "Makers", "Employees"),
     }
 
@@ -159,6 +203,42 @@ def test_the_ends_of_every_path_are_rows():
     for nodes, n in _trails(1, 5, set(_LINKS)).items():
         expected[(f"orders{nodes[0][1]}", f"employees{nodes[-1][1]}")] += n
     assert Counter((r["o"], r["e"]) for r in rows) == expected
+
+
+def test_an_order_with_no_employee_in_reach_is_kept_by_an_optional_match():
+    """Order 3 reaches one by its product alone, in three hops: within two it reaches none."""
+    rows = _run("MATCH (o:Orders) OPTIONAL MATCH (o)-[*..2]-(e:Employees) RETURN o.name, e.name")
+    assert sorted((tuple(r.values()) for r in rows), key=str) == [
+        ("orders1", "employees1"),
+        ("orders2", "employees1"),
+        ("orders3", None),
+    ]
+
+
+def test_paths_of_every_length_are_counted_and_measured():
+    lengths = Counter(len(nodes) - 1 for nodes in _trails(1, 4, set(_LINKS)).elements())
+    assert len(lengths) > 1
+    rows = _run("MATCH p = (o:Orders)-[*..4]-(e:Employees) RETURN length(p) AS n ORDER BY n")
+    assert [r["n"] for r in rows] == sorted(lengths.elements())
+    (counted,) = _run("MATCH (o:Orders)-[*..4]-(e:Employees) RETURN count(*) AS n")
+    assert counted["n"] == sum(lengths.values())
+
+
+@pytest.mark.parametrize("star", ["*..3", "*..5"])
+def test_the_relationship_guard_admits_the_walk(star):
+    """Each hop is joined on its own relationship; a walk that takes one twice (a mentor's mentor)
+    carries the compiler's own trail check, which the guard knows."""
+    assert _refused(f"MATCH p = (o:Orders)-[{star}]-(e:Employees) RETURN p") == []
+
+
+def test_the_guard_refuses_a_walk_over_a_link_not_registered():
+    assert _refused("MATCH p = (o:Orders)-[*..3]-(e:Employees) RETURN p", "MADE_BY")
+
+
+def test_a_walk_of_more_routes_than_the_union_limit_is_refused(monkeypatch):
+    monkeypatch.setenv("PROVISA_GRAPH_UNION_LIMIT", "3")
+    with pytest.raises(CypherTranslateError, match=r"routes.*graph\.union_limit"):
+        _run("MATCH p = (o:Orders)-[*..5]-(e:Employees) RETURN p")
 
 
 def test_a_shortest_path_between_two_types_follows_the_shortest_route():

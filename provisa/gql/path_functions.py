@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+from collections import Counter
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import sqlglot.expressions as exp
@@ -40,7 +41,7 @@ from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, W
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
 from provisa.gql.translator_helpers import _make_junction_joins, is_bound, via_column  # REQ-1586
 
-# Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
+# Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-751, REQ-2376
 
 
 #: How a walk's trail takes each hop: added after the hops before it, or, for a walk read back
@@ -319,33 +320,58 @@ def _within_reach(
     return [r for r in rels if r.source_label in seen]
 
 
-def _within_bound(
-    rels: list[RelationshipMapping], src_types: list[str], tgt_types: list[str], depth: int
-) -> list[RelationshipMapping]:
-    """The relationships that lie on some walk of at most ``depth`` hops from ``src_types`` to
-    ``tgt_types``: one the walk can take and still reach the end within the bound. Any other is a
-    hop of no path the pattern matches, and is not read."""
+def _undirected_walks(
+    rels: list[RelationshipMapping],
+    src_type: str,
+    tgt_type: str,
+    min_hops: int,
+    max_hops: int,
+    error: type[Exception],
+) -> tuple[list[list[RelationshipMapping]], frozenset[int]]:
+    """Every sequence of ``min_hops`` to ``max_hops`` of ``rels``, each taken either way, that leads
+    from ``src_type`` to ``tgt_type`` (REQ-751), fewest hops first; and the ids of the hops taken
+    from target to source. A walk may take one relationship again (another of its edges: from a pet
+    to a companion, and on to that one's) and may pass the end's type on its way. Each is a branch
+    of the statement's union, so more of them than the graph union limit are refused, counted
+    before any is made."""
+    from provisa.gql.terms import union_allowance, union_refusal  # terms imports this module
 
-    def hops_from(starts: list[str], step_from: str, step_to: str) -> dict[str, int]:
-        away, frontier = dict.fromkeys(starts, 0), list(starts)
-        while frontier:
-            at = frontier.pop(0)
-            for r in rels:
-                reached = getattr(r, step_to)
-                if getattr(r, step_from) == at and reached not in away:
-                    away[reached] = away[at] + 1
-                    frontier.append(reached)
-        return away
-
-    from_src = hops_from(src_types, "source_label", "target_label")
-    to_tgt = hops_from(tgt_types, "target_label", "source_label")
-    return [
-        r
-        for r in rels
-        if r.source_label in from_src
-        and r.target_label in to_tgt
-        and from_src[r.source_label] + 1 + to_tgt[r.target_label] <= depth
-    ]
+    limit, allowed = union_allowance(limited=False)
+    backward = [_reversed(r) for r in rels]
+    either_way = [*rels, *backward]
+    # to_end[n]: from each type, how many walks of exactly n hops lead to the end.
+    to_end: list[Counter[str]] = [Counter({tgt_type: 1})]
+    count = 0
+    for n in range(1, max_hops + 1):
+        step: Counter[str] = Counter()
+        for r in either_way:
+            if r.target_label in to_end[-1]:
+                step[r.source_label] += to_end[-1][r.target_label]
+        to_end.append(step)
+        count += step[src_type] if n >= min_hops else 0
+        if count > allowed:
+            raise error(
+                union_refusal(
+                    f"An undirected path of up to {max_hops} hops has {count} routes of {n} or fewer",
+                    limit,
+                    allowed,
+                )
+                + "; name its relationship types, give it fewer hops, or raise the limit "
+                "(graph.union_limit)"
+            )
+    found: list[list[RelationshipMapping]] = []
+    for n in range(max(min_hops, 1), max_hops + 1):
+        walks: list[list[RelationshipMapping]] = [[]]
+        for left in reversed(range(n)):
+            walks = [
+                [*walk, r]
+                for walk in walks
+                for r in either_way
+                if r.source_label == (walk[-1].target_label if walk else src_type)
+                and r.target_label in to_end[left]
+            ]
+        found += walks
+    return found, frozenset(id(r) for r in backward)
 
 
 def _needs_recursive_cte(
@@ -354,7 +380,6 @@ def _needs_recursive_cte(
     src_type: str,
     tgt_type: str,
     allowed_rels: list[RelationshipMapping],
-    is_all_paths: bool,
 ) -> bool:
     """Return True when a recursive CTE is required instead of flat JOINs.
 
@@ -362,11 +387,9 @@ def _needs_recursive_cte(
     allowed rel loops back to the same node type (e.g. KNOWS: Person→Person).
     """
     if is_undirected:
-        # #310: a walk from a type back to the same type, either way, recurses. So does a pattern
-        # of every path between two types (REQ-751: ``[*..n]`` is 1 to n hops, undirected too):
-        # walked either way, a path may pass one type twice, and takes no relationship twice. A
-        # shortest path between two types follows the schema's shortest, flat (REQ-576).
-        return variable_length and (is_all_paths or src_type == tgt_type)
+        # #310: a walk from a type back to the same type, either way, recurses; one between two
+        # types follows the schema's paths between them, flat.
+        return variable_length and src_type == tgt_type
     return variable_length and (
         src_type == tgt_type or any(r.source_label == r.target_label for r in allowed_rels)
     )
@@ -375,9 +398,10 @@ def _needs_recursive_cte(
 def _select_candidate_paths(
     all_paths: list[list[RelationshipMapping]],
     is_all_paths: bool,
+    is_undirected: bool,
 ) -> list[list[RelationshipMapping]]:
     """Choose which schema paths to emit as UNION branches."""
-    if is_all_paths:
+    if is_all_paths and not is_undirected:
         return all_paths
     min_hops = min(len(p) for p in all_paths)
     return [p for p in all_paths if len(p) == min_hops]
@@ -567,6 +591,32 @@ def _untaken(trail: Any, edge: Any) -> Any:  # pyright: ignore[reportPrivateImpo
     )
 
 
+def _other_edge(
+    hop: tuple[RelationshipMapping, bool, str, NodeMapping, str, NodeMapping],
+    earlier: tuple[RelationshipMapping, bool, str, NodeMapping, str, NodeMapping],
+) -> exp.Expr:
+    """True when two hops of a flat walk over one relationship (each: the relationship, taken from
+    target to source or not, and its two ends) take two edges of it (REQ-348): two rows of its
+    junction, where that names its rows, else two pairs of ends."""
+    from provisa.gql.select_builder import node_key_text
+
+    def edge(
+        rel: RelationshipMapping,
+        back: bool,
+        start: str,
+        start_nm: NodeMapping,
+        end: str,
+        end_nm: NodeMapping,
+    ) -> Any:
+        if rel.via is not None and rel.via.identity_column is not None:
+            return via_column(f"{end}__via", rel.via.read_as(rel.via.identity_column))
+        return _edge_key(
+            rel.rel_type, node_key_text(start, start_nm), node_key_text(end, end_nm), back
+        )
+
+    return walk_checks.record(exp.NEQ(this=edge(*earlier), expression=edge(*hop)))
+
+
 def _trail_col(name: str, table: str) -> exp.Column:
     return exp.Column(this=exp.Identifier(this=name, quoted=True), table=exp.Identifier(this=table))
 
@@ -733,27 +783,23 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             else _rels_between(allowed_rels, src_types, tgt_types)
         )
         in_parts = src_type in self._lm.read_as or tgt_type in self._lm.read_as
-        is_all_paths = pf.func_name.lower() == "allpaths"
         needs_recursive = in_parts or _needs_recursive_cte(
-            variable_length, is_undirected, src_type, tgt_type, allowed_rels, is_all_paths
+            variable_length, is_undirected, src_type, tgt_type, allowed_rels
         )
 
         if clause.variable and src_var and tgt_var:
             self._path_vars[clause.variable] = (src_var, tgt_var, needs_recursive)
 
-        # #310: an undirected walk takes each relationship either way.
+        # #310: an undirected walk takes each relationship either way. A link from a constant
+        # (HAS_TABLE's anchor) has no row to walk back from.
         backward: list[RelationshipMapping] = []
         if needs_recursive and is_undirected:
-            depth = max_hops + 1 if by_limit else max_hops
-            if src_type == tgt_type or in_parts:
-                # A link from a constant (HAS_TABLE's anchor) has no row to walk back from.
-                backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
-                allowed_rels = _within_reach([*allowed_rels, *backward], src_types, depth)
-            else:
-                backward = [_reversed(r) for r in allowed_rels]
-                allowed_rels = _within_bound(
-                    [*allowed_rels, *backward], src_types, tgt_types, depth
-                )
+            backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
+            allowed_rels = _within_reach(
+                [*allowed_rels, *backward], src_types, max_hops + 1 if by_limit else max_hops
+            )
+
+        is_all_paths = pf.func_name.lower() == "allpaths"
 
         if needs_recursive:
             return self._translate_path_recursive_branch(
@@ -792,6 +838,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             is_all_paths,
             CypherTranslateError,
             every_hop,
+            allowed_rels,
             against_walk=against_walk,
         )
 
@@ -1129,6 +1176,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         is_all_paths: bool,
         CypherTranslateError: type,
         every_hop: dict[str, Any],
+        allowed_rels: list[RelationshipMapping],
         *,
         against_walk: bool = False,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1139,11 +1187,33 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         (#283). A zero-length path pairs a node with itself, which only a same-typed pattern can do.
         A path bounded by the depth limit is cut there when the schema has a longer path between
         the two types (REQ-2135).
+
+        Every path of an undirected pattern of a stated bound is one join chain per walk of the
+        relationships (_undirected_walks), so each join is a relationship of its own two tables,
+        as the relationship guard holds it to (REQ-603).
         """
         if min_hops == 0 and src_type == tgt_type:
             raise CypherTranslateError(
                 "A zero-length undirected path (e.g. [*0..3]) between nodes of one type is not "
                 "supported; give the path a direction or a lower bound of 1"
+            )
+        if is_undirected and is_all_paths and not by_limit:
+            walks, backward = _undirected_walks(
+                allowed_rels, src_type, tgt_type, min_hops, max_hops, CypherTranslateError
+            )
+            if not walks:
+                return self._no_path(
+                    clause, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
+                )
+            return self._build_flat_join_result(
+                clause,
+                walks,
+                src_var,
+                tgt_var,
+                src_nm,
+                tgt_nm,
+                against_walk=against_walk,
+                backward=backward,
             )
         all_paths = [
             p
@@ -1177,7 +1247,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 clause, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
             )
 
-        candidate_paths = _select_candidate_paths(all_paths, is_all_paths)
+        candidate_paths = _select_candidate_paths(all_paths, is_all_paths, is_undirected)
         return self._build_flat_join_result(
             clause, candidate_paths, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
         )
@@ -1192,10 +1262,18 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         tgt_nm: NodeMapping,
         *,
         against_walk: bool = False,
+        backward: frozenset[int] = frozenset(),
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """The join chain of the candidate path this reading of the statement takes (_choose)."""
+        """The join chain of the candidate path this reading of the statement takes (_choose).
+        ``backward``: the ids of the hops taken from target to source (_undirected_walks)."""
         primary_from, primary_joins, step_nodes, step_edges = self._build_path_join_chain(
-            self._choose(candidate_paths), src_var, tgt_var, src_nm, tgt_nm, clause.optional
+            self._choose(candidate_paths),
+            src_var,
+            tgt_var,
+            src_nm,
+            tgt_nm,
+            clause.optional,
+            backward,
         )
         if clause.optional and len(candidate_paths) > 1:
             self._chose_optional(is_bound(tgt_var or tgt_nm.table_name, tgt_nm.id_column))
@@ -1329,6 +1407,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         src_nm: NodeMapping,
         _tgt_nm: NodeMapping,
         optional: bool,
+        backward: frozenset[int] = frozenset(),
     ) -> tuple[
         exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
         list[dict],
@@ -1339,7 +1418,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             tuple[str, str, NodeMapping, str, NodeMapping, bool, tuple[str, JunctionMapping] | None]
         ],
     ]:
-        """Build FROM + JOIN list for a single flat schema path."""
+        """Build FROM + JOIN list for a single flat schema path. A hop over a relationship the path
+        already took takes another edge of it (_other_edge, REQ-348)."""
         src_alias = src_var or src_nm.table_name
         from_expr = exp.alias_(
             exp.Table(
@@ -1359,6 +1439,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         step_edges: list[
             tuple[str, str, NodeMapping, str, NodeMapping, bool, tuple[str, JunctionMapping] | None]
         ] = []
+
+        taken: list[tuple[RelationshipMapping, bool, str, NodeMapping, str, NodeMapping]] = []
 
         for i, rel_mapping in enumerate(path):
             nxt_nm = self._lm.nodes[rel_mapping.target_label]
@@ -1410,10 +1492,17 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 )
             else:
                 joins.append({"table": join_table, "on": on_cond, "join_type": join_type})
+            back = id(rel_mapping) in backward
+            hop = (rel_mapping, back, prev_alias, prev_nm, nxt_alias, nxt_nm)
+            again = [_other_edge(hop, t) for t in taken if t[0].join == rel_mapping.join]
+            if again:
+                joins[-1]["on"] = exp.and_(joins[-1]["on"], *again)
+            taken.append(hop)
             step_nodes.append((nxt_alias, nxt_nm))
             # Traversed against its stored direction: an undirected walk's step the model declares
-            # no relationship of its type for from this end (find_paths' reverse copy).
-            is_reversed = not any(
+            # no relationship of its type for from this end (find_paths' reverse copy). One of a
+            # type to itself is declared from both, so the walk says which way it took it.
+            is_reversed = (back and prev_nm.type_name == nxt_nm.type_name) or not any(
                 r.rel_type == rel_mapping.rel_type
                 and r.source_label == rel_mapping.source_label
                 and r.target_label == rel_mapping.target_label
