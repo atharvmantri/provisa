@@ -462,11 +462,22 @@ async def get_definition(request: Request, name: str) -> dict:
     require_capability_request(request, AGENT_RW)
     async with _db().acquire() as conn:
         held = await ask_your_data.held(conn, name, state.roles)
-    if held is None:
-        raise _not_found(name)
-    if name != ask_your_data.NAME:
-        require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+    if held is None or name != ask_your_data.NAME:
+        held = _defined_by_caller(request, name, held)
     return _definition(request, held)
+
+
+def _defined_by_caller(request: Request, name: str, held: dict[str, Any] | None) -> dict[str, Any]:
+    """The stored agent ``held``, when the caller defines agents in its domain. One of another
+    domain is refused as one that does not exist, naming neither it nor its domain."""
+    from provisa.api.app import state
+
+    identity = getattr(request.state, "identity", None)
+    if held is None or (
+        right_domain_refusal(identity, state, AGENT_RW, frozenset({held["domain_id"]})) is not None
+    ):
+        raise _not_found(name)
+    return held
 
 
 def _checked(name: str, body: AgentBody) -> "Agent":
@@ -562,10 +573,7 @@ async def fix_plan(request: Request, name: str, body: FixPlanBody) -> dict:
 
     require_capability_request(request, AGENT_RW)
     async with _db().acquire() as conn:
-        held = await agent_repo.get(conn, name)
-    if held is None:
-        raise _not_found(name)
-    require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+        held = _defined_by_caller(request, name, await agent_repo.get(conn, name))
     domains = [held["domain_id"], *held["other_domains"]]
     asked = asked_of(contract_of(held), name, body.asked, domains)
     try:
@@ -582,10 +590,7 @@ async def delete_definition(request: Request, name: str) -> dict:
     require_capability_request(request, AGENT_RW)
     async with _db().acquire() as conn:
         async with conn.transaction():
-            held = await agent_repo.get(conn, name)
-            if held is None:
-                raise _not_found(name)
-            require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+            _defined_by_caller(request, name, await agent_repo.get(conn, name))
             try:
                 await agent_repo.delete(conn, name)
             except agent_repo.AgentDeleteRefused as exc:  # REQ-2478: an agent uses it
@@ -607,18 +612,41 @@ async def _serve_agents_as_stored() -> None:
 async def require_agents_importable(
     conn: "Connection", request: Request, config: "ProvisaConfig"
 ) -> None:
-    """Refuse an import that creates or changes an agent in a domain where the caller does not
-    hold ``agent_rw``: its text reaches a model whichever way it arrives. An agent the import
-    states as it already stands asks nothing."""
+    """Refuse an import that creates or changes an agent, or a tag on one, in a domain where the
+    caller does not hold ``agent_rw``: its text reaches a model whichever way it arrives. An agent
+    or a tag the import states as it already stands asks nothing."""
     from provisa.core.repositories import agent as agent_repo
 
-    touched: set[str] = set()
+    touched = await _domains_of_changed_tags(conn, config)
     for agent in config.agents:
         held = await agent_repo.get(conn, agent.name)
         if held != agent.model_dump():
             touched |= {agent.domain_id} | (set() if held is None else {held["domain_id"]})
     if touched:
         require_right_in_domains_request(request, AGENT_RW, touched)
+
+
+async def _domains_of_changed_tags(conn: "Connection", config: "ProvisaConfig") -> set[str]:
+    """The domains of the agents ``config`` puts a tag on, or changes one of: where each is stored,
+    and where ``config`` declares it. A tag it states as it already stands is no change."""
+    from provisa.core.repositories import agent as agent_repo
+    from provisa.core.repositories import tag as tag_repo
+
+    declared = {agent.name: agent.domain_id for agent in config.agents}
+    changed: set[str] = set()
+    for tag in config.tag_assignments:
+        if (
+            tag.object_type == "agent"
+            and tag.agent_name is not None
+            and not await tag_repo.stands(conn, tag)
+        ):
+            changed.add(tag.agent_name)
+    domains = {declared[name] for name in changed & declared.keys()}
+    for name in changed:
+        held = await agent_repo.get(conn, name)
+        if held is not None:
+            domains.add(held["domain_id"])
+    return domains
 
 
 def agent_change_right(held: EnvRights) -> "AgentChangeRight":
@@ -827,10 +855,7 @@ async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
     require_capability_request(request, AGENT_RW)
     async with _db().acquire() as conn:
         async with conn.transaction():
-            held = await agent_repo.get(conn, name)
-            if held is None:
-                raise _not_found(name)
-            require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+            held = _defined_by_caller(request, name, await agent_repo.get(conn, name))
             laid_out = [LayoutBlock.model_validate(b) for b in held["layout"]]
             layout = laid_out if laid_out else plain_layout(contract_of(held), settings_of(held))
             pinned = LayoutBlock(

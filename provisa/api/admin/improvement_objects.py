@@ -232,7 +232,7 @@ class Catalog:
         return _object("command", found["name"], uri, [found["domain_id"]])
 
     async def agent(self, name: str) -> dict[str, Any] | None:
-        """An agent the viewer is entitled to, as every other way to an agent asks (REQ-2219)."""
+        """An agent the viewer is entitled to."""
         from provisa.agents import ask_your_data
         from provisa.entitlements.runtime import reaches_agent
 
