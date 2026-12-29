@@ -121,8 +121,8 @@ async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
 #: Each term edge beyond the parts and kinds, as the glossary reads it (TERM_EDGE_MEANINGS).
 _MORE_EDGES = {
     ("veterinarian", "SYNONYM_OF", "vet"),
-    ("animal breed", "VALID_VALUE_OF", "breed"),
-    ("adoption rate", "DERIVED_FROM", "inquiry"),
+    ("adoption inquiry", "VALID_VALUE_OF", "inquiry type"),
+    ("adoption rate", "DERIVED_FROM", "adoption inquiry"),
 }
 
 
@@ -147,13 +147,11 @@ async def test_the_demo_s_terms_are_joined_by_more_than_parts_and_kinds(loaded):
     held = {t["name"]: (t["approved"], t["grounding"]) for t in terms.values()}
     assert {n: held[n] for n in joined} == dict.fromkeys(joined, (True, "grounded"))
     assert {f for f in found if f[0] in joined} == set()
-    # The value is one of the values of the column the broader term means (REQ-2371, a lookup).
-    assert ("breed", "pet-store.pets.breed_name") in refs, sorted(refs)
+    # The value is one the column the broader term means holds.
+    assert ("inquiry type", "pet-store.inquiries.inquiry_type") in refs, sorted(refs)
 
 
-def test_every_pet_s_breed_is_one_of_the_shelter_s_animal_breeds():
-    from demo.graphql_server import server as shelter
-
-    with contextlib.closing(sqlite3.connect(_REPO / "demo/files/pet_store.sqlite")) as held:
-        breeds = {b for (b,) in held.execute("SELECT DISTINCT breed_name FROM pets")}
-    assert breeds and breeds <= {b["name"] for b in shelter._BREEDS}
+def test_an_adoption_inquiry_is_one_of_the_types_the_demo_s_inquiries_hold():
+    with contextlib.closing(sqlite3.connect(_REPO / "demo/files/inquiries.sqlite")) as held:
+        types = {t for (t,) in held.execute("SELECT DISTINCT inquiry_type FROM inquiries")}
+    assert types == {"adoption", "general"}
