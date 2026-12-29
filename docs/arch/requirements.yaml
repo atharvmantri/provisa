@@ -82146,27 +82146,8 @@
   feature: replicas-and-freshness-landed-shape
   priority: MUST
   type: behavioral
-  description: 'A replica is indexed as its table is used: its declared primary key, enforced as the key,
-    and the columns its declared relationships join on: the foreign key of each relationship whose source
-    is the table, the target column of one whose target it is when that column is not the key, and both
-    foreign keys of a junction table a relationship traverses. The indexes are built after the replica lands,
-    never in its landing: the replica is read from its swap, and its indexes follow, built by the replica
-    runner under a per-replica index lock that a landing never waits on. PostgreSQL stores build each with
-    CREATE INDEX CONCURRENTLY outside the swap, the key as a unique index made the primary key (ADD CONSTRAINT
-    ... PRIMARY KEY USING INDEX); other SQLAlchemy stores by the dialect''s DDL; the embedded DuckDB store
-    file through its broker. ClickHouse keeps its sorting key (the declared key) and warehouse stores build
-    none. What a landing asked for, what was built and what failed is kept by name on the replica''s record
-    (replica_state.index_state); a failed index is logged with its cause and asked for again by the next
-    landing, never failing the landing. Rows that repeat a declared key are a named failure carrying the
-    key''s columns. A landing that replaces the table while the last one''s indexes are being built leaves
-    them behind (a PostgreSQL swap cancels a build still running on the table it replaces), and the new
-    table gets its own. Index names are fixed by the replica and the columns. (Amended 2026-10-28, A MATERIALIZED
-    VIEW IS INDEXED AS A REPLICA IS:) A materialized view stored on an engine or store that supports indexes
-    is indexed by the same rule as a replica: its declared key, enforced as the key, and the columns the
-    relationships declared on it join on, built after it lands or refreshes, never in its landing, under
-    the same per-object index lock. Provisa never creates an index on a source''s own tables.'
-  use_case: 'An operator declares orders.customer_id -> customers.id; the replica of orders is readable at once
-    and carries an index on customer_id shortly after, so a join on it reads the index in a PostgreSQL store.'
+  description: 'A replica is indexed as its table is used: its declared primary key, enforced as the key, and the columns its declared relationships join on: the foreign key of each relationship whose source is the table, the target column of one whose target it is when that column is not the key, and both foreign keys of a junction table a relationship traverses. The indexes are built after the replica lands, never in its landing: the replica is read from its swap, and its indexes follow, built by the replica runner under a per-replica index lock that a landing never waits on. PostgreSQL stores build each with CREATE INDEX CONCURRENTLY outside the swap, the key as a unique index made the primary key (ADD CONSTRAINT ... PRIMARY KEY USING INDEX); other SQLAlchemy stores by the dialect''s DDL; the embedded DuckDB store file through its broker. ClickHouse keeps its sorting key (the declared key) and warehouse stores build none. What a landing asked for, what was built and what failed is kept by name on the replica''s record (replica_state.index_state); a failed index is logged with its cause and asked for again by the next landing, never failing the landing. Rows that repeat a declared key are a named failure carrying the key''s columns. A landing that replaces the table while the last one''s indexes are being built leaves them behind (a PostgreSQL swap cancels a build still running on the table it replaces), and the new table gets its own. Index names are fixed by the replica and the columns. (Amended 2026-10-28, A MATERIALIZED VIEW IS INDEXED AS A REPLICA IS:) A materialized view stored on an engine or store that supports indexes is indexed by the same rule as a replica: its declared key, enforced as the key, and the columns the relationships declared on it join on, built after it lands or refreshes, never in its landing, under the same per-object index lock. Provisa never creates an index on a source''s own tables. (Amended 2026-12-29, INDEXES ARE BUILT WHERE THE REPLICA IS STORED:) Several servers can share one control plane with a store each. The indexes of a replica are built only by a server whose store holds the landing.'
+  use_case: An operator declares orders.customer_id -> customers.id; the replica of orders is readable at once and carries an index on customer_id shortly after, so a join on it reads the index in a PostgreSQL store.
   scenario: 'Given orders declares the key id and the relationship orders.customer_id -> customers.id
 
     When the replica of orders lands in a PostgreSQL store
@@ -82184,7 +82165,12 @@
     When the replica lands again
 
     Then it also carries an index on product_id'
-  related_reqs: [REQ-1912, REQ-1915, REQ-1916, REQ-424, REQ-826]
+  related_reqs:
+  - REQ-1912
+  - REQ-1915
+  - REQ-1916
+  - REQ-424
+  - REQ-826
   code:
   - provisa/federation/replica_indexes.py
   - provisa/federation/replica_state.py
@@ -82195,12 +82181,7 @@
   tests:
   - tests/unit/federation/test_replica_indexes.py
   - tests/unit/federation/test_replica_index_stores.py
-  notes: 'Maintainer through the lead, 2026-10-13: index the source-side join columns of declared relationships
-    and carry a PRIMARY KEY on DuckDB replicas; builds are asynchronous and never block reads or the next landing;
-    a duplicate key is a data fact the operator needs to see. Embedded DuckDB store: the engine reads a per-statement
-    local copy, so join indexes there do not speed joins (ruling (a): index the store file, leave the copy).
-    Measured: a 2,000,000-row DuckDB replica takes 0.87 s for its key and 0.55 s for a join index (one broker
-    operation each).'
+  notes: 'Maintainer through the lead, 2026-10-13: index the source-side join columns of declared relationships and carry a PRIMARY KEY on DuckDB replicas; builds are asynchronous and never block reads or the next landing; a duplicate key is a data fact the operator needs to see. Embedded DuckDB store: the engine reads a per-statement local copy, so join indexes there do not speed joins (ruling (a): index the store file, leave the copy). Measured: a 2,000,000-row DuckDB replica takes 0.87 s for its key and 0.55 s for a join index (one broker operation each).'
   docs:
   - configuration.md
   - engines.md
