@@ -925,10 +925,14 @@ def _admit_new_values(
     """Refuse an UPDATE whose new values would leave a row outside the check, or whose outcome
     cannot be decided before writing. An UPDATE that sets no column the check reads needs
     nothing here when the check is its rows predicate too: the WHERE carries it."""
-    read_by_check = {
-        _registered_column(gov, table_id, c)
-        for c in _qualified_predicate(check, None).find_all(exp.Column)
-    }
+    from provisa.compiler.rule_column_lists import names_written_out, read_by_place
+    from provisa.compiler.stage2 import columns_in_order, rule_as_applied
+
+    read = _qualified_predicate(names_written_out(rule_as_applied(check, gov)), None)
+    # REQ-263: a name a column alias list gives a column is that column, as the rule's rows are
+    # read by it; a name of another relation is counted as it is written.
+    read_by_place(read, columns_in_order(gov), bound=False)
+    read_by_check = {_registered_column(gov, table_id, c) for c in read.find_all(exp.Column)}
     assignments: dict[str, exp.Expression] = {}
     for assignment in tree.expressions:
         if not isinstance(assignment, exp.EQ):
