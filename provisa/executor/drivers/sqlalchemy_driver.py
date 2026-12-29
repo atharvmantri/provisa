@@ -30,8 +30,8 @@ import functools
 import logging
 import os
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
@@ -173,23 +173,45 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         return await loop.run_in_executor(None, self._run, statement)
 
     def _run(self, statement: BoundStatement) -> QueryResult:
-        executable, bind = _executable(statement, self.bind_style)
         with (
             self._transaction(writes=statement.writes) as conn,
             request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)),
         ):
-            result = _run_on(conn, executable, bind)
-            if result.returns_rows:
-                rows = [tuple(row) for row in result.fetchall()]
-                columns = list(result.keys())
-                return QueryResult(
-                    rows=rows, column_names=columns, column_types=answered_types(statement.lowered)
-                )
-            # a write with no RETURNING has no result set; report the driver's DML row count instead
-            rowcount = result.rowcount
+            return self._run_in(conn, statement)
+
+    def _run_in(self, conn: Any, statement: BoundStatement) -> QueryResult:  # noqa: ANN401
+        """``statement`` on ``conn``, in the transaction it is in."""
+        result = _run_on(conn, *_executable(statement, self.bind_style))
+        if result.returns_rows:
+            rows = [tuple(row) for row in result.fetchall()]
+            columns = list(result.keys())
             return QueryResult(
-                rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
+                rows=rows, column_names=columns, column_types=answered_types(statement.lowered)
             )
+        # a write with no RETURNING has no result set; report the driver's DML row count instead
+        rowcount = result.rowcount
+        return QueryResult(rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None)
+
+    @contextmanager
+    def _one_transaction(self) -> Iterator[Callable[[BoundStatement], QueryResult]]:
+        with (
+            self._transaction(writes=True) as conn,
+            request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)),
+        ):
+            yield functools.partial(self._run_in, conn)
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        return self._one_transaction()
+
+    async def write_together[T](
+        self, statements: Sequence[BoundStatement], then: Callable[[list[QueryResult]], T]
+    ) -> T:  # REQ-039
+        held = self.one_transaction()
+        if held is None:
+            return await super().write_together(statements, then)
+        return await asyncio.to_thread(self._written_in, held, statements, then)
 
     @contextmanager
     def _transaction(self, *, writes: bool) -> Iterator[Any]:

@@ -17,6 +17,9 @@ as a restart reloads it."""
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
+
 import pytest
 from sqlalchemy import select
 
@@ -113,3 +116,42 @@ async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
     assert {(r.name, r.of) for r in kinds} >= {
         (t, "party") for t in ("customer", "vet", "employee")
     }
+
+
+#: Each term edge beyond the parts and kinds, as the glossary reads it (TERM_EDGE_MEANINGS).
+_MORE_EDGES = {
+    ("veterinarian", "SYNONYM_OF", "vet"),
+    ("adoption inquiry", "VALID_VALUE_OF", "inquiry type"),
+    ("adoption rate", "DERIVED_FROM", "adoption inquiry"),
+}
+
+
+async def test_the_demo_s_terms_are_joined_by_more_than_parts_and_kinds(loaded):
+    """REQ-2281, REQ-2371: a synonym, a valid value and a derivation, each confirmed, between
+    approved terms that reach data, so none leaves a term a steward has to look at."""
+    from provisa.core.glossary_findings import FINDERS
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with loaded.acquire() as conn:
+        terms = {t["id"]: t for t in await glossary_repo.list_terms(conn)}
+        name = {i: t["name"] for i, t in terms.items()}
+        edges = {(name[a], rel, name[b]) for a, b, rel in await glossary_repo.term_edges(conn)}
+        found = {(name[i], kind) for kind, finder in FINDERS.items() for i in await finder(conn)}
+        refs = {
+            (name[i], ref["column"])
+            for i in terms
+            for ref in await glossary_repo.term_column_refs(conn, i)
+        }
+    assert edges >= _MORE_EDGES, (sorted(edges), sorted(refs), sorted(found))
+    joined = {end for a, _, b in _MORE_EDGES for end in (a, b)}
+    held = {t["name"]: (t["approved"], t["grounding"]) for t in terms.values()}
+    assert {n: held[n] for n in joined} == dict.fromkeys(joined, (True, "grounded"))
+    assert {f for f in found if f[0] in joined} == set()
+    # The value is one the column the broader term means holds.
+    assert ("inquiry type", "pet-store.inquiries.inquiry_type") in refs, sorted(refs)
+
+
+def test_an_adoption_inquiry_is_one_of_the_types_the_demo_s_inquiries_hold():
+    with contextlib.closing(sqlite3.connect(_REPO / "demo/files/inquiries.sqlite")) as held:
+        types = {t for (t,) in held.execute("SELECT DISTINCT inquiry_type FROM inquiries")}
+    assert types == {"adoption", "general"}
