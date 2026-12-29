@@ -62,8 +62,8 @@ class _Scope:
 
 class Rules:
     """``Rules(seed).rule()``: the next rule. ``listed``: whether it reads a table, a derived table
-    or a CTE through a column alias list. ``carries_row``: whether a SELECT of it may give a column
-    of the row it is judged on."""
+    or a CTE through a column alias list. ``carries_row``: whether a SELECT or a VALUES of it may
+    give a column of the row it is judged on."""
 
     def __init__(self, seed: int) -> None:
         self.random = random.Random(seed)
@@ -123,6 +123,7 @@ class Rules:
             return _Relation(f"({body}) AS {alias}{listed}", alias, columns)
         if shape < 0.7:
             value = self._column(_Scope([], scope), "int") if self._chance(0.25) else "2"
+            self.carries_row |= value != "2"
             names = self.random.sample(_NAMES, 2)
             text = f"(VALUES ({value}, 20), (3, 5)) AS {alias}({', '.join(names)})"
             return _Relation(text, alias, [(name, "int") for name in names])
@@ -207,6 +208,8 @@ class Rules:
             text = f"{column}::int"
         elif shape < 0.25 and kind == "int":
             text, name = f"{column} + 0", _UNNAMED
+        elif shape < 0.3 and kind == "int":
+            text, name = f"abs({column})", "abs"
         if self._chance(0.3):
             name = self.random.choice(_NAMES)
             text = f"{text} AS {name}"
@@ -226,6 +229,8 @@ class Rules:
             text += f" WHERE {self._condition(scope, depth)}"
             if self._chance(0.3):
                 text += f" AND {self._condition(scope, 0)}"
+        if self._chance(0.25 if exists else 0.08):
+            return self._distinct_on(text, scope, 1 if key else places, exists=exists)
         shape = self.random.random()
         if shape < 0.3 and not key:
             distinct = "DISTINCT " if self._chance(0.3) else ""
@@ -255,6 +260,27 @@ class Rules:
             kinds = ", ".join("2" if kind == "int" else "'b'" for _, kind in columns)
             body += f" UNION SELECT {kinds}"
         return body, columns
+
+    def _distinct_on(
+        self, text: str, scope: _Scope, places: int, *, exists: bool
+    ) -> tuple[str, Columns]:
+        """A DISTINCT ON of an output's name, of a row with it or of an expression of it, over
+        ``scope``: the name is most often a column's too."""
+        outputs, columns = [], []
+        for _ in range(places):
+            column, name = self._given(scope, "int"), _name_of(self._column(scope, "int"))
+            if name == _UNNAMED:
+                name = self.random.choice(_NAMES)
+            outputs.append(f"{column} AS {name}")
+            columns.append((name, "int"))
+        name = columns[0][0]
+        other = self._column(scope, "text" if self._chance(0.3) else "int")
+        term = self.random.choice([name, f"({name}, {other})", f"({name}, 1)", f"{name} + 0"])
+        body = f"SELECT DISTINCT ON ({term}) {', '.join(outputs)} {text}"
+        if exists:  # how many rows are left is one answer, whichever they are
+            return f"{body} OFFSET {self.random.randint(0, 2)}", columns
+        rest = ", ".join(str(n) for n in range(1, places + 1))
+        return f"{body} ORDER BY {term}, {rest}", columns
 
     def _grouped(self, text: str, scope: _Scope, places: int) -> tuple[str, Columns]:
         """An aggregate over ``scope``, by a column of it when it has two outputs."""

@@ -304,7 +304,9 @@ def _not_shown(relation: exp.Expr, column: exp.Column) -> bool:
 
 def _sql92_term(column: exp.Column) -> tuple[str, exp.Expr] | None:
     """Where ``column`` is, by itself, a term of an ORDER BY, a DISTINCT ON or a GROUP BY, that
-    clause and its statement: PostgreSQL reads a bare name there as an output of the statement."""
+    clause and its statement: PostgreSQL reads a bare name there as an output of the statement. A
+    row is one term of an ORDER BY or a DISTINCT ON, so a name inside it is a column; to a GROUP BY
+    each item of a row is a term."""
     node: exp.Expr = column
     while isinstance(node.parent, (exp.Paren, exp.Ordered)):
         node = node.parent
@@ -313,11 +315,16 @@ def _sql92_term(column: exp.Column) -> tuple[str, exp.Expr] | None:
         if isinstance(statement, exp.Query):
             return "order", statement
         return None
+    # The terms of a DISTINCT ON are the items of one tuple.
+    terms = node.parent
+    if isinstance(terms, exp.Tuple) and isinstance(terms.parent, exp.Distinct):
+        select = terms.parent.parent
+        return ("distinct", select) if isinstance(select, exp.Select) else None
     while isinstance(node.parent, (exp.Paren, exp.Tuple, exp.Rollup, exp.Cube, exp.GroupingSets)):
         node = node.parent
     clause = node.parent
-    if isinstance(clause, (exp.Group, exp.Distinct)) and isinstance(clause.parent, exp.Select):
-        return ("group" if isinstance(clause, exp.Group) else "distinct"), clause.parent
+    if isinstance(clause, exp.Group) and isinstance(clause.parent, exp.Select):
+        return "group", clause.parent
     return None
 
 
@@ -335,6 +342,8 @@ class _Reading:
     reads: list[tuple[exp.Column, exp.Expr]] = field(default_factory=list)
     #: Each term that reads an output, by the projection that gives it.
     outputs: list[tuple[exp.Column, exp.Expr]] = field(default_factory=list)
+    #: Each term of an ORDER BY that reads an output not to be written twice, by its projection.
+    ordered: list[tuple[exp.Column, exp.Expr]] = field(default_factory=list)
 
     def read_as(self, relation: exp.Expr) -> exp.Identifier:
         """What the rule reads ``relation`` by once its lists are gone."""
@@ -611,15 +620,37 @@ class _Reading:
         if not given or all(projection is None for projection in given):
             return False  # no output, or the column a * gives, which is read as a column
         first = given[0]
-        if first is None or any(p is None or p.unalias() != first.unalias() for p in given):
+        if first is None or any(p is None or not self._is_one(p, first) for p in given):
             _refuse(f"{_said(column)!r} names more than one output of its SELECT")
-        if not _is_plain(first.unalias()) and not _repeats(first.unalias(), clause):
+        if _is_plain(first.unalias()) or _repeats(first.unalias(), clause):
+            self.outputs.append((column, first))
+        elif clause == "order":
+            self.ordered.append((column, first))
+        else:
             _refuse(
-                f"{_said(column)!r} names an output that is no plain column. Order or group by its "
-                "expression or its position instead"
+                f"{_said(column)!r} names an output that is no plain column. Name its expression "
+                "or its position instead"
             )
-        self.outputs.append((column, first))
         return True
+
+    def _is_one(self, output: exp.Expr, other: exp.Expr) -> bool:
+        """Whether two outputs give one value: the same expression, or one column of one relation
+        however it is qualified (``id``, ``t.id``)."""
+        one, two = output.unalias().unnest(), other.unalias().unnest()
+        if one == two:
+            return True
+        if not (isinstance(one, exp.Column) and isinstance(two, exp.Column)):
+            return False
+        relation = self._relation_read(one)
+        return (
+            relation is not None
+            and relation is self._relation_read(two)
+            and folded_identifier(one.this) == folded_identifier(two.this)
+        )
+
+    def _relation_read(self, column: exp.Column) -> exp.Expr | None:
+        """The relation of the rule ``column``, an output, is read of; None where it is the row's."""
+        return relation_of(column) if column.args.get("table") is not None else self._found(column)
 
 
 def _is_plain(output: exp.Expr) -> bool:
@@ -707,6 +738,8 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
     ]
     for select, projections in stars:
         select.set("expressions", projections)
+    for column, output in reading.ordered:
+        _order_by_place(column, output)
     for column, relation in starred:
         column.set("table", reading.read_as(relation))
     for column, relation in reading.reads:
@@ -720,6 +753,23 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
         one.table.set("alias", exp.TableAlias(this=one.alias.copy()))
     for column, relation in reading.reads:
         _refuse_shadowed(column, relation)
+
+
+def _order_by_place(column: exp.Column, output: exp.Expr) -> None:
+    """Write the ORDER BY term ``column``, which names ``output``, as that output's position, IN
+    PLACE: an expression an engine might not give the same value of twice is written once."""
+    select = output.parent
+    assert isinstance(select, exp.Select)
+    place = next(n for n, one in enumerate(select.expressions, 1) if one is output)
+    if any(one.is_star for one in select.expressions[:place]):
+        _refuse(
+            f"{_said(column)!r} names an output after a * whose columns are not counted. Give the "
+            "output before the *, or name the columns instead"
+        )
+    term: exp.Expr = column
+    while isinstance(term.parent, exp.Paren):
+        term = term.parent
+    term.replace(exp.Literal.number(place))
 
 
 def _columns_inside(rule: Rule) -> Iterator[exp.Column]:

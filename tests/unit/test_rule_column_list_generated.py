@@ -10,7 +10,8 @@
 
 """Row rules with column alias lists, generated from a seed (``rule_list_generator``): each keeps
 the rows PostgreSQL keeps by it over a table of the registered columns alone, on DuckDB,
-ClickHouse (chdb) and PostgreSQL over a table that holds one more, or is refused by name
+ClickHouse (chdb) and PostgreSQL over a table that holds one more, or is refused by name. Two
+rows are alike in the registered columns and differ in the other
 (REQ-039, REQ-263, REQ-1676)."""
 
 # Requirements: REQ-039, REQ-263, REQ-1676
@@ -36,14 +37,14 @@ from tests.unit.rule_list_generator import Rules
 
 _SEEDS = [1, 2, 3, 4]
 #: Of each seed: the rules generated, and at least how many are read on the engines.
-_GENERATED = 800
+_GENERATED = 1000
 _READ = 80
 
 _REGISTERED_ALONE = f"""
 CREATE SCHEMA s;
 CREATE TABLE s.trips(id INT, fare INT);
 CREATE TABLE s.zones(id INT, name VARCHAR);
-INSERT INTO s.trips VALUES (1, 10), (2, 20), (3, 5), (10, 2), (20, 1);
+INSERT INTO s.trips VALUES (1, 10), (2, 20), (3, 5), (10, 2), (20, 1), (2, 20);
 INSERT INTO s.zones VALUES {names._ZONE_ROWS};
 """
 
@@ -66,13 +67,20 @@ _NO_FORM = (
 )
 
 
-#: A rule DuckDB does not bind: ``w`` gives two columns called ``id``, the first renamed by ``t``'s
-#: list, and DuckDB knows the second as ``id_1``.
-_NOT_BOUND_ON_DUCKDB = (
-    "EXISTS (WITH w AS (SELECT * FROM (VALUES (2, 20), (3, 5)) AS z(name, id) CROSS JOIN s.trips"
-    " AS u), v AS (SELECT 'b', id, id AS f FROM s.trips AS u WHERE u.id = id) SELECT id FROM w AS"
-    " t(name, i) JOIN w AS u(k, f, name, i) USING (i))"
-)
+#: Rules DuckDB does not bind, by the names it gives: the second of two columns called ``i`` is
+#: ``i_1`` to it, and an output PostgreSQL calls ``?column?`` goes by its text.
+_NOT_BOUND_ON_DUCKDB = {
+    "EXISTS (WITH w AS (SELECT 'b' AS i, i AS fare, t.i::int FROM (VALUES (2, 20), (3, 5)) AS"
+    " t(i, f) WHERE f < 5) SELECT name::int FROM w AS x(f, name) WHERE x.i > 1 ORDER BY x.i, 1"
+    " LIMIT 3)",
+    "id NOT IN (WITH w AS (SELECT * FROM (VALUES (2, 20), (3, 5)) AS x(fare, name) CROSS JOIN"
+    " (VALUES (2, 20), (3, 5)) AS q(k, i), s.trips AS z WHERE q.i = id) SELECT fare FROM w AS"
+    " x(id) JOIN s.trips AS u(f) USING (fare) WHERE fare > 1 UNION SELECT 2)",
+    "fare >= (WITH w AS (SELECT trips.f, 'b' FROM (VALUES (2, 20), (3, 5)) AS trips(name, f)"
+    " WHERE name = trips.name) SELECT min(o.fare) FROM (SELECT * FROM s.trips AS z JOIN (SELECT *"
+    " FROM w AS t(max) CROSS JOIN s.trips AS z(max, f) WHERE t.max < 2) AS t(fare) USING (fare))"
+    " AS o)",
+}
 
 
 def _compared_on_clickhouse(rules: Rules, rule: str, expected: Answer) -> bool:
@@ -104,8 +112,8 @@ def engines(embedded_postgres):
         closing(duckdb.connect()) as duck,
         Session() as clickhouse,
     ):
-        postgres.execute(names._DDL)
-        duck.execute(names._DDL)
+        postgres.execute(names._DDL + names._TWICE)
+        duck.execute(names._DDL + names._TWICE)
 
         def on_clickhouse(physical) -> Answer:
             try:
@@ -124,7 +132,11 @@ def engines(embedded_postgres):
             return [r[0] for r in duck.execute(source._written(physical, "duckdb")).fetchall()]
 
         try:
-            for statement in ["CREATE DATABASE s ENGINE = Memory", *names._CLICKHOUSE]:
+            for statement in [
+                "CREATE DATABASE s ENGINE = Memory",
+                *names._CLICKHOUSE,
+                names._TWICE,
+            ]:
                 clickhouse.query(statement)
             yield {
                 "duckdb": on_duckdb,
@@ -156,7 +168,7 @@ async def test_a_generated_rule_keeps_the_rows_postgresql_keeps(
             physical = await lists._physical(monkeypatch, rule, names._TRIPS)
         except RuleNameUnanswered:
             continue
-        compared = ["postgres"] if rule == _NOT_BOUND_ON_DUCKDB else ["postgres", "duckdb"]
+        compared = ["postgres"] if rule in _NOT_BOUND_ON_DUCKDB else ["postgres", "duckdb"]
         if _compared_on_clickhouse(rules, rule, expected):
             compared.append("clickhouse")
         given: dict[str, Answer | str] = {}

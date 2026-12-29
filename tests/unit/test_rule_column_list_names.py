@@ -33,6 +33,19 @@ from tests.unit import test_rule_column_lists as lists
 _TRIPS = [("id", "integer"), ("fare", "integer")]
 _TRIP_ROWS = "(1, 99, 10), (2, 0, 20), (3, 50, 5), (10, 7, 2), (20, 30, 1)"
 _ZONE_ROWS = "(1, 'a'), (2, 'b'), (3, 'c')"
+#: ``s.trips`` and ``s.zones`` through a list each, or as derived tables read through one.
+_LISTED = "s.trips AS t(i, f) CROSS JOIN s.zones AS z(k, n)"
+_LISTED_DERIVED = (
+    "(SELECT id, fare FROM s.trips) AS t(i, f) CROSS JOIN (SELECT id, name FROM s.zones) AS z(k, n)"
+)
+#: A row in a DISTINCT ON is of columns, though an output has the name of one: no row is kept.
+_DISTINCT_ON_A_ROW = [
+    f"EXISTS (SELECT DISTINCT ON ((k, 1)) f AS k FROM {_LISTED} WHERE k = 1 OFFSET 1)",
+    f"EXISTS (SELECT DISTINCT ON ((k, n)) f AS k FROM {_LISTED} WHERE k = 1 OFFSET 1)",
+    f"EXISTS (SELECT DISTINCT ON ((k, 1)) f AS k FROM {_LISTED_DERIVED} WHERE k = 1 OFFSET 1)",
+    f"NOT EXISTS (SELECT DISTINCT ON ((f, n)) k AS f FROM {_LISTED} WHERE k = 1 OFFSET 1)",
+    f"NOT EXISTS (SELECT DISTINCT ON ((f, n)) k AS f FROM {_LISTED_DERIVED} WHERE k = 1 OFFSET 1)",
+]
 _DDL = f"""
 CREATE SCHEMA s;
 CREATE TABLE s.trips(id INT, secret INT, fare INT);
@@ -163,6 +176,59 @@ _ROWS: list[tuple[str, list[int]]] = [
     (
         "id IN (SELECT i AS fare FROM s.trips AS t(i, f) WHERE f > 5 GROUP BY i ORDER BY fare)",
         [1, 2],
+    ),
+    # A DISTINCT ON reads a name by itself as an output, and one in a row or an expression as a
+    # column.
+    *((rule, []) for rule in _DISTINCT_ON_A_ROW),
+    (
+        f"EXISTS (SELECT DISTINCT ON ((f, n)) k AS f FROM {_LISTED} WHERE k = 1 OFFSET 1)",
+        [1, 2, 3, 10, 20],
+    ),
+    (
+        f"EXISTS (SELECT DISTINCT ON (k) f AS k FROM {_LISTED} WHERE k = 1 OFFSET 1)",
+        [1, 2, 3, 10, 20],
+    ),
+    (
+        f"EXISTS (SELECT DISTINCT ON ((k)) f AS k FROM {_LISTED} WHERE k = 1 OFFSET 1)",
+        [1, 2, 3, 10, 20],
+    ),
+    (f"EXISTS (SELECT DISTINCT ON (k + 0) f AS k FROM {_LISTED} WHERE k = 1 OFFSET 1)", []),
+    (
+        f"id IN (SELECT DISTINCT ON ((k, n)) i AS k FROM {_LISTED} WHERE k = 1"
+        " ORDER BY (k, n), f DESC)",
+        [2],
+    ),
+    # A GROUP BY reads each item of a row by itself, and a column before an output.
+    (
+        f"id IN (SELECT i AS k FROM {_LISTED} WHERE z.k = 1 GROUP BY (k, n), i HAVING max(f) > 15)",
+        [2],
+    ),
+    # Ordered by an output that is an expression, whose name a column has too.
+    (
+        "id IN (WITH w(id, n) AS (SELECT id, upper(name) AS fare FROM s.zones ORDER BY fare LIMIT 2)"
+        " SELECT id FROM w)",
+        [1, 2],
+    ),
+    (
+        "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 10) AS f FROM s.trips AS t(i, f)"
+        " ORDER BY f DESC LIMIT 2) AS q)",
+        [2, 20],
+    ),
+    (
+        "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 10) AS f FROM s.trips AS t(i, f)"
+        " ORDER BY (f) LIMIT 2) AS q)",
+        [1, 3],
+    ),
+    (
+        "id IN (SELECT q.i FROM (SELECT *, abs(t.f - 10) AS fare FROM s.trips AS t(i, f)"
+        " ORDER BY fare LIMIT 2) AS q)",
+        [1, 3],
+    ),
+    # Ordered by a name two outputs have, of one column.
+    (
+        "id IN (SELECT x.f FROM (SELECT id, t.id, fare FROM s.trips AS t(fare, id)"
+        " ORDER BY id LIMIT 2) AS x(i, k, f))",
+        [10, 20],
     ),
     # Names as PostgreSQL folds them.
     ('id IN (SELECT t."F" FROM s.trips AS t("F", f) WHERE t.F > 5)', [1, 2]),
@@ -498,6 +564,16 @@ _REFUSED = [
     " WHERE x.f > 5)",
     "id IN (SELECT x.id FROM (SELECT * FROM s.trips AS t(id, f) JOIN (SELECT id, upper(name)"
     " FROM s.zones) AS z USING (id)) AS x)",
+    # A name two outputs have, of two columns or one of them a *'s.
+    "id IN (SELECT q.a FROM (SELECT t.i, t.f AS i FROM s.trips AS t(i, f) ORDER BY i LIMIT 1)"
+    " AS q(a, b))",
+    "id IN (SELECT q.a FROM (SELECT t.*, t.i FROM s.trips AS t(i, f) ORDER BY i LIMIT 1)"
+    " AS q(a, b, c))",
+    # An output after a * that is not written out, and one no DISTINCT ON or GROUP BY writes again.
+    "id IN (SELECT q.i FROM (SELECT *, abs(x.f) AS fare FROM (SELECT id, fare FROM s.trips) AS x(i, f)"
+    " ORDER BY fare LIMIT 2) AS q)",
+    "EXISTS (SELECT DISTINCT ON (u) upper(z.n) AS u FROM s.zones AS z(k, n) ORDER BY u)",
+    "EXISTS (SELECT upper(z.n) AS u FROM s.zones AS z(k, n) GROUP BY u)",
     # An output whose name is not known, or one that groups by what it groups.
     "id IN (SELECT count(*) AS c FROM s.trips AS t(i, f) GROUP BY c)",
     "id IN (SELECT i FROM s.trips AS t(i, f) WHERE f > 5 UNION"
@@ -721,3 +797,55 @@ async def test_a_write_by_a_distinct_in_exists_reaches_no_row(monkeypatch):
     rule = "EXISTS (SELECT DISTINCT * FROM s.trips AS t(i, f, n) WHERE t.f = 20 OFFSET 1)"
     left = await lists._written(monkeypatch, rule, "DELETE FROM s.trips WHERE id > 0")
     assert left == [(1, 10, "a"), (2, 20, "b"), (2, 20, "b")]
+
+
+async def _left(monkeypatch, postgres, rule: str, sql: str) -> list[list[tuple]]:
+    """The rows ``sql``, a write of a role holding ``rule``, leaves on DuckDB and PostgreSQL."""
+    ddl = (
+        f"{lists._WRITTEN_DUCKDB}CREATE TABLE s.zones(id INT, name VARCHAR);"
+        f"INSERT INTO s.zones VALUES {_ZONE_ROWS};"
+    )
+    on_postgres = []
+    written = source._written
+
+    def both(physical, dialect: str) -> str:
+        on_postgres.append(written(physical.copy(), "postgres"))
+        return written(physical, dialect)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(lists, "_WRITTEN_DUCKDB", ddl)
+        patched.setattr(source, "_written", both)
+        duckdb_left = await lists._written(patched, rule, sql)
+    (text,) = on_postgres
+    with postgres.transaction(force_rollback=True):
+        postgres.execute(f"DROP SCHEMA s CASCADE;{ddl}")
+        postgres.execute(text)
+        left = postgres.execute("SELECT id, fare, note FROM s.trips ORDER BY id").fetchall()
+    return [duckdb_left, left]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _DISTINCT_ON_A_ROW)
+async def test_a_write_by_a_row_in_a_distinct_on_reaches_no_row(monkeypatch, postgres, rule):
+    trips = [(1, 10, "a"), (2, 20, "b")]
+    for sql in ["DELETE FROM s.trips WHERE id > 0", "UPDATE s.trips SET note = 'x' WHERE id > 0"]:
+        assert await _left(monkeypatch, postgres, rule, sql) == [trips, trips]
+    with pytest.raises(WriteNotAdmitted):  # the rule reads fare
+        await _left(monkeypatch, postgres, rule, "UPDATE s.trips SET fare = 77 WHERE id > 0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 25) AS f FROM s.trips AS t(i, f)"
+        " ORDER BY f DESC LIMIT 1) AS q)",
+        "id IN (SELECT x.i FROM (SELECT f, t.f, i FROM s.trips AS t(i, f) ORDER BY f LIMIT 1)"
+        " AS x(a, b, i))",
+    ],
+)
+async def test_a_write_by_an_ordered_output_reaches_only_the_rows_the_rule_keeps(
+    monkeypatch, postgres, rule
+):
+    left = await _left(monkeypatch, postgres, rule, "DELETE FROM s.trips WHERE id > 0")
+    assert left == [[(2, 20, "b")]] * 2
