@@ -1263,7 +1263,7 @@ class NLToSQLRequest(BaseModel):
 
 
 @router.post("/nl-to-sql")
-async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, REQ-359
+async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, REQ-359, REQ-2469
     raw_request: Request,
     request: NLToSQLRequest,
     x_provisa_role: str | None = Header(None),
@@ -1273,11 +1273,15 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
     Validates the generated SQL with sqlglot and retries (up to 3 attempts)
     feeding parse errors back to Claude.
     """
+    from provisa.api.admin.capabilities import require_capability_request
     from provisa.api.app import state
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.core.org_secrets import read_org_api_keys
     from provisa.pgwire.governed_plan import role_governance
     from provisa.core.org_settings import resolve_org_config
+
+    # REQ-2469: the right the SQL page asks for, before anything is spent on the question.
+    require_capability_request(raw_request, Capability.QUERY_DEVELOPMENT.value)
 
     role_id = _resolve_role_id(raw_request, x_provisa_role, request)
     surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
