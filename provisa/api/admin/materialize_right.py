@@ -18,7 +18,8 @@ reads, through the plain views among them (:func:`domains_behind`).
 
 Every way in asks here: ``registerTable`` and ``updateTable``, which the forms, the MCP tools, the
 built-in commands and the entity and fact forms save through; a configuration imported
-(:func:`config_refusal`); a metric whose change rewrites a materialized view
+(:func:`config_refusal`); a load into an environment, which a merge, a pull and a deploy are
+(:func:`views_loaded`); a metric whose change rewrites a materialized view
 (:func:`refuse_rewrites`). A save that lacks the right becomes a request (REQ-434) of the type
 :data:`REQUEST_TYPE`, which a holder of the right in those domains decides (:func:`decision_refusal`).
 Configuration read at start-up is the operator's own and asks nothing.
@@ -29,7 +30,7 @@ Configuration read at start-up is the operator's own and asks nothing.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 import sqlglot
 from sqlglot import exp
@@ -38,6 +39,7 @@ from sqlglot.errors import SqlglotError
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 
 if TYPE_CHECKING:
+    from provisa.api.admin.env_rights import EnvRights
     from provisa.core.database import Connection
 
 RIGHT = "materialize_view"
@@ -567,11 +569,83 @@ async def config_refusal(
     }
     for view in declared:
         where[view["id"]] = _declared_domains(model, view)
+    return _refusal(identity, state, where)
+
+
+def _refusal(identity: Any, state: Any, where: Mapping[str, set[str]]) -> str | None:
+    """Why ``identity`` may not bring in the materialized views of ``where`` whole, naming each it
+    may not materialize and where the right is asked; None when it may."""
     short = _short(identity, state, where)
     if not short:
         return None
     named = ", ".join(f"{name} ({', '.join(sorted(d))})" for name, d in short.items())
     return f"{_NEEDS}: {named}"
+
+
+async def _table_rows(conn: "Connection") -> list[dict[str, Any]]:
+    """Every registered table's own row, the retired ones too: a view brought in retired is
+    materialized once it is restored."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables
+
+    rows = (await conn.execute_core(select(registered_tables))).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
+async def views_held(conn: "Connection") -> dict[tuple[str, str, str], dict[str, Any]]:
+    """The environment's tables by where each is registered, read before a load writes it, for
+    :func:`views_loaded`."""
+    return {_address(row): row for row in await _table_rows(conn)}
+
+
+async def views_loaded(
+    conn: "Connection", held: Mapping[tuple[str, str, str], Mapping[str, Any]]
+) -> dict[str, set[str]]:
+    """The views a load into an environment brought in materialized, made materialized or gave
+    another query, each with the domains the right is asked in. Read once the load has written the
+    model, so each is judged by the tables, metrics and Classes it will be built over. ``held``:
+    :func:`views_held`, before the load. A view Provisa generates for an entity or a domain's
+    library is no one's to materialize, and is left out."""
+    from provisa.entities.served import is_entity_view
+    from provisa.reference_library.domain_tables import owned_kind
+    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
+
+    changed = [
+        row
+        for row in await _table_rows(conn)
+        if asked(held.get(_address(row)), row["view_sql"], row["materialize"]) is not None
+        and not is_entity_view(row)
+        and owned_kind(row) is None
+    ]
+    if not changed:
+        return {}
+    naming = any(ONTOLOGY_DOMAIN_ID in row["view_sql"].lower() for row in changed)
+    model = await _model(conn, naming_classes=naming)
+    where: dict[str, set[str]] = {}
+    for row in changed:
+        was = held.get(_address(row))
+        domains = where.setdefault(row["table_name"], set())
+        domains |= {row["domain_id"]} | model.domains_behind(row["view_sql"])
+        if was is not None:
+            domains.add(was["domain_id"])
+    return where
+
+
+def load_right(held: "EnvRights") -> Callable[[Mapping[str, set[str]]], None]:
+    """What a load into an environment asks of its caller for the views :func:`views_loaded` names:
+    the right in each one's domains. ``held`` is what the caller holds in the environment the load
+    changes. A load is applied whole or not at all, so it is refused naming the views and never
+    queued, as an import is."""
+
+    def _ask(where: Mapping[str, set[str]]) -> None:
+        from provisa.api.errors import ApiError
+
+        refusal = _refusal(held.identity, held, where)
+        if refusal is not None:
+            raise ApiError(403, "environments.materialize_view_required", refusal)
+
+    return _ask
 
 
 def _declared_domains(model: _Model, view: dict) -> set[str]:
