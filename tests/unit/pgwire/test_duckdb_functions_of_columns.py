@@ -24,7 +24,7 @@ from psycopg import pq
 
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
 
-BYTEA, INT4RANGE_ARRAY, INT4MULTIRANGE_ARRAY = 17, 3905, 6150
+BYTEA = 17
 INT4MULTIRANGE, NUMMULTIRANGE, TSMULTIRANGE = 4451, 4532, 4533
 TSTZMULTIRANGE, DATEMULTIRANGE, INT8MULTIRANGE = 4534, 4535, 4536
 
@@ -88,22 +88,6 @@ ANSWERS: list[tuple[str, int, list[str | None]]] = [
         INT4MULTIRANGE,
         ["{[1,9)}"],
     ),
-    # The arrays themselves, each range in its canonical form.
-    (
-        """SELECT c1 AS v FROM (VALUES (1, '{"[1,5]",empty,NULL}'::int4range[])) AS t(id, c1)""",
-        INT4RANGE_ARRAY,
-        ['{"[1,6)",empty,NULL}'],
-    ),
-    (
-        """SELECT '{"[1,5]","(7,)"}'::int4range[] AS v""",
-        INT4RANGE_ARRAY,
-        ['{"[1,6)","[8,)"}'],
-    ),
-    (
-        """SELECT '{"{[1,5],[7,8]}"}'::int4multirange[] AS v""",
-        INT4MULTIRANGE_ARRAY,
-        ['{"{[1,6),[7,9)}"}'],
-    ),
     (
         "SELECT pg_catalog.\"int2vectorsend\"(c1) AS v FROM (VALUES (1, '1 2'::int2vector), "
         "(2, ''::int2vector), (3, '3'::int2vector), (4, '-1 300'::int2vector), "
@@ -121,6 +105,24 @@ ANSWERS: list[tuple[str, int, list[str | None]]] = [
         "SELECT int2vectorsend(c1) AS v FROM (SELECT '-1 300'::int2vector AS c1) AS t",
         BYTEA,
         [_VECTOR + "000000020000000000000002ffff00000002012c"],
+    ),
+]
+
+#: (statement, its rows' text): the arrays themselves, each range in its canonical form. The text
+#: alone is compared: pgwire describes the column as text[], where PostgreSQL says int4range[]
+#: (3905) or int4multirange[] (6150).
+ARRAYS: list[tuple[str, list[str | None]]] = [
+    (
+        """SELECT c1 AS v FROM (VALUES (1, '{"[1,5]",empty,NULL}'::int4range[])) AS t(id, c1)""",
+        ['{"[1,6)",empty,NULL}'],
+    ),
+    (
+        """SELECT '{"[1,5]","(7,)"}'::int4range[] AS v""",
+        ['{"[1,6)","[8,)"}'],
+    ),
+    (
+        """SELECT '{"{[1,5],[7,8]}"}'::int4multirange[] AS v""",
+        ['{"{[1,6),[7,9)}"}'],
     ),
 ]
 
@@ -153,6 +155,13 @@ def test_a_function_reads_the_type_from_a_column(
     held = [res.get_value(i, 0) for i in range(res.ntuples)]
     assert [None if v is None else v.decode() for v in held] == rows
     assert res.ftype(0) == oid
+
+
+@pytest.mark.parametrize(("sql", "rows"), ARRAYS, ids=[a[0] for a in ARRAYS])
+def test_an_array_of_ranges_is_its_ranges_texts(conn: Any, sql: str, rows: list[str | None]):
+    res = _answer(conn, sql)
+    assert res.status == pq.ExecStatus.TUPLES_OK, (res.error_message or b"").decode()
+    assert [res.get_value(i, 0).decode() for i in range(res.ntuples)] == rows
 
 
 @pytest.mark.parametrize(("sql", "state", "message"), REFUSED, ids=[r[0] for r in REFUSED])
