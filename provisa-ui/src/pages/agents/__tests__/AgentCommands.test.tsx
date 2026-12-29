@@ -58,7 +58,6 @@ vi.mock("../../../api/actions", async (original) => ({
 vi.mock("../../../api/admin", async (original) => ({
   ...(await original<typeof import("../../../api/admin")>()),
   fetchOrgRoles: vi.fn(async () => roles.list),
-  fetchMcpServer: vi.fn(async () => ({ enabled: true, url: "https://acme/mcp" })),
 }));
 const roles = vi.hoisted(() => ({
   list: [] as { id: string; parents?: string[] }[],
@@ -85,8 +84,9 @@ const DESK: AgentDefinition = {
   domainId: "sales",
   roles: ["seller"],
   purpose: "Answers questions about sales",
+  mcpAddress: "https://acme/mcp/agents/sales_desk",
 };
-const HEADLESS: AgentDefinition = { ...DESK, name: "night_run", chatPage: false };
+const HEADLESS: AgentDefinition = { ...DESK, name: "night_run", chatPage: false, mcpAddress: null };
 const SHIPPED: AgentDefinition = {
   ...EMPTY_AGENT,
   name: "ask_your_data",
@@ -482,6 +482,27 @@ describe("agents on the Commands page", () => {
     expect(read).toHaveTextContent("Answers questions about sales");
     fireEvent.click(screen.getByTestId("command-duplicate-agent"));
     expect(await screen.findByTestId("agent-name")).toHaveValue("sales_desk_copy");
+  });
+});
+
+describe("the MCP address in the form", () => {
+  it("is shown with a copy button, and is no part of what is saved", async () => {
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    const form = await screen.findByTestId("agent-form");
+    const address = within(form).getByTestId("agent-address");
+    expect(address).toHaveTextContent("https://acme/mcp/agents/sales_desk");
+    expect(
+      within(address).getByRole("button", { name: "Copy the MCP address" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("agent-save"));
+    await waitFor(() => expect(api.saveAgentDefinition).toHaveBeenCalled());
+    expect(api.saveAgentDefinition.mock.calls[0][0]).not.toHaveProperty("mcpAddress");
+  });
+
+  it("is not shown where the MCP server is off", async () => {
+    open("/commands?command=agent%3Anight_run", { editAgent: "night_run" });
+    const form = await screen.findByTestId("agent-form");
+    expect(within(form).queryByTestId("agent-address")).toBeNull();
   });
 });
 

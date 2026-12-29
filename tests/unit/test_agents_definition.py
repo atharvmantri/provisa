@@ -267,7 +267,9 @@ async def test_a_definition_that_was_read_can_be_sent_back(org):
     await _save("sales_steward")
     stored = await _held(org)
     read = await agents_admin.get_definition(_request("sales_steward"), "sales_desk")
-    body = agents_admin.AgentBody(**{k: v for k, v in read.items() if k not in ("name", "uri")})
+    body = agents_admin.AgentBody(
+        **{k: v for k, v in read.items() if k not in ("name", "uri", "mcpAddress")}
+    )
     await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body)
     await agents_admin.save_definition(_request("sales_steward"), "sales_desk", body)
     assert await _held(org) == stored
@@ -278,7 +280,9 @@ async def test_a_steward_of_one_domain_reads_the_shipped_agent_and_its_page(org)
     listed = (await agents_admin.list_definitions(_request("sales_steward")))["agents"]
     read = next(a for a in listed if a["shipped"])
     assert read["instructions"] and read["layout"]
-    sent = {k: v for k, v in read.items() if k not in ("name", "uri", "known", "shipped")}
+    sent = {
+        k: v for k, v in read.items() if k not in ("name", "uri", "mcpAddress", "known", "shipped")
+    }
     body = agents_admin.AgentBody(**sent)
     drawn = await agents_admin.preview_page(_request("sales_steward"), read["name"], body)
     assert [b["widget"] for b in drawn["page"]["layout"]] == [b["widget"] for b in read["layout"]]
