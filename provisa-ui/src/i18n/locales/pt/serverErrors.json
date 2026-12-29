@@ -903,7 +903,7 @@
         "tag_wrong_kind": "Este termo tem etiquetas ({{tags}}) que só uma propriedade passa às suas colunas; ele é um {{role}}.",
         "retirement_blocked": "Este termo deveria ser retirado em {{retire_on}}, mas ainda tem dados. Retire-o com um sucessor que os receba.",
         "no_data": "Este conceito em rascunho não está ligado a nenhum termo que contenha dados.",
-        "approved_not_grounded": "Este termo está aprovado mas não alcança dados, por isso nenhum agente o vê.",
+        "approved_not_grounded": "Este termo está aprovado mas não alcança dados, por isso a IA não o vê.",
         "path_pending": "Ancorado · caminho pendente de aprovação: só alcança dados através de termos ainda não aprovados.",
         "path_pending_approve": "Ancorado · caminho pendente de aprovação: aprovar {{approve}} ancora-o.",
         "antonym_value": "Seu antônimo {{antonym}} está vinculado a {{column}} = '{{antonym_value}}'. A coluna contém exatamente {{values}} e nenhum nulo em {{rows}} linhas, então este termo pode ser {{column}} = '{{value}}'.",

@@ -101,7 +101,7 @@ La governance delle entità in Provisa è limitata. Copre le regole che decidono
 | Aggiungere [alias](ontology.md#alias-columns), e nomi che non corrispondono mai | Il successivo aggiornamento li applica |
 | Escludere un collegamento o un intero record | Resta fuori a ogni aggiornamento finché l'esclusione non viene annullata |
 
-La scheda **Corrispondenza** dell'entità elenca le sue esclusioni e le annulla. Un'esclusione si crea tramite l'API di amministrazione, o approvando una richiesta che un agente ha fatto tramite MCP.
+La scheda **Corrispondenza** dell'entità elenca le sue esclusioni e le annulla. Un'esclusione si crea tramite l'API di amministrazione, o approvando una richiesta che un client IA ha fatto tramite MCP.
 
 **Upgrade da 0.1.0-alpha.521 o precedente.** Quelle release ricavavano `hub_key` dal valore del record stesso. Ora le chiavi sono casuali, quindi una decisione salvata rispetto a una vecchia chiave non corrisponde ad alcun record, e Provisa la elimina al primo avvio dopo l'upgrade. Perdete i collegamenti e i record esclusi, le relazioni escluse tra record e le decisioni su dove un testo menziona un record. Ciò che avevate escluso ritorna al successivo aggiornamento. Prima dell'upgrade, annotate le esclusioni nella scheda **Corrispondenza** di ogni entità, poi ricreatele dopo.
 
@@ -336,9 +336,9 @@ L'hub appartiene al dominio Entità. Per fare report sui suoi record, un dominio
 
 **Visualizza ERD**, nella pagina Entità, disegna le vostre entità e le relazioni che le collegano. Ogni entità è un riquadro per le tabelle che la alimentano, e il pulsante sul riquadro lo espande verso di esse. Una tabella che si limita a fare riferimento a un'entità, come un ordine che contiene la chiave di un cliente, resta fuori dal riquadro, disegnata solo nel contorno e unita da una linea tratteggiata. Scegliete un'entità per aprirne i record e le fonti accanto al diagramma. Vedete [Mappa delle entità](ontology.md#entity-map).
 
-### Strumenti delle entità per gli agenti {: #entity-tools-for-agents }
+### Strumenti delle entità per i client IA {: #entity-tools-for-ai-clients }
 
-Gli agenti raggiungono le entità tramite il [server MCP](integrations.md#mcp-ai-agents), con il ruolo proprio di chi chiama.
+I client IA raggiungono le entità tramite il [server MCP](integrations.md#mcp-ai-agents), con il ruolo proprio di chi chiama.
 
 | Strumento | Che cosa fa |
 | --- | --- |
@@ -350,4 +350,4 @@ Gli agenti raggiungono le entità tramite il [server MCP](integrations.md#mcp-ai
 | `request_entity_exclusion` | Chiede agli steward dell'entità di escludere un collegamento o un record |
 | `request_entity_grounding` | Chiede agli steward di una colonna di renderla una fonte dell'entità |
 
-Un agente non può modificare un'entità. Gli ultimi due strumenti sollevano richieste, e uno steward le decide.
+Un client IA non può modificare un'entità. Gli ultimi due strumenti sollevano richieste, e uno steward le decide.

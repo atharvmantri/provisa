@@ -21,6 +21,9 @@ import socket
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import Any
 
 import psutil
@@ -857,16 +860,54 @@ def test_a_roles_rate_limit_counts_both_paths_requests(secured):
     assert refused == _ask(secured, sql, role="limited", **who, **_PYTHONS)
 
 
+#: How the check of the sources' column types reads the scale of an unsized numeric column.
+_TYPE_CHECK = "SELECT MAX(SCALE("
+
+
+@contextmanager
+def _kinds_locked(boot: WorkerBoot) -> Iterator[Callable[[], tuple[list[str], list[str]]]]:
+    """Every read of ``kinds`` waits. Gives the texts of the requests' statements that do, and of
+    the column-type checks that do: a worker begins one every 15 minutes and after each build
+    (REQ-2320), and being no request's it has no time limit to end at. A sign-in after a write to
+    the model builds it again whatever the reload interval, so the tests of attributes start one
+    that may reach ``kinds`` while a later test holds it."""
+    engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with _locked(boot, "kinds"), engine.connect() as watcher:
+
+        def waiting() -> tuple[list[str], list[str]]:
+            texts = watcher.execute(
+                sa.text(
+                    "SELECT query FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND datname = current_database() AND query LIKE '%kinds%'"
+                )
+            ).scalars()
+            requests, checks = [], []
+            for text in texts:
+                (checks if text.startswith(_TYPE_CHECK) else requests).append(text)
+            return requests, checks
+
+        yield waiting
+    engine.dispose()
+
+
+def _ended(waiting: Callable[[], tuple[list[str], list[str]]]) -> None:
+    """Wait until no request's statement waits any more; one that still does is named."""
+    deadline = time.monotonic() + 20
+    while left := waiting()[0]:
+        assert time.monotonic() < deadline, left
+        time.sleep(0.05)
+
+
 def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, "hurried", "brief")
     _stays_kept(secured, sql, role="brief", **who)
-    with _locked(secured, "kinds") as waiting:
+    with _kinds_locked(secured) as waiting:
         start = time.monotonic()
         late = _ask(secured, sql, role="brief", **who)
         assert 1.0 < time.monotonic() - start < 8
         pythons = _ask(secured, sql, role="brief", **who, **_PYTHONS)
-        _until(lambda: waiting() == 0)
+        _ended(waiting)
     assert late.status == 504
     assert late == pythons
 
@@ -879,7 +920,7 @@ def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured,
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, f"hurried-{len(sent)}", "brief")
     _stays_kept(secured, sql, role="brief", **who)
-    with _locked(secured, "kinds") as waiting:
+    with _kinds_locked(secured) as waiting:
         engine = sa.create_engine(secured.url)
         with engine.connect() as conn:
             sessions = conn.execute(
@@ -900,7 +941,29 @@ def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured,
             for session in stopped:
                 session.resume()
         time.sleep(0.5)  # what they were sent has begun
-        _until(lambda: waiting() == 0)
+        _ended(waiting)
+
+
+def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
+    """A worker reads the scale of each unsized numeric column every 15 minutes and after each build
+    (REQ-2320). Begun while the table is locked, that read is no request's and waits as long as the
+    lock is held; the statements of the requests beside it end at their time limit."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    described = "UPDATE registered_tables SET description = {} WHERE table_name = 'kinds'"
+    _set(server, limits__request_timeout=2)
+    try:
+        with ThreadPoolExecutor(1) as caller, _kinds_locked(server) as waiting:
+            _write(server, described.format("'Built again.'"))
+            _until(lambda: len(waiting()[1]) == 1)
+            for sent in ({}, _PYTHONS):
+                late = caller.submit(_ask, server, sql, **sent)
+                _until(lambda: len(waiting()[0]) == 1)  # the request's own statement is counted
+                assert late.result().status == 504
+                _ended(waiting)
+            assert len(waiting()[1]) == 1
+    finally:
+        _write(server, described.format("NULL"))
+        _set(server, limits__request_timeout=None)
 
 
 def test_callers_at_once_each_read_their_own(secured):

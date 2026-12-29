@@ -99,7 +99,7 @@ const TERM_ROWS: { key: TermCount; label: string; testId: string }[] = [
   { key: "drafts", label: "contextHealth.termsDrafts", testId: "drafts" },
 ];
 
-/** Terms visible to agents, approved and reaching data, approved but reaching none, drafts. */
+/** Terms visible to AI, approved and reaching data, approved but reaching none, drafts. */
 export function TermsCard({ seq }: { seq: number }) {
   const { t } = useTranslation();
   const read = useViewRead(termCounts, seq);
