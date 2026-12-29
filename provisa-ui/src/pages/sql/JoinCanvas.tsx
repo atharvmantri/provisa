@@ -111,6 +111,7 @@ function MetricCanvasCard({
           {metric.name}
         </Text>
         <ActionIcon
+          data-changes="false"
           type="button"
           variant="transparent"
           size="xs"
@@ -134,6 +135,7 @@ function MetricCanvasCard({
         )}
         {metric.dimensions.map((dim) => (
           <Checkbox
+            data-changes="false"
             key={dim}
             size="xs"
             label={dimensionLabel(dim)}
@@ -613,6 +615,7 @@ export function JoinCanvas({
         {metric === null && (
           <Tip text={t("sqlJoinCanvas.onlyMatchesHelp")}>
             <Checkbox
+              data-changes="false"
               size="xs"
               label={t("sqlJoinCanvas.onlyMatches")}
               checked={onlyMatches}

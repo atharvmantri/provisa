@@ -1905,7 +1905,7 @@ Cypher-Abfragen müssen in der `RETURN`-Klausel Eigenschaftszugriffe verwenden (
 
 Deklarieren Sie eine `neo4j`-Quelle und ihre Tabellen in YAML. Jede Tabelle benötigt ein `query_template` (das Cypher, das ihre Zeilen erzeugt) und typisierte Spalten. Der Key `query_template` ist unter jedem anderen Quelltyp ungültig.
 
-Eine Quelle benötigt `host`, `port` und `database`. Zeilen werden abgerufen, indem `{"statements": [{"statement": <cypher>}]}` an `/db/<database>/tx/commit` gePOSTet wird (die Neo4j-HTTP-Transaktions-API). Eine Antwort mit nicht-leerer `errors`-Liste wird als fehlgeschlagene Abfrage behandelt, nicht als leeres Ergebnis.
+Eine Quelle benötigt `host`, `port` und `database`. Setzen Sie `federation_hints: {use_https: "true"}`, um sie über HTTPS zu erreichen; ohne diese Angabe gehen Anfragen und die Anmeldedaten, die sie mitführen, über unverschlüsseltes http. Zeilen werden abgerufen, indem `{"statements": [{"statement": <cypher>}]}` an `/db/<database>/tx/commit` gePOSTet wird (die Neo4j-HTTP-Transaktions-API). Eine Antwort mit nicht-leerer `errors`-Liste wird als fehlgeschlagene Abfrage behandelt, nicht als leeres Ergebnis.
 
 Jede Spalte benötigt `data_type`. Der Loader bildet Konfigurationstypen auf den zur Abfragezeit verwendeten API-Spaltentyp ab:
 

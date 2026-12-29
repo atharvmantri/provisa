@@ -1199,6 +1199,11 @@ def _told_read(exc: DatabasePostgresError, names: _Names) -> Exception:
     sqlstate = _INTERNAL
     if _of_a_form(exc) is not None:
         sqlstate = exc.sqlstate
+        # What raised it is in DuckDB's message alone: with no cause it is not known.
+        if isinstance(cause, OSError):
+            said = _written_words(cause, exc, names.statement)
+            if said is not None:
+                return _made(exc, said, sqlstate)
     return _made(exc, _macro_said(PostgresError(sqlstate, str(exc))), sqlstate)
 
 
@@ -1222,7 +1227,7 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
     if type(exc).__name__ == "ConversionException":
         # The value DuckDB could not convert is quoted whole, and can end the message where it
         # chooses: nothing is read from it, not even the type, which can be the value's words.
-        # (No form of Provisa's raises through a cast on DuckDB: they call error().)
+        # (A form of Provisa's that raises by a cast writes its mark: _marked has read it.)
         return _made(exc, kind + _CONVERTED, None)
     attached = None if _of_the_client(exc, text) else _ATTACHED.match(text, len(kind))
     if attached is None:
@@ -1954,9 +1959,21 @@ def _written_raise(
     error. ``raised`` is read as :func:`_marked` reads it, or, on the control plane, as
     :func:`_raised_by_provisa_raise` does: PL/pgSQL's provisa_raise's message has no mark, so it is
     known by its context, and by the marked SQLSTATE beside it."""
-    if statement is None or statement.lowered is None or _raised_by_a_udf(exc):
+    said = _written_words(exc, raised, statement)
+    return None if said is None else _told_as(exc, raised, said)
+
+
+def _written_words(
+    exc: Exception, raised: PostgresError, statement: BoundStatement | None
+) -> str | None:
+    """The words :func:`_written_raise` tells ``exc`` in; None where it tells none."""
+    if statement is None or statement.lowered is None:
         return None
     tree = statement.lowered
+    if _raised_by_a_udf(exc):
+        said = str(raised)
+        refused = raised.sqlstate == "0A000" and said in _refused_by_udfs(tree)
+        return said if refused else None
     if _marked_unwritten(statement.text, tree, raised.sqlstate):
         return None
     written = _raises_written(tree)
@@ -1968,7 +1985,7 @@ def _written_raise(
     # raise whose value is blank writes its leading text trimmed.
     if said not in constants or any(said.strip().startswith(lead) for lead in opens):
         return None
-    return _told_as(exc, raised, said)
+    return said
 
 
 #: What DuckDB's message says before the error where a Python UDF raised it
@@ -1980,6 +1997,30 @@ _RAISED_BY_A_UDF = "Python exception occurred while executing the UDF"
 def _raised_by_a_udf(exc: Exception) -> bool:
     """Whether a Python UDF raised the marked error ``exc``."""
     return _RAISED_BY_A_UDF in str(exc).partition(MARK)[0]
+
+
+#: The Python UDFs that refuse a value by name (provisa.federation.duckdb_pg_numeric), and the
+#: function each names: its own, or the text of the argument at that place. No client's statement
+#: calls one (transpiler.server_functions.OWN_PREFIX).
+_REFUSING_UDFS: dict[str, str | int] = {"provisa_to_number": "to_number", "provisa_en_us_key": 1}
+
+
+def _refused_by_udfs(tree: exp.Expr) -> set[str]:
+    """The refusals by name the UDF calls in ``tree`` can raise, each naming a function the
+    statement writes as a constant. Empty where a call names one by any other expression, whose
+    value could be a row's."""
+    from provisa.transpiler.pg_forms_types import REFUSED
+
+    refusals: set[str] = set()
+    for call in tree.find_all(exp.Anonymous):
+        named = _REFUSING_UDFS.get(call.name.lower())
+        if isinstance(named, int):
+            named = _constant_text(call.expressions[named])
+            if named is None:
+                return set()
+        if named is not None:
+            refusals.add(f"{named} {REFUSED}")
+    return refusals
 
 
 def _marked_unwritten(text: str, tree: exp.Expr, sqlstate: str) -> bool:
@@ -2030,10 +2071,12 @@ class _Raises(NamedTuple):
 
 
 def _raises_written(tree: exp.Expr) -> dict[str, _Raises] | None:
-    """The raises calls in ``tree`` make under the mark, by SQLSTATE: a marked text, or
+    """The raises calls and casts in ``tree`` make under the mark, by SQLSTATE: a marked text, or
     provisa_raise's marked SQLSTATE and its message. None in place of all where the statement
     calls provisa_raise with no marked SQLSTATE: the control plane's drops the mark, so what that
     call raises under any SQLSTATE is no different."""
+    from provisa.transpiler.pg_forms_types import REFUSED
+
     written: dict[str, _Raises] = {}
 
     def under(sqlstate: str) -> _Raises:
@@ -2064,6 +2107,21 @@ def _raises_written(tree: exp.Expr) -> dict[str, _Raises] | None:
             lead, literals = _leading_text(call.expressions[1])
             under(state["sqlstate"]).opens.add(without_marks(lead).strip())
             read.update(literals)
+    for cast in tree.find_all(exp.Cast):
+        # A form raises by a cast to an integer too, of a text that is none (form_templates.fails):
+        # it always fails, so nothing reads the text after it. Only a refusal by name is read, whose
+        # words name a function. Any other can quote its argument, which can be a constant of a row
+        # rule, a session value or a view body: it is left to the marks below, as is one a value is
+        # part of.
+        if isinstance(cast, exp.TryCast) or not cast.to.is_type(*exp.DataType.INTEGER_TYPES):
+            continue
+        text = _constant_text(cast.this)
+        raised = None if text is None else raised_in(text)
+        if raised is None or raised.sqlstate != "0A000":
+            continue
+        if str(raised).endswith(f" {REFUSED}"):
+            under(raised.sqlstate).constants.add(str(raised))
+            read.update(id(literal) for literal in cast.this.find_all(exp.Literal))
     for literal in tree.find_all(exp.Literal):
         if literal.is_string and id(literal) not in read:
             for state in _MARKED_STATE.finditer(literal.name):
