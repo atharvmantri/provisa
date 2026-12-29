@@ -131,13 +131,15 @@ glossary_terms:
     groundings:
     - {table: users, column: name, role: name, term: customer}
     - {table: users, column: email, role: identifier, key_space: email_address, term: customer email}
-    - {table: employee_directory, column: full_name, role: name, term: employee}
-    - {table: employee_directory, column: email, role: identifier, key_space: email_address, term: employee email}
+    - {table: employees, column: full_name, role: name, term: employee}
+    - {table: employees, column: email, role: identifier, key_space: email_address, term: employee email}
+    # An SSN identifies an employee, and no record of a party holds it: Not a source.
+    - {table: employees, column: ssn, role: withdrawn}
     - {table: vets, column: name, role: name, term: vet}
     - {table: vets, column: email, role: identifier, key_space: email_address, term: vet email}
     canonical:
     - {table: users, column: name}
-    - {table: employee_directory, column: full_name}
+    - {table: employees, column: full_name}
     - {table: vets, column: name}
     fuzzy_threshold: 0.7
     blocking_keys: [last_token]
@@ -529,15 +531,6 @@ relationships:
   via_source_column: user_id
   via_target_column: pet_id
   via_label_source: fixed
-# Each employee's roster record: hire date and department, and through it assignments and shifts.
-- alias: HAS_RECORD
-  cardinality: one-to-one
-  id: employee-directory-to-employees
-  relation_kind: identity
-  source_column: id
-  source_table_id: employee_directory
-  target_column: id
-  target_table_id: employees
 - cardinality: one-to-many
   id: pets-in-playgroups
   relation_kind: related
@@ -979,10 +972,6 @@ tables:
       visible_to:
       - data_steward
       - pet_analyst
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
     visible_to:
     - data_steward
     - pet_analyst
@@ -1017,12 +1006,17 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: "Contact details and department for a single staff member \u2014 use\
     \ to route assignment requests or resolve scheduling conflicts"
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
-  class_term: personnel record
+  class_term: employee
   table: employee
 - columns:
   - data_type: jsonb
@@ -1039,10 +1033,6 @@ tables:
       visible_to:
       - data_steward
       - pet_analyst
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
     visible_to:
     - data_steward
     - pet_analyst
@@ -1077,15 +1067,23 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: "All staff eligible for breed assignments \u2014 use to identify who\
     \ can be assigned or scheduled"
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
-  class_term: personnel record
+  class_term: employee
+  computed_columns:
+  - {name: full_name, expression: "first_name || ' ' || last_name"}
+  - {name: email, expression: "contact->>'email'"}
   table: employees
-# REQ-2475: the employees as people, a full name and an email. The roster itself is the personnel
-# record: its contact column holds the SSN, which this view leaves out, so no record of a party does.
+# REQ-2475: the employees as people, a full name and an email, without the SSN. The roster is the
+# employee's own table; this view only refers to it.
 - columns:
   - description: Identifier of the shelter employee
     name: id
@@ -1106,7 +1104,6 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
-  class_term: employee
   description: "Shelter staff by full name and work email \u2014 use to recognize an employee among\
     \ the store's customers and vets"
   domain_id: shelter
@@ -1957,7 +1954,7 @@ tables:
   - {role: org_admin, operation: update, columns: [created_at, email, id, name, phone]}
   - {role: org_admin, operation: delete}
 # REQ-1375: the system pii tag on every demo column that carries contact or identity data — the
-# employee contact object holds email, phone and ssn as nested fields, so the tag sits on the column.
+# employee contact object holds email and phone as nested fields, so the tag sits on the column.
 tag_assignments:
 # REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
 - tag_id: identifier
@@ -1970,8 +1967,24 @@ tag_assignments:
   column_name: contact
 - tag_id: pii
   object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: ssn
+- tag_id: identifier
+  object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: ssn
+- tag_id: pii
+  object_type: column
   table_ref: graphql-demo.graphql.employees
   column_name: contact
+- tag_id: pii
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: ssn
+- tag_id: identifier
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: ssn
 - tag_id: pii
   object_type: column
   table_ref: __derived__.views.employee_directory
