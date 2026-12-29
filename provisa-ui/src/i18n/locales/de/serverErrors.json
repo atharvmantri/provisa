@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "Org-IDs, die mit {{prefix}} beginnen, sind für Demo-Sandboxes reserviert.",
       "no_suspension": "Keine solche Sperre in dieser Organisation",
       "suspension_target": "Nennen Sie genau eine aufzuhebende Sperre: ein Token oder eine Person",
-      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt; eine Änderung an der Organisation braucht eines, das für prod ausgestellt wurde."
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt; eine Änderung an der Organisation braucht eines, das für prod ausgestellt wurde.",
+      "member_by_invitation": "Hier kann nur ein Mitglied Ihrer Organisation ausgewählt werden. Laden Sie die Person zuerst ein, beizutreten."
     },
     "platform": {
       "control_plane_role_required": "Ein Plattformadministrator ist erforderlich.",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "Keine Felder zu aktualisieren",
       "self_role_change": "Ein Benutzer kann seine eigene Rolle nicht ändern. Bitten Sie einen anderen Administrator.",
       "user_not_found": "Benutzer nicht gefunden",
-      "username_taken": "Der Benutzer '{{username}}' existiert bereits"
+      "username_taken": "Der Benutzer '{{username}}' existiert bereits",
+      "account_beyond_org": "Dieses Konto gehört auch zu einer anderen Organisation oder besitzt ein Plattformrecht. Nur die Person selbst oder ein Plattformadministrator kann es ändern; Sie können es aus Ihrer Organisation entfernen."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
