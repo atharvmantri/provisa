@@ -4,7 +4,7 @@ La ontología es un vocabulario vivo sobre su modelo de datos. Cada columna fís
 
 Es un grafo de conceptos, sus definiciones y las relaciones entre ellos. Provisa lo asigna a las tablas y columnas que contienen los valores, y eso le permite responder preguntas sobre sus datos. Un término es un borrador hasta que un steward lo aprueba, y si alcanza datos se deduce del grafo. La ontología está separada de las métricas. Un término dice qué es un concepto, y una métrica dice cómo se calcula un número.
 
-Ese vocabulario compartido conecta el lenguaje del negocio con los datos físicos. Un agente de IA que sabe que «customer» nombra cada columna con un identificador de cliente no tiene que adivinar cuál de `cust_id`, `customerId` y `CUSTOMER_KEY` es la correcta. Todas se resuelven en el mismo término, y el término lleva la definición.
+Ese vocabulario compartido conecta el lenguaje del negocio con los datos físicos. Un cliente de IA que sabe que «customer» nombra cada columna con un identificador de cliente no tiene que adivinar cuál de `cust_id`, `customerId` y `CUSTOMER_KEY` es la correcta. Todas se resuelven en el mismo término, y el término lleva la definición.
 
 ## Clases, propiedades y conceptos {: #classes-properties-and-concepts }
 
@@ -291,7 +291,7 @@ El conjunto genérico abarca sustantivos de atributo (`name`, `date`, `status`, 
 
 Un término derivado sigue el **nombre de negocio** de la columna: su alias cuando el modelador definió uno, y su nombre físico en caso contrario. Cuando `usr_nm` tiene el alias `user name`, el término derivado es `user name`, donde expandir `usr_nm` podría haber dado `user number`.
 
-Poner un alias a una columna es la corrección más fuerte. Un alias llega a cada superficie que lee la columna (SQL, GraphQL, agentes de IA, el catálogo), así que el modelo se describe correctamente en todas partes. Renombrar el término corrige una entrada del catálogo y deja la columna como `usr_nm` para el siguiente lector. Ponga primero un alias a la columna, y renombre el término solo cuando el nombre de la columna sea correcto y el vocabulario no.
+Poner un alias a una columna es la corrección más fuerte. Un alias llega a cada superficie que lee la columna (SQL, GraphQL, clientes de IA, el catálogo), así que el modelo se describe correctamente en todas partes. Renombrar el término corrige una entrada del catálogo y deja la columna como `usr_nm` para el siguiente lector. Ponga primero un alias a la columna, y renombre el término solo cuando el nombre de la columna sea correcto y el vocabulario no.
 
 Cambiar el alias de una columna vuelve a derivar su término en borrador, así que la ontología sigue al modelo y nunca pide dos veces la misma corrección. Una vez que un curador ha añadido a un término una definición, una relación, un experto o una etiqueta, una edición del alias deja la columna donde está, porque ese trabajo es del curador y se queda.
 
@@ -303,9 +303,9 @@ Sin el corte, `user_by_name` propondría una clase `user name` que chocaría con
 
 ## Por qué importan la aprobación y el anclaje {: #why-approval-and-grounding-matter }
 
-Los agentes y otra automatización encuentran los datos con los que trabajan a través de la ontología, y la citan. Un agente parte de un término que una persona aprobó. Sigue una ruta hasta datos cuya fiabilidad puede ver, anclados o todavía pendientes de una aprobación. Llega a tablas y columnas que lee bajo los permisos, las reglas de fila y las máscaras de su rol. Cada paso de esa ruta tiene un nombre que un agente puede poner en una cita.
+La IA y otra automatización encuentran los datos con los que trabajan a través de la ontología, y la citan. La IA parte de un término que una persona aprobó. Sigue una ruta hasta datos cuya fiabilidad puede ver, anclados o todavía pendientes de una aprobación. Llega a tablas y columnas que lee bajo los permisos, las reglas de fila y las máscaras de su rol. Cada paso de esa ruta tiene un nombre que la IA puede poner en una cita.
 
-Así que dos hechos sobre un término deciden qué puede hacer un agente con él. Las personas fijan su **estado**. Provisa calcula su **anclaje**. La página los muestra como dos chips separados, y usted filtra por cada uno.
+Así que dos hechos sobre un término deciden qué puede hacer la IA con él. Las personas fijan su **estado**. Provisa calcula su **anclaje**. La página los muestra como dos chips separados, y usted filtra por cada uno.
 
 ## Estado {: #status }
 
@@ -342,17 +342,17 @@ Algunos casos se siguen directamente de la regla:
 - Basta una segunda ruta limpia. Un borrador al lado no cambia nada.
 - Los términos obsoletos y retirados rompen la cadena. Un término cuya única ruta pasaba por uno deja de estar anclado, y sus chips y filtros lo dicen.
 
-## Lo que ve un agente {: #what-an-agent-sees }
+## Lo que ve la IA {: #what-an-agent-sees }
 
-La búsqueda de términos de MCP, el vocabulario de SPARQL y cualquier otra superficie para agentes muestran a un agente la misma porción de la ontología:
+La búsqueda de términos de MCP, el vocabulario de SPARQL y cualquier otra superficie para la IA le muestran la misma porción de la ontología:
 
 - un término aprobado en una ruta hacia los datos;
 - un término en borrador definido en una ruta hacia los datos que contiene al menos un término aprobado, marcado como borrador;
 - un término sin definir en una ruta así solo como paso anónimo, sin nombre ni definición. Cada paso sigue siendo distinto, así que la forma de la ruta no cambia.
 
-Nada más llega a un agente. Una cadena sin ningún término aprobado queda oculta, igual que los términos que no alcanzan datos y los términos obsoletos o retirados. Las personas ven todos los términos en la página Ontología, con su estado y su anclaje.
+Nada más llega a la IA. Una cadena sin ningún término aprobado queda oculta, igual que los términos que no alcanzan datos y los términos obsoletos o retirados. Las personas ven todos los términos en la página Ontología, con su estado y su anclaje.
 
-Cada resultado de búsqueda lleva el estado y el anclaje del término, sus columnas y tablas, sus expertos y sus rutas hacia los datos. Cada paso de una ruta es un término con nombre o un paso anónimo, y el extremo de datos lista aquello a lo que está vinculado. Esa ruta es la que un agente sigue y cita.
+Cada resultado de búsqueda lleva el estado y el anclaje del término, sus columnas y tablas, sus expertos y sus rutas hacia los datos. Cada paso de una ruta es un término con nombre o un paso anónimo, y el extremo de datos lista aquello a lo que está vinculado. Esa ruta es la que la IA sigue y cita.
 
 ### Marcar un término como obsoleto {: #deprecating-a-term }
 
@@ -421,7 +421,7 @@ Las aristas viven en una tabla asociativa declarada como relación de unión. Su
 
 ## Construir un glosario que ancle {: #building-a-glossary-that-grounds }
 
-Un término solo ayuda a un agente cuando está anclado, es decir, cuando alguna ruta de relaciones lleva de él a una columna o una tabla. Los agentes solo ven los términos de esas rutas, como describe [Lo que ve un agente](#what-an-agent-sees). Un término anclado le dice dónde viven sus datos. Uno no anclado nombra una idea y le deja a usted encontrar los datos.
+Un término solo ayuda a la IA cuando está anclado, es decir, cuando alguna ruta de relaciones lleva de él a una columna o una tabla. La IA solo ve los términos de esas rutas, como describe [Lo que ve la IA](#what-an-agent-sees). Un término anclado le dice dónde viven sus datos. Uno no anclado nombra una idea y le deja a usted encontrar los datos.
 
 Los tipos de relación que elige deciden si esa ruta existe. El anclaje va de un término más amplio hacia uno más estrecho. `revenue` alcanza datos porque `order amount` es parte de él y `order amount` contiene una columna. Nunca va en sentido contrario, así que `order amount` no gana nada por ser parte de `revenue`.
 
@@ -447,7 +447,7 @@ Cuando añade una relación o cambia su tipo, el selector de tipos lista primero
 
 Relacionado con es el último recurso. Como no ancla, un término cuyos únicos vínculos son Relacionado con no alcanza datos, tenga los que tenga. Trate cada uno como un marcador de posición para un par que aún no ha resuelto.
 
-Para trabajar los marcadores de posición, marque **Relacionado con** encima de la lista de términos, junto a **Anclaje** y **Visibles para los agentes**. La lista se reduce a los términos con al menos un vínculo Relacionado con, en cualquiera de los dos extremos. El icono del libro junto a la casilla abre esta sección.
+Para trabajar los marcadores de posición, marque **Relacionado con** encima de la lista de términos, junto a **Anclaje** y **Visibles para la IA**. La lista se reduce a los términos con al menos un vínculo Relacionado con, en cualquiera de los dos extremos. El icono del libro junto a la casilla abre esta sección.
 
 Un término que no alcanza datos y solo tiene vínculos Relacionado con muestra una nota en su página. La nota dice que al par puede faltarle un término intermedio y nombra las formas que lo resolverían. Es solo una orientación. Nada del término queda bloqueado.
 
@@ -469,7 +469,7 @@ A veces el término intermedio ya existe y solo hace falta cambiar el tipo de lo
 
 ### Prefiera la forma más ajustada {: #prefer-the-tightest-shape }
 
-Cuanto más amplio es el término nuevo, menos le dice su anclaje a quien lo lee. Fiesta conecta la tarta y las velas con la misma seguridad que decoración de tarta. Pero un nodo tan amplio también está por encima de la lista de invitados, el local y la música, así que su anclaje ya no dice qué datos responden a una pregunta sobre las velas. Decoración de tarta le da a un agente una ruta corta hacia las columnas correctas. Fiesta le da una ruta larga hacia muchas.
+Cuanto más amplio es el término nuevo, menos le dice su anclaje a quien lo lee. Fiesta conecta la tarta y las velas con la misma seguridad que decoración de tarta. Pero un nodo tan amplio también está por encima de la lista de invitados, el local y la música, así que su anclaje ya no dice qué datos responden a una pregunta sobre las velas. Decoración de tarta le da a la IA una ruta corta hacia las columnas correctas. Fiesta le da una ruta larga hacia muchas.
 
 Empiece por el tipo de componente y baje por la lista solo cuando no encaje una forma más ajustada. Use un género común o una enumeración común cuando el par no comparta nada más estrecho.
 
@@ -496,7 +496,7 @@ El asistente vincula términos que ya existen, y nunca añade un término. Para 
 El informe **Ontology quality** mide el glosario a partir del modelo, por dominio y por steward. Ábralo en el [visor de informes](admin.md#reports-viewer). Informa de:
 
 - la proporción de términos en servicio que están anclados, contando aparte los totalmente anclados y los pendientes de aprobación;
-- la proporción de términos aprobados y anclados, que son los que un agente puede usar;
+- la proporción de términos aprobados y anclados, que son los que la IA puede usar;
 - los marcadores de posición sin resolver, es decir, los vínculos Relacionado con y los términos cuyos únicos vínculos son Relacionado con;
 - la precisión del anclaje, como los pasos de cada término a los datos y el número de rutas que pasan por un término nodo amplio;
 - los términos anclados solo a través de borradores, cada uno con el término cuya aprobación lo anclaría del todo;
@@ -511,7 +511,7 @@ La deriva se muestra debajo del informe y se calcula a partir del historial de v
 
 Un concepto no tiene columnas ni tablas propias. Use uno para una idea de negocio que abarca varios términos concretos, y conéctelo después con los términos que sí contienen datos. `revenue`, por ejemplo, podría ser un concepto, con aristas `PART_OF` desde `order amount`, `adjustment amount` y `refund amount`.
 
-Un concepto que no puede alcanzar ninguna columna ni tabla a través del grafo de relaciones no nombra datos. No aparece en la búsqueda de términos de los agentes ni en la exportación de metadatos, y **Por revisar** lo lista como *sin datos*. Los dominios se aplican solo a un concepto. Cualquier otro término toma sus dominios de las tablas que ancla o de las columnas que contiene.
+Un concepto que no puede alcanzar ninguna columna ni tabla a través del grafo de relaciones no nombra datos. No aparece en la búsqueda de términos de la IA ni en la exportación de metadatos, y **Por revisar** lo lista como *sin datos*. Los dominios se aplican solo a un concepto. Cualquier otro término toma sus dominios de las tablas que ancla o de las columnas que contiene.
 
 ## PII según el significado {: #pii-on-meanings }
 
@@ -542,7 +542,7 @@ Una columna que conserva la etiqueta por su propia marca no necesita confirmaci�
 
 ## Por revisar {: #to-review }
 
-La ontología informa de lo que necesita su atención como hallazgos. Un término con algún hallazgo está **Por revisar**, y la lista de términos filtra por ello. Un simple borrador no es un hallazgo; los borradores son el estado ordinario de la ontología. Un término que alcanza datos solo a través de borradores sí lo es, porque una sola aprobación lo pondría delante de los agentes.
+La ontología informa de lo que necesita su atención como hallazgos. Un término con algún hallazgo está **Por revisar**, y la lista de términos filtra por ello. Un simple borrador no es un hallazgo; los borradores son el estado ordinario de la ontología. Un término que alcanza datos solo a través de borradores sí lo es, porque una sola aprobación lo pondría delante de la IA.
 
 | Hallazgo | Qué significa | La solución |
 | --- | --- | --- |
@@ -551,7 +551,7 @@ La ontología informa de lo que necesita su atención como hallazgos. Un términ
 | Etiqueta en el tipo equivocado | Un término que no es una propiedad lleva una etiqueta que solo una propiedad transmite a las columnas. | Quite la etiqueta. |
 | Retiro bloqueado | Un término obsoleto ha pasado su fecha de retiro prevista pero aún contiene columnas o tablas. | Retírelo con un sucesor. |
 | Sin datos | Un concepto en borrador no alcanza datos. | Relaciónelo con un término que contenga datos. |
-| Aprobado, no anclado | Un término aprobado no alcanza datos, así que ningún agente lo ve. | Relaciónelo con un término que contenga datos. |
+| Aprobado, no anclado | Un término aprobado no alcanza datos, así que la IA no lo ve. | Relaciónelo con un término que contenga datos. |
 | Anclado · ruta pendiente de aprobación | Cada ruta hacia los datos pasa por un borrador. El hallazgo nombra el borrador cuya aprobación ancla el término. | Abra ese término y apruébelo. |
 
 Los hallazgos informan; no cambian nada hasta que usted actúa.
@@ -590,7 +590,7 @@ Estos controles reducen la lista y se combinan:
 - Las píldoras de estado junto al cuadro de búsqueda cuentan los términos de cada estado. Haga clic en una para listar solo ese estado.
 - La píldora **Por revisar**, tras las píldoras de estado, reduce la lista a los términos con hallazgos. Solo aparece cuando los hay, o mientras está activa.
 - **Anclaje** reduce la lista a un anclaje.
-- **Visibles para los agentes** la reduce a los términos que los agentes pueden ver.
+- **Visibles para la IA** la reduce a los términos que la IA puede ver.
 - **Relacionado con** la reduce a los términos con un vínculo Relacionado con.
 
 Haga clic en un término para abrir su panel a la derecha. La lista se reduce a los nombres, y un término obsoleto o retirado conserva su estado junto a su nombre. Haga clic en otro nombre para cambiar de término. Cierre el panel, o vuelva a hacer clic en el término abierto, y la lista completa vuelve con la misma página, orden y filtros.
@@ -601,13 +601,13 @@ El panel muestra el rol, el estado y el anclaje del término. Para una propiedad
 
 ### Resumen de stewardship {: #stewardship-summary }
 
-El resumen de stewardship está en la parte superior de **Contexto**, luego **Estado del contexto**. Tiene tres listas: los términos que los agentes pueden ver, los términos ⏚ atenuados que esperan cada uno una aprobación, con el término que hay que aprobar, y los términos aprobados que no alcanzan datos. Cada lista tiene su propio filtro, y cada término enlaza a su panel en la página Ontología.
+El resumen de stewardship está en la parte superior de **Contexto**, luego **Estado del contexto**. Tiene tres listas: los términos que la IA puede ver, los términos ⏚ atenuados que esperan cada uno una aprobación, con el término que hay que aprobar, y los términos aprobados que no alcanzan datos. Cada lista tiene su propio filtro, y cada término enlaza a su panel en la página Ontología.
 
 **Aprobar borradores definidos y anclados** lista cada borrador que tiene definición y está anclado; desmarque aquellos cuya definición no sea correcta, y apruebe el resto a la vez. Necesita la capacidad `glossary_rw` para ver el botón.
 
 ### Ver primero el impacto {: #seeing-the-impact-first }
 
-Aprobar, retirar y vincular un término cambian cada uno lo que alcanza datos. Antes de cualquiera de ellos, la página muestra lo que cambiaría la acción: cuántos términos pasan a estar anclados, ⏚ atenuados o no anclados, y a cuántas tablas ganan o pierden ruta los agentes. Por ejemplo, «Aprobar region ancla 3 términos y da a los agentes una ruta a 2 tablas más». **Aprobar** abre la vista previa con su botón de confirmación, **Retirar** la muestra bajo el sucesor que elija, y anclar una tabla en el formulario de edición la muestra bajo la tabla antes de guardar.
+Aprobar, retirar y vincular un término cambian cada uno lo que alcanza datos. Antes de cualquiera de ellos, la página muestra lo que cambiaría la acción: cuántos términos pasan a estar anclados, ⏚ atenuados o no anclados, y a cuántas tablas gana o pierde ruta la IA. Por ejemplo, «Aprobar region ancla 3 términos y da a la IA una ruta a 2 tablas más». **Aprobar** abre la vista previa con su botón de confirmación, **Retirar** la muestra bajo el sucesor que elija, y anclar una tabla en el formulario de edición la muestra bajo la tabla antes de guardar.
 
 **Editar** abre el término entero en un solo formulario. Guardar aplica todos los cambios juntos.
 

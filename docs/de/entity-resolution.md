@@ -101,7 +101,7 @@ Provisas Steuerung von Entitäten ist begrenzt. Sie umfasst die Regeln, die übe
 | [Aliasse](ontology.md#alias-columns) hinzufügen und Namen, die nie übereinstimmen | Die nächste Aktualisierung wendet sie an |
 | Einen Link oder einen ganzen Datensatz ausschließen | Er bleibt bei jeder Aktualisierung draußen, bis der Ausschluss aufgehoben wird |
 
-Der Reiter **Abgleich** der Entität listet ihre Ausschlüsse und hebt sie auf. Sie legen einen über die Admin-API an oder indem Sie eine Anfrage freigeben, die ein Agent über MCP gestellt hat.
+Der Reiter **Abgleich** der Entität listet ihre Ausschlüsse und hebt sie auf. Sie legen einen über die Admin-API an oder indem Sie eine Anfrage freigeben, die ein KI-Client über MCP gestellt hat.
 
 **Upgrade von 0.1.0-alpha.521 oder früher.** Diese Releases haben `hub_key` aus dem eigenen Wert des Datensatzes gebildet. Schlüssel sind jetzt zufällig, sodass eine Entscheidung, die gegen einen alten Schlüssel gespeichert wurde, keinem Datensatz entspricht, und Provisa löscht sie beim ersten Start nach dem Upgrade. Sie verlieren ausgeschlossene Links und Datensätze, ausgeschlossene Beziehungen zwischen Datensätzen und Entscheidungen darüber, wo ein Text einen Datensatz erwähnt. Was Sie ausgeschlossen hatten, kommt bei der nächsten Aktualisierung zurück. Notieren Sie vor dem Upgrade die Ausschlüsse auf dem Reiter **Abgleich** jeder Entität, und legen Sie sie danach erneut an.
 
@@ -336,9 +336,9 @@ Der Hub gehört zur Domäne Entitäten. Um über seine Datensätze zu berichten,
 
 **ERD anzeigen** auf der Seite Entitäten zeichnet Ihre Entitäten und die Beziehungen, die sie verbinden. Jede Entität ist ein Kasten für die Tabellen, die sie speisen, und die Schaltfläche am Kasten klappt ihn zu ihnen aus. Eine Tabelle, die nur auf eine Entität verweist, etwa eine Bestellung mit dem Schlüssel eines Kunden, bleibt außerhalb des Kastens, nur mit Umriss gezeichnet und durch eine gestrichelte Linie verbunden. Wählen Sie eine Entität, um ihre Datensätze und Quellen neben dem Diagramm zu öffnen. Siehe [Entitätskarte](ontology.md#entity-map).
 
-### Entitätswerkzeuge für Agenten {: #entity-tools-for-agents }
+### Entitätswerkzeuge für KI-Clients {: #entity-tools-for-ai-clients }
 
-Agenten erreichen Entitäten über den [MCP-Server](integrations.md#mcp-ai-agents), unter der eigenen Rolle des Aufrufers.
+KI-Clients erreichen Entitäten über den [MCP-Server](integrations.md#mcp-ai-agents), unter der eigenen Rolle des Aufrufers.
 
 | Werkzeug | Was es tut |
 | --- | --- |
@@ -350,4 +350,4 @@ Agenten erreichen Entitäten über den [MCP-Server](integrations.md#mcp-ai-agent
 | `request_entity_exclusion` | Bittet die Stewards der Entität, einen Link oder einen Datensatz auszuschließen |
 | `request_entity_grounding` | Bittet die Stewards einer Spalte, sie zu einer Quelle der Entität zu machen |
 
-Ein Agent kann eine Entität nicht ändern. Die letzten beiden Werkzeuge stellen Anfragen, und ein Steward entscheidet darüber.
+Ein KI-Client kann eine Entität nicht ändern. Die letzten beiden Werkzeuge stellen Anfragen, und ein Steward entscheidet darüber.

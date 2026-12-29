@@ -1013,7 +1013,7 @@ _TOOLS: list[Any] = [
             'semantic table.column references (e.g. "SUM(orders.amount) - SUM(orders.refunds)") '
             "— must parse under sqlglot and contain at least one aggregate function, or this "
             "fails. Fill in `ai_context` with what the metric MEANS and when to use it, not just "
-            "a repeat of the expression — it's the definition text other agents (and you, later) "
+            "a repeat of the expression — it's the definition text other AI clients (and you, later) "
             "read to select this metric by meaning. `visible_to` defaults to every role if "
             "omitted. `public` lists the metric in every domain, not only the domains it reads."
         ),

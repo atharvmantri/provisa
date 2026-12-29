@@ -47,8 +47,9 @@ case "${1:?a step}" in
   databases)
     # Not the job's services: when a job ends GitHub prints what its services logged, and PostgreSQL
     # logs each statement that fails, table names and all.
+    # The product's own image: its control plane needs pgvector.
     quietly start-postgres docker run -d --name beaver-postgres --shm-size=264m \
-      -e POSTGRES_PASSWORD="$PG_PASSWORD" -p "$PG_PORT:5432" postgres:16.4
+      -e POSTGRES_PASSWORD="$PG_PASSWORD" -p "$PG_PORT:5432" pgvector/pgvector:pg16-trixie
     quietly start-mysql docker run -d --name beaver-mysql \
       -e MYSQL_ROOT_PASSWORD="$MYSQL_PASSWORD" -p "$MYSQL_PORT:3306" mysql:8.4
     # Asked over TCP: the first start's temporary servers listen on their sockets alone.
@@ -81,6 +82,7 @@ get('beaverbench/beaver-table', 'beaver_db.zip', repo_type='dataset', local_dir=
     ;;
   questions)
     quietly pick "$PY" "$HERE/pick_questions.py" --beaver "$BEAVER" --dataset "$DATASET"
+    [ "$QUESTIONS" != 0 ] || exit 0 # a build alone asks none; that the trial's can be picked is checked
     # A smoke run asks the first of the five questions kept apart from the trial's.
     quietly smoke-questions "$PY" -c "import json
 folder, asked = '$BEAVER/data/$DATASET', int('$QUESTIONS')

@@ -564,7 +564,7 @@ Métricas se projetam dentro do campo raiz `_aggregate` como um bloco `metrics`.
 O texto da definição (`description`, `ai_context`) aparece na documentação de introspecção do GraphQL, então
 ferramentas cientes de esquema e geração de código o captam automaticamente.
 
-### MCP (agentes de IA) {: #mcp-ai-agents }
+### MCP (clientes de IA) {: #mcp-ai-agents }
 
 Duas ferramentas expõem métricas a clientes MCP:
 
@@ -573,7 +573,7 @@ Duas ferramentas expõem métricas a clientes MCP:
 - **`query_metric`.** Aceita um nome de métrica mais uma lista de dimensões e chama o caminho de
   SQL semântico do compilador, retornando o resultado agregado.
 
-Agentes que chamam `list_metrics` antes de construir uma consulta selecionam uma métrica governada pelo nome
+Clientes de IA que chamam `list_metrics` antes de construir uma consulta selecionam uma métrica governada pelo nome
 em vez de escrever SQL de agregação manualmente. O campo `ai_context` é o lugar para colocar o
 texto de definição que orienta a seleção correta.
 
