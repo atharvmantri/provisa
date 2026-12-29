@@ -836,6 +836,9 @@ class _DockerServiceManager:
             # this session has not given back yet.
             release_stack_slot()
 
+    # Last of the session's ends: a session stopped inside a module (tests/lane_budget.py, Ctrl-C)
+    # ends that module's fixtures in pytest's own sessionfinish, and they still use the stack.
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session, exitstatus):  # pyright: ignore
         if not _needs_shared_stack(session.items):
             return  # no stack was provisioned (collection_finish returned early)

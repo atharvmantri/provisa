@@ -12,6 +12,7 @@
 
 import type { CommandHints, KnownHints } from "./actions";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -324,20 +325,29 @@ export function fetchAgentApproval(name: string): Promise<AgentApprovalState> {
 }
 
 export function giveAgentApproval(name: string, text: string): Promise<AgentApprovalState> {
-  return call("Agent approval", `agents/${at(name)}/approval`, "PUT", { text });
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "PUT", { text }),
+  );
 }
 
 export function withdrawAgentApproval(name: string): Promise<AgentApprovalState> {
-  return call("Agent approval", `agents/${at(name)}/approval`, "DELETE");
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "DELETE"),
+  );
 }
 
-/** Answer a question that waits: have its change made, or dismiss it. */
+/** Answer a question that waits: have its change made, or dismiss it. The change may be a command
+ * that registers, changes or removes a served table. */
 export function answerAgentQuestion(
   name: string,
   id: string,
   run: boolean,
 ): Promise<AgentApprovalState> {
-  return call("Agent question", `agents/${at(name)}/questions/${at(id)}`, "POST", { run });
+  return changesTables(
+    call<AgentApprovalState>("Agent question", `agents/${at(name)}/questions/${at(id)}`, "POST", {
+      run,
+    }),
+  );
 }
 
 /** The definitions of the domains the caller may define agents in, and the shipped agent's. */
