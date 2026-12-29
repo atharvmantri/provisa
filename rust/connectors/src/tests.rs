@@ -233,3 +233,21 @@ fn a_document_that_is_not_an_openapi_sources_is_refused() {
         "source type \"odata\" is not one served"
     );
 }
+
+#[test]
+fn an_address_is_at_the_sources_own_server_by_its_scheme_host_and_port() {
+    let source = Url::parse("https://api.test/v1").unwrap();
+    let own = |address: &str| source.same_server(&Url::parse(address).unwrap());
+    assert!(own("https://api.test/v2?p=2"));
+    assert!(own("https://API.test:443/"));
+    for elsewhere in [
+        "https://other.test/v1",
+        "https://api.test:8443/v1",
+        "http://api.test/v1",
+        "http://api.test:443/v1",
+        "https://api.test@other.test/v1",
+        "/v1",
+    ] {
+        assert!(!own(elsewhere), "{elsewhere}");
+    }
+}

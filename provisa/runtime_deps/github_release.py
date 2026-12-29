@@ -50,6 +50,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.security.next_address import headers_for
 from provisa.security.redaction import note_live_credential
 
 API = "https://api.github.com"
@@ -119,13 +120,15 @@ class ReleaseAsset:
         return cls(f"{owner}/{repo}", unquote(tag), unquote(name))
 
 
-def _headers(accept: str) -> dict[str, str]:
+def _headers(accept: str, url: str) -> dict[str, str]:
+    """A request's headers to ``url``, an address the API may have answered: ``GITHUB_TOKEN`` is
+    sent to the API alone."""
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
     token = os.environ.get("GITHUB_TOKEN")
     if token:
         note_live_credential("env:GITHUB_TOKEN", token, platform=True)
         headers["Authorization"] = f"Bearer {token}"
-    return headers
+    return headers_for(API, url, headers)
 
 
 def _refused(response: httpx.Response, what: str) -> ReleaseAssetHTTPError:
@@ -162,7 +165,7 @@ def _get(http: httpx.Client, url: str) -> httpx.Response:
     pauses = _gateway_pauses()
     while True:
         response = http.get(
-            url, headers=_headers("application/vnd.github+json"), timeout=LISTING_TIMEOUT
+            url, headers=_headers("application/vnd.github+json", url), timeout=LISTING_TIMEOUT
         )
         if response.status_code not in GATEWAY_STATUSES:
             return response
@@ -223,7 +226,7 @@ def _open(asset: ReleaseAsset) -> Iterator[httpx.Response]:
         while True:
             # httpx drops the Authorization header on the redirect to the asset host (another origin).
             with http.stream(
-                "GET", api_url, headers=_headers("application/octet-stream")
+                "GET", api_url, headers=_headers("application/octet-stream", api_url)
             ) as response:
                 if response.status_code == HTTPStatus.OK:
                     yield response

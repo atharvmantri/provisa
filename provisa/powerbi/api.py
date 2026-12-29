@@ -39,6 +39,7 @@ from typing import Any
 import httpx
 
 from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security.next_address import headers_for
 from provisa.security.redaction import note_token_answer
 
 #: The Power BI REST API's scope, and the Fabric REST API's.
@@ -100,7 +101,8 @@ def _checked(resp: httpx.Response, what: str) -> httpx.Response:
 
 
 async def token(client: httpx.AsyncClient, settings: Settings, scope: str) -> str:
-    """A bearer token for the service principal, for ``scope``."""
+    """A bearer token for the service principal, for ``scope``. The request, whose body holds the
+    client secret, follows no redirect."""
     resp = await client.post(
         settings.token_url,
         data={
@@ -109,7 +111,13 @@ async def token(client: httpx.AsyncClient, settings: Settings, scope: str) -> st
             "client_secret": settings.client_secret,
             "scope": scope,
         },
+        follow_redirects=False,
     )
+    if resp.is_redirect:
+        raise PowerBIRefused(
+            f"the service principal's sign-in at {shown_address(settings.token_url)} answered "
+            f"{resp.status_code}, a redirect, which is not followed"
+        )
     body = _checked(resp, "the service principal's sign-in").json()
     if "access_token" not in body:
         raise PowerBIRefused("the service principal's sign-in answered no access_token")
@@ -205,13 +213,16 @@ async def definition(
     if "Location" not in resp.headers:
         raise PowerBIRefused(f"{what} answered {resp.status_code} with no Location")
     location = resp.headers["Location"]
+    at_operation = headers_for(settings.fabric_url, location, headers)
     wait = _retry_after(resp)
     for _ in range(POLLS):
         await pause(wait)
-        state = _checked(await client.get(location, headers=headers), what)
+        state = _checked(await client.get(location, headers=at_operation), what)
         status = state.json()["status"]
         if status == "Succeeded":
-            return _checked(await client.get(f"{location}/result", headers=headers), what).json()
+            return _checked(
+                await client.get(f"{location}/result", headers=at_operation), what
+            ).json()
         if status not in ("NotStarted", "Running"):
             raise PowerBIRefused(f"{what} ended {status}: {state.text}")
         wait = _retry_after(state)
@@ -248,7 +259,10 @@ async def activity(
             if page.get("lastResultSet") is True or following is None:
                 break
             page = _checked(
-                await client.get(following, headers=headers), f"the activity log from {start}"
+                await client.get(
+                    following, headers=headers_for(settings.api_url, following, headers)
+                ),
+                f"the activity log from {start}",
             ).json()
     return events
 

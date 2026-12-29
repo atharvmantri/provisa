@@ -171,6 +171,7 @@ async def catalog_services(
     import httpx
 
     from provisa.odata_source.reader import ODataError, _page, with_params
+    from provisa.security.next_address import headers_for
 
     params = brand.params(client)
     url = with_params(f"{system_url.rstrip('/')}{brand.catalog_path}?$format=json", params)
@@ -183,7 +184,7 @@ async def catalog_services(
                 raise ODataError(
                     f"{brand.label}: the catalog lists more than {max_pages} pages of services"
                 )
-            resp = await http.get(url, headers=asked)
+            resp = await http.get(url, headers=headers_for(system_url, url, asked))
             pages += 1
             if resp.status_code >= 400:
                 try:

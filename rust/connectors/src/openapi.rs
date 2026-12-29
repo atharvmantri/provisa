@@ -385,10 +385,17 @@ impl Source {
         call: &Prepared,
         url: &str,
     ) -> Result<Answer, Raised> {
+        // A next page's address is the answer's: elsewhere, the credential does not go with it.
+        let elsewhere = !Url::parse(&call.url)?.same_server(&Url::parse(url)?);
+        let headers = if elsewhere {
+            call.headers.without_secrets()
+        } else {
+            call.headers.clone()
+        };
         for attempt in 1.. {
             let url = Url::parse(url)?.with_params(&call.params)?;
             let answer = client
-                .request(method, url, &call.headers, call.body.as_ref())
+                .request(method, url, &headers, call.body.as_ref())
                 .await?;
             if answer.status == 404 {
                 let shown = shown_address(&answer.url.to_string());

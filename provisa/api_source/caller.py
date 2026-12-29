@@ -27,6 +27,7 @@ import httpx
 from provisa.api_source.models import ApiEndpoint
 from provisa.core.paging import PaginationConfig, PaginationType
 from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security.next_address import headers_for
 
 if TYPE_CHECKING:
     from provisa.core.auth_models import ApiAuthOAuth2ClientCredentials
@@ -288,7 +289,7 @@ async def _pages(
                 endpoint.method,
                 next_url,
                 params,
-                headers,
+                headers_for(url, next_url, headers),
                 json_body=body,
                 form_body=form_body,
                 timeout=timeout,

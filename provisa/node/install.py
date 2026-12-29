@@ -64,6 +64,7 @@ from provisa.codesource.install import (
     run_command,
 )
 from provisa.core.package_registries import NPM, Resolved
+from provisa.security.next_address import headers_for
 
 #: The registry an npm package comes from when the organisation names none for it.
 NPM_PUBLIC = "https://registry.npmjs.org/"
@@ -207,10 +208,8 @@ def fetch_npm(
             f"{base} gives {code.package}@{code.version} no tarball integrity to check",
             package=code.package,
         )
-    # The credential goes only to the registry's own host.
-    same_host = registry is not None and urlsplit(tarball).netloc == urlsplit(base).netloc
-    auth = {"Authorization": headers["Authorization"]} if same_host else {}
-    data = get(http, tarball, auth, ca_bundle)
+    signed = {} if registry is None else {"Authorization": headers["Authorization"]}
+    data = get(http, tarball, headers_for(base, tarball, signed), ca_bundle)
     if not _integrity_ok(data, integrity):
         raise BundleRefused(
             "integrity_mismatch",

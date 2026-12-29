@@ -21,7 +21,7 @@ use crate::http::{Body, Client, Headers, Wording};
 use crate::python::{self, Raised};
 use crate::rows::BATCH;
 use crate::secret::{self, Asked};
-use crate::url::Url;
+use crate::url::{shown_address, Url};
 use crate::value::{self, dumps, Form, Value};
 
 /// How long one request to the coordinator may take (a page waits on the query: Trino answers
@@ -190,18 +190,19 @@ impl Source {
                     .ok_or_else(|| Raised::value(format!("{name} has no column {}", field.name())))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let start = Url::parse(&format!(
+            "{}/v1/statement",
+            self.server.trim_end_matches('/')
+        ))?;
         let query = Query {
             client: Client::new(LIMIT, Wording::Async, &self.user_agent),
             user_agent: self.user_agent.clone(),
             headers: self.headers(asked).await?,
             schema,
             decodings,
+            start: start.clone(),
             next: None,
         };
-        let start = Url::parse(&format!(
-            "{}/v1/statement",
-            self.server.trim_end_matches('/')
-        ))?;
         let (sent, received) = mpsc::channel(WAITING);
         tokio::spawn(query.run(start, statement, sent));
         Ok(received)
@@ -216,7 +217,9 @@ struct Query {
     headers: Headers,
     schema: Arc<Schema>,
     decodings: Vec<Decoding>,
-    next: Option<String>,
+    /// Where its statement is posted: the coordinator's own address.
+    start: Url,
+    next: Option<Url>,
 }
 
 impl Drop for Query {
@@ -226,12 +229,9 @@ impl Drop for Query {
         };
         let (headers, user_agent) = (self.headers.clone(), self.user_agent.clone());
         tokio::spawn(async move {
-            let Ok(url) = Url::parse(&next) else {
-                return;
-            };
             let mut client = Client::new(LIMIT, Wording::Async, &user_agent);
             // The query's end on the coordinator: nothing waits on its answer.
-            let _ = client.request("DELETE", url, &headers, None).await;
+            let _ = client.request("DELETE", next, &headers, None).await;
         });
     }
 }
@@ -260,10 +260,15 @@ impl Query {
                 }
             };
             let read = self.page(&page);
-            let next = page
-                .get("nextUri")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+            let next = page.get("nextUri").and_then(Value::as_str);
+            let next = match next.map(|next| self.own(next)).transpose() {
+                Ok(next) => next,
+                Err(raised) => {
+                    self.next = None; // nothing is sent there, the cancelling DELETE included
+                    let _ = sent.send(Err(raised)).await;
+                    return;
+                }
+            };
             self.next.clone_from(&next);
             for batch in read {
                 let failed = batch.is_err();
@@ -271,15 +276,8 @@ impl Query {
                     return; // the call is gone, or this page failed: the query is cancelled
                 }
             }
-            let Some(next) = next else {
+            let Some(url) = next else {
                 return;
-            };
-            let url = match Url::parse(&next) {
-                Ok(url) => url,
-                Err(raised) => {
-                    let _ = sent.send(Err(raised)).await;
-                    return;
-                }
             };
             // A call cancelled while its next page is awaited cancels the query at once.
             asked = tokio::select! {
@@ -287,6 +285,26 @@ impl Query {
                 () = sent.closed() => return,
             };
         }
+    }
+
+    /// The page `next` names, refused by name when it is not at the coordinator's own address:
+    /// the password goes with every request.
+    fn own(&self, next: &str) -> Result<Url, Raised> {
+        let url = Url::parse(next)?;
+        if self.start.same_server(&url) {
+            return Ok(url);
+        }
+        Err(Raised::new(
+            "NextPageRefused",
+            format!(
+                "the Trino source at {}://{} names its next page at another address, {}, which is not \
+                 followed; behind a proxy, a coordinator names its own with \
+                 http-server.process-forwarded=true",
+                self.start.scheme,
+                self.start.netloc(),
+                shown_address(next)
+            ),
+        ))
     }
 
     /// One request of the query, asked again while the coordinator says it is busy; its answer

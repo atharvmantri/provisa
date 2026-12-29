@@ -317,6 +317,14 @@ impl Url {
             .unwrap_or(80)
     }
 
+    /// Whether `other`, an address an answer gave, is at this one's own server: its scheme, host
+    /// and port. A source's credential goes to no other (provisa/security/next_address.py's rule).
+    pub fn same_server(&self, other: &Self) -> bool {
+        self.scheme == other.scheme
+            && self.host == other.host
+            && self.reached_port() == other.reached_port()
+    }
+
     /// What a request asks for: the path and query.
     pub fn target(&self) -> String {
         let path = if self.path.is_empty() {

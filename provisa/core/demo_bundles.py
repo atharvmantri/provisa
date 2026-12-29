@@ -43,6 +43,7 @@ from pathlib import Path
 
 import httpx
 
+from provisa.security.next_address import same_server
 from provisa.security.redaction import note_live_credential
 
 ARTIFACT_TYPE = "application/vnd.provisa.demo-bundle.v1"
@@ -292,6 +293,10 @@ class Registry:
 
     def _request(self, method: str, url: str, scope: str, **kw) -> httpx.Response:
         headers = dict(kw.pop("headers", {}))
+        # An address an answer gave that is not the registry's own server's is sent no sign-in,
+        # and its challenge is not answered.
+        if not same_server(self.origin, url):
+            return self.client.request(method, url, headers=headers, **kw)
         if scope in self._tokens:
             headers["Authorization"] = f"Bearer {self._tokens[scope]}"
         response = self.client.request(method, url, headers=headers, **kw)
@@ -307,11 +312,14 @@ class Registry:
             raise BundleError(
                 f"{self.origin} asked for credentials it does not name: {challenge!r}"
             )
+        realm = fields["realm"]
+        if self.origin.startswith("https://") and httpx.URL(realm).scheme != "https":
+            raise BundleError(f"{self.origin} names a sign-in that is not over https: {realm}")
         params = {"scope": scope}
         if "service" in fields:
             params["service"] = fields["service"]
         auth = httpx.BasicAuth(*self.credentials) if self.credentials else None
-        response = self.client.get(fields["realm"], params=params, auth=auth)
+        response = self.client.get(realm, params=params, auth=auth, follow_redirects=False)
         _ok(response, f"a token for {scope}")
         body = response.json()
         return note_live_credential(

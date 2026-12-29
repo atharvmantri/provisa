@@ -394,6 +394,8 @@ async def read(
     docstring)."""
     import httpx
 
+    from provisa.security.next_address import headers_for
+
     edm = dict(columns)
     rows: list[dict] = []
     matched = 0
@@ -406,7 +408,7 @@ async def read(
         while True:
             if pages == max_pages:
                 raise ReadBoundReached(table, max_pages, len(rows))
-            body = await _get(client, url, headers, table)
+            body = await _get(client, url, headers_for(request.url, url, headers), table)
             pages += 1
             page, next_link = _page(body, v2, table)
             fingerprint = json.dumps(page[:1], sort_keys=True, default=str) + str(len(page))

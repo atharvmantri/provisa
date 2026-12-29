@@ -42,6 +42,7 @@ from typing import Any
 
 import httpx
 
+from provisa.security.next_address import same_server
 from provisa.security.redaction import note_live_credential
 
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -338,9 +339,11 @@ class Registry:
         realm = params.pop("realm", None)
         if realm is None:
             raise ImageRefused(f"{self.host} asked for a sign-in it does not describe: {challenge}")
+        if httpx.URL(realm).scheme != "https":
+            raise ImageRefused(f"{self.host} names a sign-in that is not over https: {realm}")
         params["scope"] = scope
         auth = (self.username, self.password) if self.username and self.password else None
-        answered = client.get(realm, params=params, auth=auth)
+        answered = client.get(realm, params=params, auth=auth, follow_redirects=False)
         if answered.status_code != 200:
             raise ImageRefused(
                 f"{self.host} refused the sign-in for {scope}: HTTP {answered.status_code} "
@@ -357,8 +360,11 @@ class Registry:
         self, method: str, url: str, scope: str, *, headers: dict | None = None, **kw: Any
     ) -> httpx.Response:
         """``method`` ``url``, signed in for ``scope`` (a bearer token on the registry's challenge,
-        or basic sign-in where the registry asks for that)."""
+        or basic sign-in where the registry asks for that). An address the registry's answer gave
+        that is not its own server's is sent no sign-in, and its challenge is not answered."""
         with self._client() as client:
+            if not same_server(self.base, url):
+                return client.request(method, url, headers=dict(headers or {}), **kw)
             sent = dict(headers or {})
             if scope in self._tokens:
                 sent["Authorization"] = f"Bearer {self._tokens[scope]}"

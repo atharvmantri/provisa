@@ -55,6 +55,7 @@ from provisa.api.metadata_export.atlas import PURVIEW_SCOPE, AtlasExport
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
+from provisa.security.next_address import headers_for
 from provisa.security.redaction import note_token_answer
 
 if TYPE_CHECKING:
@@ -294,7 +295,8 @@ class PurviewExport(AtlasExport):  # REQ-2118
             items.extend(page.get("value", []))
             if not page.get("nextLink"):
                 return items
-            response = await client.get(page["nextLink"], headers=headers)
+            following = page["nextLink"]
+            response = await client.get(following, headers=headers_for(url, following, headers))
 
     async def _domains(self, client: httpx.AsyncClient, headers: dict) -> dict[str, str]:
         """Each governance domain's id, by name."""

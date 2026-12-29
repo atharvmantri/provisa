@@ -297,6 +297,21 @@ def test_a_read_left_before_its_last_page_cancels_the_query(read):
     assert deletes and deletes[0].startswith("/v1/statement/executing/q1/")
 
 
+@pytest.mark.parametrize("last", [True, False])
+def test_a_next_page_at_another_address_is_refused_by_name(read, last):
+    """The other address is sent nothing: no read, and no cancelling DELETE."""
+    with coordinator() as served, coordinator() as other:
+        other.pages = [(200, _page(other, 9, [[2]], ["id"], last=True))]
+        away = {**_page(served, 1, [[1]], ["id"], last=True), "nextUri": f"{other.url}/v1/q1/1"}
+        first = (200, _page(served, 1, [], ["id"], last=False))
+        served.pages = [(200, away)] if last else [first, (200, away)]
+        with pytest.raises(w.CodeFailed) as failed:
+            list(read(served, "${secret:trino}").rows(columns=["id"]))
+        assert not other.deleted.wait(0.5)
+    assert f"{other.url}/v1/q1/1" in str(failed.value) and served.url in str(failed.value)
+    assert other.requests == []
+
+
 def test_the_tables_are_discovered_from_information_schema_page_by_page():
     import asyncio
 

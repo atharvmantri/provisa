@@ -55,6 +55,16 @@ impl Headers {
         }
     }
 
+    /// What of these a request to another server than the source's carries: those that say no
+    /// secret.
+    pub fn without_secrets(&self) -> Self {
+        let kept = |name: &str| {
+            ["accept", "accept-encoding", "content-type", "user-agent"]
+                .contains(&name.to_ascii_lowercase().as_str())
+        };
+        Self(self.0.iter().filter(|(n, _)| kept(n)).cloned().collect())
+    }
+
     fn has(&self, name: &str) -> bool {
         self.0.iter().any(|(n, _)| n.eq_ignore_ascii_case(name))
     }
