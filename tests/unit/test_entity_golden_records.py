@@ -255,14 +255,12 @@ async def _register_view(**kw: Any) -> None:
 async def test_a_view_may_take_the_name_its_entitys_hub_is_served_under(adopting):
     """The hub is ``entities.party``, stored under a name of its own: crm holds no party."""
     hub = served.hub_table("party")
-    await _register_view(
-        domain_id=hub.domain_id,
-        schema_name=hub.schema_name,
-        table_name=hub.table_name,
-        alias=hub.alias,
-        # The hub is built from its sources: it does not read itself.
-        view_sql="SELECT c.id AS hub_key FROM crm.customers AS c",
-    )
+    async with appmod.state.model_db.acquire() as conn:
+        held = await table_repo.get_by_name(
+            conn, DERIVED_SOURCE_ID, hub.schema_name, hub.table_name
+        )
+    assert held is not None, "creating the entity registers its hub"
+    assert (held["domain_id"], held["alias"]) == ("entities", "party")
     made = await _adopt({**_BODY, "table_name": "party"})
     assert (made["domain_id"], made["table_name"]) == ("crm", "party")
 

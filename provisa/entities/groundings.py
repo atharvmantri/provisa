@@ -208,7 +208,10 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
       its own tables). On a reference table its own Class term's groundings (its key, its name)
       are the entity's too.
 
-    A grounding of a term of another entity's closure is that entity's, never this one's."""
+    A grounding of a term of another entity's closure is that entity's, never this one's. A table
+    read from the hub of this entity, or of a kind of it, is neither kind of table, whatever its
+    class term is: golden records adopted under the entity's own name are of its Class (REQ-2141),
+    and are built from its sources (:func:`_own_hub_terms`)."""
     closure = set(await kind_of_closure(conn, term_id))
     others = await _other_entity_terms(conn, term_id) - closure
     classes = {
@@ -221,6 +224,7 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     }
     class_terms = {c for c in classes.values() if c is not None}
     own = {t for t, c in classes.items() if c in closure}
+    own -= await _built_from(conn, own, closure)
     refs = (
         await conn.execute_core(
             select(
@@ -260,11 +264,13 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     # groundings (each traced for the hubs it reads, term_groundings), which a start paid for
     # every entity declared.
     if not key_spaces:
+        related -= await _built_from(conn, related, closure)
         return on_own + await _groundings_on(conn, pairs, related)
     rows = await _groundings_on(conn, pairs, reference)
     related |= {
         g["table_id"] for g in rows if g["role"] == "identifier" and g["key_space"] in key_spaces
     }
+    related -= await _built_from(conn, related, closure)
     return on_own + [g for g in rows if g["table_id"] in related]
 
 
@@ -394,6 +400,11 @@ def _as_computed(row: dict, computed: "ComputedRead | None") -> dict:
         "data_type": computed.data_type,
         "formula": computed.expression,
     }
+
+
+async def _built_from(conn: "Connection", table_ids: "set[int]", closure: "set[int]") -> set[int]:
+    """Those of ``table_ids`` that read the hub of an entity whose term is in ``closure``."""
+    return {t for t, terms in (await _own_hub_terms(conn, table_ids)).items() if terms & closure}
 
 
 async def _own_hub_terms(conn: "Connection", table_ids: "set[int]") -> dict[int, set[int]]:
