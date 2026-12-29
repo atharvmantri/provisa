@@ -2532,6 +2532,12 @@ def _alias_of(item: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsag
     return _folded(item.this) if isinstance(item.args.get("this"), exp.Identifier) else ""
 
 
+def _alike(item: exp.Expr, alias: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether an engine that compares names without letter case, as DuckDB does, may read ``item``
+    by ``alias``."""
+    return _alias_of(item).lower() == alias.lower()
+
+
 class _Scope(NamedTuple):  # REQ-039
     """One SELECT around a reference: its FROM items the reference may read, as PostgreSQL shows
     them to it, and those beside them it may not (a derived table does not see the items it stands
@@ -2791,11 +2797,13 @@ def _starred_columns(
                 continue
             named.append(frozenset(anew[n] for n in names if n in anew) or names)
             several |= names & spread
+            if names & (spread | (given.several & anew.keys())):
+                whole = False  # more columns than one, or one whose other name it may keep
         several |= {anew.get(n, n) for n in given.several - less}
         whole = whole and given.whole
     if not whole:  # DuckDB renames no column that is not there, and says nothing of it
         several |= {new for *_, new in renamed if frozenset({new}) not in named}
-    return Columns(tuple(named), whole and not several, several=frozenset(several))
+    return Columns(tuple(named), whole, several=frozenset(several))
 
 
 def _starred_name(column: exp.Expr) -> tuple[str, str]:  # pyright: ignore[reportPrivateImportUsage]
@@ -3095,8 +3103,7 @@ def _read_of_item(tree: exp.Expr, col: exp.Column, item: exp.Expr, *, stored: bo
     if not called:
         item.set("alias", exp.TableAlias(this=exp.to_identifier(_free_alias(tree, "q"))))
     elif called.lower() == ITEMS_NAME or any(
-        i is not item
-        and (_alias_of(i).lower() == called.lower() or _has_column(i, called) is not False)
+        i is not item and (_alike(i, called) or _has_column(i, called) is not False)
         for s in _scopes(col)
         for i in (*s.seen, *s.beside)
     ):
@@ -3353,7 +3360,7 @@ def _write_fields_back(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivate
     for read in list(tree.find_all(exp.Dot)):
         if read.meta.get(_STAR_OF_FIELDS):
             column = read.this.this
-            if isinstance(column, exp.Column) and not column.args.get("table"):
+            if isinstance(column, exp.Column) and _read_bare(column):
                 read.replace(exp.Column(this=read.expression, table=column.this))
             continue
         column = _written_field_column(read)
@@ -3373,6 +3380,16 @@ def _write_fields_back(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivate
                 **dict(zip(("this", "table", "db", "catalog"), reversed(names), strict=False))
             )
         )
+
+
+def _read_bare(column: exp.Column) -> bool:
+    """Whether the fields of ``column`` are read by its bare name: it has no other, or DuckDB, which
+    takes one name alone before a star, surely finds it in the item it is named by."""
+    table = column.args.get("table")
+    if table is None:
+        return True
+    item = _item_named(column, _folded(table))
+    return item is not None and _relation(item) is None and _has_column(item, column.name) is True
 
 
 def _written_field_column(field: exp.Expr) -> exp.Column | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -3526,9 +3543,7 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
     if not held:
         nearer, others = others, [i for s in scopes for i in (*s.seen, *s.beside)]
         farther = [i for i in others if not any(i is n for n in (item, *nearer))]
-        same = [
-            i for i in farther if _alias_of(i) == alias and _has_column(i, col.name) is not False
-        ]
+        same = [i for i in farther if _alike(i, alias) and _has_column(i, col.name) is not False]
         hiding = next((i for i in same if _shows_hidden(col, i)), None)
         if hiding is not None:
             return hiding
@@ -3540,9 +3555,7 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
                 _written_field_column(d) is col for d in _enclosing(col, exp.Paren, exp.Dot)
             )
             return None if written else item  # _write_fields_back
-    elsewhere = any(
-        (i is not item and _alias_of(i) == alias) or _may_have(i, alias) for i in others
-    )
+    elsewhere = any((i is not item and _alike(i, alias)) or _may_have(i, alias) for i in others)
     return item if elsewhere and not _alias_kept(col, item, alias) else None
 
 
@@ -3712,9 +3725,9 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             _keep_output_name(col, identifier)
     for col, found in alone:
         alias = _alias_of(found.item)
-        if any(
-            _alias_of(i) == alias or _may_have(i, alias) for i in found.nearer
-        ) and not _alias_kept(col, found.item, alias):
+        if any(_alike(i, alias) or _may_have(i, alias) for i in found.nearer) and not _alias_kept(
+            col, found.item, alias
+        ):
             _own_alias(tree, found.item, stored=stored)
         col.set("table", exp.to_identifier(_alias_of(found.item), quoted=True))
     alone_there = {
@@ -3780,8 +3793,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
                 continue  # a column of that name, not the row
         item, others, _ = named
         if any(
-            _alias_of(i).lower() == name.lower() or _has_column(i, name) is not False
-            for i in others
+            _alike(i, name) or _has_column(i, name) is not False for i in others
         ) and not _alias_kept(col, item, name, stars=False):
             # DuckDB shows a subquery the items before it: ``c.pay`` would be the field of a
             # column ``c`` of one.

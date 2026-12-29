@@ -171,6 +171,10 @@ _BODIES = {
         f'SELECT (SELECT title FROM {_FIELDS}) AS a FROM s.dept "Z"',
         "on_duckdb",
     ),
+    "one of another letter case, by which the name is qualified": (
+        f'SELECT (SELECT z.title FROM {_FIELDS}) AS a FROM s.dept "Z"',
+        "on_duckdb",
+    ),
     "one of another letter case, of a renaming star": (
         "SELECT (SELECT title FROM (SELECT * RENAME (o AS title) FROM "
         '(SELECT unnest(struct_pack(k := 1)) AS o) y) z) AS a FROM s.dept "Z"',
