@@ -542,6 +542,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   key: "type",
                   label: t("entitiesPage.foundNames.columnType"),
                   sortValue: (n) => t(`entityTextScan.type.${typeOf(n)}`),
+                  groupValue: (n) => t(`entityTextScan.type.${typeOf(n)}`),
                 },
                 {
                   key: "state",
@@ -553,6 +554,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   key: "resolved",
                   label: t("entitiesPage.foundNames.columnResolved"),
                   sortValue: resolvedOf,
+                  groupValue: resolvedOf,
                 },
                 {
                   key: "confidence",

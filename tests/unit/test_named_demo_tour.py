@@ -234,10 +234,16 @@ def entity_schema_rows(
         for table_id, columns in column_types.items()
         for c in columns
     }
+    # REQ-2378: a computed column is grounded as a stored one is; the demos' are all text.
+    for t in config["tables"]:
+        for c in t.get("computed_columns") or []:
+            types[(by_name[config_table_name(t)]["id"], c["name"])] = "varchar"
     kinds_of = _kinds_of(config)
     sources = []
     for name, block in declared.items():
         for g in block.groundings:
+            if g.role == "withdrawn":  # REQ-2281 (amended 2026-12-08): Not a source
+                continue
             row = by_name.get(g.table)
             assert row is not None, f"entity {name!r}: no table {g.table!r}"
             data_type = types.get((row["id"], g.column))

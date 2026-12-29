@@ -4228,6 +4228,7 @@ class _TwoStepWrite:  # REQ-2001
     target_source: str
     read: Any = None  # the plan of its read
     batch: int = 500
+    params: list | None = None  # the values the statement's own ``$n`` bind
 
     @property
     def merge(self) -> bool:
@@ -4250,12 +4251,22 @@ class _TwoStepWrite:  # REQ-2001
             return split_read(tree, using.this)
         return split_read(tree, exp.select("*").from_(using.copy()))
 
-    def write(self) -> Any:
-        """A copy of the governed write its rows are written by: no WITH, which its read alone
-        reads."""
+    def write(self) -> tuple[Any, list]:
+        """A copy of the governed write its rows are written by, and the statement's values its
+        ``$1``..``$k`` bind (an ON, a WHEN, an ON CONFLICT names them): the rows read are bound
+        after those. It has no WITH and no read of its own -- a MERGE's USING is its alias alone,
+        an INSERT has no source -- until the rows read stand there."""
+        import sqlglot.expressions as exp
+
+        from provisa.codesource.columns_stage import own_params
+
         statement = self.template.copy()
         statement.set("with_", None)
-        return statement
+        if self.merge:
+            statement.set("using", exp.Table(this=_ident(statement.args["using"].alias_or_name)))
+        else:
+            statement.set("expression", None)
+        return own_params(statement, self.params or [])
 
 
 #: The most values a MERGE written in two steps binds: its rows are one statement on the target,
@@ -4323,13 +4334,20 @@ async def _two_step_plan(
 ) -> "_Plan":
     """The plan of a write in two steps: its governed read routed as any read, and the
     statement's own record (one audit row, one after-write for its target)."""
+    from provisa.codesource.columns_stage import own_params
     from provisa.transpiler.router import Route
 
-    read_governed = _step(
-        governed, two.read_query(two.template), parsed=two.read_query(governed.parsed), memo={}
-    )
+    # The statement's values, sent with it or given by its comment: its read and its write are
+    # each given those they name. ``parsed`` is numbered as the read it is the statement of.
+    two.params = params if params is not None else governed.comment_params
+    asked, parsed = two.read_query(two.template), two.read_query(governed.parsed)
+    given = None
+    if two.params is not None:
+        asked, given = own_params(asked, two.params)
+        parsed, _ = own_params(parsed, two.params)
+    read_governed = _step(governed, asked, parsed=parsed, comment_params=None, memo={})
     read = await route_governed(
-        read_governed, params=params, as_of=as_of, approval_asked=approval_asked
+        read_governed, params=given, as_of=as_of, approval_asked=approval_asked
     )
     read.audit = None  # the statement's one record is the write's
     read.embedded = governed.memo.get("embed")  # REQ-2002: its rows' texts, embedded once read
@@ -4752,33 +4770,81 @@ async def _keyed_write_plan(
 async def _run_keyed_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-039
     """Read the keys and new values, then write by key through the target's write route: the
     affected count, and the served, masked columns of the rows written when the write returns
-    them."""
+    them. The writes and the statement's query over the rows they return are one transaction on
+    the target's source (:func:`_write_together`): a query that fails leaves nothing written."""
     from provisa.codesource.columns_stage import own_params
     from provisa.pgwire.keyed_writes import answer, check_values, writes
 
     two, read, route_write = plan.keyed_write
     check_values(two, plan.exec_params)  # refused before anything is written
     rows = (await _step_rows(plan, read, state)).rows if read else None
-    written = 0
-    returned: list = []
-    for statement, values in writes(two, rows):
-        # A write by key binds the values it was given; a write needing no key read is the
-        # statement's own, binding those of the statement's it names (the query over the rows it
-        # returns binds its own).
+    routed: list[_Plan] = []
+    for statement, values in writes(two, rows, plan.exec_params):
+        # A write by key binds the values it was given, the statement's own it names among them;
+        # a write needing no key read is the statement's own, binding those of the statement's it
+        # names (the query over the rows it returns binds its own).
         given: list | None = values
         if two.read is None:
             given = plan.exec_params
             if given is not None:
                 statement, given = own_params(statement, given)
-        write = await route_write(statement, given)
-        result = await _run_plan_terminal(write, state)
-        returned.extend(result.rows)
-        # The write's count, as pgwire's command tag reads it (server._write_tag).
-        written += result.rowcount if result.rowcount is not None else len(result.rows)
-    # The statement's answer over the rows written: its own query over them, where it reads them
-    # in one (keyed_writes.answer, REQ-039).
-    names, answered = answer(two, returned, plan.exec_params, rows)
-    return QueryResult(rows=answered, column_names=names, rowcount=written)
+        routed.append(await route_write(statement, given))
+
+    def answered(results: list[QueryResult]) -> QueryResult:
+        returned = [row for result in results for row in result.rows]
+        # The writes' count, as pgwire's command tag reads it (server._write_tag).
+        written = sum(len(r.rows) if r.rowcount is None else r.rowcount for r in results)
+        # The statement's answer over the rows written: its own query over them, where it reads
+        # them in one (keyed_writes.answer, REQ-039).
+        names, over = answer(two, returned, plan.exec_params, rows)
+        return QueryResult(rows=over, column_names=names, rowcount=written)
+
+    # One write whose rows are the answer is whole as its source runs it.
+    alone = len(routed) <= 1 and two.over is None
+    if not alone and routed and await _on_one_driver(routed, state):
+        return await _write_together(routed, answered, state)
+    return answered([await _run_plan_terminal(write, state) for write in routed])
+
+
+async def _on_one_driver(writes: "list[_Plan]", state: Any) -> bool:  # REQ-039
+    """Whether each of ``writes``, the writes by key of one statement, is one statement run on its
+    source's own driver, whose pool is opened here where the first write opens it. One the engine
+    or the org's model store writes, or that is itself carried out in steps, is not."""
+    from provisa.api.data.pgwire_write import ensure_write_pool
+    from provisa.transpiler.router import Route
+
+    for write in writes:
+        steps = (write.kept, write.two_step, write.staged, write.code_write, write.keyed_write)
+        if (
+            write.route != Route.DIRECT
+            or write.source_id in (None, "provisa-admin")
+            or write.generated_key is not None
+            or any(step is not None for step in steps)
+        ):
+            return False
+    source_id = writes[0].source_id
+    assert source_id is not None  # a DIRECT plan names its source
+    assert all(write.source_id == source_id for write in writes), "the writes of one target"
+    await ensure_write_pool(state, source_id, writes[0].sources_read)
+    return state.source_pools.has(source_id)
+
+
+async def _write_together(  # REQ-039
+    writes: "list[_Plan]", then: Callable[[list[QueryResult]], QueryResult], state: Any
+) -> QueryResult:
+    """``writes`` run on their source's driver as :func:`_run_plan_terminal` runs each, and
+    ``then`` on their results, in one transaction where the driver opens one: whatever fails of
+    them leaves nothing written."""
+    statements = []
+    for write in writes:
+        write.refuse_moved()
+        write.read_live()
+        statements.append(write.bound_statement(state.source_pools))
+    handed_failure.raise_for_read()  # REQ-2404
+    first = writes[0]
+    return await state.federation_engine.write_native(
+        first.handles(state), first.source_id, statements, then, first.span_attrs
+    )
 
 
 async def _merge_types(read: "_Plan", names: list[str]) -> list[Any]:  # REQ-2001
@@ -4984,20 +5050,22 @@ def _merged_rows(
     import sqlglot.expressions as exp
 
     width = len(names)
-    if len(rows) * width > _MERGE_VALUES_CAP:
+    statement, own = two.write()
+    if len(own) + len(rows) * width > _MERGE_VALUES_CAP:
         raise ValueError(
             f"a MERGE whose USING query reads another source writes the rows it reads in one "
             f"statement, which binds at most {_MERGE_VALUES_CAP} values; its USING query read "
             f"{len(rows)} rows of {width} columns"
         )
-    statement = two.write()
     by_source = _by_source(statement)
     alias = statement.args["using"].alias_or_name
     marked = [*names, _MERGE_READ] if by_source is not None else names
     if rows:
         tuples = []
         for i in range(len(rows)):
-            cells: list[Any] = [exp.cast(_bound(i * width + j + 1), types[j]) for j in range(width)]
+            cells: list[Any] = [
+                exp.cast(_bound(len(own) + i * width + j + 1), types[j]) for j in range(width)
+            ]
             if by_source is not None:
                 cells.append(exp.true())
             tuples.append(exp.Tuple(expressions=cells))
@@ -5009,9 +5077,9 @@ def _merged_rows(
         empty = exp.Select(expressions=nulls).where(exp.false(), copy=False)
         source = _aliased(exp.Subquery(this=empty), alias)
     if by_source is not None:
-        return _carry_by_source(statement, source), [v for r in rows for v in r]
+        return _carry_by_source(statement, source), [*own, *(v for r in rows for v in r)]
     statement.set("using", source)
-    return statement, [v for r in rows for v in r]
+    return statement, [*own, *(v for r in rows for v in r)]
 
 
 async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
@@ -5035,18 +5103,18 @@ async def _run_two_step(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2001
     for start in range(0, len(rows), two.batch):
         chunk = rows[start : start + two.batch]
         width = len(chunk[0])
+        statement, own = two.write()
         values = exp.Values(
             expressions=[
-                exp.Tuple(expressions=[_bound(i * width + j + 1) for j in range(width)])
+                exp.Tuple(expressions=[_bound(len(own) + i * width + j + 1) for j in range(width)])
                 for i in range(len(chunk))
             ]
         )
-        statement = two.write()
         statement.set("expression", values)
         write_governed = _step(two.governed, statement, comment_params=None, memo={})
         write = await route_governed(
             write_governed,
-            params=[v for r in chunk for v in r],
+            params=[*own, *(v for r in chunk for v in r)],
             approval_asked=plan.approval_asked,
         )
         result = await _run_plan_terminal(write, state)
@@ -6640,7 +6708,9 @@ async def _execute_plan(plan: _Plan, state: Any | None = None) -> QueryResult:  
             budget, setting = _role_ms / 1000.0, f"role {plan.role_id!r} max_query_time_ms"
     with request_deadline.within(budget) as deadline:
         try:
-            return await _execute_plan_bound(plan, state)
+            # Bound here too, so that a wait the deadline ended is a TimeoutError here.
+            with request_deadline.bound(deadline):
+                return await _execute_plan_bound(plan, state)
         except TimeoutError as exc:
             if not deadline.fired or deadline.ended_early:
                 raise  # another timeout, or the process is stopping (its own message)

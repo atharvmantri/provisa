@@ -121,17 +121,21 @@ def oriented_rel(
 
 
 def _properties_of(var: str, exprs: "list[CypherExpr]") -> list[str]:
-    """The properties ``exprs`` read of ``var`` (``var.prop``), each once, in the order written."""
-    from provisa.gql.expr_ast import Property, Variable, walk
+    """The properties ``exprs`` read of ``var`` (``var.prop``, ``var {.prop}``, or
+    ``properties(var).prop``, which is read as it), each once, in the order written."""
+    from provisa.gql.expr_ast import FunctionCall, MapProjection, Property, Variable, walk
 
     seen: dict[str, None] = {}
     for expr in exprs:
         for node in walk(expr):
-            if (
-                isinstance(node, Property)
-                and isinstance(node.obj, Variable)
-                and node.obj.name == var
-            ):
+            if isinstance(node, MapProjection) and node.var == var:
+                seen.update(dict.fromkeys(node.properties))
+            if not isinstance(node, Property):
+                continue
+            obj = node.obj
+            if isinstance(obj, FunctionCall) and obj.name.lower() == "properties" and obj.args:
+                obj = obj.args[0]
+            if isinstance(obj, Variable) and obj.name == var:
                 seen.setdefault(node.name, None)
     return list(seen)
 

@@ -545,6 +545,20 @@ class EngineRuntime:  # REQ-825, REQ-840
             reports_generated=reports_generated,
         )
 
+    async def write_native[T](
+        self,
+        source_pools: Any,
+        source_id: str,
+        statements: "Sequence[BoundStatement]",
+        then: Callable[[list[QueryResult]], T],
+        span_attrs: dict[str, str] | None = None,
+    ) -> T:
+        """The DIRECT terminal of several writes to one source, and of ``then`` on their results,
+        in one transaction where the source's driver opens one (REQ-039)."""
+        from provisa.executor.direct import write_direct
+
+        return await write_direct(source_pools, source_id, statements, then, span_attrs)
+
     def execute_native_stream(
         self,
         source_pools: Any,
