@@ -5570,7 +5570,7 @@ The admin GraphQL API ships with Strawberry's built-in GraphiQL IDE accessible v
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
-Node grouping in the graph UI is a view transform: the underlying node and edge data is never modified; the rendering layer derives a `groupKey` from any node attribute and applies visual encodings (color, hull ellipse) without altering model state. GroupingState is held in GraphFrame and passed to GraphCanvas and HullOverlay.
+Node grouping in the graph UI is a view transform: the underlying node and edge data is never modified; the rendering layer derives a `groupKey` from any node attribute and applies visual encodings (color, hull ellipse) without altering model state. GroupingState is held in GraphFrame and passed to GraphCanvas and HullOverlay. (Amended 2026-12-28, maintainer: "very useful node stat would be component #. So if a graph say split into 3 disconnected graphs - you could bound each them.") Each node of a frame carries the number of the connected component it is in, componentNo, as another computed node stat beside the degree stats. It can be chosen in the frame's Group list, so that each disconnected part gets its own hull, and the node inspector shows it. Components are counted over the nodes and relationships the frame shows, ignoring direction, and numbered from 1, the largest first.
 
 **Use case:** View-transform grouping keeps the data model clean and allows switching between grouping attributes without re-fetching data.
 
