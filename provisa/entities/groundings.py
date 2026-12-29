@@ -1043,22 +1043,22 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     Classes' tables (amended 2026-12-03, LOOKUP IS A KIND), of the column referencing it and with
     ``lookup`` set (:func:`provisa.entities.lookups.lookup_attributes`). A column that is one of the entity's own groundings (:func:`_confirmed`) is
     not also its attribute (amended 2026-12-07), nor is one a person set Not a source
-    (:func:`withdrawn_columns`, amended 2026-12-08)."""
+    (:func:`withdrawn_columns`, amended 2026-12-08), nor one of a table built from the entity's own
+    hub, such as its adopted golden records (:func:`_built_from`)."""
     from provisa.core.class_attributes import class_attribute_columns
 
     out: list[dict] = []
     held: set[tuple[int, str]] = {
         (g["table_id"], g["column_name"]) for g in await _confirmed(conn, term_id)
     } | await withdrawn_columns(conn, term_id)
-    found = [
-        (t, a)
-        for t in await kind_of_closure(conn, term_id)
-        for a in await class_attribute_columns(conn, t)
-    ]
+    closure = await kind_of_closure(conn, term_id)
+    found = [(t, a) for t in closure for a in await class_attribute_columns(conn, t)]
+    tables = {a.table_id for _, a in found}
     # REQ-2281 (amended 2026-12-08, 2026-12-09): no attribute comes from a parameterized table.
-    needing = await parameterized_tables(conn, sorted({a.table_id for _, a in found}))
+    left_out = set(await parameterized_tables(conn, sorted(tables)))
+    left_out |= await _built_from(conn, tables, set(closure))
     for t, a in found:
-        if a.table_id in needing or (a.table_id, a.column_name) in held:
+        if a.table_id in left_out or (a.table_id, a.column_name) in held:
             continue
         held.add((a.table_id, a.column_name))
         out.append(
@@ -1078,18 +1078,23 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
 
 async def _lookup_attributes(conn: "Connection", term_id: int) -> list[dict]:
     """The attributes lookup relationships feed the entity of ``term_id``, less those through a
-    column a person set Not a source or of a parameterized table."""
+    column a person set Not a source or of a parameterized table, and those joined to a table built
+    from the entity's own hub (:func:`_built_from`)."""
     from provisa.entities.lookups import lookup_attributes
 
+    closure = await kind_of_closure(conn, term_id)
     defined = (
         await conn.execute_core(
             select(registered_tables.c.id, registered_tables.c.class_term_id).where(
-                registered_tables.c.class_term_id.in_(await kind_of_closure(conn, term_id)),
+                registered_tables.c.class_term_id.in_(closure),
                 registered_tables.c.retired.is_(False),
             )
         )
     ).fetchall()
-    found = await lookup_attributes(conn, {r.id: r.class_term_id for r in defined})
+    built = await _built_from(conn, {r.id for r in defined}, set(closure))
+    found = await lookup_attributes(
+        conn, {r.id: r.class_term_id for r in defined if r.id not in built}
+    )
     withdrawn = await withdrawn_columns(conn, term_id)
     needing = await parameterized_tables(conn, sorted({a["table_id"] for a in found}))
     return [
