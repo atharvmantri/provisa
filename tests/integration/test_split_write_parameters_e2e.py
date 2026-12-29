@@ -249,3 +249,28 @@ def test_an_insert_select_sets_its_bound_value_on_conflict(server, bridge):
     )
     assert bridge() == [(1, "new"), (2, "new"), (3, "three"), (9, "nine")]
     assert count == 2
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    "write",
+    [
+        "UPDATE er.bridge SET org = 'new' WHERE id IN (SELECT s.id FROM er.staged s)",
+        "DELETE FROM er.bridge WHERE id IN (SELECT s.id FROM er.staged s)",
+    ],
+    ids=["update", "delete"],
+)
+def test_a_returning_that_fails_leaves_nothing_written(server, bridge, write, role):
+    """REQ-039: the writes by key and the RETURNING read over their rows are one transaction."""
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=server.pgwire_port,
+        user=role,
+        password="provisa",
+        dbname="provisa",
+        autocommit=True,
+        connect_timeout=30,
+    ) as conn:
+        with pytest.raises(psycopg.Error, match="(?i)could not convert|invalid input syntax"):
+            conn.execute(f"{write} RETURNING id, CAST(org AS integer) AS n")
+    assert bridge() == _SEED
