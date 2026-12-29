@@ -546,17 +546,23 @@ async def config_refusal(
     whole or not at all, so it is refused naming the views and never queued. ``declared``: the
     ``materialized_views:`` entries it adds or changes, which are not tables of the model. Raises
     ``ValueError`` for a view whose metrics do not compile, as applying it does."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
     from provisa.core.config_loader import _expand_view_metrics
     from provisa.core.repositories import table as table_repo
     from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
     config = config.model_copy(deep=True)
     _expand_view_metrics(config)  # a metric-composed view is judged by the SQL it is stored with
+    held = await _column_transforms(conn)
+    brought = held | {f.name for f in config.functions if f.impl_kind == COLUMN_TRANSFORM}
     changed: list[tuple[Any, set[str]]] = []
     for table in config.tables:
+        table.materialize = _landed(table.view_sql, table.materialize, brought)
         if not (table.view_sql and table.materialize):
             continue
         stored = await table_repo.get_by_name(conn, *_address(table))
+        if stored is not None:
+            stored["materialize"] = _landed(stored["view_sql"], stored["materialize"], held)
         if asked(stored, table.view_sql, True) is not None:
             changed.append((table, set() if stored is None else {stored["domain_id"]}))
     declared = list(declared)
@@ -564,9 +570,11 @@ async def config_refusal(
         return None
     naming = any(ONTOLOGY_DOMAIN_ID in t.view_sql.lower() for t, _ in changed)
     model = await _model(conn, naming_classes=naming, config=config)
-    where = {
-        t.table_name: {t.domain_id} | was | model.domains_behind(t.view_sql) for t, was in changed
-    }
+    where: dict[str, set[str]] = {}
+    for t, was in changed:  # two views of one name in two schemas are both asked for
+        where.setdefault(t.table_name, set()).update(
+            {t.domain_id} | was | model.domains_behind(t.view_sql)
+        )
     for view in declared:
         where[view["id"]] = _declared_domains(model, view)
     return _refusal(identity, state, where)
@@ -582,15 +590,42 @@ def _refusal(identity: Any, state: Any, where: Mapping[str, set[str]]) -> str | 
     return f"{_NEEDS}: {named}"
 
 
+async def _column_transforms(conn: "Connection") -> set[str]:
+    """The names of the column transforms the model on ``conn`` holds."""
+    from provisa.api.app_rebuild import _landing_names
+
+    transforms, _code_commands = await _landing_names(conn)
+    return transforms
+
+
+def _landed(view_sql: str | None, materialize: bool, transforms: set[str]) -> bool:
+    """Whether a table is a materialized view, as a registration takes it (:func:`is_materialized`):
+    declared so, or applying one of ``transforms``, which lands it (REQ-2131). A definition that
+    names one and cannot be read is taken to apply it."""
+    from provisa.mv.view_read import lands_stored_read
+
+    if materialize or not view_sql:
+        return materialize
+    try:
+        return lands_stored_read(view_sql, transforms, ())
+    except SqlglotError:
+        return True
+
+
 async def _table_rows(conn: "Connection") -> list[dict[str, Any]]:
-    """Every registered table's own row, the retired ones too: a view brought in retired is
-    materialized once it is restored."""
+    """Every registered table's own row, ``materialize`` as :func:`_landed` says; the retired ones
+    too: a view brought in retired is materialized once it is restored."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables
 
-    rows = (await conn.execute_core(select(registered_tables))).fetchall()
-    return [dict(r._mapping) for r in rows]
+    transforms = await _column_transforms(conn)
+    rows = [
+        dict(r._mapping) for r in (await conn.execute_core(select(registered_tables))).fetchall()
+    ]
+    for row in rows:
+        row["materialize"] = _landed(row["view_sql"], row["materialize"], transforms)
+    return rows
 
 
 async def views_held(conn: "Connection") -> dict[tuple[str, str, str], dict[str, Any]]:
@@ -605,9 +640,10 @@ async def views_loaded(
     """The views a load into an environment brought in materialized, made materialized or gave
     another query, each with the domains the right is asked in. Read once the load has written the
     model, so each is judged by the tables, metrics and Classes it will be built over. ``held``:
-    :func:`views_held`, before the load. A view Provisa generates for an entity or a domain's
-    library is no one's to materialize, and is left out."""
-    from provisa.entities.served import is_entity_view
+    :func:`views_held`, before the load. A view whose rows the entity build or a domain's library
+    stores is no one's to materialize, and is left out; a golden record is a plain view (REQ-2281),
+    so one brought in materialized is asked for."""
+    from provisa.entities.served import stored_view_of
     from provisa.reference_library.domain_tables import owned_kind
     from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
@@ -615,7 +651,7 @@ async def views_loaded(
         row
         for row in await _table_rows(conn)
         if asked(held.get(_address(row)), row["view_sql"], row["materialize"]) is not None
-        and not is_entity_view(row)
+        and stored_view_of(row) is None
         and owned_kind(row) is None
     ]
     if not changed:
