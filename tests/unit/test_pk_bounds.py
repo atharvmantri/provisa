@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import pytest
 import sqlglot
 
-from provisa.compiler.pk_bounds import extract_pk_bounds
+from provisa.compiler.pk_bounds import extract_pk_bounds, scope_predicates
 
 
 @dataclass
 class _Col:
     name: str
     is_primary_key: bool = False
+    data_type: str = "varchar"
 
 
 @dataclass
@@ -31,7 +33,7 @@ class _Table:
 
 
 def _orders_table(extra_pk: str | None = None) -> dict[str, _Table]:
-    cols = [_Col("id", is_primary_key=True), _Col("status")]
+    cols = [_Col("id", is_primary_key=True, data_type="integer"), _Col("status")]
     if extra_pk:
         cols.append(_Col(extra_pk, is_primary_key=True))
     return {"orders": _Table("neo4j_src", "public", "orders", cols)}
@@ -146,3 +148,105 @@ def test_a_bound_parameter_in_list_resolves_every_value():
     ast = _ast("SELECT * FROM orders WHERE id IN ($1, $2)")
     bounds = extract_pk_bounds(ast, _orders_table(), [7, 9])
     assert set(bounds[0].values) == {(7,), (9,)}
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "o.id IN (1, abs(-2))",
+        "o.id IN (abs(-2), 1)",
+        "o.id IN (1, o.other)",
+        "o.id IN (1, $3)",  # a parameter the statement was given no value for
+        "o.id IN (SELECT 1)",
+        "NOT o.id = 1",
+        "NOT o.id IN (1, 2)",
+        "o.id = NULL",
+        "o.id = 'one'",
+        "o.id IN (1, 'one')",
+        "o.id = 1 OR o.id = abs(-2)",
+        "o.id = 1 OR o.id IN (2, 3)",
+    ],
+)
+def test_a_condition_that_is_not_wholly_read_is_no_bound(condition):
+    ast = _ast(f"SELECT * FROM orders o WHERE {condition}")
+    assert extract_pk_bounds(ast, _orders_table(), [7, 9]) == []
+
+
+@pytest.mark.parametrize(
+    ("condition", "keys"),
+    [
+        ("o.id IN (1, NULL)", {1}),  # NULL is equal to no key
+        ("o.id IN ($1, $2)", {7}),
+        ("o.id = 1 OR o.id = NULL", {1}),
+        ("o.id = '1'", {1}),  # text beside an integer is the integer it spells
+        ("o.id IN (1, '2')", {1, 2}),
+    ],
+)
+def test_a_key_is_named_by_the_values_the_source_holds(condition, keys):
+    ast = _ast(f"SELECT * FROM orders o WHERE {condition}")
+    (bound,) = extract_pk_bounds(ast, _orders_table(), [7, None])
+    assert {type(v) for (v,) in bound.values} == {int}
+    assert {v for (v,) in bound.values} == keys
+
+
+_KEY = "o.id = 7"
+
+
+@pytest.mark.parametrize(
+    ("sql", "bound"),
+    [
+        ("orders o JOIN c ON c.x = o.x AND {key}", True),
+        ("c JOIN orders o ON c.x = o.x AND {key}", True),
+        ("orders o LEFT JOIN c ON c.x = o.x AND {key}", False),
+        ("c LEFT JOIN orders o ON c.x = o.x AND {key}", True),
+        ("orders o RIGHT JOIN c ON c.x = o.x AND {key}", True),
+        ("c RIGHT JOIN orders o ON c.x = o.x AND {key}", False),
+        ("orders o FULL JOIN c ON c.x = o.x AND {key}", False),
+        ("c FULL JOIN orders o ON c.x = o.x AND {key}", False),
+        ("orders o ANTI JOIN c ON c.x = o.x AND {key}", False),
+        ("orders o SEMI JOIN c ON c.x = o.x AND {key}", True),
+        ("orders o LEFT JOIN c ON c.x = o.x JOIN d ON d.x = c.x AND {key}", True),
+        ("c ASOF JOIN orders o ON c.x >= o.x AND {key}", False),
+        ("c ASOF JOIN orders o ON c.x >= o.x WHERE {key}", False),
+        ("(orders o JOIN c ON c.x = o.x AND {key})", False),
+        ("orders o LEFT JOIN c ON c.x = o.x WHERE {key}", True),
+        ("c FULL JOIN orders o ON c.x = o.x WHERE {key}", True),
+        ("(orders o LEFT JOIN c ON c.x = o.x) WHERE {key}", True),
+        # the name a relation is read by is its only one
+        ("orders o JOIN c orders ON c.x = o.x WHERE orders.id = 7", False),
+        # an unqualified column may be another relation's
+        ("orders o JOIN c ON c.x = o.x WHERE id = 7", False),
+        ("orders o, (VALUES (7)) v(id) WHERE id = 7", False),
+        # a condition of another query is not this one's
+        ("orders o WHERE EXISTS (SELECT 1 FROM c WHERE {key})", False),
+        ("(SELECT * FROM orders o) s WHERE s.id = 7", False),
+        # every reference is read by its key, or the table is not
+        ("orders o JOIN orders p ON p.x = o.x WHERE {key}", False),
+        ("orders o JOIN orders p ON p.id = 7 WHERE {key}", True),
+    ],
+)
+def test_a_condition_binds_the_side_its_join_may_drop(sql, bound):
+    ast = _ast("SELECT * FROM " + sql.format(key=_KEY))
+    found = extract_pk_bounds(ast, _orders_table())
+    assert [b.values for b in found] == ([((7,),)] if bound else [])
+
+
+@pytest.mark.parametrize(
+    ("term", "binds"),
+    [
+        ("o.x IS NULL", False),
+        ("o.x IS NOT NULL", True),
+        ("o.x = 1 OR o.y IS NULL", False),
+        ("(o.x = 1 AND o.y IS NULL)", True),
+        ("NOT (o.x IS NOT NULL OR o.y = 1)", True),
+        ("NOT (o.x IS NOT NULL)", False),
+        ("NOT o.x = 1", True),
+    ],
+)
+def test_a_condition_true_of_a_row_that_matched_none_does_not_bind_it(term, binds):
+    """``c LEFT JOIN o .. WHERE o.x IS NULL`` answers the rows of ``c`` that match none: with the
+    rows of ``o`` that hold a value not fetched, every row of ``c`` would."""
+    left = _ast(f"SELECT * FROM c LEFT JOIN orders o ON o.x = c.x WHERE {term}")
+    assert bool(scope_predicates(left.args["joins"][0].this)[1:]) is binds
+    inner = _ast(f"SELECT * FROM c JOIN orders o ON o.x = c.x WHERE {term}")
+    assert len(scope_predicates(inner.args["joins"][0].this)) == 2
