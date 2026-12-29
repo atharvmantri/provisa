@@ -32,7 +32,10 @@ the write by key (``<column> IS NOT DISTINCT FROM <value read>``): the key read 
 a copy of the target fresh within its TTL, or the row may change between the steps, and a row whose
 held columns no longer match what the key read judged is not written.
 
-The two steps are not one transaction: a row can change between them. The second step carries
+The writes by key of a statement, and its query over the rows they return, are one transaction on
+the target's source where its driver opens one (``DirectDriver.one_transaction``): a write or a
+query that fails leaves nothing written, as it does in one statement. The key read is not part of
+it: a row can change between the read and the writes. The second step carries
 the grant's rows, the role's read row rule and its U or D rule in its WHERE, so it never writes a
 row the role may not both read and write, whatever the first step read.
 
