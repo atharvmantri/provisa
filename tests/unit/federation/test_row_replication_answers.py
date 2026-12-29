@@ -31,6 +31,7 @@ import sqlglot.expressions as exp
 import provisa.federation.query_residency as qr
 from provisa.api.errors import RowLevelFilterRequired
 from provisa.compiler.pk_bounds import FilterBound, PkBound
+from provisa.compiler.sql_literals import literal_expr
 from provisa.core.models import Column, Source, Table
 from provisa.federation import store_writer
 from provisa.federation.replica_address import ReplicaAddress, replica_table_name
@@ -209,7 +210,7 @@ class _Shop:
             wanted = " OR ".join(
                 "("
                 + " AND ".join(
-                    f"{c} = {exp.convert(v).sql(dialect='duckdb')}"
+                    f"{c} = {literal_expr(v).sql(dialect='duckdb')}"
                     for c, v in zip(columns, key, strict=True)
                 )
                 + ")"
@@ -281,7 +282,8 @@ class _Shop:
     def cold(self) -> None:
         """Nothing is replicated, and nothing is recorded as fetched."""
         for name in (_REPLICA, _ITEMS_REPLICA):
-            self.store.execute(f"DROP TABLE IF EXISTS {self.store.name(name)}")
+            for held in (name, f"{name}__filters"):
+                self.store.execute(f"DROP TABLE IF EXISTS {self.store.name(held)}")
             store_writer.forget_ensured("main", name)
         self.fetches.clear()
 
@@ -821,19 +823,34 @@ async def test_a_read_of_another_shape_answers_as_its_source_or_is_refused(rows_
         ("boolean", "true", True),
         ("uuid", "'6f1c0c9e-8a3e-4a9e-9d5b-000000000001'", "6F1C0C9E-8a3e-4a9e-9d5b-000000000001"),
         ("date", "'2024-01-01'", "2024-01-01"),
-        ("timestamp", "'2024-01-01 00:00:00'", "2024-01-01"),
-        ("timestamp", "'2024-01-01 01:02:03.5'", "2024-01-01 01:02:03.5"),
-        ("timestamptz", "'2024-01-01 00:00:00+00'", "2024-01-01 02:00:00+02"),
     ],
 )
 async def test_a_key_of_any_type_is_read_by_a_literal_and_by_a_parameter(
     shop, data_type, held, asked
 ):
+    await _read_by_its_key(shop, data_type, held, asked)
+
+
+@pytest.mark.parametrize(
+    ("data_type", "held", "asked"),
+    [
+        ("timestamp", "'2024-01-01 00:00:00'", "2024-01-01"),
+        ("timestamp", "'2024-01-01 01:02:03.5'", "2024-01-01 01:02:03.5"),
+        ("timestamptz", "'2024-01-01 00:00:00+00'", "2024-01-01 02:00:00+02"),
+    ],
+)
+async def test_a_key_that_is_a_date_and_time_is_read_by_either(
+    rows_with_nulls, data_type, held, asked
+):
+    """On DuckDB: SQLite has no such type, and compares the text it holds one as."""
+    await _read_by_its_key(rows_with_nulls, data_type, held, asked)
+
+
+async def _read_by_its_key(shop, data_type: str, held: str, asked) -> None:
     shop.keyed_by(data_type, held)
     literal = exp.convert(asked).sql(dialect="postgres")
-    by_literal = f"SELECT o.amount FROM orders o WHERE o.id = {literal}"
     for sql, params in (
-        (by_literal, None),
+        (f"SELECT o.amount FROM orders o WHERE o.id = {literal}", None),
         ("SELECT o.amount FROM orders o WHERE o.id = $1", [asked]),
     ):
         shop.cold()
