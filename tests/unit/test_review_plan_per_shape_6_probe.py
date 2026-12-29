@@ -14,8 +14,8 @@ DuckDB engine as it is built, with no store pinned or configured, declares the e
 file of the bound org (``_embedded_duckdb_materialize_default``), so the default demo's engine
 answers, raises nothing, and binds a date on (duckdb, duckdb) and (duckdb, postgresql). With no
 org bound the same read raises the unbound-org error, which the tree path (``lifted_tree``)
-raises to its caller and the text path's ``ShapeRequest.answer`` keeps per text, in silence
-(the last test, expected red)."""
+raises to its caller, and so does the text path's ``ShapeRequest.answer``, from the request that
+reads the statement's values (the last test)."""
 
 # Requirements: REQ-1877
 
@@ -91,11 +91,14 @@ def unresolved_store(pipe):  # noqa: F811
 
 @SURFACES
 async def test_a_store_that_cannot_be_read_fails_the_cypher_request(unresolved_store, send):
-    """Expected red on perf/plan-per-shape-dates at ad3d2e0b28: ``ShapeRequest._lifts`` re-raises
-    ``UntypedSource`` alone; the store read's error is logged at INFO ("statement kept per text:
-    it is not read with its values bound: store not resolved") and every request is answered on
-    its own text, while SPARQL's tree path (``_by_tree_shape._read``) raises the same error."""
+    """``ShapeRequest._lifts`` raises the store read's own error, as SPARQL's tree path
+    (``_by_tree_shape._read``) does; the shape is never kept per text for it."""
     query = "MATCH (o:Orders) WHERE o.placed = '2024-01-0{}' RETURN o.id"
-    for value in (1, 2, 3):
+    # The first request of a shape is planned on its own text and never reads the store.
+    await send(unresolved_store, query.format(1), {})
+    [(answered, params)] = unresolved_store.governed
+    assert "'2024-01-01'" in answered and not params
+    for value in (2, 3):
         with pytest.raises(_StoreUnresolved):
             await send(unresolved_store, query.format(value), {})
+    assert len(unresolved_store.governed) == 1  # neither was answered on its own text

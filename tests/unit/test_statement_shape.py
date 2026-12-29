@@ -343,6 +343,26 @@ async def test_a_store_that_cannot_be_read_fails_the_request(orders):
             await _sql(orders, sql.format(value))
 
 
+async def test_an_engine_url_that_cannot_be_read_fails_the_request(orders, monkeypatch):
+    """REQ-1877: so does the ClickHouse engine's URL, which says the product it runs until its
+    runtime is built."""
+
+    class UrlUnresolved(RuntimeError):
+        pass
+
+    def unresolved() -> str:
+        raise UrlUnresolved("engine URL not resolved")
+
+    monkeypatch.setattr("provisa.federation.engine.configured_engine_url", unresolved)
+    orders.state.federation_engine = _Engine("clickhouse", built=False)
+    sql = "SELECT o.id FROM sales.orders o WHERE o.placed >= '2024-01-0{}'"
+    first = await _sql(orders, sql.format(1))  # planned on its own text, unread
+    assert "2024-01-01" in first.sql and not first.exec_params
+    for value in (2, 3):
+        with pytest.raises(UrlUnresolved, match="engine URL not resolved"):
+            await _sql(orders, sql.format(value))
+
+
 async def test_a_refused_proof_refuses_no_request_and_records_no_denial(orders, monkeypatch):
     from provisa.audit import pipeline as audit
     from provisa.audit.context import audit_identity_scope
