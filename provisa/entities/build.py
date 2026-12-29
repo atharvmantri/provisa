@@ -181,6 +181,7 @@ from provisa.entities.model import (
     KEY_ROLE,
     LISTED_ROLE,
     LOCATOR_ROLE,
+    SOURCE_ROLE,
     SUGGESTED_ROLE,
     Entity,
     EntityRefused,
@@ -302,6 +303,14 @@ class Grounding:
     #: REQ-2378: a computed column's expression over its table's stored columns, which the source
     #: holds no column of; None for a stored column.
     formula: exp.Expr | None = None
+    #: The alias SQL serves the table by, where it has one: what a golden record's sources call it
+    #: (a view is registered under a stored name no reader knows).
+    table_alias: str | None = None
+
+    @property
+    def served_name(self) -> str:
+        """The name SQL serves its table by, a key within its domain."""
+        return self.table_alias or self.table_name
 
     @property
     def source_ref(self) -> str:
@@ -412,6 +421,10 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     # relationship's confidence as its score. NULL on every other row.
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
+    # The name SQL serves the row's table by: what a golden record's sources call it. Tables of one
+    # registered name in one domain are told apart by it. NULL on a row of no source table (an
+    # alias list's, a crosswalk's, a name found in text).
+    ("served_name", "TEXT"),
 )
 #: REQ-2281 (amended 2026-12-08): the columns an observation table gained after it was first built,
 #: each added where a standing table lacks it (V1: no migrations; an idempotent ADD COLUMN IF NOT
@@ -419,6 +432,7 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
 OBS_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
+    ("served_name", "TEXT"),
 )
 LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -460,7 +474,8 @@ HUB_COLUMNS: tuple[tuple[str, str], ...] = (
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
     # name, identifier, attribute, key (a keyed entity's authoritative key, key_space its table),
-    # or broader (a broader entity's hub row, key_space its name).
+    # broader (a broader entity's hub row, key_space its name), or source (a table with a row
+    # matched to the hub row, the value its name).
     ("role", "TEXT"),
     ("key_space", "TEXT"),
     ("value", "TEXT"),
@@ -805,6 +820,7 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
                     else cast(num(score), "DOUBLE PRECISION"),
                     "score",
                 ),
+                aliased(lit(first.served_name), "served_name"),
             ],
             derived(normalized, "r1"),
             where=kept,
@@ -927,6 +943,7 @@ def _list_observations(entity: Entity, listed: AliasList) -> exp.Select:
             aliased(null_of("TIMESTAMP"), "seen_at"),
             col("canonical"),
             col("score"),
+            aliased(null_of("TEXT"), "served_name"),
         ],
         derived(rows, "l"),
         where=and_all(kept),
@@ -1092,6 +1109,22 @@ def alias_side(source_ref: str) -> str | None:
     return source_ref.partition(_MATCHED)[2] or None
 
 
+#: What a :func:`referring_ref` says after the column's own reference.
+_REFERRING = " as a reference"
+
+
+def referring_ref(own: str) -> str:
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): the ``source_ref`` of a
+    source row told by ``own``, a column an attribute is only looked up by. It gives no value of
+    its own, and a reference names no domain: ``own`` alone may be another table's grounded column."""
+    return f"{own}{_REFERRING}"
+
+
+def is_referring(source_ref: str) -> bool:
+    """Whether ``source_ref`` is a :func:`referring_ref`."""
+    return source_ref.endswith(_REFERRING)
+
+
 def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]:
     """REQ-2281 (amended 2026-12-03): the aliases the text scanner's vocabulary holds for
     ``entity`` (REQ-2282): its column aliases (``column``: the rows of its domains' column alias
@@ -1179,6 +1212,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
                     aliased(null_of("TIMESTAMP"), "seen_at"),
                     aliased(null_of("TEXT"), "canonical"),
                     aliased(null_of("DOUBLE PRECISION"), "score"),
+                    aliased(null_of("TEXT"), "served_name"),
                     aliased(null_of("TEXT"), "domain_id"),
                 ]
             )
@@ -2543,9 +2577,19 @@ class Resolution:
         )
         out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
-        # linked by its foreign identifier, the one value it observes (billing's customer_id).
+        # linked by its foreign identifier, the one value it observes (billing's customer_id). It is
+        # that table's rows alone: another of its registered name, in its domain or another, may
+        # be joined by a column of the same name, which is no source of the entity.
         located = [
-            lit(f"{g.table_name}.{g.column_name}") for g in self.groundings if g.role == LOCATOR
+            and_all(
+                [
+                    eq(c("o.domain_id"), lit(g.domain_id)),
+                    eq(c("o.served_name"), lit(g.served_name)),
+                    eq(c("o.source_column"), lit(g.column_name)),
+                ]
+            )
+            for g in self.groundings
+            if g.role == LOCATOR
         ]
         # REQ-2281 (amended 2026-12-08, AN ALIAS LIST MAY CARRY A SCORE): a name matched through a
         # listed alias carries the alias's score, so its link scores the lower of the two.
@@ -2577,16 +2621,12 @@ class Resolution:
                     "o.domain_id",
                     "o.canon_rank",
                     "r.resolved",
+                    "o.served_name",
                 ),
             ],
             self._t("obs", "o"),
             joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
-            where=or_all(
-                [
-                    neq(c("o.role"), lit(LOCATOR)),
-                    *([in_values(c("o.source_ref"), located)] if located else []),
-                ]
-            ),
+            where=or_all([neq(c("o.role"), lit(LOCATOR)), *located]),
         )
         withheld = _not_withheld(self.exclusions)
         if withheld:
@@ -3297,7 +3337,34 @@ class Resolution:
             where=_is("l.role", "name"),
             distinct=True,
         )
-        parts: list[exp.Query] = [identifiers, named, matched]
+        # REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): each table with a
+        # row matched to the hub row, whether or not a value of it is kept: by its row's own name
+        # for it, once per column of its own linked, so a reader is told of the table only by a
+        # column of it they read whole. A looked-up attribute's link names the lookup's column, so
+        # its row's own column, which only refers to it, is told as that (:func:`referring_ref`).
+        # A name found in text and a crosswalk's row are of no source.
+        own = [c("source_table"), lit("."), c("source_column")]
+        sources = query(
+            [
+                c("hub_key"),
+                _as(lit(SOURCE_ROLE), "role"),
+                _as(null_of("TEXT"), "key_space"),
+                _as(c("served_name"), "value"),
+                _as(
+                    case(
+                        [(eq(c("source_ref"), concat(own)), c("source_ref"))],
+                        concat([*(part.copy() for part in own), lit(_REFERRING)]),
+                    ),
+                    "source_ref",
+                ),
+                _as(boolean(False), "reference"),
+                _as(null_of("TEXT"), "reason"),
+            ],
+            self._t("link"),
+            where=is_not_null(c("served_name")),
+            distinct=True,
+        )
+        parts: list[exp.Query] = [identifiers, named, matched, sources]
         if e.aliases:
             # One a steward's alias had a part in: matched as a name no alias column says it is.
             told = exists(

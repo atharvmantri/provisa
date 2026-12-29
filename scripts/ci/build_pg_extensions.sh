@@ -70,6 +70,17 @@ else
 fi
 NPROC="$( (command -v nproc >/dev/null && nproc) || sysctl -n hw.ncpu )"
 
+# In CI every source vcpkg downloads (the extras' and pg_duckdb's) goes through vcpkg_fetch.sh, which
+# reads those not on GitHub from the set this repository holds; vcpkg checks each file's SHA-512.
+# What it did is printed when the build ends, failed or not. A build by hand downloads as vcpkg does.
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  mkdir -p "$CACHE"
+  export VCPKG_FETCH_LOG="$CACHE/vcpkg-fetch.log"
+  : > "$VCPKG_FETCH_LOG"
+  trap 'echo "== where vcpkg read its sources =="; cat "$VCPKG_FETCH_LOG"' EXIT
+  export X_VCPKG_ASSET_SOURCES="x-script,bash $ROOT/scripts/ci/vcpkg_fetch.sh {url} {sha512} {dst}"
+fi
+
 echo "== build PG $PG_VERSION from source (minimal) + core contrib (file_fdw, postgres_fdw) =="
 PREFIX_FRESH=0
 if [ ! -x "$PREFIX/bin/pg_config" ]; then

@@ -138,23 +138,6 @@ _CARRIED = {
         f"{_F} GROUP BY t.name HAVING status = 2) AS d",
         "term_domains IN (SELECT u.status FROM ontology._terms AS u)",
     ),
-    "columns by a pattern": (
-        f"SELECT {_n()}, {_R}, t.id AS k {_F} WHERE COLUMNS('^id$') = 2",
-        _IS_R,
-    ),
-    "columns by a pattern as an output": (
-        _held("d.k", f"FROM (SELECT t.name, t.id, COLUMNS('^id$') AS k {_F}) AS d", "d"),
-        _IS_2,
-    ),
-    "columns by a pattern ordered by": (
-        f"SELECT d.id, d.term_domains FROM (SELECT {_n()}, {_R}, t.id AS k {_F} "
-        "ORDER BY COLUMNS('^id$') DESC LIMIT 1) AS d",
-        _IS_R,
-    ),
-    "columns by a pattern of a star": (
-        f"SELECT {_n('d')}, {_R} FROM (SELECT * {_F}) AS d WHERE COLUMNS('^id$') = 2",
-        _IS_R,
-    ),
     "a field of a name read further out": (
         f"SELECT CASE WHEN d.name = 'alpha' THEN 100 ELSE 200 END AS id, {_R} "
         "FROM (SELECT t2 AS t, t2.name FROM ontology._terms AS t2) AS d "
@@ -231,9 +214,6 @@ _NOT_TOLD_APART = {
         "UNION ALL SELECT c.k, c.name, c.n + 1 FROM c WHERE c.n < 1) "
         "SELECT CASE WHEN d.name = 'alpha' THEN 100 ELSE 200 END AS id, d.name AS term_domains "
         "FROM (SELECT t.name FROM ontology._terms AS t) AS d WHERE 1 = (SELECT MAX(c.n) FROM c)"
-    ),
-    "names by a pattern": (
-        f"SELECT {_n()}, t.name AS term_domains, t.id AS k {_F} WHERE COLUMNS('^name$') <> 'none'"
     ),
 }
 
@@ -412,6 +392,42 @@ async def test_a_view_on_no_governed_relation_is_answered_at_no_time(
             await stood.rows("compiled", _VIEW, as_of)
 
 
+#: REQ-039: a view that picks its columns by a pattern is refused by the form's name.
+_BY_A_PATTERN = {
+    "a comparison": f"SELECT {_n()}, {_R}, t.id AS k {_F} WHERE COLUMNS('^id$') = 2",
+    "an output": _held("d.k", f"FROM (SELECT t.name, t.id, COLUMNS('^id$') AS k {_F}) AS d", "d"),
+    "an order": (
+        f"SELECT d.id, d.term_domains FROM (SELECT {_n()}, {_R}, t.id AS k {_F} "
+        "ORDER BY COLUMNS('^id$') DESC LIMIT 1) AS d"
+    ),
+    "a star's": f"SELECT {_n('d')}, {_R} FROM (SELECT * {_F}) AS d WHERE COLUMNS('^id$') = 2",
+    "names": (
+        f"SELECT {_n()}, t.name AS term_domains, t.id AS k {_F} WHERE COLUMNS('^name$') <> 'none'"
+    ),
+    "a comparison, no id named": f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS('^id$') = 2",
+    "an output, no id named": _held(
+        "d.k", f"FROM (SELECT t.name, COLUMNS('^id$') AS k {_F}) AS d", "d"
+    ),
+    "a star with columns left out": (
+        f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS(* EXCLUDE (name, status, term_domains)) = 2"
+    ),
+    "an order, no id named": (f"SELECT {_n()}, {_R} {_F} ORDER BY COLUMNS('^id$') DESC LIMIT 1"),
+}
+
+
+@pytest.mark.parametrize("shape", list(_BY_A_PATTERN))
+async def test_a_view_that_picks_columns_by_a_pattern_is_answered_at_no_time(
+    stand,  # noqa: F811
+    commit,  # noqa: F811
+    shape,
+):
+    stood = _with_book(stand("versioned", on=APPROVED, rule=_IS_R, glossary="read", book=True))
+    _define(stood, _BY_A_PATTERN[shape])
+    for as_of in (None, _default("as_of")):
+        with pytest.raises(GovernanceRefused, match=r"^\[V006\] COLUMNS\(\.\.\) is not PostgreSQL"):
+            await stood.rows("compiled", _VIEW, as_of)
+
+
 async def test_a_values_fields_no_engine_reads_are_refused_at_an_instant(
     stand,  # noqa: F811
     commit,  # noqa: F811
@@ -433,20 +449,6 @@ _OTHER_CASE = (
 @pytest.mark.parametrize(
     ("body", "error"),
     [
-        # Governance gives the view the columns it names: a pattern matches no id among them.
-        (f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS('^id$') = 2", "No matching columns"),
-        (
-            _held("d.k", f"FROM (SELECT t.name, COLUMNS('^id$') AS k {_F}) AS d", "d"),
-            "No matching columns",
-        ),
-        (
-            f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS(* EXCLUDE (name, status, term_domains)) = 2",
-            "empty set of columns",
-        ),
-        (
-            f"SELECT {_n()}, {_R} {_F} ORDER BY COLUMNS('^id$') DESC LIMIT 1",
-            "No matching columns",
-        ),
         # Lowering names "T" apart from t, which is the book: its id is 2 for both terms.
         (f"SELECT ({_OTHER_CASE}) AS id, {_R} FROM sales.book AS t LIMIT 1", "More than one row"),
         (

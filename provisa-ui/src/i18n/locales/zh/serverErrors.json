@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "以 {{prefix}} 开头的组织 ID 保留给演示沙盒。",
       "no_suspension": "此组织中没有这样的暂停",
       "suspension_target": "请指定恰好一个要解除的暂停：一个令牌或一个人员",
-      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的；更改组织需要为 prod 颁发的令牌。"
+      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的；更改组织需要为 prod 颁发的令牌。",
+      "member_by_invitation": "此处只能选择您组织的成员。请先邀请此人加入组织。"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理员。",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "没有要更新的字段",
       "self_role_change": "用户不能更改自己的角色。请联系另一位管理员。",
       "user_not_found": "未找到用户",
-      "username_taken": "用户 '{{username}}' 已存在"
+      "username_taken": "用户 '{{username}}' 已存在",
+      "account_beyond_org": "此账户还属于其他组织，或拥有平台权限。只有本人或平台管理员可以更改；您可以将其从您的组织中移除。"
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -1223,7 +1225,8 @@
       "no_source": "{{name}} 页面的区块 {{at}} 不从自己的数据源读取行",
       "value_refused": "页面值被拒绝：{{reason}}",
       "widget_refused": "此小组件的数据被拒绝：{{reason}}",
-      "plan_not_fixed": "无法固定计划：{{reason}}"
+      "plan_not_fixed": "无法固定计划：{{reason}}",
+      "command_outside_domains": "未保存：命令 {{command}} 位于域 {{domain}}，该域不属于该代理的域。请在“其他域”中添加 {{domain}}，或移除该命令。"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",
