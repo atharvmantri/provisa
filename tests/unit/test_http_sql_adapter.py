@@ -868,7 +868,9 @@ _TYPE_CHECK = "SELECT MAX(SCALE("
 def _kinds_locked(boot: WorkerBoot) -> Iterator[Callable[[], tuple[list[str], list[str]]]]:
     """Every read of ``kinds`` waits. Gives the texts of the requests' statements that do, and of
     the column-type checks that do: a worker begins one every 15 minutes and after each build
-    (REQ-2320), and being no request's it has no time limit to end at."""
+    (REQ-2320), and being no request's it has no time limit to end at. A sign-in after a write to
+    the model builds it again whatever the reload interval, so the tests of attributes start one
+    that may reach ``kinds`` while a later test holds it."""
     engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with _locked(boot, "kinds"), engine.connect() as watcher:
 
