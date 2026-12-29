@@ -140,6 +140,10 @@ class DuckDB(_DuckDB):
             written = keyword_calls.duckdb_macro_sql(self, expression)
             return super().anonymous_sql(expression) if written is None else written
 
+        def dot_sql(self, expression: exp.Dot) -> str:
+            written = keyword_calls.duckdb_macro_sql(self, expression)
+            return super().dot_sql(expression) if written is None else written
+
 
 class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,misc]
     """Oracle's generator, TIMESTAMP WITH LOCAL TIME ZONE and a zoned string-to-time written as

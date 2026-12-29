@@ -48,6 +48,9 @@ _SAID = {
     "pg_postmaster_start_time()": datetime.datetime,
     "pg_conf_load_time()": datetime.datetime,
     "ago(CAST('1 day' AS interval))": datetime.datetime,
+    "pg_catalog.pg_postmaster_start_time()": datetime.datetime,
+    "main.ago(CAST('1 day' AS interval))": datetime.datetime,
+    "(CAST('1 day' AS interval)).ago()": datetime.datetime,
     "user()": str,
     "main.user()": str,
     '"user"()': str,
@@ -245,6 +248,12 @@ def shop(embedded_postgres, pg, tmp_path, bind_org, monkeypatch):  # noqa: F811
     return _shop("duckdb", [], embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
 
 
+@pytest.fixture
+def unregistered(embedded_postgres, pg, tmp_path, bind_org, monkeypatch):  # noqa: F811
+    """:func:`shop`, none of the keyword-named columns its table holds registered."""
+    return _shop("duckdb", [], embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
+
+
 async def _outcome(shop, path: str, sql: str, role: str, stored: str, rule: str | None):
     """What ``sql`` answers, or the kind of its refusal, and the rows after it, over a table whose
     keyword-named columns hold ``stored``."""
@@ -285,6 +294,15 @@ async def test_no_role_learns_a_stored_column_by_a_keyword(shop, tmp_path, sql, 
         answered += not isinstance(one[0], str)
         assert said not in _NAMES or not isinstance(one[0], str), (asked, one[0])
     assert answered >= len(_NAMES)
+
+
+@pytest.mark.parametrize("sql", _STATEMENTS)
+async def test_no_role_learns_a_stored_column_the_model_does_not_know(unregistered, tmp_path, sql):
+    path = str(tmp_path / "rows.duckdb")
+    for said in ["user", "current_role", *_WHAT]:
+        asked = sql.replace("{k}", said)
+        one = await _outcome(unregistered, path, asked, "reader", "11", None)
+        assert one == await _outcome(unregistered, path, asked, "reader", "12", None), asked
 
 
 @pytest.mark.parametrize("said", ["current_date", "current_user", "now()"])

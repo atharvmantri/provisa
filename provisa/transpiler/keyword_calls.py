@@ -72,16 +72,22 @@ DUCKDB_TRANSFORMS: dict[type[exp.Expr], Callable[[Any, Any], str]] = dict.fromke
 )
 
 
-def duckdb_macro_sql(self: Any, node: exp.Anonymous) -> str | None:
-    """A call of one of :data:`DUCKDB_MACROS_OF_KEYWORDS` written as what its body means; None for
-    any other call."""
-    name = node.name.lower()
+def duckdb_macro_sql(self: Any, node: exp.Anonymous | exp.Dot) -> str | None:
+    """A call of one of :data:`DUCKDB_MACROS_OF_KEYWORDS` written as what its body means, its
+    schema with it (``pg_catalog.pg_conf_load_time()``); None for anything else."""
+    called = node.expression if isinstance(node, exp.Dot) else node
+    if not isinstance(called, exp.Anonymous):
+        return None
+    name = called.name.lower()
     call = DUCKDB_MACROS_OF_KEYWORDS.get(name)
     if call is None:
         return None
-    written: exp.Expr = exp.Anonymous(this=call, expressions=[a.copy() for a in node.expressions])
-    if name == "ago" and len(node.expressions) == 1:
-        (span,) = node.expressions
+    given = called.expressions
+    if name == "ago" and not given and isinstance(node, exp.Dot):
+        given = [node.this]  # DuckDB reads a.ago() as ago(a)
+    written: exp.Expr = exp.Anonymous(this=call, expressions=[a.copy() for a in given])
+    if name == "ago" and len(given) == 1:
+        (span,) = given
         if isinstance(span, (exp.Kwarg, exp.PropertyEQ)):  # ago(i := ...)
             span = span.expression
         now = exp.Anonymous(this=call)
@@ -108,8 +114,9 @@ _ANSI = frozenset(
         "SESSION_USER",
     }
 )
-#: The words each dialect's engines reserve, by their own lists: a bare one is no column there. A
-#: dialect not named is given a call for every word.
+#: The words each dialect's engines reserve: a bare one is no column there. By the engine's own
+#: documentation, Exasol's and SingleStore's by sqlglot's list of theirs; Materialize and RisingWave
+#: are read as the PostgreSQL they speak. A dialect not named is given a call for every word.
 _RESERVED: dict[str, frozenset[str]] = {
     "postgres": _ANSI,
     "materialize": _ANSI,
@@ -117,7 +124,7 @@ _RESERVED: dict[str, frozenset[str]] = {
     "redshift": _ANSI - {"CURRENT_CATALOG", "CURRENT_SCHEMA"},
     "ansi": _ANSI,
     "druid": _ANSI,
-    "exasol": _ANSI,
+    "exasol": _ANSI - {"CURRENT_CATALOG"},
     "trino": _ANSI - {"SESSION_USER"},
     "presto": _ANSI - {"SESSION_USER"},
     "athena": _ANSI - {"SESSION_USER"},
