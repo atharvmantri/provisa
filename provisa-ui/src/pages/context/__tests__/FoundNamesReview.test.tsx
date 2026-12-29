@@ -161,6 +161,19 @@ describe("FoundNamesReview", () => {
     expect(screen.queryByTestId("found-names-bulk")).toBeNull();
   });
 
+  // REQ-1940: a categorical column groups.
+  it("groups the names by type and by what they resolve to", async () => {
+    render(<FoundNamesReview onSettings={onSettings} />);
+    await userEvent.click(await screen.findByTestId("found-names-group-type"));
+    const table = screen.getByTestId("found-names-table");
+    expect(within(table).getByText(/^Type: Organization/)).toBeInTheDocument();
+    expect(within(table).getByText(/^Type: Person/)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("found-names-group-type"));
+    await userEvent.click(screen.getByTestId("found-names-group-resolved"));
+    expect(within(table).queryByText(/^Type: /)).toBeNull();
+    expect(within(table).getByText(/^Resolves to: Organization/)).toBeInTheDocument();
+  });
+
   it("keeps the names selected as their type and reads the list again", async () => {
     render(<FoundNamesReview onSettings={onSettings} />);
     await pick(2);
