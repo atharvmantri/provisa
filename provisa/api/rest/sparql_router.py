@@ -34,6 +34,8 @@ one pipeline, at the request's as_of and as_recorded.
 from __future__ import annotations
 
 import dataclasses
+
+import provisa.api.rest._diag_pgmem  # noqa: F401  # DIAG (temporary)
 import json
 import logging
 import time
