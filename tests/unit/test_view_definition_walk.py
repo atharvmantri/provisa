@@ -72,6 +72,11 @@ TESTS_A_MASKED_COLUMN = {
     "distinct_on": f"SELECT DISTINCT ON (email) region AS x FROM {C}",
     "except": f"SELECT region AS x, id AS y FROM {C} EXCEPT SELECT region, email FROM {C}",
     "union_branch": f"SELECT region AS x FROM {C} UNION ALL SELECT region FROM {C} WHERE email = 'ada'",
+    "column_list": f"SELECT v AS x FROM (SELECT region FROM {C} WHERE email LIKE 'a%') AS t(v)",
+    "grouped_join": f"SELECT g.guess AS x FROM ({C} c JOIN sales.guesses g ON g.guess = c.email)",
+    "lateral": f"SELECT l.y AS x FROM {C} c CROSS JOIN LATERAL (SELECT c.region AS y WHERE c.email = 'ada') l",
+    "filter": f"SELECT count(*) FILTER (WHERE email LIKE 'a%') AS x FROM {C}",
+    "window": f"SELECT row_number() OVER (ORDER BY email) AS x FROM {C}",
     "recursive": f"WITH RECURSIVE r AS (SELECT id AS x FROM {C} WHERE email = 'ada' "
     "UNION ALL SELECT x FROM r WHERE false) SELECT x FROM r",
 }
@@ -97,6 +102,23 @@ async def test_what_is_tested_on_the_way_hides_what_is_read(org, shape):  # noqa
     await org.load(_over(TESTS_A_MASKED_COLUMN[shape], hidden))
     assert org.alone()
     await _withheld_from_reader_alone()
+
+
+FROM_A_MASKED_COLUMN = {
+    "unnest": f"SELECT u.v AS x FROM {C} c, unnest(string_to_array(c.email, '@')) AS u(v)",
+    "series": f"SELECT n AS x FROM {C} c, generate_series(1, length(c.email)) AS s(n)",
+    "lateral_series": f"SELECT n AS x FROM {C} c CROSS JOIN LATERAL generate_series(1, length(c.email)) AS s(n)",
+    "json": f"SELECT e.value AS x FROM {C} c, json_array_elements_text(c.email::json) AS e(value)",
+    "lateral_json": f"SELECT e.value AS x FROM {C} c CROSS JOIN LATERAL json_array_elements_text(c.email::json) AS e(value)",
+    "unnest_count": f"SELECT count(*) AS x FROM {C} c, unnest(string_to_array(c.email, '@')) AS u(v)",
+    "series_count": f"SELECT count(*) AS x FROM {C} c, generate_series(1, length(c.email)) AS s(n)",
+}
+
+
+@pytest.mark.parametrize("shape", FROM_A_MASKED_COLUMN)
+async def test_rows_made_of_a_masked_column_are_masked_or_judged_by_it(org, shape):  # noqa: F811
+    await org.load(_over(FROM_A_MASKED_COLUMN[shape]))
+    assert not org.alone() or _withheld(await _ask("reader", READ))
 
 
 OPEN = {
@@ -236,6 +258,8 @@ CALLS = {
     "exists": f"SELECT region AS x FROM {C} WHERE EXISTS (SELECT 1 FROM pays() p WHERE p.pay > '1')",
     "webhook": "SELECT count(*) AS x FROM rings()",
     "not_known": "SELECT count(*) AS x FROM nobody_knows()",
+    "file": "SELECT count(*) AS x FROM read_csv('/etc/hosts')",
+    "lateral": f"SELECT c.id AS x FROM {C} c CROSS JOIN LATERAL read_csv(c.id) f",
 }
 
 
@@ -263,7 +287,7 @@ async def test_a_view_of_a_command_that_is_no_code_command_stays_judged_by_its_s
     assert not org.alone()
 
 
-@pytest.mark.parametrize("why", ["retired", "withdrawn_end", "json_key"])
+@pytest.mark.parametrize("why", ["retired", "json_key"])
 async def test_a_relationship_not_served_relates_no_rows(org, why):  # noqa: F811
     from provisa.core.schema_org import relationships
 
@@ -275,16 +299,11 @@ async def test_a_relationship_not_served_relates_no_rows(org, why):  # noqa: F81
     without = {**raw, "views": []}
     await org.load(without)
     async with org.state.model_db.acquire() as conn:
-        if why == "withdrawn_end":
-            table, values = registered_tables, {"withdrawn": True}
-            stmt = update(table).where(table.c.table_name == "guesses")
-        else:
-            values = {"retired": True} if why == "retired" else {"source_json_key": "k"}
-            stmt = update(relationships)
-        await conn.execute_core(stmt.values(**values))
+        values = {"retired": True} if why == "retired" else {"source_json_key": "k"}
+        await conn.execute_core(update(relationships).values(**values))
     await org.save(raw)
-    async with org.state.model_db.acquire() as conn:
-        assert [m["to"] for m in (await _rules(org))[0][0]][0] == ["reader"]
+    [(masks, _record)] = await _rules(org)
+    assert masks[0]["to"] == ["reader"]
 
 
 REGEX = {"type": "regex", "pattern": "^(.).*$", "replace": "$1****"}

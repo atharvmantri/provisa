@@ -1215,12 +1215,19 @@ class _Lineage:
         of = relation.this if isinstance(relation, exp.Lateral) else relation
         if isinstance(of, exp.Unnest):  # its alias is no part of its value
             values = (self._expression(e, before, ctes) for e in of.expressions)
-            return _open(self._text(of).union(*values))
+            return self._made_of(self._text(of).union(*values))
         found = self._expression(of, before, ctes) | self._text(of)
         generated = isinstance(of, (exp.GenerateSeries, exp.ExplodingGenerateSeries))
         if not generated and next(of.find_all(exp.Column, exp.Query), None) is None:
             found |= {UNPLACED}  # its rows may be of a table named in no form known here
-        return _open(found)
+        return self._made_of(found)
+
+    def _made_of(self, arguments: Lineage) -> _Relation:
+        """The rows a call makes of its ``arguments``, which tell how many there are."""
+        made = _open(arguments)
+        if self.telling is None or not _of_data(arguments):
+            return made
+        return replace(made, chosen=_as_tested(arguments))
 
     def _with_arguments(
         self, relation: exp.Table, before: _Scope, ctes: Mapping[str, _Relation]

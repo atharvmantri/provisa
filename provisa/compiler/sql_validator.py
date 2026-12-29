@@ -47,7 +47,7 @@ Security model / layer responsibilities:
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -874,6 +874,22 @@ def view_command_reads(tree: exp.Expr, view_commands: Mapping[str, dict]) -> lis
             read = table_read(named, columns)
             reads.setdefault(read.sql(dialect="postgres"), read)
     return list(reads.values())
+
+
+def ungoverned_reads(  # REQ-1922
+    tree: exp.Expr, governed: Callable[[exp.Table], bool]
+) -> list[str]:
+    """Why each read ``tree``, a view's definition, makes of rows that are none of the model's is
+    refused in a role's statement (:func:`_check_registered_relations`): a call that is neither
+    ``governed`` nor a generator of rows from its arguments, or an item of no known kind."""
+    refused = _unknown_relations(tree)
+    laterals = (_lateral_violation(each, frozenset()) for each in tree.find_all(exp.Lateral))
+    refused += [violation for violation in laterals if violation is not None]
+    for tbl in tree.find_all(exp.Table):
+        generated = isinstance(tbl.this, _ROW_GENERATORS) and _postgres_own(tbl)
+        if not (isinstance(tbl.this, exp.Identifier) or generated or governed(tbl)):
+            refused.append(_not_governed(tbl.this))
+    return [violation.message for violation in refused]
 
 
 def _check_registered_relations(  # REQ-001, REQ-266

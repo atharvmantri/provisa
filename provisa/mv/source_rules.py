@@ -49,7 +49,6 @@ from provisa.core.schema_org import (
     registered_tables,
     table_columns,
     tracked_functions,
-    tracked_webhooks,
 )
 
 if TYPE_CHECKING:
@@ -507,8 +506,6 @@ class _Model:
     may_name: dict[str, set[int]]
     transforms: dict[str, dict]
     commands: dict[str, dict]
-    #: The names, in lower case, a statement calls the org's other commands by.
-    calls: set[str]
     #: The column pairs the registered relationships relate rows by, both ways.
     related: set[tuple[_Column, _Column]]
     #: The roles as the model's build expands them, and each one's chain.
@@ -561,7 +558,6 @@ class _Model:
             may_name,
             transforms,
             commands,
-            await _calls(conn),
             await _related(conn),
             *await _roles(conn),
             classes,
@@ -591,8 +587,8 @@ class _Model:
         return self._read_by(self.definitions[table_id])[1]
 
     def called(self, table_id: int) -> set[str]:
-        """The commands view ``table_id`` reads the rows of, itself or through another view, that
-        are no code commands: what they give is told by no column."""
+        """The calls view ``table_id`` reads the rows of, itself or through another view, that are
+        of nothing the model governs: what they give is told by no column."""
         return self._read_by(self.definitions[table_id])[2]
 
     def depth(self, table_id: int) -> tuple[int, int]:
@@ -647,16 +643,26 @@ class _Model:
         self, definition: str, own: Collection[int] = ()
     ) -> tuple[set[int], set[str], set[str]]:
         """The registered tables ``definition`` reads, through the views not among ``own``; the
-        names it reads that none has; and the commands in ``calls`` it reads."""
+        names it reads that none has; and why each other read of rows it makes is of nothing the
+        model governs: a command that is no code command, a file the engine reads."""
         from provisa.compiler.cte_utils import physical_tables
+        from provisa.compiler.sql_validator import ungoverned_reads
         from provisa.compiler.view_expand import parsed_view
 
         read: set[int] = set()
         unknown: set[str] = set()
         called: set[str] = set()
+        commands = {name.lower() for name in self.commands}
+
+        def governed(table: exp.Table) -> bool:
+            said = _said(table)
+            return said in self.classes or said in commands or bool(self.named(table))
+
         ahead, classes = [definition], set()
         while ahead:
-            for table in physical_tables(parsed_view(ahead.pop())):
+            tree = parsed_view(ahead.pop())
+            called |= set(ungoverned_reads(tree, governed))
+            for table in physical_tables(tree):
                 said = _said(table)
                 if said in self.classes:
                     if said not in classes:
@@ -668,8 +674,6 @@ class _Model:
                     read |= found
                 elif isinstance(table.this, exp.Identifier):  # else a call of what is no table
                     unknown.add(said)
-                elif said in self.calls:
-                    called.add(said)
         return read, unknown, called
 
     def record_of(self, origin: _Origin) -> dict[str, Any]:
@@ -732,24 +736,6 @@ class _Model:
         if (expression := self.computed(column)) is None:
             return None
         return frozenset((column[0], c.name) for c in expression.find_all(exp.Column))
-
-
-async def _calls(conn: "Connection") -> set[str]:
-    """The names, in lower case, a statement calls the org's commands and webhooks by that are
-    neither column transforms nor code commands (:func:`_applied`)."""
-    from provisa.codesource.columns import COLUMN_TRANSFORM
-    from provisa.codesource.commands import CODE_COMMAND
-    from provisa.core.command_bindings import binding_name
-
-    found = await conn.execute_core(
-        select(tracked_functions).where(
-            tracked_functions.c.impl_kind.not_in([COLUMN_TRANSFORM, CODE_COMMAND])
-        )
-    )
-    hooks = await conn.execute_core(select(tracked_webhooks))
-    rows = [dict(r._mapping) for r in (*found.fetchall(), *hooks.fetchall())]
-    names = (binding_name(row, "sql") for row in rows)
-    return {name.lower() for name in names if name is not None}
 
 
 async def _related(conn: "Connection") -> set[tuple[_Column, _Column]]:
