@@ -821,7 +821,6 @@ async def test_a_read_of_another_shape_answers_as_its_source_or_is_refused(rows_
         ("double", "0.1", 0.1),
         ("varchar", "'42'", "42"),
         ("boolean", "true", True),
-        ("uuid", "'6f1c0c9e-8a3e-4a9e-9d5b-000000000001'", "6F1C0C9E-8a3e-4a9e-9d5b-000000000001"),
         ("date", "'2024-01-01'", "2024-01-01"),
     ],
 )
@@ -834,15 +833,16 @@ async def test_a_key_of_any_type_is_read_by_a_literal_and_by_a_parameter(
 @pytest.mark.parametrize(
     ("data_type", "held", "asked"),
     [
+        ("uuid", "'6f1c0c9e-8a3e-4a9e-9d5b-000000000001'", "6F1C0C9E-8a3e-4a9e-9d5b-000000000001"),
         ("timestamp", "'2024-01-01 00:00:00'", "2024-01-01"),
         ("timestamp", "'2024-01-01 01:02:03.5'", "2024-01-01 01:02:03.5"),
         ("timestamptz", "'2024-01-01 00:00:00+00'", "2024-01-01 02:00:00+02"),
     ],
 )
-async def test_a_key_that_is_a_date_and_time_is_read_by_either(
+async def test_a_key_of_a_type_sqlite_has_not_is_read_by_either(
     rows_with_nulls, data_type, held, asked
 ):
-    """On DuckDB: SQLite has no such type, and compares the text it holds one as."""
+    """On DuckDB: SQLite compares the text it holds such a value as."""
     await _read_by_its_key(rows_with_nulls, data_type, held, asked)
 
 
