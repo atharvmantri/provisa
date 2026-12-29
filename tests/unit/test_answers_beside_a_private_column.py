@@ -22,6 +22,7 @@ import uuid
 import duckdb
 import psycopg
 import pytest
+import sqlglot
 
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.view_expand import VIEW_MARK
@@ -106,7 +107,11 @@ def _viewed(engine: tuple[str, Runs], body: str) -> list[tuple]:
     """The rows of a view whose body reads ``s.dept``, to a reader its ``title`` is hidden from."""
     kind, run = engine
     governed = _governed(f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"', _title_hidden())
-    return run(T.transpile(governed, "duckdb", generated=False) if kind == "duckdb" else governed)
+    return run(
+        sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
+        if kind == "duckdb"
+        else governed
+    )
 
 
 def _is_the_row(found: object) -> bool:
