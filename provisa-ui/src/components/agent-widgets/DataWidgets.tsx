@@ -98,8 +98,11 @@ function OwnRowsCard({
   block,
   of,
   children,
-}: BlockProps & { children: (result: RowsResult) => ReactNode }) {
+}: BlockProps & {
+  children: (result: RowsResult, controls: HTMLElement | null) => ReactNode;
+}) {
   const { t } = useTranslation();
+  const [controls, setControls] = useState<HTMLElement | null>(null);
   const source = sourceOf(block)!;
   const { rows, refused } = useOwnRows({ block, of });
   const title = titleOf(block, source);
@@ -120,7 +123,7 @@ function OwnRowsCard({
       </Alert>
     );
   else if (rows === null) body = <Loader size="sm" data-testid={`${testId}-loading`} />;
-  else body = children(asResult(rows));
+  else body = children(asResult(rows), controls);
   return (
     <Paper
       component="section"
@@ -142,6 +145,7 @@ function OwnRowsCard({
             {t("agents.dataFrom")} <RelativeTime value={rows.at} />
           </Text>
         )}
+        <div ref={setControls} style={{ display: "contents" }} />
       </div>
       {body}
     </Paper>
@@ -151,9 +155,10 @@ function OwnRowsCard({
 export function OwnChart(props: BlockProps) {
   return (
     <OwnRowsCard {...props}>
-      {(r) => (
+      {(r, controls) => (
         <RowsChart
           result={r}
+          controls={controls}
           tableSwitch={props.block.parameters.table_switch === true}
           {...chartKept(props.of, props.block)}
         />

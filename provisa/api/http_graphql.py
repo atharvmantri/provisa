@@ -92,8 +92,20 @@ _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
 _SPARQL_PATH = "/data/sparql"
+REST_PATH = "/data/rest"
+JSONAPI_PATH = "/data/jsonapi"
+ODATA_PATH = "/data/odata"
+#: What the path of each table read by GET begins with, and the media type of its answer, as the
+#: route's Response names it, in the adapter's order.
+TABLE_MEDIA = {
+    REST_PATH: b"application/json",
+    JSONAPI_PATH: b"application/vnd.api+json",
+    ODATA_PATH: b"application/json;odata.metadata=minimal",
+}
+#: The paths of the reads asked by one document's POST.
+_POSTED = (_PATH, "/data/sql", "/data/cypher")
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql", "/data/cypher", _SPARQL_PATH)
+_PATHS = (*_POSTED, _SPARQL_PATH, *TABLE_MEDIA)
 #: The media type of each form a SPARQL answer is written in, in the adapter's order
 #: (sparql_query.results.RESULT_FORMATS), as the route's Response names it.
 SPARQL_MEDIA = (
@@ -267,7 +279,9 @@ class _Serving:
     def settled(self, org_id: str, request: _Asked, role: str | None) -> bool:
         """Whether ``request`` is already known: its read is kept, or is not one that is."""
         org = self._orgs.get(org_id)
-        if org is not None and org.holds(request.path, request.headers, request.body, role):
+        if org is not None and org.holds(
+            request.scheme, request.path, request.headers, request.body, role
+        ):
             return True
         with self._lock:
             return (
@@ -301,7 +315,8 @@ class _Serving:
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
-        graphql, sql, cypher = (self._answers_at(state, path) for path in _PATHS[:-1])
+        graphql, sql, cypher = (self._answers_at(state, path) for path in _POSTED)
+        tables = [self._answers_at(state, path, media) for path, media in TABLE_MEDIA.items()]
         sparql = [self._answers_at(state, _SPARQL_PATH, media) for media in SPARQL_MEDIA]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
@@ -315,7 +330,7 @@ class _Serving:
                 org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
                 self._front = None
             if self._front != front:
-                published = self._built(state, front, graphql, sql, cypher, sparql)
+                published = self._built(state, front, graphql, sql, cypher, sparql, tables)
                 if published is None:
                     return False
                 self.adapter.publish(published)
@@ -326,6 +341,7 @@ class _Serving:
             keep = org.keep if observed.hit is None else observed.hit_keeper(org)
             return keep(
                 self.adapter,
+                asked.scheme,
                 asked.path,
                 asked.headers,
                 asked.body,
@@ -390,8 +406,14 @@ class _Serving:
         CORS policy's."""
         from provisa.api.middleware.cors import headers_to
         from provisa.api.middleware.response_headers import WARNINGS_HEADER, request_headers
+        from provisa.api.odata.headers import odata_headers
 
-        own = [*self.facts.headers, *answer, *request_headers(state, path)]
+        own = [
+            *self.facts.headers,
+            *answer,
+            *odata_headers(path),
+            *request_headers(state, path),
+        ]
         if warned is not None:
             own.append((WARNINGS_HEADER, warned))
         return _parts(own), _parts(headers_to(_ORIGIN, own))
@@ -404,6 +426,7 @@ class _Serving:
         sql: http_graphql.Answers,
         cypher: http_graphql.Answers,
         sparql: list[http_graphql.Answers],
+        tables: list[http_graphql.Answers],
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -426,6 +449,7 @@ class _Serving:
             runtime = state.org_registry.get(org_id)
             if runtime is not None and runtime.model_stamp is not None:
                 orgs.append((org, runtime.model_stamp))
+        rest, jsonapi, odata = tables
         return http_graphql.Front(
             orgs,
             home=front.home,
@@ -435,6 +459,9 @@ class _Serving:
             sql=sql,
             cypher=cypher,
             sparql=sparql,
+            rest=rest,
+            jsonapi=jsonapi,
+            odata=odata,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -703,6 +730,7 @@ _READ_HEADERS = ("accept", "content-type", "x-provisa-role", "x-org-provisa")
 
 @dataclass(frozen=True)
 class _Asked:
+    scheme: str
     path: str
     headers: list[tuple[str, str]]
     body: bytes
@@ -900,7 +928,7 @@ class Observed(Begun):
         as_sent = first.route != Route.ENGINE and kept_reads.read_from_file(
             first.handles(state).get(first.source_id)
         )
-        binding = _Binding.of(
+        binding = Binding.of(
             request, self.decided.ctx, [f.compiled for f in self.fields], as_sent=as_sent
         )
         shows_stats = _shows_stats(self.decided.role)
@@ -973,7 +1001,8 @@ ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application
 
 
 def answer_headers(media: bytes = b"application/json") -> list[tuple[bytes, bytes]]:
-    """Those of ``/data/sql``, ``/data/cypher`` and ``/data/sparql``, whose document goes whole
+    """Those of ``/data/sql``, ``/data/cypher``, ``/data/sparql`` and
+    of each table read by GET, whose document goes whole
     behind its length, in ``media``."""
     return [(b"x-provisa-cache", b"MISS"), (b"content-length", LENGTH), (b"content-type", media)]
 
@@ -1005,7 +1034,7 @@ async def observe(raw_request: Request) -> Observed | None:
 
 
 async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B | None:
-    """The current request to ``path`` as ``kind``, when the adapter may be given its next like:
+    """The current request to ``path`` (or, of a table read by GET, under it) as ``kind``, when the adapter may be given its next like:
     called before anything is decided for it. Binds the failure the adapter met, when it handed
     this request over."""
     if _serving is None or not _serving.serving:
@@ -1013,11 +1042,16 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     from provisa.audit.writer import request_records
 
     scope = raw_request.scope
-    # A SPARQL query alone may be asked with GET, in its query string (SPARQL 1.1 Protocol).
-    asked_by_get = path == _SPARQL_PATH and scope["method"] == "GET" and scope["query_string"]
-    if scope["path"] != path or not (
-        asked_by_get or (scope["method"] == "POST" and not scope["query_string"])
-    ):
+    by_get, string = scope["method"] == "GET", scope["query_string"]
+    if path in TABLE_MEDIA:
+        asked = by_get and scope["path"].startswith(f"{path}/")
+    else:
+        # A SPARQL query may be asked with GET too, in its query string (SPARQL 1.1 Protocol).
+        asked = scope["path"] == path and (
+            (by_get and path == _SPARQL_PATH and string)
+            or (scope["method"] == "POST" and not string)
+        )
+    if not asked:
         return None
     named = raw_request.headers.get(_FAILURE_HEADER)
     if named is not None:
@@ -1031,7 +1065,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
         generation=generation,
         sources=model_epochs.sources_current(),
         tables=model_epochs.tables_current(),
-        asked=_Asked(_target(scope), headers, await raw_request.body()),
+        asked=_Asked(scope["scheme"], _target(scope), headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
     )
@@ -1040,9 +1074,10 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
 
 
 def _target(scope: Any) -> str:
-    """The request's target as it was sent: its path, and a GET's query string."""
+    """The request's target as it was sent, its path still escaped, and a GET's query string: what
+    the adapter reads."""
     query = scope["query_string"]
-    return scope["path"] + ("?" + query.decode("latin-1") if query else "")
+    return scope["raw_path"].decode("latin-1") + ("?" + query.decode("latin-1") if query else "")
 
 
 def observed_request() -> Observed | None:
@@ -1129,7 +1164,7 @@ def _check_cut(fields: list[Any], state: Any) -> None:
 
 
 @dataclass
-class _Binding:
+class Binding:
     """The request's variables a kept read binds (``names``), and for each root field the values
     of its statement, with the variable each bound one is. A value written in the query's text is
     one of its variables, named by its number as the adapter reads it (``http_graphql.written``,
@@ -1141,7 +1176,7 @@ class _Binding:
     types: dict[str, str]
 
     @classmethod
-    def of(cls, request: Any, ctx: Any, compiled: list[Any], *, as_sent: bool) -> _Binding:
+    def of(cls, request: Any, ctx: Any, compiled: list[Any], *, as_sent: bool) -> Binding:
         """``as_sent``: a value is bound only when the statement holds it exactly as it was sent.
         SQLite compares a timestamp as text (REQ-2444), where PostgreSQL reads two spellings of it
         alike (:func:`_spells`)."""
@@ -1155,7 +1190,7 @@ class _Binding:
         given = request.variables or {}
         query = request.query
         document = parse(query)
-        statements = [_statement(c) for c in compiled]
+        statements = [statement_of(c) for c in compiled]
 
         def compiles(
             text: Any, variables: dict[str, Any], reads: Callable[[ValueUse], bool]
@@ -1177,7 +1212,7 @@ class _Binding:
                 if as_sent or not isinstance(use.read, TimestampText)
             ):
                 return None
-            return [_statement(c) for c in fields]
+            return [statement_of(c) for c in fields]
 
         def variable(name: str, probe: Any) -> list[tuple[str, list[Any]]] | None:
             return compiles(document, {**given, name: probe}, lambda use: use.variable == name)
@@ -1192,20 +1227,8 @@ class _Binding:
                 ),
             )
 
-        binding = cls([], [list(values) for _, values in statements], [{} for _ in compiled], {})
-
-        def bind_as(name: str, declared: str, value: Any, probed: Callable[[Any], Any]) -> None:
-            probes = _PROBES.get(type(value))
-            if probes is None or not http_graphql.bindable(json.dumps(value)):
-                return
-            places = [_places(statements, value, probed(probe), probe, as_sent) for probe in probes]
-            if places[0] is None or places[0] != places[1]:
-                return
-            binding.names.append(name)
-            binding.types[name] = declared
-            for at, place in places[0]:
-                binding.variables[at][place] = name
-
+        binding = cls.over(statements)
+        bind_as = functools.partial(binding.bind, statements, as_sent=as_sent)
         compared, literals = _compared(document)
         for name, declared in compared.items():
             bind_as(name, declared, given.get(name), functools.partial(variable, name))
@@ -1217,8 +1240,37 @@ class _Binding:
             bind_as(str(number), declared, value, functools.partial(written, start, end))
         return binding
 
+    @classmethod
+    def over(cls, statements: list[tuple[str, list[Any]]]) -> Binding:
+        """That of a request whose ``statements`` (:func:`statement_of`) bind none of its values."""
+        return cls([], [list(values) for _, values in statements], [{} for _ in statements], {})
 
-def _statement(compiled: Any) -> tuple[str, list[Any]]:
+    def bind(
+        self,
+        statements: list[tuple[str, list[Any]]],
+        name: str,
+        declared: str,
+        value: Any,
+        probed: Callable[[Any], list[tuple[str, list[Any]]] | None],
+        *,
+        as_sent: bool,
+    ) -> None:
+        """Bind the value ``name`` is read by, held as ``declared``, when ``statements`` hold it as
+        parameters alone. ``probed``: the statements with another in its place (:meth:`of`'s
+        ``compiles``)."""
+        probes = _PROBES.get(type(value))
+        if probes is None or not http_graphql.bindable(json.dumps(value)):
+            return
+        places = [_places(statements, value, probed(probe), probe, as_sent) for probe in probes]
+        if places[0] is None or places[0] != places[1]:
+            return
+        self.names.append(name)
+        self.types[name] = declared
+        for at, place in places[0]:
+            self.variables[at][place] = name
+
+
+def statement_of(compiled: Any) -> tuple[str, list[Any]]:
     """A root field's statement as the pipeline is given it, and its values."""
     entry = compiled.pipeline_statement()
     return entry.text, list(entry.exec_params or [])
@@ -1232,7 +1284,7 @@ def _places(
     as_sent: bool,
 ) -> list[tuple[int, int]] | None:
     """Where ``probe`` stands in place of ``value``: each root field's number and the value's.
-    None unless that is all that differs. ``as_sent``: see :meth:`_Binding.of`."""
+    None unless that is all that differs. ``as_sent``: see :meth:`Binding.of`."""
     if probed is None or [text for text, _ in probed] != [text for text, _ in held]:
         return None
     places = []
@@ -1417,10 +1469,23 @@ def _field_stats(answered: Any, state: Any) -> _FieldStats:
     return pieces(sources), pieces(diagram)
 
 
+def to_one_warnings(columns: list[Any]) -> dict[str, str]:
+    """The JSON of the warning of each nested path of ``columns`` that matched several rows for one
+    parent, as a kept field takes them."""
+    from provisa.api.json_response import dumps
+    from provisa.executor.serialize import to_one_truncated
+
+    nested = set()
+    for path in {c.nested_in for c in columns if c.nested_in}:
+        parts = path.split(".")
+        nested.update(".".join(parts[:n]) for n in range(1, len(parts) + 1))
+    return {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
+
+
 def _kept_field(
     answered: Any,
     number: int,
-    binding: _Binding,
+    binding: Binding,
     state: Any,
     record: AuditRecord,
     shows_stats: bool,
@@ -1429,7 +1494,6 @@ def _kept_field(
     stats."""
     from provisa.api.json_response import dumps
     from provisa.executor.json_encoders import plan_tuples, written_by
-    from provisa.executor.serialize import to_one_truncated
 
     plan, compiled = answered.plan, answered.compiled
     values = list(plan.exec_params or [])
@@ -1460,12 +1524,8 @@ def _kept_field(
         # REQ-2404 (docs/arch/compiled-operations.md, "Rules"): a value of a type the binder does
         # not hold, as text no UTF-8 writes, is Python's to bind.
         raise kept_reads.Pythons(f"the binder holds no such value: {why}") from why
-    nested = set()
-    for path in {c.nested_in for c in compiled.columns if c.nested_in}:
-        parts = path.split(".")
-        nested.update(".".join(parts[:n]) for n in range(1, len(parts) + 1))
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
-    to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
+    to_one = to_one_warnings(compiled.columns)
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
     replicas = kept_reads.judged_replicas(plan)
     stats = _field_stats(answered, state) if shows_stats else None

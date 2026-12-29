@@ -76,17 +76,17 @@ impl Inputs for Variables<'_, '_> {
 impl Adapter {
     /// Answers `request`, head and body, when its plan is kept: an answer of few rows whole, to be
     /// sent, and one of many as they are read, all but its end sent to `client` here. `dialled` is
-    /// the address the client at `from` reached.
+    /// the address the client at `from` reached, over `scheme`.
     pub async fn answer<C: Client>(
         &self,
         request: &[u8],
-        (from, dialled): (SocketAddr, SocketAddr),
+        (from, dialled, scheme): (SocketAddr, SocketAddr, &str),
         close: bool,
         client: &mut C,
     ) -> Outcome {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return self.pass(Why::Unpublished) };
-        let Some(ask) = Ask::read(request) else { return self.pass(Why::Unread) };
+        let Some(ask) = Ask::read(request).map(|ask| ask.over(scheme)) else { return self.pass(Why::Unread) };
         let answers = front.answers(&ask);
         let stopping = pin!(self.stopping.notified());
         let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
@@ -99,16 +99,14 @@ impl Adapter {
                 org,
                 line: front.access_log.then(|| LogLine {
                     client: from,
-                    method: if ask.body.sparql.is_some_and(|asked| asked.target.is_some()) { "GET" } else { "POST" },
-                    target: match ask.body.sparql.and_then(|asked| asked.target) {
-                        Some(query) => format!("{}?{query}", ask.surface.path()).into(),
-                        None => ask.surface.path().into(),
-                    },
+                    method: if ask.got { "GET" } else { "POST" },
+                    target: ask.target.into(),
                     status: 200,
                 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.headers.host.map(Into::into), ask.headers.agent.map(Into::into));
-                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
+                    let string = ask.target.split_once('?').map(|(_, string)| string.into());
+                    (tracer, Seen { client: from, dialled, host, agent, string, at, took: Duration::ZERO, reads, rows, cached })
                 }),
                 started,
             }),
@@ -631,7 +629,7 @@ mod tests {
 
         let mut client = Closing(audit.clone(), Vec::new());
         let at: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        let Outcome::Answer(answer) = adapter.answer(request.as_bytes(), (at, at), false, &mut client).await else {
+        let Outcome::Answer(answer) = adapter.answer(request.as_bytes(), (at, at, "http"), false, &mut client).await else {
             panic!("the adapter answered");
         };
         assert!(!client.1.is_empty(), "part of the answer was sent first");
