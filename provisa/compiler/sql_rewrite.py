@@ -49,6 +49,7 @@ from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import RelationNames
@@ -57,8 +58,8 @@ if TYPE_CHECKING:
 def split_sql_statements(sql: str) -> list[str]:
     """Split a batch into statements on TOP-LEVEL semicolons ONLY, statement-aware.
 
-    Uses sqlglot's tokenizer so a ``;`` inside a string literal, quoted identifier, comment, or a
-    dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
+    Uses PostgreSQL's tokenizer (pg_text) so a ``;`` inside a string literal, quoted identifier,
+    comment, or a dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
     malformed fragments). Original statement text is preserved (sliced between top-level semicolon
     tokens, not re-rendered), so COPY/CTAS regex matching and governance see EXACTLY what executes —
     closing the parser-differential where the batch was tokenized one way for governance and another
@@ -79,7 +80,7 @@ def _split_kept(sql: str) -> tuple[str, ...]:
 
 
 def _split(sql: str) -> tuple[str, ...]:
-    tokens = sqlglot.tokenize(sql, read="postgres")
+    tokens = pg_tokens(sql)
     stmts: list[str] = []
     start = 0
     held = False  # the segment since the last ';' holds a token: comments are not tokens

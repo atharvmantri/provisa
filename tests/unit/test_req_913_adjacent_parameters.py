@@ -29,6 +29,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from sqlglot.errors import ParseError
 
 from provisa.api.data.sql_canvas import _first_statement
 from provisa.codehost import front
@@ -94,7 +95,7 @@ def test_every_reader_of_a_statements_tokens_reads_parameters_beside_each_other(
 
 
 def test_a_clause_out_of_order_is_still_refused_after_parameters():
-    with pytest.raises(ValueError, match="ORDER BY cannot follow LIMIT"):
+    with pytest.raises(ParseError, match="ORDER BY cannot follow LIMIT"):
         refuse_out_of_order("SELECT a FROM t WHERE a IN ($1,$2) LIMIT 1 ORDER BY a")
 
 
@@ -103,7 +104,7 @@ def test_a_value_in_a_dollar_quote_beside_a_parameter_is_never_recorded():
     assert recorded == "SELECT ?,$?,$?,?"
 
 
-@pytest.mark.parametrize("sql", ["SELECT $1a$x$1a$", "SELECT $a,$x$a,$"])
+@pytest.mark.parametrize("sql", ["SELECT $1a$x$1a$", "SELECT $a,$b,$a,$"])
 def test_a_tag_postgresql_does_not_take_opens_no_dollar_quote(sql):
     """PostgreSQL refuses both: a tag starts with no digit and holds no comma."""
     from provisa.pgcatalog_core.pg_text import pg_tokens

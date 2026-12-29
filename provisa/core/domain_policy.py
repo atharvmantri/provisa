@@ -422,12 +422,13 @@ def refuse_reserved_names_in(sql: str, what: str = "SQL") -> None:  # REQ-266
     expression's -- that gives or reads one of Provisa's own names (:class:`ReservedPrefixName`),
     as a statement that does is refused: it becomes part of every statement it applies to.
     ``what`` says whose SQL it is. SQL that cannot be read is refused as such (a ValueError)."""
-    from sqlglot.dialects.postgres import Postgres
     from sqlglot.errors import TokenError
     from sqlglot.tokens import TokenType
 
+    from provisa.pgcatalog_core.pg_text import pg_tokens
+
     try:
-        tokens = Postgres().tokenize(sql)
+        tokens = pg_tokens(sql)
     except TokenError as exc:
         raise ValueError(f"{what} does not parse: {exc}") from exc
     for token in tokens:

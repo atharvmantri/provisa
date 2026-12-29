@@ -33,11 +33,11 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import sqlglot.expressions as exp
-from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import SqlglotError
 from sqlglot.tokens import TokenType
 
 from provisa.core.ir_types import base_type
+from provisa.pgcatalog_core.pg_text import pg_tokens
 from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_money import money_type, statement_columns
 
@@ -264,8 +264,6 @@ _QUOTED_TOKENS = frozenset(
     }
 )
 
-_PG_TOKENIZER = Postgres.Tokenizer()
-
 
 class UnnamedCall(LookupError):
     """A call of a class sqlglot cannot write as PostgreSQL, so it has no PostgreSQL name."""
@@ -308,7 +306,7 @@ def _pg_spelled_name(cls: type[exp.Func], args: _ProbeArgs) -> tuple[str, int]:
     sqlglot cannot build or write raises, naming the class."""
     try:
         probe = cls(**{key: list(v) if isinstance(v, tuple) else v for key, v in args})
-        tokens = _PG_TOKENIZER.tokenize(probe.sql(dialect="postgres"))
+        tokens = pg_tokens(probe.sql(dialect="postgres"))
     except Exception as err:  # re-raised naming the class: sqlglot fails a write many ways
         raise UnnamedCall(
             f"cannot name a {cls.__name__} call as PostgreSQL spells it: {err}"

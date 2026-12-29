@@ -23,10 +23,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.dialects.postgres import Postgres
+from sqlglot.errors import ParseError
 
 from provisa.pgcatalog_core.pg17 import RELATIONS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 PG_CATALOG = "pg_catalog"
 INFORMATION_SCHEMA = "information_schema"
@@ -42,7 +44,10 @@ Place = Callable[[tuple[str, str], exp.TableAlias], exp.Expr | None]
 
 def parse(sql: str) -> exp.Expr:
     """A client's statement, read as PostgreSQL writes it."""
-    return sqlglot.parse_one(sql, read="postgres")
+    tree = Postgres().parser().parse(pg_tokens(sql), sql)[0]
+    if tree is None:
+        raise ParseError(f"No expression was parsed from '{sql}'")
+    return tree
 
 
 def relation_of(db: str, name: str) -> tuple[str, str] | None:
