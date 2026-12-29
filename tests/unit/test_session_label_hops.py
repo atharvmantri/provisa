@@ -73,6 +73,12 @@ def _join(column: str, target: TableMeta) -> JoinMeta:
     )
 
 
+def node_of(s: Session, label: str):
+    """The model's node of the label ``label``, whatever its type is named."""
+    (type_name,) = s.model.nodes_by_table[label]
+    return s.model.nodes[type_name]
+
+
 def violations(s: Session, walk: str) -> list:
     """What governance refuses of ``walk`` for a role bound to the approved relationships."""
     person, pet = list(_PERSON.items()), list(_PET.items())
@@ -96,7 +102,7 @@ def violations(s: Session, walk: str) -> list:
         {
             "id": i,
             "columns": [
-                {"column_name": "id", "is_primary_key": bool(s.model.nodes[label].pk_columns)}
+                {"column_name": "id", "is_primary_key": bool(node_of(s, label).pk_columns)}
             ],
         }
         for i, label in ((1, "Person"), (2, "Pet"))

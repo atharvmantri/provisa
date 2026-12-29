@@ -935,7 +935,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
 
     def _on_model(self, node: NodePattern) -> bool:
         """Whether ``node``'s labels place it on the model graph: a table's, or a domain's."""
-        known = (*self._lm.nodes, *self._lm.domains)
+        known = (*self._lm.nodes, *self._lm.domains, *self._lm.nodes_by_table)
         return any(self._lm.canonical_label(label) in known for label in node.labels)
 
     def _as_bound(self, node: NodePattern, held: set[str]) -> NodePattern:

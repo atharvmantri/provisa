@@ -21,15 +21,22 @@ from dataclasses import replace
 import pytest
 
 from tests.unit.ephemeral_harness import Session
-from tests.unit.test_session_label_hops import _MODEL, _OWNS, _REPORTS_TO, violations
+from tests.unit.test_session_label_hops import _MODEL, _OWNS, _REPORTS_TO, node_of, violations
 
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture
-def s(monkeypatch) -> Session:
-    """Ann owns Rex and reports to Bo, who owns Mia; Cy owns Rex and reports to Ann."""
-    return Session(monkeypatch, _MODEL, relationships=[_OWNS, _REPORTS_TO])
+@pytest.fixture(params=["", "S"], ids=["bare", "in a domain"])
+def s(request, monkeypatch) -> Session:
+    """Ann owns Rex and reports to Bo, who owns Mia; Cy owns Rex and reports to Ann: a model whose
+    types are named as their labels, and one that names them within a domain, as a served one."""
+    return Session(monkeypatch, _MODEL, relationships=[_OWNS, _REPORTS_TO], domain=request.param)
+
+
+def _without_a_key(s: Session, label: str) -> None:
+    """The model's table of ``label``, with no primary key registered."""
+    node = node_of(s, label)
+    s.model.nodes[node.type_name] = replace(node, pk_columns=[])
 
 
 def _rows(rows) -> list[str]:
@@ -431,7 +438,7 @@ _KEYLESS = {
 def test_a_walk_by_a_table_with_no_primary_key_passes_governance(s, query):
     # Its row is not read again by a key nothing registers as the row's: each hop is made from the
     # row the walk reached.
-    s.model.nodes["Pet"] = replace(s.model.nodes["Pet"], pk_columns=[])
+    _without_a_key(s, "Pet")
     assert _rows(s.run(query)) == sorted(map(repr, _KEYLESS[query]))
     assert violations(s, query) == []
 
@@ -449,6 +456,6 @@ def test_the_path_of_an_optional_walk_that_finds_nothing_is_null(s, end):
 
 
 def test_a_walk_between_held_nodes_of_a_table_with_no_primary_key_answers(s):
-    s.model.nodes["Pet"] = replace(s.model.nodes["Pet"], pk_columns=[])
+    _without_a_key(s, "Pet")
     held = "MATCH (z:Person), (g:Pet) MATCH (z)-[*1..2]->(g) RETURN z.name, g.name"
     assert _rows(s.run(held)) == sorted(map(repr, _REACHED))

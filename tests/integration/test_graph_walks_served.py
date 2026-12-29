@@ -148,16 +148,19 @@ def _call(boot, method: str, path: str, role: str, body: dict | None = None) -> 
 
 def _http(boot, role: str, statement: str) -> list[dict]:
     status, read = _call(boot, "POST", "/data/cypher", role, {"query": statement})
-    assert status == 200, json.dumps(read)
-    return read["rows"]
+    return read["rows"] if status == 200 else [{"refused": read["detail"]}]
 
 
 def _bolt(boot, role: str, statement: str) -> list[dict]:
     from neo4j import GraphDatabase
+    from neo4j.exceptions import Neo4jError
 
     with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(role, "")) as driver:
         with driver.session() as session:
-            return [dict(record) for record in session.run(statement)]
+            try:
+                return [dict(record) for record in session.run(statement)]
+            except Neo4jError as refused:
+                return [{"refused": str(refused)}]
 
 
 _REX, _BOSS = [("Ann", "Rex"), ("Cy", "Rex"), ("Cy", "Rex")], [("Ann", "Bo"), ("Cy", "Ann")]
@@ -223,6 +226,8 @@ _LABELLED: dict[str, tuple[list[tuple], list[tuple]]] = {
 @pytest.mark.parametrize("role", [_FULL, _RESTRICTED])
 @pytest.mark.parametrize("read", [_http, _bolt], ids=["http", "bolt"])
 def test_hops_and_walks_answer_as_neo4j_does(server, read, role):
+    # Every statement is read, so one answered wrong says nothing less of the others; a refusal is
+    # the row it is told by.
     wrong = {}
     try:
         for reads, first in (
