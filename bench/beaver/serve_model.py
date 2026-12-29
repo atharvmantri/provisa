@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).parents[2]))
 ROLE = "org_admin"
 HEADERS = {"X-Provisa-Role": ROLE}
 ARMS = ("derived", "assisted")
+INSTALL_CONFIG = Path(__file__).parents[2] / "config" / "provisa-install.yaml"
 
 
 def accepted(proposal: dict[str, Any], threshold: float) -> bool:
@@ -91,7 +92,8 @@ class Api:
         query = f"mutation($v: {input_type}!) {{ {field}(input: $v) {{ success message }} }}"
         body = self.call("POST", "/admin/graphql", {"query": query, "variables": {"v": value}})
         if "errors" in body or not body["data"][field]["success"]:
-            raise RuntimeError(f"{field} was refused")
+            # Its reason names tables, so it goes no further than the runner's own log (trial.sh).
+            raise RuntimeError(f"{field} was refused: {json.dumps(body)[:2000]}")
 
 
 def build(api: Api, dataset: str, arm: str, connect: dict[str, Any]) -> dict[str, Any]:
@@ -116,6 +118,9 @@ def build(api: Api, dataset: str, arm: str, connect: dict[str, Any]) -> dict[str
             "database": connect["database"],
             "username": connect["user"],
             "password": connect["password"],
+            # DuckDB does not read MySQL in place, so its tables are served from copies, and a copy
+            # is registered only with a refresh time. The data never changes: a day outlasts a run.
+            "cacheTtl": 86400,
         },
     )
     for table, columns in tables.items():
@@ -211,6 +216,10 @@ def main() -> int:
     config = Path(home) / "config.yaml"
     empty = {"naming": {"domain_prefix": False, "rules": []}, "domains": [], "roles": []}
     empty |= {"sources": [], "tables": [], "relationships": []}
+    # The agent's search_catalog needs an embedding model: the one every install registers, which
+    # runs on this machine with no key. It ranks what a search finds and builds nothing.
+    shipped = yaml.safe_load(INSTALL_CONFIG.read_text())
+    empty["vector_models"] = shipped["vector_models"]
     config.write_text(yaml.safe_dump({"auth": {"provider": "none"}, **empty}))
     server = IsolatedServer(
         f"beaver_{args.dataset}_{args.arm}",
@@ -218,7 +227,8 @@ def main() -> int:
         config=str(config),
         control_plane="own",
         # The derived model is built with no AI: its server is given no key to call one with.
-        env={"PROVISA_MCP_PORT": str(mcp_port)}
+        # MCP answers on this machine alone, where a caller needs no token.
+        env={"PROVISA_MCP_PORT": str(mcp_port), "PROVISA_MCP_HOST": "127.0.0.1"}
         | ({"ANTHROPIC_API_KEY": "", "OPENROUTER_API_KEY": ""} if args.arm == "derived" else {}),
     )
     server.start()
