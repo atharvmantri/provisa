@@ -70,7 +70,7 @@ class Field:
         open: bytes,
         template: Template,
         lender: Lender[Any],
-        columns: list[tuple[str, bool]],
+        columns: list[tuple[str, bool, bool]],
         read: list[tuple[int, int]],
         *,
         exact: bool,
@@ -79,8 +79,8 @@ class Field:
         record: object | None,
     ) -> Field:
         """The rows of a SQL statement, as the data route's response writes them. ``columns``: each
-        one's name and whether its values are written as integers; ``exact``: a decimal is the
-        string of its digits (REQ-2171)."""
+        one's name, whether its values are written as integers, and whether as the JSON their text
+        holds (REQ-1965); ``exact``: a decimal is the string of its digits (REQ-2171)."""
 
     @staticmethod
     def of_cypher(
