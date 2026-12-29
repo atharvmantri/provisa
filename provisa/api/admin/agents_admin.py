@@ -498,8 +498,10 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             try:
                 # REQ-2478: its names alone are checked, which no command's hints change.
                 check_command_names([command_of(agent.model_dump(), {})])
-                await agent_repo.refuse_command_outside(conn, agent)
                 await agent_repo.upsert(conn, agent)
+                # After the save's own checks, so a domain that does not exist is refused as that;
+                # a refusal here takes the save back with the transaction.
+                await agent_repo.refuse_command_outside(conn, agent)
             except agent_repo.AgentNameTaken as exc:
                 raise ApiError(409, "agents.name_taken", str(exc), name=name) from exc
             except agent_repo.AgentReferenceUnknown as exc:

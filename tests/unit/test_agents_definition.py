@@ -295,12 +295,14 @@ async def test_a_steward_of_one_domain_reads_the_shipped_agent_and_its_page(org)
 
 
 async def test_moving_one_asks_the_right_in_both_domains(org):
+    # Its sales command stays behind: an agent features no command outside its domains (REQ-2465).
+    moved = {"domain_id": "finance", "other_domains": [], "commands": ["of_finance"]}
     await _save("sales_steward")
     for role_id in ("sales_steward", "finance_steward"):
         with pytest.raises(ApiError) as refused:
-            await _save(role_id, domain_id="finance", other_domains=[])
+            await _save(role_id, **moved)
         assert refused.value.status_code == 403
-    await _save("steward", domain_id="finance", other_domains=[])
+    await _save("steward", **moved)
     held = await _held(org)
     assert held is not None and held["domain_id"] == "finance"
 

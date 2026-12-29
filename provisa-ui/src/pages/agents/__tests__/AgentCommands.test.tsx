@@ -78,12 +78,16 @@ vi.mock("../../../api/agents", async (original) => ({
 
 import { CommandsPage } from "../../CommandsPage";
 
-const DESK: AgentDefinition = {
+/** What a save of the desk sends: its definition, without the address the server answers it with. */
+const DESK_SENT: AgentDefinition = {
   ...EMPTY_AGENT,
   name: "sales_desk",
   domainId: "sales",
   roles: ["seller"],
   purpose: "Answers questions about sales",
+};
+const DESK: AgentDefinition = {
+  ...DESK_SENT,
   mcpAddress: "https://acme/mcp/agents/sales_desk",
 };
 const HEADLESS: AgentDefinition = { ...DESK, name: "night_run", chatPage: false, mcpAddress: null };
@@ -326,7 +330,7 @@ describe("agents on the Commands page", () => {
     save();
     await waitFor(() =>
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
-        ...DESK,
+        ...DESK_SENT,
         instructions: "Use net sales.",
         skills: [{ name: "month_end", files: { "SKILL.md": "Close the month." } }],
       }),
@@ -390,7 +394,7 @@ describe("agents on the Commands page", () => {
     save();
     await waitFor(() =>
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
-        ...DESK,
+        ...DESK_SENT,
         plan: FIXED,
         instructions: "Use net sales.",
       }),
@@ -409,7 +413,9 @@ describe("agents on the Commands page", () => {
     });
     save();
     const plan = [{ name: "answer", does: "model", provider: "openai", model: "gpt-y" }];
-    await waitFor(() => expect(api.saveAgentDefinition).toHaveBeenCalledWith({ ...DESK, plan }));
+    await waitFor(() =>
+      expect(api.saveAgentDefinition).toHaveBeenCalledWith({ ...DESK_SENT, plan }),
+    );
     fireEvent.click(await screen.findByTestId("agent-section-steps"));
     expect(await screen.findByText("openai · gpt-y")).toBeInTheDocument();
   });
