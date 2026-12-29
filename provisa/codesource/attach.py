@@ -72,8 +72,8 @@ def _connector(state: Any, source_type: str) -> Any:
 def reads_natively(state: Any, source_type: str) -> bool:
     """REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in place with
     a connector of its own, which wins over its built-in code source: the source is saved, applied
-    and built with no code written (REQ-2491: Druid on Trino). Only a type some engine has such a
-    connector for (builtin.NATIVE_READ_TYPES) is asked of the engine."""
+    and built with no code written (REQ-2491: Druid and Pinot on Trino). Only a type some engine
+    has such a connector for (builtin.NATIVE_READ_TYPES) is asked of the engine."""
     from provisa.codesource.builtin import NATIVE_READ_TYPES
 
     if source_type not in NATIVE_READ_TYPES:

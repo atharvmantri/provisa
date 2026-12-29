@@ -1351,9 +1351,14 @@ def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
     """Whether a table of ``source_type`` is read from its source by the name it is registered
     under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
     ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
-    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``); or
+    it is a built-in whose code serves each table as the function of its own name in the source
+    (``codesource.builtin.REACHED_TYPES``: a Pinot table, REQ-2491)."""
+    from provisa.codesource.builtin import REACHED_TYPES
     from provisa.core.source_type_descriptor import descriptor
 
+    if source_type in REACHED_TYPES:
+        return True
     d = descriptor(source_type)
     return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 

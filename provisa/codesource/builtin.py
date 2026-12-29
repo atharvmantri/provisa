@@ -51,7 +51,7 @@ import logging
 import os
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -85,34 +85,51 @@ def _provisa_environment() -> dict[str, str]:
 class Reached:
     """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
     Trino source's coordinator, catalog (``database``) and user, its password the reference the
-    row holds (``password_ref``), never its value."""
+    row holds (``password_ref``), never its value. REQ-2491: its federation ``hints`` (a Pinot
+    source's broker address)."""
 
     host: str
     port: int
     database: str
     username: str
     password: str
+    hints: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def of_row(cls, row: dict) -> Reached:
         """Of a ``sources`` row (provisa/core/repositories/source.py)."""
-        return cls(row["host"], row["port"], row["database"], row["username"], row["password_ref"])
+        return cls(
+            row["host"],
+            row["port"],
+            row["database"],
+            row["username"],
+            row["password_ref"],
+            dict(row["federation_hints"]),
+        )
 
     @classmethod
     def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
-        return cls(source.host, source.port, source.database, source.username, source.password)
+        return cls(
+            source.host,
+            source.port,
+            source.database,
+            source.username,
+            source.password,
+            dict(source.federation_hints),
+        )
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
 #: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
-#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker.
-REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid"})
+#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker, and a Pinot
+#: controller.
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid", "pinot"})
 
 #: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2491: the built-in types an engine may read in
-#: place with a connector of its own (Trino's Elasticsearch and Druid connectors), which wins over
-#: the built-in code where it exists: on such an engine a source of the type has no code written
-#: (attach.reads_natively).
-NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid"})
+#: place with a connector of its own (Trino's Elasticsearch, Druid and Pinot connectors), which
+#: wins over the built-in code where it exists: on such an engine a source of the type has no code
+#: written (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid", "pinot"})
 
 
 #: REQ-2491: the built-in types whose code is written from the source's row and its registered
@@ -250,8 +267,9 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         cosmos = module.CosmosCode.load(directory)
         manifest = cosmos.manifest()
         return manifest, cosmos.host_command(directory, manifest)
-    if source_type in ("trino", "druid"):  # REQ-2486, REQ-2491
-        reached = (module.TrinoCode if source_type == "trino" else module.DruidCode).load(directory)
+    if source_type in ("trino", "druid", "pinot"):  # REQ-2486, REQ-2491
+        code_class = {"trino": "TrinoCode", "druid": "DruidCode", "pinot": "PinotCode"}[source_type]
+        reached = getattr(module, code_class).load(directory)
         manifest = reached.manifest()
         return manifest, reached.host_command(directory, manifest)
     if source_type == "elasticsearch":  # REQ-2487
@@ -455,6 +473,19 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+async def _pinot_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2491: a Pinot source's code, its tables read from its controller; its declared
+    secrets (none)."""
+    from provisa.pinot.code_source import configuration, connection, declared_secrets, discover
+    from provisa.pinot.code_source import write_code as write_pinot
+
+    if reached is None:
+        raise ValueError("a Pinot source's code is written from its host, port and hints")
+    conn = connection(reached.host, reached.port, reached.hints)
+    write_pinot(directory, configuration(conn, await discover(conn)))
+    return declared_secrets()
+
+
 async def _elasticsearch_code(directory: Path, reached: Reached | None, mapping: dict) -> dict:
     """REQ-2487: an Elasticsearch source's code, its tables read from its index mappings with its
     password (the reference's value, read now), its TLS and defined tables from its ``mapping``;
@@ -518,6 +549,8 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "pinot":
+            secrets = await _pinot_code(directory, reached)
         elif source_type == "elasticsearch":
             secrets = await _elasticsearch_code(directory, reached, mapping)
         elif source_type == "druid":
