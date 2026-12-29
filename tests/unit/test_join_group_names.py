@@ -170,6 +170,20 @@ _AFTER_COMMA = "s.trips q, (s.zones a JOIN s.zones b ON b.id = a.id) JOIN s.zone
             " AND trips.id = 2",
             "refused",
         ),
+        # and so is the row around, wherever the statement names it
+        (f"{_AFTER_COMMA} WHERE trips.fare = 20", "refused"),
+        ("(s.trips q JOIN s.zones a ON a.id = q.id) WHERE trips.id = 2", "refused"),
+        ("(s.trips q JOIN s.zones a ON a.id = q.id) GROUP BY q.id HAVING trips.id = 2", "refused"),
+        (
+            "(s.trips q JOIN s.zones a ON a.id = q.id) WHERE EXISTS"
+            " (SELECT 1 FROM s.zones z WHERE trips.id = 2)",
+            "refused",
+        ),
+        (
+            "s.zones z JOIN (s.trips q JOIN (SELECT id AS k FROM s.zones) a ON a.k = q.id"
+            " AND trips.id = 2) AS g ON g.id = z.id",
+            "refused",
+        ),
         (f"{_AFTER_COMMA.replace('s.trips q', 's.zones q')} WHERE trips.fare = 20", [(2,)]),
         (
             f"{_AFTER_COMMA.replace('s.trips q', 's.zones q')} AND c.name = 'b'"
@@ -206,6 +220,19 @@ def test_a_relation_named_as_a_table_beside_it_is_refused_on_clickhouse(pg, clic
     read = engines._reads(engines._view(sql), pg, clickhouse)
     assert read["postgres"] == read["duckdb"] == pg(sql) != []
     assert read["clickhouse"] == "refused"
+
+
+def test_the_row_around_beside_its_own_table_is_refused_on_clickhouse(pg, clickhouse):
+    correlated = f"{_AFTER_COMMA} AND c.name = 'b' WHERE q.id = a.id AND q.id = trips.id"
+    sql = f"{_READ} WHERE EXISTS (SELECT 1 FROM {correlated})"
+    named = (
+        "WITH w AS (SELECT id FROM s.trips), b AS (SELECT id AS k FROM s.zones) SELECT w.id FROM w"
+        " WHERE EXISTS (SELECT 1 FROM (w q JOIN b ON b.k = q.id) WHERE w.id = q.id)"
+    )
+    for text, rows in ((sql, [(2,), (5,)]), (named, [(1,), (2,), (5,)])):
+        read = engines._reads(engines._view(text), pg, clickhouse)
+        assert read == {"postgres": rows, "duckdb": rows, "clickhouse": "refused"}
+        assert pg(text) == rows
 
 
 def test_a_table_joined_to_itself_in_a_group_is_read_on_clickhouse(pg, clickhouse):
@@ -338,11 +365,12 @@ async def test_a_commands_rows_joined_in_place_read_the_same_on_each_engine(pg, 
 
 
 class _Shared(engines._Queries):
-    """Queries a third of which read a table under the row's name, and conditions that read the
-    row."""
+    """Queries that, where ``shares``, read a table under the row's name or hold conditions that
+    read the row."""
+
+    shares = False
 
     def query(self) -> tuple[str, str, str]:
-        self.shares = self.random.random() < 1 / 3
         while True:
             self.free, self.level, self.flat_row = self.shares, 0, False
             given, column, where = super().query()
@@ -375,8 +403,11 @@ class _Shared(engines._Queries):
 
 @pytest.mark.parametrize("seed", [11, 12, 13, 14])
 async def test_generated_rules_admit_what_postgres_reads_of_them(monkeypatch, pg, clickhouse, seed):
+    """250 of each seed are read on PostgreSQL and DuckDB, a third of them with a name shared with
+    the row, and on ClickHouse where it does not refuse them."""
     queries, answered = _Shared(seed), Counter()
-    while answered["rules"] < 250:
+    while answered["read"] < 250:
+        queries.shares = answered["shared"] * 3 <= answered["read"]
         given, column, where = queries.query()
         also = f"{where} AND" if where else " WHERE"
         rule = [
@@ -384,27 +415,56 @@ async def test_generated_rules_admit_what_postgres_reads_of_them(monkeypatch, pg
             f"id NOT IN (SELECT {column} FROM {given}{also} {column} IS NOT NULL)",
             f"EXISTS (SELECT 1 FROM {given}{also} {column} = 2)",
             f"NOT EXISTS (SELECT 1 FROM {given}{where})",
-        ][answered["rules"] % 4]
+        ][queries.random.randrange(4)]
         try:
             reference = pg(f"{_READ} WHERE {rule}")
         except engines.psycopg.Error:
-            answered["unread"] += 1  # a bare name two relations give
+            answered["not PostgreSQL's"] += 1  # a bare name two relations give
             continue
-        answered["rules"] += 1
-        answered["shared"] += queries.shares
         try:
             physical = await source._physical(monkeypatch, _READ, rule)
         except RuleNameUnanswered:
             assert queries.shares, rule
             answered["refused"] += 1
             continue
-        others = (lambda _: reference, clickhouse) if queries.flat_row else (pg, clickhouse)
-        for engine, read in engines._reads(physical, *others).items():
-            if engine == "clickhouse" and read in ("refused", "unread"):
-                continue
-            if engine == "duckdb" and queries.flat_row:
-                continue
-            assert read == reference, f"{engine}: {rule}"
-            answered[engine] += 1
-    assert answered["shared"] >= 60 and answered["refused"] >= 10, answered
-    assert answered["duckdb"] >= 150 and answered["clickhouse"] >= 30, answered
+        if queries.flat_row:
+            answered["a condition in no group"] += 1
+            on_clickhouse = engines._clickhouse_reads(physical, clickhouse)
+        else:
+            read = engines._reads(physical, pg, clickhouse)
+            assert read["postgres"] == read["duckdb"] == reference, rule
+            answered["read"] += 1
+            answered["shared"] += queries.shares
+            on_clickhouse = read["clickhouse"]
+        if on_clickhouse not in ("refused", "unread"):
+            assert on_clickhouse == reference, rule
+            answered["clickhouse"] += 1
+    assert answered["shared"] >= 83 and answered["refused"] >= 10, answered
+    assert answered["clickhouse"] >= 80, answered
+
+
+@pytest.mark.parametrize("seed", [21, 22])
+def test_generated_statements_read_the_row_around_as_postgres_does(pg, clickhouse, seed):
+    """A view's or a statement's own query names the outer row by its table, which its FROM may read
+    under an alias."""
+    queries, answered = _Shared(seed), Counter()
+    while answered["postgres"] < 125:
+        queries.shares = queries.random.random() < 1 / 3
+        given, column, where = queries.query()
+        also = f"{where} AND" if where else " WHERE"
+        negated = queries.random.choice(["", "NOT "])
+        sql = f"{_READ} WHERE {negated}EXISTS (SELECT 1 FROM {given}{also} {column} = trips.id)"
+        try:
+            reference = pg(sql)
+        except engines.psycopg.Error:
+            continue
+        physical = engines._view(sql)
+        assert pg(source._written(physical.copy(), "postgres")) == reference, sql
+        answered["postgres"] += 1
+        if not queries.shares:  # DuckDB reads a bare name of a relation beside the group
+            assert engines._duckdb(source._written(physical.copy(), "duckdb")) == reference, sql
+        on_clickhouse = engines._clickhouse_reads(physical, clickhouse)
+        if on_clickhouse not in ("refused", "unread"):
+            assert on_clickhouse == reference, sql
+            answered["clickhouse"] += 1
+    assert answered["clickhouse"] >= 10, answered

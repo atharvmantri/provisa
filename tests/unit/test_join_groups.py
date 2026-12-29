@@ -75,13 +75,15 @@ _FLAT = {
     f"SELECT g.fare / 10 FROM {_GROUP} AS g": [2],
 }  # fmt: skip
 _OUTER = "(s.trips t LEFT JOIN s.zones y ON y.id = t.id AND y.name = 'b')"
-# Those with no flat form, or with an outer join.
-_GROUPED = {
+_FLAT |= {
     f"SELECT t.id FROM {_OUTER} WHERE y.id IS NOT NULL": [2],
     f"SELECT t.id FROM ({_OUTER} JOIN s.zones z ON z.id = t.id) WHERE y.id IS NOT NULL": [2],
     "SELECT t.id FROM ((s.trips t) LEFT JOIN s.zones y ON y.id = t.id AND y.name = 'b')"
     " WHERE y.id IS NOT NULL": [2],
     f"SELECT g.fare / 10 FROM {_OUTER} AS g WHERE g.name IS NOT NULL": [2],
+}  # fmt: skip
+# Those with no flat form.
+_GROUPED = {
     f"SELECT t.id FROM s.zones z LEFT JOIN {_GROUP} ON z.id = t.id WHERE t.id IS NOT NULL": [2],
     "SELECT t.id FROM s.zones z JOIN (s.trips t LEFT JOIN s.zones y ON y.id = t.id"
     " AND y.name = 'b') ON z.id = t.id WHERE y.id IS NOT NULL": [2],
@@ -110,6 +112,7 @@ def _on_duckdb(*statements: str) -> list[int]:
 def clickhouse():
     """chdb's engine is one per process: its database is dropped when the test ends."""
     with Session() as engine:
+        engine.query("SET join_use_nulls = 1")
         for statement in _CLICKHOUSE:
             engine.query(statement)
         try:

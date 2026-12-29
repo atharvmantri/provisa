@@ -24,6 +24,7 @@ from provisa.compiler.cte_utils import (
     _own,
     folded_identifier,
     relation_name,
+    relation_named,
     relations_given,
     relations_of,
 )
@@ -100,6 +101,19 @@ def groups_left(tree: exp.Expr) -> list[exp.Subquery]:
     ]
 
 
+def groups_pair_every_row(tree: exp.Expr) -> None:  # REQ-2167
+    """Write, IN PLACE, each CROSS JOIN after a RIGHT or FULL JOIN in a join group of ``tree`` as
+    an inner join ``ON TRUE``. ClickHouse drops rows the first keeps where a CROSS JOIN follows it
+    (``clickhouse_comma_joins`` writes those of a SELECT)."""
+    for group in tree.find_all(exp.Subquery):
+        kept = False
+        for join in _joins(group.this) if is_join_group(group) else ():
+            if kept and str(join.args.get("kind") or "").upper() == "CROSS":
+                join.set("kind", None)
+                join.set("on", exp.true())
+            kept = kept or str(join.args.get("side") or "").upper() in ("RIGHT", "FULL")
+
+
 def open_columns(group: exp.Subquery) -> list[exp.Column]:  # REQ-039, REQ-263
     """Each column in a condition of the join group ``group`` that no relation the condition joins
     is named by: a bare one, and one of a relation outside the group."""
@@ -150,26 +164,40 @@ def _answered(column: exp.Column, on: exp.Expr, shown: list[exp.Expr]) -> bool:
 
 def _misread_on_clickhouse(group: exp.Subquery) -> bool:
     """Whether ClickHouse reads the FROM ``group`` stands in another way than PostgreSQL does."""
-    return (
-        _beside_outer_join(group)
-        or _by_shared_names(group)
-        or _reads_around(group)
-        or _goes_by_a_tables_name(group)
-    )
+    return _by_shared_names(group) or _reads_around(group) or _goes_by_a_tables_name(group)
 
 
 def _goes_by_a_tables_name(group: exp.Subquery) -> bool:
-    """Whether a relation, in ``group`` or in the FROM it stands in, goes by the name of another
-    table read beside it under an alias (``s.trips q, s.zones trips``). ClickHouse reads
-    ``trips.id`` as that table's."""
+    """Whether a name read in ``group`` or in the statement it stands in is that of a table read
+    there under an alias, and stands for another relation: one beside the table
+    (``s.trips q, s.zones trips``) or one of the statement around. ClickHouse reads ``trips.id`` as
+    that table's."""
     first, joins = _from_of(group)
     around = [*_own(first), *(r for join in joins for r in relations_given(join.this))]
-    for relations in (around, relations_given(group.this)):
+    scopes = [(group.find_ancestor(exp.Select), around), (group, relations_given(group.this))]
+    for scope, relations in scopes:
         read = [(relation_name(item).lower(), _table_name(item)) for item in relations]
-        given = {name for name, table in read if name != table}
-        if any(table in given and name != table for name, table in read):
+        hidden = {table for name, table in read if table is not None and name != table}
+        if hidden & {name for name, table in read if name != table}:
+            return True
+        if (
+            hidden
+            and scope is not None
+            and any(
+                column.table.lower() in hidden and not _named_within(column, scope)
+                for column in scope.find_all(exp.Column)
+            )
+        ):
             return True
     return False
+
+
+def _named_within(column: exp.Column, scope: exp.Expr) -> bool:
+    """Whether the relation ``column`` names stands in ``scope``."""
+    named: exp.Expr | None = relation_named(column)
+    while named is not None and named is not scope:
+        named = named.parent
+    return named is not None
 
 
 def _table_name(item: exp.Expr) -> str | None:
@@ -194,19 +222,16 @@ def _reads_around(group: exp.Subquery) -> bool:
     return False
 
 
-def _beside_outer_join(group: exp.Subquery) -> bool:
-    """Whether the FROM ``group`` stands in holds an outer join, in the group or outside it.
-    ClickHouse's gives 0 or '' where a row has no match, not NULL, and it reads a comma as a CROSS
-    JOIN, which an outer join after it would then keep the rows of."""
-    first, joins = _from_of(group)
-    return _holds_outer_join(first) or _any_outer(joins)
-
-
 def _by_shared_names(group: exp.Subquery) -> bool:
-    """Whether the FROM ``group`` stands in holds a comma and a NATURAL JOIN, which ClickHouse joins
-    by the names of what stands before the comma too."""
+    """Whether the FROM ``group`` stands in holds a NATURAL JOIN after a comma, which ClickHouse
+    joins by the names of what stands before the comma too."""
     _, joins = _from_of(group)
-    return any(_comma(join) for join in joins) and any(join.method == "NATURAL" for join in joins)
+    comma = False
+    for join in joins:
+        comma = comma or _comma(join)
+        if comma and join.method == "NATURAL":
+            return True
+    return False
 
 
 def _from_of(group: exp.Subquery) -> tuple[exp.Expr, list[exp.Join]]:
@@ -223,17 +248,6 @@ def _from_of(group: exp.Subquery) -> tuple[exp.Expr, list[exp.Join]]:
         if not isinstance(holder, (exp.Table, exp.Subquery)):
             return item, _joins(item)
         item = holder
-
-
-def _holds_outer_join(item: exp.Expr) -> bool:
-    """Whether the FROM item ``item`` holds an outer join: among those written on it or, of a join
-    group, in its parentheses. One in a derived table's query is that query's own."""
-    inside = isinstance(item, exp.Subquery) and is_join_group(item)
-    return _any_outer(_joins(item)) or (inside and _holds_outer_join(item.this))
-
-
-def _any_outer(joins: list[exp.Join]) -> bool:
-    return any(join.side or _holds_outer_join(join.this) for join in joins)
 
 
 def _comma(join: exp.Join) -> bool:

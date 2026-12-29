@@ -82,8 +82,10 @@ def pg(embedded_postgres):
 
 @pytest.fixture
 def clickhouse():
-    """chdb's engine is one per process: its database is dropped when the test ends."""
+    """chdb's engine is one per process: its database is dropped when the test ends. A row an outer
+    join finds no match for is read as NULL, as on Provisa's own connections."""
     with Session() as engine:
+        engine.query("SET join_use_nulls = 1")
         for statement in _CLICKHOUSE:
             engine.query(statement)
         try:
@@ -115,25 +117,34 @@ def _view(sql: str) -> exp.Expr:
     return lowered_to_physical(sqlglot.parse_one(sql, read="postgres"), context)
 
 
-def _reads(physical: exp.Expr, pg, clickhouse) -> dict[str, list[tuple] | str]:
-    """What each engine answers of ``physical``; of ClickHouse, ``refused`` where Provisa refuses
-    the group by name, ``unread`` where ClickHouse refuses the text it is sent."""
-    read: dict[str, list[tuple] | str] = {
-        "postgres": pg(source._written(physical.copy(), "postgres")),
-        "duckdb": _duckdb(source._written(physical.copy(), "duckdb")),
-    }
+def _clickhouse_reads(physical: exp.Expr, clickhouse) -> list[tuple] | str:
+    """What ClickHouse answers of ``physical``: ``refused`` where Provisa refuses the group by name,
+    ``unread`` where ClickHouse refuses the text it is sent."""
     try:
         text = source._written(physical.copy(), "clickhouse")
     except JoinGroupRefused:
-        read["clickhouse"] = "refused"
-    else:
-        try:
-            read["clickhouse"] = clickhouse(text)
-        except RuntimeError as refused:
-            codes = ("SYNTAX_ERROR", "INVALID_JOIN_ON_EXPRESSION", "AMBIGUOUS_IDENTIFIER")
-            assert any(code in str(refused) for code in codes), text
-            read["clickhouse"] = "unread"
-    return read
+        return "refused"
+    try:
+        return clickhouse(text)
+    except RuntimeError as refused:
+        codes = (
+            "SYNTAX_ERROR",
+            "INVALID_JOIN_ON_EXPRESSION",
+            "AMBIGUOUS_IDENTIFIER",
+            # its own fault, of a condition written twice on a column an outer join makes nullable
+            "AMBIGUOUS_COLUMN_NAME",
+        )
+        assert any(code in str(refused) for code in codes), text
+        return "unread"
+
+
+def _reads(physical: exp.Expr, pg, clickhouse) -> dict[str, list[tuple] | str]:
+    """What each engine answers of ``physical`` (:func:`_clickhouse_reads`)."""
+    return {
+        "postgres": pg(source._written(physical.copy(), "postgres")),
+        "duckdb": _duckdb(source._written(physical.copy(), "duckdb")),
+        "clickhouse": _clickhouse_reads(physical, clickhouse),
+    }
 
 
 _NONE = "(SELECT id FROM s.zones WHERE id > 99) n"
@@ -179,7 +190,7 @@ _AROUND = {
     " AND trips.id = 2) ON z.id = a.id)": [1, 3, 5],
 }  # fmt: skip
 # ClickHouse takes no ``a JOIN b JOIN c ON .. ON ..``.
-_UNREAD = [rule for rule in _INNER if "s.trips q" in rule]
+_UNREAD = [rule for rule in (*_BESIDE_OUTER, *_INNER) if "s.trips q" in rule or "w.m = y.k" in rule]
 
 
 @pytest.mark.parametrize("rule", [*_BESIDE_OUTER, *_INNER])
@@ -188,10 +199,7 @@ async def test_a_rule_keeps_what_postgres_reads_of_it(monkeypatch, pg, clickhous
     assert pg(f"{_READ} WHERE {rule}") == kept
     read = _reads(await source._physical(monkeypatch, _READ, rule), pg, clickhouse)
     assert read["postgres"] == read["duckdb"] == kept
-    if rule in _BESIDE_OUTER:
-        assert read["clickhouse"] == "refused"
-    else:
-        assert read["clickhouse"] == ("unread" if rule in _UNREAD else kept)
+    assert read["clickhouse"] == ("unread" if rule in _UNREAD else kept)
 
 
 _KEYED = "(s.trips t JOIN (SELECT id AS k, name FROM s.zones) y ON y.k = t.id)"
@@ -224,6 +232,31 @@ def test_a_join_by_shared_names_after_a_comma(pg, clickhouse, given, on_clickhou
     assert read["clickhouse"] == on_clickhouse
 
 
+@pytest.mark.parametrize(
+    "selected",
+    [
+        "g.id, g.name FROM (a LEFT JOIN b ON b.k = a.id) AS g",
+        "g.id, g.name, c.id FROM (a LEFT JOIN b ON b.k = a.id) AS g JOIN c ON c.id = g.id",
+        "g.id, c.id FROM (a JOIN b ON b.k = a.id) AS g LEFT JOIN c ON c.id = g.id AND c.id > 1",
+        "count(*) FROM c LEFT JOIN (a JOIN b ON b.k = a.id) AS g ON g.id = c.id",
+        "count(*) FROM (a LEFT JOIN b ON b.k = a.id)",
+        "sum(g.k) FROM (a RIGHT JOIN b ON b.k = a.id CROSS JOIN (SELECT id AS m FROM c) x) AS g",
+        "count(g.m) FROM (a FULL JOIN b ON b.k = a.id CROSS JOIN (SELECT id AS m FROM c) x) AS g",
+        "g.id, c.id FROM a NATURAL JOIN c, (a x JOIN b ON b.k = x.id) AS g",
+    ],
+)
+async def test_a_group_beside_an_outer_join_reads_the_same_on_each_engine(
+    monkeypatch, pg, clickhouse, selected
+):
+    sql = (
+        "WITH a AS (SELECT id FROM s.trips), b AS (SELECT id AS k, name FROM s.zones),"
+        f" c AS (SELECT id FROM s.zones) SELECT {selected}"
+    )
+    for physical in (_view(sql), await source._physical(monkeypatch, sql)):
+        read = _reads(physical, pg, clickhouse)
+        assert read["postgres"] == read["duckdb"] == read["clickhouse"] == pg(sql) != []
+
+
 async def test_a_statement_and_a_write_read_what_postgres_reads(monkeypatch, pg, clickhouse):
     named = "WITH a AS (SELECT id FROM s.trips), b AS (SELECT id AS k, name FROM s.zones)"
     sql = (
@@ -232,7 +265,7 @@ async def test_a_statement_and_a_write_read_what_postgres_reads(monkeypatch, pg,
     )
     assert pg(sql) == [(0,)]
     read = _reads(await source._physical(monkeypatch, sql), pg, clickhouse)
-    assert read == {"postgres": [(0,)], "duckdb": [(0,)], "clickhouse": "refused"}
+    assert read == {"postgres": [(0,)], "duckdb": [(0,)], "clickhouse": [(0,)]}
     for rule, kept in {**_BESIDE_OUTER, **_INNER, **_AROUND}.items():
         write = source._written(_view(f"DELETE FROM s.trips WHERE {rule}"), "duckdb")
         assert _duckdb(write, _READ) == [(i,) for i, _ in _TRIPS if i not in kept], rule
