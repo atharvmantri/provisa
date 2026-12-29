@@ -22,11 +22,18 @@ checks it in once drained.
 
 from __future__ import annotations
 
+import asyncio
 import threading as _threading
 from collections.abc import Callable, Iterator
 from typing import TypeVar
 
-from provisa.core.connection_loop import LOOP_POOL, ConnectionLoop, bound, current_connection_loop
+from provisa.core.connection_loop import (
+    LOOP_POOL,
+    ConnectionLoop,
+    bound,
+    bound_loop,
+    current_connection_loop,
+)
 
 T = TypeVar("T")
 
@@ -70,7 +77,14 @@ class LoopHeldBatches:
 
     def __del__(self) -> None:
         # pyarrow dropped the stream without draining it (client cancelled mid-stream).
-        self.release()
+        if self._released:
+            return
+        if asyncio._get_running_loop() is None and bound_loop() in (None, self._cl):
+            self.release()
+        else:
+            # Collected in a cycle, on whichever thread the collector ran: one inside a loop of its
+            # own can run no other, and the source's cursor would stay open for good.
+            _threading.Thread(target=self.release, name="rpc-stream-release", daemon=True).start()
 
 
 def hold_loop_for_stream(batches: Iterator) -> LoopHeldBatches:
