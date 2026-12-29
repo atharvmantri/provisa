@@ -694,8 +694,8 @@ functions:
   - name: mv_id
     type: text
   visible_to:
-  - source_admin
   - developer
+  - source_admin
   language_bindings:
     graphql:
       name: provisa_refresh_mv

@@ -228,10 +228,9 @@ async def refresh_mv_command(args: dict, state: Any, role: str) -> list[dict]:
     from provisa.api.errors import ApiError
 
     request = await caller_request(state, role)
-    async with state.model_db.acquire() as conn:
-        refusal = await refresh_refusal(
-            conn, getattr(request.state, "identity", None), state, str(args["mv_id"])
-        )
+    refusal = await refresh_refusal(
+        getattr(request.state, "identity", None), state, str(args["mv_id"])
+    )
     if refusal is not None:
         raise ApiError(403, "auth.missing_capability", refusal)
     done = await refresh_view(state, str(args["mv_id"]))

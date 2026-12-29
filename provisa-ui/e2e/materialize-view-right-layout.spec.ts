@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: 04d588da-9a46-4510-b701-297165cb2987
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -17,15 +18,17 @@ import { clickHeadAction, openListRowDetail, openTablesPage } from "./source-to-
 
 test.describe.configure({ timeout: 240_000 });
 
-const ROLE = "mv_right_layout";
+// A role of its own for every attempt, so one left by an attempt that failed is not in the way.
+const roleOf = (info: { title: string; retry: number }) =>
+  `mv_right_${info.title.match(/\d+/)![0]}_${info.retry}`;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ request }, info) => {
   const made = await request.post(`${BACKEND_URL}/admin/graphql`, {
     data: {
       query: "mutation Make($input: RoleInput!) { createRole(input: $input) { success message } }",
       variables: {
         input: {
-          id: ROLE,
+          id: roleOf(info),
           description: "Authors views and materializes them",
           capabilities: ["create_view", "materialize_view"],
           domainAccess: ["*"],
@@ -40,13 +43,17 @@ test.beforeEach(async ({ request }) => {
   expect(data.createRole.success, data.createRole.message).toBe(true);
 });
 
-test.afterEach(async ({ request }) => {
-  await request.post(`${BACKEND_URL}/admin/graphql`, {
+test.afterEach(async ({ request }, info) => {
+  const dropped = await request.post(`${BACKEND_URL}/admin/graphql`, {
     data: {
-      query: "mutation Drop($id: String!) { deleteRole(id: $id) { success } }",
-      variables: { id: ROLE },
+      query: "mutation Drop($id: String!) { deleteRole(id: $id) { success message } }",
+      variables: { id: roleOf(info) },
     },
   });
+  const { data } = (await dropped.json()) as {
+    data: { deleteRole: { success: boolean; message: string } };
+  };
+  expect(data.deleteRole.success, data.deleteRole.message).toBe(true);
 });
 
 async function noWiderThanTheWindow(page: Page): Promise<void> {
@@ -61,18 +68,18 @@ for (const width of [1280, 1900]) {
     page,
   }, info) => {
     const shot = async (name: string) => {
-      await info.attach(`${name}-${width}.png`, {
-        body: await page.screenshot(),
-        contentType: "image/png",
-      });
+      const file = `${name}-${width}.png`;
+      const path = info.outputPath(file);
+      await page.screenshot({ path });
+      await info.attach(file, { path, contentType: "image/png" });
       await noWiderThanTheWindow(page);
     };
     await page.addInitScript(() => localStorage.setItem("provisa_tour_seen", "true"));
     await page.setViewportSize({ width, height: 1000 });
 
     await page.goto("/security/roles");
-    await page.getByTestId(`role-description-${ROLE}`).click({ timeout: 60_000 });
-    await page.getByTestId(`edit-role-${ROLE}`).click();
+    await page.getByTestId(`role-description-${roleOf(info)}`).click({ timeout: 60_000 });
+    await page.getByTestId(`edit-role-${roleOf(info)}`).click();
     await page.getByRole("textbox", { name: "Capabilities" }).click();
     const tick = page.getByTestId("capability-tick-materialize_view");
     await tick.scrollIntoViewIfNeeded();

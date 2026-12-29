@@ -5632,11 +5632,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
         if _no_domain is not None:
             return _no_domain
-        from provisa.api.admin.materialize_right import is_view
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW, is_view
 
         # REQ-1327 (amended 2026-11-14 item 1): a view asks the right to author views, which
-        # registering it asks (_ops.register_table), and never table registration.
-        if not is_view(input):
+        # registering it asks (_ops.register_table), and never table registration; a caller who
+        # may not even request one is refused here.
+        if is_view(input):
+            require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
+        else:
             require_capability(info, "table_registration", domain_id=input.domain_id)
         from provisa.api.admin import _function_table as ft
         from provisa.api.admin._left_out import null_setting, register_left_out
@@ -5664,11 +5667,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         """Several tables registered in one action, each by registerTable."""
         from provisa.api.admin._batch_registration import register_tables
 
-        from provisa.api.admin.materialize_right import is_view
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW, is_view
 
         # The right registerTable needs, asked once before any table is attempted; each table's
         # domain is then checked by registerTable itself, as is the right to author a view.
-        if not all(is_view(table) for table in inputs):
+        if all(is_view(table) for table in inputs):
+            require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
+        else:
             require_capability(info, "table_registration")
         return await register_tables(info, inputs)
 
@@ -5676,13 +5681,18 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def register_entity(self, info: StrawberryInfo, input: "EntityInput") -> MutationResult:
         """REQ-1164: entity sugar → lower to a (bitemporal, when historized) MV and register it.
         It is a view, so its registration asks what a view's does (REQ-1327, REQ-2516)."""
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW
         from provisa.api.admin.modeling_register import entity_table_input
 
+        require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
         return await _ops.register_table(info, entity_table_input(input))
 
     @strawberry.mutation
     async def register_fact(self, info: StrawberryInfo, input: "FactInput") -> MutationResult:
         """REQ-1164: fact sugar → lower to an aggregate MV + dimension relationships and register."""
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW
+
+        require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
         return await _single()._register_fact(info, input)
 
     async def _register_fact(
@@ -5831,6 +5841,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         """Update an existing table or view: its alias, description, column metadata, computed
         columns (computedColumns: add, change or remove one) and a view's SQL (viewSql). A setting
         left out is kept as stored; null, or an empty list, clears it."""
+        from provisa.api.admin._hiding_guard import MAY_SAVE_A_TABLE
+
+        # A caller holding no right any part of a save asks; which one it does ask is
+        # require_table_save's question.
+        require_right_in_domains(info, MAY_SAVE_A_TABLE, ())
         return await _single()._update_table(info, input)
 
     async def _update_table(
@@ -8433,10 +8448,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.api.app import state
         from provisa.api.data_change_commands import refresh_view
 
-        async with (await _get_pool()).acquire() as conn:  # REQ-2516: its author's to refresh
-            refusal = await refresh_refusal(
-                cast("Connection", conn), _writer_identity(info), state, mv_id
-            )
+        # REQ-2516: its author's to refresh
+        refusal = await refresh_refusal(_writer_identity(info), state, mv_id)
         if refusal is not None:
             raise PermissionError(refusal)
 

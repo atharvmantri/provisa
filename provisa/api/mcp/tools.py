@@ -1789,7 +1789,7 @@ async def propose_table(
             "capability": right,
             "table": table,
             "reason": reason,
-            "message": (
+            "message": client_text(
                 f"Your role already holds {right}. Ask the user whether to register "
                 "this table now instead of queuing it for someone else to approve; if they say "
                 "yes, call register_table_now with this same table and reason."

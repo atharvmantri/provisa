@@ -5734,7 +5734,6 @@
   "he/modelingWizard.json::modelingWizard.result.relatesTo": "related to {{tables}}",
   "he/modelingWizard.json::modelingWizard.result.requested_one": "Sent {{count}} request. It waits for approval.",
   "he/modelingWizard.json::modelingWizard.result.requested_other": "Sent {{count}} requests. They wait for approval.",
-  "he/modelingWizard.json::modelingWizard.result.requested_two": "Sent {{count}} requests. They wait for approval.",
   "he/modelingWizard.json::modelingWizard.result.status.created": "Created",
   "he/modelingWizard.json::modelingWizard.result.status.failed": "Refused",
   "he/modelingWizard.json::modelingWizard.result.status.notReached": "Not created",

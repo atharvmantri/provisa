@@ -51,6 +51,8 @@ GOVERNANCE_RIGHTS: tuple[str, ...] = (
     "masking_config",
     SENSITIVE_DATA,
 )
+#: The rights one of which every table save asks: a table's, a view's (REQ-1327) or a column's.
+MAY_SAVE_A_TABLE: tuple[str, ...] = ("table_registration", "create_view", *GOVERNANCE_RIGHTS)
 _MASK_FIELDS = frozenset({"masks"})
 _FAKE_FIELDS = frozenset({"fake", "fake_stable", "synthetic_rule"})
 

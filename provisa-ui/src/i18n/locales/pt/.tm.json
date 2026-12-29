@@ -5732,7 +5732,6 @@
   "pt/modelingWizard.json::modelingWizard.result.draftNote": "Their descriptions are first drafts: revise them on the Tables page.",
   "pt/modelingWizard.json::modelingWizard.result.oneWay": "The wizard only creates. Change these tables on the Tables page or in the entity/fact form; the wizard does not regenerate them.",
   "pt/modelingWizard.json::modelingWizard.result.relatesTo": "related to {{tables}}",
-  "pt/modelingWizard.json::modelingWizard.result.requested_many": "Sent {{count}} requests. They wait for approval.",
   "pt/modelingWizard.json::modelingWizard.result.requested_one": "Sent {{count}} request. It waits for approval.",
   "pt/modelingWizard.json::modelingWizard.result.requested_other": "Sent {{count}} requests. They wait for approval.",
   "pt/modelingWizard.json::modelingWizard.result.status.created": "Created",

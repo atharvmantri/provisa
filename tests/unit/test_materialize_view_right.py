@@ -78,6 +78,11 @@ async def org(plane, monkeypatch):  # noqa: F811 -- the fixture
 
     monkeypatch.setattr("provisa.api.admin.request_queue.resolve_addressees", _addressed)
     monkeypatch.setattr("provisa.api.admin.request_queue._mail_on", _quiet)
+    # The table read an edit starts from says what the engine may write; there is no engine here.
+    monkeypatch.setattr(appmod.state.federation_engine, "engine", None, raising=False)
+    monkeypatch.setattr(
+        "provisa.executor.write_capability.table_write_ops", lambda *_a, **_k: frozenset()
+    )
     # A request is announced under its org; no org runtime is built here.
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "a")
     async with plane.acquire() as conn:
@@ -233,7 +238,8 @@ async def test_the_right_is_asked_in_the_domain_of_every_table_it_reads(org):
     assert result.code == QUEUED
     assert await _stored(org) is None
     row = await _waiting(org, "create", ["finance", "sales"])
-    assert sorted(row["addressed_roles"]) == ["materializer", "org_admin"]
+    # They may not author a view over finance either, so approving views is asked of its decider too.
+    assert row["addressed_roles"] == ["org_admin"]
 
 
 async def test_a_name_that_is_no_registered_table_is_asked_in_the_domain_it_is_under(org):
@@ -562,8 +568,8 @@ async def test_the_forms_are_told_as_the_save_answers(org):
 async def test_the_admin_mutation_that_carries_out_a_request_asks_the_right_too(org):
     await _register("developer", materialize=True)
     row = await _waiting(org, "create", ["sales"])
-    with pytest.raises(ApiError):
-        await Mutation().execute_creation_request(_as("approver"), row["id"])  # pyright: ignore
+    refused = await Mutation().execute_creation_request(_as("approver"), row["id"])  # pyright: ignore
+    assert not refused.success and "materialize_view" in refused.message
     assert await _stored(org) is None
 
 

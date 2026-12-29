@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 9237cf64-9423-434f-9cdf-2b5081b13ab5
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -40,6 +41,12 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 RIGHT = "materialize_view"
+
+#: The rights one of which a caller holds to save a view at all: its author's, and those with which
+#: one is requested (REQ-1327, REQ-434). Which of them it holds decides what the save becomes.
+MAY_ASK_FOR_A_VIEW = ("create_view", "query_development", "table_registration")
+#: Those and the right a code resolver's form asks, which makes a view too.
+MAY_OPEN_A_VIEW_FORM = (*MAY_ASK_FOR_A_VIEW, "create_relationship")
 
 #: The request a save lacking the right becomes.
 REQUEST_TYPE = "materialized_view"
@@ -604,7 +611,7 @@ async def refuse_rewrites(
         raise RewriteRefused(", ".join(short))
 
 
-async def refresh_refusal(conn: "Connection", identity: Any, state: Any, mv_id: str) -> str | None:
+async def refresh_refusal(identity: Any, state: Any, mv_id: str) -> str | None:
     """Why ``identity`` may not refresh the materialized view ``mv_id``, or None. A refresh changes
     no query, so it asks this right of nobody: it is for a holder of table registration, and for
     whoever authors views in the registered view's own domain."""
@@ -612,11 +619,17 @@ async def refresh_refusal(conn: "Connection", identity: Any, state: Any, mv_id: 
     from provisa.core.repositories import table as table_repo
     from provisa.core.models import DERIVED_SOURCE_ID
 
+    neither = right_domain_refusal(identity, state, ("table_registration", "create_view"), ())
+    if neither is not None:
+        return neither
     refusal = right_domain_refusal(identity, state, "table_registration", ())
+    if refusal is None:
+        return None
     mv = state.mv_registry.get(mv_id)
-    if refusal is None or mv is None or mv.view_table is None:
+    if mv is None or mv.view_table is None:
         return refusal
-    view = await table_repo.get_by_name(conn, DERIVED_SOURCE_ID, mv.view_schema, mv.view_table)
+    async with state.model_db.acquire() as conn:
+        view = await table_repo.get_by_name(conn, DERIVED_SOURCE_ID, mv.view_schema, mv.view_table)
     if view is None:
         return refusal
     return right_domain_refusal(identity, state, "create_view", {view["domain_id"]})

@@ -1048,10 +1048,12 @@ class Query:  # REQ-021, REQ-042
         """Whether the caller's save of this materialized view would wait as a request, which the
         view, entity, fact and code resolver forms say before it is made. ``reads``: the tables a
         form that writes the view's SQL itself reads. ``table_id``: the view being changed."""
-        from provisa.api.admin.capabilities import _identity_from_info
-        from provisa.api.admin.materialize_right import becomes_request
+        from provisa.api.admin.capabilities import _identity_from_info, require_right_in_domains
+        from provisa.api.admin.materialize_right import MAY_OPEN_A_VIEW_FORM, becomes_request
         from provisa.api.app import state
 
+        # Those who open one of the forms: a code resolver's is create_relationship's.
+        require_right_in_domains(info, MAY_OPEN_A_VIEW_FORM, ())
         async with (await _get_pool()).acquire() as conn:
             return await becomes_request(
                 cast("Connection", conn),

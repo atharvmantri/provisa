@@ -40,6 +40,7 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_reach,
 )
+from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID, GoldenRecord
 from provisa.core.schema_org import domains, registered_tables
@@ -293,7 +294,7 @@ async def _requested(info: Any, view: Any, record: GoldenRecord) -> dict | None:
         view,
         {materialize_right.UNAUTHORED: not authors, materialize_right.GOLDEN: record.model_dump()},
     )
-    return {"code": queued.code, "message": queued.message, "params": queued.params}
+    return {"code": queued.code, "message": client_text(queued.message), "params": queued.params}
 
 
 @router.post("/{name}/golden")
