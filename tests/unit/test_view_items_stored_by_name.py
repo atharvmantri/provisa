@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.mv import governed_build
 from provisa.mv.item_columns import gives_one_column
 from tests.unit.test_item_columns import _item
 from tests.unit.test_stored_view_names import _View, engine  # noqa: F401
@@ -361,3 +362,56 @@ async def test_a_comparison_with_every_value_of_an_array_is_one_column(said, one
     if said.startswith("all"):
         said = '"all"(id)'
     assert gives_one_column(_item(said)) is one
+
+
+# --- the statement a build runs ---------------------------------------------------------------------
+
+
+@_ON_DUCKDB
+@pytest.mark.parametrize(
+    "item, held",
+    [
+        ("try(CAST('x' AS int))", None),
+        ("try_cast('x' AS int)", None),
+        ("([7, 8])[1]", 7),
+        ("(SELECT try(CAST('x' AS int)))", None),
+        ("array_to_string(split_by_string('7,8', ','), '-')", "7-8"),
+    ],
+)
+async def test_an_item_beside_an_unaliased_one_is_built_as_written(
+    engine,  # noqa: F811
+    monkeypatch,
+    item,
+    held,
+):
+    view = _View(
+        monkeypatch, "no alias", f"SELECT d.id, upper(d.title), {item} AS a FROM s.dept d",
+        outputs=("id", "upper", "a"),
+    )  # fmt: skip
+    run = engine(view.columns)
+    assert await view.build(run) == ["id", "upper", "a"]
+    assert run.execute("SELECT a FROM s.said").fetchall() == [(held,), (held,)]
+
+
+async def test_a_build_keeps_the_hints_of_its_definition_and_a_key_of_its_own(monkeypatch):
+    """Two definitions PostgreSQL's SQL writes alike are two statements to the pipeline."""
+    asked = []
+
+    async def pipeline(sql, _role, **given):
+        asked.append((sql, given["parsed"]()))
+        raise LookupError
+
+    monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route", pipeline)
+    for item in ("d.id", "try(d.id)"):
+        view = _View(
+            monkeypatch, "no alias",
+            f"-- @provisa route=engine\nSELECT upper(d.title), {item} AS a FROM s.dept d",
+            outputs=("upper", "a"), history=True,
+        )  # fmt: skip
+        st = view.state()
+        with pytest.raises(LookupError):
+            await governed_build._governed_plan(st, st.mv_registry.get("view-s.said"))
+    (one, tree), (two, other) = asked
+    assert one != two and tree != other
+    assert one.startswith("-- @provisa route=engine\n") and two.startswith("-- @provisa")
+    assert [i.alias for i in tree.selects] == ["upper", "a"]

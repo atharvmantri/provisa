@@ -357,20 +357,33 @@ async def _governed_plan(state: Any, mv: "MVDefinition", *, route_hint: str | No
     :func:`_direct_columns`)."""
     from provisa.core import region_admin
     from provisa.pgwire._pipeline import _govern_and_route
+    from provisa.pgwire.own_statement import hint_lines
     from provisa.transpiler.router import Route
 
     if mv.semantic_sql is not None:
-        semantic = _with_kept_inputs(state, mv, _with_named_items(state, mv, mv.semantic_sql))
+        semantic = _with_kept_inputs(state, mv, mv.semantic_sql)
+        named = _named_statement(state, mv, semantic)
     elif mv.join_pattern is not None:
-        semantic = await _join_semantic_sql(state, mv)
+        semantic, named = await _join_semantic_sql(state, mv), None
     else:
         raise ViewNotBuildable(mv.id, "it has no definition in the model's terms to govern")
+    reading: dict[str, Any] = {}
+    if named is not None:
+        # The tree is what is governed. Its text is the key its plan is kept by, with the digest of
+        # the definition: two may be written alike. What a hint line of the definition asks holds.
+        hints = hint_lines(semantic)
+        keyed = named.copy()
+        keyed.add_comments([hashlib.sha256(semantic.encode()).hexdigest()])
+        text = keyed.sql(dialect="postgres", normalize_functions=False)
+        semantic = text if hints is None else hints + text
+        reading["parsed"] = named.copy
     plan = await _govern_and_route(
         semantic,
         region_admin.ROLE,
         session_vars=region_admin.session_vars(state),
         route_hint=route_hint,
         building=mv.id,  # the view answers none of its own build
+        **reading,
     )
     if plan.route not in (Route.ENGINE, Route.DIRECT):
         raise ViewNotBuildable(
@@ -381,12 +394,16 @@ async def _governed_plan(state: Any, mv: "MVDefinition", *, route_hint: str | No
     return plan
 
 
-def _with_named_items(state: Any, mv: "MVDefinition", semantic: str) -> str:
-    """REQ-2131: the definition of a view read from its stored rows under a reader's rules, each
-    computed column that says no name given the one those rules know it by
-    (``item_names.named_items``)."""
-    from provisa.compiler.view_expand import parsed_view
-    from provisa.mv.item_names import expands_items, named_items
+def _named_statement(state: Any, mv: "MVDefinition", semantic: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """REQ-2131: the build ``semantic`` of a view read from its stored rows under a reader's rules,
+    each computed column that says no name given the one those rules know it by
+    (``item_names.named_items``); None where none is given one, and for any other view. It is the
+    statement's tree as the pipeline reads its text (``sql_validator.READ``): a definition written
+    in PostgreSQL's SQL again is not always the one it was read from."""
+    import sqlglot
+
+    from provisa.compiler.sql_validator import READ, as_postgres
+    from provisa.mv.item_names import expands_items, name_given, named_items
     from provisa.mv.view_read import _bitemporal_reads, _stored_reads, lands_stored_read
     from provisa.pgwire._pipeline import view_commands
 
@@ -396,12 +413,27 @@ def _with_named_items(state: Any, mv: "MVDefinition", semantic: str) -> str:
         and mv.view not in _stored_reads(state)
         and not lands_stored_read(semantic, transforms, view_commands(state))
     ):
-        return semantic
-    named = named_items(parsed_view(semantic), transforms, expands_items(mv, state))
-    if named == parsed_view(semantic):
-        return semantic  # every column of it says its name
-    # Function names as written: a column transform is matched by its registered name.
-    return named.sql(dialect="postgres", normalize_functions=False)
+        return None
+    # REQ-913: admin-rule a view's definition is the administrator's SQL, read where its build
+    # enters the pipeline.
+    tree = sqlglot.parse_one(semantic, read=READ)
+    selects = list(tree.find_all(exp.Select))
+    for at, select in enumerate(selects):
+        select.meta["provisa_at"] = at
+    # Named as the rules name it: read as PostgreSQL reads it, a copy of this very tree.
+    given = False
+    named = named_items(as_postgres(tree.copy()), transforms, expands_items(mv, state))
+    for select in named.find_all(exp.Select):
+        written = selects[select.meta["provisa_at"]]
+        for item, said in zip(list(written.expressions), select.expressions, strict=True):
+            if name_given(said):
+                given = True
+                alias = exp.Alias(alias=said.args["alias"].copy())
+                item.replace(alias)
+                alias.set("this", item)
+    for select in selects:
+        del select.meta["provisa_at"]
+    return tree if given else None
 
 
 def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
