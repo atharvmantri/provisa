@@ -286,14 +286,15 @@ def _typed(column: Any) -> ColumnRef:
     )
 
 
-async def _outcome(answer: Any, column: Any, table: str, *, as_rows: bool) -> Any:
-    """The answer's bytes, or how it is refused."""
+async def _outcome(
+    answer: Any, column: Any, table: str, *, as_rows: bool, case: int | None = None
+) -> Any:
+    """The answer's bytes, or how it is refused: of the column's every row, or of one ``case``."""
     compiled = _compiled("t", [_col(pg_types.KEY, integer=True), _typed(column)])
-    sql = f"SELECT {pg_types.KEY}, {column.name} FROM {table} ORDER BY {pg_types.KEY}"
+    one = "" if case is None else f"WHERE {pg_types.KEY} = {case} "
+    sql = f"SELECT {pg_types.KEY}, {column.name} FROM {table} {one}ORDER BY {pg_types.KEY}"
     try:
         return await answer(compiled, sql, as_rows=as_rows)
-    except AssertionError:
-        raise
     except Exception as exc:  # noqa: BLE001 -- the outcome compared
         return type(exc), str(exc)
 
@@ -304,6 +305,14 @@ async def test_every_type_is_written_as_its_python_rows_are(answer, driver, fami
         read = await _outcome(answer, column, family.table, as_rows=False)
         rows = await _outcome(answer, column, family.table, as_rows=True)
         assert read == rows, column.name
+        if isinstance(rows, bytes):
+            continue
+        # One value refused hides the others' text: each is read by itself.
+        for n, case in enumerate(family.cases, 1):
+            if case.column == column.name:
+                read = await _outcome(answer, column, family.table, as_rows=False, case=n)
+                rows = await _outcome(answer, column, family.table, as_rows=True, case=n)
+                assert read == rows, f"{column.name}: {case.label}"
 
 
 async def test_the_types_read_as_python_rows_are_these(driver):
