@@ -895,6 +895,10 @@ Return up to N recent completed spans from the in-memory span buffer.
 
 **Response:** `{"traces": [...]}`
 
+#### `GET /admin/dashboard/usage`
+
+The query figures behind the [Admin Dashboard](admin.md#admin-dashboard), for your organization. `period` is `24h`, `7d` or `30d`. Needs the `observability` right, and answers `409` when the query log is off.
+
 #### `POST /admin/query-engine/reload-catalog`
 
 Hot-reload a named catalog in the federation engine coordinator via its REST API. Reconnects Provisa's internal connection and re-runs OTel DDL.
@@ -951,6 +955,17 @@ The caller needs the `create_relationship` capability.
 ```
 
 A run that fails answers `502` with code `discovery.run_failed`.
+
+#### MDM mappings
+
+An ended run can also propose views that translate an external MDM's crosswalk into Provisa's. [Entity resolution](entity-resolution.md) explains the review. Every route needs `create_relationship`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/admin/discover/runs/{run_id}/mdm-mappings` | The tables that look like a crosswalk, each with its proposed view, what the view gives and the evidence. Answers `409` while the run is going |
+| `POST` | `/admin/discover/mdm-mappings/sql` | The view for the readings you chose, where a column reads more than one way |
+| `POST` | `/admin/discover/mdm-mappings/preview` | What your edited SQL gives. Body: `entity`, `sql` |
+| `POST` | `/admin/discover/mdm-mappings` | Create the view. Body: `name`, `domain_id`, `sql`. Also needs `create_view` |
 
 #### `GET /admin/discover/candidates`
 
@@ -1314,6 +1329,10 @@ All endpoints are under the `/admin/users` prefix.
 | `POST` | `/admin/users/{user_id}/assignments` | Add a role assignment |
 | `DELETE` | `/admin/users/{user_id}/assignments/{assignment_id}` | Remove a role assignment |
 
+Anyone can change their own password. Creating, changing or deleting an account otherwise asks for `user_management` in `prod`, whichever environment serves the request. Role assignments belong to one environment, so they ask for it there.
+
+On a deployment with several organizations, an administrator sees only the accounts of their own organization's members. Any other account answers `404`. An account that also belongs to another organization, or holds a platform right the administrator lacks, can be changed only by that person or a platform administrator. Trying answers `403` with code `users.account_beyond_org`. The administrator can still remove that person from their organization.
+
 ---
 
 ### Organizations
@@ -1329,6 +1348,8 @@ All endpoints are under `/admin/orgs`.
 | `GET` | `/admin/orgs/{org_id}/members` | List members |
 | `POST` | `/admin/orgs/{org_id}/members` | Add a member |
 | `DELETE` | `/admin/orgs/{org_id}/members/{user_id}` | Remove a member |
+
+Membership and invitations ask for `user_management` in the organization's `prod`. Where a deployment has several organizations, an organization's administrator can name only people who are already members, and anyone else answers `403` with code `orgs.member_by_invitation`. New people join by [invitation](#invites). A platform administrator can add anyone.
 
 ---
 

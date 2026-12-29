@@ -392,7 +392,9 @@ functions:
       reaches_outside: false
 ```
 
-A hint you leave out reads as not declared. Hints only inform the caller. No right or approval depends on one. MCP clients receive them as tool annotations, and in SQL they are columns of `meta.tracked_functions` and `meta.tracked_webhooks`.
+A hint you leave out reads as not declared. Hints only inform the caller. No right or approval depends on one. MCP clients receive `idempotent`, `reversible` and `reaches_outside` as tool annotations. In SQL all four are columns of `meta.tracked_functions` and `meta.tracked_webhooks`.
+
+An [agent](define-agents.md) called as a command never declares `deterministic`. Provisa works it out from the agent's steps.
 
 Provisa adds what it can see for itself. It knows whether the command writes and whether a model was used in it, and past calls give the usual time and cost. You see both kinds together on the Commands page.
 

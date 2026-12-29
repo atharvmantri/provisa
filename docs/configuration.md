@@ -318,7 +318,7 @@ sources:
 
 #### Hive / Hive S3
 
-`host` and `port` point to the Hive Thrift metastore (default port 9083). For `hive`, set `mapping["storage"]` to choose the object store backend. A missing required key stops the load with an error.
+`host` and `port` point to the Hive Thrift metastore (default port 9083). For `hive`, set `mapping["storage"]` to choose the object store backend. S3 storage needs an endpoint, both access keys and a region. Azure storage needs the storage account and either an access key or a SAS token. If one is missing, Trino can't attach the source, and the error names what the storage needs.
 
 `hive_s3` is a distinct type that always declares S3 storage; no `mapping.storage` needed.
 

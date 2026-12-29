@@ -243,7 +243,7 @@ Intercepted tables:
 
 **pg_catalog.** `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_attrdef`, `pg_description`, `pg_index`, `pg_constraint`, `pg_proc`, `pg_roles`, `pg_auth_members`, `pg_database`, `pg_settings`, `pg_tables`, `pg_stat_user_tables`, `pg_statio_user_tables`, `pg_am`, `pg_extension`, `pg_enum`, `pg_stat_activity`
 
-`pg_constraint` is populated with real PK and FK data derived from the domain model's `pk_columns` and `joins`. BI tools that inspect foreign-key relationships (Tableau, DBeaver, etc.) will see the join graph Provisa knows about. Single-column joins between the same source/target pair whose target columns together form the target's composite primary key are collapsed into one FK row with multi-element `conkey`/`confkey` arrays.
+`pg_constraint` is populated with real PK and FK data derived from the domain model's `pk_columns` and `joins`. BI tools that inspect foreign-key relationships (Tableau, DBeaver, etc.) will see the join graph Provisa knows about. A relationship over several columns is one FK row with multi-element `conkey`/`confkey` arrays, in the relationship's column order. Single-column joins between the same two tables become one such row too, when their target columns together form the target's composite primary key.
 
 A junction-backed relationship produces no FK row. It's an edge through an associative table, and `pg_constraint` has no shape for two hops, so the domain model leaves it out of `joins` and the junction table appears as an ordinary table with its own foreign keys to each end. SQL clients reach it by joining that table; Cypher clients traverse it as a single relationship.
 

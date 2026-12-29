@@ -167,21 +167,6 @@ A `@table` line can carry the table's tags: `@table tags=a,b,c`. Provisa applies
 - Write `tags=` once per function, the names separated by commas with no spaces. A second `tags=`, an empty name, a name written twice, or other text after `@table` is refused, naming the function.
 - The tags are on the table. A column takes no tag this way.
 
-### A table in one schema {: #table-relation }
-
-A `@table` function normally gives one table, found under the function's name in every schema of the source. If your code serves many schemas, bind a table to one of them with `@relation`, a JSON list of the schema and the table name:
-
-```python
-def load_sales_orders() -> list[Order]:
-    """Orders from the sales system.
-
-    @table
-    @relation ["sales", "orders"]
-    """
-```
-
-The table is then listed as `orders` in the `sales` schema alone. Two functions can each serve an `orders` table this way, as long as the schemas differ. Write the tag once per function, with both names filled in, or it is refused.
-
 ### Parameters {: #parameters }
 
 A `@table` or `@stream` function takes up to two parameters, in this order:
