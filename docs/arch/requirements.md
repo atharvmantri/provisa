@@ -1466,7 +1466,7 @@ For every source type, three things must be true for direct-route capability: (1
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
-Neo4j registered as a non-Trino source using the existing API source pipeline. Source config accepts Neo4j HTTP API endpoint URL, target database name, and auth (none/basic/bearer token). Tables defined as steward-authored Cypher SELECT queries. The Neo4j HTTP API v2 response envelope (`data.fields` / `data.values`) is unwrapped by the built-in `neo4j_tabular` response normalizer into flat row dicts before the existing flattener runs. Column names match the aliases declared in the Cypher `RETURN` clause. Does not use Trino.
+Neo4j registered as a non-Trino source using the existing API source pipeline. Source config accepts Neo4j HTTP API endpoint URL, target database name, and auth (none/basic/bearer token). Tables defined as steward-authored Cypher SELECT queries. The Neo4j HTTP API v2 response envelope (`data.fields` / `data.values`) is unwrapped by the built-in `neo4j_tabular` response normalizer into flat row dicts before the existing flattener runs. Column names match the aliases declared in the Cypher `RETURN` clause. Does not use Trino. (Amended 2026-12-28, from the fix of the source login:) The source's login is used by preview, read and replica build. HTTPS is a setting of the source (the `use_https` hint, the form's HTTPS tick) and all three use it. An edit of the source's address moves the tables already registered on it, and replaces a configured `base_url`.
 
 **Use case:** Neo4j registered as an API source lets stewards expose Cypher query results as governed GraphQL tables.
 
