@@ -84,14 +84,15 @@ _FORMS = [
     ("((s.zones z JOIN s.zones w ON true) AS g JOIN s.trips ON true)", "trips.fare", EVERY),
     ("(s.trips) AS t", "t.fare", EVERY),
     ("(s.trips) AS t", "trips.fare", ROW),
-    # A JOIN's condition reads the items before it and its own, inside a named group too.
+    # A JOIN's condition reads the relations its own join joins, inside a named group too: as
+    # PostgreSQL reads it, none outside its parentheses or its nested join.
     ("(s.zones z JOIN s.trips ON trips.fare > 15) AS g", "16", EVERY),
     ("(s.zones z JOIN s.zones y ON trips.fare > 15) AS g", "16", ROW),
     ("(s.zones z JOIN s.zones y ON trips.fare > 15)", "16", ROW),
     ("(s.zones z JOIN s.zones y ON trips.fare > 15) JOIN s.trips ON true", "16", ROW),
-    ("s.trips JOIN (s.zones z JOIN s.zones y ON trips.fare > 15) ON true", "16", EVERY),
+    ("s.trips JOIN (s.zones z JOIN s.zones y ON trips.fare > 15) ON true", "16", ROW),
     ("s.zones z JOIN s.zones y ON trips.fare > 15 JOIN s.trips ON true", "16", ROW),
-    ("s.trips JOIN s.zones z JOIN s.zones y ON trips.fare > 15 ON true", "16", EVERY),
+    ("s.trips JOIN s.zones z JOIN s.zones y ON trips.fare > 15 ON true", "16", ROW),
     # Derived tables and LATERAL.
     ("(SELECT * FROM s.trips) trips", "trips.fare", EVERY),
     ("((SELECT * FROM s.trips)) trips", "trips.fare", EVERY),

@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
@@ -31,13 +31,16 @@ from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     RULE_ROW_NAME,
     ColumnsOf,
+    _own,
     folded_identifier,
     registered_spelling,
     relation_gives,
     relation_name,
-    relation_named,
     names_a_cte_in_scope,
     relations_around,
+    relations_given,
+    relations_of,
+    shown_to,
     table_read,
     unregistered,
 )
@@ -86,11 +89,16 @@ AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
 #: of the relation governance reads the row under (REQ-266).
 SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
 
-#: The mark on a relation of a rule's own that governance reads under another name (the write
-#: route's ``write_admission._own_relations_reserved``): the name its author read it by, which a
-#: refusal quotes and its advice writes (:func:`relation_said`) -- never the reserved name, which
-#: no rule may carry (REQ-266).
+#: The mark on a relation of a rule's own that governance reads under another name
+#: (:func:`own_relations_reserved`): the name its author read it by, which a refusal quotes and
+#: its advice writes (:func:`relation_said`) -- never the reserved name, which no rule may carry
+#: (REQ-266).
 RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
+
+#: REQ-039: what each relation of a rule's own is read by, numbered
+#: (:func:`own_relations_reserved`). It begins with the reserved prefix, which no statement's text
+#: and no rule's may carry (REQ-266), so nothing a client or an author writes takes it.
+RULE_RELATION = "_provisa_rule"
 
 #: The mark on a table of a rule's own its author read with no alias, which governance gives one
 #: as it names the table as registered (:func:`name_tables_as_registered`): the name its author
@@ -419,6 +427,11 @@ def relation_said(item: exp.Expr) -> str:
     return _written(said) if isinstance(said, exp.Identifier) else item.alias_or_name
 
 
+def _name_said(item: exp.Expr) -> exp.Expr:
+    """The name :func:`relation_said` gives ``item``, as the identifier its author wrote."""
+    return exp.parse_identifier(relation_said(item), dialect="postgres")
+
+
 def _relation_of_said(column: exp.Column) -> str:
     """The qualifier of ``column`` as its author wrote it: the name of the relation of the rule's
     own it names, as :func:`relation_said` gives it."""
@@ -526,7 +539,7 @@ def unanswered(
             continue
         given = relation_gives(relation, column, columns_of)
         if given is False or (
-            given is None and columns_of is not unregistered and goes_by(column.args["table"], own)
+            given is None and columns_of is not unregistered and goes_by(_name_said(relation), own)
         ):
             why = f"{_said(column)!r} names a relation the rule reads that has no such column"
             stored = _stored_answer(column, answers_of)
@@ -557,7 +570,7 @@ def _rival(column: exp.Column, columns_of: ColumnsOf, answers_of: ColumnsOf) -> 
     """A relation of the rule around the bare ``column`` that answers its name by a name it does
     not store exactly as written -- a published name the lowering would rename, a letter-case
     variant an engine binds case-insensitively (DuckDB) -- or None (REQ-263)."""
-    for item in relations_around(column):
+    for item in relations_shown(column):
         if relation_gives(item, column, columns_of) is True:
             continue
         if relation_gives(item, column, answers_of, any_case=True) is True:
@@ -737,19 +750,14 @@ def _refuse_open_names(
                 "for the row's own column"
             )
         name = _folded_name(column)
-        if any(relation_name(item) == name for item in relations_around(column)):
-            if any(
-                relation_gives(item, column, columns_of) is True
-                for item in relations_around(column)
-            ):
-                continue
+        holders = [i for i in relations_shown(column) if relation_gives(i, column, columns_of)]
+        if not holders and any(relation_name(item) == name for item in relations_shown(column)):
             _refuse_whole_row(column)
         rival = _rival(column, columns_of, answers_of)
         if rival is not None:
             _refuse_rival(column, rival, answers_of, row)
-        if any(
-            relation_gives(item, column, columns_of) is True for item in relations_around(column)
-        ):
+        if holders:
+            _name_the_holder(column, holders, columns_of)
             continue
         # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
         # column of the row; a served name or a case variant is read of the relations around.
@@ -775,6 +783,32 @@ def _refuse_open_names(
             f"is read of (for example z.{_said(column)} for FROM ... z), or write a column one of "
             "them holds, by its stored name"
         )
+
+
+def _name_the_holder(
+    column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf
+) -> None:  # REQ-039
+    """Qualify the bare ``column``, which PostgreSQL reads of the first of ``holders``, by that
+    relation's name, where a relation it does not let the name read (:func:`relations_shown`)
+    stands no further out and may hold the name too: an engine that reads that one (DuckDB) would
+    take it. Left bare, for the engine to refuse, where two of the nearest query's hold it."""
+    first = holders[0]
+    query = first.find_ancestor(exp.Select)
+    if len(holders) > 1 and holders[1].find_ancestor(exp.Select) is query:
+        return
+    shown = {id(item) for item in relations_shown(column)}
+    reached = False
+    for item in relations_around(column):
+        beside = item.find_ancestor(exp.Select) is query
+        if reached and not beside:
+            return  # further out than the holder
+        reached = reached or beside
+        if (
+            id(item) not in shown
+            and relation_gives(item, column, columns_of, any_case=True) is not False
+        ):
+            column.set("table", exp.to_identifier(relation_name(first), quoted=True))
+            return
 
 
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
@@ -1082,15 +1116,111 @@ def names_the_table(column: exp.Column, names: Collection[str]) -> bool:  # REQ-
     )
 
 
+def relations_shown(column: exp.Column) -> Iterator[exp.Expr]:  # REQ-039, REQ-1676
+    """Each relation of the rule PostgreSQL lets ``column`` read, those of the nearest query
+    first. ``cte_utils.relations_around`` gives more, those an engine may let it read besides
+    (DuckDB): here an item of a FROM reads none of the items beside it unless it is LATERAL, and
+    an ON reads the relations its own join joins, none before a comma or outside its
+    parentheses."""
+    lateral = False
+    below: exp.Expr = column
+    within: exp.Expr = column
+    node = column.parent
+    while node is not None:
+        if isinstance(below, exp.Join) and below.parent is node:
+            shown = _shown_to_a_join(node, below, within is below.this, lateral)
+        elif isinstance(below, (exp.With, exp.From)):
+            shown = []
+        else:
+            shown = relations_of(node)
+        yield from (item for item in shown if shown_to(item, column))
+        if isinstance(node, exp.Lateral):
+            lateral = True
+        elif isinstance(node, (exp.Select, exp.SetOperation)):
+            lateral = False
+        within, below, node = below, node, node.parent
+
+
+def _shown_to_a_join(
+    node: exp.Expr, join: exp.Join, in_its_item: bool, lateral: bool
+) -> list[exp.Expr]:
+    """What :func:`relations_shown` gives of ``node``'s FROM list to a name in ``join``, one of
+    its JOINs: in the item joined, or in the condition."""
+    joins = node.args["joins"]
+    at = next(i for i, each in enumerate(joins) if each is join)
+    first = relations_given(node.args["from_"].this) if isinstance(node, exp.Select) else _own(node)
+    items = [first, *(relations_given(each.this) for each in joins[: at + 1])]
+    if in_its_item:
+        return [relation for item in items[:-1] for relation in item] if lateral else []
+    # A comma is a JOIN that states nothing but the relation it joins.
+    commas = [
+        i + 1
+        for i, each in enumerate(joins[: at + 1])
+        if {key for key, value in each.args.items() if value} == {"this"}
+    ]
+    return [relation for item in items[commas[-1] if commas else 0 :] for relation in item]
+
+
+def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-1676
+    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
+    in it -- read under a reserved name of its own (:data:`RULE_RELATION`), and each column that
+    names one (:func:`relation_of`) requalified to it. No relation of the rule then answers to a
+    name another of its columns reads, whatever schema or letter case tells them apart, nor to
+    one a statement gives the row: a read (stage2 ``_own_rule``), a write
+    (``write_admission.over_target``) and a save (``rls_validate``) bind a rule's names alike.
+    The members of a join group the rule gives an alias keep their own names, except one whose
+    column another relation around it would answer: that one is reserved too. ``rule``'s tables
+    are resolved by now (:func:`mark_resolved`), which :func:`relation_of` takes."""
+    rule = rule.copy()
+    columns = [(column, relation_of(column)) for column in rule.find_all(exp.Column)]
+    own = [item for query in rule.find_all(exp.Select) for item in relations_of(query)]
+    kept = {id(item) for item in own}
+    own += [
+        relation
+        for column, relation in columns
+        if relation is not None
+        and id(relation) not in kept
+        and any(
+            other is not relation
+            and id(other) not in kept
+            and relation_name(other).lower() == relation_name(relation).lower()
+            for other in relations_around(column)
+        )
+    ]
+    reserved: dict[int, str] = {}
+    for item in own:
+        if id(item) in reserved:
+            continue
+        name = f"{RULE_RELATION}_{len(reserved)}"
+        reserved[id(item)] = name
+        # A refusal quotes the relation as its author named it (REQ-266).
+        item.meta[RELATION_SAID] = relation_said(item)
+        alias = item.args.get("alias")
+        if isinstance(alias, exp.TableAlias):
+            alias.set("this", exp.to_identifier(name, quoted=True))
+        else:
+            item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
+    for column, relation in columns:
+        if relation is not None and id(relation) in reserved:
+            column.meta.setdefault(SAID, _said(column))
+            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
+            column.set("db", None)
+            column.set("catalog", None)
+    return rule
+
+
 def relation_of(column: exp.Column) -> exp.Expr | None:  # REQ-039, REQ-1676
-    """The relation of the rule ``column`` names (``cte_utils.relation_named``), as PostgreSQL
-    reads a qualifier with a schema: only a table read by its own name, with no alias, whose name
+    """The relation of the rule ``column`` names, the nearest it may read
+    (:func:`relations_shown`) by the name its qualifier folds to; and, as PostgreSQL reads a
+    qualifier with a schema: only a table read by its own name, with no alias, whose name
     as written ends in the qualifier, each part folded (``s.trips.id`` is not of ``s.zones AS
     trips``). None where no relation of the rule's answers to it."""
-    if column.args.get("db") is None:
-        return relation_named(column)
     said = [folded_identifier(part) for part in _qualifier_of(column)]
-    for item in relations_around(column):
+    if not said:
+        return None
+    if column.args.get("db") is None:
+        return next((i for i in relations_shown(column) if relation_name(i) == said[0]), None)
+    for item in relations_shown(column):
         if not isinstance(item, exp.Table) or names_a_cte_in_scope(item):
             continue
         if WRITTEN_UNALIASED in item.meta:
