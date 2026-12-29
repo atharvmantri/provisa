@@ -309,6 +309,27 @@ def test_a_class_grounded_in_a_lookup_alone_is_no_label_of_the_graph_page(instan
     )
 
 
+def test_every_label_of_the_demo_is_counted(instance):
+    """The graph page totals its labels only when each is counted. The Class pet is grounded in
+    tables of the Petstore API, whose photoUrls is read as photo_urls. Counted before and after
+    its rows are read, since a read may leave them held for the next one."""
+    for _ in range(2):
+        before = len(instance.backend_log())
+        resp = httpx.get(f"{instance.url}/data/graph-counts", headers=_ADMIN, timeout=_TIMEOUT)
+        assert resp.status_code == 200, resp.text
+        counts = resp.json()["label_counts"]
+        uncounted = {k: e["error"] for k, e in counts.items() if e["count"] is None}
+        said = [
+            line[:4000]
+            for line in instance.backend_log()[before:].splitlines()
+            if "[MAT]" in line or "hot" in line.lower() or "photo" in line
+        ]
+        assert uncounted == {}, "\n".join([str(uncounted), *said])
+        assert counts["Ontology:Pet"]["count"] > 0, counts
+        _cypher_ok(instance, "MATCH (n:PetStore:PetByStatus) RETURN n LIMIT 5")
+        _cypher_ok(instance, "MATCH (n:Ontology:Pet) RETURN n LIMIT 5")
+
+
 def test_a_class_is_read_without_its_parameterized_table(instance):
     """The store's users are the Class customer (REQ-2281), read from users. The Class user is
     grounded in get_user_by_name alone, which requires a name: it gives the Class no rows, so the
