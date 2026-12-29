@@ -172,7 +172,7 @@ def _landed(value, data_type: str):
     cast = _DUCKDB_TYPES.get(data_type, data_type)
     if data_type == "VARBINARY":
         cast = "VARCHAR"  # a BYTES value is answered, and registered, as its hex text
-    (typed,) = duckdb.execute(f"SELECT CAST(? AS {cast})", [value]).fetchone()  # noqa: S608
+    [(typed,)] = duckdb.execute(f"SELECT CAST(? AS {cast})", [value]).fetchall()  # noqa: S608
     if isinstance(typed, datetime):
         return typed.replace(tzinfo=timezone.utc)  # Pinot's wall time is UTC
     return typed
