@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "訂閱已結束：啟動它時的登入已過期；請重新登入並再次啟動"
     },
     "users": {
+      "account_beyond_org": "此帳戶亦屬於其他組織，或擁有平台權限。只有本人或平台管理員可以更改；您可以將其從您的組織中移除。",
       "assignment_not_found": "找不到指派",
       "attribute_name_invalid": "屬性名稱 '{{name}}' 只可包含字母、數字及底線，且不可以數字開頭",
       "attribute_name_missing": "屬性需要名稱",

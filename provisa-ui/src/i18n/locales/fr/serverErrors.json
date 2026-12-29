@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "L'abonnement a pris fin : la connexion sous laquelle il a été démarré a expiré ; reconnectez-vous et redémarrez-le"
     },
     "users": {
+      "account_beyond_org": "Ce compte appartient aussi à une autre organisation ou détient un droit de plateforme. Seule la personne elle-même ou un administrateur de la plateforme peut le modifier ; vous pouvez le retirer de votre organisation.",
       "assignment_not_found": "Affectation introuvable",
       "attribute_name_invalid": "Le nom d'attribut '{{name}}' ne doit contenir que des lettres, des chiffres et des traits de soulignement, et ne doit pas commencer par un chiffre",
       "attribute_name_missing": "Un attribut doit avoir un nom",

@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "Het abonnement is beëindigd: de aanmelding waaronder het is gestart, is verlopen; meld u opnieuw aan en start het opnieuw"
     },
     "users": {
+      "account_beyond_org": "Dit account hoort ook bij een andere organisatie of heeft een platformrecht. Alleen de persoon zelf of een platformbeheerder kan het wijzigen; u kunt het uit uw organisatie verwijderen.",
       "assignment_not_found": "Toewijzing niet gevonden",
       "attribute_name_invalid": "Kenmerknaam '{{name}}' mag alleen letters, cijfers en underscores bevatten en mag niet met een cijfer beginnen",
       "attribute_name_missing": "Een kenmerk heeft een naam nodig",

@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "Das Abonnement wurde beendet: Die Anmeldung, unter der es gestartet wurde, ist abgelaufen; melden Sie sich erneut an und starten Sie es neu"
     },
     "users": {
+      "account_beyond_org": "Dieses Konto gehört auch zu einer anderen Organisation oder besitzt ein Plattformrecht. Nur die Person selbst oder ein Plattformadministrator kann es ändern; Sie können es aus Ihrer Organisation entfernen.",
       "assignment_not_found": "Zuweisung nicht gefunden",
       "attribute_name_invalid": "Der Attributname '{{name}}' darf nur Buchstaben, Ziffern und Unterstriche enthalten und nicht mit einer Ziffer beginnen",
       "attribute_name_missing": "Ein Attribut braucht einen Namen",

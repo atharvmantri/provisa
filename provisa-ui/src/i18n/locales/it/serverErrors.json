@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "La sottoscrizione è terminata: l'accesso con cui è stata avviata è scaduto; accedi di nuovo e riavviala"
     },
     "users": {
+      "account_beyond_org": "Questo account appartiene anche a un'altra organizzazione o possiede un diritto di piattaforma. Solo la persona stessa o un amministratore della piattaforma può modificarlo; puoi rimuoverlo dalla tua organizzazione.",
       "assignment_not_found": "Assegnazione non trovata",
       "attribute_name_invalid": "Il nome dell'attributo '{{name}}' deve contenere solo lettere, cifre e trattini bassi e non può iniziare con una cifra",
       "attribute_name_missing": "Un attributo deve avere un nome",

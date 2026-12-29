@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "La suscripción terminó: el inicio de sesión con el que se inició ha caducado; vuelve a iniciar sesión e iníciala de nuevo"
     },
     "users": {
+      "account_beyond_org": "Esta cuenta también pertenece a otra organización o tiene un derecho de plataforma. Solo la propia persona o un administrador de la plataforma puede cambiarla; usted puede quitarla de su organización.",
       "assignment_not_found": "No se encontró la asignación",
       "attribute_name_invalid": "El nombre de atributo '{{name}}' debe tener solo letras, dígitos y guiones bajos, y no puede empezar por un dígito",
       "attribute_name_missing": "Un atributo necesita un nombre",

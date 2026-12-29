@@ -1181,7 +1181,11 @@ def test_with_a_second_platform_admin_the_account_is_disabled(planes):
     _local_account(planes, "pat")
     with TestClient(_make_app(planes)) as client:
         resp = client.put(
-            "/admin/users/pat", json={"is_active": False}, headers=_in_root("tok-quinn")
+            "/admin/users/pat",
+            json={"is_active": False},
+            # The account holds a platform right, so changing it is a platform administrator's act,
+            # and a held control-plane role acts only when the request names it (REQ-2060).
+            headers={**_in_root("tok-quinn"), "X-Provisa-Role": "platform_admin,org_admin"},
         )
     assert resp.status_code == 200, resp.text
     assert _is_active(planes, "pat") is False

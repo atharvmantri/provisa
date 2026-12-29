@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "订阅已结束：启动它时的登录已过期；请重新登录并再次启动"
     },
     "users": {
+      "account_beyond_org": "此账户还属于其他组织，或拥有平台权限。只有本人或平台管理员可以更改；您可以将其从您的组织中移除。",
       "assignment_not_found": "未找到分配",
       "attribute_name_invalid": "属性名 '{{name}}' 只能包含字母、数字和下划线，且不能以数字开头",
       "attribute_name_missing": "属性需要名称",

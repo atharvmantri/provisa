@@ -712,6 +712,7 @@
       "owner_sign_in_expired": "The subscription ended: the sign-in it was started under has expired; sign in again and start it again"
     },
     "users": {
+      "account_beyond_org": "This account also belongs to another organization or holds a platform right. Only the person or a platform administrator can change it; you can remove it from your organization.",
       "assignment_not_found": "Assignment not found",
       "attribute_name_invalid": "Attribute name '{{name}}' must be letters, digits and underscores, and must not start with a digit",
       "attribute_name_missing": "An attribute needs a name",
