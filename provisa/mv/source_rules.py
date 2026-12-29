@@ -12,13 +12,16 @@
 and those columns' role restrictions, stored as the view's own (REQ-1922).
 
 A materialized view has its own rules and only those. The copy is made once, in the transaction
-that makes the view, after its rows are written, and again for no column but one a later save adds.
-It is a convenience to the view's owner, a starting point to edit: nothing done at a source
-follows, and nothing is copied again or taken back when the definition changes.
+that makes the view, after its rows are written, and for each column a later save adds. It is a
+convenience to the view's owner, a starting point to edit: nothing done at a source follows, and
+nothing is taken back when the definition changes. A column a changed definition feeds from another
+source column too is given that one's rules beside its own, once; one it does not is left as its
+owner made it.
 
-A column so given its rules holds the record of it (``table_columns.rules_from``): the source
-columns whose rules were copied, and what its registration stated of it: a configuration file that
-states the same again leaves it as its owner made it. A view with no record was made before a view had rules of its own, and is judged by
+A column so given its rules holds the record of it (``table_columns.rules_from``): every source
+column it has been given the rules of, those among them that had any to give, and what its
+registration stated of it: a configuration file that states the same again leaves it as its owner
+made it. A view with no record was made before a view had rules of its own, and is judged by
 its sources until it is made again."""
 
 # Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2278, REQ-2281
@@ -53,6 +56,28 @@ _Column = tuple[int, str]
 _Origin = tuple[frozenset[_Column], bool]
 
 
+class Defined(NamedTuple):
+    """What says where a view's columns come from: its SQL, and for a bitemporal one the columns
+    its versions are told apart and dated by."""
+
+    sql: str
+    business_key: list[str]
+    valid_time: str | None
+    recorded_time: str | None
+
+    @classmethod
+    def of(cls, row: Mapping[str, Any]) -> "Defined":
+        times = (row["business_key"], row["valid_time"], row["recorded_time"])
+        return cls(defined_sql(row), *times)
+
+    def same_as(self, other: "Defined") -> bool:
+        from provisa.compiler.view_expand import parsed_view
+
+        if self[1:] != other[1:]:
+            return False
+        return self.sql == other.sql or parsed_view(self.sql) == parsed_view(other.sql)
+
+
 class Held(NamedTuple):
     """A view's column as stored: its mask list, its readers, and the record of what its rules
     were copied from; None where they never were."""
@@ -71,6 +96,11 @@ class Stored:
     columns: dict[int, dict[str, Held]] = field(default_factory=dict)
     #: Those declared materialized, but one landed for a transform or a command it applies.
     ruled_alone: set[int] = field(default_factory=set)
+    #: What each one declared materialized is defined by.
+    defined: dict[int, Defined] = field(default_factory=dict)
+    #: Those of them that adopt an entity's golden records: what feeds a column of one is said by
+    #: its entity too (REQ-2281).
+    golden: set[int] = field(default_factory=set)
 
     def recorded(self, table_id: int) -> bool:
         """Whether view ``table_id`` was given rules of its own."""
@@ -127,6 +157,8 @@ async def stored_rules(conn: "Connection") -> Stored:
     if held := [dict(r._mapping) for r in views.fetchall()]:
         applied = await _applied(conn)
         out.ruled_alone = {row["id"] for row in held if not stored_alone(row, *applied)}
+        out.defined = {row["id"]: Defined.of(row) for row in held}
+        out.golden = {row["id"] for row in held if row["golden_record"] is not None}
     rows = await conn.execute_core(
         select(
             table_columns.c.table_id,
@@ -171,7 +203,8 @@ async def copy_source_rules(
     declared: Iterable["Table"] | None = None,
 ) -> None:
     """Give each column of a materialized view a registration makes, and each it adds to one that
-    has its own rules, its sources' masks and role restrictions. ``before``: :func:`stored_rules`
+    has its own rules, its sources' masks and role restrictions; and each column such a one had,
+    where its definition changed, those of the sources it gains. ``before``: :func:`stored_rules`
     as the registration began. ``only``: the one table registered. ``declared``: those of a
     configuration loaded, which makes each view it declares that has no rules of its own yet, and
     of one that has them changes what its file states otherwise than it did before."""
@@ -185,7 +218,7 @@ async def copy_source_rules(
         saved = {only} & now.columns.keys()
     else:
         raise ValueError("copy_source_rules is given a table registered, or those declared")
-    due: dict[int, dict[str, dict]] = {}
+    due: dict[int, dict[str, _Due]] = {}
     for table_id in saved:
         columns, was = now.columns[table_id], before.columns.get(table_id, {})
         if table_id not in now.ruled_alone:
@@ -197,12 +230,19 @@ async def copy_source_rules(
         own = table_id in before.ruled_alone and before.recorded(table_id)
         if table_id in before.ruled_alone and not own and declared is None:
             continue  # made before a view had rules of its own: an ordinary save changes nothing
+        redefined = own and (
+            table_id in now.golden or not now.defined[table_id].same_as(before.defined[table_id])
+        )
         for name, held in columns.items():
             stated = {"masks": _bare(held.masks), "readers": held.readers}
             record = was[name].record if own and name in was else None
             if record is None:
-                due.setdefault(table_id, {})[name] = stated
-            elif declared is not None:
+                due.setdefault(table_id, {})[name] = _Due(stated, None)
+                continue
+            if redefined:
+                newly = declared is not None and stated["masks"] != record["stated"]["masks"]
+                due.setdefault(table_id, {})[name] = _Due(stated, before.defined[table_id], newly)
+            if declared is not None:
                 # What the file states as its registration did stays as its owner made it since.
                 kept: dict[str, Any] = {"rules_from": {**record, "stated": stated}}
                 if stated["masks"] == record["stated"]["masks"]:
@@ -328,13 +368,25 @@ async def _classes(conn: "Connection", texts: Iterable[str]) -> dict[str, str]:
     return {class_view_key(row).lower(): whole_body(row) for row in classes}
 
 
+class _Due(NamedTuple):
+    """A column to give rules to."""
+
+    #: What its registration states of it.
+    stated: dict[str, Any]
+    #: What its view was defined by, for one that has its rules, which is given those of the
+    #: sources it gains alone; None for one that starts.
+    earlier: Defined | None
+    #: Whether a configuration states masks for it that it did not before.
+    newly: bool = False
+
+
 @dataclass
 class _Copier:
     """The model as registered, and the columns due (:func:`copy_source_rules`)."""
 
     conn: "Connection"
-    #: The columns due of each view, with what its registration states of each.
-    due: Mapping[int, Mapping[str, dict]]
+    #: The columns due of each view.
+    due: Mapping[int, Mapping[str, _Due]]
     rows: dict[int, dict]
     columns: dict[int, dict[str, dict]]
     table_map: dict[str, int]
@@ -351,7 +403,7 @@ class _Copier:
 
     @classmethod
     async def of(
-        cls, conn: "Connection", due: Mapping[int, Mapping[str, dict]], own: set[int]
+        cls, conn: "Connection", due: Mapping[int, Mapping[str, _Due]], own: set[int]
     ) -> "_Copier":
         """``own``: the views with rules of their own, those due among them."""
         from provisa.compiler.view_expand import view_key
@@ -398,8 +450,8 @@ class _Copier:
         return self.chains.get(role_id, [role_id])
 
     async def settle(self, table_id: int) -> None:
-        """Store what the columns due of view ``table_id`` start with, once, after those of the
-        views it reads."""
+        """Store what the columns due of view ``table_id`` start with, or are given of the sources
+        they gain, once, after those of the views it reads."""
         from provisa.core.repositories import table as table_repo
         from provisa.security.copied_masks import hidden_roles_removed
 
@@ -407,13 +459,19 @@ class _Copier:
             return
         self.settled.add(table_id)
         origins = await self._origins(table_id)
-        for name, stated in self.due[table_id].items():
+        for name, due in self.due[table_id].items():
             column = self.columns[table_id][name]
             sources, carried = origins[name]
+            had: dict[str, Any] = {"masks": [], "readers": [], "sources": [], "stated": due.stated}
+            if due.earlier is not None:
+                had = column["rules_from"]
+                sources = await self._gained(table_id, name, sources, due.earlier)
+                if not sources:
+                    continue
             for source in sorted({source for source, _name in sources}):
                 await self.settle(source)
             given = {s: m for s in sorted(sources) if (m := self._masks(s)) is not None}
-            masks, hidden = self._started(column, list(given.values()), carried)
+            masks, hidden = self._given(column, list(given.values()), carried, due)
             readers = hidden_roles_removed(
                 column["visible_to"],
                 hidden.union(*(self._hidden(s) for s in sources)),
@@ -426,9 +484,10 @@ class _Copier:
                 "masks": await self._stamped(table_id, column, masks),
                 "visible_to": readers,
                 "rules_from": {
-                    "masks": [self._address(s) for s in masking] if masked else [],
-                    "readers": [self._address(s) for s in hiding] if narrowed else [],
-                    "stated": stated,
+                    **had,
+                    "masks": had["masks"] + [self._address(s) for s in masking if masked],
+                    "readers": had["readers"] + [self._address(s) for s in hiding if narrowed],
+                    "sources": had["sources"] + [self._address(s) for s in sorted(sources)],
                 },
             }
             column.update(values)
@@ -439,12 +498,30 @@ class _Copier:
         row = self.rows[column[0]]
         return [row["source_id"], row["schema_name"], row["table_name"], column[1]]
 
-    def _started(
-        self, column: dict, given: list["SourceMasks"], carried: bool
+    async def _gained(
+        self, table_id: int, name: str, sources: frozenset[_Column], earlier: Defined
+    ) -> frozenset[_Column]:
+        """Those of ``sources``, what feeds column ``name`` of view ``table_id`` now, that it was
+        never given the rules of."""
+        given = self.columns[table_id][name]["rules_from"]["sources"]
+        gained = frozenset(s for s in sources if self._address(s) not in given)
+        if not gained or self.rows[table_id]["golden_record"] is None:
+            return gained
+        if await self._golden_origins(table_id) is not None:
+            return gained
+        # A golden record its owner has edited: every value of its entity is traced to the one
+        # column that holds them all, as it was before the edit, so that alone is no gain.
+        was, _carried = (await self._traced(table_id, earlier.sql))[name]
+        return gained - was
+
+    def _given(
+        self, column: dict, given: list["SourceMasks"], carried: bool, due: _Due
     ) -> tuple[list[dict], frozenset[str]]:
-        """The mask list ``column`` starts with, a mask its registration states standing over its
-        sources'; and the roles it is hidden from instead: those a key that cannot be masked as
-        NULL would be completely masked for."""
+        """The mask list ``column`` has once ``given`` its sources' masks. One that starts, or whose
+        file newly states masks: those its registration states stand over its sources'. One that
+        gains sources: its own and theirs, completely masked where two differ. And the roles it is
+        hidden from instead: those a key that cannot be masked as NULL would be completely masked
+        for."""
         from provisa.security.copied_masks import SourceMasks, copied_masks, stated_over
         from provisa.security.masking import (
             MaskingValidationError,
@@ -456,7 +533,11 @@ class _Copier:
         data_type, own = column["data_type"], _bare(column["masks"])
         stated = SourceMasks(tuple(own), data_type)
         of_sources = copied_masks(given, data_type, carried=carried, chain_of=self.chain_of)
-        started = stated_over(stated, of_sources, chain_of=self.chain_of)
+        if due.earlier is None or due.newly:
+            started = stated_over(stated, of_sources, chain_of=self.chain_of)
+        else:
+            both = [stated, SourceMasks(tuple(of_sources), data_type)]
+            started = copied_masks(both, data_type, carried=True, chain_of=self.chain_of)
         alone = copied_masks([stated], data_type, carried=True, chain_of=self.chain_of)
         started = own if started == alone else _bare(started)
         if column["is_primary_key"]:
@@ -573,13 +654,17 @@ class _Copier:
 
     async def _origins(self, table_id: int) -> dict[str, _Origin]:
         """Each column of view ``table_id`` with where it comes from."""
-        from provisa.mv.transform_view_rules import COMPUTED, UNPLACED, _by_column, output_lineage
-
         golden = await self._golden_origins(table_id)
         if golden is not None:
             return golden
+        return await self._traced(table_id, defined_sql(self.rows[table_id]))
+
+    async def _traced(self, table_id: int, definition: str) -> dict[str, _Origin]:
+        """Each column of view ``table_id`` with where the SQL ``definition`` gives it from."""
+        from provisa.mv.transform_view_rules import COMPUTED, UNPLACED, _by_column, output_lineage
+
         relation = output_lineage(
-            defined_sql(self.rows[table_id]),
+            definition,
             self.table_map,
             self._published,
             self._read_as,
