@@ -520,3 +520,126 @@ async def test_a_golden_record_starts_with_a_mask_set_on_the_entitys_own_table(g
     await adopt()
     assert await _reads(conn, "golden_animal", "color", "steward") == "a***"
     assert await _reads(conn, "golden_animal", "display_name", "steward") == "abc"
+
+
+async def _ground_chip_two(conn) -> None:
+    """A second table of animals, its chip hidden from reader: another source of the record's
+    email_address, whose definition stays as it was."""
+    from provisa.entities import groundings
+    from tests.unit.test_entity_attributes_from_term import _table as _source
+    from provisa.core.schema_org import glossary_terms
+
+    animal = (
+        await conn.execute_core(
+            select(glossary_terms.c.id).where(glossary_terms.c.name == "animal")
+        )
+    ).scalar_one()
+    table = await _source(
+        conn, "strays", ([("id", "integer"), ("chip", "varchar")], []), cls=animal
+    )
+    await groundings.confirm_role(
+        conn, table, "chip", role="identifier", key_space="email_address", by="s"
+    )
+    for column, readers in (("id", BOTH), ("chip", ["steward"])):
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.table_id == table, table_columns.c.column_name == column)
+            .values(visible_to=readers)
+        )
+
+
+async def _owner_opens(conn, view: str) -> None:
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+
+    found = select(registered_tables.c.id).where(_named(view))
+    table_id = (await conn.execute_core(found)).scalar_one()
+    async with model_change.scope("test"):
+        for name in await _held(conn, view):
+            await table_repo.update_column_values(
+                conn, table_id, name, {"masks": [], "visible_to": BOTH}
+            )
+
+
+async def test_a_golden_record_whose_entity_gains_a_source_is_given_its_rules_once(golden_animal):
+    """REQ-1922, REQ-2281: only the columns that source feeds; the others stay as their owner made
+    them."""
+    conn, adopt = golden_animal
+    await adopt()
+    await _owner_opens(conn, "golden_animal")
+    await _ground_chip_two(conn)
+    await adopt()
+    held = await _held(conn, "golden_animal")
+    narrowed = {c for c, (_masks, readers) in held.items() if readers == ["steward"]}
+    assert narrowed == {"email_address", "sources"}
+    assert all(masks == [] for masks, _readers in held.values())
+    await _owner_opens(conn, "golden_animal")
+    await adopt()
+    assert set(map(str, (await _held(conn, "golden_animal")).values())) == {str(([], BOTH))}
+
+
+async def test_a_golden_record_its_owner_edits_gains_no_source_by_it(golden_animal):
+    """REQ-1922: every value of the entity is held in one column, which each column still reads."""
+    from provisa.entities import golden, groundings
+
+    conn, adopt = golden_animal
+    await adopt()
+    before = await _held(conn, "golden_animal")
+    columns = golden.record_columns("animal", await groundings.entity_sources(conn, "animal"))
+    edited = golden.record_sql("animal", columns) + " AND h.display_name <> 'Rex'"
+    await adopt(edited)
+    after = await _held(conn, "golden_animal")
+    assert after["color"] == before["color"] == ([], BOTH)
+    for name in before:
+        read = [await _reads(conn, "golden_animal", name, r) for r in BOTH]
+        assert read[1] == "abc", name
+    await _owner_opens(conn, "golden_animal")
+    await adopt(edited + " AND h.display_name <> 'Tom'")
+    assert set(map(str, (await _held(conn, "golden_animal")).values())) == {str(([], BOTH))}
+
+
+async def test_a_metric_saved_over_another_column_gives_its_views_that_ones_rules(conn):
+    """REQ-1318: saving a metric writes the definition of each view declared from it again."""
+    from provisa.api.admin._metric_views import compile_view_metrics_sql, regenerate_metric_views
+    from provisa.core import model_change
+    from provisa.core.models import Column, Metric, Table, ViewMetricsSpec
+    from provisa.core.repositories import metric as metric_repo
+    from provisa.core.repositories import table as table_repo
+    from provisa.mv.source_rules import copy_source_rules, stored_rules
+
+    customers = _table(
+        "customers", _column("region"), _column("id"), _column("email", _masked(PARTIAL))
+    )
+    await _load(conn, _raw([customers], []))
+    spec = ViewMetricsSpec(metrics=["last_one"], dimensions=["region"])
+
+    async def metric(expression: str) -> None:
+        await metric_repo.upsert(conn, Metric(name="last_one", expression=expression))
+
+    async with model_change.scope("test"):
+        await metric("MAX(customers.id)")
+        before = await stored_rules(conn)
+        table_id = await table_repo.upsert(
+            conn,
+            Table(
+                source_id=DERIVED_SOURCE_ID,
+                domain_id="sales",
+                schema_name="views",
+                table_name="tops",
+                view_sql=await compile_view_metrics_sql(conn, spec),
+                materialize=True,
+                columns=[
+                    Column(name=n, data_type="varchar", visible_to=BOTH)
+                    for n in ("region", "last_one")
+                ],
+            ),
+        )
+        assert table_id is not None
+        await table_repo.update_values(conn, table_id, {"view_metrics": spec.model_dump()})
+        await copy_source_rules(conn, before, only=table_id)
+        assert await _held(conn, "tops") == dict.fromkeys(("region", "last_one"), ([], BOTH))
+        await metric("MAX(customers.id || customers.email)")
+        assert await regenerate_metric_views(conn, "last_one") == ["tops"]
+    assert (await _held(conn, "tops"))["region"] == ([], BOTH)
+    assert await _reads(conn, "tops", "last_one", "reader") == "****"
+    assert await _reads(conn, "tops", "last_one", "steward") == "abc"

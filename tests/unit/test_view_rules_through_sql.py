@@ -458,3 +458,126 @@ async def test_a_mask_a_file_newly_states_stands_over_the_copy(org):
     view["columns"][0]["masks"] = [{"mask": {"type": "constant", "value": "MINE"}}]
     await org.load(_raw([SOURCE], [view]))
     assert "MINE" in await _ask("steward", READ)
+
+
+# --- a column a changed definition feeds from another source column too ---
+
+INITIAL = {"type": "regex", "pattern": "^(.).*$", "replace": "$1***"}
+PEOPLE = _table(
+    "customers", _column("id"), _column("region"), _column("email", _masked(GONE)),
+    _column("nick", _masked(INITIAL)), _column("ssn", readers=["steward"]),
+)  # fmt: skip
+
+
+def _fed(*columns: str, where: str = "") -> dict:
+    """view_mail, its x fed by each of ``columns`` as it is."""
+    parts = [f"SELECT {c} AS x FROM sales.customers{where}" for c in columns]
+    return _mail(" UNION ALL ".join(parts))
+
+
+async def _change(org, how: str, raw: dict[str, Any]) -> None:
+    await (org.save(raw) if how == "save" else org.load(raw))
+    assert org.alone()
+
+
+@pytest.mark.parametrize("how", ["save", "load"])
+@pytest.mark.parametrize("column", ["email", "ssn"])
+async def test_a_column_that_gains_a_source_is_given_its_rules(org, how, column):
+    await org.load(_raw([PEOPLE], [_fed("region")]))
+    assert not _withheld(await _ask("reader", READ))
+    await _change(org, how, _raw([PEOPLE], [_fed("region", column)]))
+    await _withheld_from_reader_alone()
+
+
+@pytest.mark.parametrize("how", ["save", "load"])
+async def test_the_masks_of_a_source_gained_are_joined_to_those_the_column_has(org, how):
+    """REQ-1922: masked completely where two differ, as one made of both sources is."""
+    await org.load(_raw([PEOPLE], [_fed("nick")]))
+    assert "$1***" in (told := await _ask("reader", READ)) or r"\1***" in told, told
+    await _change(org, how, _raw([PEOPLE], [_fed("nick", "email")]))
+    told = await _ask("reader", READ)
+    assert "****" in told and "1***" not in told, told
+    assert not _withheld(await _ask("steward", READ))
+
+
+@pytest.mark.parametrize("how", ["save", "load"])
+async def test_what_the_owner_opens_after_a_source_is_gained_stays_open(org, how):
+    await org.load(_raw([PEOPLE], [_fed("region")]))
+    raw = _raw([PEOPLE], [_fed("region", "email")])
+    await _change(org, how, raw)
+    await _withheld_from_reader_alone()
+    await org.owner_sets(raw, masks=[])
+    again = _raw([PEOPLE], [_fed("region", "email", where=" WHERE id <> 'z'")])
+    for changed in (raw, again, again):
+        # A save sends the column's masks as they are stored: none.
+        await _change(org, how, changed)
+        assert not _withheld(await _ask("reader", READ))
+
+
+@pytest.mark.parametrize("how", ["save", "load"])
+async def test_a_source_gained_does_not_bring_back_what_the_owner_opened(org, how):
+    raw = _raw([PEOPLE], [_fed("email")])
+    await org.load(raw)
+    await org.owner_sets(raw, masks=[])
+    await _change(org, how, _raw([PEOPLE], [_fed("email", "region")]))
+    assert not _withheld(await _ask("reader", READ))
+
+
+@pytest.mark.parametrize("how", ["save", "load"])
+async def test_a_source_gained_brings_no_later_change_of_another_source(org, how):
+    await org.load(_raw([PEOPLE], [_fed("region")]))
+    changed = _table(
+        "customers", _column("id"), _column("region", _masked(GONE)), _column("nick"),
+    )  # fmt: skip
+    await _change(org, "load", _raw([changed], [_fed("region")]))
+    await _change(org, how, _raw([changed], [_fed("region", "nick")]))
+    assert not _withheld(await _ask("reader", READ))
+
+
+async def test_a_source_lost_leaves_its_rules_and_is_not_copied_again_as_it_returns(org):
+    both, one = (_raw([PEOPLE], [_fed(*c)]) for c in (("region", "email"), ("region",)))
+    await org.load(both)
+    await org.load(one)
+    await _withheld_from_reader_alone()
+    await org.owner_sets(one, masks=[])
+    await org.load(both)
+    assert not _withheld(await _ask("reader", READ))
+
+
+@pytest.mark.parametrize("how", ["save", "load"])
+async def test_a_view_whose_definition_did_not_change_is_given_nothing(org, how):
+    """The plain view it reads was given another column: no later change below it is followed."""
+
+    def raw(column: str, said: str) -> dict[str, Any]:
+        mid = _view("mid", f"SELECT {column} AS m FROM sales.customers", _column("m"),
+                    materialize=False)  # fmt: skip
+        mail = {**_mail("SELECT m AS x FROM sales.view_mid"), "description": said}
+        return _raw([PEOPLE], [mid, mail])
+
+    await org.load(raw("region", "One."))
+    if how == "save":
+        await org.save(raw("email", "One."), "view_mid")
+    await _change(org, how, raw("email", "Two."))
+    assert not _withheld(await _ask("reader", READ))
+
+
+async def test_a_mask_a_file_newly_states_stands_over_that_of_a_source_gained(org):
+    await org.load(_raw([PEOPLE], [_fed("region")]))
+    view = _fed("region", "email")
+    view["columns"][0]["masks"] = _masked({"type": "constant", "value": "MINE"})
+    await org.load(_raw([PEOPLE], [view]))
+    assert "MINE" in await _ask("reader", READ)
+    assert "MINE" not in await _ask("steward", READ)
+
+
+async def test_a_key_that_gains_a_masked_source_is_hidden_where_its_mask_is_null(org):
+    def raw(*columns: str) -> dict[str, Any]:
+        view = _fed(*columns)
+        view["columns"][0].update(data_type="integer", is_primary_key=True)
+        return _raw([PEOPLE], [view])
+
+    await org.load(raw("id"))
+    assert not _withheld(await _ask("reader", READ))
+    await org.load(raw("id", "email"))
+    assert "is not visible to this role" in await _ask("reader", READ)
+    assert not _withheld(await _ask("steward", READ))
