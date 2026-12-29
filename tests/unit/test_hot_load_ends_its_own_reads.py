@@ -143,7 +143,7 @@ def test_a_read_decided_as_a_tables_hot_rows_change_is_not_kept(monkeypatch):
         return len(front)
 
     def begun() -> http_graphql.Begun:
-        asked = http_graphql._Asked("/data/sql", [], b"{}")
+        asked = http_graphql._Asked("http", "/data/sql", [], b"{}")
         now = model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
         return http_graphql.Begun(*now, asked, secured=False, records=[])
 
@@ -156,7 +156,7 @@ def test_a_read_decided_as_a_tables_hot_rows_change_is_not_kept(monkeypatch):
 
 def test_a_read_refused_before_a_tables_hot_rows_change_is_looked_at_again(monkeypatch):
     serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
-    asked = http_graphql._Asked("/data/sql", [], b"{}")
+    asked = http_graphql._Asked("http", "/data/sql", [], b"{}")
     now = model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
     serving.refuse(http_graphql.Begun(*now, asked, secured=False, records=[]), "acme", None)
     assert serving.settled("acme", asked, None)

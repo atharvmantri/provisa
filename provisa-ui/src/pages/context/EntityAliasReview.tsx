@@ -143,6 +143,7 @@ export function EntityAliasReview() {
                     {t("list.selectedCount", { count: selected.length })}
                   </Text>
                   <Button
+                    data-changes="true"
                     size="xs"
                     disabled={busy}
                     data-testid="entity-alias-review-accept"
@@ -163,6 +164,7 @@ export function EntityAliasReview() {
                     {t("entitiesPage.aliasReview.accept", { count: selected.length })}
                   </Button>
                   <Button
+                    data-changes="true"
                     size="xs"
                     variant="light"
                     color="red"

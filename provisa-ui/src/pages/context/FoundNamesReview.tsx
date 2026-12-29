@@ -440,6 +440,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                 </Text>
                 {suggested !== null && (
                   <Button
+                    data-changes="true"
                     size="xs"
                     disabled={busy}
                     data-testid="found-names-accept"
@@ -467,6 +468,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   {t("entitiesPage.foundNames.alias")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="xs"
                   variant="light"
                   disabled={busy || selected.some((n) => undecided.has(n.entity))}
@@ -476,6 +478,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   {t("entitiesPage.foundNames.keep", { count: selected.length })}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="xs"
                   variant="light"
                   color="red"
@@ -539,6 +542,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   key: "type",
                   label: t("entitiesPage.foundNames.columnType"),
                   sortValue: (n) => t(`entityTextScan.type.${typeOf(n)}`),
+                  groupValue: (n) => t(`entityTextScan.type.${typeOf(n)}`),
                 },
                 {
                   key: "state",
@@ -550,6 +554,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   key: "resolved",
                   label: t("entitiesPage.foundNames.columnResolved"),
                   sortValue: resolvedOf,
+                  groupValue: resolvedOf,
                 },
                 {
                   key: "confidence",

@@ -1887,7 +1887,7 @@ Cypher 查詢必須在 `RETURN` 子句中使用屬性存取（`RETURN n.id AS id
 
 在 YAML 中宣告一個 `neo4j` 數據來源及其表。每張表需要一個 `query_template`（產生其資料列的 Cypher）與具型別的資料行。`query_template` 索引鍵在任何其他數據來源類型下都無效。
 
-數據來源需要 `host`、`port` 與 `database`。 資料列的取得方式，是向 `/db/<database>/tx/commit`（Neo4j HTTP 交易 API）POST `{"statements": [{"statement": <cypher>}]}`。`errors` 清單非空的回應會被視為失敗的查詢，而非空結果。
+數據來源需要 `host`、`port` 與 `database`。 設定 `federation_hints: {use_https: "true"}` 以透過 HTTPS 連線；若不設定，請求及其攜帶的登入憑據會經未加密的 http 傳送。資料列的取得方式，是向 `/db/<database>/tx/commit`（Neo4j HTTP 交易 API）POST `{"statements": [{"statement": <cypher>}]}`。`errors` 清單非空的回應會被視為失敗的查詢，而非空結果。
 
 每個資料行都需要 `data_type`。載入器會把設定類型映射為查詢時使用的 API 資料行類型：
 

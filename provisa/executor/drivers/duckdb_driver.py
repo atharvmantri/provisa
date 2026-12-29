@@ -12,11 +12,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 import duckdb
+from sqlglot import exp
 
 from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.core import engine_memory, request_deadline
@@ -61,6 +62,18 @@ def _arrow_result(cursor: Any) -> QueryResult:  # noqa: ANN401 — a DuckDB conn
     if not cursor.description:
         return QueryResult(rows=[], column_names=[])
     return ArrowResult(cursor.to_arrow_table(), to_rows=arrow_rows).with_rows()
+
+
+def _answered(cursor: Any, statement: BoundStatement) -> QueryResult:  # noqa: ANN401 — a connection
+    """``_arrow_result``; a role's write without RETURNING, read from its tree (REQ-913), reports
+    the rows it changed as its count, the way every other driver reports one
+    (QueryResult.rowcount), not as the one-row ``Count`` result DuckDB answers it with. A statement
+    Provisa composed itself has no tree and is answered as DuckDB answers it."""
+    tree = statement.lowered
+    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) or tree.find(exp.Returning):
+        return _arrow_result(cursor)
+    [(count,)] = cursor.fetchall()
+    return QueryResult(rows=[], column_names=[], rowcount=count)
 
 
 class _ArrowCursor:
@@ -212,15 +225,15 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
                 statement.lowered is not None and _is_file(self._database) and statement.writes
             )
             if not writes:
-                return self._read(args)
-        return self._write(args)
+                return self._read(statement, args)
+        return self._write(statement, args)
 
-    def _read(self, args: tuple) -> QueryResult:
+    def _read(self, statement: BoundStatement, args: tuple) -> QueryResult:
         with self._require_pool().connection(is_broken=_is_broken) as conn:
             conn.execute(LOSSLESS_ARROW)
             with request_deadline.cancel_on_deadline(conn.interrupt):
                 conn.execute(*args)
-                return _arrow_result(conn)
+                return _answered(conn, statement)
 
     @contextmanager
     def _opened_to_write(self) -> Iterator[Any]:
@@ -240,17 +253,17 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
             finally:
                 conn.close()
 
-    def _write(self, args: tuple) -> QueryResult:
+    def _write(self, statement: BoundStatement, args: tuple) -> QueryResult:
         with self._opened_to_write() as conn:
             conn.execute(LOSSLESS_ARROW)
             with request_deadline.cancel_on_deadline(conn.interrupt):
                 conn.execute(*args)
-                return _arrow_result(conn)
+                return _answered(conn, statement)
 
-    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
-    async def load(self, load: RowLoad) -> None:  # REQ-586
-        """The rows in INSERTs of many, in one transaction: on the file opened once for the whole
-        load, or on a pooled connection of a database in memory."""
+    @contextmanager
+    def _begun(self) -> Iterator[Any]:
+        """A connection in one transaction: of the file opened once for the whole block, or a
+        pooled one of a database in memory."""
         held = (
             self._opened_to_write()
             if _is_file(self._database)
@@ -259,13 +272,35 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         with held as conn, request_deadline.cancel_on_deadline(conn.interrupt):
             conn.begin()
             try:
-                for statement in load.statements(self.load_limits):
-                    conn.execute(*statement.args(self.bind_style))
+                yield conn
                 conn.commit()
             except BaseException as exc:
                 if not _is_broken(exc) and not request_deadline.interrupted(exc):
                     conn.rollback()
                 raise
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction."""
+        with self._begun() as conn:
+            for statement in load.statements(self.load_limits):
+                conn.execute(*statement.args(self.bind_style))
+
+    @contextmanager
+    def _one_transaction(self) -> Iterator[Callable[[BoundStatement], QueryResult]]:
+        with self._begun() as conn:
+            conn.execute(LOSSLESS_ARROW)
+
+            def run(statement: BoundStatement) -> QueryResult:
+                conn.execute(*statement.args(self.bind_style))
+                return _answered(conn, statement)
+
+            yield run
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        return self._one_transaction()
 
     # Async only for the DirectDriver awaitable contract; closes synchronously in-thread.
     @property

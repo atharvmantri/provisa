@@ -47,6 +47,7 @@ from provisa.transpiler import (
     duckdb_quantified,
     function_macros,
     json_standard,
+    keyword_calls,
     null_order,
     opengauss_bytea_like,
     opengauss_regexp,
@@ -2999,10 +3000,12 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
-        from provisa.transpiler import clickhouse_ordered_aggregates
+        from provisa.transpiler import clickhouse_comma_joins, clickhouse_ordered_aggregates
 
         # REQ-2167, REQ-2474: an ordered string_agg or array_agg, for its aggregates take no order.
         tree = clickhouse_ordered_aggregates.ordered(tree)
+        # REQ-2167: a RIGHT or FULL JOIN after a comma, which it reads left to right.
+        tree = clickhouse_comma_joins.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
@@ -3085,6 +3088,8 @@ def _lowered(
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.
         for name in tree.find_all(exp.Identifier):
             name.set("quoted", True)
+    # REQ-039: last, so a keyword any step wrote names no column of the engine's.
+    tree = keyword_calls.as_calls(tree, target_dialect, _only_numbers)
     _tells_no_mark(said, tree, target_dialect)
     return tree, identify
 
