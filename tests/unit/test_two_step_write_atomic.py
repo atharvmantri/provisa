@@ -51,7 +51,7 @@ def either(request, shop):  # noqa: F811
 
 @pytest.mark.parametrize("sql", list(_FAILING.values()), ids=list(_FAILING))
 async def test_a_returning_that_fails_leaves_nothing_written(either, sql):
-    with pytest.raises(Exception, match="(?i)invalid input syntax|could not convert"):
+    with pytest.raises(Exception, match="a value could not be converted"):
         await either.run(sql)
     assert either.items() == _ITEMS
 
@@ -70,17 +70,22 @@ async def source(request, embedded_postgres, pg, tmp_path):  # noqa: F811
     """A pool holding one source, and the ids its table ``atomic_t`` holds."""
     from types import SimpleNamespace
 
+    import duckdb
+
     from provisa.executor.pool import SourcePool
     from tests.embedded_pg import PASSWORD, ROLE
 
     kind = request.param.partition(" ")[0]
-    where, name = ("", 0), str(tmp_path / f"rows.{kind}")
+    where, name, signs_in = ("", 0), str(tmp_path / f"rows.{kind}"), ("", "")
     if kind == "postgresql":
         where, name = ("127.0.0.1", embedded_postgres.port), pg.database
+        signs_in = (ROLE, PASSWORD)
     elif request.param == "duckdb in memory":
         name = ":memory:"
+    elif kind == "duckdb":
+        duckdb.connect(name).close()  # the driver opens a file that is there
     pool = SourcePool()
-    await pool.add("s", kind, *where, name, ROLE, PASSWORD, made_at=0)
+    await pool.add("s", kind, *where, name, *signs_in, made_at=0)
     handles = pool.of(None)
 
     async def run(sql: str):

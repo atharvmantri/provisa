@@ -271,6 +271,6 @@ def test_a_returning_that_fails_leaves_nothing_written(server, bridge, write, ro
         autocommit=True,
         connect_timeout=30,
     ) as conn:
-        with pytest.raises(psycopg.Error, match="(?i)could not convert|invalid input syntax"):
+        with pytest.raises(psycopg.Error, match="a value could not be converted"):
             conn.execute(f"{write} RETURNING id, CAST(org AS integer) AS n")
     assert bridge() == _SEED
