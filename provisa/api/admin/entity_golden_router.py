@@ -200,12 +200,22 @@ def _interval(value: Any) -> int:
 async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
     """Refuse a name a table of the domain is stored or served under, or any view is stored under
     (views share one store schema): an adoption makes a view and never takes another's place. A
-    view another domain serves under the name, as an entity's hub is, holds it there alone."""
+    view another domain serves under the name, as an entity's hub is, holds it there alone, where
+    GraphQL names are prefixed with their domain. Where they are not, the two would be served in
+    GraphQL under one name, which no build allows (REQ-194), so any domain's table holds it."""
+    from provisa.api.app_schema_build import org_domain_prefix
+
+    anywhere = (
+        []
+        if org_domain_prefix()
+        else [registered_tables.c.table_name == name, registered_tables.c.alias == name]
+    )
     held = (
         await conn.execute_core(
             select(registered_tables.c.id)
             .where(
                 or_(
+                    *anywhere,
                     and_(
                         registered_tables.c.domain_id == domain_id,
                         registered_tables.c.alias == name,

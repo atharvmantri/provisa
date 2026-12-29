@@ -36,6 +36,7 @@ from provisa.api.admin import schema_mutation_ops
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
 from provisa.core.repositories import table as table_repo
+from provisa.core.request_context import acting_naming
 from provisa.core.schema_org import registered_tables
 from provisa.core.store_config import store_model
 from provisa.entities import golden, served
@@ -261,8 +262,17 @@ async def test_a_view_may_take_the_name_its_entitys_hub_is_served_under(adopting
         )
     assert held is not None, "creating the entity registers its hub"
     assert (held["domain_id"], held["alias"]) == ("entities", "party")
-    made = await _adopt({**_BODY, "table_name": "party"})
+    with acting_naming({"domain_prefix": True}):
+        made = await _adopt({**_BODY, "table_name": "party"})
     assert (made["domain_id"], made["table_name"]) == ("crm", "party")
+
+
+async def test_without_domain_prefixes_the_hubs_name_is_taken_everywhere(adopting):
+    """GraphQL would serve both as ``Party``, which no build allows (REQ-194)."""
+    with acting_naming({"domain_prefix": False}), pytest.raises(ApiError) as refused:
+        await _adopt({**_BODY, "table_name": "party"})
+    assert (refused.value.status_code, refused.value.code) == (409, "entity.golden_name_taken")
+    assert adopting == []
 
 
 @pytest.mark.parametrize(

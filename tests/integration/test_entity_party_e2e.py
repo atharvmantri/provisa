@@ -89,7 +89,8 @@ def _model() -> dict:
     hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     reader = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     return {
-        "naming": {"convention": "snake"},
+        # GraphQL names carry their domain, as every shipped configuration has them.
+        "naming": {"convention": "snake", "domain_prefix": True},
         "auth": {
             "provider": "simple",
             "allow_simple_auth": True,
