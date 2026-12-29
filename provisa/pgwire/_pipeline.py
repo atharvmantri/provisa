@@ -6660,7 +6660,9 @@ async def _execute_plan(plan: _Plan, state: Any | None = None) -> QueryResult:  
             budget, setting = _role_ms / 1000.0, f"role {plan.role_id!r} max_query_time_ms"
     with request_deadline.within(budget) as deadline:
         try:
-            return await _execute_plan_bound(plan, state)
+            # Bound here too, so that a wait the deadline ended is a TimeoutError here.
+            with request_deadline.bound(deadline):
+                return await _execute_plan_bound(plan, state)
         except TimeoutError as exc:
             if not deadline.fired or deadline.ended_early:
                 raise  # another timeout, or the process is stopping (its own message)
