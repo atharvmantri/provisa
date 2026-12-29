@@ -9,7 +9,10 @@ unbounded shapes falling back correctly (absent from the result, never an error)
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pytest
 import sqlglot
@@ -19,6 +22,7 @@ from provisa.compiler.pk_bounds import (
     _BOUND_NODES,
     extract_filter_bound,
     extract_pk_bounds,
+    key_value,
     scope_predicates,
 )
 
@@ -330,3 +334,60 @@ def test_the_forms_postgresql_writes_a_flag_by_are_fetched_as_asked(asked):
 )
 def test_a_form_the_filter_does_not_read_is_no_filter(asked):
     assert _fetched(_ast(asked)) is None
+
+
+_UUID = "6f1c0c9e-8a3e-4a9e-9d5b-000000000001"
+
+
+@pytest.mark.parametrize(
+    ("data_type", "value", "key"),
+    [
+        ("integer", "42", 42),
+        ("bigint", " -42 ", -42),
+        ("integer", Decimal("42.0"), 42),
+        ("integer", 42.5, None),
+        ("integer", "forty", None),
+        ("integer", True, None),
+        ("decimal(10,2)", 0.1, Decimal("0.1")),
+        ("numeric", "0.10", Decimal("0.1")),
+        ("numeric", "NaN", None),
+        ("double precision", Decimal("0.1"), 0.1),
+        ("real", 0.1, None),  # held less exactly than it is written
+        ("varchar(20)", "42", "42"),
+        ("character varying", "a ", "a "),
+        ("text", 42, None),
+        ("char(5)", "a", None),
+        ("character(5)", "a", None),
+        ("boolean", True, True),
+        ("boolean", 1, None),
+        ("uuid", _UUID.upper(), uuid.UUID(_UUID)),
+        ("uuid", uuid.UUID(_UUID), uuid.UUID(_UUID)),
+        ("uuid", "42", None),
+        ("date", "2024-01-02", date(2024, 1, 2)),
+        ("date", date(2024, 1, 2), date(2024, 1, 2)),
+        ("date", datetime(2024, 1, 2), date(2024, 1, 2)),
+        ("date", datetime(2024, 1, 2, 3), None),
+        ("date", "January 2, 2024", None),
+        ("timestamp", "2024-01-02", datetime(2024, 1, 2)),
+        ("timestamp", "2024-01-02 03:04:05.123456", datetime(2024, 1, 2, 3, 4, 5, 123456)),
+        ("timestamp", "2024-01-02 03:04:05.1234567", None),
+        ("timestamp", "2024-01-02 03:04:05+00", None),
+        ("timestamptz", "2024-01-02 03:04:05+00", datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)),
+        ("timestamptz", "2024-01-02 03:04:05", None),
+        ("bytea", b"a", None),
+    ],
+)
+def test_a_key_is_the_value_its_column_s_type_holds(data_type, value, key):
+    found = key_value(value, data_type)
+    assert (type(found), found) == (type(key), key)
+    ast = _ast("SELECT * FROM orders WHERE id = $1")
+    columns = [_Col("id", is_primary_key=True, data_type=data_type)]
+    bounds = extract_pk_bounds(ast, {"orders": _Table("s", "public", "orders", columns)}, [value])
+    assert [b.values for b in bounds] == ([] if key is None else [((key,),)])
+
+
+def test_a_decimal_key_is_read_as_it_is_written():
+    columns = [_Col("id", is_primary_key=True, data_type="numeric")]
+    ast = _ast("SELECT * FROM orders WHERE id = 12345678901234567890.123456789")
+    (bound,) = extract_pk_bounds(ast, {"orders": _Table("s", "public", "orders", columns)})
+    assert bound.values == ((Decimal("12345678901234567890.123456789"),),)

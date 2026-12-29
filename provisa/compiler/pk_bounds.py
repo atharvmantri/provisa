@@ -19,12 +19,18 @@ not meet, is no bound. See docs/arch/row_level_materializer_design.md section 3.
 
 from __future__ import annotations
 
+import re
+import uuid
 from dataclasses import dataclass, replace
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from provisa.core.models import Table
 
 
@@ -106,9 +112,9 @@ def _literal_value(e: exp.Expr, params: list[Any] | None = None) -> tuple[Any, b
             return e.this, True
         raw = e.this
         try:
-            return (float(raw) if "." in str(raw) else int(raw)), True
-        except (TypeError, ValueError):
-            return None, False
+            return int(raw), True
+        except ValueError:
+            return Decimal(raw), True  # as it is written: a float would round it
     if isinstance(e, exp.Boolean):
         return bool(e.this), True
     if isinstance(e, exp.Null):
@@ -282,25 +288,108 @@ def pushes_key_down(join: exp.Join, statement: exp.Expr) -> bool:
     return _is_plain(join) and (join.side or "").upper() in ("", "LEFT")
 
 
+#: A date and time as PostgreSQL and Python both read it, to the microsecond a key is held to.
+_DATE_AND_TIME = re.compile(
+    r"\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d{1,6})?)?)?([+-]\d\d(:?\d\d)?|Z)?"
+)
+
+
+def _whole_number(value: Any) -> int | None:
+    number = _decimal(value)
+    return int(number) if number is not None and number == number.to_integral_value() else None
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
+        return None
+    number = Decimal(str(value).strip())
+    return number if number.is_finite() else None
+
+
+def _double(value: Any) -> float | None:
+    number = _decimal(value)
+    return None if number is None else float(number)
+
+
+def _instant(value: Any) -> datetime | None:
+    """``value`` as a date and time, zoned or not as it was given."""
+    if isinstance(value, str):
+        if _DATE_AND_TIME.fullmatch(value.strip()) is None:
+            return None
+        return datetime.fromisoformat(value.strip())
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return datetime(value.year, value.month, value.day)
+    return value if isinstance(value, datetime) else None
+
+
+def _timestamp(value: Any) -> datetime | None:
+    at = _instant(value)
+    return at if at is not None and at.tzinfo is None else None
+
+
+def _timestamptz(value: Any) -> datetime | None:
+    # One that names no zone is in the session's, which is not known here.
+    at = _instant(value)
+    return at if at is not None and at.tzinfo is not None else None
+
+
+def _day(value: Any) -> date | None:
+    # A time beside the day is not dropped: beside a date column, only midnight equals one.
+    at = _timestamp(value)
+    return at.date() if at is not None and at == datetime(at.year, at.month, at.day) else None
+
+
+def _uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, str):
+        return uuid.UUID(value.strip())
+    return value if isinstance(value, uuid.UUID) else None
+
+
+#: A key column's IR type -> its value as the source holds it. A type not here (a single-precision
+#: number, a time, bytes) is compared by the source alone, through the filter.
+_KEY_VALUES: dict[str, Callable[[Any], Any]] = {
+    **dict.fromkeys(("smallint", "integer", "bigint"), _whole_number),
+    "numeric": _decimal,
+    "double": _double,
+    "text": lambda value: value if isinstance(value, str) else None,
+    "boolean": lambda value: value if isinstance(value, bool) else None,
+    "uuid": _uuid,
+    "date": _day,
+    "timestamp": _timestamp,
+    "timestamptz": _timestamptz,
+}
+
+
+def key_value(value: Any, data_type: str) -> Any | None:
+    """``value``, not NULL, as a value of a key column registered as ``data_type``, or None when
+    it is none of that type (REQ-1865): a row of the replica is found, and one gone from the source
+    dropped, by comparing keys, and ``'42'`` is not ``42`` there though PostgreSQL reads it so."""
+    from provisa.core.ir_types import to_ir
+
+    if re.match(r"(bp|n)?char(acter)?\b(?!\s+varying)", data_type.strip().lower()):
+        return None  # compared by the source without the spaces it holds the value with
+    read = _KEY_VALUES.get(to_ir(data_type))
+    try:
+        return None if read is None else read(value)
+    except (ValueError, InvalidOperation):
+        return None  # text that spells no value of the type
+
+
 def _key_values(exprs: list[exp.Expr], column: Any, params: list[Any] | None) -> set[Any] | None:
     """The values of the key ``column`` that ``exprs``, what a condition compares it with, name,
-    or None when any of them is not read: the condition then holds of rows it does not say. NULL
-    is equal to no key, so it names none. Text compared with an integer column is the integer it
-    spells, as PostgreSQL reads it: a key is matched with the source's own values."""
-    from provisa.compiler.sql_types import is_integer_type
-
+    or None when any of them is not read, or is no value of the column's type: the condition then
+    holds of rows it does not say. NULL is equal to no key, so it names none."""
     values: set[Any] = set()
     for expr in exprs:
         value, read = _literal_value(expr, params)
         if not read:
             return None
-        if isinstance(value, str) and is_integer_type(column.data_type):
-            try:
-                value = int(value)
-            except ValueError:
-                return None
-        if value is not None:
-            values.add(value)
+        if value is None:
+            continue
+        key = key_value(value, column.data_type)
+        if key is None:
+            return None
+        values.add(key)
     return values
 
 

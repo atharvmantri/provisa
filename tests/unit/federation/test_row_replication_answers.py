@@ -50,6 +50,17 @@ def _sorted(rows: list[tuple]) -> list[tuple]:
     return sorted((tuple(row) for row in rows), key=repr)
 
 
+def _with_values(tree: exp.Expr, params: list | None) -> exp.Expr:
+    """``tree`` with each parameter written as the value it is given."""
+
+    def value(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Parameter):
+            return exp.convert((params or [])[int(node.this.this) - 1])
+        return node
+
+    return tree.transform(value)
+
+
 class _DuckStore:
     """An embedded DuckDB store, written through its broker as the engine's runtime writes it."""
 
@@ -219,7 +230,9 @@ class _Shop:
 
         def _stream(_pools, _source_id, statement):
             shop.fetches.append("filter")
-            return statement.text
+            # Written for PostgreSQL; the source here is a DuckDB one.
+            (asked,) = sqlglot.transpile(statement.text, read="postgres", write="duckdb")
+            return asked
 
         monkeypatch.setattr(
             _pipeline,
@@ -238,6 +251,12 @@ class _Shop:
         monkeypatch.setattr(SourceRowLoader, "load_keys", _load_keys)
         monkeypatch.setattr("provisa.federation.replica_source.DirectTableSource", _Reader)
         monkeypatch.setattr("provisa.executor.direct.open_direct_stream", _stream)
+
+    def keyed_by(self, data_type: str, key: str) -> None:
+        """The orders' key is of ``data_type`` and one order, of customer 5, has the key ``key``."""
+        self.source_db.execute(f"ALTER TABLE sales.orders ALTER id TYPE {data_type} USING NULL")
+        self.source_db.execute(f"INSERT INTO sales.orders VALUES ({key}, 5, 10)")
+        self.table.columns[0].data_type = data_type
 
     def rows_of(self, sql: str) -> list[dict]:
         cur = self.source_db.execute(sql)
@@ -278,31 +297,22 @@ class _Shop:
             "items": self.store.name(_ITEMS_REPLICA),
         }
 
-        def physical(node: exp.Expr) -> exp.Expr:
-            if isinstance(node, exp.Parameter):
-                return exp.convert((params or [])[int(node.this.this) - 1])
-            if isinstance(node, exp.Table) and node.name in stored:
+        tree = _with_values(tree, params)
+        for node in list(tree.find_all(exp.Table)):
+            if node.name in stored:
                 held = exp.to_table(stored[node.name], dialect=self.store.dialect)
                 held.set("alias", exp.TableAlias(this=exp.to_identifier(node.alias_or_name)))
                 held.set("joins", node.args.get("joins"))
-                return held
-            return node
-
-        tree = tree.transform(physical)
+                node.replace(held)
         await qr.pushdown_row_materialize(self.state, tree, reader_role=None)
         return _sorted(self.store.execute(tree.sql(dialect=self.store.dialect))[1])
 
     def of_the_source(self, sql: str, params: list | None = None) -> list[tuple]:
         """What the source itself answers ``sql`` with."""
-
-        def there(node: exp.Expr) -> exp.Expr:
-            if isinstance(node, exp.Parameter):
-                return exp.convert((params or [])[int(node.this.this) - 1])
-            if isinstance(node, exp.Table) and node.name in ("customers", "orders", "items"):
+        tree = _with_values(sqlglot.parse_one(sql, read="postgres"), params)
+        for node in tree.find_all(exp.Table):
+            if node.name in ("customers", "orders", "items"):
                 node.set("db", exp.to_identifier("sales"))
-            return node
-
-        tree = sqlglot.parse_one(sql, read="postgres").transform(there)
         return _sorted(self.source_db.execute(tree.sql(dialect="duckdb")).fetchall())
 
     async def by_key(self, *ids: int) -> list[int]:
@@ -779,8 +789,8 @@ async def test_a_condition_that_is_no_bound_leaves_the_read_unbound(rows_with_nu
         "SELECT w.id FROM w",
         "SELECT c.id FROM customers c WHERE c.id = 5 AND 5 <= "
         "(SELECT count(*) FROM customers c JOIN orders o ON o.customer_id = c.id)",
-        "WITH w AS (SELECT o.id FROM customers c JOIN orders o ON o.customer_id = c.id "
-        "WHERE o.amount > 100) SELECT w.id FROM w",
+        "SELECT q.oid FROM customers c JOIN (SELECT c.id AS cid, o.id AS oid FROM customers c "
+        "JOIN orders o ON o.customer_id = c.id) q ON q.cid <> c.id WHERE c.id = 6",
         "SELECT o.id FROM orders o WHERE o.id = '42'",
         "SELECT o.id FROM orders o WHERE o.id IN (42, '43')",
         "SELECT c.id, y.id FROM customers c LEFT JOIN orders o JOIN customers y "
@@ -797,3 +807,36 @@ async def test_a_read_of_another_shape_answers_as_its_source_or_is_refused(rows_
     except RowLevelFilterRequired:
         return
     assert answer == shop.of_the_source(sql)
+
+
+@pytest.mark.parametrize(
+    ("data_type", "held", "asked"),
+    [
+        ("integer", "42", "42"),
+        ("bigint", "42", 42),
+        ("decimal(10,2)", "0.1", 0.1),
+        ("decimal(10,2)", "0.1", "0.1"),
+        ("double", "0.1", 0.1),
+        ("varchar", "'42'", "42"),
+        ("boolean", "true", True),
+        ("uuid", "'6f1c0c9e-8a3e-4a9e-9d5b-000000000001'", "6F1C0C9E-8a3e-4a9e-9d5b-000000000001"),
+        ("date", "'2024-01-01'", "2024-01-01"),
+        ("timestamp", "'2024-01-01 00:00:00'", "2024-01-01"),
+        ("timestamp", "'2024-01-01 01:02:03.5'", "2024-01-01 01:02:03.5"),
+        ("timestamptz", "'2024-01-01 00:00:00+00'", "2024-01-01 02:00:00+02"),
+    ],
+)
+async def test_a_key_of_any_type_is_read_by_a_literal_and_by_a_parameter(
+    shop, data_type, held, asked
+):
+    shop.keyed_by(data_type, held)
+    literal = exp.convert(asked).sql(dialect="postgres")
+    by_literal = f"SELECT o.amount FROM orders o WHERE o.id = {literal}"
+    for sql, params in (
+        (by_literal, None),
+        ("SELECT o.amount FROM orders o WHERE o.id = $1", [asked]),
+    ):
+        shop.cold()
+        for _ in ("fetched", "held"):
+            assert await shop.planned(sql, params) == [(10,)]
+        assert len(shop.fetches) == 1 and shop.fetches[0].startswith("['id']")
