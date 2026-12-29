@@ -199,7 +199,7 @@ class GovernedPG:
                         returned.extend(rows)
                         count += affected
                     # The statement's answer over the rows written, as the pipeline gives it.
-                    self.names, returned = answer(two, returned, params)
+                    self.names, returned = answer(two, returned, params, keys)
                 else:
                     returned, count = run(governed, params)
                 after = {
