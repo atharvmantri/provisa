@@ -10938,7 +10938,7 @@
   feature: cypher-and-graph-analytics-writes
   priority: MUST
   type: constraint
-  description: 'Relationships in Cypher cannot be written. They are derived from foreign-key joins in the semantic layer, not stored edges. CREATE, SET, and DELETE cannot target relationship entities. Attempting to write a relationship is a hard error at translation time. (Amended 2026-10-27, JUNCTION RELATIONSHIPS ARE WRITABLE:) Maintainer 2026-10-27: a relationship backed by a registered junction table (REQ-1586) is a row of that table, so Cypher writes it as one. CREATE of such a relationship between two matched nodes inserts the junction row (its two keys and any properties given), DELETE of it deletes that row, and SET of its properties updates that row; each is governed exactly like any other table write on the junction table (write grants, row rules, masks, the role''s admission). A relationship backed by a foreign key or by columns on one of its end tables stays read-only through Cypher, and writing one is refused by name as before. The rule that write clauses never create new labels or relationship types (REQ-661) is unchanged: only registered junction relationships are writable. (Amended 2026-10-27, JUNCTION WRITES ARE CONSTRAINED:) Maintainer 2026-10-27: a junction write adds or removes an instance of a relationship the model already declares; it never creates a new class of relationship. A CREATE naming a relationship type the model does not register, or one registered between other labels than the two nodes it joins, is refused by name at translation, as is any write that would need a new junction table. Both end nodes must already exist (matched in the statement); a relationship write never creates its end nodes. The junction write is governed as any write to that table (writable source, the role''s write grant, row rules, masks, admission), and a write that would break the relationship''s declared keys or cardinality is refused by name. (Amended 2026-10-27, A JUNCTION CREATE MAY END ON ROWS THE SAME STATEMENT CREATES:) 2026-10-28, maintainer decision: a governed junction CREATE may end on rows the same statement creates, as a Neo4j client expects (CREATE (a:Person {...}) CREATE (b:Person {...}) CREATE (a)-[:KNOWS {...}]->(b) RETURN a, b, k): the end rows and the junction row are written in one governed write, a generated key is returned as the row''s identity, and RETURN after the CREATE answers the written rows. This replaces ''a relationship write never creates its end nodes''; both ends must still be governed rows of the junction''s end tables. (Amended 2026-12-29, maintainer: A MODEL''S RELATIONSHIP NAME DOES NOT CLOSE IT TO THE SESSION BETWEEN OTHER TABLES.) What a relationship CREATE or MERGE between two model nodes is, is decided by the relationship''s name and the two tables it joins, not by the name alone. Where the model has that name from the first table to the second, it is a write to the model as before: a row of the registered junction table, or refused by name when the relationship comes from a foreign key. Where the model has the name but not between those two tables, it is a session relationship (REQ-2176), kept in the graph session, never written to a source, and gone when the session ends; the answer says that it was kept in the session only. A read of that type returns the model''s relationships and the session''s, and each end stays the one model node it is: no copy or alias of it is made. This supersedes, here, the refusal of a type registered between other labels than the two nodes it joins and, in REQ-2176, the sentence that a CREATE of a model type between two model nodes is always a junction write. (Amended 2026-12-29, maintainer: A WRITE THE MODEL CAN HOLD UPDATES THE MODEL, ANY OTHER IS THE SESSION''S; FOREIGN KEYS TOO.) The maintainer''s principle: anything written on a model node that could update the model does update it, and otherwise it goes into the graph session. Maintainer, the same day: a write the model could hold and the role may not make becomes a session change too, instead of a refusal. It covers creating a node, creating a relationship and setting a column; the source is not touched, and the answer says that the change was kept in the session only because the role may not write there. A source that takes no writes is the same case. The session''s change is seen by that session alone. It never widens what the role reads: row rules, masks and hidden columns are judged on the source''s own values, never on the session''s. A statement that is wrong in itself (a value of the wrong type, an unknown column in a governed write) is still an error. So a relationship that comes from a foreign key is writable through Cypher. CREATE or MERGE of it between two model rows sets the key column on the row that holds the key, as a governed update of that row (write grant, row rules, masks, admission). When that row already points to this other row it is a no-op: it succeeds, writes nothing and counts no relationship created. When that row already points to a different row, the model cannot hold a second one, so the relationship is a session relationship (REQ-2176), nothing is overwritten, and the answer says it was kept in the session only. The same holds for a CREATE that gives the relationship properties, which a key column cannot hold, and for a join whose key would not name exactly the one row meant. DELETE of a relationship a foreign key gives clears the key column, and is refused by name where the column may not be empty. No write turns a foreign key into a junction table: that is a change of the model. This supersedes the statements above that a relationship backed by a foreign key is read-only through Cypher and that MERGE of one is refused, here and in REQ-2176. (Amended 2026-12-29, maintainer: A DELETE THE ROLE MAY NOT MAKE HIDES THE ROW IN THE SESSION.) The same rule holds for DELETE: a DELETE of a model node or relationship that the role may not make, or that the model cannot take (a source that takes no writes, a key column that may not be empty), hides it in that graph session only, and the answer says so. Every read of the session leaves it out: a match, a count, a path, and the relationships of a hidden node. The source keeps the row, every other session still reads it, and it is back when the session ends. DELETE of a node that still has relationships is an error without DETACH, as it is in Neo4j. Hiding tells a role nothing about a row it may not read. This supersedes, for a session, the refusal of a DELETE of a foreign-key relationship whose column may not be empty.'
+  description: 'Relationships in Cypher cannot be written. They are derived from foreign-key joins in the semantic layer, not stored edges. CREATE, SET, and DELETE cannot target relationship entities. Attempting to write a relationship is a hard error at translation time. (Amended 2026-10-27, JUNCTION RELATIONSHIPS ARE WRITABLE:) Maintainer 2026-10-27: a relationship backed by a registered junction table (REQ-1586) is a row of that table, so Cypher writes it as one. CREATE of such a relationship between two matched nodes inserts the junction row (its two keys and any properties given), DELETE of it deletes that row, and SET of its properties updates that row; each is governed exactly like any other table write on the junction table (write grants, row rules, masks, the role''s admission). A relationship backed by a foreign key or by columns on one of its end tables stays read-only through Cypher, and writing one is refused by name as before. The rule that write clauses never create new labels or relationship types (REQ-661) is unchanged: only registered junction relationships are writable. (Amended 2026-10-27, JUNCTION WRITES ARE CONSTRAINED:) Maintainer 2026-10-27: a junction write adds or removes an instance of a relationship the model already declares; it never creates a new class of relationship. A CREATE naming a relationship type the model does not register, or one registered between other labels than the two nodes it joins, is refused by name at translation, as is any write that would need a new junction table. Both end nodes must already exist (matched in the statement); a relationship write never creates its end nodes. The junction write is governed as any write to that table (writable source, the role''s write grant, row rules, masks, admission), and a write that would break the relationship''s declared keys or cardinality is refused by name. (Amended 2026-10-27, A JUNCTION CREATE MAY END ON ROWS THE SAME STATEMENT CREATES:) 2026-10-28, maintainer decision: a governed junction CREATE may end on rows the same statement creates, as a Neo4j client expects (CREATE (a:Person {...}) CREATE (b:Person {...}) CREATE (a)-[:KNOWS {...}]->(b) RETURN a, b, k): the end rows and the junction row are written in one governed write, a generated key is returned as the row''s identity, and RETURN after the CREATE answers the written rows. This replaces ''a relationship write never creates its end nodes''; both ends must still be governed rows of the junction''s end tables. (Amended 2026-12-29, maintainer: A MODEL''S RELATIONSHIP NAME DOES NOT CLOSE IT TO THE SESSION BETWEEN OTHER TABLES.) What a relationship CREATE or MERGE between two model nodes is, is decided by the relationship''s name and the two tables it joins, not by the name alone. Where the model has that name from the first table to the second, it is a write to the model as before: a row of the registered junction table, or refused by name when the relationship comes from a foreign key. Where the model has the name but not between those two tables, it is a session relationship (REQ-2176), kept in the graph session, never written to a source, and gone when the session ends; the answer says that it was kept in the session only. A read of that type returns the model''s relationships and the session''s, and each end stays the one model node it is: no copy or alias of it is made. This supersedes, here, the refusal of a type registered between other labels than the two nodes it joins and, in REQ-2176, the sentence that a CREATE of a model type between two model nodes is always a junction write. (Amended 2026-12-29, maintainer: A WRITE THE MODEL CAN HOLD UPDATES THE MODEL, ANY OTHER IS THE SESSION''S; FOREIGN KEYS TOO.) The maintainer''s principle: anything written on a model node that could update the model does update it, and otherwise it goes into the graph session. Maintainer, the same day: a write the model could hold and the role may not make becomes a session change too, instead of a refusal. It covers creating a node, creating a relationship and setting a column; the source is not touched, and the answer says that the change was kept in the session only because the role may not write there. A source that takes no writes is the same case. The session''s change is seen by that session alone. It never widens what the role reads: row rules, masks and hidden columns are judged on the source''s own values, never on the session''s. A statement that is wrong in itself (a value of the wrong type, an unknown column in a governed write) is still an error. So a relationship that comes from a foreign key is writable through Cypher. CREATE or MERGE of it between two model rows sets the key column on the row that holds the key, as a governed update of that row (write grant, row rules, masks, admission). When that row already points to this other row it is a no-op: it succeeds, writes nothing and counts no relationship created. When that row already points to a different row, the model cannot hold a second one, so the relationship is a session relationship (REQ-2176), nothing is overwritten, and the answer says it was kept in the session only. The same holds for a CREATE that gives the relationship properties, which a key column cannot hold, and for a join whose key would not name exactly the one row meant. DELETE of a relationship a foreign key gives clears the key column, and is refused by name where the column may not be empty. No write turns a foreign key into a junction table: that is a change of the model. This supersedes the statements above that a relationship backed by a foreign key is read-only through Cypher and that MERGE of one is refused, here and in REQ-2176. (Amended 2026-12-29, maintainer: A DELETE THE ROLE MAY NOT MAKE HIDES THE ROW IN THE SESSION.) The same rule holds for DELETE: a DELETE of a model node or relationship that the role may not make, or that the model cannot take (a source that takes no writes, a key column that may not be empty), hides it in that graph session only, and the answer says so. Every read of the session leaves it out: a match, a count, a path, and the relationships of a hidden node. The source keeps the row, every other session still reads it, and it is back when the session ends. DELETE of a node that still has relationships is an error without DETACH, as it is in Neo4j. Hiding tells a role nothing about a row it may not read. This supersedes, for a session, the refusal of a DELETE of a foreign-key relationship whose column may not be empty. (Amended 2026-12-29, maintainer: ALL WRITES ARE ALLOWED IN A SESSION.) Every write openCypher allows is allowed in a user''s graph session. What the role may write and the model can hold is written to the model; all others are kept as overlays of that session, and the answer says which were kept there and why. So no write is refused because the model has no place for it, because the role has no right to it or because of the form of the statement: the choice is made for each node, relationship and property written, not for the statement, and one statement may do both. REMOVE of a declared property empties its column where the role may write it and it may be empty, and otherwise removes it in the session. DETACH DELETE of a node whose relationships come from foreign keys is made in the model where each key column may be emptied and the role may write it, and otherwise hides the node and its relationships in the session. What is not valid openCypher is still an error. Nothing here widens what a role reads. (Amended 2026-12-29, maintainer: A VALUE THE SOURCE REFUSES IS KEPT IN THE SESSION TOO.) A write the role may make and the source refuses, because the value is not of the column''s type, a required column has no value or a constraint of the source is broken, is kept in that session as an overlay, as any other write the model cannot hold, and the answer says so with the source''s reason as the role may read it: it names no row or value the role may not read. A source that cannot be reached is not a refusal: that is an error, and nothing is kept. This supersedes the sentence above that a value of the wrong type is still an error.'
   use_case: Relationship immutability prevents accidental FK manipulation and keeps relationship metadata
     consistent with the declared join paths.
   code:
@@ -44737,129 +44737,8 @@
   priority: MUST
   type: constraint
   since: 2026-11
-  description: 'platform_admin is a purely control-plane role with ZERO data capabilities anywhere, including
-    root. All data-plane administration (members, invites, sources, tables, governance, querying) belongs
-    to org_admin, in every org including root. Bootstrap grants the claimant BOTH roles in root: org_admin
-    (root is their working org) and platform_admin (deployment operation: infra/engine settings, config
-    reload, org lifecycle, audited orphaned-org recovery grants). The platform_admin role''s capability
-    set drops the admin/superadmin data-wildcard capabilities; the platform_bypass does not bypass any data-plane
-    capability check, even in root. Demo/install config column visible_to lists must not name platform_admin
-    (a control-plane role cannot appear in data grants); they name org_admin, analyst, developer. Single-tenant:
-    one person holding both roles; the roles never merge because org_admin of root must not inherit deployment
-    powers when a second org appears. When an org''s administrators are unreachable, recovery runs through
-    the named, audited grant_org_admin operation: a platform_admin invoking it grants org_admin to a named
-    member of that org, written to that org''s audit trail, and revocable through the same operation. (Amended
-    2026-11-05, THREE LAYERS OF ADMINISTRATION:) Administration is three layers, each depending only on
-    the one below. The platform admin defines the physical infrastructure: regions, the nodes in them, each
-    organization''s stores and engines in its granted regions, [SUPERSEDED by REQ-1327, 2026-11-05 -- package
-    and container registries are the org''s, not the platform''s. Kept here for history; do not implement
-    against it.] mail providers and registries; [END SUPERSEDED BLOCK] it holds no data capability. The
-    org admin defines how the organization''s data is processed on that infrastructure: its sources above
-    all, and the placement and processing around them (a source''s or table''s region, [SUPERSEDED by REQ-1327,
-    2026-11-05 -- residency grants are access policy, the data steward''s. Kept here for history; do not
-    implement against it.] replicate and cache settings, residency grants), and who holds which role. [END
-    SUPERSEDED BLOCK] Specialized roles build on top: views, terms and relationships, triggers, fakes and
-    synthetic data, reports and quality checks, each holding only its own capabilities. Every admin page
-    belongs to one layer, and its settings are editable only by that layer''s role. (Amended 2026-11-05,
-    THE ORG ADMIN MANAGES LOAD:) Part of the org admin''s layer is managing load: understanding how freshness
-    and the other processing settings (live read, replicate, cache ttl, hot tables, load protection, live
-    concurrency caps, per-role rate limits and row caps) trade freshness against the load on sources and
-    the speed of answers, and setting them accordingly. (Amended 2026-11-05, WHERE THE UNCLEAR PAGES BELONG:)
-    Package and container registries belong to the org layer: they say how the org''s code sources are built.
-    AI models belong to the org layer: the org picks its vendor and model and pays with its own key. The
-    platform may open a debug-trace window for an organization as a whole, never for a named role or source
-    in it; tracing a named role or source is the org admin''s. The dashboard''s deployment component health
-    stays visible, read-only, to the org''s observability holders. Every page''s UI gate and its API gate
-    are the same right; a platform route requires the deployment check (platform settings and cross-org),
-    so a single-tenant org admin is never shown a platform page it cannot use; the platform admin keeps
-    only an organization''s lifecycle (create, suspend, tier, delete) and never edits its members, join
-    settings, branding or model branches. (Amended 2026-11-05, THE DATA STEWARD''S LAYER:) The data steward''s
-    job is how the data the org admin provided is used, what it means, and who may see it: registering tables,
-    naming, relationships, views and data products (use); terms, ontology, descriptions, tags and classification
-    (meaning); and what each role may see, through column grants, row rules, masks, fakes for sensitive
-    columns, sensitivity tags and residency grants on roles (access). The steward decides what a role may
-    see; the org admin decides who holds which role; neither does the other''s half. The org admin''s part
-    of residency is placement: a table''s or source''s home region. (Amended 2026-11-05, ROLES AND OUTBOUND
-    SYNCS ARE THE ORG ADMIN''S:) The org admin defines the roles (each role, its capabilities and its parents)
-    as well as who holds them; the data steward grants data access to those roles. The org admin also owns
-    the organization''s outbound data syncs: external catalogs and metadata export, and the other targets
-    the organization''s data or metadata is sent to. (Amended 2026-11-05, THE LAYERS ARE THE STANDARD ROLES''
-    DEFAULTS:) Within an organization the layers are a recommendation, carried by the standard roles'' default
-    capabilities (org_admin, data_steward and the specialized roles): what is enforced is capabilities,
-    so an organization may define its roles to group them differently. Each admin surface is therefore gated
-    by its own capability, never by a role name, so any role can be given it. The boundary between the platform
-    and an organization is not a recommendation: the platform admin holds no data capability and never acts
-    inside an organization''s data, members or model. (Amended 2026-11-05, THE PLATFORM DECIDES THE ORGS
-    AND THEIR ADMINS:) Beyond the infrastructure, the platform admin decides the organizations and their
-    org admins: it creates, suspends, tiers and deletes an organization, and appoints, replaces or removes
-    its org admins (inviting the first, or reassigning when one leaves). Every other member, role and setting
-    inside the organization is the organization''s. (Amended 2026-11-05, HOW THE PLATFORM APPOINTS ORG ADMINS:)
-    The platform admin invites an organization''s admin with an invitation whose role carries user_management
-    in that organization, checked by capability, never by role name; it may send no other invitation into
-    an organization. It replaces or removes an org admin by granting or revoking the role; removing the
-    person from the organization stays the organization''s decision. A debug-trace window over a whole organization
-    is the platform''s; listing, stopping and hinting a role or source window are the org admin''s in that
-    organization, and an org admin lists only its organization''s windows. (Amended 2026-11-05, triggers,
-    tag reads and residency grants:) Scheduled triggers (their page, create/update/delete/toggle, their
-    list and their import) ask query_development: a trigger runs a statement, and it may act only as roles
-    the caller holds. The tag list stays readable by every admin surface that shows tags, as model metadata;
-    changing tags keeps its own rights. A role''s data_residency capability is added or removed by the org
-    admin with the role (user_management); which regions it covers (its residency values) is set by the
-    steward and asks access_config. (Amended 2026-11-08, NAMING IS THE ORG''S; CDC GROUP IS THE DEPLOYMENT''S:)
-    Naming conventions are an org''s setting: the acting org''s convention reaches the naming module through
-    the compile context, not a process-wide value. Default sample size and the remote GraphQL row limit
-    are also an org''s. The CDC consumer group stays with the deployment: it is one Debezium receiver''s
-    identity for the process (maintainer 2026-11-08). (Amended 2026-11-08, ADMIN AND DOCS ARE IN THE USER
-    MENU:) Admin and Docs leave the top navigation for the user menu, below a divider after Profile, Settings
-    and What''s new; Admin is shown only to a caller with an admin right (maintainer 2026-11-08). (Amended
-    2026-11-08, NO SETTINGS ENTRY IN THE USER MENU:) The user menu has no Settings entry: Admin is the one
-    way into administration. (Maintainer 2026-11-08.) (Amended 2026-11-09, EACH PAGE ONE LAYER:) Maintainer
-    2026-11-09: the Redis and materialize-store panels are on a platform page; the Cache page opens to org_settings
-    or table_registration and shows each panel only to the right that holds it. The default lifetime of
-    a materialized view (materialized_views.default_ttl) is the platform''s. (Amended 2026-11-09, TABLE
-    REGISTRATION READS THE MATERIALIZED LIST:) Maintainer 2026-11-09: a role holding table_registration
-    reads the materialized view list and the materialize store information, limited as that list already
-    is to views over tables the caller can read, so the Cache page''s Materialized tab works for it. (Amended
-    2026-11-14, THE APP OPENS ON A PAGE THE ROLE HOLDS; A STEWARD DOES NOT REGISTER:) Maintainer 2026-11-14,
-    from the audit of the standard roles. (1) Opening the app goes to the first navigation page the acting
-    role holds the right for, as the Admin tab already does; no role lands on a refusal. (2) Every add,
-    delete and duplicate action is shown only to a role holding the right the server requires for that write,
-    and a page is gated on the right that governs it, never on another page''s right used as a shared gate.
-    (3) The earlier text saying a data steward registers tables, views and data products is withdrawn: a
-    steward governs meaning and access and does nothing operational (REQ-1944, REQ-2188). (Amended 2026-11-14,
-    THE GATES FOR VIEWS, METRICS AND COMMANDS; BULK ACTIONS; THE DOMAINS PICKER:) Maintainer 2026-11-14,
-    from the audit of the standard roles. (1) Views: the page and its authoring actions ask create_view;
-    a role holding only query_development may request a view, which queues for approval, and does not author
-    one directly; registering a view never asks table_registration. (2) Metrics: authoring asks create_view,
-    in the UI and on the server; a role reads the metrics granted to it. (3) Commands: authoring asks table_registration;
-    a role holding command_execution is shown a read-only list of the commands assigned to it; marking a
-    command read-safe has a control for a role holding access_config. (4) A bulk action bar is shown only
-    to a role holding the page''s write right; a term''s edit and delete are offered only where the server
-    would accept them. (5) Requests and My Secrets open to every member; a view request is decided by approve_view
-    and a relationship request by approve_relationship. (6) The Roles page opens with access_config or user_management
-    and its definition actions ask user_management; row rule actions ask masking_config; triggers ask query_development
-    throughout; data quality has a page on dq_read with actions on dq_rw, and its checks never ask table_registration.
-    (7) The Domains picker lists a domain only when the acting role can read at least one table in it. (Amended
-    2026-11-14, THE SANDBOX EXIT AND THE INVITE BUTTON:) Maintainer 2026-11-14. (1) In the Try it Out logout
-    dialog, Create Organization does what Log Out does: the sandbox account is deleted and the visitor signs
-    out, so their next sign-in has no organization and lands on organization setup. (2) The welcome dialog''s
-    invite button is shown only when the roles being acted as hold user_management. No control changes the
-    role picker on the member''s behalf. (Amended 2026-11-15, A QUERYING ROLE OPENS ON EXPLORE:) Maintainer
-    2026-11-15. A role that holds the query right opens the app on Explore. Every other role opens on its
-    first page in bar order, as before. (Amended 2026-11-16, DELETING AN ORGANIZATION AND GRANTING ORG ADMIN
-    NEED ORG ADMIN:) Maintainer 2026-11-16 (''both need org_admin''; relayed by the audit session). Deleting
-    an organization and granting the org_admin role are done only by an org_admin of that organization;
-    the user_management capability alone allows neither. (Amended 2026-11-16, REVOKING ORG_ADMIN NEEDS ORG_ADMIN,
-    AS GRANTING IT DOES:) Maintainer 2026-11-16. Revoking org_admin from a person needs org_admin, as granting
-    it does, so a holder of user_management alone cannot remove an organization''s administrators. The platform
-    administrator keeps the audited recovery of an organization''s administration. (Amended 2026-11-27 by the lead after verification. The 2026-11-05 text that the platform decides the orgs admins and replaces or removes them by granting or revoking the role is superseded by the 2026-11-16 amendment. Only an org_admin of that organization grants or revokes org_admin; the platform keeps only the audited recovery.) (Amended 2026-11-29, maintainer, supersedes A QUERYING ROLE OPENS ON EXPLORE) The app opens on Sources for every role that can see Sources, because the Explore schema page does not yet scale to large models. A role that cannot see Sources opens on its first page in bar order, as before. (Amended 2026-12-10, AN ORG TAKES ITS NAMING FROM ITSELF:) When a node builds an org other than its own, that org takes naming (domain_prefix, use_domains, convention, sql_convention) only from its own org settings, or the defaults when it sets none; it never inherits the building node''s config file, and building it leaves the node''s own conventions unchanged. The inheritance this requirement describes applies to the node''s own org only. One org is one schema on every node that builds it. (Amended 2026-12-12, EVERY ORG INCLUDING THE NODE''S OWN:) The node''s own org reads its naming from its own org settings like every other org. The config file''s naming is written to those settings when the org is seeded and when an administrator applies the file (REQ-1919); it is never read in their place. This supersedes the 2026-12-10 sentence that the node''s own org inherits the file''s naming. A command''s field name and the naming shown in the settings follow the same rule.'
-  use_case: Multi-tenant SaaS governance requires a hard boundary between the provider's control-plane
-    operations and customer data access. Unified role inheritance conflates recovery capability with standing
-    access and creates a silent backdoor that compliance frameworks (SOC 2, ISO 27001) cannot audit. Separation
-    of planes makes platform_admin's actions inside customer orgs explicit, audited, and revocable, turning
-    a standing privilege into a break-glass intervention available only through audit trails. Even in
-    single-tenant, keeping roles separate allows the platform to scale to multi-tenant without redesigning
-    role semantics.
+  description: 'platform_admin is a purely control-plane role with ZERO data capabilities anywhere, including root. All data-plane administration (members, invites, sources, tables, governance, querying) belongs to org_admin, in every org including root. Bootstrap grants the claimant BOTH roles in root: org_admin (root is their working org) and platform_admin (deployment operation: infra/engine settings, config reload, org lifecycle, audited orphaned-org recovery grants). The platform_admin role''s capability set drops the admin/superadmin data-wildcard capabilities; the platform_bypass does not bypass any data-plane capability check, even in root. Demo/install config column visible_to lists must not name platform_admin (a control-plane role cannot appear in data grants); they name org_admin, analyst, developer. Single-tenant: one person holding both roles; the roles never merge because org_admin of root must not inherit deployment powers when a second org appears. When an org''s administrators are unreachable, recovery runs through the named, audited grant_org_admin operation: a platform_admin invoking it grants org_admin to a named member of that org, written to that org''s audit trail, and revocable through the same operation. (Amended 2026-11-05, THREE LAYERS OF ADMINISTRATION:) Administration is three layers, each depending only on the one below. The platform admin defines the physical infrastructure: regions, the nodes in them, each organization''s stores and engines in its granted regions, [SUPERSEDED by REQ-1327, 2026-11-05 -- package and container registries are the org''s, not the platform''s. Kept here for history; do not implement against it.] mail providers and registries; [END SUPERSEDED BLOCK] it holds no data capability. The org admin defines how the organization''s data is processed on that infrastructure: its sources above all, and the placement and processing around them (a source''s or table''s region, [SUPERSEDED by REQ-1327, 2026-11-05 -- residency grants are access policy, the data steward''s. Kept here for history; do not implement against it.] replicate and cache settings, residency grants), and who holds which role. [END SUPERSEDED BLOCK] Specialized roles build on top: views, terms and relationships, triggers, fakes and synthetic data, reports and quality checks, each holding only its own capabilities. Every admin page belongs to one layer, and its settings are editable only by that layer''s role. (Amended 2026-11-05, THE ORG ADMIN MANAGES LOAD:) Part of the org admin''s layer is managing load: understanding how freshness and the other processing settings (live read, replicate, cache ttl, hot tables, load protection, live concurrency caps, per-role rate limits and row caps) trade freshness against the load on sources and the speed of answers, and setting them accordingly. (Amended 2026-11-05, WHERE THE UNCLEAR PAGES BELONG:) Package and container registries belong to the org layer: they say how the org''s code sources are built. AI models belong to the org layer: the org picks its vendor and model and pays with its own key. The platform may open a debug-trace window for an organization as a whole, never for a named role or source in it; tracing a named role or source is the org admin''s. The dashboard''s deployment component health stays visible, read-only, to the org''s observability holders. Every page''s UI gate and its API gate are the same right; a platform route requires the deployment check (platform settings and cross-org), so a single-tenant org admin is never shown a platform page it cannot use; the platform admin keeps only an organization''s lifecycle (create, suspend, tier, delete) and never edits its members, join settings, branding or model branches. (Amended 2026-11-05, THE DATA STEWARD''S LAYER:) The data steward''s job is how the data the org admin provided is used, what it means, and who may see it: registering tables, naming, relationships, views and data products (use); terms, ontology, descriptions, tags and classification (meaning); and what each role may see, through column grants, row rules, masks, fakes for sensitive columns, sensitivity tags and residency grants on roles (access). The steward decides what a role may see; the org admin decides who holds which role; neither does the other''s half. The org admin''s part of residency is placement: a table''s or source''s home region. (Amended 2026-11-05, ROLES AND OUTBOUND SYNCS ARE THE ORG ADMIN''S:) The org admin defines the roles (each role, its capabilities and its parents) as well as who holds them; the data steward grants data access to those roles. The org admin also owns the organization''s outbound data syncs: external catalogs and metadata export, and the other targets the organization''s data or metadata is sent to. (Amended 2026-11-05, THE LAYERS ARE THE STANDARD ROLES'' DEFAULTS:) Within an organization the layers are a recommendation, carried by the standard roles'' default capabilities (org_admin, data_steward and the specialized roles): what is enforced is capabilities, so an organization may define its roles to group them differently. Each admin surface is therefore gated by its own capability, never by a role name, so any role can be given it. The boundary between the platform and an organization is not a recommendation: the platform admin holds no data capability and never acts inside an organization''s data, members or model. (Amended 2026-11-05, THE PLATFORM DECIDES THE ORGS AND THEIR ADMINS:) Beyond the infrastructure, the platform admin decides the organizations and their org admins: it creates, suspends, tiers and deletes an organization, and appoints, replaces or removes its org admins (inviting the first, or reassigning when one leaves). Every other member, role and setting inside the organization is the organization''s. (Amended 2026-11-05, HOW THE PLATFORM APPOINTS ORG ADMINS:) The platform admin invites an organization''s admin with an invitation whose role carries user_management in that organization, checked by capability, never by role name; it may send no other invitation into an organization. It replaces or removes an org admin by granting or revoking the role; removing the person from the organization stays the organization''s decision. A debug-trace window over a whole organization is the platform''s; listing, stopping and hinting a role or source window are the org admin''s in that organization, and an org admin lists only its organization''s windows. (Amended 2026-11-05, triggers, tag reads and residency grants:) Scheduled triggers (their page, create/update/delete/toggle, their list and their import) ask query_development: a trigger runs a statement, and it may act only as roles the caller holds. The tag list stays readable by every admin surface that shows tags, as model metadata; changing tags keeps its own rights. A role''s data_residency capability is added or removed by the org admin with the role (user_management); which regions it covers (its residency values) is set by the steward and asks access_config. (Amended 2026-11-08, NAMING IS THE ORG''S; CDC GROUP IS THE DEPLOYMENT''S:) Naming conventions are an org''s setting: the acting org''s convention reaches the naming module through the compile context, not a process-wide value. Default sample size and the remote GraphQL row limit are also an org''s. The CDC consumer group stays with the deployment: it is one Debezium receiver''s identity for the process (maintainer 2026-11-08). (Amended 2026-11-08, ADMIN AND DOCS ARE IN THE USER MENU:) Admin and Docs leave the top navigation for the user menu, below a divider after Profile, Settings and What''s new; Admin is shown only to a caller with an admin right (maintainer 2026-11-08). (Amended 2026-11-08, NO SETTINGS ENTRY IN THE USER MENU:) The user menu has no Settings entry: Admin is the one way into administration. (Maintainer 2026-11-08.) (Amended 2026-11-09, EACH PAGE ONE LAYER:) Maintainer 2026-11-09: the Redis and materialize-store panels are on a platform page; the Cache page opens to org_settings or table_registration and shows each panel only to the right that holds it. The default lifetime of a materialized view (materialized_views.default_ttl) is the platform''s. (Amended 2026-11-09, TABLE REGISTRATION READS THE MATERIALIZED LIST:) Maintainer 2026-11-09: a role holding table_registration reads the materialized view list and the materialize store information, limited as that list already is to views over tables the caller can read, so the Cache page''s Materialized tab works for it. (Amended 2026-11-14, THE APP OPENS ON A PAGE THE ROLE HOLDS; A STEWARD DOES NOT REGISTER:) Maintainer 2026-11-14, from the audit of the standard roles. (1) Opening the app goes to the first navigation page the acting role holds the right for, as the Admin tab already does; no role lands on a refusal. (2) Every add, delete and duplicate action is shown only to a role holding the right the server requires for that write, and a page is gated on the right that governs it, never on another page''s right used as a shared gate. (3) The earlier text saying a data steward registers tables, views and data products is withdrawn: a steward governs meaning and access and does nothing operational (REQ-1944, REQ-2188). (Amended 2026-11-14, THE GATES FOR VIEWS, METRICS AND COMMANDS; BULK ACTIONS; THE DOMAINS PICKER:) Maintainer 2026-11-14, from the audit of the standard roles. (1) Views: the page and its authoring actions ask create_view; a role holding only query_development may request a view, which queues for approval, and does not author one directly; registering a view never asks table_registration. (2) Metrics: authoring asks create_view, in the UI and on the server; a role reads the metrics granted to it. (3) Commands: authoring asks table_registration; a role holding command_execution is shown a read-only list of the commands assigned to it; marking a command read-safe has a control for a role holding access_config. (4) A bulk action bar is shown only to a role holding the page''s write right; a term''s edit and delete are offered only where the server would accept them. (5) Requests and My Secrets open to every member; a view request is decided by approve_view and a relationship request by approve_relationship. (6) The Roles page opens with access_config or user_management and its definition actions ask user_management; row rule actions ask masking_config; triggers ask query_development throughout; data quality has a page on dq_read with actions on dq_rw, and its checks never ask table_registration. (7) The Domains picker lists a domain only when the acting role can read at least one table in it. (Amended 2026-11-14, THE SANDBOX EXIT AND THE INVITE BUTTON:) Maintainer 2026-11-14. (1) In the Try it Out logout dialog, Create Organization does what Log Out does: the sandbox account is deleted and the visitor signs out, so their next sign-in has no organization and lands on organization setup. (2) The welcome dialog''s invite button is shown only when the roles being acted as hold user_management. No control changes the role picker on the member''s behalf. (Amended 2026-11-15, A QUERYING ROLE OPENS ON EXPLORE:) Maintainer 2026-11-15. A role that holds the query right opens the app on Explore. Every other role opens on its first page in bar order, as before. (Amended 2026-11-16, DELETING AN ORGANIZATION AND GRANTING ORG ADMIN NEED ORG ADMIN:) Maintainer 2026-11-16 (''both need org_admin''; relayed by the audit session). Deleting an organization and granting the org_admin role are done only by an org_admin of that organization; the user_management capability alone allows neither. (Amended 2026-11-16, REVOKING ORG_ADMIN NEEDS ORG_ADMIN, AS GRANTING IT DOES:) Maintainer 2026-11-16. Revoking org_admin from a person needs org_admin, as granting it does, so a holder of user_management alone cannot remove an organization''s administrators. The platform administrator keeps the audited recovery of an organization''s administration. (Amended 2026-11-27 by the lead after verification. The 2026-11-05 text that the platform decides the orgs admins and replaces or removes them by granting or revoking the role is superseded by the 2026-11-16 amendment. Only an org_admin of that organization grants or revokes org_admin; the platform keeps only the audited recovery.) (Amended 2026-11-29, maintainer, supersedes A QUERYING ROLE OPENS ON EXPLORE) The app opens on Sources for every role that can see Sources, because the Explore schema page does not yet scale to large models. A role that cannot see Sources opens on its first page in bar order, as before. (Amended 2026-12-10, AN ORG TAKES ITS NAMING FROM ITSELF:) When a node builds an org other than its own, that org takes naming (domain_prefix, use_domains, convention, sql_convention) only from its own org settings, or the defaults when it sets none; it never inherits the building node''s config file, and building it leaves the node''s own conventions unchanged. The inheritance this requirement describes applies to the node''s own org only. One org is one schema on every node that builds it. (Amended 2026-12-12, EVERY ORG INCLUDING THE NODE''S OWN:) The node''s own org reads its naming from its own org settings like every other org. The config file''s naming is written to those settings when the org is seeded and when an administrator applies the file (REQ-1919); it is never read in their place. This supersedes the 2026-12-10 sentence that the node''s own org inherits the file''s naming. A command''s field name and the naming shown in the settings follow the same rule. (Amended 2026-12-29, maintainer: MATERIALIZING IS A RIGHT OF ITS OWN) Beside point (1) of the amendment of 2026-11-14, a view that is materialized also asks materialize_view, as REQ-2516 states.'
+  use_case: Multi-tenant SaaS governance requires a hard boundary between the provider's control-plane operations and customer data access. Unified role inheritance conflates recovery capability with standing access and creates a silent backdoor that compliance frameworks (SOC 2, ISO 27001) cannot audit. Separation of planes makes platform_admin's actions inside customer orgs explicit, audited, and revocable, turning a standing privilege into a break-glass intervention available only through audit trails. Even in single-tenant, keeping roles separate allows the platform to scale to multi-tenant without redesigning role semantics.
   code:
   - provisa/security/rights.py
   - provisa/api/admin/orgs_router.py
@@ -44932,22 +44811,13 @@
 
     '
   e2e: true
-  e2e_reason: platform_bypass scoping to control-plane only and role separation (platform_admin never
-    grants data access) are only verifiable end-to-end with real role resolution across both planes and
-    live audit trail writes. Single-tenant role non-merging is only verifiable when the second org appears.
+  e2e_reason: platform_bypass scoping to control-plane only and role separation (platform_admin never grants data access) are only verifiable end-to-end with real role resolution across both planes and live audit trail writes. Single-tenant role non-merging is only verifiable when the second org appears.
   related_reqs:
   - REQ-1297
   - REQ-1298
   - REQ-1303
   - REQ-1305
-  impact_note: 'Formalizes the settled design on 2026-07-29, correcting defective prior recordings in
-    REQ-1303 and REQ-1297. The platform/tenant separation (platform_admin = control-plane only, zero data
-    access anywhere including root; org_admin = all data-plane administration in every org) was the design
-    intent but was contradicted by recorded text ("platform_admin already holds every capability in every
-    org"). Amended REQ-1303 and REQ-1297 now state the separation correctly. REQ-1327 documents the full
-    refined constraint: capability-set changes (no admin/superadmin data wildcards), bootstrap dual-role
-    grant, visible_to lists never naming platform_admin, role non-merging in single-tenant. Invite-escalation
-    validation must ensure platform-level invites never resolve to org_admin (REQ-1298 area).'
+  impact_note: 'Formalizes the settled design on 2026-07-29, correcting defective prior recordings in REQ-1303 and REQ-1297. The platform/tenant separation (platform_admin = control-plane only, zero data access anywhere including root; org_admin = all data-plane administration in every org) was the design intent but was contradicted by recorded text ("platform_admin already holds every capability in every org"). Amended REQ-1303 and REQ-1297 now state the separation correctly. REQ-1327 documents the full refined constraint: capability-set changes (no admin/superadmin data wildcards), bootstrap dual-role grant, visible_to lists never naming platform_admin, role non-merging in single-tenant. Invite-escalation validation must ensure platform-level invites never resolve to org_admin (REQ-1298 area).'
   docs:
   - security.md
 - id: REQ-471
@@ -100867,3 +100737,105 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2467
   - REQ-2468
   - REQ-2473
+- id: REQ-2515
+  status: proposed
+  target: 2027-Q1
+  group: 5. Query Languages, Compilation & Operations
+  category: Cypher Query Frontend (Phase AU)
+  feature: cypher-and-graph-analytics-translation
+  priority: SHOULD
+  type: behavioral
+  value: Ask a graph question in standard SQL, from any SQL client or BI tool, and join its answer to your tables.
+  description: 'Maintainer 2026-12-29 (relates to REQ-347, REQ-348, REQ-351, REQ-1586, REQ-2135). SQL/PGQ, THE SQL STANDARD''S GRAPH QUERIES (ISO/IEC 9075-16), IS SERVED WHEREVER SQL IS. A GRAPH_TABLE (graph MATCH pattern COLUMNS (...)) in the FROM of a statement is a table of that statement: it can be joined, filtered, grouped and nested like any other, on every surface that takes SQL. (Claude, the detail the maintainer accepted:) (1) ONE BACK END: a front end parses the pattern into the graph IR of REQ-2135 that Cypher and SPARQL are lowered from, and the back end they share writes the SQL; there is no second translator. (2) THE MODEL IS THE GRAPH: the graph is offered ready made from the registered model by the mapping of REQ-351, a table a label, a registered relationship an edge, so nobody declares it; CREATE PROPERTY GRAPH is refused by name, saying so. (3) THE STANDARD''S OWN RULES: what a pattern matches, whether a path may use a relationship twice among it, follows SQL/PGQ and not Cypher; where PostgreSQL has the feature its names, types, errors and catalog are followed. (4) GOVERNED AS ANY READ: a label, relationship or property the role may not see is refused or left out as it is in SQL, and the statement is governed whole. (5) IT ONLY READS: writes and the graph session''s own objects stay with Cypher. (6) IN PARTS: fixed-length patterns first; then variable-length and shortest paths; what is not yet served is refused by name.'
+  scenario: 'Given customers, products and a registered relationship purchased between them
+
+
+    When a SQL client selects from GRAPH_TABLE matching a customer who purchased a product, groups by customer and joins the answer to a regions table
+
+
+    Then the rows are those of the same joins written by hand
+
+
+    And the same statement answers over pgwire, HTTP and Flight SQL
+
+
+    Given a role with a row rule on customers and a mask on their name
+
+
+    When it runs the same statement
+
+
+    Then only its rows come back and the name is masked
+
+
+    When a statement declares CREATE PROPERTY GRAPH
+
+
+    Then it is refused by name, saying the model is already the graph
+
+    '
+  related_reqs:
+  - REQ-347
+  - REQ-348
+  - REQ-351
+  - REQ-1586
+  - REQ-2135
+- id: REQ-2516
+  status: accepted
+  target: 2027-Q1
+  group: 1. Access Governance & Security
+  category: Authorization
+  feature: roles-and-capabilities-platform-admins
+  priority: MUST
+  type: constraint
+  value: The person who releases data from its sources' rules is someone the organization chose to trust with that.
+  description: 'Maintainer 2026-12-29 (relates to REQ-366, REQ-434, REQ-1327, REQ-1531, REQ-1922, REQ-2155). MATERIALIZING A VIEW IS A RIGHT OF ITS OWN: materialize_view. "a view doesn''t sever rights updates - so an mv requires some trust." A plain view follows its sources'' rules as they change; a materialized view has only its own (REQ-1922), so whoever creates one releases data from its sources'' rules, and that is what the right means wherever it is described. The other choice, to treat a materialized view just like its contributors, was turned down: every reader would have to hold the rights of every contributor. (Claude, the detail the maintainer accepted:) (1) WHAT ASKS FOR IT: creating a materialized view, making an existing view materialized, and changing the query of a materialized view, on every way in; it is asked beside the right to author the view. (2) WITHOUT IT the save becomes a request (REQ-434), as a view''s does for an author without the view right, and it is decided by a holder of materialize_view. (3) DOMAINS: it holds in the domains the role is given, for the view''s own domain and for every table the view reads (REQ-1531). (4) WHO HOLDS IT AT FIRST: org_admin alone; an organization grants it to others. (5) NOT TOUCHED: plain views, and refreshing, reading or dropping a materialized view, or editing it without changing its query.'
+  scenario: 'Given a developer who holds create_view and not materialize_view
+
+
+    When they save a plain view
+
+
+    Then it is saved
+
+
+    When they save a materialized view, or make their view materialized
+
+
+    Then nothing is materialized and a request waits for a holder of materialize_view
+
+
+    Given a holder of materialize_view in the sales domain alone
+
+
+    When they materialize a view that reads a finance table
+
+
+    Then it becomes a request, as they do not hold the right in finance
+
+
+    Given an org admin
+
+
+    When they approve the request
+
+
+    Then the materialized view is created
+
+
+    Given a developer without materialize_view and a materialized view in their domain
+
+
+    When they change its description, or refresh it
+
+
+    Then it is done, and a change to its query becomes a request
+
+    '
+  related_reqs:
+  - REQ-366
+  - REQ-434
+  - REQ-1327
+  - REQ-1531
+  - REQ-1922
+  - REQ-2155
