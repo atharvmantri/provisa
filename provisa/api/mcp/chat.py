@@ -54,6 +54,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.agents import approvals, as_command, chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
 from provisa.agents.contract import IMAGE_COLUMNS, image_of
@@ -78,7 +79,6 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.admin.improvement_requests import ANONYMOUS
 from provisa.api.mcp import (
     code_upload,
     improvement_tools,
@@ -1013,7 +1013,7 @@ _TOOLS: list[Any] = [
             'semantic table.column references (e.g. "SUM(orders.amount) - SUM(orders.refunds)") '
             "— must parse under sqlglot and contain at least one aggregate function, or this "
             "fails. Fill in `ai_context` with what the metric MEANS and when to use it, not just "
-            "a repeat of the expression — it's the definition text other agents (and you, later) "
+            "a repeat of the expression — it's the definition text other AI clients (and you, later) "
             "read to select this metric by meaning. `visible_to` defaults to every role if "
             "omitted. `public` lists the metric in every domain, not only the domains it reads."
         ),
@@ -5118,7 +5118,7 @@ def _asker(request: Any) -> str | None:
     if person is not None:
         return person
     caller = getattr(getattr(request.state, "identity", None), "user_id", None)
-    return caller if caller == ANONYMOUS else None
+    return caller if is_unsecured_user(caller) else None
 
 
 def _event_usage(event: dict) -> Any:

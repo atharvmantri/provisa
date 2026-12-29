@@ -171,14 +171,6 @@ export function questionWith(
   return [question.trim(), ...lines].join("\n");
 }
 
-/** The address MCP clients reach the agent at; null where the MCP server is off. */
-export function mcpAddressOf(
-  server: { enabled: boolean; url?: string | null },
-  agent: string,
-): string | null {
-  return server.enabled && server.url ? `${server.url}/agents/${agent}` : null;
-}
-
 /** The way to an agent's form: on the Commands page, open to be edited (REQ-2478). */
 export const editAgent = (name: string) => ({
   to: detailHref("commands", commandId("agent", name)),

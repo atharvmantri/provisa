@@ -54,6 +54,7 @@ from typing import Any
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api import graph_session_cache as cache
 from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
@@ -291,7 +292,7 @@ def claims_of(user_id: str, roles: Any, derived: Any) -> list[str]:
     """The roles a principal holds: its role claims and its derived roles. The anonymous
     principal holds none: an unsecured request names whichever role it acts as, and that is no
     change of rights -- its session ends only when cleared or past its retention."""
-    if user_id == ANONYMOUS:
+    if is_unsecured_user(user_id):
         return []
     return sorted({*(roles or []), *(derived or ())})
 

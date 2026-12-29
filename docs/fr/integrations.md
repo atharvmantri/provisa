@@ -566,7 +566,7 @@ Le texte de la définition (`description`, `ai_context`) apparaît dans les docu
 GraphQL, de sorte que les outils sensibles au schéma et la génération de code le récupèrent
 automatiquement.
 
-### MCP (agents IA) {: #mcp-ai-agents }
+### MCP (clients IA) {: #mcp-ai-agents }
 
 Deux outils exposent les métriques aux clients MCP :
 
@@ -575,7 +575,7 @@ Deux outils exposent les métriques aux clients MCP :
 - **`query_metric`** — accepte un nom de métrique plus une liste de dimensions et appelle le chemin
   SQL sémantique du compilateur, retournant le résultat agrégé.
 
-Les agents qui appellent `list_metrics` avant de construire une requête sélectionnent une métrique
+Les clients IA qui appellent `list_metrics` avant de construire une requête sélectionnent une métrique
 gouvernée par nom plutôt que d'écrire du SQL d'agrégation à la main. Le champ `ai_context` est
 l'endroit où placer le texte de définition qui guide une sélection correcte.
 
