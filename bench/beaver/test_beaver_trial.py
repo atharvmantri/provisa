@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 
 import compare_arms
+import failure
 import pick_questions
 import serve_model
 
@@ -104,3 +105,20 @@ def test_a_join_found_by_its_values_alone_is_accepted():
 )
 def test_a_join_the_data_does_not_support_is_not_accepted(differs):
     assert not serve_model.accepted({**_BY_VALUES, **differs}, 0.7)
+
+
+def _traceback(path: str, raised: str) -> str:
+    return (
+        f'Traceback (most recent call last):\n  File "{path}", line 12, in run\n    x()\n{raised}\n'
+    )
+
+
+def test_a_failure_is_named_by_its_class_and_our_own_line_without_its_text():
+    here = str(Path(__file__).resolve())
+    said = failure.why(_traceback(here, "json.decoder.JSONDecodeError: SECRET_ROW"))
+    assert said == "json.decoder.JSONDecodeError at bench/beaver/test_beaver_trial.py:12"
+
+
+def test_words_of_the_output_that_are_no_error_class_are_not_repeated():
+    said = failure.why(_traceback("/data/secret_table.py", "secret_table.SecretError: SECRET_ROW"))
+    assert said == "no error class named at no line of this repository"
