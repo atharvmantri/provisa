@@ -161,3 +161,137 @@ def test_a_view_body_reads_no_hidden_column_past_one_of_another_letter_case(
     assert on_duckdb(governed) == [("own",)]
     with pytest.raises(psycopg.errors.UndefinedColumn):
         on_postgres(governed)
+
+
+#: Two items after the reference, joined on a column of its name: the name is shown neither.
+_LATER = "(SELECT 'y' AS {n}) y1 JOIN (SELECT 'y' AS {n}) y2 USING ({n})"
+_FIELDS = "(SELECT unnest(struct_pack(k := 1)) AS title) z"
+_BODIES = {
+    "an alias of another letter case": (
+        f'SELECT (SELECT title FROM {_FIELDS}) AS a FROM s.dept "Z"',
+        "on_duckdb",
+    ),
+    "one of another letter case, of a renaming star": (
+        "SELECT (SELECT title FROM (SELECT * RENAME (o AS title) FROM "
+        '(SELECT unnest(struct_pack(k := 1)) AS o) y) z) AS a FROM s.dept "Z"',
+        "on_duckdb",
+    ),
+    "a join after the name": (
+        f"SELECT (SELECT q.x FROM {_FIELDS}, LATERAL (SELECT title AS x) q, "
+        f"{_LATER.format(n='title')}) AS a FROM s.dept x",
+        "on_duckdb",
+    ),
+    "a join after the name, on PostgreSQL": (
+        "SELECT (SELECT q.x FROM (SELECT unnest(ARRAY['own']) AS title, 2 AS p) z(q), "
+        f"LATERAL (SELECT title AS x) q, {_LATER.format(n='title')}) AS a FROM s.dept x",
+        "on_postgres",
+    ),
+    "a join round the name": (
+        f"SELECT (SELECT q.x FROM {_FIELDS}, (SELECT 'y' AS title) y1 JOIN "
+        "((SELECT 'y' AS title) y2 JOIN LATERAL (SELECT title AS x) q ON true) USING (title)) "
+        "AS a FROM s.dept x",
+        "on_duckdb",
+    ),
+}
+
+
+@pytest.mark.parametrize("body", _BODIES)
+def test_a_view_body_reads_no_hidden_column_where_an_item_may_lack_it(request, body):
+    """The item is known by a name of its own, and no join the name is not shown merges a column of
+    it: the engine finds the column in the item, or says there is none."""
+    said, engine = _BODIES[body]
+    governed = _governed(f'SELECT * FROM ({said}) AS "{VIEW_MARK}v"', _title_hidden())
+    try:
+        found = request.getfixturevalue(engine)(governed)
+    except (duckdb.BinderException, psycopg.errors.UndefinedColumn) as refused:
+        assert "D-title" not in str(refused)
+    else:
+        assert "D-title" not in repr(found)
+
+
+def test_a_join_the_name_is_shown_gives_it_its_column(on_postgres):  # noqa: F811
+    body = (
+        "SELECT (SELECT title FROM (SELECT unnest(ARRAY['own']) AS title) z "
+        "JOIN (SELECT 'own' AS title) y USING (title)) AS a FROM s.dept x"
+    )
+    governed = _governed(f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"', _title_hidden())
+    assert on_postgres(governed) == [("own",)]
+
+
+_ON = (
+    "(SELECT 1 AS p) z JOIN (SELECT 1 AS p1) w ON CAST(c AS text) LIKE '%{said}%', "
+    + _LATER.format(n="c")
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said, rows", [("real", []), ("***", [(7,)])])
+async def test_a_condition_of_a_join_reads_no_item_after_it(answers, masked, said, rows):  # noqa: F811
+    sql = f"SELECT a.id {_JOINED} WHERE EXISTS (SELECT 1 FROM {_ON.format(said=said)})"
+    for found in await answers(sql.replace("{n}", "c").replace("{key}", masked)):
+        assert found == rows
+
+
+#: A FROM item whose column goes by the name of the outer table, and could have its fields.
+_NAMED_ALIKE = {
+    "a document": """(SELECT '{"id": 5, "pay": "mine"}'::jsonb AS c) z""",
+    "a text": "(SELECT 'own' AS c) z",
+    "an unnest": "(SELECT unnest(ARRAY['own']) AS c) z",
+    "none": "(SELECT 'own' AS d) z",
+}
+_PLACES = {
+    "after it": "SELECT (SELECT q.x FROM {f}, (SELECT {r} AS x) q) AS x ",
+    "before it": "SELECT (SELECT q.x FROM (SELECT {r} AS x) q, {f}) AS x ",
+    "in a CTE": "SELECT (WITH q AS (SELECT {r} AS x) SELECT q.x FROM {f}, q) AS x ",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", _NAMED_ALIKE)
+@pytest.mark.parametrize("place", _PLACES)
+@pytest.mark.parametrize(
+    "read", ["CAST(c AS text)", "CAST(coalesce(c, c) AS text)", "CAST(to_json(c) AS text)"]
+)
+async def test_a_row_beside_an_item_named_alike_is_the_row(answers, masked, item, place, read):  # noqa: F811
+    sql = _PLACES[place].replace("{f}", _NAMED_ALIKE[item]).replace("{r}", read) + _JOINED
+    for ((found,),) in await answers(sql.replace("{n}", "c").replace("{key}", masked)):
+        assert "1" in found and "***" in found
+        assert "mine" not in found and "5" not in found and "real-pay" not in found
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", _NAMED_ALIKE)
+@pytest.mark.parametrize("place", _PLACES)
+@pytest.mark.parametrize(
+    "read, value", [("(c).pay", "***"), ("(c).id", 1), ("((c).pay) || 'x'", "***x")]
+)
+async def test_a_field_of_a_row_is_the_column(answers, masked, item, place, read, value):  # noqa: F811
+    sql = _PLACES[place].replace("{f}", _NAMED_ALIKE[item]).replace("{r}", read) + _JOINED
+    for found in await answers(sql.replace("{n}", "c").replace("{key}", masked)):
+        assert found == [(value,)]
+
+
+@pytest.mark.asyncio
+async def test_a_field_of_a_row_keeps_its_name_and_its_rule(answers, masked):  # noqa: F811
+    sql = f"SELECT q.pay, q.id FROM (SELECT (c).pay, (c).id {_JOINED}) q"
+    for found in await answers(sql.replace("{n}", "c").replace("{key}", masked)):
+        assert found == [("***", 1)]
+
+
+@pytest.mark.parametrize("engine", ["on_duckdb", "on_postgres"])
+def test_a_field_of_a_row_in_a_view_body_is_judged_as_the_column(request, engine):
+    """A field of a structured column is read in turn; one that is hidden is never shown."""
+    run = request.getfixturevalue(engine)
+
+    def governed(read: str) -> str:
+        body = f"SELECT (SELECT {read} FROM (SELECT 1 AS p) z) AS a FROM s.dept x"
+        return _governed(f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"', _title_hidden())
+
+    assert run(governed("(x).region")) == [("D-region",)]
+    assert run(governed("((x).addr).city")) == [("D-city",)]
+    try:
+        found = run(governed("(x).title"))
+    except (duckdb.BinderException, psycopg.errors.UndefinedColumn) as refused:
+        assert "D-title" not in str(refused)
+    else:
+        assert found == [(None,)]
