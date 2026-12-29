@@ -39,13 +39,23 @@ for (const width of [1280, 1900]) {
     await page.addInitScript(() => localStorage.setItem("provisa_tour_seen", "true"));
     await page.setViewportSize({ width, height: 1000 });
 
+    // A standard role is locked, and the demo's own is a child of analyst, which offers it no right
+    // analyst lacks: it is drawn here as a role with no parent. Its edit form is never saved.
+    await page.route("**/admin/graphql", async (route) => {
+      if (!(route.request().postData() ?? "").includes("query RolesQuery")) return route.fallback();
+      const answer = await route.fetch();
+      const json = (await answer.json()) as {
+        data: { roles: { id: string; parents: string[] }[] };
+      };
+      const own = json.data.roles.find((role) => role.id === "pet_analyst");
+      expect(own, "the demo's own role").toBeDefined();
+      own!.parents = [];
+      return route.fulfill({ response: answer, json });
+    });
     await page.goto("/security/roles");
-    // The New role form, never saved: the picker is the edit form's too.
-    await page.getByTestId("toggle-role-form").click({ timeout: 60_000 });
-    await page.getByTestId("add-granted-role").click();
-    // The menu hands focus back to its button as it closes; a field clicked before then loses it.
-    await expect(page.getByTestId("add-granted-role")).toHaveCount(0);
-    await page.getByRole("textbox", { name: "Capabilities" }).click();
+    await page.getByTestId("role-description-pet_analyst").click({ timeout: 60_000 });
+    await page.getByTestId("edit-role-pet_analyst").click({ timeout: 15_000 });
+    await page.getByRole("textbox", { name: "Capabilities" }).click({ timeout: 15_000 });
     const tick = page.getByTestId("capability-tick-materialize_view");
     await tick.scrollIntoViewIfNeeded();
     await tick.hover();
