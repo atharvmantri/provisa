@@ -105,6 +105,8 @@ class _EveryRelMixin:  # mixin for _Translator
 
         def _choose(self, candidates: list) -> NodeMapping: ...
 
+        def _leave_union(self, var: str) -> None: ...
+
         def _build_domain_union(
             self,
             var: str,
@@ -593,7 +595,7 @@ class _EveryRelMixin:  # mixin for _Translator
                 # with nothing (whose null an engine reads as text, never as the key's type).
                 inner, outer = [], [exp.false()]
         for var in new_vars:
-            self._domain_nodes.pop(var, None)
+            self._leave_union(var)
             self._var_table[var] = (var, None)
             self._passthrough_vars.add(var)
             self._all_rels_node_vars.add(var)
