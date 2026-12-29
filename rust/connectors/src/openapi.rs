@@ -13,7 +13,7 @@ use crate::body::{self, Fields, File};
 use crate::document::{
     Auth, Command, Document, Encoding, Endpoint, Held, Loader, Pages, Place, Sent, Table,
 };
-use crate::http::{Answer, Body, Client, Headers, Wording};
+use crate::http::{withheld, Answer, Body, Client, Headers, Wording};
 use crate::key::{key, Key};
 use crate::python::{self, Raised};
 use crate::rows::{at_path, coerced, items, Rows};
@@ -386,8 +386,8 @@ impl Source {
         url: &str,
     ) -> Result<Answer, Raised> {
         // A next page's address is the answer's: elsewhere, the credential does not go with it.
-        let elsewhere = !Url::parse(&call.url)?.same_server(&Url::parse(url)?);
-        let headers = if elsewhere {
+        let own = Url::parse(&call.url)?;
+        let headers = if !own.same_server(&Url::parse(url)?) {
             call.headers.without_secrets()
         } else {
             call.headers.clone()
@@ -402,6 +402,12 @@ impl Source {
                 return Err(Raised::new(
                     "ApiNotFoundError",
                     format!("404 Not Found: {shown}"),
+                ));
+            }
+            if let Some(kept) = withheld(&own, &answer.url, &call.headers, answer.status) {
+                return Err(Raised::new(
+                    "HTTPStatusError",
+                    format!("{} answered {}; {kept}", answer.url.server(), answer.status),
                 ));
             }
             if answer.status != 429 && answer.status < 500 {

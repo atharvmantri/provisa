@@ -42,7 +42,8 @@ from typing import Any
 
 import httpx
 
-from provisa.security.next_address import same_server
+from provisa.core.url_redaction import shown_address, shown_text
+from provisa.security.next_address import same_server, withheld
 from provisa.security.redaction import note_live_credential
 
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -338,9 +339,13 @@ class Registry:
         params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
         realm = params.pop("realm", None)
         if realm is None:
-            raise ImageRefused(f"{self.host} asked for a sign-in it does not describe: {challenge}")
+            raise ImageRefused(
+                f"{self.host} asked for a sign-in it does not describe: {shown_text(challenge)}"
+            )
         if httpx.URL(realm).scheme != "https":
-            raise ImageRefused(f"{self.host} names a sign-in that is not over https: {realm}")
+            raise ImageRefused(
+                f"{self.host} names a sign-in that is not over https: {shown_address(realm)}"
+            )
         params["scope"] = scope
         auth = (self.username, self.password) if self.username and self.password else None
         answered = client.get(realm, params=params, auth=auth, follow_redirects=False)
@@ -364,7 +369,15 @@ class Registry:
         that is not its own server's is sent no sign-in, and its challenge is not answered."""
         with self._client() as client:
             if not same_server(self.base, url):
-                return client.request(method, url, headers=dict(headers or {}), **kw)
+                answered = client.request(method, url, headers=dict(headers or {}), **kw)
+                signed = {"Authorization": ""} if self.username or scope in self._tokens else {}
+                kept = withheld(self.base, url, signed, answered.status_code)
+                if kept is not None:
+                    raise ImageRefused(
+                        f"{self.host}'s {method} elsewhere: HTTP {answered.status_code} "
+                        f"{answered.text[:200]}; {kept}"
+                    )
+                return answered
             sent = dict(headers or {})
             if scope in self._tokens:
                 sent["Authorization"] = f"Bearer {self._tokens[scope]}"

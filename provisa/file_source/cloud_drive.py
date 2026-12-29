@@ -61,7 +61,7 @@ from provisa.file_source.drive_operand import (
     onedrive_sign_in,
 )
 from provisa.file_source.drive_schemes import GDRIVE, ONEDRIVE, SHAREPOINT, sign_in_scheme_of
-from provisa.security.next_address import headers_for
+from provisa.security.next_address import headers_for, raise_if_withheld
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 MICROSOFT_LOGIN = "https://login.microsoftonline.com"
@@ -147,13 +147,12 @@ class _DriveFileSystem(AbstractFileSystem):
         """One request signed by ``token``: a missing file is FileNotFoundError, a write the
         sign-in may not make :class:`DriveWriteRefused`, a precondition that failed
         :class:`DriveFileChanged`."""
+        signed = {"Authorization": f"Bearer {token()}", **(headers or {})}
         resp = self._client.request(
             method,
             url,
             # A next page is at the address Graph's answer gave (OneDrive's _children).
-            headers=headers_for(
-                self.api, url, {"Authorization": f"Bearer {token()}", **(headers or {})}
-            ),
+            headers=headers_for(self.api, url, signed),
             follow_redirects=True,
             **kw,
         )
@@ -165,6 +164,7 @@ class _DriveFileSystem(AbstractFileSystem):
             raise DriveWriteRefused(
                 f"{self.protocol}:// refused writing {path!r}: {_api_error(resp)}"
             )
+        raise_if_withheld(self.api, url, signed, resp, fixed=True)
         resp.raise_for_status()
         return resp
 

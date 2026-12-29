@@ -43,7 +43,8 @@ from pathlib import Path
 
 import httpx
 
-from provisa.security.next_address import same_server
+from provisa.core.url_redaction import shown_address, shown_text
+from provisa.security.next_address import same_server, withheld
 from provisa.security.redaction import note_live_credential
 
 ARTIFACT_TYPE = "application/vnd.provisa.demo-bundle.v1"
@@ -296,7 +297,15 @@ class Registry:
         # An address an answer gave that is not the registry's own server's is sent no sign-in,
         # and its challenge is not answered.
         if not same_server(self.origin, url):
-            return self.client.request(method, url, headers=headers, **kw)
+            response = self.client.request(method, url, headers=headers, **kw)
+            signed = {"Authorization": ""} if scope in self._tokens else {}
+            kept = withheld(self.origin, url, signed, response.status_code)
+            if kept is not None:
+                raise BundleError(
+                    f"{self.origin}'s {method} elsewhere: HTTP {response.status_code} "
+                    f"{response.text[:300]}; {kept}"
+                )
+            return response
         if scope in self._tokens:
             headers["Authorization"] = f"Bearer {self._tokens[scope]}"
         response = self.client.request(method, url, headers=headers, **kw)
@@ -310,11 +319,13 @@ class Registry:
         fields = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
         if not challenge.lower().startswith("bearer ") or "realm" not in fields:
             raise BundleError(
-                f"{self.origin} asked for credentials it does not name: {challenge!r}"
+                f"{self.origin} asked for credentials it does not name: {shown_text(challenge)!r}"
             )
         realm = fields["realm"]
         if self.origin.startswith("https://") and httpx.URL(realm).scheme != "https":
-            raise BundleError(f"{self.origin} names a sign-in that is not over https: {realm}")
+            raise BundleError(
+                f"{self.origin} names a sign-in that is not over https: {shown_address(realm)}"
+            )
         params = {"scope": scope}
         if "service" in fields:
             params["service"] = fields["service"]

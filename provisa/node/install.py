@@ -61,11 +61,11 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
 )
 from provisa.core.package_registries import NPM, Resolved
-from provisa.security.next_address import headers_for
 
 #: The registry an npm package comes from when the organisation names none for it.
 NPM_PUBLIC = "https://registry.npmjs.org/"
@@ -210,7 +210,7 @@ def fetch_npm(
             package=code.package,
         )
     signed = {} if registry is None else {"Authorization": headers["Authorization"]}
-    data = get(http, tarball, headers_for(base, tarball, signed), ca_bundle)
+    data = get_answered(http, base, tarball, signed, ca_bundle)
     if not _integrity_ok(data, integrity):
         raise BundleRefused(
             "integrity_mismatch",

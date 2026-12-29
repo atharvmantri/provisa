@@ -3,7 +3,8 @@
 // read's context; this reads it as Trino's client protocol serves it: the statement POSTed to
 // /v1/statement, then each page its nextUri names, until an answer names none. Each page's rows
 // are sent as they come, typed as the call's schema types them. A call cancelled before its last
-// page cancels the query on the coordinator (a DELETE of its nextUri).
+// page cancels the query on the coordinator (a DELETE of its nextUri). With a password, a page
+// named at another address is not read: the query is cancelled at the coordinator's own.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +22,7 @@ use crate::http::{Body, Client, Headers, Wording};
 use crate::python::{self, Raised};
 use crate::rows::BATCH;
 use crate::secret::{self, Asked};
-use crate::url::{shown_address, Url};
+use crate::url::Url;
 use crate::value::{self, dumps, Form, Value};
 
 /// How long one request to the coordinator may take (a page waits on the query: Trino answers
@@ -261,14 +262,20 @@ impl Query {
             };
             let read = self.page(&page);
             let next = page.get("nextUri").and_then(Value::as_str);
-            let next = match next.map(|next| self.own(next)).transpose() {
+            let next = match next.map(Url::parse).transpose() {
                 Ok(next) => next,
                 Err(raised) => {
-                    self.next = None; // nothing is sent there, the cancelling DELETE included
+                    self.next = None; // it names no address to end the query at
                     let _ = sent.send(Err(raised)).await;
                     return;
                 }
             };
+            if let Some(elsewhere) = next.as_ref().filter(|url| !self.followed(url)) {
+                // The query is ended at the coordinator's own address: the other is sent nothing.
+                self.next = Some(self.start.at_own_server(elsewhere));
+                let _ = sent.send(Err(self.refusal(elsewhere))).await;
+                return;
+            }
             self.next.clone_from(&next);
             for batch in read {
                 let failed = batch.is_err();
@@ -287,24 +294,25 @@ impl Query {
         }
     }
 
-    /// The page `next` names, refused by name when it is not at the coordinator's own address:
-    /// the password goes with every request.
-    fn own(&self, next: &str) -> Result<Url, Raised> {
-        let url = Url::parse(next)?;
-        if self.start.same_server(&url) {
-            return Ok(url);
-        }
-        Err(Raised::new(
+    /// Whether the page at `next` is read: the password goes with every request, so with one it is
+    /// only at the coordinator's own address.
+    fn followed(&self, next: &Url) -> bool {
+        !self.headers.has("Authorization") || self.start.same_server(next)
+    }
+
+    /// The refusal of the page at `next`. Its server alone is shown: the page's path holds the
+    /// query's slug, which lets whoever has it read the query's result.
+    fn refusal(&self, next: &Url) -> Raised {
+        Raised::new(
             "NextPageRefused",
             format!(
-                "the Trino source at {}://{} names its next page at another address, {}, which is not \
+                "the Trino source at {} names its next page at another address, {}, which is not \
                  followed; behind a proxy, a coordinator names its own with \
                  http-server.process-forwarded=true",
-                self.start.scheme,
-                self.start.netloc(),
-                shown_address(next)
+                self.start.server(),
+                next.server()
             ),
-        ))
+        )
     }
 
     /// One request of the query, asked again while the coordinator says it is busy; its answer

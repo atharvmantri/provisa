@@ -50,7 +50,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
-from provisa.security.next_address import headers_for
+from provisa.security.next_address import headers_for, withheld
 from provisa.security.redaction import note_live_credential
 
 API = "https://api.github.com"
@@ -131,11 +131,16 @@ def _headers(accept: str, url: str) -> dict[str, str]:
     return headers_for(API, url, headers)
 
 
-def _refused(response: httpx.Response, what: str) -> ReleaseAssetHTTPError:
+def _refused(response: httpx.Response, asked: str, what: str) -> ReleaseAssetHTTPError:
+    """The refusal of the request for ``asked``, which may have been redirected from there."""
     # Without its query: a signed asset URL's query is its credential.
     url = str(response.request.url.copy_with(query=None))
+    signed = {"Authorization": ""} if os.environ.get("GITHUB_TOKEN") else {}
+    kept = withheld(API, asked, signed, response.status_code, fixed=True)
     return ReleaseAssetHTTPError(
-        f"{what}: {url} answered HTTP {response.status_code}", url, response.status_code
+        f"{what}: {url} answered HTTP {response.status_code}" + (f"; {kept}" if kept else ""),
+        url,
+        response.status_code,
     )
 
 
@@ -185,14 +190,16 @@ def _list_assets(http: httpx.Client, repo: str, tag: str) -> dict[str, str]:
             release_url,
         )
     if response.status_code != HTTPStatus.OK:
-        raise _refused(response, f"the release {tag} of {repo} could not be read")
+        raise _refused(response, release_url, f"the release {tag} of {repo} could not be read")
     release: dict[str, Any] = response.json()
     urls: dict[str, str] = {}
     page_url: str | None = f"{release['assets_url']}?per_page={_PAGE}"
     while page_url is not None:
         page = _get(http, page_url)
         if page.status_code != HTTPStatus.OK:
-            raise _refused(page, f"the assets of release {tag} of {repo} could not be listed")
+            raise _refused(
+                page, page_url, f"the assets of release {tag} of {repo} could not be listed"
+            )
         urls.update({asset["name"]: asset["url"] for asset in page.json()})
         following = page.links.get("next")
         page_url = following["url"] if following else None
@@ -234,7 +241,9 @@ def _open(asset: ReleaseAsset) -> Iterator[httpx.Response]:
                 response.read()
                 pause = next(pauses, None) if response.status_code in GATEWAY_STATUSES else None
                 if pause is None:
-                    raise _refused(response, f"{asset.name} of release {asset.tag} of {asset.repo}")
+                    raise _refused(
+                        response, api_url, f"{asset.name} of release {asset.tag} of {asset.repo}"
+                    )
             _pause(pause)
 
 

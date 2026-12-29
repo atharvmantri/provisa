@@ -50,6 +50,7 @@ from provisa.codesource.install import (
     Lockfile,
     UploadCode,
     get,
+    get_answered,
     http_get,
 )
 from provisa.codesource.manifest import RUST_RULES, Manifest, read_manifest
@@ -64,7 +65,6 @@ from provisa.rustlang.reader import (
 )
 from provisa.rustlang.toolchain import Toolchain, static_target
 from provisa.core.url_redaction import shown_address  # REQ-1575
-from provisa.security.next_address import headers_for
 
 LOCKFILES = ("Cargo.lock",)
 #: Where the install keeps its compiled host.
@@ -179,7 +179,7 @@ def fetch_crate(code: CrateCode, registries: Sequence[Resolved], http: Http, des
             index=shown_address(index),
         )
     url = download_url(config["dl"], code.crate, code.version)
-    data = get(http, url, headers_for(base, url, headers), ca_bundle)
+    data = get_answered(http, base, url, headers, ca_bundle)
     unpack(f"{code.crate}-{code.version}.tar.gz", data, dest)
     root = dest / f"{code.crate}-{code.version}"
     if not (root / "Cargo.toml").is_file():

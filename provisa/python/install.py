@@ -62,12 +62,12 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
 )
 from provisa.core.package_registries import PYPI, Resolved
 from provisa.core.url_redaction import shown_address  # REQ-1575
-from provisa.security.next_address import headers_for
 
 #: The index a package comes from when the organisation names no default index.
 PYPI_PUBLIC = "https://pypi.org/simple/"
@@ -224,7 +224,7 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     if not url.startswith("https://"):
         url = base + url  # a relative link, beside the listing
     signed = {} if index is None else _auth_header(index.credential)
-    data = get(http, url, headers_for(base, url, signed), ca_bundle)
+    data = get_answered(http, base, url, signed, ca_bundle)
     if hashlib.sha256(data).hexdigest() != expected:
         raise BundleRefused(
             "integrity_mismatch",

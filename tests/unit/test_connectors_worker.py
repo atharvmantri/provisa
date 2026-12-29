@@ -196,3 +196,29 @@ def test_a_next_page_carries_the_credential_at_the_sources_own_address(
     assert ["value-1" in str(c.headers) for c in remote.calls] == [True, True, True]
     assert ["value-1" in str(c.headers) for c in other.calls] == [False]
     assert other.calls[0].headers["user-agent"] == remote.calls[0].headers["user-agent"]
+
+
+@pytest.mark.parametrize("auth", [{"type": "bearer", "token": "${secret:K}"}, None])
+def test_a_next_page_elsewhere_that_asks_for_the_credential_says_it_was_withheld(
+    tmp_path,
+    remote: Remote,  # noqa: F811
+    serve,  # noqa: F811
+    auth,
+):
+    """A source with no credential has none to withhold, and its refusal says nothing of one."""
+    spec = copy.deepcopy(_SPEC)
+    spec["paths"]["/orders"]["get"]["responses"]["200"]["headers"] = {
+        "Link": {"schema": {"type": "string"}}
+    }
+    write_code(tmp_path / "code", source_id="shop", spec=spec, base_url=remote.url, auth=auth)
+    served = serve(tmp_path / "code", credential="value-1")
+    with remote_api() as other:
+        remote.answer("GET", "/orders", Linked([{"id": 1}], f"{other.url}/orders/2"))
+        other.answer("GET", "/orders/2", Refusal(401, ""))
+        with pytest.raises(Exception, match="401") as refused:
+            list(served.table("list_orders"))
+    said = str(refused.value)
+    assert ("was withheld" in said) is (auth is not None), said
+    if auth is not None:
+        assert f"{other.url} is not" in said and remote.url in said and "Authorization" in said
+        assert "set the configured address" in said and "value-1" not in said

@@ -236,7 +236,36 @@ async def test_a_trino_catalogs_next_page_elsewhere_is_refused_by_name(hosts, pl
     with pytest.raises(ConfigRefused) as refused:
         await discover(_coordinator(), "value-1")
     assert place in str(refused.value) and HOME in str(refused.value)
-    assert len(hosts.requests) == 1
+    assert "/v1/statement" not in str(refused.value)  # its path lets whoever has it read the query
+    # The query left open is ended at the coordinator's own address; the other is sent nothing.
+    _post, end = hosts.requests
+    assert (end.method, str(end.url)) == ("DELETE", f"{HOME}/v1/statement/q/1")
+    assert hosts.carried() == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_a_trino_query_that_could_not_be_ended_is_said_beside_the_refusal(hosts):
+    from provisa.trino_source.code_source import ConfigRefused, discover
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(200, json={"id": "q", "nextUri": f"{AWAY[0]}/v1/statement/q/1"})
+
+    hosts.answer = answer
+    with pytest.raises(ConfigRefused, match="another address") as refused:
+        await discover(_coordinator(), "value-1")
+    assert isinstance(refused.value.__cause__, httpx.ConnectError)
+
+
+@pytest.mark.parametrize("place", AWAY)
+@pytest.mark.asyncio
+async def test_a_trino_source_without_a_password_follows_its_next_page_elsewhere(hosts, place):
+    from provisa.trino_source.code_source import discover
+
+    _trino_pages(hosts, place)
+    assert list(await discover(_coordinator(), None)) == ["t"]
+    assert [str(r.url) for r in hosts.requests][1] == f"{place}/v1/statement/q/1"
 
 
 # -- Power BI ---------------------------------------------------------------------------------------
@@ -256,14 +285,16 @@ def _power_bi():
     )
 
 
-@places
+@pytest.mark.parametrize("place", [HOME, *AWAY])
 @pytest.mark.asyncio
-async def test_a_semantic_models_definition_at_its_operations_address(hosts, place, carried):
+async def test_a_semantic_models_definition_is_polled_by_its_operations_id(hosts, place):
     from provisa.powerbi.api import definition
 
     answers = iter(
         [
-            httpx.Response(202, headers={"Location": f"{place}/operations/1"}),
+            httpx.Response(
+                202, headers={"Location": f"{place}/operations/1", "x-ms-operation-id": "1"}
+            ),
             httpx.Response(200, json={"status": "Succeeded"}),
             httpx.Response(200, json={"definition": {}}),
         ]
@@ -275,22 +306,70 @@ async def test_a_semantic_models_definition_at_its_operations_address(hosts, pla
 
     async with httpx.AsyncClient() as client:
         await definition(client, _power_bi(), "value-1", "w", "m", pause)
-    assert hosts.carried() == [True, carried, carried]
+    assert [str(r.url) for r in hosts.requests][1:] == [
+        f"{HOME}/fabric/operations/1",
+        f"{HOME}/fabric/operations/1/result",
+    ]
+    assert hosts.carried() == [True, True, True]
 
 
-@places
 @pytest.mark.asyncio
-async def test_an_activity_logs_next_page(hosts, place, carried):
+async def test_a_definition_started_with_no_operation_id_is_refused_by_name(hosts):
+    from provisa.powerbi.api import PowerBIRefused, definition
+
+    hosts.answer = lambda _r: httpx.Response(202, headers={"Location": f"{AWAY[0]}/operations/1"})
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(PowerBIRefused, match="no x-ms-operation-id"):
+            await definition(client, _power_bi(), "value-1", "w", "m", None)  # type: ignore[arg-type]
+    assert len(hosts.requests) == 1
+
+
+def _activity_page(place: str | None, token: str | None) -> httpx.Response:
+    uri = None if place is None else f"{place}/v1.0/myorg/admin/activityevents?continuationToken="
+    return httpx.Response(
+        200,
+        json={
+            "activityEventEntities": [{"Id": "1"}],
+            "continuationUri": uri and f"{uri}'{token}'",
+            "continuationToken": token,
+            "lastResultSet": False,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("token", "sent"),
+    [
+        ("%2BRID%3A24%3D%3D%23RT%3A1", "%2BRID%3A24%3D%3D%23RT%3A1"),
+        ("+RID:24==#RT:1&x", "%2BRID%3A24%3D%3D%23RT%3A1%26x"),
+    ],
+)
+@pytest.mark.parametrize("place", [HOME, *AWAY])
+@pytest.mark.asyncio
+async def test_an_activity_logs_next_page_is_asked_for_by_its_token(hosts, place, token, sent):
     from provisa.powerbi.api import activity
 
-    _two_pages(
-        hosts,
-        httpx.Response(200, json={"activityEventEntities": [], "continuationUri": f"{place}/2"}),
-        httpx.Response(200, json={"activityEventEntities": [], "lastResultSet": True}),
-    )
+    _two_pages(hosts, _activity_page(place, token), _activity_page(None, None))
     async with httpx.AsyncClient() as client:
-        await activity(client, _power_bi(), "value-1", datetime(2026, 12, 26, tzinfo=UTC))
-    assert hosts.carried() == [True, carried]
+        events = await activity(client, _power_bi(), "value-1", datetime(2026, 12, 26, tzinfo=UTC))
+    assert len(events) == 2
+    _first, following = hosts.requests
+    assert str(following.url).replace("%27", "'") == (
+        f"{HOME}/bi/admin/activityevents?continuationToken='{sent}'"
+    )
+    assert hosts.carried() == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_an_activity_log_with_a_next_page_and_no_token_is_refused_not_cut(hosts):
+    from provisa.powerbi.api import PowerBIRefused, activity
+
+    page = {"activityEventEntities": [], "continuationUri": f"{AWAY[0]}/2"}
+    hosts.answer = lambda _r: httpx.Response(200, json=page)
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(PowerBIRefused, match="no continuationToken"):
+            await activity(client, _power_bi(), "value-1", datetime(2026, 12, 26, tzinfo=UTC))
+    assert len(hosts.requests) == 1
 
 
 @pytest.mark.parametrize("status", [302, 307, 308])
@@ -375,6 +454,191 @@ async def test_a_unified_catalog_listings_next_page(hosts, place, carried):
     assert hosts.carried() == [True, carried]
 
 
+# -- a refusal elsewhere ----------------------------------------------------------------------------
+
+
+def _says_withheld(refused: Exception, place: str, *, fixed: bool = False) -> None:
+    """The refusal says the credential did not go with the request, why, and what to set."""
+    said = str(refused)
+    assert "was withheld" in said and f"{place} is not" in said and HOME in said, said
+    assert ("set the configured address" in said) is not fixed and "value-1" not in said, said
+
+
+def _refusing_elsewhere(hosts: Hosts, first: httpx.Response, status: int) -> None:
+    """The source answers ``first``; the server it names refuses a request with no credential."""
+    refusal = httpx.Response(status, json={"error": {"message": "sign in"}})
+    hosts.answer = lambda request: (
+        first if len(hosts.requests) == 1 else httpx.Response(status, content=refusal.content)
+    )
+
+
+def _api_endpoint():
+    from provisa.api_source.models import ApiEndpoint
+    from provisa.core.paging import PaginationConfig, PaginationType
+
+    return ApiEndpoint(
+        source_id="s",
+        path="/rows",
+        method="GET",
+        table_name="t",
+        columns=[],
+        pagination=PaginationConfig(type=PaginationType.link_header, max_pages=3),
+    )
+
+
+async def _read_api(headers):
+    from provisa.api_source.caller import _paginate
+
+    async with httpx.AsyncClient() as client:
+        await _paginate(client, _api_endpoint(), f"{HOME}/rows", {}, headers, None, 5.0)
+
+
+async def _read_odata(headers):
+    from provisa.odata_source.reader import Capability, Request, read
+
+    request = Request(f"{HOME}/Rows", (), (), None, None, ())
+    capability = Capability(frozenset(), False, False)
+    await read("t", request, (("id", "Edm.Int32"),), capability, headers, 5)
+
+
+async def _read_catalog(headers):
+    from provisa.odata_source.brands import BRANDS, catalog_services
+
+    await catalog_services(BRANDS["sap"], HOME, headers, None, 5)
+
+
+async def _read_unified_catalog(headers):
+    from provisa.api.metadata_export.purview import PurviewExport
+
+    async with httpx.AsyncClient() as client:
+        await PurviewExport._paged(
+            SimpleNamespace(),  # type: ignore[arg-type]  # it reads nothing of the exporter
+            client,
+            headers,
+            f"{HOME}/terms",
+        )
+
+
+READS = {
+    "api": (_read_api, lambda link: ([], {"link": f'<{link}>; rel="next"'})),
+    "odata": (_read_odata, lambda link: ({"value": [], "@odata.nextLink": link}, {})),
+    "catalog": (_read_catalog, lambda link: ({"d": {"results": [], "__next": link}}, {})),
+    "purview": (_read_unified_catalog, lambda link: ({"value": [], "nextLink": link}, {})),
+}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("place", AWAY)
+@pytest.mark.parametrize("kind", READS)
+@pytest.mark.asyncio
+async def test_a_page_elsewhere_that_asks_for_the_credential_says_it_was_withheld(
+    hosts, kind, place, status
+):
+    read, first = READS[kind]
+    body, headers = first(f"{place}/p?p=2")
+    _refusing_elsewhere(hosts, httpx.Response(200, json=body, headers=headers), status)
+    with pytest.raises(Exception, match=str(status)) as refused:
+        await read(CREDENTIALS)
+    _says_withheld(refused.value, place, fixed=kind == "purview")  # one public address
+    assert hosts.carried() == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("place", "status", "headers"),
+    [(HOME, 401, CREDENTIALS), (AWAY[0], 400, CREDENTIALS), (AWAY[0], 401, {})],
+)
+@pytest.mark.parametrize("kind", READS)
+@pytest.mark.asyncio
+async def test_a_page_refused_for_another_reason_says_nothing_of_a_credential(
+    hosts, kind, place, status, headers
+):
+    """At the source's own server, for another status, and where the source has no credential."""
+    read, first = READS[kind]
+    body, answered = first(f"{place}/p?p=2")
+    _refusing_elsewhere(hosts, httpx.Response(200, json=body, headers=answered), status)
+    with pytest.raises(Exception, match=str(status)) as refused:
+        await read(headers)
+    assert "withheld" not in str(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_a_publish_names_the_credential_withheld_from_a_page_elsewhere(hosts):
+    """The publish's report words a refusal itself, from the answer: what was withheld is in it."""
+    from provisa.api.metadata_export import purview
+
+    page = {"value": [], "nextLink": f"{AWAY[0]}/terms?p=2"}
+    _refusing_elsewhere(hosts, httpx.Response(200, json=page), 401)
+    with pytest.raises(httpx.HTTPStatusError) as refused:
+        await _read_unified_catalog(CREDENTIALS)
+    said = purview._refusal(refused.value)
+    assert said.startswith("HTTP 401: ") and "sign in" in said and "was withheld" in said
+
+
+def test_a_release_asset_refused_where_it_is_redirected_says_nothing_of_a_credential(
+    hosts, monkeypatch
+):
+    from provisa.runtime_deps import github_release as gh
+
+    monkeypatch.setenv("GITHUB_TOKEN", "value-1")
+    asset = "https://api.github.com/asset/1"
+    monkeypatch.setattr(gh, "_listings", {("o/r", "v1"): {"a": asset}})
+    hosts.answer = lambda request: (
+        httpx.Response(302, headers={"location": f"{AWAY[0]}/signed"})
+        if request.url.host == "api.github.com"
+        else httpx.Response(403)
+    )
+    with (
+        pytest.raises(gh.ReleaseAssetHTTPError, match="403") as refused,
+        gh._open(gh.ReleaseAsset("o/r", "v1", "a")),
+    ):
+        pass
+    assert "withheld" not in str(refused.value)
+
+
+def test_a_drive_folders_next_page_elsewhere_says_the_credential_was_withheld(hosts):
+    from provisa.file_source.cloud_drive import OneDriveFileSystem
+
+    drive = OneDriveFileSystem(token=lambda: "value-1", client=httpx.Client())
+    page = {"value": [], "@odata.nextLink": f"{AWAY[0]}/v1.0/children?p=2"}
+    _refusing_elsewhere(hosts, httpx.Response(200, json=page), 401)
+    with pytest.raises(httpx.HTTPStatusError, match="was withheld") as refused:
+        list(drive._children("ana@contoso.com/Reports"))
+    assert AWAY[0] in str(refused.value) and "https://graph.microsoft.com" in str(refused.value)
+
+
+def test_a_release_asset_elsewhere_says_the_credential_was_withheld(hosts, monkeypatch):
+    from provisa.runtime_deps import github_release as gh
+
+    monkeypatch.setenv("GITHUB_TOKEN", "value-1")
+    monkeypatch.setattr(gh, "_listings", {("o/r", "v1"): {"a": f"{AWAY[0]}/asset/1"}})
+    hosts.answer = lambda _request: httpx.Response(401)
+    with (
+        pytest.raises(gh.ReleaseAssetHTTPError, match="was withheld"),
+        gh._open(gh.ReleaseAsset("o/r", "v1", "a")),
+    ):
+        pass
+    assert hosts.carried() == [False]
+
+
+@pytest.mark.parametrize("place", [HOME, AWAY[0]])
+def test_a_package_file_elsewhere_says_the_credential_was_withheld(hosts, monkeypatch, place):
+    from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.install import get_answered, http_get
+
+    def fetched(url, *, headers, **_given):
+        return httpx.Client().get(url, headers=headers)  # in-process: the fixture's client
+
+    monkeypatch.setattr(httpx, "get", fetched)
+    hosts.answer = lambda _request: httpx.Response(401)
+    with pytest.raises(BundleRefused, match="HTTP 401") as refused:
+        get_answered(http_get, f"{HOME}/index", f"{place}/p.whl", CREDENTIALS, None)
+    assert refused.value.code == "codesource.fetch_failed"
+    if place == HOME:
+        assert "withheld" not in str(refused.value)
+    else:
+        _says_withheld(refused.value, place)
+
+
 # -- registries -------------------------------------------------------------------------------------
 
 
@@ -421,8 +685,9 @@ def test_an_image_upload_elsewhere_is_sent_without_the_sign_in(hosts, place):
 
     _signed_in(hosts, f"{place}/v2/up/1")
     registry = Registry("api.source.test", "bot", "value-1")
-    with pytest.raises(ImageRefused, match="HTTP 401"):
+    with pytest.raises(ImageRefused, match="HTTP 401") as refused:
         registry._push("r", "t", [("sha256:0", b"layer")], b"{}")
+    _says_withheld(refused.value, place)
     assert _elsewhere(hosts) == [False]
 
 
@@ -432,8 +697,9 @@ def test_a_demo_bundle_upload_elsewhere_is_sent_without_the_sign_in(hosts, place
 
     _signed_in(hosts, f"{place}/up/1")
     registry = Registry(f"{HOME}/acme", credentials=("bot", "value-1"))
-    with pytest.raises(BundleError):
+    with pytest.raises(BundleError, match="HTTP 401") as refused:
         registry._put_blob("d", b"layer")
+    _says_withheld(refused.value, place)
     assert _elsewhere(hosts) == [False]
 
 
@@ -462,8 +728,8 @@ def test_a_registrys_sign_in_stays_on_tls_and_follows_no_redirect(hosts, kind):
             Bundles(f"{HOME}/acme", credentials=("bot", "value-1")).exists("d", "t")
 
     refused = ImageRefused if kind == "image" else BundleError
-    _signed_in(hosts, "", realm="http://auth.source.test/token")
-    with pytest.raises(refused, match="http://auth.source.test/token"):
+    _signed_in(hosts, "", realm="http://bot:pw-9@auth.source.test/token?a=1&api_key=pw-9")
+    with pytest.raises(refused, match=r"http://auth\.source\.test/token\?a=1$"):
         sign_in()
     assert {r.url.host for r in hosts.requests} == {"api.source.test"}
 
