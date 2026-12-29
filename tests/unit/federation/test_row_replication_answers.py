@@ -37,6 +37,8 @@ from tests.bound_statements import Binds
 pytestmark = pytest.mark.unit
 
 _REPLICA = replica_table_name("shop", "sales", "orders")
+_ITEMS_REPLICA = replica_table_name("shop", "sales", "items")
+_ITEMS = [(1, 42), (2, 43), (3, 43), (4, 44), (5, 50)]
 _ORDERS = [(42, 5, 10), (43, 5, 200), (44, 5, 300), (50, 6, 20), (51, 6, 400)]
 
 
@@ -103,6 +105,8 @@ class _Shop:
             "CREATE TABLE sales.orders (id INTEGER, customer_id INTEGER, amount INTEGER)"
         )
         self.source_db.executemany("INSERT INTO sales.orders VALUES (?, ?, ?)", _ORDERS)
+        self.source_db.execute("CREATE TABLE sales.items (id INTEGER, order_id INTEGER)")
+        self.source_db.executemany("INSERT INTO sales.items VALUES (?, ?)", _ITEMS)
         store.execute(f"CREATE TABLE {store.name('customers')} (id INTEGER, name VARCHAR(9))")
         store.execute(
             f"INSERT INTO {store.name('customers')} VALUES (5, 'five'), (6, 'six'), (7, 'seven')"
@@ -121,13 +125,27 @@ class _Shop:
                 Column(name="amount", visible_to=["r"], data_type="integer"),
             ],
         )
+        self.items = Table(
+            source_id="shop",
+            domain_id="d",
+            schema_name="sales",
+            table_name="items",
+            row_materialize=True,
+            cache_ttl=300,
+            columns=[
+                Column(name="id", visible_to=["r"], data_type="integer", is_primary_key=True),
+                Column(name="order_id", visible_to=["r"], data_type="integer"),
+            ],
+        )
 
         async def _after_swap(_state):
             return None
 
         backend = SimpleNamespace(
             dialect=store.dialect,
-            replica_address=lambda _state, **_k: ReplicaAddress("main", _REPLICA),
+            replica_address=lambda _state, *, table_name, **_k: ReplicaAddress(
+                "main", replica_table_name("shop", "sales", table_name)
+            ),
             after_replica_swap=_after_swap,
             _runtime_for=lambda _state: store.runtime,
         )
@@ -161,15 +179,15 @@ class _Shop:
             return [shop.source]
 
         async def _tables(_state, *_a):
-            return [shop.table]
+            return [shop.table, shop.items]
 
-        async def _load_keys(_loader, _source, _table, columns, keys, **_k):
+        async def _load_keys(_loader, _source, table, columns, keys, **_k):
             shop.fetches.append(f"{columns} {sorted(keys)}")
             wanted = " OR ".join(
                 "(" + " AND ".join(f"{c} = {v}" for c, v in zip(columns, key, strict=True)) + ")"
                 for key in keys
             )
-            return shop.rows_of(f"SELECT * FROM sales.orders WHERE {wanted}")
+            return shop.rows_of(f"SELECT * FROM sales.{table.table_name} WHERE {wanted}")
 
         class _Reader:
             def __init__(self, open_stream, columns):
@@ -212,6 +230,9 @@ class _Shop:
             f"JOIN {self.store.name(_REPLICA)} AS o ON o.customer_id = c.id "
             f"{then} WHERE {where} {tail}"
         )
+        return await self.answered(sql)
+
+    async def answered(self, sql: str) -> list[int]:
         tree = sqlglot.parse_one(sql, read=self.store.dialect)
         await qr.pushdown_row_materialize(self.state, tree, reader_role=None)
         return [r[0] for r in self.store.execute(tree.sql(dialect=self.store.dialect))[1]]
@@ -326,6 +347,21 @@ async def test_a_limit_does_not_hide_the_keys_to_fetch(shop):
 async def test_a_join_after_the_row_level_table_does_not_hide_the_keys_to_fetch(shop):
     after = f"JOIN {shop.store.name('customers')} AS n ON n.id = o.customer_id"
     assert await shop.joined("c.id = 5", then=after) == [42, 43, 44]
+
+
+@pytest.mark.parametrize("between", ["", "JOIN {customers} AS n ON n.id = o.customer_id "])
+async def test_one_cached_order_does_not_stand_for_the_others_items(shop, between):
+    """A row-level table joined to another: while the first is not whole, the rows of it that are
+    cached give some of the second's keys, not all of them."""
+    assert await shop.by_key(42) == [42]
+    sql = (
+        f"SELECT i.id FROM {shop.store.name('customers')} AS c "
+        f"JOIN {shop.store.name(_REPLICA)} AS o ON o.customer_id = c.id "
+        + between.format(customers=shop.store.name("customers"))
+        + f"JOIN {shop.store.name(_ITEMS_REPLICA)} AS i ON i.order_id = o.id "
+        "WHERE c.id = 5 ORDER BY i.id"
+    )
+    assert await shop.answered(sql) == [1, 2, 3, 4]
 
 
 async def test_a_condition_on_the_join_column_narrows_the_keys_asked_for(shop):

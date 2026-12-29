@@ -137,6 +137,8 @@ def test_a_filter_s_rows_are_replaced_and_its_fetch_recorded_in_one_transaction(
     )
     assert at == {"h1": datetime(2026, 10, 5, 12, 0, 0)}
     assert filter_record_table("orders") == "orders__filters"
+    longest = "r" * 63  # PostgreSQL's identifier limit, which cuts a longer name to this one
+    assert len(filter_record_table(longest)) <= 63 and filter_record_table(longest) != longest
 
 
 def test_a_filter_no_row_matches_any_more_clears_its_rows(tmp_path):
