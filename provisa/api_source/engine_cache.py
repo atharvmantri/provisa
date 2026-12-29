@@ -42,6 +42,7 @@ from typing import Any
 import sqlglot
 import sqlglot.expressions as exp
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.executor.session import write_table
 from provisa.security.source_errors import source_errors
 
 log = logging.getLogger(__name__)
@@ -491,8 +492,7 @@ def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
     else:
         create_sql = f"CREATE TABLE IF NOT EXISTS {ref} ({col_defs})"
     try:
-        conn.execute(create_sql)
-        conn.fetchall()
+        write_table(conn, loc.schema, table_name, create_sql)
     except Exception as create_exc:
         if "NOT_SUPPORTED" not in str(create_exc):
             raise
@@ -523,24 +523,29 @@ def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
                     "(" + ", ".join(_literal(_cell(r.get(c)), dialect) for c in col_names) + ")"
                     for r in batch
                 )
-                conn.execute(f"INSERT INTO {ref} ({col_list}) VALUES {vals}")
+                write_table(
+                    conn,
+                    loc.schema,
+                    table_name,
+                    f"INSERT INTO {ref} ({col_list}) VALUES {vals}",
+                )
             else:
                 row_marks = "(" + ", ".join([placeholder] * len(col_names)) + ")"
-                conn.execute(
+                write_table(
+                    conn,
+                    loc.schema,
+                    table_name,
                     f"INSERT INTO {ref} ({col_list}) VALUES " + ", ".join([row_marks] * len(batch)),
                     [_cell(r.get(c)) for r in batch for c in col_names],
                 )
-            conn.fetchall()
 
     try:
         _do_inserts()
     except Exception as exc:
         if "TYPE_MISMATCH" in str(exc):
             # Stale cache table has wrong schema — drop and recreate
-            conn.execute(f"DROP TABLE IF EXISTS {ref}")
-            conn.fetchall()
-            conn.execute(create_sql.replace("IF NOT EXISTS ", ""))
-            conn.fetchall()
+            write_table(conn, loc.schema, table_name, f"DROP TABLE IF EXISTS {ref}")
+            write_table(conn, loc.schema, table_name, create_sql.replace("IF NOT EXISTS ", ""))
             _do_inserts()
         else:
             raise
@@ -707,8 +712,12 @@ async def drop_cache_table(  # REQ-318, REQ-309, REQ-327
     _TABLE_EXISTS_CACHE.pop((loc.catalog, loc.schema, table_name), None)
     try:
         with engine.isolated_sync() as conn:
-            conn.execute(f"DROP TABLE IF EXISTS {_table_ref(loc, table_name, conn.dialect)}")
-            conn.fetchall()
+            write_table(
+                conn,
+                loc.schema,
+                table_name,
+                f"DROP TABLE IF EXISTS {_table_ref(loc, table_name, conn.dialect)}",
+            )
         log.info("[API CACHE] dropped %s after TTL=%ds", table_name, ttl)
     except Exception as exc:
         # Post-answer housekeeping on a background worker: the table's TTL has passed, no read

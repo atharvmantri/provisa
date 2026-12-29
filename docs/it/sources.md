@@ -1903,7 +1903,7 @@ Le query Cypher devono usare accessi alle proprietà nella clausola `RETURN` (`R
 
 Dichiara un'origine `neo4j` e le sue tabelle in YAML. Ogni tabella richiede un `query_template` (il Cypher che produce le sue righe) e colonne tipizzate. La chiave `query_template` non è valida sotto nessun altro tipo di origine.
 
-Un'origine richiede `host`, `port` e `database`. Le righe vengono recuperate con un POST di `{"statements": [{"statement": <cypher>}]}` a `/db/<database>/tx/commit` (l'API delle transazioni HTTP di Neo4j). Una risposta con un elenco `errors` non vuoto viene trattata come query fallita, non come risultato vuoto.
+Un'origine richiede `host`, `port` e `database`. Impostate `federation_hints: {use_https: "true"}` per raggiungerla tramite HTTPS; se omesso, le richieste e le credenziali che trasportano viaggiano su http non cifrato. Le righe vengono recuperate con un POST di `{"statements": [{"statement": <cypher>}]}` a `/db/<database>/tx/commit` (l'API delle transazioni HTTP di Neo4j). Una risposta con un elenco `errors` non vuoto viene trattata come query fallita, non come risultato vuoto.
 
 Ogni colonna richiede `data_type`. Il loader mappa i tipi di config al tipo di colonna API usato al momento della query:
 

@@ -237,6 +237,7 @@ export function SchemaDiscovery({
           <Group gap="xs">
             {DISCOVERABLE_TYPES.has(sourceType) && (
               <Button
+                data-changes="false"
                 variant="default"
                 onClick={() => void handleDiscover()}
                 loading={loading}
