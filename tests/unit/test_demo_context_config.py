@@ -17,6 +17,9 @@ as a restart reloads it."""
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
+
 import pytest
 from sqlalchemy import select
 
@@ -113,3 +116,44 @@ async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
     assert {(r.name, r.of) for r in kinds} >= {
         (t, "party") for t in ("customer", "vet", "employee")
     }
+
+
+#: Each term edge beyond the parts and kinds, as the glossary reads it (TERM_EDGE_MEANINGS).
+_MORE_EDGES = {
+    ("veterinarian", "SYNONYM_OF", "vet"),
+    ("animal breed", "VALID_VALUE_OF", "breed"),
+    ("adoption rate", "DERIVED_FROM", "inquiry"),
+}
+
+
+async def test_the_demo_s_terms_are_joined_by_more_than_parts_and_kinds(loaded):
+    """REQ-2281, REQ-2371: a synonym, a valid value and a derivation, each confirmed, between
+    approved terms that reach data, so none leaves a term a steward has to look at."""
+    from provisa.core.glossary_findings import FINDERS
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with loaded.acquire() as conn:
+        terms = {t["id"]: t for t in await glossary_repo.list_terms(conn)}
+        name = {i: t["name"] for i, t in terms.items()}
+        edges = {(name[a], rel, name[b]) for a, b, rel in await glossary_repo.term_edges(conn)}
+        found = {(name[i], kind) for kind, finder in FINDERS.items() for i in await finder(conn)}
+        refs = {
+            (name[i], ref["column"])
+            for i in terms
+            for ref in await glossary_repo.term_column_refs(conn, i)
+        }
+    assert edges >= _MORE_EDGES, (sorted(edges), sorted(refs), sorted(found))
+    joined = {end for a, _, b in _MORE_EDGES for end in (a, b)}
+    held = {t["name"]: (t["approved"], t["grounding"]) for t in terms.values()}
+    assert {n: held[n] for n in joined} == dict.fromkeys(joined, (True, "grounded"))
+    assert {f for f in found if f[0] in joined} == set()
+    # The value is one of the values of the column the broader term means (REQ-2371, a lookup).
+    assert ("breed", "pet-store.pets.breed_name") in refs, sorted(refs)
+
+
+def test_every_pet_s_breed_is_one_of_the_shelter_s_animal_breeds():
+    from demo.graphql_server import server as shelter
+
+    with contextlib.closing(sqlite3.connect(_REPO / "demo/files/pet_store.sqlite")) as held:
+        breeds = {b for (b,) in held.execute("SELECT DISTINCT breed_name FROM pets")}
+    assert breeds and breeds <= {b["name"] for b in shelter._BREEDS}
