@@ -4,7 +4,7 @@ L'ontologie est un vocabulaire vivant posé sur votre modèle de données. Chaqu
 
 C'est un graphe de concepts, de leurs définitions et des relations entre eux. Provisa le relie aux tables et aux colonnes qui contiennent les valeurs, ce qui lui permet de répondre à des questions sur vos données. Un terme est un brouillon jusqu'à ce qu'un intendant l'approuve, et le fait qu'il atteigne ou non des données se déduit du graphe. L'ontologie est distincte des métriques : un terme dit ce qu'est un concept, une métrique dit comment un nombre se calcule.
 
-Ce vocabulaire partagé relie le langage métier aux données physiques. Un agent IA qui sait que « customer » désigne chaque colonne portant un identifiant client n'a pas à deviner laquelle de `cust_id`, `customerId` et `CUSTOMER_KEY` est la bonne. Toutes se résolvent dans le même terme, et le terme porte la définition.
+Ce vocabulaire partagé relie le langage métier aux données physiques. Un client IA qui sait que « customer » désigne chaque colonne portant un identifiant client n'a pas à deviner laquelle de `cust_id`, `customerId` et `CUSTOMER_KEY` est la bonne. Toutes se résolvent dans le même terme, et le terme porte la définition.
 
 ## Classes, propriétés et concepts {: #classes-properties-and-concepts }
 
@@ -291,7 +291,7 @@ L'ensemble générique couvre les noms d'attributs (`name`, `date`, `status`, `t
 
 Un terme dérivé suit le **nom métier** de la colonne : son alias quand le modélisateur en a défini un, et son nom physique sinon. Quand `usr_nm` a l'alias `user name`, le terme dérivé est `user name`, là où le développement de `usr_nm` aurait pu donner `user number`.
 
-Donner un alias à une colonne est la correction la plus forte. Un alias se propage à chaque surface qui lit la colonne (SQL, GraphQL, agents IA, le catalogue), si bien que le modèle se décrit correctement partout. Renommer le terme corrige une entrée de catalogue et laisse la colonne affichée `usr_nm` pour le lecteur suivant. Donnez d'abord un alias à la colonne, et ne renommez le terme que lorsque le nom de la colonne est juste et que le vocabulaire ne l'est pas.
+Donner un alias à une colonne est la correction la plus forte. Un alias se propage à chaque surface qui lit la colonne (SQL, GraphQL, clients IA, le catalogue), si bien que le modèle se décrit correctement partout. Renommer le terme corrige une entrée de catalogue et laisse la colonne affichée `usr_nm` pour le lecteur suivant. Donnez d'abord un alias à la colonne, et ne renommez le terme que lorsque le nom de la colonne est juste et que le vocabulaire ne l'est pas.
 
 Changer l'alias d'une colonne redérive son terme en brouillon, si bien que l'ontologie suit le modèle et ne demande jamais deux fois la même correction. Dès qu'un curateur a ajouté à un terme une définition, une relation, un expert ou une étiquette, une modification d'alias laisse la colonne où elle est, car ce travail appartient au curateur et il reste.
 
@@ -303,9 +303,9 @@ Sans cette coupe, `user_by_name` proposerait une classe `user name` qui entrerai
 
 ## Pourquoi l'approbation et l'ancrage comptent {: #why-approval-and-grounding-matter }
 
-Les agents et autres automatismes trouvent les données sur lesquelles ils travaillent par l'ontologie, et ils la citent. Un agent part d'un terme qu'une personne a approuvé. Il suit un chemin jusqu'à des données dont il voit la fiabilité, ancrées ou encore en attente d'une approbation. Il arrive à des tables et des colonnes qu'il lit sous les droits, les règles de lignes et les masques de son rôle. Chaque étape de ce chemin a un nom qu'un agent peut mettre dans une citation.
+L'IA et les autres automatismes trouvent les données sur lesquelles ils travaillent par l'ontologie, et ils la citent. L'IA part d'un terme qu'une personne a approuvé. Il suit un chemin jusqu'à des données dont il voit la fiabilité, ancrées ou encore en attente d'une approbation. Il arrive à des tables et des colonnes qu'il lit sous les droits, les règles de lignes et les masques de son rôle. Chaque étape de ce chemin a un nom que l'IA peut mettre dans une citation.
 
-Deux faits sur un terme décident donc de ce qu'un agent peut en faire. Les personnes fixent son **statut**. Provisa calcule son **ancrage**. La page les montre sous forme de deux puces distinctes, et vous filtrez sur chacune.
+Deux faits sur un terme décident donc de ce que l'IA peut en faire. Les personnes fixent son **statut**. Provisa calcule son **ancrage**. La page les montre sous forme de deux puces distinctes, et vous filtrez sur chacune.
 
 ## Statut {: #status }
 
@@ -342,17 +342,17 @@ Quelques cas découlent directement de la règle :
 - Un second chemin propre suffit. Un brouillon à côté ne change rien.
 - Les termes obsolètes et retirés rompent la chaîne. Un terme dont le seul chemin passait par l'un d'eux cesse d'être ancré, et ses puces et filtres le disent.
 
-## Ce que voit un agent {: #what-an-agent-sees }
+## Ce que voit l'IA {: #what-an-agent-sees }
 
-La recherche de termes MCP, le vocabulaire de SPARQL et toutes les autres surfaces destinées aux agents montrent à un agent la même partie de l'ontologie :
+La recherche de termes MCP, le vocabulaire de SPARQL et toutes les autres surfaces destinées à l'IA lui montrent la même partie de l'ontologie :
 
 - un terme approuvé sur un chemin vers des données ;
 - un terme en brouillon défini sur un chemin vers des données qui contient au moins un terme approuvé, marqué brouillon ;
 - un terme non défini sur un tel chemin uniquement comme étape anonyme, sans nom ni définition. Chaque étape reste distincte, si bien que la forme du chemin ne change pas.
 
-Rien d'autre n'atteint un agent. Une chaîne sans terme approuvé reste cachée, tout comme les termes qui n'atteignent aucune donnée et les termes obsolètes ou retirés. Les personnes voient chaque terme sur la page Ontologie, avec son statut et son ancrage.
+Rien d'autre n'atteint l'IA. Une chaîne sans terme approuvé reste cachée, tout comme les termes qui n'atteignent aucune donnée et les termes obsolètes ou retirés. Les personnes voient chaque terme sur la page Ontologie, avec son statut et son ancrage.
 
-Chaque résultat de recherche porte le statut et l'ancrage du terme, ses colonnes et tables, ses experts et ses chemins vers les données. Chaque étape d'un chemin est un terme nommé ou une étape anonyme, et l'extrémité des données liste ce à quoi elle est liée. C'est ce chemin qu'un agent suit et cite.
+Chaque résultat de recherche porte le statut et l'ancrage du terme, ses colonnes et tables, ses experts et ses chemins vers les données. Chaque étape d'un chemin est un terme nommé ou une étape anonyme, et l'extrémité des données liste ce à quoi elle est liée. C'est ce chemin que l'IA suit et cite.
 
 ### Marquer un terme obsolète {: #deprecating-a-term }
 
@@ -421,7 +421,7 @@ Les arêtes résident dans une table associative déclarée comme relation de jo
 
 ## Construire un glossaire qui ancre {: #building-a-glossary-that-grounds }
 
-Un terme n'aide un agent que s'il est ancré, c'est-à-dire si un chemin de relations mène de lui à une colonne ou à une table. Les agents ne voient que les termes situés sur de tels chemins, comme le décrit [Ce que voit un agent](#what-an-agent-sees). Un terme ancré vous dit où vivent ses données. Un terme non ancré nomme une idée et vous laisse trouver les données vous-même.
+Un terme n'aide l'IA que s'il est ancré, c'est-à-dire si un chemin de relations mène de lui à une colonne ou à une table. L'IA ne voit que les termes situés sur de tels chemins, comme le décrit [Ce que voit l'IA](#what-an-agent-sees). Un terme ancré vous dit où vivent ses données. Un terme non ancré nomme une idée et vous laisse trouver les données vous-même.
 
 Les types de relations que vous choisissez décident si ce chemin existe. L'ancrage descend d'un terme plus large vers un terme plus étroit. `revenue` atteint des données parce que `order amount` en fait partie et que `order amount` contient une colonne. Il ne remonte jamais, donc `order amount` ne gagne rien à faire partie de `revenue`.
 
@@ -469,7 +469,7 @@ Parfois, le terme intermédiaire existe déjà et il suffit de changer le type d
 
 ### Préférez la forme la plus étroite {: #prefer-the-tightest-shape }
 
-Plus le nouveau terme est large, moins son ancrage renseigne le lecteur. Fête relie le gâteau et les bougies aussi sûrement que décoration de gâteau. Mais un pivot aussi large se trouve aussi au-dessus de la liste des invités, du lieu et de la musique, si bien que son ancrage ne dit plus quelles données répondent à une question sur les bougies. Décoration de gâteau donne à un agent un chemin court vers les bonnes colonnes. Fête lui donne un long chemin vers beaucoup d'entre elles.
+Plus le nouveau terme est large, moins son ancrage renseigne le lecteur. Fête relie le gâteau et les bougies aussi sûrement que décoration de gâteau. Mais un pivot aussi large se trouve aussi au-dessus de la liste des invités, du lieu et de la musique, si bien que son ancrage ne dit plus quelles données répondent à une question sur les bougies. Décoration de gâteau donne à l'IA un chemin court vers les bonnes colonnes. Fête lui donne un long chemin vers beaucoup d'entre elles.
 
 Commencez par le type de composant et ne descendez dans la liste que lorsqu'une forme plus étroite ne convient pas. Utilisez un genre commun ou une énumération commune quand la paire ne partage rien de plus étroit.
 
@@ -496,7 +496,7 @@ L'assistant relie des termes qui existent déjà, et il n'ajoute jamais de terme
 Le rapport **Ontology quality** mesure le glossaire à partir du modèle, par domaine et par intendant. Ouvrez-le dans le [visualiseur de rapports](admin.md#reports-viewer). Il indique :
 
 - la part des termes en service qui sont ancrés, les termes entièrement ancrés et ceux en attente d'approbation étant comptés à part ;
-- la part des termes approuvés et ancrés, c'est-à-dire ceux qu'un agent peut utiliser ;
+- la part des termes approuvés et ancrés, c'est-à-dire ceux que l'IA peut utiliser ;
 - les espaces réservés non résolus, c'est-à-dire les liens Lié à et les termes dont les seuls liens sont Lié à ;
 - la précision de l'ancrage, en nombre d'étapes de chaque terme jusqu'aux données et en nombre de chemins qui passent par un terme pivot large ;
 - les termes ancrés uniquement par des brouillons, chacun avec le terme dont l'approbation l'ancrerait entièrement ;
@@ -511,7 +511,7 @@ La dérive s'affiche sous le rapport et est calculée à partir de l'historique 
 
 Un concept n'a ni colonnes ni tables propres. Utilisez-en un pour une idée métier qui couvre plusieurs termes concrets, puis reliez-le aux termes qui contiennent des données. `revenue`, par exemple, pourrait être un concept, avec des arêtes `PART_OF` depuis `order amount`, `adjustment amount` et `refund amount`.
 
-Un concept qui ne peut atteindre aucune colonne ni aucune table par le graphe de relations ne désigne aucune donnée. Il n'apparaît ni dans la recherche de termes des agents ni dans l'export de métadonnées, et **À examiner** le liste comme *aucune donnée*. Les domaines ne s'appliquent qu'à un concept. Tout autre terme tient ses domaines des tables qu'il ancre ou des colonnes qu'il contient.
+Un concept qui ne peut atteindre aucune colonne ni aucune table par le graphe de relations ne désigne aucune donnée. Il n'apparaît ni dans la recherche de termes de l'IA ni dans l'export de métadonnées, et **À examiner** le liste comme *aucune donnée*. Les domaines ne s'appliquent qu'à un concept. Tout autre terme tient ses domaines des tables qu'il ancre ou des colonnes qu'il contient.
 
 ## Les PII sur le sens {: #pii-on-meanings }
 
@@ -542,7 +542,7 @@ Une colonne qui garde l'étiquette par sa propre marque n'a besoin d'aucune conf
 
 ## À examiner {: #to-review }
 
-L'ontologie signale ce qui demande votre attention sous forme de constats. Un terme ayant un constat est **À examiner**, et la liste des termes filtre dessus. Un simple brouillon n'est pas un constat ; les brouillons sont l'état ordinaire de l'ontologie. Un terme qui n'atteint des données que par des brouillons en est un, car une seule approbation le mettrait devant les agents.
+L'ontologie signale ce qui demande votre attention sous forme de constats. Un terme ayant un constat est **À examiner**, et la liste des termes filtre dessus. Un simple brouillon n'est pas un constat ; les brouillons sont l'état ordinaire de l'ontologie. Un terme qui n'atteint des données que par des brouillons en est un, car une seule approbation le mettrait devant l'IA.
 
 | Constat | Ce qu'il signifie | La correction |
 | --- | --- | --- |
@@ -551,7 +551,7 @@ L'ontologie signale ce qui demande votre attention sous forme de constats. Un te
 | Étiquette sur le mauvais type | Un terme qui n'est pas une propriété porte une étiquette que seule une propriété transmet aux colonnes. | Retirez l'étiquette. |
 | Retrait bloqué | Un terme obsolète a dépassé sa date de retrait prévue mais contient encore des colonnes ou des tables. | Retirez-le avec un successeur. |
 | Aucune donnée | Un concept en brouillon n'atteint aucune donnée. | Reliez-le à un terme qui contient des données. |
-| Approuvé, non ancré | Un terme approuvé n'atteint aucune donnée, donc aucun agent ne le voit. | Reliez-le à un terme qui contient des données. |
+| Approuvé, non ancré | Un terme approuvé n'atteint aucune donnée, donc l'IA ne le voit pas. | Reliez-le à un terme qui contient des données. |
 | Ancré · chemin en attente d'approbation | Chaque chemin vers les données passe par un brouillon. Le constat nomme le brouillon dont l'approbation ancre le terme. | Ouvrez ce terme et approuvez-le. |
 
 Les constats signalent ; ils ne changent rien tant que vous n'agissez pas.
@@ -601,13 +601,13 @@ Le panneau montre le rôle, le statut et l'ancrage du terme. Pour une propriét�
 
 ### Récapitulatif d'intendance {: #stewardship-summary }
 
-Le récapitulatif d'intendance se trouve en haut de **Contexte**, puis **Santé du contexte**. Il comporte trois listes : les termes que les agents peuvent voir, les termes ⏚ atténués qui attendent chacun une approbation, avec le terme à approuver, et les termes approuvés qui n'atteignent aucune donnée. Chaque liste a son propre filtre, et chaque terme renvoie à son panneau sur la page Ontologie.
+Le récapitulatif d'intendance se trouve en haut de **Contexte**, puis **Santé du contexte**. Il comporte trois listes : les termes que l'IA peut voir, les termes ⏚ atténués qui attendent chacun une approbation, avec le terme à approuver, et les termes approuvés qui n'atteignent aucune donnée. Chaque liste a son propre filtre, et chaque terme renvoie à son panneau sur la page Ontologie.
 
 **Approuver les brouillons définis et ancrés** liste chaque brouillon qui a une définition et est ancré ; décochez ceux dont la définition n'est pas juste, et approuvez les autres ensemble. Il vous faut la capacité `glossary_rw` pour voir le bouton.
 
 ### Voir l'impact d'abord {: #seeing-the-impact-first }
 
-Approuver, retirer et lier un terme changent chacun ce qui atteint les données. Avant chacune de ces actions, la page montre ce que l'action changerait : combien de termes deviennent ancrés, ⏚ atténués ou non ancrés, et vers combien de tables les agents gagnent ou perdent un chemin. Par exemple, « Approuver region ancre 3 termes et donne aux agents un chemin vers 2 tables de plus ». **Approuver** ouvre l'aperçu avec son bouton de confirmation, **Retirer** le montre sous le successeur que vous choisissez, et ancrer une table dans le formulaire de modification le montre sous la table avant que vous enregistriez.
+Approuver, retirer et lier un terme changent chacun ce qui atteint les données. Avant chacune de ces actions, la page montre ce que l'action changerait : combien de termes deviennent ancrés, ⏚ atténués ou non ancrés, et vers combien de tables l'IA gagne ou perd un chemin. Par exemple, « Approuver region ancre 3 termes et donne à l'IA un chemin vers 2 tables de plus ». **Approuver** ouvre l'aperçu avec son bouton de confirmation, **Retirer** le montre sous le successeur que vous choisissez, et ancrer une table dans le formulaire de modification le montre sous la table avant que vous enregistriez.
 
 **Modifier** ouvre le terme entier dans un seul formulaire. Enregistrer applique toutes les modifications ensemble.
 

@@ -4,7 +4,7 @@ Die Ontologie ist ein lebendiges Vokabular über Ihrem Datenmodell. Jede physisc
 
 Sie ist ein Graph aus Konzepten, ihren Definitionen und den Beziehungen zwischen ihnen. Provisa bildet ihn auf die Tabellen und Spalten ab, die die Werte enthalten, und kann deshalb Fragen zu Ihren Daten beantworten. Ein Begriff ist ein Entwurf, bis ein Steward ihn freigibt, und ob er Daten erreicht, wird aus dem Graphen ermittelt. Die Ontologie ist von den Metriken getrennt. Ein Begriff sagt, was ein Konzept ist, und eine Metrik sagt, wie eine Zahl berechnet wird.
 
-Dieses gemeinsame Vokabular verbindet die Sprache des Fachbereichs mit den physischen Daten. Ein KI-Agent, der weiß, dass „customer“ jede Spalte mit einer Kundenkennung bezeichnet, muss nicht raten, welche von `cust_id`, `customerId` und `CUSTOMER_KEY` die richtige ist. Alle lösen sich zum selben Begriff auf, und der Begriff trägt die Definition.
+Dieses gemeinsame Vokabular verbindet die Sprache des Fachbereichs mit den physischen Daten. Ein KI-Client, der weiß, dass „customer“ jede Spalte mit einer Kundenkennung bezeichnet, muss nicht raten, welche von `cust_id`, `customerId` und `CUSTOMER_KEY` die richtige ist. Alle lösen sich zum selben Begriff auf, und der Begriff trägt die Definition.
 
 ## Klassen, Eigenschaften und Konzepte {: #classes-properties-and-concepts }
 
@@ -291,7 +291,7 @@ Die generische Menge umfasst Attributsubstantive (`name`, `date`, `status`, `typ
 
 Ein abgeleiteter Begriff folgt dem **fachlichen Namen** der Spalte: ihrem Alias, wenn der Modellierer einen gesetzt hat, sonst ihrem physischen Namen. Ist `usr_nm` als `user name` aliasiert, lautet der abgeleitete Begriff `user name`, wo die Auflösung von `usr_nm` vielleicht `user number` ergeben hätte.
 
-Eine Spalte zu aliasieren ist die stärkere Korrektur. Ein Alias gelangt auf jede Oberfläche, die die Spalte liest (SQL, GraphQL, KI-Agenten, der Katalog), sodass sich das Modell überall richtig beschreibt. Den Begriff umzubenennen korrigiert einen Katalogeintrag und lässt die Spalte für den nächsten Leser `usr_nm` heißen. Aliasieren Sie zuerst die Spalte, und benennen Sie den Begriff nur um, wenn der Spaltenname stimmt und das Vokabular nicht.
+Eine Spalte zu aliasieren ist die stärkere Korrektur. Ein Alias gelangt auf jede Oberfläche, die die Spalte liest (SQL, GraphQL, KI-Clients, der Katalog), sodass sich das Modell überall richtig beschreibt. Den Begriff umzubenennen korrigiert einen Katalogeintrag und lässt die Spalte für den nächsten Leser `usr_nm` heißen. Aliasieren Sie zuerst die Spalte, und benennen Sie den Begriff nur um, wenn der Spaltenname stimmt und das Vokabular nicht.
 
 Wird eine Spalte neu aliasiert, wird ihr Entwurfsbegriff neu abgeleitet, sodass die Ontologie dem Modell folgt und nie zweimal um dieselbe Korrektur bittet. Hat ein Kurator einem Begriff eine Definition, eine Beziehung, einen Experten oder ein Tag hinzugefügt, lässt eine Alias-Änderung die Spalte, wo sie ist, denn diese Arbeit gehört dem Kurator und bleibt.
 
@@ -303,9 +303,9 @@ Ohne diesen Schnitt würde `user_by_name` eine Klasse `user name` vorschlagen, d
 
 ## Warum Freigabe und Verankerung zählen {: #why-approval-and-grounding-matter }
 
-Agenten und andere Automatisierung finden die Daten, auf denen sie arbeiten, über die Ontologie, und sie zitieren sie. Ein Agent beginnt bei einem Begriff, den ein Mensch freigegeben hat. Er folgt einem Weg hinunter zu Daten, deren Vertrauenswürdigkeit er sehen kann, verankert oder noch auf eine Freigabe wartend. Er gelangt zu Tabellen und Spalten, die er unter den Berechtigungen, Zeilenregeln und Masken seiner Rolle liest. Jeder Schritt dieses Weges hat einen Namen, den ein Agent in ein Zitat setzen kann.
+KI und andere Automatisierung finden die Daten, auf denen sie arbeiten, über die Ontologie, und sie zitieren sie. KI beginnt bei einem Begriff, den ein Mensch freigegeben hat. Er folgt einem Weg hinunter zu Daten, deren Vertrauenswürdigkeit er sehen kann, verankert oder noch auf eine Freigabe wartend. Er gelangt zu Tabellen und Spalten, die er unter den Berechtigungen, Zeilenregeln und Masken seiner Rolle liest. Jeder Schritt dieses Weges hat einen Namen, den KI in ein Zitat setzen kann.
 
-Zwei Eigenschaften eines Begriffs entscheiden also, was ein Agent mit ihm tun kann. Menschen setzen seinen **Status**. Provisa berechnet seine **Verankerung**. Die Seite zeigt sie als zwei getrennte Chips, und Sie filtern nach jedem.
+Zwei Eigenschaften eines Begriffs entscheiden also, was KI mit ihm tun kann. Menschen setzen seinen **Status**. Provisa berechnet seine **Verankerung**. Die Seite zeigt sie als zwei getrennte Chips, und Sie filtern nach jedem.
 
 ## Status {: #status }
 
@@ -342,17 +342,17 @@ Einige Fälle folgen direkt aus der Regel:
 - Ein zweiter, sauberer Pfad genügt. Ein Entwurf daneben ändert nichts.
 - Veraltete und außer Dienst gestellte Begriffe unterbrechen die Kette. Ein Begriff, dessen einziger Pfad durch einen solchen lief, ist nicht mehr verankert, und seine Chips und Filter sagen das.
 
-## Was ein Agent sieht {: #what-an-agent-sees }
+## Was KI sieht {: #what-an-agent-sees }
 
-Die MCP-Begriffssuche, das Vokabular von SPARQL und jede andere Oberfläche für Agenten zeigen einem Agenten denselben Ausschnitt der Ontologie:
+Die MCP-Begriffssuche, das Vokabular von SPARQL und jede andere Oberfläche für KI zeigen ihr denselben Ausschnitt der Ontologie:
 
 - einen freigegebenen Begriff auf einem Pfad zu Daten;
 - einen definierten Entwurfsbegriff auf einem Pfad zu Daten, der mindestens einen freigegebenen Begriff enthält, als Entwurf markiert;
 - einen undefinierten Begriff auf einem solchen Pfad nur als anonymen Schritt, ohne Namen oder Definition. Jeder Schritt bleibt eigenständig, sodass die Form des Weges unverändert bleibt.
 
-Nichts anderes erreicht einen Agenten. Eine Kette ohne freigegebenen Begriff bleibt verborgen, ebenso Begriffe, die keine Daten erreichen, und veraltete oder außer Dienst gestellte Begriffe. Menschen sehen jeden Begriff auf der Ontologie-Seite, mit seinem Status und seiner Verankerung.
+Nichts anderes erreicht KI. Eine Kette ohne freigegebenen Begriff bleibt verborgen, ebenso Begriffe, die keine Daten erreichen, und veraltete oder außer Dienst gestellte Begriffe. Menschen sehen jeden Begriff auf der Ontologie-Seite, mit seinem Status und seiner Verankerung.
 
-Jedes Suchergebnis trägt Status und Verankerung des Begriffs, seine Spalten und Tabellen, seine Experten und seine Pfade hinunter zu den Daten. Jeder Schritt auf einem Pfad ist ein benannter Begriff oder ein anonymer Schritt, und das Datenende listet, woran es gebunden ist. Diesem Weg folgt ein Agent, und ihn zitiert er.
+Jedes Suchergebnis trägt Status und Verankerung des Begriffs, seine Spalten und Tabellen, seine Experten und seine Pfade hinunter zu den Daten. Jeder Schritt auf einem Pfad ist ein benannter Begriff oder ein anonymer Schritt, und das Datenende listet, woran es gebunden ist. Diesem Weg folgt KI, und ihn zitiert sie.
 
 ### Einen Begriff als veraltet markieren {: #deprecating-a-term }
 
@@ -421,7 +421,7 @@ Die Kanten liegen in einer assoziativen Tabelle, die als Junction-Beziehung dekl
 
 ## Ein Glossar aufbauen, das verankert {: #building-a-glossary-that-grounds }
 
-Ein Begriff hilft einem Agenten nur, wenn er verankert ist, wenn also ein Pfad aus Beziehungen von ihm zu einer Spalte oder Tabelle führt. Agenten sehen nur die Begriffe auf solchen Pfaden, wie [Was ein Agent sieht](#what-an-agent-sees) beschreibt. Ein verankerter Begriff sagt Ihnen, wo seine Daten liegen. Ein nicht verankerter benennt eine Idee und überlässt es Ihnen, die Daten selbst zu finden.
+Ein Begriff hilft KI nur, wenn er verankert ist, wenn also ein Pfad aus Beziehungen von ihm zu einer Spalte oder Tabelle führt. KI sieht nur die Begriffe auf solchen Pfaden, wie [Was KI sieht](#what-an-agent-sees) beschreibt. Ein verankerter Begriff sagt Ihnen, wo seine Daten liegen. Ein nicht verankerter benennt eine Idee und überlässt es Ihnen, die Daten selbst zu finden.
 
 Die Beziehungstypen, die Sie wählen, entscheiden, ob dieser Pfad existiert. Die Verankerung läuft von einem breiteren Begriff hinunter zu einem engeren. `revenue` erreicht Daten, weil `order amount` Teil davon ist und `order amount` eine Spalte hält. Umgekehrt läuft sie nie, also gewinnt `order amount` nichts dadurch, Teil von `revenue` zu sein.
 
@@ -469,7 +469,7 @@ Manchmal existiert der Begriff dazwischen schon, und Sie müssen nur die Typen d
 
 ### Die engste Form bevorzugen {: #prefer-the-tightest-shape }
 
-Je breiter der neue Begriff, desto weniger sagt seine Verankerung einem Leser. Party verbindet Kuchen und Kerzen genauso sicher wie Kuchendekoration. Doch ein so breiter Knoten steht auch über der Gästeliste, dem Veranstaltungsort und der Musik, sodass seine Verankerung nicht mehr sagt, welche Daten eine Frage zu Kerzen beantworten. Kuchendekoration gibt einem Agenten einen kurzen Pfad zu den richtigen Spalten. Party gibt ihm einen langen Pfad zu vielen.
+Je breiter der neue Begriff, desto weniger sagt seine Verankerung einem Leser. Party verbindet Kuchen und Kerzen genauso sicher wie Kuchendekoration. Doch ein so breiter Knoten steht auch über der Gästeliste, dem Veranstaltungsort und der Musik, sodass seine Verankerung nicht mehr sagt, welche Daten eine Frage zu Kerzen beantworten. Kuchendekoration gibt KI einen kurzen Pfad zu den richtigen Spalten. Party gibt ihm einen langen Pfad zu vielen.
 
 Beginnen Sie mit dem Komponententyp und gehen Sie in der Liste nur weiter nach unten, wenn eine engere Form nicht passt. Verwenden Sie eine gemeinsame Gattung oder eine gemeinsame Aufzählung, wenn das Paar nichts Engeres teilt.
 
@@ -496,7 +496,7 @@ Der Assistent verknüpft Begriffe, die bereits existieren, und fügt nie einen B
 Der Bericht **Ontology quality** misst das Glossar aus dem Modell, nach Domäne und nach Steward. Öffnen Sie ihn im [Berichtsbetrachter](admin.md#reports-viewer). Er berichtet:
 
 - den Anteil der Begriffe in Betrieb, die verankert sind, wobei vollständig verankerte und auf Freigabe wartende getrennt gezählt werden;
-- den Anteil der freigegebenen und verankerten Begriffe, also der Begriffe, die ein Agent verwenden darf;
+- den Anteil der freigegebenen und verankerten Begriffe, also der Begriffe, die KI verwenden darf;
 - ungelöste Platzhalter, also Verwandt-mit-Verknüpfungen und die Begriffe, deren einzige Verknüpfungen Verwandt mit sind;
 - die Präzision der Verankerung, als Schritte von jedem Begriff zu den Daten und als Anzahl der Pfade, die durch einen breiten Knotenbegriff laufen;
 - Begriffe, die nur über Entwürfe verankert sind, jeweils mit dem Begriff, dessen Freigabe sie vollständig verankern würde;
@@ -511,7 +511,7 @@ Die Drift wird unter dem Bericht angezeigt und aus der Versionshistorie des Mode
 
 Ein Konzept hat keine eigenen Spalten oder Tabellen. Verwenden Sie eines für eine fachliche Idee, die mehrere konkrete Begriffe umspannt, und verknüpfen Sie es dann mit den Begriffen, die Daten halten. `revenue` könnte zum Beispiel ein Konzept sein, mit `PART_OF`-Kanten von `order amount`, `adjustment amount` und `refund amount`.
 
-Ein Konzept, das über den Beziehungsgraphen keine Spalte und keine Tabelle erreichen kann, bezeichnet keine Daten. Es erscheint nicht in der Begriffssuche für Agenten oder im Metadaten-Export, und **Zu prüfen** listet es als *keine Daten*. Domänen gelten nur für ein Konzept. Jeder andere Begriff übernimmt seine Domänen von den Tabellen, die er verankert, oder den Spalten, die er hält.
+Ein Konzept, das über den Beziehungsgraphen keine Spalte und keine Tabelle erreichen kann, bezeichnet keine Daten. Es erscheint nicht in der Begriffssuche für KI oder im Metadaten-Export, und **Zu prüfen** listet es als *keine Daten*. Domänen gelten nur für ein Konzept. Jeder andere Begriff übernimmt seine Domänen von den Tabellen, die er verankert, oder den Spalten, die er hält.
 
 ## PII nach Bedeutung {: #pii-on-meanings }
 
@@ -542,7 +542,7 @@ Eine Spalte, die das Tag über ihre eigene Markierung behält, braucht keine Bes
 
 ## Zu prüfen {: #to-review }
 
-Die Ontologie meldet, was Ihre Aufmerksamkeit braucht, als Befunde. Ein Begriff mit einem Befund ist **Zu prüfen**, und die Begriffsliste filtert danach. Ein einfacher Entwurf ist kein Befund; Entwürfe sind der gewöhnliche Zustand der Ontologie. Ein Begriff, der Daten nur über Entwürfe erreicht, ist einer, denn eine einzige Freigabe würde ihn vor Agenten bringen.
+Die Ontologie meldet, was Ihre Aufmerksamkeit braucht, als Befunde. Ein Begriff mit einem Befund ist **Zu prüfen**, und die Begriffsliste filtert danach. Ein einfacher Entwurf ist kein Befund; Entwürfe sind der gewöhnliche Zustand der Ontologie. Ein Begriff, der Daten nur über Entwürfe erreicht, ist einer, denn eine einzige Freigabe würde ihn vor KI bringen.
 
 | Befund | Was er bedeutet | Die Lösung |
 | --- | --- | --- |
@@ -551,7 +551,7 @@ Die Ontologie meldet, was Ihre Aufmerksamkeit braucht, als Befunde. Ein Begriff 
 | Tag an falscher Art | Ein Begriff, der keine Eigenschaft ist, trägt ein Tag, das nur eine Eigenschaft an Spalten weitergibt. | Heben Sie das Tag auf. |
 | Außerdienststellung blockiert | Ein veralteter Begriff hat sein geplantes Datum für die Außerdienststellung überschritten, hält aber noch Spalten oder Tabellen. | Stellen Sie ihn mit einem Nachfolger außer Dienst. |
 | Keine Daten | Ein Konzept im Entwurf erreicht keine Daten. | Verknüpfen Sie es mit einem Begriff, der Daten hält. |
-| Freigegeben, nicht verankert | Ein freigegebener Begriff erreicht keine Daten, daher sieht ihn kein Agent. | Verknüpfen Sie ihn mit einem Begriff, der Daten hält. |
+| Freigegeben, nicht verankert | Ein freigegebener Begriff erreicht keine Daten, daher sieht KI ihn nicht. | Verknüpfen Sie ihn mit einem Begriff, der Daten hält. |
 | Verankert · Pfad wartet auf Freigabe | Jeder Pfad hinunter zu Daten läuft durch einen Entwurf. Der Befund nennt den Entwurf, dessen Freigabe den Begriff verankert. | Öffnen Sie diesen Begriff und geben Sie ihn frei. |
 
 Befunde melden; sie ändern nichts, bis Sie handeln.
@@ -601,13 +601,13 @@ Das Panel zeigt Rolle, Status und Verankerung des Begriffs. Für eine Eigenschaf
 
 ### Stewardship-Übersicht {: #stewardship-summary }
 
-Die Stewardship-Übersicht steht oben unter **Kontext**, dann **Kontextzustand**. Sie hat drei Listen: die Begriffe, die Agenten sehen können, die Begriffe mit gedämpftem ⏚, die jeweils auf eine Freigabe warten, mit dem freizugebenden Begriff, und die freigegebenen Begriffe, die keine Daten erreichen. Jede Liste hat ihren eigenen Filter, und jeder Begriff verlinkt auf sein Panel auf der Seite Ontologie.
+Die Stewardship-Übersicht steht oben unter **Kontext**, dann **Kontextzustand**. Sie hat drei Listen: die Begriffe, die KI sehen kann, die Begriffe mit gedämpftem ⏚, die jeweils auf eine Freigabe warten, mit dem freizugebenden Begriff, und die freigegebenen Begriffe, die keine Daten erreichen. Jede Liste hat ihren eigenen Filter, und jeder Begriff verlinkt auf sein Panel auf der Seite Ontologie.
 
 **Definierte, verankerte Entwürfe freigeben** listet jeden Entwurf, der eine Definition hat und verankert ist; entfernen Sie das Häkchen bei jedem, dessen Definition nicht stimmt, und geben Sie die übrigen gemeinsam frei. Sie brauchen die Capability `glossary_rw`, um die Schaltfläche zu sehen.
 
 ### Die Auswirkungen zuerst sehen {: #seeing-the-impact-first }
 
-Freigeben, Außerdienststellen und Binden eines Begriffs ändern jeweils, was Daten erreicht. Vor jeder dieser Aktionen zeigt die Seite, was sie ändern würde: wie viele Begriffe verankert, gedämpft ⏚ oder nicht verankert werden und zu wie vielen Tabellen Agenten einen Pfad gewinnen oder verlieren. Zum Beispiel „Die Freigabe von region verankert 3 Begriffe und gibt Agenten einen Pfad zu 2 weiteren Tabellen“. **Freigeben** öffnet die Vorschau mit ihrer Bestätigungsschaltfläche, **Außer Dienst stellen** zeigt sie unter dem Nachfolger, den Sie wählen, und das Verankern einer Tabelle im Bearbeitungsformular zeigt sie unter der Tabelle, bevor Sie speichern.
+Freigeben, Außerdienststellen und Binden eines Begriffs ändern jeweils, was Daten erreicht. Vor jeder dieser Aktionen zeigt die Seite, was sie ändern würde: wie viele Begriffe verankert, gedämpft ⏚ oder nicht verankert werden und zu wie vielen Tabellen KI einen Pfad gewinnt oder verliert. Zum Beispiel „Die Freigabe von region verankert 3 Begriffe und gibt KI einen Pfad zu 2 weiteren Tabellen“. **Freigeben** öffnet die Vorschau mit ihrer Bestätigungsschaltfläche, **Außer Dienst stellen** zeigt sie unter dem Nachfolger, den Sie wählen, und das Verankern einer Tabelle im Bearbeitungsformular zeigt sie unter der Tabelle, bevor Sie speichern.
 
 **Bearbeiten** öffnet den ganzen Begriff als ein Formular. Speichern wendet alle Änderungen zusammen an.
 

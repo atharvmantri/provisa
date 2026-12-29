@@ -4,7 +4,7 @@ A ontologia é um vocabulário vivo sobre o seu modelo de dados. Cada coluna fí
 
 É um grafo de conceitos, suas definições e os relacionamentos entre eles. O Provisa o mapeia para as tabelas e colunas que contêm os valores, e é isso que lhe permite responder a perguntas sobre os seus dados. Um termo é um rascunho até que um steward o aprove, e se ele alcança dados é determinado a partir do grafo. A ontologia é separada das métricas. Um termo diz o que um conceito é, e uma métrica diz como um número é calculado.
 
-Esse vocabulário compartilhado conecta a linguagem do negócio aos dados físicos. Um agente de IA que sabe que "customer" nomeia toda coluna com um identificador de cliente não precisa adivinhar qual de `cust_id`, `customerId` e `CUSTOMER_KEY` é a certa. Todas se resolvem no mesmo termo, e o termo carrega a definição.
+Esse vocabulário compartilhado conecta a linguagem do negócio aos dados físicos. Um cliente de IA que sabe que "customer" nomeia toda coluna com um identificador de cliente não precisa adivinhar qual de `cust_id`, `customerId` e `CUSTOMER_KEY` é a certa. Todas se resolvem no mesmo termo, e o termo carrega a definição.
 
 ## Classes, propriedades e conceitos {: #classes-properties-and-concepts }
 
@@ -291,7 +291,7 @@ O conjunto genérico abrange substantivos de atributo (`name`, `date`, `status`,
 
 Um termo derivado segue o **nome de negócio** da coluna: seu alias, quando o modelador definiu um, e seu nome físico, caso contrário. Quando `usr_nm` tem o alias `user name`, o termo derivado é `user name`, onde expandir `usr_nm` poderia ter dado `user number`.
 
-Dar um alias à coluna é a correção mais forte. Um alias chega a toda superfície que lê a coluna (SQL, GraphQL, agentes de IA, o catálogo), então o modelo se descreve corretamente em toda parte. Renomear o termo corrige uma entrada do catálogo e deixa a coluna como `usr_nm` para o próximo leitor. Dê um alias à coluna primeiro, e renomeie o termo só quando o nome da coluna estiver certo e o vocabulário não.
+Dar um alias à coluna é a correção mais forte. Um alias chega a toda superfície que lê a coluna (SQL, GraphQL, clientes de IA, o catálogo), então o modelo se descreve corretamente em toda parte. Renomear o termo corrige uma entrada do catálogo e deixa a coluna como `usr_nm` para o próximo leitor. Dê um alias à coluna primeiro, e renomeie o termo só quando o nome da coluna estiver certo e o vocabulário não.
 
 Mudar o alias de uma coluna deriva de novo o seu termo em rascunho, então a ontologia acompanha o modelo e nunca pede a mesma correção duas vezes. Depois que um curador adiciona a um termo uma definição, um relacionamento, um especialista ou uma tag, uma edição de alias deixa a coluna onde está, porque esse trabalho é do curador e permanece.
 
@@ -303,9 +303,9 @@ Sem o corte, `user_by_name` proporia uma classe `user name` que colidiria com o 
 
 ## Por que aprovação e ancoragem importam {: #why-approval-and-grounding-matter }
 
-Agentes e outras automações encontram os dados com que trabalham pela ontologia, e a citam. Um agente começa em um termo que uma pessoa aprovou. Ele segue um caminho até dados cuja confiabilidade consegue ver, ancorados ou ainda aguardando uma aprovação. Chega a tabelas e colunas que lê sob as permissões, regras de linha e máscaras do seu papel. Cada passo desse caminho tem um nome que um agente pode colocar em uma citação.
+A IA e outras automações encontram os dados com que trabalham pela ontologia, e a citam. A IA começa em um termo que uma pessoa aprovou. Ele segue um caminho até dados cuja confiabilidade consegue ver, ancorados ou ainda aguardando uma aprovação. Chega a tabelas e colunas que lê sob as permissões, regras de linha e máscaras do seu papel. Cada passo desse caminho tem um nome que a IA pode colocar em uma citação.
 
-Então dois fatos sobre um termo decidem o que um agente pode fazer com ele. Pessoas definem o seu **status**. O Provisa calcula a sua **ancoragem**. A página os mostra como dois chips separados, e você filtra por cada um.
+Então dois fatos sobre um termo decidem o que a IA pode fazer com ele. Pessoas definem o seu **status**. O Provisa calcula a sua **ancoragem**. A página os mostra como dois chips separados, e você filtra por cada um.
 
 ## Status {: #status }
 
@@ -342,17 +342,17 @@ Alguns casos decorrem diretamente da regra:
 - Um segundo caminho limpo basta. Um rascunho ao lado não muda nada.
 - Termos obsoletos e retirados quebram a cadeia. Um termo cujo único caminho passava por um deles deixa de estar ancorado, e seus chips e filtros dizem isso.
 
-## O que um agente vê {: #what-an-agent-sees }
+## O que a IA vê {: #what-an-agent-sees }
 
-A busca de termos do MCP, o vocabulário do SPARQL e toda outra superfície voltada a agentes mostram a um agente o mesmo recorte da ontologia:
+A busca de termos do MCP, o vocabulário do SPARQL e toda outra superfície voltada à IA mostram a ela o mesmo recorte da ontologia:
 
 - um termo aprovado em um caminho até dados;
 - um termo em rascunho definido em um caminho até dados que contém pelo menos um termo aprovado, marcado como rascunho;
 - um termo sem definição em tal caminho só como passo anônimo, sem nome nem definição. Cada passo continua distinto, então a forma do caminho não muda.
 
-Nada mais chega a um agente. Uma cadeia sem termo aprovado fica oculta, assim como termos que não alcançam dados e termos obsoletos ou retirados. Pessoas veem todos os termos na página Ontologia, com status e ancoragem.
+Nada mais chega à IA. Uma cadeia sem termo aprovado fica oculta, assim como termos que não alcançam dados e termos obsoletos ou retirados. Pessoas veem todos os termos na página Ontologia, com status e ancoragem.
 
-Cada resultado de busca traz o status e a ancoragem do termo, suas colunas e tabelas, seus especialistas e seus caminhos até os dados. Cada passo de um caminho é um termo nomeado ou um passo anônimo, e a ponta dos dados lista aquilo a que está vinculada. É esse caminho que um agente segue e cita.
+Cada resultado de busca traz o status e a ancoragem do termo, suas colunas e tabelas, seus especialistas e seus caminhos até os dados. Cada passo de um caminho é um termo nomeado ou um passo anônimo, e a ponta dos dados lista aquilo a que está vinculada. É esse caminho que a IA segue e cita.
 
 ### Marcar um termo como obsoleto {: #deprecating-a-term }
 
@@ -421,7 +421,7 @@ As arestas ficam em uma tabela associativa declarada como relacionamento de jun�
 
 ## Construir um glossário que ancore {: #building-a-glossary-that-grounds }
 
-Um termo só ajuda um agente quando está ancorado, ou seja, quando algum caminho de relacionamentos leva dele a uma coluna ou tabela. Agentes só veem os termos em caminhos assim, como descreve [O que um agente vê](#what-an-agent-sees). Um termo ancorado diz onde estão os seus dados. Um não ancorado nomeia uma ideia e deixa você procurar os dados sozinho.
+Um termo só ajuda a IA quando está ancorado, ou seja, quando algum caminho de relacionamentos leva dele a uma coluna ou tabela. A IA só vê os termos em caminhos assim, como descreve [O que a IA vê](#what-an-agent-sees). Um termo ancorado diz onde estão os seus dados. Um não ancorado nomeia uma ideia e deixa você procurar os dados sozinho.
 
 Os tipos de relacionamento que você escolhe decidem se esse caminho existe. A ancoragem vai de um termo mais amplo para um mais estreito. `revenue` alcança dados porque `order amount` é parte dele e `order amount` contém uma coluna. Ela nunca vai no sentido contrário, então `order amount` não ganha nada por ser parte de `revenue`.
 
@@ -469,7 +469,7 @@ Siga a ancoragem para baixo em cada linha. Nas duas primeiras formas, bolo alcan
 
 ### Prefira a forma mais justa {: #prefer-the-tightest-shape }
 
-Quanto mais amplo o termo novo, menos a sua ancoragem diz a quem lê. Festa conecta o bolo e as velas com a mesma certeza que decoração de bolo. Mas um nó tão amplo também fica acima da lista de convidados, do local e da música, então a sua ancoragem já não diz quais dados respondem a uma pergunta sobre velas. Decoração de bolo dá a um agente um caminho curto até as colunas certas. Festa lhe dá um caminho longo até muitas.
+Quanto mais amplo o termo novo, menos a sua ancoragem diz a quem lê. Festa conecta o bolo e as velas com a mesma certeza que decoração de bolo. Mas um nó tão amplo também fica acima da lista de convidados, do local e da música, então a sua ancoragem já não diz quais dados respondem a uma pergunta sobre velas. Decoração de bolo dá à IA um caminho curto até as colunas certas. Festa lhe dá um caminho longo até muitas.
 
 Comece pelo tipo de componente e só desça na lista quando uma forma mais justa não se encaixar. Use um gênero comum ou uma enumeração comum quando o par não compartilhar nada mais estreito.
 
@@ -496,7 +496,7 @@ O assistente liga termos que já existem e nunca adiciona um termo. Para cada Re
 O relatório **Ontology quality** mede o glossário a partir do modelo, por domínio e por steward. Abra-o no [visualizador de relatórios](admin.md#reports-viewer). Ele informa:
 
 - a parcela dos termos em serviço que estão ancorados, contando à parte os totalmente ancorados e os pendentes de aprovação;
-- a parcela dos aprovados e ancorados, que são os termos que um agente pode usar;
+- a parcela dos aprovados e ancorados, que são os termos que a IA pode usar;
 - os marcadores de lugar não resolvidos, ou seja, as ligações Relacionado a e os termos cujas únicas ligações são Relacionado a;
 - a precisão da ancoragem, como os passos de cada termo até os dados e o número de caminhos que passam por um termo central amplo;
 - os termos ancorados só por rascunhos, cada um com o termo cuja aprovação o ancoraria por completo;
@@ -511,7 +511,7 @@ A deriva é mostrada abaixo do relatório e é calculada a partir do histórico 
 
 Um conceito não tem colunas nem tabelas próprias. Use um para uma ideia de negócio que abrange vários termos concretos, e depois ligue-o aos termos que contêm dados. `revenue`, por exemplo, poderia ser um conceito, com arestas `PART_OF` a partir de `order amount`, `adjustment amount` e `refund amount`.
 
-Um conceito que não consegue alcançar nenhuma coluna ou tabela pelo grafo de relacionamentos não nomeia dados. Ele não aparece na busca de termos dos agentes nem na exportação de metadados, e **Para revisão** o lista como *sem dados*. Domínios se aplicam somente a um conceito. Todo outro termo herda os domínios das tabelas que ancora ou das colunas que contém.
+Um conceito que não consegue alcançar nenhuma coluna ou tabela pelo grafo de relacionamentos não nomeia dados. Ele não aparece na busca de termos da IA nem na exportação de metadados, e **Para revisão** o lista como *sem dados*. Domínios se aplicam somente a um conceito. Todo outro termo herda os domínios das tabelas que ancora ou das colunas que contém.
 
 ## PII pelo significado {: #pii-on-meanings }
 
@@ -542,7 +542,7 @@ Uma coluna que mantém a tag pela própria marca não precisa de confirmação. 
 
 ## Para revisão {: #to-review }
 
-A ontologia informa o que precisa da sua atenção como achados. Um termo com qualquer achado está **Para revisão**, e a lista de termos filtra por isso. Um simples rascunho não é um achado; rascunhos são o estado comum da ontologia. Um termo que alcança dados só por rascunhos é um achado, porque uma única aprovação o colocaria diante dos agentes.
+A ontologia informa o que precisa da sua atenção como achados. Um termo com qualquer achado está **Para revisão**, e a lista de termos filtra por isso. Um simples rascunho não é um achado; rascunhos são o estado comum da ontologia. Um termo que alcança dados só por rascunhos é um achado, porque uma única aprovação o colocaria diante da IA.
 
 | Achado | O que significa | A correção |
 | --- | --- | --- |
@@ -551,7 +551,7 @@ A ontologia informa o que precisa da sua atenção como achados. Um termo com qu
 | Tag no tipo errado | Um termo que não é uma propriedade carrega uma tag que só uma propriedade transmite às colunas. | Remova a tag. |
 | Retirada bloqueada | Um termo obsoleto passou da data de retirada planejada, mas ainda contém colunas ou tabelas. | Retire-o com um sucessor. |
 | Sem dados | Um conceito em rascunho não alcança dados. | Relacione-o a um termo que contenha dados. |
-| Aprovado, não ancorado | Um termo aprovado não alcança dados, então nenhum agente o vê. | Relacione-o a um termo que contenha dados. |
+| Aprovado, não ancorado | Um termo aprovado não alcança dados, então a IA não o vê. | Relacione-o a um termo que contenha dados. |
 | Ancorado · caminho pendente de aprovação | Todo caminho até os dados passa por um rascunho. O achado nomeia o rascunho cuja aprovação ancora o termo. | Abra esse termo e aprove-o. |
 
 Achados informam; não mudam nada até você agir.
@@ -601,13 +601,13 @@ O painel mostra o papel, o status e a ancoragem do termo. Para uma propriedade, 
 
 ### Resumo de stewardship {: #stewardship-summary }
 
-O resumo de stewardship fica no topo de **Contexto**, depois **Saúde do contexto**. Ele tem três listas: os termos que os agentes podem ver, os termos ⏚ esmaecidos que esperam cada um uma aprovação, com o termo a aprovar, e os termos aprovados que não alcançam dados. Cada lista tem o próprio filtro, e cada termo leva ao painel dele na página Ontologia.
+O resumo de stewardship fica no topo de **Contexto**, depois **Saúde do contexto**. Ele tem três listas: os termos que a IA pode ver, os termos ⏚ esmaecidos que esperam cada um uma aprovação, com o termo a aprovar, e os termos aprovados que não alcançam dados. Cada lista tem o próprio filtro, e cada termo leva ao painel dele na página Ontologia.
 
 **Aprovar rascunhos definidos e ancorados** lista todo rascunho que tem definição e está ancorado; desmarque os que tiverem definição errada e aprove o restante de uma vez. Você precisa da capability `glossary_rw` para ver o botão.
 
 ### Ver o impacto primeiro {: #seeing-the-impact-first }
 
-Aprovar, retirar e vincular um termo mudam, cada um, o que alcança dados. Antes de qualquer um deles, a página mostra o que a ação mudaria: quantos termos ficam ancorados, ⏚ esmaecidos ou não ancorados, e para quantas tabelas os agentes ganham ou perdem um caminho. Por exemplo, "Aprovar region ancora 3 termos e dá aos agentes um caminho para mais 2 tabelas". **Aprovar** abre a prévia com seu botão de confirmação, **Retirar** a mostra sob o sucessor que você escolher, e ancorar uma tabela no formulário de edição a mostra sob a tabela antes de salvar.
+Aprovar, retirar e vincular um termo mudam, cada um, o que alcança dados. Antes de qualquer um deles, a página mostra o que a ação mudaria: quantos termos ficam ancorados, ⏚ esmaecidos ou não ancorados, e para quantas tabelas a IA ganha ou perde um caminho. Por exemplo, "Aprovar region ancora 3 termos e dá à IA um caminho para mais 2 tabelas". **Aprovar** abre a prévia com seu botão de confirmação, **Retirar** a mostra sob o sucessor que você escolher, e ancorar uma tabela no formulário de edição a mostra sob a tabela antes de salvar.
 
 **Editar** abre o termo inteiro como um formulário. Salvar aplica todas as alterações juntas.
 

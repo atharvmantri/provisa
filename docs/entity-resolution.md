@@ -336,7 +336,7 @@ The hub belongs to the Entities domain. To report on its records, a domain adopt
 
 **View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
-### Entity tools for AI clients {: #entity-tools-for-agents }
+### Entity tools for AI clients
 
 AI clients reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
 

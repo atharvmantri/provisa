@@ -4,7 +4,7 @@ L'ontologia è un vocabolario vivo sopra il vostro modello di dati. Ogni colonna
 
 È un grafo di concetti, delle loro definizioni e delle relazioni tra loro. Provisa lo associa alle tabelle e alle colonne che contengono i valori, ed è questo che gli permette di rispondere a domande sui vostri dati. Un termine è una bozza finché uno steward non lo approva, e se raggiunge dati si ricava dal grafo. L'ontologia è separata dalle metriche. Un termine dice che cos'è un concetto, e una metrica dice come si calcola un numero.
 
-Quel vocabolario condiviso collega il linguaggio del business ai dati fisici. Un agente IA che sa che «customer» indica ogni colonna con un identificativo cliente non deve indovinare quale tra `cust_id`, `customerId` e `CUSTOMER_KEY` sia quella giusta. Si risolvono tutte nello stesso termine, e il termine porta la definizione.
+Quel vocabolario condiviso collega il linguaggio del business ai dati fisici. Un client IA che sa che «customer» indica ogni colonna con un identificativo cliente non deve indovinare quale tra `cust_id`, `customerId` e `CUSTOMER_KEY` sia quella giusta. Si risolvono tutte nello stesso termine, e il termine porta la definizione.
 
 ## Classi, proprietà e concetti {: #classes-properties-and-concepts }
 
@@ -291,7 +291,7 @@ L'insieme generico comprende sostantivi di attributo (`name`, `date`, `status`, 
 
 Un termine ricavato segue il **nome di business** della colonna: il suo alias, se il modellatore ne ha impostato uno, altrimenti il suo nome fisico. Quando `usr_nm` ha l'alias `user name`, il termine ricavato è `user name`, dove espandere `usr_nm` avrebbe potuto dare `user number`.
 
-Dare un alias alla colonna è la correzione più forte. Un alias arriva a ogni superficie che legge la colonna (SQL, GraphQL, agenti IA, il catalogo), così il modello si descrive correttamente ovunque. Rinominare il termine corregge una voce di catalogo e lascia la colonna come `usr_nm` per il lettore successivo. Date prima un alias alla colonna, e rinominate il termine solo quando il nome della colonna è giusto e il vocabolario no.
+Dare un alias alla colonna è la correzione più forte. Un alias arriva a ogni superficie che legge la colonna (SQL, GraphQL, client IA, il catalogo), così il modello si descrive correttamente ovunque. Rinominare il termine corregge una voce di catalogo e lascia la colonna come `usr_nm` per il lettore successivo. Date prima un alias alla colonna, e rinominate il termine solo quando il nome della colonna è giusto e il vocabolario no.
 
 Cambiare l'alias di una colonna ricava di nuovo il suo termine in bozza, così l'ontologia segue il modello e non chiede mai due volte la stessa correzione. Dopo che un curatore ha aggiunto a un termine una definizione, una relazione, un esperto o un tag, una modifica dell'alias lascia la colonna dov'è, perché quel lavoro è del curatore e resta.
 
@@ -303,9 +303,9 @@ Senza il taglio, `user_by_name` proporrebbe una classe `user name` in conflitto 
 
 ## Perché approvazione e ancoraggio contano {: #why-approval-and-grounding-matter }
 
-Gli agenti e altra automazione trovano i dati su cui operano attraverso l'ontologia, e la citano. Un agente parte da un termine che una persona ha approvato. Segue un percorso fino a dati di cui può vedere l'affidabilità, ancorati o ancora in attesa di un'approvazione. Arriva a tabelle e colonne che legge con i permessi, le regole di riga e le maschere del suo ruolo. Ogni passo di quel percorso ha un nome che un agente può mettere in una citazione.
+L'IA e altra automazione trovano i dati su cui operano attraverso l'ontologia, e la citano. L'IA parte da un termine che una persona ha approvato. Segue un percorso fino a dati di cui può vedere l'affidabilità, ancorati o ancora in attesa di un'approvazione. Arriva a tabelle e colonne che legge con i permessi, le regole di riga e le maschere del suo ruolo. Ogni passo di quel percorso ha un nome che l'IA può mettere in una citazione.
 
-Quindi due fatti su un termine decidono che cosa un agente può farne. Le persone impostano il suo **stato**. Provisa calcola il suo **ancoraggio**. La pagina li mostra come due chip separati, e voi filtrate su ciascuno.
+Quindi due fatti su un termine decidono che cosa l'IA può farne. Le persone impostano il suo **stato**. Provisa calcola il suo **ancoraggio**. La pagina li mostra come due chip separati, e voi filtrate su ciascuno.
 
 ## Stato {: #status }
 
@@ -342,17 +342,17 @@ Alcuni casi seguono direttamente dalla regola:
 - Basta un secondo percorso pulito. Una bozza accanto non cambia nulla.
 - I termini deprecati e ritirati spezzano la catena. Un termine il cui unico percorso passava per uno di essi smette di essere ancorato, e i suoi chip e filtri lo dicono.
 
-## Che cosa vede un agente {: #what-an-agent-sees }
+## Che cosa vede l'IA {: #what-an-agent-sees }
 
-La ricerca di termini MCP, il vocabolario di SPARQL e ogni altra superficie per agenti mostrano a un agente la stessa porzione dell'ontologia:
+La ricerca di termini MCP, il vocabolario di SPARQL e ogni altra superficie per l'IA le mostrano la stessa porzione dell'ontologia:
 
 - un termine approvato su un percorso verso i dati;
 - un termine in bozza definito su un percorso verso i dati che contiene almeno un termine approvato, marcato come bozza;
 - un termine non definito su un percorso del genere solo come passo anonimo, senza nome né definizione. Ogni passo resta distinto, così la forma del percorso non cambia.
 
-Nient'altro raggiunge un agente. Una catena senza termini approvati resta nascosta, come i termini che non raggiungono dati e i termini deprecati o ritirati. Le persone vedono ogni termine nella pagina Ontologia, con stato e ancoraggio.
+Nient'altro raggiunge l'IA. Una catena senza termini approvati resta nascosta, come i termini che non raggiungono dati e i termini deprecati o ritirati. Le persone vedono ogni termine nella pagina Ontologia, con stato e ancoraggio.
 
-Ogni risultato di ricerca porta lo stato e l'ancoraggio del termine, le sue colonne e tabelle, i suoi esperti e i suoi percorsi verso i dati. Ogni passo di un percorso è un termine con nome o un passo anonimo, e l'estremo dei dati elenca ciò a cui è legato. È quel percorso che un agente segue e cita.
+Ogni risultato di ricerca porta lo stato e l'ancoraggio del termine, le sue colonne e tabelle, i suoi esperti e i suoi percorsi verso i dati. Ogni passo di un percorso è un termine con nome o un passo anonimo, e l'estremo dei dati elenca ciò a cui è legato. È quel percorso che l'IA segue e cita.
 
 ### Deprecare un termine {: #deprecating-a-term }
 
@@ -421,7 +421,7 @@ Gli archi stanno in una tabella associativa dichiarata come relazione di giunzio
 
 ## Costruire un glossario che ancora {: #building-a-glossary-that-grounds }
 
-Un termine aiuta un agente solo quando è ancorato, cioè quando un percorso di relazioni porta da lui a una colonna o a una tabella. Gli agenti vedono solo i termini su percorsi del genere, come descrive [Che cosa vede un agente](#what-an-agent-sees). Un termine ancorato vi dice dove stanno i suoi dati. Uno non ancorato nomina un'idea e vi lascia cercare i dati da soli.
+Un termine aiuta l'IA solo quando è ancorato, cioè quando un percorso di relazioni porta da lui a una colonna o a una tabella. L'IA vede solo i termini su percorsi del genere, come descrive [Che cosa vede l'IA](#what-an-agent-sees). Un termine ancorato vi dice dove stanno i suoi dati. Uno non ancorato nomina un'idea e vi lascia cercare i dati da soli.
 
 I tipi di relazione che scegliete decidono se quel percorso esiste. L'ancoraggio scende da un termine più ampio a uno più ristretto. `revenue` raggiunge dati perché `order amount` ne fa parte e `order amount` contiene una colonna. Non risale mai, quindi `order amount` non guadagna nulla dall'essere parte di `revenue`.
 
@@ -469,7 +469,7 @@ A volte il termine intermedio esiste già, e basta cambiare il tipo dei collegam
 
 ### Preferite la forma più stretta {: #prefer-the-tightest-shape }
 
-Più il nuovo termine è ampio, meno il suo ancoraggio dice a chi legge. Festa collega la torta e le candeline con la stessa certezza di decorazione per torta. Ma un nodo così ampio sta anche sopra la lista degli invitati, il locale e la musica, quindi il suo ancoraggio non dice più quali dati rispondono a una domanda sulle candeline. Decorazione per torta dà a un agente un percorso breve verso le colonne giuste. Festa gli dà un percorso lungo verso molte.
+Più il nuovo termine è ampio, meno il suo ancoraggio dice a chi legge. Festa collega la torta e le candeline con la stessa certezza di decorazione per torta. Ma un nodo così ampio sta anche sopra la lista degli invitati, il locale e la musica, quindi il suo ancoraggio non dice più quali dati rispondono a una domanda sulle candeline. Decorazione per torta dà all'IA un percorso breve verso le colonne giuste. Festa gli dà un percorso lungo verso molte.
 
 Partite dal tipo di componente e scendete nell'elenco solo quando una forma più stretta non è adatta. Usate un genere comune o un'enumerazione comune quando la coppia non condivide nulla di più ristretto.
 
@@ -496,7 +496,7 @@ L'assistente collega termini che esistono già, e non aggiunge mai un termine. P
 Il report **Ontology quality** misura il glossario a partire dal modello, per dominio e per steward. Apritelo nel [visualizzatore di report](admin.md#reports-viewer). Riporta:
 
 - la quota di termini in servizio che sono ancorati, contando a parte quelli ancorati pienamente e quelli in attesa di approvazione;
-- la quota di termini approvati e ancorati, cioè quelli che un agente può usare;
+- la quota di termini approvati e ancorati, cioè quelli che l'IA può usare;
 - i segnaposto non risolti, cioè i collegamenti Correlato a e i termini i cui unici collegamenti sono Correlato a;
 - la precisione dell'ancoraggio, come passi da ogni termine ai dati e come numero di percorsi che passano per un termine nodo ampio;
 - i termini ancorati solo tramite bozze, ciascuno con il termine la cui approvazione lo ancorerebbe pienamente;
@@ -511,7 +511,7 @@ La deriva viene mostrata sotto il report e si calcola dalla cronologia delle ver
 
 Un concetto non ha colonne né tabelle proprie. Usatene uno per un'idea di business che abbraccia più termini concreti, poi collegatelo ai termini che contengono dati. `revenue`, per esempio, potrebbe essere un concetto, con archi `PART_OF` da `order amount`, `adjustment amount` e `refund amount`.
 
-Un concetto che non riesce a raggiungere alcuna colonna o tabella attraverso il grafo delle relazioni non nomina dati. Non compare nella ricerca di termini degli agenti né nell'esportazione dei metadati, e **Da rivedere** lo elenca come *nessun dato*. I domini si applicano solo a un concetto. Ogni altro termine prende i domini dalle tabelle che ancora o dalle colonne che contiene.
+Un concetto che non riesce a raggiungere alcuna colonna o tabella attraverso il grafo delle relazioni non nomina dati. Non compare nella ricerca di termini dell'IA né nell'esportazione dei metadati, e **Da rivedere** lo elenca come *nessun dato*. I domini si applicano solo a un concetto. Ogni altro termine prende i domini dalle tabelle che ancora o dalle colonne che contiene.
 
 ## PII sul significato {: #pii-on-meanings }
 
@@ -542,7 +542,7 @@ Una colonna che mantiene il tag tramite la propria marcatura non richiede confer
 
 ## Da rivedere {: #to-review }
 
-L'ontologia riporta ciò che richiede la vostra attenzione sotto forma di rilievi. Un termine con un rilievo è **Da rivedere**, e l'elenco dei termini filtra su di esso. Una semplice bozza non è un rilievo; le bozze sono lo stato ordinario dell'ontologia. Un termine che raggiunge dati solo tramite bozze lo è, perché una sola approvazione lo metterebbe davanti agli agenti.
+L'ontologia riporta ciò che richiede la vostra attenzione sotto forma di rilievi. Un termine con un rilievo è **Da rivedere**, e l'elenco dei termini filtra su di esso. Una semplice bozza non è un rilievo; le bozze sono lo stato ordinario dell'ontologia. Un termine che raggiunge dati solo tramite bozze lo è, perché una sola approvazione lo metterebbe davanti all'IA.
 
 | Rilievo | Che cosa significa | La correzione |
 | --- | --- | --- |
@@ -551,7 +551,7 @@ L'ontologia riporta ciò che richiede la vostra attenzione sotto forma di riliev
 | Tag sul tipo sbagliato | Un termine che non è una proprietà porta un tag che solo una proprietà trasmette alle colonne. | Togliete il tag. |
 | Ritiro bloccato | Un termine deprecato ha superato la data di ritiro prevista ma contiene ancora colonne o tabelle. | Ritiratelo con un successore. |
 | Nessun dato | Un concetto in bozza non raggiunge dati. | Collegatelo a un termine che contiene dati. |
-| Approvato, non ancorato | Un termine approvato non raggiunge dati, quindi nessun agente lo vede. | Collegatelo a un termine che contiene dati. |
+| Approvato, non ancorato | Un termine approvato non raggiunge dati, quindi l'IA non lo vede. | Collegatelo a un termine che contiene dati. |
 | Ancorato · percorso in attesa di approvazione | Ogni percorso verso i dati passa per una bozza. Il rilievo nomina la bozza la cui approvazione ancora il termine. | Aprite quel termine e approvatelo. |
 
 I rilievi riportano; non cambiano nulla finché non agite.
@@ -601,13 +601,13 @@ Il pannello mostra il ruolo, lo stato e l'ancoraggio del termine. Per una propri
 
 ### Riepilogo di stewardship {: #stewardship-summary }
 
-Il riepilogo di stewardship si trova in cima a **Contesto**, poi **Stato del contesto**. Ha tre elenchi: i termini che gli agenti possono vedere, i termini ⏚ attenuati che attendono ciascuno un'approvazione, con il termine da approvare, e i termini approvati che non raggiungono dati. Ogni elenco ha il suo filtro, e ogni termine rimanda al suo pannello nella pagina Ontologia.
+Il riepilogo di stewardship si trova in cima a **Contesto**, poi **Stato del contesto**. Ha tre elenchi: i termini che l'IA può vedere, i termini ⏚ attenuati che attendono ciascuno un'approvazione, con il termine da approvare, e i termini approvati che non raggiungono dati. Ogni elenco ha il suo filtro, e ogni termine rimanda al suo pannello nella pagina Ontologia.
 
 **Approva bozze definite e ancorate** elenca ogni bozza che ha una definizione ed è ancorata; togliete la spunta a quelle con una definizione non giusta, e approvate le altre insieme. Vi serve la capability `glossary_rw` per vedere il pulsante.
 
 ### Vedere prima l'impatto {: #seeing-the-impact-first }
 
-Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i dati. Prima di ognuna di queste azioni, la pagina mostra che cosa cambierebbe: quanti termini diventano ancorati, ⏚ attenuati o non ancorati, e verso quante tabelle gli agenti guadagnano o perdono un percorso. Per esempio, «Approvare region ancora 3 termini e dà agli agenti un percorso verso altre 2 tabelle». **Approva** apre l'anteprima con il suo pulsante di conferma, **Ritira** la mostra sotto il successore che scegliete, e ancorare una tabella nel modulo di modifica la mostra sotto la tabella prima di salvare.
+Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i dati. Prima di ognuna di queste azioni, la pagina mostra che cosa cambierebbe: quanti termini diventano ancorati, ⏚ attenuati o non ancorati, e verso quante tabelle l'IA guadagna o perde un percorso. Per esempio, «Approvare region ancora 3 termini e dà all'IA un percorso verso altre 2 tabelle». **Approva** apre l'anteprima con il suo pulsante di conferma, **Ritira** la mostra sotto il successore che scegliete, e ancorare una tabella nel modulo di modifica la mostra sotto la tabella prima di salvare.
 
 **Modifica** apre l'intero termine in un solo modulo. Salvare applica tutte le modifiche insieme.
 
