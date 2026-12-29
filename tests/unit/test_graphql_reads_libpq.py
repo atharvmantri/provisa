@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import sys
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -46,6 +47,21 @@ sys.path.insert(0, str(BENCH))
 
 import pg_types  # noqa: E402
 
+# The unit tests' server is built without libxml, so it takes no xml value: those columns hold NULL
+# here, and the bench's own run (tests/integration/test_bench_types_e2e.py) reads the values.
+_XML = {"xml", "_xml"}
+_FAMILIES = [
+    replace(
+        family,
+        cases=tuple(
+            case
+            for case in family.cases
+            if case.label == pg_types.NULL_LABEL or family.column(case.column).pgtype not in _XML
+        ),
+    )
+    for family in pg_types.FAMILIES
+]
+
 # Three of the driver's batches and a part of one.
 _PEOPLE = 3_500
 
@@ -57,8 +73,9 @@ def database(embedded_postgres):
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")  # pyright: ignore[reportArgumentType]
         with psycopg.connect(embedded_postgres.dsn(name), autocommit=True) as conn:
-            with conn.cursor() as cur:
-                pg_types.create_all(cur)
+            for family in _FAMILIES:
+                for statement in pg_types.create_statements(family):
+                    conn.execute(statement)  # pyright: ignore[reportArgumentType]
             conn.execute("CREATE TABLE teams (id integer PRIMARY KEY, name text)")
             conn.execute("INSERT INTO teams VALUES (1, 'red'), (2, NULL), (3, 'none in it')")
             conn.execute(
@@ -281,7 +298,7 @@ async def _outcome(answer: Any, column: Any, table: str, *, as_rows: bool) -> An
         return type(exc), str(exc)
 
 
-@pytest.mark.parametrize("family", pg_types.FAMILIES, ids=lambda f: f.table)
+@pytest.mark.parametrize("family", _FAMILIES, ids=lambda f: f.table)
 async def test_every_type_is_written_as_its_python_rows_are(answer, driver, family):
     for column in family.columns:
         read = await _outcome(answer, column, family.table, as_rows=False)
@@ -292,7 +309,7 @@ async def test_every_type_is_written_as_its_python_rows_are(answer, driver, fami
 async def test_the_types_read_as_python_rows_are_these(driver):
     """Every type of the bench is read from libpq's result but those no reader of it takes."""
     of_rows = set()
-    for family in pg_types.FAMILIES:
+    for family in _FAMILIES:
         for column in family.columns:
             stream = await driver.open_stream(
                 authored(f"SELECT {column.name} FROM {family.table}", "postgres", driver.bind_style)
