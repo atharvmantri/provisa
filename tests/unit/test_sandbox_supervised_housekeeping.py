@@ -553,8 +553,12 @@ def housekeeper(monkeypatch):
     async def _stop_vm(since: datetime) -> None:
         done.append(("vm idle since", since))
 
+    async def _forget_old():
+        done.append("old visits")
+
     monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
     monkeypatch.setattr(demo_sandbox, "reap_expired", _expired)
+    monkeypatch.setattr("provisa.api.demo_visits.forget_old", _forget_old)
     monkeypatch.setattr("provisa.scheduler.jobs.stop_idle_sandbox_vm", _stop_vm)
     monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", "sandbox-vm")
     return done
@@ -570,14 +574,19 @@ async def test_the_designated_process_reaps_and_counts_the_vm_idle_from_the_supe
     answer = await _post_housekeep(body)
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"reaped": [SANDBOX_B, SANDBOX_A]}
-    assert housekeeper == [("release before", started), "expired", ("vm idle since", used)]
+    assert housekeeper == [
+        ("release before", started),
+        "expired",
+        ("vm idle since", used),
+        "old visits",
+    ]
 
     housekeeper.clear()
     before = datetime.now(UTC)
     answer = await _post_housekeep({**body, "busy": True})
     assert answer.status_code == 200, answer.text
     # Templates being prepared: the tier is in use now.
-    assert housekeeper[-1][1] >= before
+    assert housekeeper[-2][1] >= before
 
 
 async def test_the_housekeeping_route_is_refused_without_the_key_or_outside_a_template(

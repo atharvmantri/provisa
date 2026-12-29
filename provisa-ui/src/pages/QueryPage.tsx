@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { useRef, useCallback, useState, useMemo, useEffect, type RefObject } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
@@ -842,6 +843,7 @@ export function QueryPage() {
       }
       // The response this run shows is kept with this query.
       noteRun(request.query ?? "");
+      if (request.operationName !== "IntrospectionQuery") void noteQueryRun();
       // Each run its own controller: GraphiQL's stop aborts this run's request, and no other.
       const controller = new AbortController();
       const stopped = () => controller.signal.reason === STOPPED;

@@ -102,6 +102,19 @@ for (const width of [1280, 1900]) {
     await expect(card.getByTestId("nl-answer-bar")).toHaveCount(5);
     await expect(card.getByTestId("agent-answer-view").getByText("Table")).toBeVisible();
 
+    // In the row of the card's heading, at its right end, in either view.
+    const switchInHeading = async () => {
+      const [title, view, all] = [
+        await card.getByRole("heading", { name: "Answer" }).boundingBox(),
+        await card.getByTestId("agent-answer-view").boundingBox(),
+        await card.boundingBox(),
+      ];
+      expect(view!.y).toBeLessThan(title!.y + title!.height);
+      expect(title!.y).toBeLessThan(view!.y + view!.height);
+      expect(all!.x + all!.width - (view!.x + view!.width)).toBeLessThan(24);
+    };
+    await switchInHeading();
+
     const how = page.getByTestId("agent-explanation");
     await expect(how).toContainText("revenue: What orders bring in, before refunds."); // REQ-2473
     await expect(how).toContainText("orders and products");
@@ -132,6 +145,8 @@ for (const width of [1280, 1900]) {
 
     await card.getByTestId("agent-answer-view").getByText("Table").click();
     await expect(card.getByRole("cell", { name: "Desk" })).toBeVisible();
+    await switchInHeading();
+    await shot("ask-table");
 
     await page.getByTestId("agent-query-tab-sql").click();
     await expect(page.getByTestId("agent-query-sql")).toContainText("SUM(orders.amount)");
