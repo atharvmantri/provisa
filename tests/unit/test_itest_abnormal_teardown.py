@@ -76,12 +76,7 @@ _REPO = Path(__file__).resolve().parents[2]
 # output: its own pytest_sessionfinish, unchanged, is what runs.
 _MANAGERS = {
     "docker": """
-import tests.conftest
 from tests.conftest import _DockerServiceManager
-
-# This session's tests are in tmp_path, and a file outside tests/ asks for no stack; the session
-# stands for one that brought a stack up.
-tests.conftest._needs_shared_stack = lambda items: True
 
 class Manager(_DockerServiceManager):
     def pytest_collection_finish(self, session):
