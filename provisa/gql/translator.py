@@ -1179,14 +1179,18 @@ def _steps_where(
 
 
 def _statement_exprs(ast: CypherAST) -> list[CypherExpr]:
-    """The expressions of ``ast``'s WHEREs, WITHs and RETURN, and of each statement embedded in
-    one of them, in the order written."""
+    """The expressions of ``ast``'s WHEREs, UNWINDs, calls, WITHs and RETURN, and of each statement
+    embedded in one of them, in the order written."""
     from provisa.gql.expr_ast import SubqueryExpr, walk
 
     exprs: list[CypherExpr] = []
     for step in ast.pipeline:
         if isinstance(step, MatchStep) and step.where:
             exprs.append(step.where.expression)
+        elif isinstance(step, UnwindClause):
+            exprs.append(step.expression)
+        elif isinstance(step, ProcedureCall):
+            exprs.extend(step.args)
         elif isinstance(step, WithClause):
             exprs.extend(i.expression for i in step.items)
             exprs.extend(o.expression for o in step.order_by)

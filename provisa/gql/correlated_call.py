@@ -109,6 +109,7 @@ _OF_ITS_OWN = (
     "_call_items",
     "_call_elements",
     "_call_parts",
+    "_typed_stages",
 )
 
 

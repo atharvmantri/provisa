@@ -24,6 +24,8 @@ The causes of those that did not:
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from provisa.gql.label_map import RelationshipMapping
@@ -79,6 +81,7 @@ _READS = [
     "id(n)",
     "labels(n)",
     "keys(n)",
+    "properties(n)",
     "properties(n).name",
     "n:Pet",
     "n",
@@ -103,12 +106,15 @@ _RENAMED = [
 
 
 def _said(value):
-    """``value`` whatever order its labels or keys are in (openCypher gives them none)."""
+    """``value`` whatever order its labels or keys are in (openCypher gives them none), a map
+    given as its JSON text read as the map."""
+    if isinstance(value, str) and value.startswith("{"):
+        value = json.loads(value)
     if isinstance(value, list):
         return sorted(value)
     if isinstance(value, dict):
         # tableLabel says how the pattern named the node, not which node it is.
-        held = {k: _said(v) for k, v in value.items() if k not in ("tableLabel", "labels")}
+        held = {k: _said(v) for k, v in value.items() if k != "tableLabel"}
         return sorted(held.items())
     return value
 
@@ -182,4 +188,41 @@ def test_a_node_an_optional_match_found_or_not_goes_on_into_a_body(s, read):
     pattern = "MATCH (o) OPTIONAL MATCH (o)<-[r]-(n)"
     wanted = _values(s, f"{pattern} RETURN {read} AS v")
     assert len(wanted) == 4  # the vet's two pets, and none of each pet
+    if read == "labels(n)":
+        # labels(null) is null (openCypher); read beside the MATCH it is a list of null.
+        wanted = sorted((None if v == [None] else v for v in wanted), key=repr)
     assert _values(s, f"{pattern} {_BODIES[0].replace('{f}', read)}") == wanted
+
+
+#: Each way n, held already, goes on from a second pattern into a body, or out of one.
+_HELD_THEN_MATCHED = [
+    "MATCH (n) WITH n MATCH (n)-[r]->(m) RETURN {f} AS v",
+    "MATCH (n) WITH n MATCH (n)-[r]->(m) WITH n, m RETURN {f} AS v",
+    "MATCH (n) WITH n MATCH (n)-[r]->(m) CALL { WITH n RETURN {f} AS v } RETURN v",
+    "MATCH (n) CALL { WITH n MATCH (n)-[r]->(m) RETURN {f} AS v } RETURN v",
+    "MATCH (n) CALL { WITH n MATCH (n)-[r]->(m) WITH n, m RETURN {f} AS v } RETURN v",
+    "MATCH (n) CALL { WITH n MATCH (n)-[r]->(m) RETURN m } RETURN {f} AS v",
+]
+
+
+@pytest.mark.parametrize("read", _READS)
+@pytest.mark.parametrize("statement", _HELD_THEN_MATCHED)
+def test_a_node_held_already_and_matched_on_from_goes_on(s, statement, read):
+    wanted = _values(s, f"MATCH (n)-[r]->(m) RETURN {read} AS v")
+    assert _values(s, statement.replace("{f}", read)) == wanted
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "UNWIND [n.name] AS x RETURN x AS v",
+        "UNWIND [1] AS one RETURN n.name AS v",
+        "MATCH (x {name: n.name}) RETURN x.name AS v",
+        "MATCH (x) WHERE x.name = n.name RETURN x.name AS v",
+        "RETURN n.name AS v ORDER BY n.name LIMIT 1",
+        "WITH collect(n) AS ns UNWIND ns AS x RETURN x.name AS v",
+        "WITH n {.name} AS p RETURN p.name AS v",
+    ],
+)
+def test_a_body_reads_a_property_of_a_node_wherever_it_is_written(s, body):
+    assert _values(s, f"MATCH (n) CALL {{ WITH n {body} }} RETURN v") == ["a", "b", "v"]

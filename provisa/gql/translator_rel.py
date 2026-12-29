@@ -480,7 +480,8 @@ class _RelJoinMixin:  # mixin for _Translator
         src_domain = self._domain_nodes.get(near) if near else None
         tgt_domain = self._domain_nodes.get(far) if far else None
         # An end a WITH carries is that WITH's node: the union's end is held to it (MATCH (a:A)
-        # WHERE a.k = 1 WITH a MATCH (a)-->(b) reads only that a's relationships).
+        # WHERE a.k = 1 WITH a MATCH (a)-->(b) reads only that a's relationships). It is read on
+        # from that WITH's rows, which are beside the union's.
         from provisa.gql.expr_context import graph_identity
 
         carried = {
@@ -506,7 +507,7 @@ class _RelJoinMixin:  # mixin for _Translator
             if direction == "left":
                 first, last = last, first
             self._hold_union_path(path_var, (first, self._all_rels_rel_col, last))  # type: ignore[attr-defined]
-        if src_var:
+        if src_var and src_var not in carried:
             self._leave_union(src_var)
             self._var_table[src_var] = (src_var, None)
             self._passthrough_vars.add(src_var)
@@ -514,7 +515,7 @@ class _RelJoinMixin:  # mixin for _Translator
         if rel_var:
             self._passthrough_vars.add(rel_var)
             self._all_rels_rel_vars.add(rel_var)
-        if tgt_var:
+        if tgt_var and tgt_var not in carried:
             self._leave_union(tgt_var)
             self._var_table[tgt_var] = (tgt_var, None)
             self._passthrough_vars.add(tgt_var)
