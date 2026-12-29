@@ -194,7 +194,7 @@ class GovernedPG:
                     keys = run(two.read, params)[0] if two.read is not None else None
                     returned: list[tuple] = []
                     count = 0
-                    for statement, values in writes(two, keys):
+                    for statement, values in writes(two, keys, params):
                         rows, affected = run(statement, values if two.read is not None else params)
                         returned.extend(rows)
                         count += affected
