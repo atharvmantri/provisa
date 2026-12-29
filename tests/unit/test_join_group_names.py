@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+import psycopg
 import pyarrow as pa
 import pytest
 import sqlglot
@@ -31,6 +32,7 @@ from provisa.compiler.join_groups import groups_flattened, put_in_place
 from provisa.compiler.rls import RuleNameUnanswered
 from provisa.compiler.rls_validate import validate_rls_predicate
 from provisa.executor.command_localize import localize_commands
+from tests.embedded_pg import own_database
 from tests.unit import test_governed_relation_source_name as source
 from tests.unit import test_join_groups_on_engines as engines
 from tests.unit.rule_naming_fixture import PLAIN_NAMING
@@ -38,6 +40,7 @@ from tests.unit.rule_naming_fixture import PLAIN_NAMING
 pg, clickhouse, _registered = engines.pg, engines.clickhouse, engines._registered
 
 _READ = engines._READ
+_TRIPS = "SELECT id, fare FROM s.trips"
 _D = "(SELECT id FROM s.zones)"
 
 # --- a name the group does not give ----------------------------------------------------------- #
@@ -61,6 +64,37 @@ _BARE = [
 ]
 
 
+def _governed_write(write: str, rule: str) -> exp.Expr:
+    """The write ``write`` on ``s.trips`` under the row rule ``rule``, as an engine is sent it."""
+    held = governed._orders_gov(rule, ("id", "fare"))
+    held.table_map, held.full_names, held.all_columns = {}, {}, {}
+    for number, (table, columns) in enumerate(source._REGISTERED.items(), 1):
+        held.table_map |= {f"s.{table}": number, table: number}
+        held.full_names[number] = ("s", table)
+        held.all_columns[number] = columns
+    return engines._view(
+        stage2.apply_governance(sqlglot.parse_one(write, read="postgres"), held, session_vars={})
+    )
+
+
+@pytest.fixture(scope="module")
+def written(embedded_postgres):
+    """The trips a write leaves on PostgreSQL; the write is undone."""
+    with (
+        own_database(embedded_postgres, "join_group_names") as name,
+        psycopg.connect(embedded_postgres.dsn(name), autocommit=True) as conn,
+    ):
+        for statement in engines._SQL:
+            conn.execute(statement.encode())
+
+        def left(write: str) -> list[tuple]:
+            with conn.transaction(force_rollback=True):
+                conn.execute(write.encode())
+                return engines._sorted(conn.execute(_TRIPS.encode()).fetchall())
+
+        yield left
+
+
 @pytest.mark.parametrize("negated", ["", "NOT "])
 @pytest.mark.parametrize("given", [*_QUALIFIED, *_BARE])
 async def test_a_rule_whose_group_reads_a_name_it_does_not_give_is_refused(
@@ -80,15 +114,8 @@ async def test_a_rule_whose_group_reads_a_name_it_does_not_give_is_refused(
 @pytest.mark.parametrize("write", ["DELETE FROM s.trips", "UPDATE s.trips SET fare = 0"])
 @pytest.mark.parametrize("given", _QUALIFIED)
 def test_a_write_under_such_a_rule_is_refused(given, write):
-    held = governed._orders_gov(f"EXISTS (SELECT 1 FROM {given})", ("id", "fare"))
-    held.table_map = {"s.trips": 1, "trips": 1, "s.zones": 2, "zones": 2}
-    held.full_names = {1: ("s", "trips"), 2: ("s", "zones")}
-    held.all_columns = {
-        1: [("id", "integer"), ("fare", "integer")],
-        2: [("id", "integer"), ("name", "varchar")],
-    }
     with pytest.raises(RuleNameUnanswered, match="in an ON of a parenthesised join"):
-        stage2.apply_governance(sqlglot.parse_one(write, read="postgres"), held, session_vars={})
+        _governed_write(write, f"EXISTS (SELECT 1 FROM {given})")
 
 
 @pytest.mark.parametrize("given", _QUALIFIED)
@@ -144,6 +171,178 @@ async def test_a_rules_group_that_names_its_own_tables_is_read(monkeypatch, pg, 
         engines._duckdb(source._written(physical.copy(), "duckdb")),
     ):
         assert read == pg(f"{_READ} WHERE {rule}") == [(2,), (5,)]
+
+
+# --- a name in a query inside a group's condition ----------------------------------------------- #
+
+# The row's trip, read in a query of the condition that reads a relation of its name where
+# PostgreSQL does not show it to the name.
+_IN_A_DERIVED_TABLE = "EXISTS (SELECT 1 FROM (SELECT 1 AS o WHERE trips.id = 2) d, s.trips)"
+_IN_A_CTE = "EXISTS (WITH c AS (SELECT 1 AS o WHERE trips.id = 2) SELECT 1 FROM c, s.trips)"
+_BEFORE_A_JOIN = (
+    "EXISTS (SELECT 1 FROM s.zones z JOIN s.zones y ON y.id = z.id AND trips.id = 2"
+    " JOIN s.trips ON trips.id = z.id)"
+)
+_BEFORE_A_COMMA = (
+    "EXISTS (SELECT 1 FROM s.zones z JOIN s.zones y ON y.id = z.id AND trips.id = 2, s.trips)"
+)
+_AFTER_A_COMMA = (
+    "EXISTS (SELECT 1 FROM s.trips, s.zones z JOIN s.zones y ON y.id = z.id AND trips.id = 2)"
+)
+_IN_AN_INNER_GROUP = (
+    "EXISTS (SELECT 1 FROM s.trips JOIN (s.zones z JOIN s.zones y ON y.id = z.id AND trips.id = 2)"
+    " ON true)"
+)
+
+
+def _beside(condition: str, first: str = "s.trips JOIN", on: str = " ON trips.id = a.id") -> str:
+    return f"{first} (s.zones a JOIN s.zones b ON b.id = a.id AND {condition}){on}"
+
+
+_NESTED = {
+    "a derived table": _beside(_IN_A_DERIVED_TABLE),
+    "a derived table, cross join": _beside(_IN_A_DERIVED_TABLE, "s.trips CROSS JOIN", ""),
+    "a derived table, a zone named trips": _beside(_IN_A_DERIVED_TABLE, "s.zones trips JOIN"),
+    "a cte": _beside(_IN_A_CTE),
+    "an on before a join": _beside(_BEFORE_A_JOIN),
+    "an on before a comma": _beside(_BEFORE_A_COMMA),
+    "an on after a comma": _beside(_AFTER_A_COMMA),
+    "an inner group": _beside(_IN_AN_INNER_GROUP),
+}
+_NESTED_CASES = pytest.mark.parametrize("given", list(_NESTED.values()), ids=list(_NESTED))
+
+
+@pytest.mark.parametrize("negated", ["", "NOT "])
+@_NESTED_CASES
+async def test_a_rule_that_reads_the_row_in_a_query_of_a_groups_condition_is_refused(
+    monkeypatch, pg, given, negated
+):
+    rule = f"{negated}EXISTS (SELECT 1 FROM {given})"
+    assert pg(f"{_READ} WHERE {rule}") == ([(1,), (3,), (5,)] if negated else [(2,)])
+    why = "'trips.id', in an ON of a parenthesised join, is qualified by none of the tables"
+    tables = source._served(rule, None).tables
+    refused = validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
+    assert refused is not None and why in refused
+    with pytest.raises(RuleNameUnanswered, match=why):
+        await source._physical(monkeypatch, _READ, rule)
+
+
+@pytest.mark.parametrize("write", ["DELETE FROM s.trips", "UPDATE s.trips SET fare = 0"])
+@_NESTED_CASES
+def test_a_write_under_a_rule_that_reads_the_row_there_is_refused(given, write):
+    with pytest.raises(RuleNameUnanswered, match="in an ON of a parenthesised join"):
+        _governed_write(write, f"EXISTS (SELECT 1 FROM {given})")
+
+
+@_NESTED_CASES
+def test_a_view_that_reads_the_row_there_reads_it_or_is_refused(pg, clickhouse, given):
+    sql = f"{_READ} WHERE EXISTS (SELECT 1 FROM {given})"
+    read = engines._reads(engines._view(sql), pg, clickhouse)
+    assert (read["postgres"], read["clickhouse"]) == ([(2,)], "refused")
+
+
+@pytest.mark.parametrize(
+    ("condition", "kept"),
+    [
+        ("EXISTS (SELECT 1 FROM s.trips WHERE trips.id = b.id)", [(1,), (2,), (5,)]),
+        (
+            "EXISTS (SELECT 1 FROM s.zones z JOIN s.trips ON trips.id = z.id AND z.id = b.id"
+            " AND trips.fare = 20)",
+            [(2,)],
+        ),
+        (
+            "EXISTS (SELECT 1 FROM s.trips WHERE EXISTS"
+            " (SELECT 1 FROM (SELECT 1 AS o WHERE trips.id = b.id AND trips.fare = 20) d))",
+            [(2,)],
+        ),
+        (
+            "EXISTS (SELECT 1 FROM s.trips CROSS JOIN LATERAL"
+            " (SELECT 1 AS o WHERE trips.id = b.id AND trips.fare = 20) l)",
+            [(2,)],
+        ),
+        (
+            "EXISTS (SELECT 1 FROM s.trips, s.zones z CROSS JOIN LATERAL"
+            " (SELECT 1 AS o WHERE trips.id = b.id AND trips.fare = 20) l)",
+            [(2,)],
+        ),
+    ],
+    ids=["where", "on", "a query deeper", "lateral", "lateral after a comma"],
+)
+async def test_a_query_of_a_groups_condition_reads_its_own_relations(
+    monkeypatch, pg, condition, kept
+):
+    rule = (
+        "id IN (SELECT t.id FROM s.trips t JOIN (s.zones a JOIN s.zones b ON b.id = a.id"
+        f" AND {condition}) ON a.id = t.id)"
+    )
+    tables = source._served(rule, None).tables
+    assert validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING) is None
+    physical = await source._physical(monkeypatch, _READ, rule)
+    read = (
+        pg(source._written(physical.copy(), "postgres")),
+        engines._duckdb(source._written(physical.copy(), "duckdb")),
+    )
+    assert pg(f"{_READ} WHERE {rule}") == kept
+    assert read == (kept, kept)
+
+
+# --- a relation the rule reads under the table's own name --------------------------------------- #
+
+_ROW_TWO = {
+    "on": "s.kinds m JOIN s.zones trips ON s.trips.id = 2 AND m.zone_id = trips.id",
+    "where": "s.kinds m JOIN s.zones trips ON m.zone_id = trips.id WHERE s.trips.id = 2",
+    "one table, where": "s.zones trips WHERE trips.id = 2 AND s.trips.id = 2",
+    "group, where": "(s.kinds m JOIN s.zones trips ON m.zone_id = trips.id) WHERE s.trips.id = 2",
+    "group second, where": (
+        "s.zones k JOIN (s.kinds m JOIN s.zones trips ON m.zone_id = trips.id)"
+        " ON k.id = m.zone_id WHERE s.trips.id = 2"
+    ),
+    "aliased group, in its derived table": (
+        "(s.kinds m JOIN (SELECT z.id FROM s.zones z WHERE z.id = s.trips.id AND z.id = 2) trips"
+        " ON m.zone_id = trips.id) g"
+    ),
+    "aliased group, where": "(s.kinds m CROSS JOIN s.zones trips) g WHERE s.trips.id = 2",
+}
+_IN_THE_GROUPS_ON = {
+    "group": "(s.kinds m JOIN s.zones trips ON s.trips.id = 2 AND m.zone_id = trips.id)",
+    "group second": (
+        "s.zones k JOIN (s.kinds m JOIN s.zones trips ON s.trips.id = 2 AND m.zone_id = trips.id)"
+        " ON k.id = m.zone_id"
+    ),
+}
+
+
+@pytest.mark.parametrize("given", list(_ROW_TWO.values()), ids=list(_ROW_TWO))
+async def test_the_row_named_by_schema_beside_a_relation_of_its_name(
+    monkeypatch, pg, written, given
+):
+    rule = f"EXISTS (SELECT 1 FROM {given})"
+    assert pg(f"{_READ} WHERE {rule}") == [(2,)]
+    physical = await source._physical(monkeypatch, _READ, rule)
+    assert pg(source._written(physical.copy(), "postgres")) == [(2,)]
+    assert engines._duckdb(source._written(physical.copy(), "duckdb")) == [(2,)]
+    for write, after in (
+        ("DELETE FROM s.trips", [(1, 10), (3, 30), (5, 2)]),
+        ("UPDATE s.trips SET fare = 0", [(1, 10), (2, 0), (3, 30), (5, 2)]),
+    ):
+        physical = _governed_write(write, rule)
+        assert written(source._written(physical.copy(), "postgres")) == after
+        assert engines._duckdb(source._written(physical.copy(), "duckdb"), _TRIPS) == after
+
+
+@pytest.mark.parametrize("given", list(_IN_THE_GROUPS_ON.values()), ids=list(_IN_THE_GROUPS_ON))
+async def test_the_row_named_by_schema_in_a_groups_condition_is_refused(monkeypatch, pg, given):
+    rule = f"EXISTS (SELECT 1 FROM {given})"
+    assert pg(f"{_READ} WHERE {rule}") == [(2,)]
+    why = "'s.trips.id', in an ON of a parenthesised join, is qualified by none of the tables"
+    tables = source._served(rule, None).tables
+    refused = validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
+    assert refused is not None and why in refused
+    with pytest.raises(RuleNameUnanswered, match=why):
+        await source._physical(monkeypatch, _READ, rule)
+    for write in ("DELETE FROM s.trips", "UPDATE s.trips SET fare = 0"):
+        with pytest.raises(RuleNameUnanswered, match=why):
+            _governed_write(write, rule)
 
 
 # --- a condition after a comma, on ClickHouse --------------------------------------------------- #

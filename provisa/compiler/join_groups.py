@@ -140,15 +140,11 @@ def _open_in(shown: list[exp.Expr], joins: list[exp.Join]) -> list[exp.Column]:
 
 def _answered(column: exp.Column, on: exp.Expr, shown: list[exp.Expr]) -> bool:
     """Whether ``column``, in the condition ``on``, is qualified by one of the relations ``shown``
-    or by one of a query inside ``on`` that it stands in."""
+    or by one that a query inside ``on`` shows it (:func:`_shown_inside`)."""
     qualifier, schema = column.args.get("table"), column.args.get("db")
     if qualifier is None:
         return False
-    relations, node = list(shown), column.parent
-    while node is not None and node is not on.parent:
-        if isinstance(node, exp.Select):
-            relations += relations_of(node)
-        node = node.parent
+    relations = [*shown, *_shown_inside(column, on)]
     name = folded_identifier(qualifier)
     if schema is None:
         return any(relation_name(item) == name for item in relations)
@@ -160,6 +156,55 @@ def _answered(column: exp.Column, on: exp.Expr, shown: list[exp.Expr]) -> bool:
         and folded_identifier(item.args["db"]) == folded_identifier(schema)
         for item in relations
     )
+
+
+def _shown_inside(column: exp.Column, on: exp.Expr) -> list[exp.Expr]:  # REQ-039
+    """The relations PostgreSQL lets ``column`` read of the queries inside the condition ``on`` that
+    it stands in. An item of a FROM reads none of the items beside it, unless it is LATERAL or a
+    function: then those before it. An ON reads those its own join joins, none before a comma or
+    after its join. A CTE's body reads none of its statement's FROM."""
+    found: list[exp.Expr] = []
+    lateral = False
+    within: exp.Expr = column
+    below: exp.Expr = column
+    while below is not on:
+        node = below.parent
+        assert node is not None  # ``column`` stands in ``on``
+        if isinstance(below, exp.Join):
+            found += _shown_to_a_join(node, below, within is below.this, lateral)
+        elif isinstance(node, exp.Select) and not isinstance(below, (exp.With, exp.From)):
+            found += relations_of(node)
+        if isinstance(node, exp.Select):
+            lateral = False  # a derived table around the query is not LATERAL for it
+        elif isinstance(node, (exp.Lateral, exp.Unnest)) or _is_a_function(node):
+            lateral = True
+        within, below = below, node
+    return found
+
+
+def _shown_to_a_join(
+    holder: exp.Expr, join: exp.Join, in_its_item: bool, lateral: bool
+) -> list[exp.Expr]:
+    """What :func:`_shown_inside` gives of the FROM ``holder`` holds ``join`` of, to a name in the
+    item ``join`` joins or in its condition."""
+    if in_its_item and not lateral:
+        return []
+    select = isinstance(holder, exp.Select)
+    shown = relations_given(holder.args["from_"].this) if select else _own(holder)
+    for each in _joins(holder):
+        if each is join and in_its_item:
+            break
+        if _comma(each) and not in_its_item:
+            shown = []
+        shown = [*shown, *relations_given(each.this)]
+        if each is join:
+            break
+    return shown
+
+
+def _is_a_function(item: exp.Expr) -> bool:
+    """Whether the FROM item ``item`` is a function's rows, not a table's."""
+    return isinstance(item, exp.Table) and not isinstance(item.this, exp.Identifier)
 
 
 def _misread_on_clickhouse(group: exp.Subquery) -> bool:
