@@ -325,6 +325,7 @@
       "invalid_email_rule": "電郵規則無效：{{error}}",
       "invalid_org_id": "組織 ID「{{org}}」無效：2 至 40 個字元，只可使用小寫字母及數字，並以字母開頭。此 ID 會成為數據庫結構描述名稱及子網域，其後無法更改。",
       "limit_reached": "已達組織上限：單一帳戶最多可建立 {{limit}} 個組織。請刪除不再需要的組織以建立新組織。",
+      "member_by_invitation": "此處只能選擇您組織的成員。請先邀請此人加入組織。",
       "membership_not_found": "找不到成員資格",
       "no_tenant_runtime": "組織「{{org}}」沒有租用戶執行階段。它可能仍在佈建中。",
       "not_found": "找不到組織",

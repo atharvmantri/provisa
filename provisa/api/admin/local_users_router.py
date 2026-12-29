@@ -28,6 +28,7 @@ from provisa.api.admin._platform_guard import (
     require_account_roles_grantable,
     require_held_roles_removable,
     require_roles_removable,
+    require_roles_removable_in,
 )
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.admin.last_platform_admin import (
@@ -297,6 +298,13 @@ async def create_user(body: CreateUserBody, request: Request):  # REQ-124, REQ-1
     # The account is a member of the org it is made for: that is what shows it on the org's Users
     # page, and what lets the person sign in there.
     org_id = _confined_to_org(request)
+    if org_id is not None:
+        # A member granted no role holds the deployment's default assignments, so making the
+        # account confers them, and asks what granting each asks.
+        from provisa.api.app import state
+
+        defaults = (state.auth_config or {}).get("default_assignments") or []
+        require_roles_removable_in(request, [a["role_id"] for a in defaults], held)
     async with pool.acquire() as conn, conn.transaction():
         # A username names one user: a taken one is refused by name, before anything is written.
         if (
@@ -814,6 +822,8 @@ async def set_git_id(user_id: str, body: GitIdBody, request: Request):  # REQ-15
 
     await _require_account_management(request)
     await _require_person(request, user_id)
+    # Kept once for the person: it names who reviews in every org they belong to.
+    await _require_account_changeable(request, user_id)
     git_id = (body.git_id or "").strip() or None
     async with _admin_pool(request).acquire() as conn:
         await conn.upsert(

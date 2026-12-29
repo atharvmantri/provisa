@@ -325,6 +325,7 @@
       "invalid_email_rule": "Ongeldige e-mailregel: {{error}}",
       "invalid_org_id": "Ongeldige organisatie-id '{{org}}': 2-40 tekens, alleen kleine letters en cijfers, beginnend met een letter. De id wordt de databaseschemanaam en het subdomein en kan later niet worden gewijzigd.",
       "limit_reached": "Organisatielimiet bereikt: één account mag maximaal {{limit}} organisaties maken. Verwijder een organisatie die niet meer nodig is om een nieuwe te maken.",
+      "member_by_invitation": "Hier kan alleen een lid van uw organisatie worden gekozen. Nodig de persoon eerst uit om lid te worden.",
       "membership_not_found": "Lidmaatschap niet gevonden",
       "no_tenant_runtime": "Organisatie '{{org}}' heeft geen tenant-runtime. Mogelijk wordt die nog ingericht.",
       "not_found": "Organisatie niet gevonden",

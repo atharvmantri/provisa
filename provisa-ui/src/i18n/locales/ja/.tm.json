@@ -9353,6 +9353,7 @@
   "ja/serverErrors.json::serverErrors.orgs.invalid_email_rule": "Invalid email rule: {{error}}",
   "ja/serverErrors.json::serverErrors.orgs.invalid_org_id": "Invalid org id '{{org}}': 2-40 characters, lowercase letters and digits only, starting with a letter. The id becomes the database schema name and the subdomain, and cannot be changed later.",
   "ja/serverErrors.json::serverErrors.orgs.limit_reached": "Organization limit reached: a single account may create at most {{limit}} organizations. Delete one you no longer need to create another.",
+  "ja/serverErrors.json::serverErrors.orgs.member_by_invitation": "Only a member of your organization can be chosen here. Invite the person to join it first.",
   "ja/serverErrors.json::serverErrors.orgs.membership_not_found": "Membership not found",
   "ja/serverErrors.json::serverErrors.orgs.no_suspension": "No such suspension in this org",
   "ja/serverErrors.json::serverErrors.orgs.no_tenant_runtime": "Org '{{org}}' has no tenant runtime. It may still be provisioning.",

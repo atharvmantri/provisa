@@ -325,6 +325,7 @@
       "invalid_email_rule": "Regla de correo electrónico no válida: {{error}}",
       "invalid_org_id": "Id de organización no válido '{{org}}': de 2 a 40 caracteres, solo letras minúsculas y dígitos, comenzando con una letra. El id se convierte en el nombre del esquema de la base de datos y en el subdominio, y no se puede cambiar después.",
       "limit_reached": "Límite de organizaciones alcanzado: una sola cuenta puede crear como máximo {{limit}} organizaciones. Elimine una que ya no necesite para crear otra.",
+      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella.",
       "membership_not_found": "No se encontró la membresía",
       "no_tenant_runtime": "La organización «{{org}}» no tiene entorno de ejecución de inquilino. Puede que aún se esté aprovisionando.",
       "not_found": "No se encontró la organización",

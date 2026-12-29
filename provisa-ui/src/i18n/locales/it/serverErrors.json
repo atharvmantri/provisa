@@ -325,6 +325,7 @@
       "invalid_email_rule": "Regola email non valida: {{error}}",
       "invalid_org_id": "Id organizzazione '{{org}}' non valido: 2-40 caratteri, solo lettere minuscole e cifre, con una lettera iniziale. L'id diventa il nome dello schema del database e il sottodominio, e non può essere modificato in seguito.",
       "limit_reached": "Limite di organizzazioni raggiunto: un singolo account può creare al massimo {{limit}} organizzazioni. Eliminarne una non più necessaria per crearne un'altra.",
+      "member_by_invitation": "Qui è possibile scegliere solo un membro della propria organizzazione. Invitare prima la persona a unirsi.",
       "membership_not_found": "Appartenenza non trovata",
       "no_tenant_runtime": "L'organizzazione '{{org}}' non ha un runtime tenant. Potrebbe essere ancora in fase di provisioning.",
       "not_found": "Organizzazione non trovata",

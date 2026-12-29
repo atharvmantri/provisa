@@ -325,6 +325,7 @@
       "invalid_email_rule": "Ungültige E-Mail-Regel: {{error}}",
       "invalid_org_id": "Ungültige Organisations-ID '{{org}}': 2–40 Zeichen, nur Kleinbuchstaben und Ziffern, beginnend mit einem Buchstaben. Die ID wird zum Datenbank-Schemanamen und zur Subdomain und kann später nicht geändert werden.",
       "limit_reached": "Organisationslimit erreicht: Ein einzelnes Konto kann höchstens {{limit}} Organisationen erstellen. Löschen Sie eine nicht mehr benötigte, um eine weitere zu erstellen.",
+      "member_by_invitation": "Hier kann nur ein Mitglied Ihrer Organisation ausgewählt werden. Laden Sie die Person zuerst ein, beizutreten.",
       "membership_not_found": "Mitgliedschaft nicht gefunden",
       "no_tenant_runtime": "Die Organisation „{{org}}“ hat keine Mandanten-Laufzeit. Möglicherweise wird sie noch bereitgestellt.",
       "not_found": "Organisation nicht gefunden",
