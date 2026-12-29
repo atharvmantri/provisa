@@ -23,7 +23,8 @@ from provisa.security.source_errors import source_errors
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from contextlib import AbstractContextManager
 
     import pyarrow as pa
 
@@ -276,6 +277,39 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     @abstractmethod
     async def close(self) -> None:
         """Close connection/pool."""
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        """One connection in one transaction, as what runs a statement on it: committed at the
+        block's end, rolled back if the block fails. None: the source commits each statement as it
+        runs, or this driver opens no transaction over several."""
+        return None
+
+    async def write_together[T](
+        self, statements: Sequence[BoundStatement], then: Callable[[list[QueryResult]], T]
+    ) -> T:  # REQ-039
+        """What ``then`` makes of the results of ``statements``, writes run in order: in one
+        transaction (:meth:`one_transaction`), so a statement or a ``then`` that fails leaves
+        nothing written. Where there is none, each is committed as it runs."""
+        held = self.one_transaction()
+        if held is None:
+            return then([await self.execute(statement) for statement in statements])
+        return self._written_in(held, statements, then)
+
+    @staticmethod
+    def _written_in[T](
+        held: AbstractContextManager[Callable[[BoundStatement], QueryResult]],
+        statements: Sequence[BoundStatement],
+        then: Callable[[list[QueryResult]], T],
+    ) -> T:
+        results: list[QueryResult] = []
+        # The last statement's too: what the commit itself refuses (a deferred constraint).
+        with source_errors(statements[-1]), held as run:
+            for statement in statements:
+                with source_errors(statement):
+                    results.append(run(statement))
+            return then(results)
 
     async def load(self, load: RowLoad) -> None:  # REQ-586
         """Write every row of a bulk load, many to a statement. A driver whose source can roll

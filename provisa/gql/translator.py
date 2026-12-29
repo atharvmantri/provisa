@@ -1390,6 +1390,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # one binds a list of several types.
         self._json_list_lists: set[str] = set()
         self._json_value_vars: set[str] = set()
+        # Those of them a WITH binds to a graph session's property (expr_context.is_session_json).
+        self._session_json_vars: set[str] = set()
         # A variable a WITH binds to null (WITH null AS m): m[k] is null.
         self._null_vars: set[str] = set()
         # A variable an UNWIND binds to each item of a list of nulls, or of none, the client gives:
@@ -3538,6 +3540,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         json_lists: set[str] = set()
         json_list_lists: set[str] = set()
         json_values: set[str] = set()
+        session_json: set[str] = set()
         #: Each relationship between labelled nodes the WITH carries, as its value from here on.
         typed_carried: set[str] = set()
         nulls = {
@@ -3612,6 +3615,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if name and self._temporal_context().is_json_value(item.expression):
                 # A value an item of a list of several types is: its JSON, as the list holds it.
                 json_values.add(name)
+            if name and self._temporal_context().is_session_json(item.expression):
+                json_values.add(name)
+                session_json.add(name)
             found = self._temporal_context().temporal_kind(item.expression)
             if name and found is not None:
                 kinds[name] = found
@@ -3732,6 +3738,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_list_vars = json_lists
         self._json_list_lists = json_list_lists
         self._json_value_vars = json_values
+        self._session_json_vars = session_json
         self._null_vars = nulls
         self._nothing_vars = nothing
         self._param_vars = bound_params
