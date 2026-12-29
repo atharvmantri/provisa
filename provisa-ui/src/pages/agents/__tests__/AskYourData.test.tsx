@@ -130,7 +130,6 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
   if (url.includes("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: false, url: null });
   if (url.endsWith(`/admin/agents/${NAME}`))
     return json({
       name: NAME,
@@ -141,6 +140,7 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
       openingMessage: null,
       suggestedQuestions: [],
       chatPage: true,
+      mcpAddress: null,
       uri: "",
       shipped: true,
     });
@@ -626,6 +626,21 @@ describe("the answer", () => {
     expect(bars()).toEqual(["dog120.50", "cat80.00"]);
     await pick("Number", "id");
     expect(bars()).toEqual(["dog1", "cat2"]);
+  });
+
+  it("switches between chart and table in the row of the card's heading", async () => {
+    await askedAnd("inquiries by user", BY_USER);
+    const head = () => card().getByRole("heading", { name: "Answer" }).parentElement!;
+    const inHead = () =>
+      [...head().querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    expect(inHead()).toEqual(["agent-answer-view"]);
+    // An update is marked beside the title, and the switch stays after the mark.
+    const fewer = { ...BY_USER, rows: BY_USER.rows.slice(0, 1) };
+    await (await askFor("only Frank Lee")).answer(...answer(fewer));
+    await waitFor(() => expect(inHead()).toEqual(["agent-changed-answer", "agent-answer-view"]));
+    await userEvent.click(within(head()).getByLabelText("Table"));
+    expect(card().getByRole("cell", { name: "Frank Lee" })).toBeInTheDocument();
+    expect(within(head()).getByTestId("agent-answer-view")).toBeInTheDocument();
   });
 
   it("offers no pickers where there is nothing else to draw", async () => {

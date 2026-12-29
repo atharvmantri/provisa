@@ -149,6 +149,7 @@ def _grounding(
     table_ref: "exp.Table",
     rules: dict[tuple[str, str], list[str]],
     lookup_ref: "exp.Table | None",
+    table_alias: str | None,
 ) -> Grounding:
     looked_up = row["lookup"]
     return Grounding(
@@ -176,6 +177,7 @@ def _grounding(
             column_name=looked_up["column_name"],
         ),
         formula=row["formula"],
+        table_alias=table_alias,
     )
 
 
@@ -329,10 +331,11 @@ async def load_plans(
 ) -> list[EntityPlan]:
     """Every entity in service as a build reads it. ``table_node(row)`` is the table node the
     serving engine reads the row's table by (its source, schema and table; REQ-913)."""
-    from provisa.entities.groundings import entity_sources, kind_of_closure
+    from provisa.entities.groundings import entity_sources, kind_of_closure, table_aliases
 
     rules = await store.column_rules(conn)
     sources = await entity_sources(conn)
+    aliases = await table_aliases(conn, (c["table_id"] for c in sources))
     listed = await store.list_entities(conn)
     marked = await marked_tables(conn)
     mapped = await mapped_tables(conn, sources, table_node)
@@ -354,6 +357,7 @@ async def load_plans(
                     await table_node(c),
                     rules,
                     None if c["lookup"] is None else await table_node(c["lookup"]),
+                    aliases[c["table_id"]],
                 ),
             )
             for c in mine

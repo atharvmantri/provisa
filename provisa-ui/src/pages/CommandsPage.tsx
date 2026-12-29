@@ -75,7 +75,6 @@ import {
 } from "../components/list/leftOut";
 import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
-import { fetchMcpServer, type McpServerStatus } from "../api/admin";
 import { CommandHintFields } from "./commands/CommandHints";
 import { NO_HINTS } from "./commands/hints";
 import {
@@ -86,7 +85,6 @@ import {
 } from "../api/agents";
 import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
 import { EMPTY_AGENT, copyOf, draftOf, type AgentSection } from "./agents/agentDraft";
-import { mcpAddressOf } from "./agents/agentPage";
 import { CountStrip } from "../components/list/CountStrip";
 import { FilterLine } from "../components/list/FilterLine";
 import { useUrlFilter } from "../components/list/useUrlFilter";
@@ -171,7 +169,6 @@ export function CommandsPage() {
   const mayDefineAgents = useCapability("agent_rw");
   const mayChat = useCapability("chat");
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
-  const [mcpServer, setMcpServer] = useState<McpServerStatus | null>(null);
   // The Agents page's links here open an agent to be edited, or the form of a new one.
   const [error, setError] = useState("");
   const arrived = useLocation();
@@ -333,13 +330,11 @@ export function CommandsPage() {
     setLoading(true);
     setError("");
     try {
-      const [actions, defined, server] = await Promise.all([
+      const [actions, defined] = await Promise.all([
         fetchActions(),
         mayDefineAgents ? fetchAgentDefinitions() : [],
-        mayDefineAgents ? fetchMcpServer() : null,
       ]);
       setAgents(defined);
-      setMcpServer(server);
       setFunctions(actions.functions);
       setWebhooks(actions.webhooks);
       return actions;
@@ -937,6 +932,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && fn.system && fn.grantOverridden && (
                     <Button
+                      data-changes="true"
                       data-testid={`command-grant-reset-${fn.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -948,6 +944,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && !fn.system && (
                     <ActionIcon
+                      data-changes="false"
                       aria-label={t("commandsPage.editAria", { name: fn.name })}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1006,6 +1003,7 @@ export function CommandsPage() {
                 <Group gap="sm" wrap="nowrap">
                   {mayAuthor && (
                     <ActionIcon
+                      data-changes="false"
                       aria-label={t("commandsPage.editAria", { name: wh.name })}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1051,7 +1049,6 @@ export function CommandsPage() {
         section={(detail.tab ?? "command") as AgentSection}
         onSection={detail.setTab}
         choices={agentChoices}
-        mcpAddress={mcpServer === null ? null : mcpAddressOf(mcpServer, selectedAgent.name)}
         mayChat={mayChat}
         onSaved={async () => void (await load())}
         onDuplicate={() =>

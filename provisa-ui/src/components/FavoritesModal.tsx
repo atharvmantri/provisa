@@ -236,6 +236,7 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
                     </Tip>
                     <Tip text={t("favorites.remove")} named>
                       <ActionIcon
+                        data-changes="true"
                         variant="subtle"
                         size="sm"
                         color="red"

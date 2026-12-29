@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "以 {{prefix}} 开头的组织 ID 保留给演示沙盒。",
       "no_suspension": "此组织中没有这样的暂停",
       "suspension_target": "请指定恰好一个要解除的暂停：一个令牌或一个人员",
-      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的；更改组织需要为 prod 颁发的令牌。"
+      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的；更改组织需要为 prod 颁发的令牌。",
+      "member_by_invitation": "此处只能选择您组织的成员。请先邀请此人加入组织。"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理员。",
@@ -611,7 +612,6 @@
       "domain_stewards_saved": "已保存域 '{{domain}}' 的数据管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
       "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。",
-      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
       "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
       "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开",
       "relationship_column_not_registered": "关系 '{{relationship}}' 通过未在表 '{{table}}' 中注册的列进行连接：{{columns}}。请先在该表中注册该列。",
@@ -633,6 +633,9 @@
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
       "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
+      "trigger_agent_required": "触发器 {{trigger}}：代理触发器须指明它启动的代理",
+      "trigger_table_unread": "触发器 {{trigger}}：它设在 {{table}} 上，而你的角色 {{role}} 不读取该表。代理触发器以你的身份运行，因此须设在你读取的表上",
+      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
       "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}"
     },
     "secrets": {
@@ -724,7 +727,8 @@
       "no_fields_to_update": "没有要更新的字段",
       "self_role_change": "用户不能更改自己的角色。请联系另一位管理员。",
       "user_not_found": "未找到用户",
-      "username_taken": "用户 '{{username}}' 已存在"
+      "username_taken": "用户 '{{username}}' 已存在",
+      "account_beyond_org": "此账户还属于其他组织，或拥有平台权限。只有本人或平台管理员可以更改；您可以将其从您的组织中移除。"
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -899,7 +903,7 @@
         "tag_wrong_kind": "该术语带有只有属性才会传给其列的标签（{{tags}}）；它是 {{role}}。",
         "retirement_blocked": "该术语原定于 {{retire_on}} 停用，但仍有数据。请指定接收数据的继任者后再停用。",
         "no_data": "此草稿概念未连接到任何持有数据的术语。",
-        "approved_not_grounded": "此术语已批准，但未到达任何数据，因此没有智能体能看到它。",
+        "approved_not_grounded": "此术语已批准，但未到达任何数据，因此 AI 看不到它。",
         "path_pending": "已锚定 · 路径待批准：它只经过尚未批准的术语到达数据。",
         "path_pending_approve": "已锚定 · 路径待批准：批准 {{approve}} 后它即锚定。",
         "antonym_value": "其反义词 {{antonym}} 绑定到 {{column}} = '{{antonym_value}}'。该列在 {{rows}} 行中恰好包含 {{values}}，且没有 null，因此此术语可能是 {{column}} = '{{value}}'。",
@@ -1205,6 +1209,10 @@
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
       "no_chat_page": "代理 {{name}} 没有聊天页面",
+      "approval_empty": "请用您自己的话说明它无需询问即可做什么",
+      "no_question": "这里没有等待您处理的此类问题",
+      "question_names_no_change": "此问题不要求任何更改",
+      "question_withheld": "此问题的内容不会向您的角色显示，因此无法在此执行",
       "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的网站由其所有者列出",
       "name_taken": "未保存：{{reason}}",
       "no_page": "代理 {{name}} 没有页面：它作为命令被调用",
@@ -1217,7 +1225,8 @@
       "no_source": "{{name}} 页面的区块 {{at}} 不从自己的数据源读取行",
       "value_refused": "页面值被拒绝：{{reason}}",
       "widget_refused": "此小组件的数据被拒绝：{{reason}}",
-      "plan_not_fixed": "无法固定计划：{{reason}}"
+      "plan_not_fixed": "无法固定计划：{{reason}}",
+      "command_outside_domains": "未保存：命令 {{command}} 位于域 {{domain}}，该域不属于该代理的域。请在“其他域”中添加 {{domain}}，或移除该命令。"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

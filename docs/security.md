@@ -79,7 +79,7 @@ You can't filter on a masked column. `WHERE` and `HAVING` refuse it when the que
 
 ### Relationship governance (V002)
 
-A SQL join has to follow a relationship that has been registered and approved, and any other join is refused. Each relationship carries a reason and a description that tell people and agents why the path exists. Treat this as governance policy rather than a security boundary. Layers 2 to 5 hold whatever the joins look like, so getting around the guard exposes nothing the role couldn't read with two separate queries. Attempts to get around it are logged.
+A SQL join has to follow a relationship that has been registered and approved, and any other join is refused. Each relationship carries a reason and a description that tell people and AI why the path exists. Treat this as governance policy rather than a security boundary. Layers 2 to 5 hold whatever the joins look like, so getting around the guard exposes nothing the role couldn't read with two separate queries. Attempts to get around it are logged.
 
 There are two ways past V002. The first is a capability: a role holding `ignore_relationships` can join relations the catalog doesn't cover. Of the seeded roles only `modeler` has it, because its job is to work the model out, and `analyst` doesn't.
 
@@ -200,9 +200,9 @@ Rights and data follow only the roles the request acts as. Holding a role is not
 
 Named derived roles enter as qualifiers. A qualifier has no rights, domain access, masks or row filters of its own, so it is no member of the meta-role's rights. As a member with no masks it would unmask every column, and as one reading no table it would end every OR of row filters. It enters only the role lists. A column restriction or mask entry naming `region__eu` reaches a request that names that qualifier alongside a granted role.
 
-An MCP agent never acts beyond the roles it was given. A remote agent names only roles its token's principal holds. A local stdio agent names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused by name. A local agent acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
+An MCP client never acts beyond the roles it was given. A remote client names only roles its token's principal holds. A local stdio client names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused by name. A local client acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
 
-An agent asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the agent may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells an agent why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
+An MCP client asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the client may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells a client why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
 
 ### What `+` means
 
@@ -573,9 +573,9 @@ A federated source keeps its own logs, which Provisa does not write and cannot r
 
 ## Statistics over MCP
 
-The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an agent defines through the governed pipeline as the agent's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
+The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an MCP client defines through the governed pipeline as the client's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
 
-Access control is what limits what an agent can learn. To keep identities out of an agent's reach, name its role only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
+Access control is what limits what AI can learn. To keep identities out of its reach, name the role it acts as only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
 
 ## Sensitive-column coverage
 

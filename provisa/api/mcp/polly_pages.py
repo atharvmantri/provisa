@@ -157,7 +157,7 @@ PAGES: dict[str, PollyPage] = {
     "/notebook": PollyPage("Notebook tab", "state.cells, added unrun for the user to press Run"),
     "/science": PollyPage("redirects to /python"),
     "/explore": PollyPage(
-        "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
+        "the MCP explorer: a separate chat, not yours, in which an assistant answers with the governed "
         "MCP tools under the active role; the tool calls of its last answer are listed as badges, "
         "and a run_sql call's badge shows its statement and its explain"
         + about(EXPLORE)
@@ -165,7 +165,7 @@ PAGES: dict[str, PollyPage] = {
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
         "state.code" + CUT,
-        "state.mcpQuestion, a question for its agent, put in its input unsent: the user presses "
+        "state.mcpQuestion, a question for its assistant, put in its input unsent: the user presses "
         "Send, so tell them it waits there; state.mcpConnect true opens its Connect Claude "
         "Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "

@@ -130,6 +130,13 @@ def _resolve_mcp_url(request: Request | None, port: int) -> str | None:
     return f"{active or req_proto}://{hostname}:{port}/mcp"
 
 
+def connect_url(request: Request | None) -> str | None:
+    """The address clients reach the MCP server at (:func:`_resolve_mcp_url`); None when it is off."""
+    from provisa.core import settings_registry
+
+    return _resolve_mcp_url(request, settings_registry.value("mcp.port"))
+
+
 def mcp_status(request: Request | None = None) -> dict:
     """The MCP server's effective config, read from the same env the start hook uses."""
     from provisa.api.mcp import local_principal
@@ -142,7 +149,7 @@ def mcp_status(request: Request | None = None) -> dict:
 
     max_rows = settings_registry.value("mcp.max_rows")  # REQ-1913
 
-    url = _resolve_mcp_url(request, port)
+    url = connect_url(request)
     # TLS (REQ-1106): when the MCP server serves https, the UI's primary path is Claude Desktop's
     # "Add custom connector" (https-only, no bridge). The mcp-proxy bridge fallback then needs
     # --no-verify-ssl because the cert is a per-machine self-signed one.
@@ -320,6 +327,9 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     from provisa.agents.chat_page import CONTEXT_LIMIT, AgentTurn
     from provisa.agents.contract import QUESTION, contract_of
     from provisa.api.admin.agents_admin import agent_to_chat_with
+    from provisa.api.admin.capabilities import acting_role_of_request, require_person
+    from provisa.api.app import state
+    from provisa.api.mcp.standing_approval import standing_of
 
     name, showing, values = body.get("agent"), body.get("showing"), body.get("values")
     given = body.get("asked")
@@ -340,6 +350,11 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
             status_code=413, detail=f"context is over {CONTEXT_LIMIT} characters: send less of it"
         )
     served = await agent_to_chat_with(request, name)
+    person = require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
+    # REQ-2471: read with every message, so an approval withdrawn covers nothing from then on.
+    standing = await standing_of(state, name, person, acting_role_of_request(request))
     # REQ-2479: a message sent with the values of the agent's ask starts it with them, and one with
     # a fixed plan runs its steps; a message without them is a question of the chat.
     asked = (
@@ -350,7 +365,7 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
             **asked_of(contract_of(served.agent), name, given, served.domains),
         }
     )
-    turn = AgentTurn(served, showing, values, context=context, asked=asked)
+    turn = AgentTurn(served, showing, values, context=context, asked=asked, standing=standing)
     try:
         turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
     except ValueError as exc:

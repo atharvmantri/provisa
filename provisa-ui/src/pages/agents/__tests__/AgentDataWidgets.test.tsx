@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import type { AgentBlock } from "../../../api/agents";
 import { removeStored } from "../../../lib/browserStorage";
-import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 
 const idb = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("idb-keyval", () => ({
@@ -56,6 +56,7 @@ const OFFER = {
   suggestedQuestions: ["Why did the west fall?"],
   chatPage: true,
   uri: "provisa://acme/finance/agents/profitability",
+  mcpAddress: "https://acme/mcp/agents/profitability",
   shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown>): AgentBlock => ({
@@ -142,7 +143,6 @@ function rows(at: number, values: Record<string, unknown>) {
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
   if (url.includes("/admin/mcp/chat/status?agent=")) return json({ configured: true, reason: "" });
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions/profitability/pin")) {
     pinned.push(JSON.parse(init!.body as string));
     layout = [...layout, ADDED];
@@ -235,6 +235,24 @@ describe("a profitability agent with data widgets", () => {
     expect(chats).toEqual([]);
     // At the opening there is nothing to reset to.
     expect(screen.getByTestId("agent-reset")).toBeDisabled();
+  });
+
+  it("switches a chart of its own to a table in the row of its heading", async () => {
+    const own = block("chart", {
+      source: source("query", { sql: "SELECT region, profit FROM finance.profit" }),
+      filters: {},
+      label: "Profit by region",
+      table_switch: true,
+    });
+    layout = [...LAYOUT, own];
+    open();
+    const drawn = within(await screen.findByTestId(`agent-widget-${LAYOUT.length}`));
+    await drawn.findByTestId("agent-answer-view");
+    const head = within(drawn.getByRole("heading", { name: "Profit by region" }).parentElement!);
+    fireEvent.click(head.getByLabelText("Table"));
+    expect(drawn.getByRole("cell", { name: "all" })).toBeInTheDocument();
+    fireEvent.click(head.getByLabelText("Chart"));
+    expect(drawn.queryByRole("cell", { name: "all" })).not.toBeInTheDocument();
   });
 
   it("reads again with a page value the person sets", async () => {

@@ -32,7 +32,10 @@ the write by key (``<column> IS NOT DISTINCT FROM <value read>``): the key read 
 a copy of the target fresh within its TTL, or the row may change between the steps, and a row whose
 held columns no longer match what the key read judged is not written.
 
-The two steps are not one transaction: a row can change between them. The second step carries
+The writes by key of a statement, and its query over the rows they return, are one transaction on
+the target's source where its driver opens one (``DirectDriver.one_transaction``): a write or a
+query that fails leaves nothing written, as it does in one statement. The key read is not part of
+it: a row can change between the read and the writes. The second step carries
 the grant's rows, the role's read row rule and its U or D rule in its WHERE, so it never writes a
 row the role may not both read and write, whatever the first step read.
 
@@ -863,11 +866,18 @@ def _parameter(values: list[Any], value: Any) -> exp.Parameter:
     return exp.Parameter(this=exp.Literal.number(len(values)))
 
 
-def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, list[Any]]]:
+def writes(
+    two: TwoStepWrite, rows: list[tuple] | None, params: list | None = None
+) -> list[tuple[exp.Expr, list[Any]]]:
     """The second step's statements, each with the values its ``$n`` bind: the write as it is
     when it needs no key read, else one for each set of new values and held values the key read's
     ``rows`` give (a DELETE: one for each set of held values), :data:`BATCH` keys a statement. A
-    key read more than once is written once, with the first values read for it."""
+    key read more than once is written once, with the first values read for it.
+
+    ``params``: the values the statement's own ``$n`` bind. A write by key keeps the statement's
+    WHERE and RETURNING, so it binds those they name first, and what was read after them."""
+    from provisa.codesource.columns_stage import own_params
+
     if two.read is None:
         return [(two.write.copy(), [])]
     assert rows is not None
@@ -885,11 +895,17 @@ def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, 
         assert len(held) == len(two.held), "the key read gives each held column's value"
         changes = tuple(zip(two.columns, row[width : width + sets], strict=True)) if sets else ()
         groups.setdefault((changes, held), []).append(row)
+    template = two.write.copy()
+    if sets:
+        # What the SET computes was read with the keys: its own parameters go with it.
+        for assignment in template.expressions:
+            assignment.set("expression", exp.null())
+    template, own = own_params(template, params or [])
     statements: list[tuple[exp.Expr, list[Any]]] = []
     for (changes, held), grouped in groups.items():
         for at in range(0, len(grouped), BATCH):
-            values: list[Any] = []
-            statement = two.write.copy()
+            values: list[Any] = list(own)
+            statement = template.copy()
             for assignment, (_column, value) in zip(statement.expressions, changes, strict=True):
                 assignment.set("expression", _parameter(values, value))
             for placeholder in list(statement.find_all(exp.Placeholder)):

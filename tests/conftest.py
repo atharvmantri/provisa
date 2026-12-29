@@ -183,29 +183,25 @@ def _needs_shared_stack(items) -> bool:
     """True when this session has any item that talks to the shared compose stack.
 
     ``tests/unit`` touches no external service and ``tests/mvmvp`` brings up its own isolated
-    Postgres (docker-compose.mvmvp.yml); everything else — integration, steps/BDD, features, e2e —
-    runs against the isolated core stack. This is the SAME predicate ``_wait_for_trino`` uses to
-    decide whether to block on Trino. They used to disagree: provisioning keyed on ``"integration"
+    Postgres (docker-compose.mvmvp.yml); everything else under tests/ — integration, steps/BDD,
+    features, e2e — runs against the isolated core stack. A file outside tests/ (the SDK's and the
+    client's tests, bench/) never does: this conftest is not loaded for it on its own, so it has
+    no stack to rely on, and it asks for none when it shares a run with tests/unit. This is the
+    SAME predicate ``_wait_for_trino`` uses to decide whether to block on Trino. They used to disagree: provisioning keyed on ``"integration"
     in fspath`` while the wait keyed on "outside unit/mvmvp", so a plain
     ``pytest tests/steps/steps_security.py`` never brought a stack up, then sat 360s on the Trino
     probe and errored every item at setup with connection-refused.
     """
-    if not items:
-        return False
     here = os.path.dirname(__file__)
     self_provisioned = tuple(os.path.join(here, sub) + os.sep for sub in ("unit", "mvmvp"))
-    # The Python SDK's tests (provisa-sdk/python/tests) run pyright and read files; like
-    # tests/unit they touch no service, so they may share a run with tests/unit.
-    self_provisioned += (
-        os.path.join(os.path.dirname(here), "provisa-sdk", "python", "tests") + os.sep,
-    )
     # A local_platform test runs on the local platform (tests/local_platform.py), not the stack —
     # unless the session asks for the real services (PROVISA_TEST_PLATFORM=docker: the nightly run
     # of the same tests against real Postgres and Redis, to catch divergence).
     local = os.environ.get("PROVISA_TEST_PLATFORM", "local") != "docker"
-    return not all(
-        str(item.path).startswith(self_provisioned)
-        or (local and item.get_closest_marker("local_platform"))
+    return any(
+        str(item.path).startswith(here + os.sep)
+        and not str(item.path).startswith(self_provisioned)
+        and not (local and item.get_closest_marker("local_platform"))
         for item in items
     )
 
@@ -836,6 +832,9 @@ class _DockerServiceManager:
             # this session has not given back yet.
             release_stack_slot()
 
+    # Last of the session's ends: a session stopped inside a module (tests/lane_budget.py, Ctrl-C)
+    # ends that module's fixtures in pytest's own sessionfinish, and they still use the stack.
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session, exitstatus):  # pyright: ignore
         if not _needs_shared_stack(session.items):
             return  # no stack was provisioned (collection_finish returned early)
@@ -1234,18 +1233,21 @@ def _redacting_filter_ends_with_its_test():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _grpc_client_instrumentation_ends_with_its_module():
-    """An application built in this process instruments the PROCESS's gRPC client when it sets up
-    telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's client interceptor hands a
-    server-streaming call back as a bare generator, so a later test's own client lost the call
-    object -- ``trailing_metadata()`` raised AttributeError. A module's instrumentation is undone
-    when the module is done."""
+def _client_instrumentation_ends_with_its_module():
+    """An application built in this process instruments the PROCESS's gRPC and httpx clients when it
+    sets up telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's gRPC interceptor hands
+    a server-streaming call back as a bare generator, so a later test's own client lost the call
+    object -- ``trailing_metadata()`` raised AttributeError. Its httpx wrapper sends a
+    ``traceparent`` with every request, and a request that is part of a trace is one the compiled
+    adapter leaves to Python (REQ-2404), so a later test's own client never saw a read kept. A
+    module's instrumentation is undone when the module is done."""
     yield
     from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-    client = GrpcInstrumentorClient()
-    if client.is_instrumented_by_opentelemetry:
-        client.uninstrument()
+    for client in (GrpcInstrumentorClient(), HTTPXClientInstrumentor()):
+        if client.is_instrumented_by_opentelemetry:
+            client.uninstrument()
 
 
 def _process_span_processors() -> list[tuple[Any, tuple[Any, ...]]]:

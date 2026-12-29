@@ -454,8 +454,9 @@ def named_write_conflict() -> Iterator[None]:
 
 def _typed_back(schema: Any) -> exp.Star:
     """The select list copying a store table from its Arrow: ``*``, each column the broker sent
-    as its text for want of an Arrow type (materialize_broker.zoned_times_as_text) cast back to
-    its own type (SQLGlot's star with replacements)."""
+    as its text for want of an Arrow type -- a zoned time, a JSON column
+    (materialize_broker.zoned_times_as_text) -- cast back to its own type (SQLGlot's star with
+    replacements)."""
     from provisa.federation.materialize_broker import ZONED_TIME_TYPE
 
     back = [
@@ -2052,13 +2053,15 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _copy_store_table(self, schema: str, table: str) -> None:
         """Make `target` on this connection current with the store's `schema.table` (lock held).
 
-        Copies only when the store changed since this target was last copied: the broker returns
-        the store-file canary its read was current as of, and any process's write changes it.
+        Copies only when that table changed since it was last copied: the broker returns the
+        store's canary its read was current as of, and tells whether any process wrote the table
+        since. A write to another table leaves the copy in use.
         Re-copying the whole table on every statement made a landed 1M-row table cost a full copy
         per query (live on the perf bench: large_federated_join spent its 120s budget copying)."""
         target = _local_store_table(schema, table)
         key = _local_store_name(schema, table)
-        if self._store_copy_canary.get(key) == self._store_broker.canary():
+        held = self._store_copy_canary.get(key)
+        if held is not None and self._store_broker.holds(schema, table, held):
             return
         arrow_tbl, canary = self._store_broker.fetch_arrow(schema, table)
         # Made with the copy that needs it, never by a read of a copy already current (REQ-2404).

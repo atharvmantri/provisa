@@ -56,6 +56,7 @@ const OFFER = {
   suggestedQuestions: ["How did May go?"],
   chatPage: true,
   uri: "provisa://acme/sales/agents/sales_desk",
+  mcpAddress: "https://acme/mcp/agents/sales_desk",
   shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown> = {}): AgentBlock => ({
@@ -95,7 +96,6 @@ const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), {
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
   if (url.endsWith("/admin/mcp/chat/status?agent=sales_desk")) return json(status);
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions")) return json({ agents: definitions });
   if (url.endsWith("/admin/agents/sales_desk"))
     return refusal === null
@@ -122,6 +122,7 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
     saved.push(JSON.parse(init!.body as string));
     return json({ ...page, settings: [{ ...SETTING, value: 25 }] });
   }
+  if (url.endsWith("/sales_desk/approval")) return json({ approval: null, actions: [] });
   if (url.endsWith("/admin/mcp/chat"))
     return new Promise((resolve, reject) => {
       init!.signal?.addEventListener("abort", () =>
@@ -216,6 +217,15 @@ describe("an agent's page", () => {
     expect(screen.getByRole("button", { name: "How did May go?" })).toBeInTheDocument();
     expect(result("sales")).toHaveTextContent("Nothing yet");
     expect(screen.queryByTestId("agent-edit")).toBeNull();
+  });
+
+  it("shows its MCP address with a copy button", async () => {
+    open();
+    const address = await screen.findByTestId("agent-address");
+    expect(address).toHaveTextContent("https://acme/mcp/agents/sales_desk");
+    expect(
+      within(address).getByRole("button", { name: "Copy the MCP address" }),
+    ).toBeInTheDocument();
   });
 
   it("asks as the agent, with the further values, and shows what comes back", async () => {

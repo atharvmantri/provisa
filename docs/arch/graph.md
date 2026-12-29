@@ -94,6 +94,6 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 ## In the Graph Explorer
 
-The browser computes some measures itself, over the nodes and edges a frame displays. Every node carries `degIn`, `degOut`, `degTotal` and `degreeCentrality`, shown in the inspector and available for sizing nodes. The frame's statistics view adds counts, density, the most connected nodes, connected components and path lengths.
+The browser computes some measures itself, over the nodes and edges a frame displays. Every node carries `degIn`, `degOut`, `degTotal` and `degreeCentrality`, shown in the inspector and available for sizing nodes. It also carries `componentNo`, the number of the connected component it is in. Component 1 has the most nodes, and direction is ignored. The frame's statistics view adds counts, density, the most connected nodes, connected components and path lengths.
 
-The **group** picker in a frame's header gathers nodes into hulls by any attribute they carry, including their domain and the clusters computed over the model's relationships. Click a hull to collapse it to a single node, and click that node to open it again. Grouping changes the drawing only.
+The **group** picker in a frame's header gathers nodes into hulls by any attribute they carry, including their domain and the clusters computed over the model's relationships. Click a hull to collapse it to a single node, and click that node to open it again. To outline each disconnected part of a graph, group by `componentNo`. It is listed when the frame holds more than one part. Grouping changes the drawing only.

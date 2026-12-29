@@ -1136,6 +1136,9 @@ async def _handle_neo4j_table(conn: "Connection", tbl: Table, src: Source) -> No
         port=src.port,
         database=src.database,
         base_url=src.base_url or None,  # as written; resolved at each call
+        hints=src.federation_hints,  # REQ-295: whether it is reached over HTTPS
+        username=src.username,  # REQ-295: the login, as written too
+        password=src.password,
         table_name=tbl.table_name,
         query_template=tbl.query_template,
         columns=tbl.columns,
@@ -1348,9 +1351,14 @@ def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
     """Whether a table of ``source_type`` is read from its source by the name it is registered
     under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
     ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
-    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``); or
+    it is a built-in whose code serves each table as the function of its own name in the source
+    (``codesource.builtin.REACHED_TYPES``: a Pinot table, REQ-2491)."""
+    from provisa.codesource.builtin import REACHED_TYPES
     from provisa.core.source_type_descriptor import descriptor
 
+    if source_type in REACHED_TYPES:
+        return True
     d = descriptor(source_type)
     return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 
@@ -2780,8 +2788,11 @@ def _validate_triggers(config) -> None:  # REQ-2054
     commands = {f.name: [a.name for a in f.arguments] for f in config.functions}
     tables = {f"{t.source_id}.{t.schema_name}.{t.table_name}" for t in config.tables}
     roles = {r.id for r in config.roles} | set(SYSTEM_ROLE_IDS)
+    agents = {a.name for a in config.agents}  # REQ-2471
     for trigger in config.scheduled_triggers:
-        refused = trigger_refusal(trigger, commands=commands, tables=tables, roles=roles)
+        refused = trigger_refusal(
+            trigger, commands=commands, tables=tables, roles=roles, agents=agents
+        )
         if refused is not None:
             raise ValueError(refused)
 

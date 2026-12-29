@@ -82,6 +82,7 @@ function GoingLine({
           size="compact-sm"
           onClick={() => onStop(run.id)}
           disabled={run.stop_requested}
+          data-changes="true"
           data-testid={`discover-stop-${run.id}`}
         >
           {t("discoverDialog.stop")}
@@ -212,7 +213,12 @@ export function DiscoverRunView({
                 data-testid="discover-new-run"
               />
               {onDone && (
-                <Button variant="default" onClick={onDone} data-testid="discover-done">
+                <Button
+                  data-changes="false"
+                  variant="default"
+                  onClick={onDone}
+                  data-testid="discover-done"
+                >
                   {t("discoverDialog.reviewDone")}
                 </Button>
               )}

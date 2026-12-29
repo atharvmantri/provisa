@@ -178,7 +178,7 @@ class ConnectionLoop:
         task = self.loop.create_task(body, context=context)
         shield = request_deadline.shielded()
         try:
-            return self.loop.run_until_complete(task)
+            return request_deadline.run_until_complete(self.loop, task)
         except BaseException as raised:
             with shield.lock:
                 shield.settle()
@@ -331,8 +331,13 @@ def connection_loop() -> Generator[ConnectionLoop]:
                 LOOP_POOL.checkin(cl)
 
 
+def bound_loop() -> ConnectionLoop | None:
+    """The connection loop bound to this thread, or None."""
+    return getattr(_bound, "cl", None)
+
+
 def current_connection_loop() -> ConnectionLoop:
-    cl = getattr(_bound, "cl", None)
+    cl = bound_loop()
     if cl is None:
         raise RuntimeError("no connection loop is bound to this thread")
     return cl

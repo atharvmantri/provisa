@@ -12,6 +12,7 @@
 
 import type { CommandHints, KnownHints } from "./actions";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -33,6 +34,8 @@ export interface AgentOffer {
   suggestedQuestions: string[];
   chatPage: boolean;
   uri: string;
+  /** The address an MCP client reaches it at; null where the MCP server is off. */
+  mcpAddress: string | null;
   /** The agent Provisa ships, whose name and purpose are said in the reader's language. */
   shipped: boolean;
 }
@@ -134,6 +137,9 @@ export interface AgentDefinition {
   name: string;
   /** Its address, which the server gives; an agent not saved yet has none. */
   uri?: string;
+  /** The address an MCP client reaches it at, which the server gives as it gives `uri`; null where
+   *  the MCP server is off. */
+  mcpAddress?: string | null;
   domainId: string;
   roles: string[];
   purpose: string | null;
@@ -293,21 +299,80 @@ export function saveAgentSettings(
   return call("Agent settings", `agents/${at(name)}/settings`, "PUT", { values });
 }
 
+/** One thing the agent did by itself for the caller, or asks them (REQ-2471). */
+export interface AgentOwnAction {
+  id: string;
+  at: string;
+  /** The trigger that started it; null in a conversation. */
+  triggerId: string | null;
+  /** What covered it, what it asks, or its closing word; null when withheld. */
+  says: string | null;
+  command: string | null;
+  arguments: Record<string, unknown> | null;
+  statement: string | null;
+  outcome: "running" | "succeeded" | "failed" | "waiting" | "dismissed" | "said";
+  error: string | null;
+  /** The rows a statement changed, as they were before it. */
+  earlier: { rows: Record<string, unknown>[]; total_rows: number } | null;
+  /** Its words, arguments, statement, error and earlier rows were kept, but the caller's role no
+   * longer reads what it read as it did then, so each is null (REQ-2471). */
+  withheld: boolean;
+}
+
+/** What the caller approved an agent to do without asking, and what came of it. */
+export interface AgentApprovalState {
+  approval: { text: string; roles: string[]; givenAt: string } | null;
+  actions: AgentOwnAction[];
+}
+
+export function fetchAgentApproval(name: string): Promise<AgentApprovalState> {
+  return call("Agent approval", `agents/${at(name)}/approval`);
+}
+
+export function giveAgentApproval(name: string, text: string): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "PUT", { text }),
+  );
+}
+
+export function withdrawAgentApproval(name: string): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent approval", `agents/${at(name)}/approval`, "DELETE"),
+  );
+}
+
+/** Answer a question that waits: have its change made, or dismiss it. The change may be a command
+ * that registers, changes or removes a served table. */
+export function answerAgentQuestion(
+  name: string,
+  id: string,
+  run: boolean,
+): Promise<AgentApprovalState> {
+  return changesTables(
+    call<AgentApprovalState>("Agent question", `agents/${at(name)}/questions/${at(id)}`, "POST", {
+      run,
+    }),
+  );
+}
+
 /** The definitions of the domains the caller may define agents in, and the shipped agent's. */
 export async function fetchAgentDefinitions(): Promise<AgentDefinition[]> {
   return (await call<{ agents: AgentDefinition[] }>("Agent definitions", "agent-definitions"))
     .agents;
 }
 
-/** What a definition is sent as: all but its name and address, which the server takes from the
- *  request's own address and refuses in its body. */
-function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | "uri"> {
+type DefinitionBody = Omit<AgentDefinition, "name" | "uri" | "mcpAddress">;
+
+/** What a definition is sent as: all but its name, which the server takes from the request's own
+ *  address, and what the server alone says of it; it refuses either in the body. */
+function definitionBody(agent: AgentDefinition): DefinitionBody {
   const body: Partial<AgentDefinition> = { ...agent };
   delete body.name;
   delete body.uri;
+  delete body.mcpAddress;
   delete body.known;
   delete body.shipped;
-  return body as Omit<AgentDefinition, "name" | "uri">;
+  return body as DefinitionBody;
 }
 
 /** The providers a model step may name: those the organization has set up. */
