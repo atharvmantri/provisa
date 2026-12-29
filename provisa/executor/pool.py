@@ -16,7 +16,7 @@ Pools created at startup, destroyed on shutdown.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from provisa.core import model_epochs
@@ -342,6 +342,22 @@ class SourceHandles:  # REQ-1914
         driver = self.get(source_id)
         try:
             return await driver.execute(statement)
+        except (FileLocked, UnprotectedWrite) as refused:
+            raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
+
+    async def write_together[T](
+        self,
+        source_id: str,
+        statements: Sequence[BoundStatement],
+        then: Callable[[list[QueryResult]], T],
+    ) -> T:  # REQ-039
+        """Writes on a source's driver and ``then`` on their results, in one transaction where
+        the driver opens one (:meth:`DirectDriver.write_together`)."""
+        from provisa.federation.file_locks import FileLocked, UnprotectedWrite
+
+        driver = self.get(source_id)
+        try:
+            return await driver.write_together(statements, then)
         except (FileLocked, UnprotectedWrite) as refused:
             raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
 
