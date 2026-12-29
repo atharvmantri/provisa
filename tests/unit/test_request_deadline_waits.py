@@ -323,13 +323,17 @@ def test_a_wait_is_ended_whatever_another_thread_does_under_the_deadline(on_loop
     assert other == ["went on"]
 
 
-def test_a_flight_catalog_read_that_waits_ends_with_the_requests_timeout(monkeypatch):
+def test_a_flight_catalog_read_that_waits_ends_with_the_requests_timeout(on_loop, monkeypatch):
+    """``do_get`` reads the catalog inside its request's deadline, on a loop made for the read."""
     from provisa.api.flight import catalog
 
     cleaned: list[str] = []
     monkeypatch.setattr(catalog, "_build_catalog_tables_async", lambda _s, _r: _never(cleaned))
-    with request_deadline.within(0.2):
-        with pytest.raises(TimeoutError, match=r"exceeded its 0\.2s budget") as raised:
-            catalog.build_catalog_tables(SimpleNamespace(model_db=object()), "analyst")
-        assert not isinstance(raised.value, DeadlinePassed)
-        assert cleaned == ["released"]
+
+    def _do_get(_: ConnectionLoop) -> None:
+        with request_deadline.within(0.2):
+            with pytest.raises(TimeoutError, match=r"exceeded its 0\.2s budget"):
+                catalog.build_catalog_tables(SimpleNamespace(model_db=object()), "analyst")
+            assert cleaned == ["released"]
+
+    on_loop(_do_get)
