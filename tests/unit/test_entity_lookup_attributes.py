@@ -159,6 +159,17 @@ async def test_a_record_names_its_source_tables_as_sql_serves_them(control_plane
         plan = await _plan(conn)
     kept = await _attribute_values(con, plan, role="source")
     assert {name for _space, name, _ref in kept} == {"animals"}
+    # Told by a column of its own, never by the lookup table's: a reader of that table alone is
+    # not told what refers to it.
+    refs = {ref for _space, _name, ref in kept}
+    assert refs == {"pets.pet_name", "pets.status_code", "pets.changed_at"}
+    # Each is a column the entity is known to read: one that is not would withhold the names a
+    # steward's alias gives from every role.
+    async with _conn(control_plane) as conn:
+        await store.record_value_sources(conn, "pet", refs)
+        entity = await store.get_entity(conn, "pet")
+    assert entity is not None
+    assert [r for r in entity["value_sources"] if r["table_id"] is None] == []
 
 
 def _attributes(plan) -> set[str]:

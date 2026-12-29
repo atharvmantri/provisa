@@ -17,7 +17,7 @@ Take an entity named `company`, fed by an `accounts` table in the `crm` domain a
 | Source tables | Their own | Your records. Provisa reads them and changes nothing in them. |
 | Link table, one per domain | `<domain>_entity_links`, in that domain | A row for each name, identifier or key a source record is matched on, with the `hub_key` of its record |
 | Hub, one per entity | The entity's name, in the Entities domain | One row and one `hub_key` per real thing |
-| Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row |
+| Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row, and the source tables with a row matched to it |
 | Golden record, one per entity | `<entity>__golden`, in the Entities domain | One row per record in service, with its sources and a column for each identifier kind and attribute. It is a view of the hub and the values table and stores nothing |
 | Adopted golden records | The name you give them, in the domain that adopts them | The same rows, stored in a materialized view the domain owns |
 | Canonical MDM crosswalk table, only with an external MDM | Your view or table, in your domain | The MDM's decisions: which source records are the same thing |

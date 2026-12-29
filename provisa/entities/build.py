@@ -416,6 +416,10 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     # relationship's confidence as its score. NULL on every other row.
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
+    # The name SQL serves the row's table by: what a golden record's sources call it. Tables of one
+    # registered name in one domain are told apart by it. NULL on a row of no source table (an
+    # alias list's, a crosswalk's, a name found in text).
+    ("served_name", "TEXT"),
 )
 #: REQ-2281 (amended 2026-12-08): the columns an observation table gained after it was first built,
 #: each added where a standing table lacks it (V1: no migrations; an idempotent ADD COLUMN IF NOT
@@ -423,6 +427,7 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
 OBS_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
+    ("served_name", "TEXT"),
 )
 LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -810,6 +815,7 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
                     else cast(num(score), "DOUBLE PRECISION"),
                     "score",
                 ),
+                aliased(lit(first.table_alias or first.table_name), "served_name"),
             ],
             derived(normalized, "r1"),
             where=kept,
@@ -932,6 +938,7 @@ def _list_observations(entity: Entity, listed: AliasList) -> exp.Select:
             aliased(null_of("TIMESTAMP"), "seen_at"),
             col("canonical"),
             col("score"),
+            aliased(null_of("TEXT"), "served_name"),
         ],
         derived(rows, "l"),
         where=and_all(kept),
@@ -1184,6 +1191,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
                     aliased(null_of("TIMESTAMP"), "seen_at"),
                     aliased(null_of("TEXT"), "canonical"),
                     aliased(null_of("DOUBLE PRECISION"), "score"),
+                    aliased(null_of("TEXT"), "served_name"),
                     aliased(null_of("TEXT"), "domain_id"),
                 ]
             )
@@ -2582,6 +2590,7 @@ class Resolution:
                     "o.domain_id",
                     "o.canon_rank",
                     "r.resolved",
+                    "o.served_name",
                 ),
             ],
             self._t("obs", "o"),
@@ -3303,30 +3312,25 @@ class Resolution:
             distinct=True,
         )
         # REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): each table with a
-        # row matched to the hub row, whether or not a value of it is kept: once per column linked,
-        # so a reader is told of the table only by a column they read whole. A name found in text
-        # and a crosswalk's row are of no source.
-        parts: list[exp.Query] = [identifiers, named, matched]
-        called = {
-            (g.domain_id, g.table_name): g.table_alias or g.table_name for g in self.groundings
-        }
-        parts += [
-            query(
-                [
-                    c("hub_key"),
-                    _as(lit(SOURCE_ROLE), "role"),
-                    _as(null_of("TEXT"), "key_space"),
-                    _as(lit(name), "value"),
-                    c("source_ref"),
-                    _as(boolean(False), "reference"),
-                    _as(null_of("TEXT"), "reason"),
-                ],
-                self._t("link"),
-                where=and_all([_is("domain_id", domain), _is("source_table", table)]),
-                distinct=True,
-            )
-            for (domain, table), name in sorted(called.items())
-        ]
+        # row matched to the hub row, whether or not a value of it is kept: by its row's own name
+        # for it, once per column of its own linked, so a reader is told of the table only by a
+        # column of it they read whole (a looked-up attribute's source is another table's column).
+        # A name found in text and a crosswalk's row are of no source.
+        sources = query(
+            [
+                c("hub_key"),
+                _as(lit(SOURCE_ROLE), "role"),
+                _as(null_of("TEXT"), "key_space"),
+                _as(c("served_name"), "value"),
+                _as(concat([c("source_table"), lit("."), c("source_column")]), "source_ref"),
+                _as(boolean(False), "reference"),
+                _as(null_of("TEXT"), "reason"),
+            ],
+            self._t("link"),
+            where=is_not_null(c("served_name")),
+            distinct=True,
+        )
+        parts: list[exp.Query] = [identifiers, named, matched, sources]
         if e.aliases:
             # One a steward's alias had a part in: matched as a name no alias column says it is.
             told = exists(

@@ -369,9 +369,9 @@ def entity_value_sources(
                 (n["table_id"], n["column_name"]) for n in (c, *of_table)
             )
         lookup = c["lookup"]
-        if lookup is None:
-            add(f"{c['table_name']}.{c['column_name']}", (c["table_id"], c["column_name"]))
-        else:
+        # The column itself, a referencing one too: a source row names its own table's by it.
+        add(f"{c['table_name']}.{c['column_name']}", (c["table_id"], c["column_name"]))
+        if lookup is not None:
             add(
                 f"{lookup['table_name']}.{lookup['column_name']}",
                 (lookup["table_id"], lookup["column_name"]),
