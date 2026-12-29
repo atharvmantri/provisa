@@ -406,8 +406,8 @@ def require_domains(info: "StrawberryInfo", domain_ids: Iterable[str]) -> None:
 
 
 def _tables_read(view_sql: str, dialect: str | None) -> list[exp.Table]:
-    """The references by which a view's SQL READS, a read of a CTE in its scope excluded — a CTE is defined in
-    the statement rather than read from the model, so it names no governed object.
+    """The references by which a view's SQL READS, a read of a CTE in its scope excluded — a CTE is
+    defined in the statement rather than read from the model, so it names no governed object.
 
     Raises ``ValueError`` on unparseable SQL: the caller is asking whether this view may be
     registered, and "the tables are unknown" is a refusal, not an empty answer.
@@ -446,13 +446,36 @@ async def require_view_within_domains(
     conn: "Connection",
     view_sql: str,
     dialect: str | None = None,
+    *,
+    materialize: bool,
 ) -> None:
     """Both halves of the view gate (REQ-1531): every table the SQL reads is the caller's.
 
     The domain the view is REGISTERED INTO is gated by the registration itself; this is the half
     that would otherwise be missing, because free-hand SQL names its tables directly.
+
+    A view declared ``materialize`` opens the rows it stores to whoever its own rules admit
+    (REQ-1922), so what it reads through another view or an ontology Class is asked for too.
     """
-    require_domains(info, await view_read_domains(conn, view_sql, dialect))
+    from provisa.mv.source_rules import domains_behind
+
+    read = await view_read_domains(conn, view_sql, dialect)
+    if materialize:
+        read |= await domains_behind(conn, view_sql)
+    require_domains(info, read)
+
+
+def author_roles(info: "StrawberryInfo") -> list[str] | None:
+    """The roles whoever saves a view acts as, kept with it: a table it comes to read later is
+    asked for of them, as the tables it reads now are of the caller (REQ-1531). None for a caller
+    no domain limits (:func:`capabilities.require_domain`)."""
+    from provisa.api.admin.capabilities import _identity_from_info
+    from provisa.security.rights import acting_claims, role_ids_from_claims
+
+    identity = _identity_from_info(info)
+    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+        return None
+    return sorted(role_ids_from_claims(acting_claims(identity)))
 
 
 async def require_current_domain(info: "StrawberryInfo", conn: "Connection", model: Any) -> None:

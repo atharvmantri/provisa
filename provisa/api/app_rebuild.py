@@ -29,7 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.view_builds import view_build_id
 from provisa.compiler.view_expand import view_key
 from provisa.federation.replica_address import view_table_name
-from provisa.mv.source_rules import defined_sql, judged_by_their_own, stored_alone
+from provisa.mv.source_rules import defined_sql, judged_by_their_own, settle, stored_alone
 from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
@@ -318,6 +318,10 @@ async def store_what_the_build_generates(state: Any) -> None:
         from provisa.entities.views import sync as _sync_entity_views
 
         await _sync_entity_views(conn)
+        # REQ-1922: a view that waits for a table bound to a Class, or for its author's right to a
+        # domain, has the change this build follows.
+        async with conn.transaction():
+            await settle(conn)
         # REQ-1914: each registered view's definition row, with its registration and so before the
         # stamp read: a first build writes only its build row, never the model.
         await register_view_definitions(conn, state)

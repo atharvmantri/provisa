@@ -11,28 +11,46 @@
 """What a materialized view's columns start with: the masks of the source columns each comes from,
 and those columns' role restrictions, stored as the view's own (REQ-1922).
 
+One walk of the view's definition (:class:`_Origins`, over ``transform_view_rules.output_lineage``)
+tells what is copied, through plain views, views judged by their sources, ontology Classes, common
+table expressions and derived tables: for each column the source columns its value is computed
+from, those tested on the way to it (an EXISTS, a join's condition, a WHERE, a HAVING, a GROUP BY,
+a DISTINCT ON, an ORDER BY that cuts), which mask and hide it as wholly as one it computes with
+does, and the expression that computes it; for the view, the tables it reads and their domains.
+
 Run in the transaction that registers the view, after its rows are written. Each column holds the
 record of it (``table_columns.rules_from``): the source columns its rules were copied from, the
-masks they gave it, and what the configuration file that declares it, if one does, states. From
-then on they are the owner's to change, and nothing done at a source follows. A column with no
-record, or one that has since come to be read from another source column, is due its rules. Until
-every column of a view has them the view is not judged by its own rules but by its sources'
-(:func:`judged_by_their_own`), as a plain one is: so is a view made before there was a record,
-until it is made again, and one whose definition names a table not registered yet, until it is."""
+expression, the masks they gave it, the tables the view read, the roles its author acted as, and
+what the configuration file that declares it, if one does, states. From then on the rules are the
+owner's to change, and nothing done at a source follows. A column with no record, or one whose
+source columns or expression are others now, is due its rules, and what its owner had opened is
+closed. Until every column of a view has them the view is not judged by its own rules but by its
+sources' (:func:`judged_by_their_own`), as a plain one is. So is a view made before there was a
+record, until it is made again; one that waits (``awaits``): for a table its definition names that
+is not registered yet, for its author's right to a domain that a table registered or bound to a
+Class since brought to it (REQ-1531), or for a definition that can be followed, which one calling
+a command that is no code command, or reading what no registered table is known to give, is not."""
 
-# Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2278, REQ-2281
+# Requirements: REQ-1531, REQ-1922, REQ-2059, REQ-2163, REQ-2278, REQ-2281
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import select
 from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
-from provisa.core.schema_org import registered_tables, table_columns, tracked_functions
+from provisa.core.schema_org import (
+    domains,
+    registered_tables,
+    table_columns,
+    tracked_functions,
+    tracked_webhooks,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -41,8 +59,30 @@ if TYPE_CHECKING:
 
 #: A registered column: its table's id and its name.
 _Column = tuple[int, str]
-#: Where a column comes from: source columns, and whether it holds one's values as they are.
-_Origin = tuple[frozenset[_Column], bool]
+
+
+@dataclass(frozen=True)
+class _Origin:
+    """Where a column comes from: the source columns its value is ``given`` by, and those only
+    ``tested`` on the way to it; whether it holds one's values as they are (``carried``); how it is
+    ``written``, down to the stored columns; and whether everything it may be of is known
+    (``placed``)."""
+
+    given: frozenset[_Column] = frozenset()
+    tested: frozenset[_Column] = frozenset()
+    carried: bool = True
+    written: frozenset[str] = frozenset()
+    placed: bool = True
+
+    def fed(self, by: "_Origin") -> "_Origin":
+        """This one, a source column of it being filled from ``by``."""
+        return _Origin(
+            self.given | by.given,
+            self.tested | by.tested,
+            self.carried and by.carried,
+            self.written | by.written,
+            self.placed and by.placed,
+        )
 
 
 class Held(NamedTuple):
@@ -52,6 +92,7 @@ class Held(NamedTuple):
     masks: list[dict]
     readers: list[str]
     record: dict[str, Any] | None
+    data_type: str | None
 
 
 @dataclass
@@ -121,6 +162,7 @@ async def stored_rules(conn: "Connection") -> Stored:
             table_columns.c.masks,
             table_columns.c.visible_to,
             table_columns.c.rules_from,
+            table_columns.c.data_type,
         )
         .join(registered_tables, registered_tables.c.id == table_columns.c.table_id)
         .where(
@@ -131,19 +173,20 @@ async def stored_rules(conn: "Connection") -> Stored:
         )
     )
     for r in rows.fetchall():
-        held = Held(r.masks, r.visible_to, r.rules_from)
+        held = Held(r.masks, r.visible_to, r.rules_from, r.data_type)
         out.columns.setdefault(r.table_id, {})[r.column_name] = held
     return out
 
 
 def _copied(record: dict[str, Any] | None) -> bool:
-    """Whether ``record`` is of rules copied, not of a table waited for."""
+    """Whether ``record`` is of rules copied, not of what is waited for."""
     return record is not None and not record["awaits"]
 
 
 async def judged_by_their_own(conn: "Connection") -> set[int]:
     """The materialized views judged by their own rules alone: those whose every column has had its
-    rules copied, from the source columns it is read from now."""
+    rules copied, from the source columns it is read from now, by the expression that computes it
+    now, the view reading no table it did not then."""
     from provisa.entities.reading import one_reading
 
     stored = await stored_rules(conn)
@@ -159,12 +202,17 @@ async def judged_by_their_own(conn: "Connection") -> set[int]:
     out: set[int] = set()
     with one_reading(conn):
         for table_id in recorded & model.ruled_alone:
+            columns = stored.columns[table_id]
+            if model.called(table_id):
+                continue
             # A source removed since took none of the rules copied from it.
             if not model.awaited(table_id):
+                if model.read_since(table_id, columns):
+                    continue
                 origins = await read.of(table_id)
                 if any(
-                    not model.of_record(held.record, origins[name])
-                    for name, held in stored.columns[table_id].items()
+                    not origins[name].placed or not model.of_record(held.record, origins[name])
+                    for name, held in columns.items()
                 ):
                     continue
             out.add(table_id)
@@ -177,17 +225,20 @@ async def copy_source_rules(
     *,
     only: int | None = None,
     declared: Iterable["Table"] | None = None,
+    author: Collection[str] | None,
 ) -> None:
     """Give each column due them its sources' masks and role restrictions: those of the views
     registered, and those of any other view whose rules were copied before and that a table or a
     plain view registered now gives another source. ``before``: :func:`stored_rules` as the
     registration began. ``only``: the one table registered. ``declared``: those of a configuration
     loaded, which writes a view's columns as its file states them: one whose masks (or readers) it
-    changed starts again from the sources', beside what the file states."""
+    changed starts again from the sources', beside what the file states. ``author``: the roles
+    whoever saves that one table acts as, whose domains a table its definition comes to read later
+    is to be in (REQ-1531); None for a file, and for one no domain limits."""
     from provisa.entities.reading import one_reading
 
     now = await stored_rules(conn)
-    if only is not None and only not in now.columns:
+    if declared is None and only not in now.columns:
         if all(h.record is None for held in now.columns.values() for h in held.values()):
             return  # no view is a table registered, and none waits for one
     model = await _Model.read(conn)
@@ -199,12 +250,27 @@ async def copy_source_rules(
         saved = {t for t, row in model.rows.items() if _address(row) in stated}
     read = _Origins(model, model.definitions)
     with one_reading(conn):  # every column of an entity's asks what feeds it
-        due = await _due(model, read, now, before, saved, whole=declared is not None)
+        due = await _due(
+            model,
+            read,
+            now,
+            before,
+            saved,
+            whole=declared is not None,
+            author=None if author is None else sorted(author),
+        )
         copier = await _Copier.of(
             model, due, now, before, stating=saved if declared is not None else ()
         )
         for table_id in due.columns:
             await copier.settle(table_id)
+
+
+async def settle(conn: "Connection") -> None:
+    """Give the materialized views that wait their rules, where what they wait for has come: a
+    table bound to an ontology Class, a role given a domain. A model build asks it before it reads
+    the views (``app_rebuild.store_what_the_build_generates``), whatever change it follows."""
+    await copy_source_rules(conn, await stored_rules(conn), author=None)
 
 
 @dataclass
@@ -217,6 +283,8 @@ class _Due:
     own: set[int] = field(default_factory=set)
     #: The record each column copied is given.
     records: dict[int, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    #: The columns whose rules stay, to be fitted to the type they were given since.
+    retyped: set[_Column] = field(default_factory=set)
 
 
 async def _due(
@@ -227,13 +295,23 @@ async def _due(
     saved: set[int | None],
     *,
     whole: bool,
+    author: list[str] | None,
 ) -> _Due:
-    """The columns due their rules, those of the views ``saved`` first. ``whole``: a configuration
-    is loaded."""
+    """The columns due their rules, a view's after those of the views it reads. ``whole``: a
+    configuration is loaded."""
     from provisa.core.repositories import table as table_repo
 
+    async def wait(table_id: int, reasons: Iterable[str], by: list[str] | None) -> None:
+        record = {"awaits": sorted(reasons), "author": by}
+        held = now.columns[table_id]
+        if any(h.record != record for h in held.values()):
+            await table_repo.update_column_values(
+                model.conn, table_id, list(held), {"rules_from": record}
+            )
+
     due = _Due()
-    for table_id, columns in now.columns.items():
+    for table_id in sorted(now.columns, key=model.depth):
+        columns = now.columns[table_id]
         was = before.columns.get(table_id, {})
         if table_id in model.owned:
             if whole or table_id in saved:  # the system's own table: its new columns alone
@@ -252,37 +330,58 @@ async def _due(
             table_id not in saved or (table_id in before.ruled_alone and not whole)
         ):
             continue  # made before there was a record: judged by its sources until it is made again
-        if awaited := model.awaited(table_id):
+        copied = all(_copied(held.record) for held in columns.values())
+        # Whoever saved it last, or, of a column no save since has given a record, before.
+        authors = [author] if table_id in saved else model.authors(columns)
+        called = model.called(table_id)
+        if awaited := model.awaited(table_id) | called:
             waits = table_id in saved or bool(saved & model.behind(table_id) & now.columns.keys())
             if waits:
-                await table_repo.update_column_values(
-                    model.conn, table_id, list(columns), {"rules_from": {"awaits": sorted(awaited)}}
-                )
-            elif all(_copied(held.record) for held in columns.values()):
+                await wait(table_id, awaited, authors[0])
+            elif copied and not called:
                 due.own.add(table_id)
             continue
-        due.own.add(table_id)
         origins = await read.of(table_id)
+        since = model.read_since(table_id, columns)
+        reasons = [f"what {n} is computed from" for n, o in origins.items() if not o.placed]
+        if table_id not in saved and (since or not copied):
+            # Its author's save asked it of the tables there were (domain_guard).
+            found = model.domains_behind(model.definitions[table_id], due.own)
+            reasons += [f"domain {d}" for d in sorted(model.out_of_reach(authors, found))]
+        if reasons:
+            if not copied or table_id in saved:
+                await wait(table_id, reasons, authors[0])
+            continue  # one copied before stays as it was, and judged by its sources
+        due.own.add(table_id)
+        reads = model.addresses(model.behind(table_id))
         for name, held in columns.items():
             record = held.record if name in was or table_id not in saved else None
             filed = {"masks": _bare(held.masks), "readers": held.readers}
             stated = filed if whole and table_id in saved else (held.record or {}).get("stated")
-            if not model.of_record(record, origins[name], exact=table_id in saved):
+            retyped = name in was and was[name].data_type != held.data_type
+            of_record = model.of_record(record, origins[name], exact=table_id in saved)
+            if not of_record or (since and table_id not in saved):
                 needed = (True, True)
-            elif not whole or table_id not in saved:
+            elif table_id not in saved:
                 continue
+            elif not whole:
+                needed = (False, False)
             elif record is not None and record.get("stated") == filed:
                 # The file states of it what it did before: what its owner made of it since stays.
+                needed = (False, False)
                 kept = {"masks": was[name].masks, "visible_to": was[name].readers}
                 if any(model.columns[table_id][name][k] != v for k, v in kept.items()):
                     model.columns[table_id][name].update(kept)
                     await table_repo.update_column_values(model.conn, table_id, name, kept)
-                continue
             else:
                 needed = _changed(held, was.get(name), whole)
+            if retyped and not needed[0]:
+                due.retyped.add((table_id, name))
             due.columns.setdefault(table_id, {})[name] = needed
             due.records.setdefault(table_id, {})[name] = {
                 **model.record_of(origins[name]),
+                "reads": reads,
+                "author": authors[0],
                 "stated": stated,
             }
     return due
@@ -363,6 +462,19 @@ def _names(rows: Iterable[dict]) -> tuple[dict[str, int], dict[str, set[int]]]:
     return {name: next(iter(ids)) for name, ids in chosen.items() if len(ids) == 1}, folded
 
 
+async def domains_behind(conn: "Connection", view_sql: str) -> set[str]:
+    """The domains of every table a view defined by ``view_sql`` and declared materialized would
+    hold data of: those it names, and those read by the views and ontology Classes among them, but
+    for a view judged by its own rules, which opens what it holds. None for one landed for a
+    transform or a command it applies, which stays judged by its sources."""
+    from provisa.mv.view_read import lands_stored_read
+
+    model = await _Model.read(conn, also=view_sql)
+    if lands_stored_read(view_sql, set(model.transforms), set(model.commands)):
+        return set()
+    return model.domains_behind(view_sql, await judged_by_their_own(conn))
+
+
 async def domains_named(conn: "Connection", names: Collection[str]) -> set[str]:
     """The domains of the tables a definition calls by ``names`` (each qualified as it is there):
     those of every table a name may mean, and, where it is an ontology Class's (REQ-2163), of
@@ -395,6 +507,13 @@ class _Model:
     may_name: dict[str, set[int]]
     transforms: dict[str, dict]
     commands: dict[str, dict]
+    #: The names, in lower case, a statement calls the org's other commands by.
+    calls: set[str]
+    #: The column pairs the registered relationships relate rows by, both ways.
+    related: set[tuple[_Column, _Column]]
+    #: The roles as the model's build expands them, and each one's chain.
+    roles: dict[str, dict]
+    chains: dict[str, list[str]]
     #: The body of each ontology Class (REQ-2163), by the name it is read by.
     classes: dict[str, str]
     #: The definition of every view but those the system owns, by its id.
@@ -406,7 +525,8 @@ class _Model:
     ruled_alone: set[int] = field(default_factory=set)
 
     @classmethod
-    async def read(cls, conn: "Connection") -> "_Model":
+    async def read(cls, conn: "Connection", *, also: str = "") -> "_Model":
+        """``also``: a definition not registered, that names an ontology Class maybe."""
         from provisa.entities.served import is_entity_view
         from provisa.reference_library.domain_tables import owned_kind
 
@@ -431,9 +551,21 @@ class _Model:
         }
         from provisa.compiler.ontology_classes import whole_body
 
-        read = await _classes(conn, [row["view_sql"] for row in views.values()])
+        read = await _classes(conn, [also, *(row["view_sql"] for row in views.values())])
         classes = {name: whole_body(row) for name, row in read.items()}
-        model = cls(conn, rows, columns, table_map, may_name, transforms, commands, classes)
+        model = cls(
+            conn,
+            rows,
+            columns,
+            table_map,
+            may_name,
+            transforms,
+            commands,
+            await _calls(conn),
+            await _related(conn),
+            *await _roles(conn),
+            classes,
+        )
         for table_id, row in views.items():
             if is_entity_view(row) or owned_kind(row) is not None:
                 if row["materialize"]:
@@ -448,21 +580,80 @@ class _Model:
         """The registered tables the reference ``table`` may name."""
         return self.may_name.get(_said(table), set())
 
-    def behind(self, table_id: int) -> set[int]:
-        """Every registered table the definition of view ``table_id`` reads, through other views."""
-        return self._read_by(self.definitions[table_id])[0]
+    def behind(self, table_id: int, own: Collection[int] = ()) -> set[int]:
+        """Every registered table the definition of view ``table_id`` reads, through the other views
+        not among ``own``."""
+        return self._read_by(self.definitions[table_id], own)[0]
 
     def awaited(self, table_id: int) -> set[str]:
         """The names view ``table_id`` reads, itself or through another view, that no registered
         table has yet."""
         return self._read_by(self.definitions[table_id])[1]
 
-    def _read_by(self, definition: str) -> tuple[set[int], set[str]]:
+    def called(self, table_id: int) -> set[str]:
+        """The commands view ``table_id`` reads the rows of, itself or through another view, that
+        are no code commands: what they give is told by no column."""
+        return self._read_by(self.definitions[table_id])[2]
+
+    def depth(self, table_id: int) -> tuple[int, int]:
+        """What puts a view after every view it reads."""
+        of = self.definitions.get(table_id)
+        return (0 if of is None else len(self._read_by(of)[0])), table_id
+
+    def domains_behind(self, definition: str, own: Collection[int]) -> set[str]:
+        """The domains of every table read by ``definition``, through the views not among ``own``."""
+        return {self.rows[t]["domain_id"] for t in self._read_by(definition, own)[0]}
+
+    def addresses(self, tables: Iterable[int]) -> list[list[str]]:
+        """What the ``tables`` are named by in every environment of the org."""
+        return sorted(list(_address(self.rows[t])) for t in tables)
+
+    def read_since(self, table_id: int, columns: Mapping[str, Held]) -> bool:
+        """Whether view ``table_id`` reads a table it did not when one of its ``columns`` was given
+        its rules: an ontology Class one was bound to, a name another took."""
+        read = {tuple(a) for a in self.addresses(self.behind(table_id))}
+        return any(
+            held.record is not None
+            and not held.record["awaits"]
+            and not read <= {tuple(a) for a in held.record["reads"]}
+            for held in columns.values()
+        )
+
+    def authors(self, columns: Mapping[str, Held]) -> list[list[str] | None]:
+        """The roles acted as by each who saved one of a view's ``columns`` as recorded."""
+        found: list[list[str] | None] = []
+        for held in columns.values():
+            if held.record is not None and held.record["author"] not in found:
+                found.append(held.record["author"])
+        return found or [None]
+
+    def out_of_reach(self, authors: Iterable[list[str] | None], of: set[str]) -> set[str]:
+        """The domains among ``of`` one of the ``authors`` may change nothing in, as a save asks
+        (``capabilities.require_domain``)."""
+        from provisa.core import domain_policy
+        from provisa.core.env_authority import may_change_domain
+        from provisa.security.rights import domain_access_for_claims
+
+        if domain_policy.single_domain():
+            return set()
+        reached = [
+            sorted(domain_access_for_claims(author, self.roles))
+            for author in authors
+            if author is not None
+        ]
+        return {d for d in of if not all(may_change_domain(access, d) for access in reached)}
+
+    def _read_by(
+        self, definition: str, own: Collection[int] = ()
+    ) -> tuple[set[int], set[str], set[str]]:
+        """The registered tables ``definition`` reads, through the views not among ``own``; the
+        names it reads that none has; and the commands in ``calls`` it reads."""
         from provisa.compiler.cte_utils import physical_tables
         from provisa.compiler.view_expand import parsed_view
 
         read: set[int] = set()
         unknown: set[str] = set()
+        called: set[str] = set()
         ahead, classes = [definition], set()
         while ahead:
             for table in physical_tables(parsed_view(ahead.pop())):
@@ -472,19 +663,35 @@ class _Model:
                         classes.add(said)
                         ahead.append(self.classes[said])
                 elif found := self.named(table):
-                    ahead += [self.definitions[t] for t in found - read if t in self.definitions]
+                    through = found - read - set(own)
+                    ahead += [self.definitions[t] for t in through if t in self.definitions]
                     read |= found
                 elif isinstance(table.this, exp.Identifier):  # else a call of what is no table
                     unknown.add(said)
-        return read, unknown
+                elif said in self.calls:
+                    called.add(said)
+        return read, unknown, called
 
     def record_of(self, origin: _Origin) -> dict[str, Any]:
         """The record of rules copied from ``origin``: each source column by its table's address,
-        which every environment of the org holds it by."""
-        sources, carried = origin
+        which every environment of the org holds it by, a computed one with those it is computed
+        from; and how the column is written, a computed source column's own expression included."""
+        written = set(origin.written)
+
+        def named(columns: frozenset[_Column]) -> list[list[str]]:
+            found = set(columns)
+            for t, c in columns:
+                if t in self.rows and (computed := self.computed((t, c))) is not None:
+                    found |= {(t, i.name) for i in computed.find_all(exp.Column)}
+                    text = repr((_address(self.rows[t]), c, computed.sql(dialect="postgres")))
+                    written.add(hashlib.sha256(text.encode()).hexdigest()[:32])
+            return sorted([*_address(self.rows[t]), c] for t, c in found if t in self.rows)
+
         return {
-            "sources": sorted([*_address(self.rows[t]), c] for t, c in sources if t in self.rows),
-            "carried": carried,
+            "sources": named(origin.given),
+            "tested": named(origin.tested),
+            "written": sorted(written),
+            "carried": origin.carried,
             "awaits": [],
         }
 
@@ -492,29 +699,98 @@ class _Model:
         self, record: dict[str, Any] | None, origin: _Origin, *, exact: bool = False
     ) -> bool:
         """Whether the rules ``record`` is of were copied from ``origin``: from each source column
-        of it, and, ``exact``, from no other."""
+        of it, by the expression it is, and, ``exact``, from no other."""
         if record is None or record["awaits"]:
             return False
         read = self.record_of(origin)
-        given = {tuple(s) for s in read["sources"]}
-        copied = {tuple(s) for s in record["sources"]}
-        return record["carried"] == read["carried"] and (
-            given == copied if exact else given <= copied
+
+        def held(of: dict[str, Any], part: str) -> set[Any]:
+            return {tuple(s) if isinstance(s, list) else s for s in of[part]}
+
+        return record["carried"] == read["carried"] and all(
+            held(read, part) == held(record, part)
+            if exact
+            else held(read, part) <= held(record, part)
+            for part in ("sources", "tested", "written")
         )
 
-    def inputs(self, column: _Column) -> frozenset[_Column] | None:
-        """The stored columns the computed column ``column`` is computed from (REQ-2378); None for
-        a stored one."""
+    def computed(self, column: _Column) -> exp.Expr | None:
+        """The expression of the computed column ``column`` over the stored ones (REQ-2378); None
+        for a stored one."""
         from provisa.compiler.computed_expand import expanded
 
         table_id, name = column
         row = self.rows[table_id]
-        for computed, expression in expanded(
+        of_table = expanded(
             row["table_name"], row["computed_columns"], list(self.columns[table_id])
-        ):
-            if computed == name:
-                return frozenset((table_id, c.name) for c in expression.find_all(exp.Column))
-        return None
+        )
+        return next((expression for computed, expression in of_table if computed == name), None)
+
+    def inputs(self, column: _Column) -> frozenset[_Column] | None:
+        """The stored columns the computed column ``column`` is computed from (REQ-2378); None for
+        a stored one."""
+        if (expression := self.computed(column)) is None:
+            return None
+        return frozenset((column[0], c.name) for c in expression.find_all(exp.Column))
+
+
+async def _calls(conn: "Connection") -> set[str]:
+    """The names, in lower case, a statement calls the org's commands and webhooks by that are
+    neither column transforms nor code commands (:func:`_applied`)."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.codesource.commands import CODE_COMMAND
+    from provisa.core.command_bindings import binding_name
+
+    found = await conn.execute_core(
+        select(tracked_functions).where(
+            tracked_functions.c.impl_kind.not_in([COLUMN_TRANSFORM, CODE_COMMAND])
+        )
+    )
+    hooks = await conn.execute_core(select(tracked_webhooks))
+    rows = [dict(r._mapping) for r in (*found.fetchall(), *hooks.fetchall())]
+    names = (binding_name(row, "sql") for row in rows)
+    return {name.lower() for name in names if name is not None}
+
+
+async def _related(conn: "Connection") -> set[tuple[_Column, _Column]]:
+    """The column pairs a role may relate rows by without reading them
+    (``sql_validator.relationship_keys``), both ways: those of the relationships served, a
+    junction's as its two hops and its ends (REQ-1586), a composite key's in order."""
+    from provisa.api.admin.db_queries import fetch_relationships
+    from provisa.compiler.sql_types import key_list
+
+    out: set[tuple[_Column, _Column]] = set()
+    for r in await fetch_relationships(conn):
+        if r["target_table_id"] is None or r["target_column"] is None:
+            continue  # of a command
+        if r["source_json_key"] is not None:
+            continue  # by a part of the column
+        source = (r["source_table_id"], r["source_column"])
+        target = (r["target_table_id"], r["target_column"])
+        hops = [(source, target)]
+        if (via := r["via_table_id"]) is not None:
+            hops += [
+                (source, (via, r["via_source_column"])),
+                ((via, r["via_target_column"]), target),
+            ]
+        for (one, its), (other, others) in hops:
+            for a, b in zip(key_list(its), key_list(others)):
+                out |= {((one, a), (other, b)), ((other, b), (one, a))}
+    return out
+
+
+async def _roles(conn: "Connection") -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """The roles as the model's build expands them (api.app): each with its own domain access kept
+    beside that of the domain tree and of the roles it descends from; and each one's chain."""
+    from provisa.core.repositories import role
+    from provisa.security import domain_tree
+    from provisa.security.inheritance import flatten_role_dicts, role_chains, with_own_domains
+
+    found = await conn.execute_core(select(domains.c.id, domains.c.parent_domain_id))
+    parents = domain_tree.parent_map(dict(r._mapping) for r in found.fetchall())
+    stored = await role.list_all(conn)
+    roles = domain_tree.flatten_role_domains(with_own_domains(stored), parents)
+    return {r["id"]: r for r in flatten_role_dicts(roles)}, role_chains(stored)
 
 
 def name_said(table: exp.Table) -> str:
@@ -555,8 +831,6 @@ class _Copier:
     #: Where each column is copied from: through the views with no rules of their own.
     read: "_Origins"
     ruled: Mapping[Any, tuple]
-    chains: dict[str, list[str]]
-    roles: dict[str, dict]
     settled: set[int] = field(default_factory=set)
 
     @classmethod
@@ -569,12 +843,10 @@ class _Copier:
         *,
         stating: Collection[int | None],
     ) -> "_Copier":
-        from provisa.core.repositories import column_rule, role
+        from provisa.core.repositories import column_rule
         from provisa.security.column_rules import with_computed_rules
-        from provisa.security.inheritance import flatten_role_dicts, role_chains
 
         through = {t: sql for t, sql in model.definitions.items() if t not in due.own}
-        roles = await role.list_all(model.conn)
         return cls(
             model,
             due,
@@ -583,9 +855,15 @@ class _Copier:
             stating,
             _Origins(model, through),
             with_computed_rules(await column_rule.ruled_columns(model.conn), model.rows.values()),
-            role_chains(roles),
-            {r["id"]: r for r in flatten_role_dicts(roles)},
         )
+
+    @property
+    def chains(self) -> dict[str, list[str]]:
+        return self.model.chains
+
+    @property
+    def roles(self) -> dict[str, dict]:
+        return self.model.roles
 
     def chain_of(self, role_id: str) -> list[str]:
         """A role with its ancestors; a list may name a role since deleted, which has none."""
@@ -602,29 +880,40 @@ class _Copier:
         if table_id not in self.due.columns:
             return
         origins = await self.read.of(table_id)
+        # Its rows tell every reader of a table it reads that the table has them.
+        unseen = frozenset().union(
+            *(self._hidden_whole(t) for t in self.model.behind(table_id, self.due.own))
+            if table_id in self.model.definitions
+            else ()
+        )
         for name, (masks_due, readers_due) in self.due.columns[table_id].items():
             column = self.model.columns[table_id][name]
-            sources, carried = origins[name]
+            origin = origins[name]
+            sources = origin.given | origin.tested
             for source in sorted({source for source, _name in sources}):
                 await self.settle(source)
             values: dict[str, Any] = {}
             hidden: frozenset[str] = frozenset()
             if masks_due:
-                masks, hidden = self._started(table_id, column, sources, carried)
+                masks, hidden = self._started(table_id, column, origin)
+                if masks != _bare(column["masks"]):
+                    values["masks"] = await self._stamped(table_id, column, masks)
+            elif (table_id, name) in self.due.retyped:
+                masks, hidden = self._of_key(column, self._fitted(column, _bare(column["masks"])))
                 if masks != _bare(column["masks"]):
                     values["masks"] = await self._stamped(table_id, column, masks)
             if readers_due:
-                hidden = hidden.union(*(self._hidden(s) for s in sources))
+                hidden = hidden.union(unseen, *(self._hidden(s) for s in sources))
             readers = hidden_roles_removed(column["visible_to"], hidden, self.chains)
             if readers != column["visible_to"]:
                 values["visible_to"] = readers
             if table_id in self.due.records:
                 held = self.now.columns[table_id][name].record
-                copied = (
-                    _bare(values.get("masks", column["masks"]))
-                    if masks_due
-                    else ((held or {}).get("masks", []))
-                )
+                now = _bare(values.get("masks", column["masks"]))
+                given = (held or {}).get("masks", [])
+                # What it was given is still that, in the type it has now.
+                as_given = "masks" in values and _bare(column["masks"]) == given
+                copied = now if masks_due or as_given else given
                 record = {**self.due.records[table_id][name], "masks": copied}
                 if record != held:
                     values["rules_from"] = record
@@ -632,22 +921,30 @@ class _Copier:
                 column.update(values)
                 await table_repo.update_column_values(self.model.conn, table_id, name, values)
 
+    def _fitted(self, column: dict, masks: list[dict]) -> list[dict]:
+        """``masks`` for the type of ``column``: complete for whoever one does not fit is of."""
+        from provisa.security.copied_masks import SourceMasks, copied_masks
+
+        data_type = column["data_type"]
+        read = [SourceMasks(tuple(masks), data_type)]
+        fitted = _bare(copied_masks(read, data_type, carried=True, chain_of=self.chain_of))
+        return masks if fitted == masks else fitted
+
     def _started(
-        self, table_id: int, column: dict, sources: Iterable[_Column], carried: bool
+        self, table_id: int, column: dict, origin: _Origin
     ) -> tuple[list[dict], frozenset[str]]:
         """The mask list ``column`` starts with, and the roles it is hidden from instead: those a
         key that cannot be masked as NULL would be completely masked for."""
         from provisa.security.copied_masks import SourceMasks, copied_masks, stated_over
-        from provisa.security.masking import (
-            MaskingValidationError,
-            resolve,
-            rule_of,
-            validate_masking_rule,
-        )
 
         data_type = column["data_type"]
-        given = [m for s in sorted(sources) if (m := self._masks(s)) is not None]
-        of_sources = copied_masks(given, data_type, carried=carried, chain_of=self.chain_of)
+        given, tested = (
+            [m for s in sorted(of) if (m := self._masks(s)) is not None]
+            for of in (origin.given, origin.tested)
+        )
+        of_sources = copied_masks(
+            given, data_type, carried=origin.carried, chain_of=self.chain_of, tested=tested
+        )
         held = self.before.columns.get(table_id, {}).get(column["column_name"])
         own = _bare(column["masks"])
         if held is not None and table_id not in self.stating and _bare(held.masks) == own:
@@ -662,7 +959,18 @@ class _Copier:
         alone = copied_masks(
             [SourceMasks(tuple(own), data_type)], data_type, carried=True, chain_of=self.chain_of
         )
-        started = own if started == alone else _bare(started)
+        return self._of_key(column, own if started == alone else _bare(started))
+
+    def _of_key(self, column: dict, started: list[dict]) -> tuple[list[dict], frozenset[str]]:
+        """``started``, the masks of ``column``, and the roles a key is hidden from instead."""
+        from provisa.security.masking import (
+            MaskingValidationError,
+            resolve,
+            rule_of,
+            validate_masking_rule,
+        )
+
+        data_type = column["data_type"]
         if not column["is_primary_key"]:
             return started, frozenset()
         try:
@@ -728,6 +1036,11 @@ class _Copier:
         masks = copied_masks(of, "varchar", carried=False, chain_of=self.chain_of)
         return SourceMasks((*masks, *floor_entries(rules)), "varchar")
 
+    def _hidden_whole(self, table_id: int) -> frozenset[str]:
+        """The roles every column of table ``table_id`` is hidden from (:meth:`_hidden`)."""
+        columns = [self._hidden((table_id, name)) for name in self.model.columns[table_id]]
+        return columns[0].intersection(*columns[1:]) if columns else frozenset()
+
     def _hidden(self, column: _Column) -> frozenset[str]:
         """The roles ``column`` is hidden from: served another column of its table, or reaching
         its domain, and not served this one; or named, itself or an ancestor, by a hide rule. One
@@ -781,8 +1094,7 @@ class _Origins:
         self.found: dict[int, dict[str, _Origin]] = {}
 
     async def of(self, table_id: int) -> dict[str, _Origin]:
-        """Each column of view ``table_id`` with the source columns it comes from, and whether it
-        holds their values as they are."""
+        """Each column of view ``table_id`` with where it comes from."""
         if table_id not in self.found:
             self.found[table_id] = {}  # an entity's names may be read from a view over its own
             self.found[table_id] = await self._origins(table_id)
@@ -791,19 +1103,18 @@ class _Origins:
     async def _fed(self, columns: frozenset[_Column]) -> _Origin:
         """``columns``, which an entity's build reads by name, with those each is read from where
         its table is a view read through; and whether each is held as it is."""
-        out, carried = set(columns), True
+        out = _Origin(columns)
         for column in columns:
             if column[0] not in self.through:
                 continue
             for table_id, name in self.model.inputs(column) or {column}:
-                carried = carried and name == column[1]
+                out = replace(out, carried=out.carried and name == column[1])
                 if (origin := (await self.of(table_id)).get(name)) is not None:
-                    out |= origin[0]
-                    carried = carried and origin[1]
-        return frozenset(out), carried
+                    out = out.fed(origin)
+        return out
 
     async def _origins(self, table_id: int) -> dict[str, _Origin]:
-        from provisa.mv.transform_view_rules import UNPLACED, _by_column, output_lineage
+        from provisa.mv.transform_view_rules import Telling, output_lineage, told_by_column
 
         golden = await self._golden_origins(table_id)
         if golden is not None:
@@ -817,21 +1128,21 @@ class _Origins:
             self.views,
             self.model.transforms,
             self.model.commands,
-            conditions=True,
+            telling=Telling(lambda t: _address(self.model.rows[t]), self.model.related),
         )
         out: dict[str, _Origin] = {}
-        for name, lineage in _by_column(list(self.model.columns[table_id]), relation).items():
-            carried = self._carried(sql, name, frozenset())
-            if UNPLACED in lineage:
-                # Not placed: it may be of any column of any table a name in the definition may
-                # mean. A name no registered table has gives nothing: there is no rule to copy.
-                lineage, carried = (lineage - {UNPLACED}) | self._anything(sql, frozenset()), False
-            found: set[_Column] = set()
-            for source in lineage:
-                more, unchanged = await self._of_entity(source)
-                found |= {source} | more
-                carried = carried and unchanged
-            out[name] = (frozenset(found), carried)
+        for name, told in told_by_column(list(self.model.columns[table_id]), relation).items():
+            origin = _Origin(
+                told.given, told.tested, not told.computed, frozenset(told.expression), told.placed
+            )
+            for source in told.given:
+                origin = origin.fed(await self._of_entity(source))
+            for source in told.tested:
+                more = await self._of_entity(source)
+                origin = origin.fed(
+                    replace(more, given=frozenset(), tested=more.given | more.tested, carried=True)
+                )
+            out[name] = origin
         return out | self._version_times(table_id, {o.name for o in relation.outputs}, out)
 
     def _version_times(
@@ -874,48 +1185,6 @@ class _Origins:
         folded = {said.lower(): c for said, c in published.items()}
         return folded.get(name.lower(), name)
 
-    def _anything(
-        self, sql: str, seen: frozenset[int], classes: frozenset[str] = frozenset()
-    ) -> frozenset[_Column]:
-        """Every column of every table a name in ``sql`` may mean."""
-        from provisa.compiler.view_expand import parsed_view
-
-        found: set[_Column] = set()
-        for table in parsed_view(sql).find_all(exp.Table):
-            if (said := _said(table)) in self.model.classes and said not in classes:
-                found |= self._anything(self.model.classes[said], seen, classes | {said})
-            for table_id in self.model.named(table) - seen:
-                if table_id in self.through:
-                    found |= self._anything(self.through[table_id], seen | {table_id}, classes)
-                else:
-                    found |= {(table_id, c) for c in self._published(table_id).values()}
-        return frozenset(found)
-
-    def _carried(self, sql: str, column: str, seen: frozenset[int]) -> bool:
-        """Whether the definition ``sql`` gives its output ``column`` as a table's column is,
-        through the views it reads and in each query a set operation joins."""
-        from provisa.compiler.naming import apply_sql_name
-        from provisa.core.column_lineage import unchanged
-
-        branches = unchanged(sql)
-        for outputs in branches:
-            origin = outputs(column) or outputs(apply_sql_name(column))
-            if origin is None:
-                return False
-            named = ".".join(p for p in (origin.db, origin.name) if p)
-            if (body := self.model.classes.get(named.lower())) is not None:
-                if not self._carried(body, origin.column or column, seen):
-                    return False
-                continue
-            source = self.model.table_map.get(named)
-            if source is None or source in seen:
-                return False
-            if source in self.through and not self._carried(
-                self.through[source], origin.column or column, seen | {source}
-            ):
-                return False
-        return bool(branches)
-
     # --- entities ---
 
     async def _golden_origins(self, table_id: int) -> dict[str, _Origin] | None:
@@ -946,11 +1215,11 @@ class _Origins:
         }
         out: dict[str, _Origin] = {}
         for name in names:
-            sources, carried = await self._fed_view(golden_table(entity), name)
+            origin = await self._fed_view(golden_table(entity), name)
             # The column of the hub or values view it is read from, with what a steward set on it.
             on_hub = name in ("hub_key", "display_name")
             own = (read[HUB], name) if on_hub else (read[VALUES], "value")
-            out[name] = (sources | {own}, carried)
+            out[name] = replace(origin, given=origin.given | {own})
         return out
 
     async def _of_entity(self, column: _Column) -> _Origin:
@@ -959,15 +1228,15 @@ class _Origins:
         from provisa.entities.served import view_of
 
         view = view_of(self.model.rows[column[0]])
-        return (frozenset(), True) if view is None else await self._fed_view(view, column[1])
+        return _Origin() if view is None else await self._fed_view(view, column[1])
 
     async def _fed_view(self, view: "ServedTable", name: str) -> _Origin:
         """:meth:`_of_view`, through the views its sources are columns of."""
         sources, carried = await self._of_view(view, name)
-        fed, unchanged = await self._fed(sources)
-        return fed, carried and unchanged
+        fed = await self._fed(sources)
+        return replace(fed, carried=carried and fed.carried)
 
-    async def _of_view(self, view: "ServedTable", name: str) -> _Origin:
+    async def _of_view(self, view: "ServedTable", name: str) -> tuple[frozenset[_Column], bool]:
         """The source columns column ``name`` of entity view ``view`` is filled from, and whether
         it holds one's value as it is."""
         from provisa.entities.golden import value_column
@@ -1005,20 +1274,17 @@ class _Origins:
 
     async def _names_of(self, entity: str, fed: list[dict]) -> frozenset[_Column]:
         """Every column ``entity``'s names are read from: those declared a name or an alias, its
-        alias lists, the texts it is found in, and any its builds read a name from before."""
+        alias lists, the texts it may be found in, and any its builds read a name from before."""
         from provisa.entities.governance import entity_value_sources
         from provisa.entities.store import get_entity
-        from provisa.entities.text.builtin import is_builtin
         from provisa.entities.text.scope import load_targets
 
-        held = {"name": entity} if is_builtin(entity) else await get_entity(self.model.conn, entity)
-        if held is None:
-            return frozenset()  # declared before its entity is: nothing feeds it yet
-        texts = [(t.table_id, t.column_name) for t in await load_targets(self.model.conn)]
-        read = entity_value_sources(held, fed, self.model.rows, texts)
+        read = {(t.table_id, t.column_name) for t in await load_targets(self.model.conn)}
+        # None: declared before its entity is, or of a type no text has been found to name yet.
+        if (held := await get_entity(self.model.conn, entity)) is not None:
+            read = read.union(*entity_value_sources(held, fed, self.model.rows).values())
         others = _fed_by(s for s in fed if s["role"] not in _NAME_ROLES)
-        named = _fed_by(s for s in fed if s["role"] in _NAME_ROLES)
-        return named | (frozenset().union(*read.values()) - others)
+        return _fed_by(s for s in fed if s["role"] in _NAME_ROLES) | (read - others)
 
 
 def _fed_by(sources: Iterable[Mapping[str, Any]]) -> frozenset[_Column]:

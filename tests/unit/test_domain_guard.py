@@ -194,13 +194,17 @@ class TestViewReadDomains:
                 _Info(_Identity(["sales_developer"])),
                 conn,
                 "SELECT * FROM orders JOIN ledger ON 1=1",
+                materialize=False,
             )
 
     @pytest.mark.asyncio
     async def test_a_view_within_the_members_domain_passes(self, multi_domain, registry):
         conn = _FakeConn({"orders": {"domain_id": "sales"}})
         await guard.require_view_within_domains(
-            _Info(_Identity(["sales_developer"])), conn, "SELECT * FROM orders"
+            _Info(_Identity(["sales_developer"])),
+            conn,
+            "SELECT * FROM orders",
+            materialize=False,
         )
 
 

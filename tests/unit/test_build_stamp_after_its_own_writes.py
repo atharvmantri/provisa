@@ -31,5 +31,10 @@ def test_the_build_stores_effective_names_and_writes_view_definitions_after_the_
     source = inspect.getsource(app_rebuild.store_what_the_build_generates)
     assert "await store_effective_names(" in source
     defined = source.index("await register_view_definitions(")
-    for registration in ("_sync_library_tables(", "_sync_held_logs(", "_sync_entity_views("):
+    for registration in (
+        "_sync_library_tables(",
+        "_sync_held_logs(",
+        "_sync_entity_views(",
+        "settle(",
+    ):
         assert source.index(registration) < defined

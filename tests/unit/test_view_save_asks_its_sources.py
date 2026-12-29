@@ -37,6 +37,12 @@ AUTHOR = [
 ]  # fmt: skip
 
 
+def _nobody():
+    """The caller of an install with no sign-in, whom no domain limits."""
+    held = types.SimpleNamespace(identity=None, active_org_id="a", role="support")
+    return types.SimpleNamespace(context={"request": types.SimpleNamespace(state=held)})
+
+
 @pytest.fixture
 async def author(plane, monkeypatch):  # noqa: F811
     """One who edits tables and authors views in sales alone, and changes no mask."""
@@ -78,14 +84,14 @@ async def author(plane, monkeypatch):  # noqa: F811
     return plane, info(identity)
 
 
-def _view(sql: str):
+def _view(sql: str, name: str = "standing", column: str = "x", *, materialize: bool = True):
     return _input(
         source_id=DERIVED_SOURCE_ID,
         schema_name="views",
-        table_name="standing",
+        table_name=name,
         view_sql=sql,
-        materialize=True,
-        columns=[ColumnInput(name="x", data_type="varchar", visible_to=["support"])],
+        materialize=materialize,
+        columns=[ColumnInput(name=column, data_type="varchar", visible_to=["support"])],
     )
 
 
@@ -191,7 +197,7 @@ async def test_registering_the_table_a_view_waits_for_gives_the_view_its_rules(a
     db, info = author
     made = await schema_mutation_ops.register_table(info, _view("SELECT id AS x FROM sales.late"))
     assert made.success, made.message
-    assert await _record(db) == {"awaits": ["sales.late"]}
+    assert await _record(db) == {"awaits": ["sales.late"], "author": ["support"]}
     made = await schema_mutation_ops.register_table(info, _input(table_name="late"))
     assert made.success, made.message
     record = await _record(db)
@@ -213,3 +219,86 @@ async def test_two_tables_of_one_name_are_told_apart_by_how_each_is_qualified(au
         # Said by its name alone it may be either.
         either = "SELECT id FROM orders"
         assert await domain_guard.view_read_domains(conn, either) == {"hr", "sales"}
+
+
+async def _over_hr(author, *, materialize: bool = False) -> None:
+    """sales.mid, a view over hr.staff made by one who reaches hr."""
+    mid = _view("SELECT ssn AS m FROM hr.staff", "mid", "m", materialize=materialize)
+    made = await schema_mutation_ops.register_table(_nobody(), mid)
+    assert made.success, made.message
+
+
+THROUGH = "SELECT m AS x FROM sales.mid"
+
+
+async def test_a_materialized_view_through_a_view_over_another_domain_is_refused(
+    author, monkeypatch
+):
+    """REQ-1922: once it is stored its own rules alone keep hr's rows."""
+    from provisa.api.admin import request_queue
+
+    told = []
+
+    async def tell(_state, _org_id, row):
+        told.append(row["request_type"])
+
+    monkeypatch.setattr(request_queue, "tell_members", tell)
+    db, info = author
+    await _over_hr(author)
+    await schema_mutation_ops.register_table(info, _view(THROUGH))
+    assert len(told) == 1  # asked of those who may, and not made
+    async with db.acquire() as conn:
+        made = select(registered_tables.c.id).where(registered_tables.c.table_name == "standing")
+        assert (await conn.execute_core(made)).all() == []
+    await _registered(author)
+    with pytest.raises(PermissionError, match="hr"):
+        await schema_mutation.Mutation().update_table(info, await as_read(db, _view(THROUGH)))
+
+
+async def test_a_view_judged_by_its_sources_may_still_read_through_one(author):
+    await _over_hr(author)
+    made = await schema_mutation_ops.register_table(author[1], _view(THROUGH, materialize=False))
+    assert made.success, made.message
+
+
+async def test_a_view_judged_by_its_own_rules_opens_what_it_holds(author):
+    """Its readers need no domain but its own, nor does who reads it from another view."""
+    await _over_hr(author, materialize=True)
+    made = await schema_mutation_ops.register_table(author[1], _view(THROUGH))
+    assert made.success, made.message
+
+
+async def _role(db, *reached: str) -> None:
+    from provisa.core.schema_org import roles
+
+    async with db.acquire() as conn:
+        await conn.execute_core(roles.delete().where(roles.c.id == "support"))
+        await conn.execute_core(
+            insert(roles).values(id="support", capabilities=AUTHOR, domain_access=list(reached))
+        )
+
+
+@pytest.mark.parametrize("reaches", [False, True])
+@pytest.mark.parametrize("by", ["name", "count", "through"])
+async def test_a_table_registered_later_is_asked_of_the_views_author(author, reaches, by):
+    """REQ-1531: whoever registers the table, it is the view's author who is to reach it."""
+    from provisa.mv.source_rules import judged_by_their_own
+
+    db, info = author
+    await _role(db, "sales", *(["hr"] if reaches else []))
+    sql = "SELECT ssn AS x FROM hr.late" if by != "count" else "SELECT count(*) AS x FROM hr.late"
+    if by == "through":
+        mid = _view("SELECT ssn AS m FROM hr.late", "mid", "m", materialize=False)
+        made = await schema_mutation_ops.register_table(_nobody(), mid)
+        assert made.success, made.message
+        sql = THROUGH
+    made = await schema_mutation_ops.register_table(info, _view(sql))
+    assert made.success, made.message
+    columns = [ColumnInput(name="ssn", data_type="varchar", visible_to=["support"])]
+    late = _input(table_name="late", domain_id="hr", columns=columns)
+    made = await schema_mutation_ops.register_table(_nobody(), late)
+    assert made.success, made.message
+    async with db.acquire() as conn:
+        assert bool(await judged_by_their_own(conn)) is reaches
+    record = await _record(db)
+    assert record is not None and record["awaits"] == ([] if reaches else ["domain hr"])

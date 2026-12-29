@@ -5901,6 +5901,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         ),
                     )
                     from provisa.api.admin.domain_guard import (
+                        author_roles,
                         require_current_domain,
                         require_move_rules,
                         require_view_within_domains,
@@ -5908,7 +5909,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                     await require_current_domain(info, _conn, model)  # REQ-1531
                     if input.view_sql:  # REQ-1531: and each table it reads, as registering it asks
-                        await require_view_within_domains(info, _conn, input.view_sql)
+                        await require_view_within_domains(
+                            info, _conn, input.view_sql, materialize=bool(input.materialize)
+                        )
                     from provisa.core.object_version import (
                         TABLE,
                         ObjectGone,
@@ -6179,7 +6182,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         # another source column than before.
                         if table_id is not None:
                             await source_rules.copy_source_rules(
-                                _conn, _rules_before, only=table_id
+                                _conn, _rules_before, only=table_id, author=author_roles(info)
                             )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (

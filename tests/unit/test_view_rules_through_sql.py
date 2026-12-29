@@ -85,9 +85,17 @@ class _Org:
 
         await _rebuild_schemas(raw, converge=False)
 
-    async def save(self, raw: dict[str, Any], name: str = "view_mail", *, copied=True) -> None:
-        """The table ``name`` of ``raw`` saved by itself, as the admin API stores it; not
-        ``copied``: as it was stored before a view's columns were given rules."""
+    async def save(
+        self,
+        raw: dict[str, Any],
+        name: str = "view_mail",
+        *,
+        copied=True,
+        author: list[str] | None = None,
+    ) -> None:
+        """The table ``name`` of ``raw`` saved by itself, as the admin API stores it, by one who
+        acts as the roles of ``author``; not ``copied``: as it was stored before a view's columns
+        were given rules."""
         from provisa.core import model_change
         from provisa.core.config_loader import parse_config_dict
         from provisa.core.repositories import table as table_repo
@@ -100,7 +108,12 @@ class _Org:
                 table_id = await table_repo.upsert(conn, model)
                 assert table_id is not None
                 if copied:
-                    await copy_source_rules(conn, before, only=table_id)
+                    await copy_source_rules(
+                        conn,
+                        before,
+                        only=table_id,
+                        author=author,
+                    )
         await self.build(raw)
 
     async def owner_sets(self, raw: dict[str, Any], **values: Any) -> None:
@@ -277,7 +290,9 @@ async def test_a_view_that_starts_to_have_its_own_rules_is_due_every_column(org)
     async with org.state.model_db.acquire() as conn, model_change.scope("test"):
         before = await stored_rules(conn)
         model = next(t for t in parse_config_dict(raw(applied)).tables if t.view_sql)
-        await copy_source_rules(conn, before, only=await table_repo.upsert(conn, model))
+        await copy_source_rules(
+            conn, before, only=await table_repo.upsert(conn, model), author=None
+        )
     await org.save(raw("SELECT email AS x, region AS t FROM sales.customers"))
     assert org.alone()
     await _withheld_from_reader_alone()
@@ -326,7 +341,9 @@ async def test_one_made_again_is_read_by_its_own_rules(org):
         async with conn.transaction():  # as registerTable restores a view removed
             before = await stored_rules(conn)
             await table_repo.restore_registered(conn, model)
-            await copy_source_rules(conn, before, only=await table_repo.upsert(conn, model))
+            await copy_source_rules(
+                conn, before, only=await table_repo.upsert(conn, model), author=None
+            )
     await org.build(raw)
     assert org.alone()
     await _withheld_from_reader_alone()
