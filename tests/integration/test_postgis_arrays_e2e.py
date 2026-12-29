@@ -312,6 +312,39 @@ def test_each_element_is_served_as_the_scalar_is(server, surface: str, column: s
     assert (first, second) == (_wkt(_A), _wkt(_B[column]))
 
 
+#: Where a statement hands a geometry on before it filters by it; ``{column}`` is its name.
+_HANDED_ON = {
+    "subquery": "SELECT p.id, p.{column} FROM (SELECT id, {column} FROM places) p",
+    "cte": "WITH p AS (SELECT id, {column} FROM places) SELECT p.id, p.{column} FROM p",
+}
+
+
+@pytest.mark.parametrize("server", ["live"], indirect=True, scope="module")
+@pytest.mark.parametrize("column", ["geom_a", "spot_a"])
+@pytest.mark.parametrize("form", list(_HANDED_ON))
+@pytest.mark.parametrize("surface", ["sql over http", "pgwire"])
+def test_a_spatial_filter_reads_the_geometry_handed_on(
+    server, surface: str, form: str, column: str
+) -> None:
+    """PostgreSQL compares the geometry with its SRID: its WKT has none, and is refused beside
+    SRID 4326 (REQ-2171). The result column is still served as its WKT (REQ-1867)."""
+
+    def near(x: float, y: float) -> list[tuple]:
+        point = f"ST_SetSRID(ST_MakePoint({x}, {y}), 4326)"
+        read = f"{_HANDED_ON[form].format(column=column)} WHERE ST_Intersects(p.{column}, {point})"
+        if surface == "sql over http":
+            rows = _post(server, "/data/sql", {"sql": read})["sql"]
+            return [(row["id"], row[column]) for row in rows]
+        dsn = (
+            f"host=127.0.0.1 port={server.pgwire_port} dbname=provisa user={_ROLE} password=provisa"
+        )
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            return conn.execute(read).fetchall()  # pyright: ignore
+
+    assert near(1.5, 2) == [(1, _wkt(_A))]
+    assert near(9, 9) == []
+
+
 @pytest.mark.parametrize("column", list(_ARRAYS))
 def test_each_element_lands_as_the_scalar_does(postgis, column: str) -> None:
     """The select list a replica is landed with, run on the source."""
