@@ -228,7 +228,8 @@ def _walk(sql: str, name: str) -> str:
 
 
 def test_an_untyped_walk_across_key_types_carries_keys_as_text() -> None:
-    sql = _postgres(_WALK_TO_COLUMNS)
+    # A walk with no greatest number of hops recurses, over nodes of every type at once.
+    sql = _postgres(_WALK_TO_COLUMNS.replace("[*..2]", "[*]"))
     walk = _walk(sql, "_traverse_a")
     # Every key the walk meets is carried as text: the term's integer id and the domain's text id
     # are one UNION type (no "UNION types integer and text cannot be matched").
@@ -238,6 +239,24 @@ def test_an_untyped_walk_across_key_types_carries_keys_as_text() -> None:
         ):
             pytest.fail(f"{alias}.{column} carried untyped: {walk}")
     assert re.search(r'CAST\(_nxt\."id" AS (?:VARCHAR|TEXT)\) AS cur_id', walk), walk
+
+
+def test_a_bounded_walk_across_key_types_holds_each_key_as_its_own() -> None:
+    # REQ-603: written out hop by hop, each hop the relationship's own join, each relation is of
+    # nodes of one type: no UNION is of two key types and a key is joined as the column it is.
+    tree = sqlglot.parse_one(_postgres(_WALK_TO_COLUMNS), read="postgres")
+    relations = {c.alias: c.this for c in tree.find_all(exp.CTE)}
+    hops = {n: q for n, q in relations.items() if n.startswith("_traverse__t2_")}
+    assert len(hops) == 2, list(relations)
+    for name, query in hops.items():
+        reached = {
+            s.this.sql()
+            for arm in query.find_all(exp.Select)
+            for s in arm.selects
+            if s.alias == "__k0"
+        }
+        assert len(reached) == 1, (name, reached)
+        assert not any("CAST" in key for key in reached), (name, reached)
 
 
 def test_a_walk_over_one_key_type_keeps_its_keys() -> None:

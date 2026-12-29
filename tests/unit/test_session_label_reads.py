@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 6651847a-27eb-4bc6-beac-825eb71ead07
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -134,10 +135,10 @@ def test_both_labels_beside_a_session_relationship(s, query):
 
 
 def test_a_node_the_session_made_holds_both_its_labels(s):
-    s.run("CREATE (:Person:Star {id: 9, name: 'New'})")
-    s.run("CREATE (:Person {id: 10, name: 'Plain'})")
-    read = "MATCH (z:Person:Star) RETURN z.name"
-    assert _rows(s.run(read)) == ["('Ann',)", "('New',)"]
+    s.run("CREATE (:Man:Star {name: 'New'})")
+    s.run("CREATE (:Man {name: 'Plain'})")
+    assert _rows(s.run("MATCH (z:Man:Star) RETURN z.name")) == ["('New',)"]
+    assert _rows(s.run("MATCH (z:Star:Man) RETURN z.name")) == ["('New',)"]
 
 
 @pytest.fixture

@@ -1211,6 +1211,9 @@ class _MatchedRowWhere:
             raise self._refused(f"a property of {self._items.get(said, said)}")
         return _read_column_expr(self._mapping, name)
 
+    def key_is_text(self, obj: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return False  # a node a write names is of one table
+
     def property_is_table_column(self, obj: exp.Expression, name: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         return name in self._mapping.properties
 

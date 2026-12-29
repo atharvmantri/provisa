@@ -245,14 +245,16 @@ def test_allshortestpaths_recursive_order_by_no_extra_limit():
 
 
 def test_shortestpath_recursive_indirect_cycle():
-    # Person-[*..4]->Person via indirect cycle Person→Company→Person → WITH RECURSIVE
+    # Person-[*..4]->Person via indirect cycle Person→Company→Person: over nodes of two types, so
+    # written out hop by hop, each hop the relationship's own join (REQ-603), two hops or four
     lm = _make_label_map_indirect_cycle()
     ast = parse_cypher(
         "MATCH p = shortestPath((a:Person)-[*..4]->(b:Person)) RETURN a.name, b.name"
     )
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
     sql = sql_ast.sql(dialect="trino")
-    assert "WITH RECURSIVE" in sql.upper()
+    assert "RECURSIVE" not in sql.upper()
+    assert '2 AS "__hops"' in sql and '4 AS "__hops"' in sql
     assert "persons" in sql.lower()
     assert "ORDER BY" in sql.upper()
     assert "LIMIT" in sql.upper()

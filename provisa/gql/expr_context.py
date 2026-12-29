@@ -532,6 +532,12 @@ class TranslatorExprContext:
         )
         if carried_in is not None:
             var = obj.name
+        if var is not None and carried_in is None:
+            # The row of a node one WITH carries is that WITH's, under its name: the node's
+            # properties are read as its table's all the same.
+            held = t._var_table.get(obj.meta.get(VARIABLE_OF, var))
+            if held is not None and held[0] == var and held[1] is not None:
+                return self._node_property(var, held[1], name)
         if (
             carried_in is None
             and isinstance(obj, exp.Column)
@@ -569,7 +575,7 @@ class TranslatorExprContext:
                 held = attribute_type(name, t._all_rels_mappings)
                 return value if held is None else exp.Cast(this=value, to=held)
             if var in t._all_rels_node_vars:
-                from provisa.gql.translator_union import held_by_any, union_type
+                from provisa.gql.translator_union import held_by_any, key_type, union_type
 
                 ends = t._all_rels_ends.get(var, [])
                 if name == NODE_KEY_PROPERTY and var in t._keyed_ends:
@@ -579,8 +585,7 @@ class TranslatorExprContext:
                         exp.column(var, table=carried_in),
                         exp.Literal.string(f"$.properties.{name}"),
                     )
-                    key, *others = t._keyed_ends[var]
-                    held = None if others or key is None else union_type(key, ends, t._lm)
+                    held = None if None in t._keyed_ends[var] else key_type(ends, t._lm)
                     return value if held is None else exp.Cast(this=value, to=held)
                 if ends and not held_by_any(name, ends, t._lm):
                     # No label the node may have holds the property: null, of no type -- read
@@ -681,6 +686,18 @@ class TranslatorExprContext:
         # see -- is null, as a graph's missing property is: a column is never read by a
         # name the label does not give it.
         return exp.Null()
+
+    def key_is_text(self, obj: exp.Expression) -> bool:
+        """Whether the ``_id`` of ``obj``, a node drawn from several tables, is text: their keys
+        are of several types, or one's is an identity (translator_union.key_type)."""
+        from provisa.gql.translator_union import key_type, union_labels
+
+        t = self._t
+        var = obj.name if isinstance(obj, exp.Column) else None
+        if var in t._keyed_ends and var in t._all_rels_node_vars:
+            return None in t._keyed_ends[var] or key_type(t._all_rels_ends[var], t._lm) is None
+        domain = t._domain_nodes.get(var) if var is not None else None
+        return domain is not None and key_type(union_labels(t._lm, domain), t._lm) is None
 
     def property_is_table_column(self, obj: exp.Expression, name: str) -> bool:
         """True exactly where :meth:`resolve_property` answers with a registered table's (or a
@@ -2128,7 +2145,15 @@ class TranslatorExprContext:
             return exp.In(
                 this=row_label, expressions=[exp.Literal.string(label) for label in named]
             )
-        return exp.true() if _label_names(nm, labels) else exp.false()
+        if _label_names(nm, labels):
+            return exp.true()
+        from provisa.gql.translator_union import model_labels, tags_any
+
+        if var is not None and tags_any(self._t._lm, [nm.type_name]):
+            # REQ-2176: a model node also has the labels the session gives it, as labels() says.
+            alias = self._t._var_table[var][0]
+            return self._has_labels(model_labels(self._t._lm, nm, node_identity(alias, nm)), labels)
+        return exp.false()
 
     # -- embedded queries → correlated subqueries (the recursion boundary) - #
 
@@ -2567,11 +2592,13 @@ class TranslatorExprContext:
                 },
             )
             inner_tr, inner_select, inner_params, inner_kinds = self._embedded(body, drawn)
+        keyed = {w: self._same_key(inner_tr, v, w) for v, w in drawn.items()}
         same = [
             exp.EQ(this=inner_id, expression=e.copy())
             for w, e in inner_tr._outer_identities.items()
-            if (inner_id := graph_identity(inner_tr, w)) is not None
+            if not keyed.get(w) and (inner_id := graph_identity(inner_tr, w)) is not None
         ]
+        same += [on for ties in keyed.values() for on in ties]
         if same:
             for arm in _union_leaves(inner_select):
                 arm.where(exp.and_(*same), copy=False)
@@ -2581,6 +2608,31 @@ class TranslatorExprContext:
                 self._t._param_order.append(p)
                 self._t._param_seen.add(p)
         return inner_select, inner_kinds
+
+    def _same_key(self, inner: Any, outer_var: str, inner_var: str) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """That the node the inner statement reads as ``inner_var`` is the outer row's
+        ``outer_var``, by the key of the one table both are read from: the same row, as the
+        relationship guard knows it (REQ-603), where an identity is a value computed from it.
+        None where either is no one table's row."""
+        from provisa.gql.translator_union import key_names
+
+        alias, nm = self._t._var_table[outer_var]
+        inner_alias, inner_nm = inner._var_table.get(inner_var, (None, None))
+        if (
+            nm is None
+            or inner_nm is None
+            or nm.type_name != inner_nm.type_name
+            or nm.table_name != inner_nm.table_name
+            or outer_var in self._t._cte_sources
+        ):
+            return []
+        return [
+            exp.EQ(
+                this=exp.column(name, table=inner_alias, quoted=True),
+                expression=exp.column(name, table=alias, quoted=True),
+            )
+            for name in key_names(nm)
+        ]
 
     def _embedded(self, body: CypherAST, drawn: dict[str, str]) -> tuple[Any, Any, list[str], dict]:
         """The embedded statement ``body`` translated over the outer scope, each variable of

@@ -15,6 +15,8 @@ Mixed into _Translator; relies on _parse_expr and _has_aggregate.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import sqlglot.expressions as exp
 
 from provisa.gql.ir import ReturnClause, ReturnItem
@@ -140,9 +142,17 @@ class GroupByMixin:  # REQ-653
                     for c in split[item.alias or expr.name]
                 )
                 continue
+            walked = self._walked_columns(expr.name) if isinstance(expr, Variable) else None
+            if walked is not None:
+                keys.extend(walked)
+                continue
             for key in _group_keys(expr):
                 keys.extend(self._group_by_exprs_for_item(key))
         return keys
+
+    if TYPE_CHECKING:
+
+        def _walked_columns(self, var: str) -> list[exp.Column] | None: ...  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _is_term(self, expr: CypherExpr) -> bool:
         raise NotImplementedError
