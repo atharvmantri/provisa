@@ -123,16 +123,17 @@ class RisingWave(_RisingWave):
         anonymous_sql = _make_anonymous_sql(_RisingWave.Generator)
 
 
+# On sqlglot's own table, which the class below inherits: a writer registered on it later
+# (bind_style.register_writer) is read too.
+_DuckDB.Generator.TRANSFORMS.update(keyword_calls.DUCKDB_TRANSFORMS)
+
+
 class DuckDB(_DuckDB):
     Parser = sqlglot_ext.ProvisaDuckDBParser
 
     class Generator(_DuckDB.Generator):  # type: ignore[name-defined,misc]
         """DuckDB's generator, each keyword that is a value written as a call (keyword_calls)."""
 
-        TRANSFORMS: dict[type[exp.Expr], Any] = {
-            **_DuckDB.Generator.TRANSFORMS,
-            **keyword_calls.DUCKDB_TRANSFORMS,
-        }
         lambda_sql = keyword_lambda_sql
 
         def anonymous_sql(self, expression: exp.Anonymous) -> str:
