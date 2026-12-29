@@ -703,6 +703,27 @@ describe("the page as it was left", () => {
     expect(asTable()).toBeChecked();
   });
 
+  it("keeps its table sorted and grouped as the reader left it", async () => {
+    const names = () =>
+      card()
+        .getAllByRole("row")
+        .map((r) => r.firstElementChild!.textContent);
+    const rows = [
+      { name: "Rex", species: "dog" },
+      { name: "Tom", species: "cat" },
+      { name: "Ace", species: "dog" },
+    ];
+    const first = await askedAnd("pets", { columns: ["name", "species"], rows });
+    await userEvent.click(card().getByTestId("results-group-species"));
+    await userEvent.click(card().getByTestId("results-sort-name"));
+    const left = names().slice(1);
+    expect(left).toEqual(["species:dog(2)", "Ace", "Rex", "species:cat(1)", "Tom"]);
+    first.unmount();
+    open();
+    await screen.findByTestId("agent-answer-title");
+    expect(names().slice(1)).toEqual(left);
+  });
+
   it("is set aside for the tour's answer and put back after it", async () => {
     const own = await askedAnd("how many owners", BY_USER);
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toHaveLength(2));

@@ -11,13 +11,21 @@
 """The descriptors a test process holds open that are not regular files: sockets, pipes, an event
 loop's epoll, eventfd and io_uring. A test process past 1,024 of them fails in every later test
 whose client waits with select() (redis-py does), so a test that starts servers checks that it
-leaves none of these open (the Compiled Build lane, 2026-12-23)."""
+leaves none of these open (the Compiled Build lane, 2026-12-23). It checks in a process of its own
+(``in_its_own_process``): the test process has other tests' threads in it, which open and close
+descriptors while the servers run (run 52329097817)."""
 
 from __future__ import annotations
 
 import gc
 import os
 import stat
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def open_not_files() -> set[tuple[int, int, int]]:
@@ -37,3 +45,16 @@ def open_not_files() -> set[tuple[int, int, int]]:
         if not stat.S_ISREG(found.st_mode):
             held.add((int(name), found.st_dev, found.st_ino))
     return held
+
+
+def in_its_own_process(check: Callable[..., None], *args: str) -> None:
+    """Runs ``check``, a function of a test module, in a new process, and fails as it fails."""
+    run = f"import sys; from {check.__module__} import {check.__name__} as c; c(*sys.argv[1:])"
+    done = subprocess.run(
+        [sys.executable, "-c", run, *args],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
