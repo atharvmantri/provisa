@@ -447,7 +447,7 @@ Quando aggiungete una relazione o ne cambiate il tipo, il selettore dei tipi ele
 
 Correlato a è l'ultima risorsa. Poiché non ancora, un termine i cui unici collegamenti sono Correlato a non raggiunge dati, per quanti ne abbia. Trattate ciascuno come un segnaposto per una coppia che non avete ancora risolto.
 
-Per lavorare sui segnaposto, spuntate **Correlato a** sopra l'elenco dei termini, accanto a **Ancoraggio** e **Visibili agli agenti**. L'elenco si riduce ai termini con almeno un collegamento Correlato a, a uno dei due estremi. L'icona del libro accanto alla casella apre questa sezione.
+Per lavorare sui segnaposto, spuntate **Correlato a** sopra l'elenco dei termini, accanto a **Ancoraggio** e **Visibili all'IA**. L'elenco si riduce ai termini con almeno un collegamento Correlato a, a uno dei due estremi. L'icona del libro accanto alla casella apre questa sezione.
 
 Un termine che non raggiunge dati e ha solo collegamenti Correlato a mostra una nota nella sua pagina. La nota dice che alla coppia potrebbe mancare un termine intermedio e nomina le forme che la risolverebbero. È solo un'indicazione. Nulla del termine viene bloccato.
 
@@ -590,7 +590,7 @@ Questi controlli restringono l'elenco, e si combinano:
 - Le pillole di stato accanto alla casella di ricerca contano i termini in ogni stato. Fate clic su una per elencare solo quello stato.
 - La pillola **Da rivedere**, dopo le pillole di stato, restringe l'elenco ai termini con rilievi. Compare solo quando ce ne sono, o finché è attiva.
 - **Ancoraggio** restringe l'elenco a un ancoraggio.
-- **Visibili agli agenti** lo restringe ai termini che gli agenti possono vedere.
+- **Visibili all'IA** lo restringe ai termini che l'IA può vedere.
 - **Correlato a** lo restringe ai termini con un collegamento Correlato a.
 
 Fate clic su un termine per aprirne il pannello a destra. L'elenco si riduce ai nomi, e un termine deprecato o ritirato mantiene il suo stato accanto al nome. Fate clic su un altro nome per cambiare termine. Chiudete il pannello, o fate di nuovo clic sul termine aperto, e l'elenco completo ritorna con la stessa pagina, lo stesso ordinamento e gli stessi filtri.

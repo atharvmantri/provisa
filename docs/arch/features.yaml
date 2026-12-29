@@ -192,7 +192,7 @@
   - id: glossary-tags-ontology-queryable-metadata
     text: The glossary and the tag graph are data. Terms, their physical references and relationships,
       and every tag assignment can be queried like any other table in the meta domain, so a report or
-      an agent can ask what a column means or what is tagged sensitive.
+      an AI client can ask what a column means or what is tagged sensitive.
   - id: glossary-tags-ontology-entity-resolution-quality
     text: Entity resolution scores and explains every match. A name match is weighted by how common the
       name is, so a rare name is strong evidence and a common one only a candidate. Two rows of one domain
@@ -366,7 +366,7 @@
   - id: roles-and-capabilities-join-guard
     text: A join is allowed only where a relationship has been registered and approved. When the guard refuses
       a join, it names the valid paths between the two tables, computed in one place so the refusal, the API
-      and agents all agree. A role with the ignore-relationships capability can join tables that have no registered
+      and AI clients all agree. A role with the ignore-relationships capability can join tables that have no registered
       relationship.
 - id: row-security-and-masking
   name: Row-level security, column visibility and masking
@@ -380,7 +380,7 @@
       rows and strips columns from every query before it runs, on every surface. No code path returns rows
       without a role bound to them. A request acts only as roles its caller holds: naming one it does not
       hold is refused, recorded as a high-severity security event and, for a token-based client, suspends
-      that token until an administrator lifts it. An AI agent over MCP is held to the roles it was given.'
+      that token until an administrator lifts it. An AI client over MCP is held to the roles it was given.'
   - id: row-security-and-masking-row-rules
     text: Row filters are written as SQL predicates and attached to a table, a whole domain or a tag. They
       are checked when saved, so a bad rule fails at once instead of at the first query. Predicates can use
@@ -733,28 +733,28 @@
       are merged by a stable id, in batches, and the call reports how many were imported and which statements
       failed. Connection and auth failures come back as distinct errors.
 - id: mcp-server
-  name: MCP server for AI agents
+  name: MCP server for AI clients
   section: Query it any way
   visibility: feature
   audience: consumer
   paragraphs:
   - id: mcp-server-tools
-    text: Provisa exposes a Model Context Protocol server, so agents such as Claude Desktop can discover
-      the catalog and run governed queries. An agent can also propose a new source or table for a human
+    text: Provisa exposes a Model Context Protocol server, so AI clients such as Claude Desktop can discover
+      the catalog and run governed queries. An AI client can also propose a new source or table for a human
       to approve, but never creates one itself. An optional tool exposes an external decision-evaluation
-      service when its key is configured, and agents can run Cypher under the caller's role.
+      service when its key is configured, and AI clients can run Cypher under the caller's role.
   - id: mcp-server-connect
     text: The desktop build turns on a local MCP server, bound to loopback. The Explore page gives a copy-ready
       Claude Desktop configuration with a connect URL that is aware of proxies, and the bundled bridge
       needs no Node install. The local connector speaks plain HTTP, with optional TLS for public deployments.
   - id: mcp-server-identity
     text: Remote bearer tokens map to Provisa roles. Every tool call is scoped to the capabilities of the
-      identity behind it, so an agent can never do more than that person could. A remote agent names only
-      roles its token's holder holds, and a local agent only the roles the operator pinned for it; any other
-      role is refused. An agent can ask which role it acts as and what that role is for, but never sees the
+      identity behind it, so an AI client can never do more than that person could. A remote client names only
+      roles its token's holder holds, and a local client only the roles the operator pinned for it; any other
+      role is refused. A client can ask which role it acts as and what that role is for, but never sees the
       rules that narrowed its results.
   - id: mcp-server-stats
-    text: Agents can describe, correlate, regress, compare and forecast over any SQL the caller's role may
+    text: AI clients can describe, correlate, regress, compare and forecast over any SQL the caller's role may
       run. Each tool runs the SQL through the same governed pipeline as run_sql, so row rules, masks and
       redaction apply, and returns only results with their method and n. The rows behind an analysis
       never enter the model's context, which is data minimization by default. Counts, means and group

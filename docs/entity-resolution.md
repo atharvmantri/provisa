@@ -101,7 +101,7 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 | Add [aliases](ontology.md#alias-columns), and names that never match | The next refresh applies them |
 | Exclude a link or a whole record | It stays out on every refresh until the exclusion is reversed |
 
-The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an agent made over MCP.
+The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an AI client made over MCP.
 
 **Upgrading from 0.1.0-alpha.521 or earlier.** Those releases made `hub_key` from the record's own value. Keys are random now, so a decision saved against an old key matches no record, and Provisa deletes it when it first starts after the upgrade. You lose excluded links and records, excluded relationships between records, and decisions about where a text mentions a record. What you had excluded comes back at the next refresh. Before you upgrade, write down the exclusions on each entity's **Matching** tab, then create them again afterwards.
 
@@ -336,9 +336,9 @@ The hub belongs to the Entities domain. To report on its records, a domain adopt
 
 **View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
-### Entity tools for agents
+### Entity tools for AI clients {: #entity-tools-for-agents }
 
-Agents reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
+AI clients reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
 
 | Tool | What it does |
 | --- | --- |
@@ -350,4 +350,4 @@ Agents reach entities through the [MCP server](integrations.md#mcp-ai-agents), u
 | `request_entity_exclusion` | Asks the entity's stewards to exclude a link or a record |
 | `request_entity_grounding` | Asks a column's stewards to make it a source of the entity |
 
-An agent cannot change an entity. The last two tools raise requests, and a steward decides them.
+An AI client cannot change an entity. The last two tools raise requests, and a steward decides them.

@@ -447,7 +447,7 @@ Quando você adiciona um relacionamento ou muda o tipo dele, o seletor de tipo l
 
 Relacionado a é o último recurso. Como não ancora, um termo cujas únicas ligações são Relacionado a não alcança dados, por mais que tenha. Trate cada uma como um marcador de lugar para um par que você ainda não resolveu.
 
-Para trabalhar os marcadores de lugar, marque **Relacionado a** acima da lista de termos, ao lado de **Ancoragem** e **Visíveis para os agentes**. A lista se reduz aos termos com pelo menos uma ligação Relacionado a, em qualquer das pontas. O ícone de livro ao lado da caixa abre esta seção.
+Para trabalhar os marcadores de lugar, marque **Relacionado a** acima da lista de termos, ao lado de **Ancoragem** e **Visíveis para a IA**. A lista se reduz aos termos com pelo menos uma ligação Relacionado a, em qualquer das pontas. O ícone de livro ao lado da caixa abre esta seção.
 
 Um termo que não alcança dados e só tem ligações Relacionado a mostra uma nota na sua página. A nota diz que pode faltar um termo intermediário ao par e nomeia as formas que o resolveriam. É apenas uma orientação. Nada no termo fica bloqueado.
 
@@ -590,7 +590,7 @@ Estes controles reduzem a lista, e se combinam:
 - As pílulas de status ao lado da caixa de pesquisa contam os termos em cada status. Clique em uma para listar apenas aquele status.
 - A pílula **Para revisão**, depois das pílulas de status, reduz a lista a termos com achados. Ela só aparece quando há algum, ou enquanto está ativa.
 - **Ancoragem** reduz a lista a uma ancoragem.
-- **Visíveis para os agentes** a reduz aos termos que os agentes podem ver.
+- **Visíveis para a IA** a reduz aos termos que a IA pode ver.
 - **Relacionado a** a reduz a termos com uma ligação Relacionado a.
 
 Clique em um termo para abrir o painel dele à direita. A lista se reduz aos nomes, e um termo obsoleto ou retirado mantém o status ao lado do nome. Clique em outro nome para trocar de termo. Feche o painel, ou clique de novo no termo aberto, e a lista completa volta com a mesma página, ordenação e filtros.

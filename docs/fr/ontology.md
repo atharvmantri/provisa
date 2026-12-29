@@ -447,7 +447,7 @@ Quand vous ajoutez une relation ou changez son type, le sélecteur de type liste
 
 Lié à est le dernier recours. Comme il n'ancre pas, un terme dont les seuls liens sont Lié à n'atteint aucune donnée, quel que soit leur nombre. Traitez chacun comme un espace réservé pour une paire que vous n'avez pas encore résolue.
 
-Pour traiter les espaces réservés, cochez **Lié à** au-dessus de la liste des termes, à côté de **Ancrage** et **Visibles par les agents**. La liste se réduit aux termes ayant au moins un lien Lié à, à l'une ou l'autre extrémité. L'icône de livre à côté de la case ouvre cette section.
+Pour traiter les espaces réservés, cochez **Lié à** au-dessus de la liste des termes, à côté de **Ancrage** et **Visibles par l'IA**. La liste se réduit aux termes ayant au moins un lien Lié à, à l'une ou l'autre extrémité. L'icône de livre à côté de la case ouvre cette section.
 
 Un terme qui n'atteint aucune donnée et n'a que des liens Lié à affiche une note sur sa page. La note dit qu'il manque peut-être un terme intermédiaire à la paire et nomme les formes qui la résoudraient. C'est une simple indication. Rien n'est bloqué sur le terme.
 
@@ -590,7 +590,7 @@ Ces commandes restreignent la liste, et elles se combinent :
 - Les pastilles de statut à côté du champ de recherche comptent les termes de chaque statut. Cliquez sur l'une d'elles pour ne lister que ce statut.
 - La pastille **À examiner**, après les pastilles de statut, restreint la liste aux termes ayant des constats. Elle n'apparaît que s'il y en a, ou tant qu'elle est active.
 - **Ancrage** restreint la liste à un ancrage.
-- **Visibles par les agents** la restreint aux termes que les agents peuvent voir.
+- **Visibles par l'IA** la restreint aux termes que l'IA peut voir.
 - **Lié à** la restreint aux termes ayant un lien Lié à.
 
 Cliquez sur un terme pour ouvrir son panneau à droite. La liste se réduit aux noms, et un terme obsolète ou retiré garde son statut à côté de son nom. Cliquez sur un autre nom pour changer de terme. Fermez le panneau, ou cliquez de nouveau sur le terme ouvert, et la liste complète revient avec la même page, le même tri et les mêmes filtres.

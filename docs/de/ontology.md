@@ -447,7 +447,7 @@ Wenn Sie eine Beziehung hinzufügen oder ihren Typ ändern, listet die Typauswah
 
 Verwandt mit ist der letzte Ausweg. Da es nicht verankert, erreicht ein Begriff, dessen einzige Verknüpfungen Verwandt mit sind, keine Daten, wie viele es auch sind. Behandeln Sie jede als Platzhalter für ein Paar, das Sie noch nicht aufgelöst haben.
 
-Um die Platzhalter abzuarbeiten, setzen Sie über der Begriffsliste das Häkchen bei **Verwandt mit**, neben **Verankerung** und **Für Agents sichtbar**. Die Liste beschränkt sich auf Begriffe mit mindestens einer Verwandt-mit-Verknüpfung, an einem der beiden Enden. Das Buchsymbol neben dem Kästchen öffnet diesen Abschnitt.
+Um die Platzhalter abzuarbeiten, setzen Sie über der Begriffsliste das Häkchen bei **Verwandt mit**, neben **Verankerung** und **Für KI sichtbar**. Die Liste beschränkt sich auf Begriffe mit mindestens einer Verwandt-mit-Verknüpfung, an einem der beiden Enden. Das Buchsymbol neben dem Kästchen öffnet diesen Abschnitt.
 
 Ein Begriff, der keine Daten erreicht und nur Verwandt-mit-Verknüpfungen hat, zeigt auf seiner Seite einen Hinweis. Der Hinweis sagt, dass dem Paar ein Begriff dazwischen fehlen könnte, und nennt die Formen, die es auflösen würden. Er ist nur eine Orientierung. Nichts am Begriff wird blockiert.
 
@@ -590,7 +590,7 @@ Diese Steuerelemente schränken die Liste ein und lassen sich kombinieren:
 - Die Status-Schaltflächen neben dem Suchfeld zählen die Begriffe in jedem Status. Klicken Sie auf eine, um nur diesen Status aufzulisten.
 - Die Schaltfläche **Zu prüfen** nach den Status-Schaltflächen beschränkt die Liste auf Begriffe mit Befunden. Sie erscheint nur, wenn es welche gibt, oder solange sie aktiv ist.
 - **Verankerung** beschränkt die Liste auf eine Verankerung.
-- **Für Agents sichtbar** beschränkt sie auf die Begriffe, die Agenten sehen können.
+- **Für KI sichtbar** beschränkt sie auf die Begriffe, die KI sehen kann.
 - **Verwandt mit** beschränkt sie auf Begriffe mit einer Verwandt-mit-Verknüpfung.
 
 Klicken Sie auf einen Begriff, um sein Panel rechts zu öffnen. Die Liste schrumpft auf die Namen, und ein veralteter oder außer Dienst gestellter Begriff behält seinen Status neben seinem Namen. Klicken Sie auf einen anderen Namen, um den Begriff zu wechseln. Schließen Sie das Panel oder klicken Sie erneut auf den geöffneten Begriff, und die volle Liste kehrt mit derselben Seite, Sortierung und denselben Filtern zurück.

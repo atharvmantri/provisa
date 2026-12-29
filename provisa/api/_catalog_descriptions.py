@@ -1432,7 +1432,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "grounded_pending_pct": "Pending-approval terms as a percent of the in-service terms",
         "approved_terms": "Approved terms in scope",
         "approved_grounded_terms": "Approved terms that reach data, grounded or pending: the "
-        "terms an agent may use",
+        "terms AI may use",
         "approved_grounded_pct": "Approved-and-grounded terms as a percent of the in-service terms",
         "related_to_edges": "RELATED_TO edges with a term in scope, each counted once",
         "only_related_to_terms": "Terms not grounded whose only links are RELATED_TO",
@@ -1442,7 +1442,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "its data",
         "only_through_hub_terms": "Grounded terms every path of which passes through a hub",
         "pending_finalisable_terms": "Pending-approval terms one approval would make grounded",
-        "undefined_on_path_terms": "Terms with no definition on a path to data, which an agent "
+        "undefined_on_path_terms": "Terms with no definition on a path to data, which AI "
         "traverses as anonymous hops",
     },
     "ontology_term_quality": {

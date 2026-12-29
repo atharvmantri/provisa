@@ -447,7 +447,7 @@ Cuando añade una relación o cambia su tipo, el selector de tipos lista primero
 
 Relacionado con es el último recurso. Como no ancla, un término cuyos únicos vínculos son Relacionado con no alcanza datos, tenga los que tenga. Trate cada uno como un marcador de posición para un par que aún no ha resuelto.
 
-Para trabajar los marcadores de posición, marque **Relacionado con** encima de la lista de términos, junto a **Anclaje** y **Visibles para los agentes**. La lista se reduce a los términos con al menos un vínculo Relacionado con, en cualquiera de los dos extremos. El icono del libro junto a la casilla abre esta sección.
+Para trabajar los marcadores de posición, marque **Relacionado con** encima de la lista de términos, junto a **Anclaje** y **Visibles para la IA**. La lista se reduce a los términos con al menos un vínculo Relacionado con, en cualquiera de los dos extremos. El icono del libro junto a la casilla abre esta sección.
 
 Un término que no alcanza datos y solo tiene vínculos Relacionado con muestra una nota en su página. La nota dice que al par puede faltarle un término intermedio y nombra las formas que lo resolverían. Es solo una orientación. Nada del término queda bloqueado.
 
@@ -590,7 +590,7 @@ Estos controles reducen la lista y se combinan:
 - Las píldoras de estado junto al cuadro de búsqueda cuentan los términos de cada estado. Haga clic en una para listar solo ese estado.
 - La píldora **Por revisar**, tras las píldoras de estado, reduce la lista a los términos con hallazgos. Solo aparece cuando los hay, o mientras está activa.
 - **Anclaje** reduce la lista a un anclaje.
-- **Visibles para los agentes** la reduce a los términos que los agentes pueden ver.
+- **Visibles para la IA** la reduce a los términos que la IA puede ver.
 - **Relacionado con** la reduce a los términos con un vínculo Relacionado con.
 
 Haga clic en un término para abrir su panel a la derecha. La lista se reduce a los nombres, y un término obsoleto o retirado conserva su estado junto a su nombre. Haga clic en otro nombre para cambiar de término. Cierre el panel, o vuelva a hacer clic en el término abierto, y la lista completa vuelve con la misma página, orden y filtros.
