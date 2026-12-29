@@ -101,7 +101,7 @@ El gobierno de entidades de Provisa es limitado. Cubre las reglas que deciden un
 | Añadir [alias](ontology.md#alias-columns), y nombres que nunca coinciden | La siguiente actualización los aplica |
 | Excluir un vínculo o un registro entero | Queda fuera en cada actualización hasta que se revierta la exclusión |
 
-La pestaña **Coincidencia** de la entidad lista sus exclusiones y las revierte. Una exclusión se crea mediante la API de administración, o aprobando una solicitud que un agente hizo por MCP.
+La pestaña **Coincidencia** de la entidad lista sus exclusiones y las revierte. Una exclusión se crea mediante la API de administración, o aprobando una solicitud que un cliente de IA hizo por MCP.
 
 **Actualizar desde 0.1.0-alpha.521 o anterior.** Esas versiones generaban `hub_key` a partir del propio valor del registro. Ahora las claves son aleatorias, así que una decisión guardada contra una clave antigua no coincide con ningún registro, y Provisa la elimina la primera vez que arranca tras la actualización. Pierde los vínculos y registros excluidos, las relaciones excluidas entre registros y las decisiones sobre dónde menciona un texto un registro. Lo que había excluido vuelve en la siguiente actualización. Antes de actualizar, anote las exclusiones de la pestaña **Coincidencia** de cada entidad y vuelva a crearlas después.
 
@@ -336,9 +336,9 @@ El hub pertenece al dominio Entidades. Para elaborar informes sobre sus registro
 
 **Ver ERD**, en la página Entidades, dibuja sus entidades y las relaciones que las conectan. Cada entidad es un cuadro para las tablas que la alimentan, y el botón del cuadro lo expande a ellas. Una tabla que solo hace referencia a una entidad, como un pedido que contiene la clave de un cliente, queda fuera del cuadro, solo con su contorno y unida por una línea discontinua. Elija una entidad para abrir sus registros y fuentes junto al diagrama. Consulte [Mapa de entidades](ontology.md#entity-map).
 
-### Herramientas de entidades para agentes {: #entity-tools-for-agents }
+### Herramientas de entidades para clientes de IA {: #entity-tools-for-ai-clients }
 
-Los agentes llegan a las entidades a través del [servidor MCP](integrations.md#mcp-ai-agents), con el propio rol de quien llama.
+Los clientes de IA llegan a las entidades a través del [servidor MCP](integrations.md#mcp-ai-agents), con el propio rol de quien llama.
 
 | Herramienta | Qué hace |
 | --- | --- |
@@ -350,4 +350,4 @@ Los agentes llegan a las entidades a través del [servidor MCP](integrations.md#
 | `request_entity_exclusion` | Pide a los stewards de la entidad que excluyan un vínculo o un registro |
 | `request_entity_grounding` | Pide a los stewards de una columna que la conviertan en fuente de la entidad |
 
-Un agente no puede cambiar una entidad. Las dos últimas herramientas generan solicitudes, y un steward las decide.
+Un cliente de IA no puede cambiar una entidad. Las dos últimas herramientas generan solicitudes, y un steward las decide.

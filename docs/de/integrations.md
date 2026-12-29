@@ -583,7 +583,7 @@ Metriken projizieren innerhalb des `_aggregate`-Root-Felds als `metrics`-Block.
 Der Definitionstext (`description`, `ai_context`) erscheint in der GraphQL-Introspektions-Doku,
 sodass schema-bewusste Tools und Codegen ihn automatisch aufgreifen.
 
-### MCP (KI-Agenten) {: #mcp-ai-agents }
+### MCP (KI-Clients) {: #mcp-ai-agents }
 
 Zwei Tools exponieren Metriken für MCP-Clients:
 
@@ -592,7 +592,7 @@ Zwei Tools exponieren Metriken für MCP-Clients:
 - **`query_metric`.** Akzeptiert einen Metriknamen plus eine Dimensionsliste und ruft den
   semantischen SQL-Pfad des Compilers auf, wobei das Aggregatergebnis zurückgegeben wird.
 
-Agenten, die `list_metrics` vor dem Konstruieren einer Abfrage aufrufen, wählen eine governte
+KI-Clients, die `list_metrics` vor dem Konstruieren einer Abfrage aufrufen, wählen eine governte
 Metrik nach Namen aus, statt Aggregations-SQL von Hand zu schreiben. Das Feld `ai_context` ist
 der Ort für den Definitionstext, der die korrekte Auswahl leitet.
 
