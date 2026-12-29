@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: c7238972-2983-4d85-993c-de8ea880406c
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 import multiprocessing as mp
 import os
 import random
@@ -31,25 +41,37 @@ def _burn(stop):
             pass
 
 
+def _each(procs, do):
+    for p in procs:
+        try:
+            getattr(p, do)()
+        except psutil.NoSuchProcess:
+            pass
+
+
 def test_hold(secured):  # noqa: F811
     who = _signed_in(secured, "hurried", "brief")
     _stays_kept(secured, SQL, role="brief", **who)
     seen = {}
     eng = sa.create_engine(secured.url)
-    with _locked(secured, "kinds"), eng.connect() as c:
-        t0, n = time.time(), 0
-        while time.time() - t0 < 400:
-            if n % 200 == 0:
-                _ask(secured, SQL, role="brief", **who)
-                _ask(secured, SQL, role="brief", **who, **_PYTHONS)
-            n += 1
-            c.rollback()
-            for r in c.execute(WAITING):
-                a = seen.setdefault((r[0], r[7]), [time.time() - t0, 0, tuple(r)])
-                a[1] = time.time() - t0
-            time.sleep(0.05)
-    for a in sorted(seen.values(), key=lambda a: a[0]):
-        print("ROW %.1f..%.1f" % (a[0], a[1]), a[2])
+    try:
+        for _ in range(3):
+            with _locked(secured, "kinds") as waiting, eng.connect() as c:
+                t0, n = time.time(), 0
+                while time.time() - t0 < 200:
+                    if n % 200 == 0:
+                        _ask(secured, SQL, role="brief", **who)
+                        _ask(secured, SQL, role="brief", **who, **_PYTHONS)
+                    n += 1
+                    c.rollback()
+                    waiting()
+                    for r in c.execute(WAITING):
+                        a = seen.setdefault((r[0], r[7]), [time.time(), 0, tuple(r)])
+                        a[1] = time.time()
+                    time.sleep(0.05)
+    finally:
+        for a in sorted(seen.values(), key=lambda a: a[0]):
+            print("ROW %.1f for %.1f" % (a[0], a[1] - a[0]), a[2])
     assert not [a for a in seen.values() if a[1] - a[0] > 5]
 
 
@@ -86,18 +108,19 @@ def test_sweep(secured):  # noqa: F811
                         )
                     )
                 ]
-                procs = [psutil.Process(p) for p in pids]
+                c.rollback()
+                procs = [psutil.Process(p) for p in pids if psutil.pid_exists(p)]
                 if how == "postmaster":
-                    procs = [psutil.Process(pids[0]).parent()]
+                    me = c.execute(sa.text("select pg_backend_pid()")).scalar_one()
+                    c.rollback()
+                    procs = [psutil.Process(me).parent()]
                 for t in ths:
                     t.start()
                 if how != "plain":
                     time.sleep(pause)
-                    for p in procs:
-                        p.suspend()
+                    _each(procs, "suspend")
                     time.sleep(held)
-                    for p in procs:
-                        p.resume()
+                    _each(procs, "resume")
                 for t in ths:
                     t.join()
                 time.sleep(0.3)
