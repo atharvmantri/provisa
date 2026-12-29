@@ -33,7 +33,15 @@ from provisa.gql.label_map import (
     NodeMapping,
     RelationshipMapping,
 )
-from provisa.gql.expr_ast import Binary, CypherExpr, ListLiteral, Paren, Property, Variable
+from provisa.gql.expr_ast import (
+    Binary,
+    CypherExpr,
+    ListLiteral,
+    Parameter,
+    Paren,
+    Property,
+    Variable,
+)
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
@@ -116,7 +124,8 @@ def _conjuncts(expr: CypherExpr) -> list[CypherExpr]:
 
 
 def _on_start_alone(expr: CypherExpr, start: str) -> bool:
-    """Whether ``expr`` compares ``start``'s properties with literals and reads nothing else."""
+    """Whether ``expr`` compares ``start``'s properties with literals and parameters, one value for
+    the whole statement each, and reads nothing else."""
     if isinstance(expr, Paren):
         return _on_start_alone(expr.inner, start)
     if isinstance(expr, Binary):
@@ -128,8 +137,8 @@ def _on_start_alone(expr: CypherExpr, start: str) -> bool:
     if isinstance(expr, Property):
         return isinstance(expr.obj, Variable) and expr.obj.name == start
     if isinstance(expr, ListLiteral):
-        return all(isinstance(i, CypherLiteral) for i in expr.items)
-    return isinstance(expr, CypherLiteral)
+        return all(isinstance(i, (CypherLiteral, Parameter)) for i in expr.items)
+    return isinstance(expr, (CypherLiteral, Parameter))
 
 
 def _reads_alias_alone(sql: exp.Expression, alias: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -875,10 +884,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
 
     def _seed_filter(self, start: str | None) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The required WHERE's conditions on ``start`` alone (a walk's start), over ``_seed``: each
-        top-level conjunct comparing ``start``'s properties with literals (``(t {id: 112})``,
-        ``WHERE t.id IN [1, 2]``), lowered as the statement's WHERE lowers it. The statement keeps
-        no row whose start fails one, so a walk from such a row is never read: the walk starts only
-        from the rows kept, not from every row of the start's table. None when there is none."""
+        top-level conjunct comparing ``start``'s properties with literals and parameters
+        (``(t {id: 112})``, ``WHERE t.id IN $ids``), lowered as the statement's WHERE lowers it.
+        The statement keeps no row whose start fails one, so a walk from such a row is never read:
+        the walk starts only from the rows kept, not from every row of the start's table. None when
+        there is none."""
         where: WhereClause | None = self._stage_where  # type: ignore[attr-defined]
         if start is None or where is None:
             return None

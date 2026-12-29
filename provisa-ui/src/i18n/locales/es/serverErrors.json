@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "Los identificadores de organización que empiezan por {{prefix}} están reservados para los sandboxes de demostración.",
       "no_suspension": "No existe esa suspensión en esta organización",
       "suspension_target": "Indique exactamente una suspensión que levantar: un token o una persona",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod.",
+      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella."
     },
     "platform": {
       "control_plane_role_required": "Se requiere un administrador de la plataforma.",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
       "user_not_found": "No se encontró el usuario",
-      "username_taken": "El usuario '{{username}}' ya existe"
+      "username_taken": "El usuario '{{username}}' ya existe",
+      "account_beyond_org": "Esta cuenta también pertenece a otra organización o tiene un derecho de plataforma. Solo la propia persona o un administrador de la plataforma puede cambiarla; usted puede quitarla de su organización."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -1223,7 +1225,8 @@
       "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
       "value_refused": "Se rechazó un valor de la página: {{reason}}",
       "widget_refused": "Se denegaron los datos de este widget: {{reason}}",
-      "plan_not_fixed": "El plan no se puede fijar: {{reason}}"
+      "plan_not_fixed": "El plan no se puede fijar: {{reason}}",
+      "command_outside_domains": "No se guardó: el comando {{command}} está en el dominio {{domain}}, que no es uno de los dominios del agente. Añada {{domain}} en Otros dominios o quite el comando."
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",
