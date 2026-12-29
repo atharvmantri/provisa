@@ -494,7 +494,10 @@ async def test_the_masks_of_a_source_gained_are_joined_to_those_the_column_has(o
     """REQ-1922: masked completely where two differ, as one made of both sources is."""
     await org.load(_raw([PEOPLE], [_fed("nick")]))
     assert "$1***" in (told := await _ask("reader", READ)) or r"\1***" in told, told
-    await _change(org, how, _raw([PEOPLE], [_fed("nick", "email")]))
+    view = _fed("nick", "email")
+    if how == "save":  # which sends the masks the column has
+        view["columns"][0]["masks"] = _masked(INITIAL)
+    await _change(org, how, _raw([PEOPLE], [view]))
     told = await _ask("reader", READ)
     assert "****" in told and "1***" not in told, told
     assert not _withheld(await _ask("steward", READ))

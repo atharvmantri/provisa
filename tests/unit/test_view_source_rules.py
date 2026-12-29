@@ -526,8 +526,8 @@ async def _ground_chip_two(conn) -> None:
     """A second table of animals, its chip hidden from reader: another source of the record's
     email_address, whose definition stays as it was."""
     from provisa.entities import groundings
-    from tests.unit.test_entity_attributes_from_term import _table as _source
     from provisa.core.schema_org import glossary_terms
+    from tests.unit.test_entity_attributes_from_term import _ref, _table as _source
 
     animal = (
         await conn.execute_core(
@@ -537,6 +537,7 @@ async def _ground_chip_two(conn) -> None:
     table = await _source(
         conn, "strays", ([("id", "integer"), ("chip", "varchar")], []), cls=animal
     )
+    await _ref(conn, animal, table, "chip")
     await groundings.confirm_role(
         conn, table, "chip", role="identifier", key_space="email_address", by="s"
     )
