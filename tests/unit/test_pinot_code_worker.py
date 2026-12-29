@@ -178,6 +178,13 @@ def _landed(value, data_type: str):
     return typed
 
 
+def test_typing_a_value_leaves_the_shared_default_connection_free():
+    # duckdb.execute() runs on the process's default connection. From DuckDB 2.0 a result not read
+    # to its end keeps it busy, and the next duckdb.sql() of any test in the process is refused.
+    assert _landed(1, "INTEGER") == 1
+    assert duckdb.sql("SELECT 2").fetchall() == [(2,)]
+
+
 def _same(left, right) -> bool:
     if isinstance(left, float) and isinstance(right, float) and left != left:
         return right != right  # NaN
