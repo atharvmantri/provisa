@@ -482,7 +482,9 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             )
             # An OPTIONAL MATCH's walk that found nothing is no row of it (its LEFT JOIN's
             # nulls): the path is null, never a path of null nodes.
-            walked = [c for c in nodes.find_all(exp.Column) if c.name == "nodes"]
+            from provisa.gql.written_walk import WALKED_NODES
+
+            walked = [c for c in nodes.find_all(exp.Column) if c.name in WALKED_NODES]
             if not walked:
                 return path
             absent = exp.or_(*(exp.Is(this=c.copy(), expression=exp.Null()) for c in walked))

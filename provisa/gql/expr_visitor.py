@@ -1567,8 +1567,8 @@ class ExprLowering:
             return _anon(
                 "any_match", right, _lam("_in", exp.EQ(this=exp.column("_in"), expression=left))
             )
-        if op == "IN" and self._is_text_identity(node.left):
-            # As ``=`` below: each value beside an identity read as text is compared as text.
+        if op == "IN" and self._is_text_key(node.left):
+            # As ``=`` below: each value beside a key read as text is compared as text.
             text = exp.DataType.build("text")
             if isinstance(node.right, ListLiteral):
                 items = [exp.Cast(this=self.lower(i), to=text.copy()) for i in node.right.items]

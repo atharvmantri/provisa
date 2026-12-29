@@ -39,7 +39,16 @@ from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
 from provisa.gql.translator_helpers import _make_junction_joins, is_bound, via_column  # REQ-1586
-from provisa.gql.written_walk import HOPS, NODES, RELS, furthest, same_key, written_walk
+from provisa.gql.written_walk import (
+    HOPS,
+    NODES,
+    RELS,
+    WrittenWalk,
+    furthest,
+    known_by_its_key,
+    same_key,
+    written_walk,
+)
 
 # Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
 
@@ -635,6 +644,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _shortestpath_is_all: bool
     _one_shape: bool
+    _walk_rows: set[str]
     _path_vars: dict  # path_var → (src_var, tgt_var, is_recursive)
     _cut_checks: list  # list[exp.Expression]: true when a walk was cut at the depth limit
 
@@ -753,6 +763,34 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
             allowed_rels = _within_reach(
                 [*allowed_rels, *backward], src_types, max_hops + 1 if by_limit else max_hops
+            )
+
+        from_end = known_by_its_key(tgt_nm) and not (src_held or known_by_its_key(src_nm))
+        if needs_recursive and from_end and not in_parts:
+            # A start whose table registers no primary key is the row the walk reaches, not one
+            # read again (written_walk): the walk starts from its other end, each relationship
+            # taken backward.
+            taken = allowed_rels
+            if not is_undirected:
+                taken = [_reversed(r) for r in allowed_rels if not r.constant_source]
+            stored = backward if is_undirected else taken
+            return self._translate_path_function_recursive(
+                clause,
+                tgt_var,
+                src_var,
+                tgt_nm,
+                src_nm,
+                tgt_type,
+                src_type,
+                _within_reach(taken, tgt_types, max_hops + 1 if by_limit else max_hops),
+                max_hops,
+                min_hops,
+                by_limit,
+                is_all=pf.func_name.lower() in ("allshortestpaths", "allpaths"),
+                suppress_hops_order=is_all_paths,
+                backward=frozenset(id(r) for r in backward),
+                against_walk=not against_walk,
+                against_stored=frozenset(id(r) for r in stored),
             )
 
         if needs_recursive:
@@ -1786,6 +1824,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 self._path_vars[clause.variable] = (src_alias, tgt_alias, False)
             return *self._no_path(clause, src_alias, tgt_alias, src_nm, tgt_nm), None
         self._recursive_ctes += written.relations
+        if free_end is None and not known_by_its_key(tgt_nm):
+            return self._to_reached_row(clause, written, walk, (src_alias, src_nm), end)
         join_type = "LEFT" if clause.optional else "INNER"
         far = None if free_end is None else free_end.var
         read_as = walk if far is None else far
@@ -1827,6 +1867,31 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 _trail_col(RELS, read_as),
             )
         return cast(exp.Expression, _node_table(src_nm, src_alias)), joins, read_as  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+
+    def _to_reached_row(
+        self,
+        clause: MatchClause,
+        written: WrittenWalk,
+        walk: str,
+        start: tuple[str, NodeMapping],
+        end: tuple[str, NodeMapping, str],
+    ) -> tuple[exp.Expression, list[dict], str]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """_written_out's walk to a labelled end whose table registers no primary key: the end is
+        the row the walk reached, its columns the walk's relation's, beside the walk's own."""
+        (src_alias, src_nm), (tgt_alias, _, tgt_type) = start, end
+        self._walk_rows.add(tgt_alias)
+        if clause.variable is not None:
+            self._walk_trails[clause.variable] = (  # type: ignore[attr-defined]
+                _trail_col(NODES, tgt_alias),
+                _trail_col(RELS, tgt_alias),
+            )
+        reached = exp.Subquery(this=written.ends[tgt_type])
+        join = {
+            "table": exp.alias_(reached, tgt_alias, table=True),
+            "on": exp.and_(*same_key(src_nm, src_alias, "s", tgt_alias)),
+            "join_type": "LEFT" if clause.optional else "INNER",
+        }
+        return cast(exp.Expression, _node_table(src_nm, src_alias)), [join], tgt_alias  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _one_recursive_term(
         self,

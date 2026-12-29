@@ -92,7 +92,15 @@ def violations(s: Session, walk: str) -> list:
         ("Person", "pet"): _join("petId", ctx.tables["pet"]),
         ("Person", "boss"): _join("bossId", ctx.tables["person"]),
     }
-    keyed = [{"id": i, "columns": [{"column_name": "id", "is_primary_key": True}]} for i in (1, 2)]
+    keyed = [
+        {
+            "id": i,
+            "columns": [
+                {"column_name": "id", "is_primary_key": bool(s.model.nodes[label].pk_columns)}
+            ],
+        }
+        for i, label in ((1, "Person"), (2, "Pet"))
+    ]
     token = temp_tables.bind(s.session)
     try:
         return validate_sql(s.sql(walk), ctx, gov, role, keyed)

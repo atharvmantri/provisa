@@ -16,6 +16,8 @@ start's label has none of, and a node's ``_id`` wherever the node is read."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from tests.unit.ephemeral_harness import Session
@@ -358,3 +360,95 @@ def test_the_id_of_nodes_with_keys_of_several_types_compares_as_text(s):
     assert _rows(listed) == ["('Ann',)", "('Rex',)"]
     read = "MATCH (z:Man)-[x]->(g) RETURN z._id IS NULL, g._id IS NULL"
     assert _rows(s.run(read)) == ["(False, False)"]
+
+
+#: Walks through, or to, a pet whose table registers no primary key.
+_KEYLESS = {
+    "MATCH (z:Person)-[*2..2]-(y:Person) RETURN z.name, y.name": [
+        ("Ann", "Cy"),
+        ("Bo", "Cy"),
+        ("Cy", "Ann"),
+        ("Cy", "Bo"),
+    ],
+    "MATCH (z:Person)-[*1..2]->(g) RETURN z.name, g.name": _FREE,
+    "MATCH (z:Person)-[*1..2]->(g) RETURN z.name, g._id": [
+        (z, {"Ann": 1, "Bo": 2, "Rex": 1, "Mia": 2}[g]) for z, g in _FREE
+    ],
+    "MATCH (z:Person)-[*1..2]->(g:Pet) RETURN z.name, g.name": _REACHED,
+    "MATCH (z:Person)-[*1..2]-(g:Pet) RETURN z.name, g.name": _EITHER_WAY,
+    "MATCH (g:Pet)-[*1..2]-(z:Person) RETURN z.name, g.name": _EITHER_WAY,
+    "MATCH (g:Pet)<-[*1..2]-(z:Person) WHERE g.name = 'Mia' RETURN z.name, g.name": [
+        _ANN_MIA,
+        _BO_MIA,
+    ],
+    "MATCH p = (g:Pet)-[*2..2]-(z:Person {id: 1}) RETURN [n IN nodes(p) | n.name], labels(g)": [
+        (["Mia", "Bo", "Ann"], ["Pet"]),
+        (["Rex", "Cy", "Ann"], ["Pet"]),
+    ],
+    "MATCH (z:Person) OPTIONAL MATCH (z)-[*2..2]->(g:Pet) RETURN z.name, g.name": [
+        _ANN_MIA,
+        ("Bo", None),
+        _CY_REX,
+    ],
+    # What a statement goes on to do with the end.
+    "MATCH (z:Person {id: 1})-[*1..2]->(g:Pet) MATCH (g)<-[:OWNS]-(y:Person) "
+    "RETURN g.name, y.name": [("Mia", "Bo"), ("Rex", "Ann"), ("Rex", "Cy")],
+    "MATCH (z:Person)-[*1..2]->(g:Pet) WITH DISTINCT g WITH g, count(*) AS c RETURN g.name, c": [
+        ("Mia", 1),
+        ("Rex", 1),
+    ],
+    "MATCH (z:Person)-[*1..2]->(g:Pet) WITH g, count(*) AS c RETURN g.name, c": [
+        ("Mia", 2),
+        ("Rex", 3),
+    ],
+    "MATCH (z:Person {id: 1})-[*1..2]->(g:Pet) RETURN g{.*}": [
+        ({"id": 1, "name": "Rex"},),
+        ({"id": 2, "name": "Mia"},),
+    ],
+    # As a node read by its label is.
+    "MATCH (z:Person {id: 1})-[*2..2]->(g:Pet) RETURN g": [
+        (
+            {
+                "id": "Pet|2",
+                "label": "Pet",
+                "tableLabel": "Pet",
+                "properties": {"id": 2, "name": "Mia", "_id": 2},
+            },
+        )
+    ],
+    "MATCH p = (z:Person {id: 1})-[*2..2]-(y:Person) RETURN [n IN nodes(p) | n.name], y.name": [
+        (["Ann", "Rex", "Cy"], "Cy"),
+    ],
+    "MATCH p = (z:Person {id: 1})-[*1..2]->(g) RETURN [n IN nodes(p) | n.name]": [
+        (["Ann", "Bo"],),
+        (["Ann", "Bo", "Mia"],),
+        (["Ann", "Rex"],),
+    ],
+}
+
+
+@pytest.mark.parametrize("query", _KEYLESS)
+def test_a_walk_by_a_table_with_no_primary_key_passes_governance(s, query):
+    # Its row is not read again by a key nothing registers as the row's: each hop is made from the
+    # row the walk reached.
+    s.model.nodes["Pet"] = replace(s.model.nodes["Pet"], pk_columns=[])
+    assert _rows(s.run(query)) == sorted(map(repr, _KEYLESS[query]))
+    assert violations(s, query) == []
+
+
+@pytest.mark.parametrize(
+    "end", ["(g:Pet)", "(g)"], ids=["to a labelled end", "to an end of any label"]
+)
+def test_the_path_of_an_optional_walk_that_finds_nothing_is_null(s, end):
+    walk = f"MATCH (z:Person) OPTIONAL MATCH p = (z)-[:OWNS|REPORTS_TO*2..2]->{end}"
+    found = {tuple(r.values()) for r in s.run(f"{walk} RETURN z.name, p IS NULL AS n, length(p)")}
+    assert found == {("Ann", False, 2), ("Bo", True, None), ("Cy", False, 2)}
+    held = {r["z.name"]: r["p"] for r in s.run(f"{walk} RETURN z.name, p")}
+    assert held["Bo"] is None
+    assert held["Ann"] is not None and held["Cy"] is not None
+
+
+def test_a_walk_between_held_nodes_of_a_table_with_no_primary_key_answers(s):
+    s.model.nodes["Pet"] = replace(s.model.nodes["Pet"], pk_columns=[])
+    held = "MATCH (z:Person), (g:Pet) MATCH (z)-[*1..2]->(g) RETURN z.name, g.name"
+    assert _rows(s.run(held)) == sorted(map(repr, _REACHED))

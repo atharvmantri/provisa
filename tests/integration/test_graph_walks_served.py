@@ -93,7 +93,6 @@ def server():
                     "description": "Test role.",
                     "id": role,
                     "capabilities": capabilities,
-                    "parents": ["developer"],
                     "domain_access": ["sales"],
                 }
                 for role, capabilities in (

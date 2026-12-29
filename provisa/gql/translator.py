@@ -1464,6 +1464,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._outer_identities: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # A node of no one type -> the walk its union reads, where it is a walk's end (written_walk)
         self._walks_to: dict[str, WrittenWalk | None] = {}
+        # The nodes of one type a stage reads as the rows a walk reached, whose relation has the
+        # walk's own columns beside the node's (path_functions._to_reached_row)
+        self._walk_rows: set[str] = set()
         # REQ-348: a walk's path variable -> its start's and end's identities (path_walk, path_functions)
         self._walk_paths: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-751: a session walk's path or relationship variable -> the walk's trail, its nodes'
@@ -3559,7 +3562,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                         exp.alias_(self._parse_expr(expr), alias or expr_text, quoted=True)
                     )
                     continue
-                if grouped and isinstance(meta, NodeMapping):
+                if (grouped or held_in in self._walk_rows) and isinstance(meta, NodeMapping):
                     exprs.extend(self._row_columns(held_in, meta))
                     continue
                 # The node's row goes on as its columns: a new name (WITH a AS b) is the
@@ -3773,6 +3776,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._union_columns = union_columns
         # The unions a stage draws nodes from, and the type it reads each as, are that stage's.
         self._union_arms, self._union_types, self._walks_to = {}, {}, {}
+        self._walk_rows = set()
         self._carried_unions, self._typed_reads = {}, {}
         self._cte_sources = set(new_var_table.keys())
         self._temporal_kinds = kinds
