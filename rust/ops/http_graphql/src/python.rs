@@ -963,8 +963,9 @@ mod here {
             Ok(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats })
         }
 
-        /// The rows of a SQL statement, each column by its name and whether its values are written as
-        /// integers, as the data route's response writes them (`KeptField::of_statement`).
+        /// The rows of a SQL statement, each column by its name, whether its values are written as
+        /// integers, and whether as the JSON their text holds, as the data route's response writes them
+        /// (`KeptField::of_statement`).
         #[staticmethod]
         #[pyo3(signature = (open, template, lender, columns, read, *, exact, cut_at, replicas, record))]
         #[allow(clippy::too_many_arguments)]
@@ -972,7 +973,7 @@ mod here {
             open: Vec<u8>,
             template: Py<PyTemplate>,
             lender: Py<PyLender>,
-            columns: Vec<(String, bool)>,
+            columns: Vec<(String, bool, bool)>,
             read: Vec<(u32, Kind)>,
             exact: bool,
             cut_at: Option<u64>,
