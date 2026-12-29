@@ -325,6 +325,7 @@
       "invalid_email_rule": "Règle d'e-mail invalide : {{error}}",
       "invalid_org_id": "Identifiant d'organisation « {{org}} » invalide : 2 à 40 caractères, lettres minuscules et chiffres uniquement, commençant par une lettre. L'identifiant devient le nom du schéma de base de données et le sous-domaine, et ne peut pas être modifié ultérieurement.",
       "limit_reached": "Limite d'organisations atteinte : un même compte peut créer au plus {{limit}} organisations. Supprimez-en une dont vous n'avez plus besoin pour en créer une autre.",
+      "member_by_invitation": "Seul un membre de votre organisation peut être choisi ici. Invitez d'abord la personne à la rejoindre.",
       "membership_not_found": "Adhésion introuvable",
       "no_tenant_runtime": "L'organisation « {{org}} » n'a pas d'environnement d'exécution de locataire. Elle est peut-être encore en cours de provisionnement.",
       "not_found": "Organisation introuvable",
@@ -712,6 +713,7 @@
       "owner_sign_in_expired": "L'abonnement a pris fin : la connexion sous laquelle il a été démarré a expiré ; reconnectez-vous et redémarrez-le"
     },
     "users": {
+      "account_beyond_org": "Ce compte appartient aussi à une autre organisation ou détient un droit de plateforme. Seule la personne elle-même ou un administrateur de la plateforme peut le modifier ; vous pouvez le retirer de votre organisation.",
       "assignment_not_found": "Affectation introuvable",
       "attribute_name_invalid": "Le nom d'attribut '{{name}}' ne doit contenir que des lettres, des chiffres et des traits de soulignement, et ne doit pas commencer par un chiffre",
       "attribute_name_missing": "Un attribut doit avoir un nom",

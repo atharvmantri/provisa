@@ -325,6 +325,7 @@
       "invalid_email_rule": "Ongeldige e-mailregel: {{error}}",
       "invalid_org_id": "Ongeldige organisatie-id '{{org}}': 2-40 tekens, alleen kleine letters en cijfers, beginnend met een letter. De id wordt de databaseschemanaam en het subdomein en kan later niet worden gewijzigd.",
       "limit_reached": "Organisatielimiet bereikt: één account mag maximaal {{limit}} organisaties maken. Verwijder een organisatie die niet meer nodig is om een nieuwe te maken.",
+      "member_by_invitation": "Hier kan alleen een lid van uw organisatie worden gekozen. Nodig de persoon eerst uit om lid te worden.",
       "membership_not_found": "Lidmaatschap niet gevonden",
       "no_tenant_runtime": "Organisatie '{{org}}' heeft geen tenant-runtime. Mogelijk wordt die nog ingericht.",
       "not_found": "Organisatie niet gevonden",
@@ -712,6 +713,7 @@
       "owner_sign_in_expired": "Het abonnement is beëindigd: de aanmelding waaronder het is gestart, is verlopen; meld u opnieuw aan en start het opnieuw"
     },
     "users": {
+      "account_beyond_org": "Dit account hoort ook bij een andere organisatie of heeft een platformrecht. Alleen de persoon zelf of een platformbeheerder kan het wijzigen; u kunt het uit uw organisatie verwijderen.",
       "assignment_not_found": "Toewijzing niet gevonden",
       "attribute_name_invalid": "Kenmerknaam '{{name}}' mag alleen letters, cijfers en underscores bevatten en mag niet met een cijfer beginnen",
       "attribute_name_missing": "Een kenmerk heeft een naam nodig",

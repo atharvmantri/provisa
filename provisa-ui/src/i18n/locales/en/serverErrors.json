@@ -325,6 +325,7 @@
       "invalid_email_rule": "Invalid email rule: {{error}}",
       "invalid_org_id": "Invalid org id '{{org}}': 2-40 characters, lowercase letters and digits only, starting with a letter. The id becomes the database schema name and the subdomain, and cannot be changed later.",
       "limit_reached": "Organization limit reached: a single account may create at most {{limit}} organizations. Delete one you no longer need to create another.",
+      "member_by_invitation": "Only a member of your organization can be chosen here. Invite the person to join it first.",
       "membership_not_found": "Membership not found",
       "no_tenant_runtime": "Org '{{org}}' has no tenant runtime. It may still be provisioning.",
       "not_found": "Org not found",
@@ -712,6 +713,7 @@
       "owner_sign_in_expired": "The subscription ended: the sign-in it was started under has expired; sign in again and start it again"
     },
     "users": {
+      "account_beyond_org": "This account also belongs to another organization or holds a platform right. Only the person or a platform administrator can change it; you can remove it from your organization.",
       "assignment_not_found": "Assignment not found",
       "attribute_name_invalid": "Attribute name '{{name}}' must be letters, digits and underscores, and must not start with a digit",
       "attribute_name_missing": "An attribute needs a name",

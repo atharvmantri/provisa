@@ -325,6 +325,7 @@
       "invalid_email_rule": "无效的电子邮件规则：{{error}}",
       "invalid_org_id": "无效的组织 ID '{{org}}'：2-40 个字符，仅限小写字母和数字，且以字母开头。该 ID 将成为数据库架构名称和子域名，之后无法更改。",
       "limit_reached": "已达到组织数量上限：单个账户最多可创建 {{limit}} 个组织。请删除一个不再需要的组织后再创建。",
+      "member_by_invitation": "此处只能选择您组织的成员。请先邀请此人加入组织。",
       "membership_not_found": "未找到成员资格",
       "no_tenant_runtime": "组织“{{org}}”没有租户运行时。它可能仍在预配中。",
       "not_found": "未找到组织",
@@ -712,6 +713,7 @@
       "owner_sign_in_expired": "订阅已结束：启动它时的登录已过期；请重新登录并再次启动"
     },
     "users": {
+      "account_beyond_org": "此账户还属于其他组织，或拥有平台权限。只有本人或平台管理员可以更改；您可以将其从您的组织中移除。",
       "assignment_not_found": "未找到分配",
       "attribute_name_invalid": "属性名 '{{name}}' 只能包含字母、数字和下划线，且不能以数字开头",
       "attribute_name_missing": "属性需要名称",

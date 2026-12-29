@@ -325,6 +325,7 @@
       "invalid_email_rule": "Regra de e-mail inválida: {{error}}",
       "invalid_org_id": "Id de organização inválido '{{org}}': 2-40 caracteres, apenas letras minúsculas e dígitos, começando com uma letra. O id se torna o nome do esquema do banco de dados e o subdomínio, e não pode ser alterado depois.",
       "limit_reached": "Limite de organizações atingido: uma única conta pode criar no máximo {{limit}} organizações. Exclua uma que não seja mais necessária para criar outra.",
+      "member_by_invitation": "Aqui só é possível escolher um membro da sua organização. Convide primeiro a pessoa a participar dela.",
       "membership_not_found": "Associação não encontrada",
       "no_tenant_runtime": "A organização '{{org}}' não tem runtime de locatário. Ela ainda pode estar sendo provisionada.",
       "not_found": "Organização não encontrada",
@@ -712,6 +713,7 @@
       "owner_sign_in_expired": "A assinatura terminou: o login sob o qual ela foi iniciada expirou; entre novamente e inicie-a outra vez"
     },
     "users": {
+      "account_beyond_org": "Esta conta também pertence a outra organização ou tem um direito de plataforma. Somente a própria pessoa ou um administrador da plataforma pode alterá-la; você pode removê-la da sua organização.",
       "assignment_not_found": "Atribuição não encontrada",
       "attribute_name_invalid": "O nome de atributo '{{name}}' deve conter apenas letras, dígitos e sublinhados, e não pode começar com um dígito",
       "attribute_name_missing": "Um atributo precisa de um nome",
