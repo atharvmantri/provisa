@@ -110,6 +110,7 @@ def nl(monkeypatch):
         rate_limiter=limiter,
         config=SimpleNamespace(nl=SimpleNamespace(rate_limit=5)),
         security_high=False,
+        auth_middleware_active=False,
         roles=_ROLES,
         tables=[],
         model_db=object(),

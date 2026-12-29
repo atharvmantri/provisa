@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "Los identificadores de organización que empiezan por {{prefix}} están reservados para los sandboxes de demostración.",
       "no_suspension": "No existe esa suspensión en esta organización",
       "suspension_target": "Indique exactamente una suspensión que levantar: un token o una persona",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod.",
+      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella."
     },
     "platform": {
       "control_plane_role_required": "Se requiere un administrador de la plataforma.",
@@ -726,7 +727,8 @@
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
       "user_not_found": "No se encontró el usuario",
-      "username_taken": "El usuario '{{username}}' ya existe"
+      "username_taken": "El usuario '{{username}}' ya existe",
+      "account_beyond_org": "Esta cuenta también pertenece a otra organización o tiene un derecho de plataforma. Solo la propia persona o un administrador de la plataforma puede cambiarla; usted puede quitarla de su organización."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
