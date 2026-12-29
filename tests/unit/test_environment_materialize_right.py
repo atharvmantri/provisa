@@ -322,7 +322,7 @@ async def test_a_load_handed_nobodys_right_writes_nothing(moves):
         ([], [_view(materialize=False)]),
         ([_view(materialize=False)], [_view(OTHER_SQL, materialize=False)]),
         ([_view()], [_view()]),
-        ([_view()], [_view(description="Orders.", alias="new_orders")]),
+        ([_view()], [_view(description="Orders.")]),
         ([_view()], [_view(materialize=False)]),
         ([_view()], []),
     ],
