@@ -536,11 +536,15 @@ async def register_table(
         # create_view alone; a role holding only query_development requests one (REQ-1327, amended
         # 2026-11-14 item 1).
         _unauthored = {**(notes or {}), materialize_right.UNAUTHORED: True}
-        from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+        from provisa.api.admin.capabilities import (
+            _identity_from_info,
+            _resolved_capabilities,
+            no_rights_asked,
+        )
         from provisa.api.app import state as _cap_state
 
         identity = _identity_from_info(info)
-        if identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous":
+        if not no_rights_asked(info):
             caps = _resolved_capabilities(identity, _cap_state)
             # REQ-1337: rights only — the right that authors a view, and nothing in its place.
             if "create_view" not in caps:

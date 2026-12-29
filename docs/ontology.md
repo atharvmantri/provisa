@@ -118,6 +118,7 @@ Both views have one row per entity record in service. Excluded and retired recor
 - `hub_key`, the record's key and the view's primary key;
 - `display_name`;
 - `aliases`, the normalized names its sources carry, joined by `; `;
+- `sources`, the tables with a row matched to it, joined by `, `;
 - one column per identifier kind, such as `lei`;
 - one column per attribute, holding its surviving value;
 - `authoritative_key`, for a keyed entity.

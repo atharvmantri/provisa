@@ -184,8 +184,18 @@ def paused(path: str) -> Iterator[None]:
 def exclusive(path: str) -> Iterator[None]:
     """Hold the file at ``path`` alone in this process: one write at a time, every registered
     holder paused while it runs and resumed after."""
-    with _file_lock(path), paused(path):
+    lock = _file_lock(path)
+    with request_deadline.holding(lambda: _take(lock), lock.release), paused(path):
         yield
+
+
+def _take(lock: threading.Lock) -> None:
+    """The turn of a write among this process's writes of one file, waited for within the
+    request's deadline (REQ-1905): the write before it may itself be waiting for reads to end."""
+    if not request_deadline.take_turn(lock, request_deadline.remaining()):
+        deadline = request_deadline.current()
+        assert deadline is not None  # only a deadline bounds the wait
+        raise deadline.expired_error()
 
 
 class UnprotectedWrite(RuntimeError):

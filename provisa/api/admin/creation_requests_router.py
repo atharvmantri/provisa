@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, select, update
 
+from provisa.api.admin._platform_guard import is_anonymous
 from provisa.api.admin import access_requests, improvement_requests, materialize_right
 from provisa.api.admin import relationship_approvals as approvals_rule
 from provisa.api.admin._guards import require_active_org_id
@@ -127,14 +128,12 @@ def _holds(request: Request, capability: str) -> bool:
     """Whether the caller holds ``capability``. Dev/no-auth mode skips enforcement."""
     from provisa.api.app import state
 
-    identity = _identity(request)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
     # Dev / no-auth mode — skip enforcement
-    if not user_id or user_id == "anonymous":
+    if is_anonymous(request):
         return True
     from provisa.api.admin.capabilities import _resolved_capabilities
 
-    return capability in _resolved_capabilities(identity, state)
+    return capability in _resolved_capabilities(_identity(request), state)
 
 
 async def _decides(conn: "Connection", request: Request, row: dict) -> bool:

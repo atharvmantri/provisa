@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.rebuild_trace import passes_on
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -603,7 +604,7 @@ async def _change_product_status(
     require_capability(info, "data_product_rw")
     identity = getattr(info.context["request"].state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    by = None if user_id is None or user_id == "anonymous" else str(user_id)
+    by = None if user_id is None or is_unsecured_user(user_id) else str(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         conn = cast("Connection", conn)
@@ -640,7 +641,7 @@ def _writer_id(info: StrawberryInfo) -> str | None:
     from provisa.api.admin.capabilities import _identity_from_info
 
     user_id = getattr(_identity_from_info(info), "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _owner_refusal(refused: Any, kind: str, object_id: str) -> MutationResult:
@@ -3528,7 +3529,8 @@ async def _set_table_withdrawn(
 
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
-    is written from it (Trino, Elasticsearch); None for another."""
+    is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
+    federation hints); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -3537,6 +3539,7 @@ def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reac
         "database": input.database,
         "username": input.username,
         "password_ref": password_ref,
+        "federation_hints": _federation_hints_from_input(input),
     }
     return reached_of(input.type, row)
 

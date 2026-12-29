@@ -22,6 +22,10 @@ infinities as text. Beside it, as a column of the answer itself is written: a si
 string of its exact digits, money a number, an interval its ISO 8601 duration, and a timetz's
 offset has its minutes. A sized decimal the answer writes as a number is marked ``DIGITS``.
 
+A PostGIS value is its WKT without its SRID, as a column of the answer is (``ir_types.POSTGIS``):
+PostgreSQL's own JSON of a geometry is a GeoJSON object, and of a geography its hex EWKB. A replica
+holds the WKT already, so its column goes in as it is (``native_json.strip_native_json``).
+
 ``FORMS`` names a kind only where the engine's own JSON of it is not already that form (on
 ClickHouse a timetz, which it holds as text). A form casts what it reads where a masked column may
 stand: a mask reads as an untyped NULL."""
@@ -32,7 +36,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
-from provisa.core.ir_types import to_ir
+from provisa.core.ir_types import POSTGIS, to_ir
 from provisa.transpiler.form_templates import fill
 
 MARKER = "provisa_json_member"
@@ -52,6 +56,7 @@ KINDS = frozenset(
         "timetz",
         "interval",
         "bytea",
+        *POSTGIS,
     }
 )
 
@@ -322,6 +327,7 @@ FORMS: dict[str, dict[str, str]] = {
         "numeric": "CAST(__v AS TEXT)",
         "money": "CAST(__v AS NUMERIC)",
         JSON_TEXT: "CAST(__v AS TEXT)",
+        **dict.fromkeys(POSTGIS, "ST_AsText(__v)"),
         "timetz": r"regexp_replace(CAST(__v AS TEXT), '([+-]\d\d)$', '\1:00')",
         "interval": _interval(
             "CAST(__v AS INTERVAL)",

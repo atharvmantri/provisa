@@ -14,7 +14,8 @@ Rules:
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
           engine's internals or its host filesystem, not governed data. Nor does a statement the
-          role wrote name a registered table's row type (row_types).
+          role wrote name a registered table's row type (row_types). Nor does a statement, or a
+          view it reads, hold a column form only DuckDB has (column_forms).
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
           of one of the product's own (transpiler.server_functions), or of ``fail`` with more
           than one argument, which names the error it raises.
@@ -58,6 +59,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
+from provisa.compiler.column_forms import column_forms
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope, shown_to
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
@@ -337,6 +339,10 @@ def _validate_sql(
 ) -> list[ValidationViolation]:
     # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
     written = built_as_read(sql.copy())
+    # REQ-039: named before a step below reads the columns such a form stands for.
+    refused_forms = column_forms(written)
+    if refused_forms:
+        return [ValidationViolation("V006", message) for message in refused_forms]
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     bind_fields(written, gov_ctx, structured=True)  # as stage 2 does: a field reads its column
     # As stage 2 does, next: each column is judged at the table its schema names (REQ-2204).
