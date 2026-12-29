@@ -410,18 +410,53 @@ def entity_value_sources(
     }
 
 
+def _only_referring(
+    entity: Mapping[str, Any],
+    declared: Iterable[dict],
+    tables: Mapping[int, dict],
+    sources: Mapping[str, frozenset[tuple[int, str]]],
+) -> frozenset[str]:
+    """The references of ``sources`` (:func:`entity_value_sources`) that are only a lookup's
+    referencing column: no grounding of its own and no alias list's, each of its columns one a
+    looked-up column is read with. A build records it as a source (its table's name is told by it),
+    so it is known by the looked-up column's own reference, which stays recorded with it when the
+    lookup is withdrawn."""
+    from provisa.entities.build import alias_side
+
+    own = {
+        f"{c['table_name']}.{c['column_name']}"
+        for c in declared
+        if c["entity"] == entity["name"] and c["lookup"] is None
+    } | {
+        f"{tables[int(a['table_id'])]['table_name']}.{a['alias_column']}"
+        for a in entity["alias_lists"]
+        if int(a["table_id"]) in tables
+    }
+    together = {ref: s for ref, s in sources.items() if len(s) > 1 and alias_side(ref) is None}
+    return frozenset(
+        ref
+        for ref, columns in sources.items()
+        if ref not in own
+        and columns
+        and columns
+        <= frozenset[tuple[int, str]]().union(*(s for other, s in together.items() if other != ref))
+    )
+
+
 @dataclass(frozen=True)
 class HeldInput:
     """REQ-2281 (amended 2026-12-14): a hub or values table, the column naming each of its rows'
     source, the rows that name no source of their own (a values table's broader entities' hub rows,
     a hub row with no name: shown to a role reading at least one of the entity's sources whole),
-    and the columns each source may be (:func:`entity_value_sources`)."""
+    the columns each source may be (:func:`entity_value_sources`), and those of them that are only
+    a lookup's referencing column, none of which is a source read for those rows."""
 
     table_id: int
     source_column: str
     held: str
     sources: tuple[tuple[str, frozenset[tuple[int, str]]], ...]
     behind: tuple[tuple[int, Behind], ...] = ()
+    referring: frozenset[str] = frozenset()
 
     def keeps(self) -> exp.Expr:
         """The rows that name no source of their own."""
@@ -468,13 +503,14 @@ def held_inputs(
             )
         )
         ordered = tuple(sorted(sources.items()))
+        referring = _only_referring(e, listed, by_id, sources)
         for kind, source_column, held in (
             (HUB, NAMED_BY, "display_source IS NULL"),
             (VALUES, "source_ref", "role = 'broader'"),
         ):
             table_id = ids.get((kind, e["name"]))
             if table_id is not None:
-                out.append(HeldInput(table_id, source_column, held, ordered, under))
+                out.append(HeldInput(table_id, source_column, held, ordered, under, referring))
     return out
 
 
@@ -597,7 +633,8 @@ def with_held_rules(
     """``resolved`` with each values table of ``inputs`` showing, for each role of
     ``roles``, only its rows of a source the role reads whole (:func:`shown`) -- never one
     of a source that cannot be told, nor one naming none (a NULL ``source_ref``) -- and, where it
-    reads at least one source whole, the rows naming no source of their own (``keeps``), beside
+    reads at least one source whole (a lookup's referencing column is not one), the rows naming no
+    source of their own (``keeps``), beside
     any rule already resolved for it. Every role gets the rule, one reading every known source
     whole too: a row may name a source recorded after this schema build (its next build reads it),
     which no role reads whole until then. A hub is given it for a role reading every known source
@@ -618,7 +655,12 @@ def with_held_rules(
                 this=exp.column(inp.source_column),
                 expressions=[exp.Literal.string(ref) for ref in whole],
             )
-            rule = any_of([inp.keeps(), admitted]) if whole else exp.false()
+            if not whole:
+                rule = exp.false()
+            elif inp.referring.issuperset(whole):
+                rule = admitted
+            else:
+                rule = any_of([inp.keeps(), admitted])
             key = (role["id"], inp.table_id)
             if key in reads:
                 index = next(

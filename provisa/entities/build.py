@@ -308,6 +308,11 @@ class Grounding:
     table_alias: str | None = None
 
     @property
+    def served_name(self) -> str:
+        """The name SQL serves its table by, a key within its domain."""
+        return self.table_alias or self.table_name
+
+    @property
     def source_ref(self) -> str:
         if self.lookup is not None:
             return f"{self.lookup.table_name}.{self.lookup.column_name}"
@@ -815,7 +820,7 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
                     else cast(num(score), "DOUBLE PRECISION"),
                     "score",
                 ),
-                aliased(lit(first.table_alias or first.table_name), "served_name"),
+                aliased(lit(first.served_name), "served_name"),
             ],
             derived(normalized, "r1"),
             where=kept,
@@ -2556,9 +2561,19 @@ class Resolution:
         )
         out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
-        # linked by its foreign identifier, the one value it observes (billing's customer_id).
+        # linked by its foreign identifier, the one value it observes (billing's customer_id). It is
+        # that table's rows alone: another of its registered name, in its domain or another, may
+        # be joined by a column of the same name, which is no source of the entity.
         located = [
-            lit(f"{g.table_name}.{g.column_name}") for g in self.groundings if g.role == LOCATOR
+            and_all(
+                [
+                    eq(c("o.domain_id"), lit(g.domain_id)),
+                    eq(c("o.served_name"), lit(g.served_name)),
+                    eq(c("o.source_column"), lit(g.column_name)),
+                ]
+            )
+            for g in self.groundings
+            if g.role == LOCATOR
         ]
         # REQ-2281 (amended 2026-12-08, AN ALIAS LIST MAY CARRY A SCORE): a name matched through a
         # listed alias carries the alias's score, so its link scores the lower of the two.
@@ -2595,12 +2610,7 @@ class Resolution:
             ],
             self._t("obs", "o"),
             joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
-            where=or_all(
-                [
-                    neq(c("o.role"), lit(LOCATOR)),
-                    *([in_values(c("o.source_ref"), located)] if located else []),
-                ]
-            ),
+            where=or_all([neq(c("o.role"), lit(LOCATOR)), *located]),
         )
         withheld = _not_withheld(self.exclusions)
         if withheld:
