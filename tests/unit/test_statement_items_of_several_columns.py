@@ -268,6 +268,12 @@ def test_an_array_s_unnest_is_told_by_its_name(rows, read, item):  # noqa: F811
     assert rows(_governed(said.replace("SELECT title", "SELECT q.title"), _gov())) == [("own",)]
 
 
+@pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", *_ONE])
+def test_a_column_list_leaves_no_item_its_alias(rows, item):  # noqa: F811
+    said = f"SELECT (SELECT title FROM (SELECT {item} AS title) q(y)) AS a FROM s.dept x"
+    assert rows(_governed(said, _gov())) == rows(_governed("SELECT title AS a FROM s.dept", _gov()))
+
+
 @pytest.mark.parametrize("item", ["unnest(ARRAY['own'])", "pg_catalog.unnest(ARRAY['own'])", *_ONE])
 def test_a_name_written_as_it_is_read_is_the_nearer_item_s(rows, item):  # noqa: F811
     said = f"SELECT (SELECT label FROM (SELECT {item} AS label) q) AS a FROM s.emp x"

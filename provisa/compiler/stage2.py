@@ -2589,7 +2589,7 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> Columns: 
     if isinstance(of, exp.Values) or (
         isinstance(of, exp.Subquery) and isinstance(of.this, (exp.Query, exp.Values))
     ):
-        return _under(_query_columns(of, names_of), listed, names_of)
+        return _listed_columns(of, listed, names_of)
     if isinstance(of, exp.Subquery):
         return UNKNOWN.under(listed)  # a join in parentheses, under a name of its own
     if not isinstance(of, exp.Table) or not isinstance(of.this, exp.Identifier):
@@ -2597,10 +2597,21 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> Columns: 
     cte = cte_in_scope(of)
     if cte is not None:
         first = [name.lower() for name in cte.alias_column_names]
-        given = _under(_query_columns(cte.this, names_of), first, names_of)
+        given = _listed_columns(cte.this, first, names_of)
         return _under(given, listed, names_of)
     held = None if names_of is None else names_of(of)
     return _under(UNKNOWN if held is None else _named_so(*held), listed, names_of)
+
+
+def _listed_columns(query: exp.Expr, listed: list[str], names_of: _NamesOf | None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
+    """The output columns of ``query``, its first named as ``listed``: a list as long as its select
+    list leaves none of the aliases there."""
+    given = _under(_query_columns(query, names_of), listed, names_of)
+    of = query.unnest() if isinstance(query, exp.Subquery) else query
+    items = of.expressions if isinstance(of, exp.Select) else []
+    if len(listed) < len(items) or not items or any(i.is_star for i in items):
+        return given
+    return dataclasses.replace(given, several=frozenset())
 
 
 def _under(given: Columns, listed: list[str], names_of: _NamesOf | None) -> Columns:
@@ -2714,8 +2725,7 @@ def _output_columns(
         return UNKNOWN
     if gives_one_column(of):
         return _named_so(output.alias_or_name)
-    alias = frozenset({output.alias_or_name.lower()})
-    return Columns((alias,), several=alias)
+    return Columns(several=frozenset({output.alias_or_name.lower()}))
 
 
 def _starred_columns(

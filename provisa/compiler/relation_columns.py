@@ -66,8 +66,9 @@ class Columns:
         """These, the first of them under the names ``listed``; ``whole``: with no other."""
         if not listed:
             return self
-        kept = self.named[len(listed) :]
-        several = self.several.intersection(frozenset().union(*kept))
+        renamed, kept = self.named[: len(listed)], self.named[len(listed) :]
+        gone = frozenset[str]().union(*renamed) - frozenset[str]().union(*kept)
+        several = self.several - gone
         named = (*(frozenset({n}) for n in listed), *kept)
         return Columns(named, self.whole or whole, self.other, several)
 
