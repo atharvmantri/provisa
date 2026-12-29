@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "מונחים",
-    "termsAgentVisible": "גלויים לסוכנים",
+    "termsAgentVisible": "גלויים ל-AI",
     "termsFromData": "מאושרים, מגיעים לנתונים",
     "termsNoData": "מאושרים, אינם מגיעים לנתונים",
     "termsDrafts": "טיוטות בבדיקה",

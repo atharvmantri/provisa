@@ -901,7 +901,7 @@
         "tag_wrong_kind": "This term carries tags ({{tags}}) only a property passes to its columns; it is a {{role}}.",
         "retirement_blocked": "This term was due for retirement on {{retire_on}} but still holds data. Retire it with a successor to take it.",
         "no_data": "This draft concept is connected to no term that holds data.",
-        "approved_not_grounded": "This term is approved but reaches no data, so no agent sees it.",
+        "approved_not_grounded": "This term is approved but reaches no data, so AI does not see it.",
         "path_pending": "Grounded · path pending approval: it reaches data only through terms not yet approved.",
         "path_pending_approve": "Grounded · path pending approval: approving {{approve}} grounds it.",
         "antonym_value": "Its antonym {{antonym}} is bound to {{column}} = '{{antonym_value}}'. The column holds exactly {{values}} and no null over {{rows}} rows, so this term may be {{column}} = '{{value}}'.",

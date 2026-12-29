@@ -901,7 +901,7 @@
         "tag_wrong_kind": "Questo termine porta etichette ({{tags}}) che solo una proprietà passa alle sue colonne; è un {{role}}.",
         "retirement_blocked": "Questo termine doveva essere ritirato il {{retire_on}} ma ha ancora dati. Ritiratelo con un successore che li prenda.",
         "no_data": "Questo concetto in bozza non è collegato ad alcun termine che contenga dati.",
-        "approved_not_grounded": "Questo termine è approvato ma non raggiunge alcun dato, quindi nessun agente lo vede.",
+        "approved_not_grounded": "Questo termine è approvato ma non raggiunge alcun dato, quindi l'IA non lo vede.",
         "path_pending": "Ancorato · percorso in attesa di approvazione: raggiunge i dati solo tramite termini non ancora approvati.",
         "path_pending_approve": "Ancorato · percorso in attesa di approvazione: approvare {{approve}} lo ancora.",
         "antonym_value": "Il suo antonimo {{antonym}} è collegato a {{column}} = '{{antonym_value}}'. La colonna contiene esattamente {{values}} e nessun null su {{rows}} righe, quindi questo termine potrebbe essere {{column}} = '{{value}}'.",
