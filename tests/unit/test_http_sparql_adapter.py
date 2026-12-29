@@ -650,7 +650,7 @@ def _answered_sparql() -> Any:
     from provisa.api import http_graphql, http_sparql
     from provisa.core import model_epochs
 
-    asked = http_graphql._Asked("/data/sparql", [], b"")
+    asked = http_graphql._Asked("http", "/data/sparql", [], b"")
     observed = http_sparql.ObservedSparql(
         model_epochs.current(),
         model_epochs.sources_current(),
