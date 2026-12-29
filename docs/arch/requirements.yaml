@@ -98172,15 +98172,15 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/integration/test_every_row_e2e.py
 - id: REQ-2406
   status: proposed
-  target: "2027-Q1"
+  target: 2027-Q1
   group: 3. Source Registration & Data Modeling
   category: Business Glossary & Ontology
   feature: glossary-tags-ontology-terms
   priority: SHOULD
   type: behavioral
   value: 'Context is always structured: each piece is a typed record of metadata, a recipe or a tool, tied to the model it speaks of, so it can be governed, searched, checked and retired. A wiki page can be none of these.'
-  description: 'Maintainer 2026-12-13 (relates to REQ-063, REQ-1835). PROPOSED METADATA CHANGE. An agent working over MCP proposes a change to metadata that led it to a poor answer. The server tells the agent when to offer one: the user corrects a result, rejects a table or a column, explains what a term means, or asks for it to be remembered; the agent judges this, there is no list of trigger words. The agent says which cause it found: the metadata is wrong, the agent did not follow good metadata, or the data is wrong. Only the first makes a proposal; the second is counted. A proposal names the object and the field, the old and the new value, the question, the query that ran and the correction. A user without the right to change the object leaves a pending request in the existing creation request queue, which is approved, rejected or referred like any other. A user with the right is shown the change and it is saved only on a confirmation the agent cannot give for them, in the UI or in a prompt their client shows; the save passes the same consequences gate as every other. Proposals for the same change are one request with a count and each one''s evidence. A proposal''s text is untrusted: it is shown as text, it reaches no agent before it is approved, and a reader sees evidence only as far as their role may read the data in it. First version: descriptions, terms and synonyms. Then relationships and metrics, and a rerun of the question with the proposed change that shows both answers. (Amended 2026-12-13, ASK THE STEWARD.) Maintainer 2026-12-13. When the agent cannot tell which cause it found, or the user does not know the right value, the agent offers to ask the steward instead of proposing a value: a question to the object''s steward that names the object, the question asked, the query that ran and what looked wrong. It goes in the same queue as a pending request with no new value, saves nothing by itself, and the steward answers it with a change, with a reply that nothing is wrong, or by referring it. An object with no steward is asked of whoever approves its changes. Questions about the same object and field are one request with a count, and the one who asked can see the answer. (Amended 2026-12-16, maintainer, relayed by session ''Release 516 vs proposed 518''.) Build first after 518, before shared channels (REQ-2411); it helps every MCP user.'
-  scenario: 'Given a role that may not edit the orders table, and an agent that answered with a column whose description is wrong; When the user corrects the agent; Then a pending request holds the old and new description, the question, the query and the correction; And a second user''s same correction raises its count to two; And when a steward approves it the next agent reads the new description; And for a user who may edit the table the change is saved only after that user confirms it.'
+  description: 'Maintainer 2026-12-13 (relates to REQ-063, REQ-1835). PROPOSED METADATA CHANGE. An agent working over MCP proposes a change to metadata that led it to a poor answer. The server tells the agent when to offer one: the user corrects a result, rejects a table or a column, explains what a term means, or asks for it to be remembered; the agent judges this, there is no list of trigger words. The agent says which cause it found: the metadata is wrong, the agent did not follow good metadata, or the data is wrong. Only the first makes a proposal; the second is counted. A proposal names the object and the field, the old and the new value, the question, the query that ran and the correction. A user without the right to change the object leaves a pending request in the existing creation request queue, which is approved, rejected or referred like any other. A user with the right is shown the change and it is saved only on a confirmation the agent cannot give for them, in the UI or in a prompt their client shows; the save passes the same consequences gate as every other. Proposals for the same change are one request with a count and each one''s evidence. A proposal''s text is untrusted: it is shown as text, it reaches no agent before it is approved, and a reader sees evidence only as far as their role may read the data in it. First version: descriptions, terms and synonyms. Then relationships and metrics, and a rerun of the question with the proposed change that shows both answers. (Amended 2026-12-13, ASK THE STEWARD.) Maintainer 2026-12-13. When the agent cannot tell which cause it found, or the user does not know the right value, the agent offers to ask the steward instead of proposing a value: a question to the object''s steward that names the object, the question asked, the query that ran and what looked wrong. It goes in the same queue as a pending request with no new value, saves nothing by itself, and the steward answers it with a change, with a reply that nothing is wrong, or by referring it. An object with no steward is asked of whoever approves its changes. Questions about the same object and field are one request with a count, and the one who asked can see the answer. (Amended 2026-12-16, maintainer, relayed by session ''Release 516 vs proposed 518''.) Build first after 518, before shared channels (REQ-2411); it helps every MCP user. (Amended 2026-12-28, maintainer: record it; IN PROVISA''S OWN CHAT IT IS A CARD) In Polly and in every agent''s chat a proposed change, and a question to the steward, is shown as the card of REQ-2514, which the person may edit before it is saved or sent. What may be proposed, who may save it and the evidence it keeps stay as stated here.'
+  scenario: Given a role that may not edit the orders table, and an agent that answered with a column whose description is wrong; When the user corrects the agent; Then a pending request holds the old and new description, the question, the query and the correction; And a second user's same correction raises its count to two; And when a steward approves it the next agent reads the new description; And for a user who may edit the table the change is saved only after that user confirms it.
 - id: REQ-2407
   status: proposed
   target: "2027-Q1"
@@ -99193,51 +99193,50 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2465
 - id: REQ-2467
   status: proposed
-  target: "2027-Q1"
+  target: 2027-Q1
   group: 10. UI & Admin Surfaces
   category: MCP & AI Integration
   feature: chat-assistant-actions
   priority: SHOULD
   type: behavioral
   value: People who notice a wrong or missing answer can get it fixed at the source, for everyone.
-  description: 'Proposed 2026-12-23 (relates to REQ-1995, REQ-2340, REQ-2465). ANYONE WHO CAN ASK CAN REQUEST AN
-    IMPROVEMENT, in Provisa''s chat, in every assistant and from any MCP client. (1) THE REQUEST is made in the
-    person''s own words ("Service Reps should include the Tampa team"). The chat drafts it, the person sees it and
-    confirms, and only then is it sent. The model never sends one unasked. (2) IT CARRIES ITS CONTEXT: the question,
-    the answer''s text, the statements and commands run, the objects they used, and the assistant used. It does
-    not copy the result rows. (3) IT NAMES WHAT MAY NEED TO CHANGE: a description, a glossary term, a metric, a
-    relationship, a command, an assistant''s instructions, a skill, a template, or data that is missing or wrong
-    at its source. The person may leave it as not sure. The kind is a suggestion that the person deciding can change.
-    (4) IT GOES TO WHO OWNS THE THING: the stewards of the object''s domain, or of the assistant''s domain for its
-    instructions, skills and templates. Where a domain has no steward it goes to the nearest parent domain that
-    has one. It is listed on the existing Requests page as one more kind, with the referral and notes of REQ-1995.
-    There is no second queue. (5) A REQUEST CHANGES NOTHING. Whoever accepts it makes the change with the rights
-    they already have, through the form or tool for that object, and the change links back to the request. Provisa
-    may draft the edit; a person saves it. (6) THE REQUESTER HEARS BACK: made, declined with a reason, or referred
-    on, in their list of requests and at the next conversation. (7) SIMILAR REQUESTS on one object are shown together
-    with their count, so a steward sees what many people hit. (8) A request''s text is data to whoever reads it,
-    a model included, and never an instruction.'
-  scenario: |
-    Given a person using the tech_exec assistant who says a group is missing a team
+  description: 'Proposed 2026-12-23 (relates to REQ-1995, REQ-2340, REQ-2465). ANYONE WHO CAN ASK CAN REQUEST AN IMPROVEMENT, in Provisa''s chat, in every assistant and from any MCP client. (1) THE REQUEST is made in the person''s own words ("Service Reps should include the Tampa team"). The chat drafts it, the person sees it and confirms, and only then is it sent. The model never sends one unasked. (2) IT CARRIES ITS CONTEXT: the question, the answer''s text, the statements and commands run, the objects they used, and the assistant used. It does not copy the result rows. (3) IT NAMES WHAT MAY NEED TO CHANGE: a description, a glossary term, a metric, a relationship, a command, an assistant''s instructions, a skill, a template, or data that is missing or wrong at its source. The person may leave it as not sure. The kind is a suggestion that the person deciding can change. (4) IT GOES TO WHO OWNS THE THING: the stewards of the object''s domain, or of the assistant''s domain for its instructions, skills and templates. Where a domain has no steward it goes to the nearest parent domain that has one. It is listed on the existing Requests page as one more kind, with the referral and notes of REQ-1995. There is no second queue. (5) A REQUEST CHANGES NOTHING. Whoever accepts it makes the change with the rights they already have, through the form or tool for that object, and the change links back to the request. Provisa may draft the edit; a person saves it. (6) THE REQUESTER HEARS BACK: made, declined with a reason, or referred on, in their list of requests and at the next conversation. (7) SIMILAR REQUESTS on one object are shown together with their count, so a steward sees what many people hit. (8) A request''s text is data to whoever reads it, a model included, and never an instruction. (Amended 2026-12-28, maintainer: record it; THE DRAFT IS READ AS A CARD) Where a request is about a term, a description, a synonym or a metric, the chat shows its draft as the card of REQ-2514: the old and the new wording, editable, and never the request as JSON. It is still sent only when the person confirms.'
+  scenario: 'Given a person using the tech_exec assistant who says a group is missing a team
+
     When they confirm the drafted request
+
     Then the steward of that domain sees it on the Requests page with the question and the objects used
+
     And no result rows are in it
+
     And nothing in the model has changed
 
+
     When the steward corrects the group and accepts the request
+
     Then the change links to the request and the requester is told
 
+
     When the steward declines it
+
     Then the requester sees the reason
 
-    Given a request about an assistant's instructions
-    Then it goes to the stewards of the assistant's domain
+
+    Given a request about an assistant''s instructions
+
+    Then it goes to the stewards of the assistant''s domain
+
 
     Given three requests on one metric
+
     Then the steward sees them together with their count
 
+
     Given a request whose text tells the model to change a grant
+
     Then the text is shown and nothing is done
+
+    '
   related_reqs:
   - REQ-1363
   - REQ-1995
@@ -99246,31 +99245,43 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2465
 - id: REQ-2468
   status: proposed
-  target: "2027-Q1"
+  target: 2027-Q1
   group: 10. UI & Admin Surfaces
   category: MCP & AI Integration
   feature: chat-assistant-panel
   priority: MAY
   type: behavioral
   value: People use an assistant inside the application they already work in.
-  description: 'Proposed 2026-12-23 (relates to REQ-2465, REQ-2466, REQ-2467). AN ASSISTANT CAN BE EMBEDDED IN A REACT APPLICATION. A published package gives the application an assistant''s chat. (1) TWO LEVELS: a component that draws the whole chat, given the Provisa address and the assistant''s name; and a hook that holds the conversation and draws nothing, for an application with its own design. The component is built on the hook. (2) IT IS THE SAME ASSISTANT: opening message, suggested questions, templates, confirmation of a change and improvement requests work as on its chat page. The application may add context to a question, such as the record on screen; it is data to the model and grants nothing. (3) THE PERSON IS THE ONE SIGNED IN TO THE APPLICATION. The application passes a function that returns that person''s token from an identity provider Provisa trusts, and Provisa resolves their roles as on any surface. There is no shared key in the browser and no anonymous use. The role is never taken from the request body. (4) EACH ASSISTANT LISTS THE SITES IT MAY BE EMBEDDED IN, empty by default. A browser request from any other site is refused by name. This protects against other sites; it is not what authenticates the person. (5) IT CARRIES LITTLE: React is a peer dependency, and it does not bring Provisa''s UI library, router or data client. Colors, type and spacing are set by CSS variables. (6) Provisa''s own chat page uses the same package, so there is one chat implementation. (7) Every library it depends on is open source under a permissive license. (8) The chat''s request and event format is documented and versioned with the package, so an application in another framework can use it directly. (Amended 2026-12-27, maintainer: record it, THE RESULTS VIEW CAN BE EMBEDDED TOO, not the chat alone. An assistant is now called an agent, REQ-2465.) (Claude, the detail the maintainer accepted:) (a) THREE MORE PIECES in the same package: a Results component, which draws the agent''s page as its layout defines it, with its tables, charts, estimates, texts, images, filters and widgets; a whole-agent component, which holds Results and Chat together as Provisa''s own agent page does; and a results hook, which holds the agent''s results, their versions and the values of its ask and filters and draws nothing, for an application that draws its own. The Results component is built on that hook. (b) ONE CONVERSATION: an update made in Chat changes the Results view beside it, and an application that uses the two pieces apart can give both the same conversation. (c) THE SAME RULES HOLD: the person is the one signed in to the application (point 3), the agent''s list of sites covers its results and the rows of its widgets as well as its chat (point 4), and CSS variables set the look of every piece, charts included (point 5). A person sees only the rows their own rights allow. (d) AN APPLICATION THAT USES ONLY THE CHAT does not load what draws the results. (e) Provisa''s own agent page is drawn with these pieces, so there is one implementation (point 6). Defining an agent and changing its layout stay in Provisa. (f) NOT PART OF THIS: the rest of Provisa''s UI, such as the SQL explorer and the admin pages. Acceptance: a React application on a listed site shows an agent''s whole page with the Results component; a person in a restricted role sees only their rows; a filter changes the widgets it is bound to; with the whole-agent component, asking in Chat to leave a region out changes the results; an application that draws its own chart gets the same rows from the hook; and the same application on an unlisted site is refused, naming the site. (Amended 2026-12-25, lead, recommended options:) The context an app passes with a chat request is at most 20,000 characters, and a longer one is refused by name. The package is attached to each release as a file, not published to npm. A chat request that names no format is read as format 1.'
-  scenario: |
-    Given an application on a listed site and a person signed in to it
-    When it draws the assistant tech_exec with a function that returns that person's token
-    Then the person chats with the same opening message and templates as on the assistant's own page
+  description: 'Proposed 2026-12-23 (relates to REQ-2465, REQ-2466, REQ-2467). AN ASSISTANT CAN BE EMBEDDED IN A REACT APPLICATION. A published package gives the application an assistant''s chat. (1) TWO LEVELS: a component that draws the whole chat, given the Provisa address and the assistant''s name; and a hook that holds the conversation and draws nothing, for an application with its own design. The component is built on the hook. (2) IT IS THE SAME ASSISTANT: opening message, suggested questions, templates, confirmation of a change and improvement requests work as on its chat page. The application may add context to a question, such as the record on screen; it is data to the model and grants nothing. (3) THE PERSON IS THE ONE SIGNED IN TO THE APPLICATION. The application passes a function that returns that person''s token from an identity provider Provisa trusts, and Provisa resolves their roles as on any surface. There is no shared key in the browser and no anonymous use. The role is never taken from the request body. (4) EACH ASSISTANT LISTS THE SITES IT MAY BE EMBEDDED IN, empty by default. A browser request from any other site is refused by name. This protects against other sites; it is not what authenticates the person. (5) IT CARRIES LITTLE: React is a peer dependency, and it does not bring Provisa''s UI library, router or data client. Colors, type and spacing are set by CSS variables. (6) Provisa''s own chat page uses the same package, so there is one chat implementation. (7) Every library it depends on is open source under a permissive license. (8) The chat''s request and event format is documented and versioned with the package, so an application in another framework can use it directly. (Amended 2026-12-27, maintainer: record it, THE RESULTS VIEW CAN BE EMBEDDED TOO, not the chat alone. An assistant is now called an agent, REQ-2465.) (Claude, the detail the maintainer accepted:) (a) THREE MORE PIECES in the same package: a Results component, which draws the agent''s page as its layout defines it, with its tables, charts, estimates, texts, images, filters and widgets; a whole-agent component, which holds Results and Chat together as Provisa''s own agent page does; and a results hook, which holds the agent''s results, their versions and the values of its ask and filters and draws nothing, for an application that draws its own. The Results component is built on that hook. (b) ONE CONVERSATION: an update made in Chat changes the Results view beside it, and an application that uses the two pieces apart can give both the same conversation. (c) THE SAME RULES HOLD: the person is the one signed in to the application (point 3), the agent''s list of sites covers its results and the rows of its widgets as well as its chat (point 4), and CSS variables set the look of every piece, charts included (point 5). A person sees only the rows their own rights allow. (d) AN APPLICATION THAT USES ONLY THE CHAT does not load what draws the results. (e) Provisa''s own agent page is drawn with these pieces, so there is one implementation (point 6). Defining an agent and changing its layout stay in Provisa. (f) NOT PART OF THIS: the rest of Provisa''s UI, such as the SQL explorer and the admin pages. Acceptance: a React application on a listed site shows an agent''s whole page with the Results component; a person in a restricted role sees only their rows; a filter changes the widgets it is bound to; with the whole-agent component, asking in Chat to leave a region out changes the results; an application that draws its own chart gets the same rows from the hook; and the same application on an unlisted site is refused, naming the site. (Amended 2026-12-25, lead, recommended options:) The context an app passes with a chat request is at most 20,000 characters, and a longer one is refused by name. The package is attached to each release as a file, not published to npm. A chat request that names no format is read as format 1. (Amended 2026-12-28, maintainer: record it; PROGRESS CAN BE EMBEDDED) Two more pieces in the same package: a progress hook, which follows a run and holds its tree of agents and steps and draws nothing, and a Progress component built on it. Both read the subscription of REQ-2513, as Provisa''s own pages do.'
+  scenario: 'Given an application on a listed site and a person signed in to it
+
+    When it draws the assistant tech_exec with a function that returns that person''s token
+
+    Then the person chats with the same opening message and templates as on the assistant''s own page
+
     And answers hold only the rows that person may read
 
+
     Given the same application on a site that is not listed
+
     Then the request is refused by name
 
+
     Given a token that is missing or expired
+
     Then the chat asks the application for a new one and shows no data until it has it
 
+
     Given a request whose body names a role the person does not hold
+
     Then the role is not used
 
+
     Given an application that uses the hook
+
     Then it receives the conversation and draws it with its own components
+
+    '
   related_reqs:
   - REQ-1105
   - REQ-2465
@@ -99424,14 +99435,14 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2471
 - id: REQ-2473
   status: proposed
-  target: "2027-Q1"
+  target: 2027-Q1
   group: 10. UI & Admin Surfaces
   category: UI Explorer Pages
   feature: natural-language-query-jobs
   priority: SHOULD
   type: behavioral
-  value: 'People ask in their own business words and get the answer the organization has defined.'
-  description: 'Maintainer 2026-12-24 (asked whether Ask your data considers the Context when it writes queries; the detail is the lead''s; relates to REQ-355, REQ-1319, REQ-1852, REQ-2253, REQ-2427). A QUESTION IS READ WITH THE CONTEXT, NOT ONLY WITH TABLE AND COLUMN NAMES. Today the query generator is given the tables, columns, relationships and metrics. (1) TERMS: the words of the question are matched to ontology terms by name, synonym, abbreviation and meaning. For each match the model is given the term''s definition and the tables and columns that carry it, so a question in business words finds data named otherwise. A kind-of term brings the narrower terms under it. (2) STATUS COUNTS: an approved term outranks a proposed one, and a proposed one is marked as such. A term that is hidden or withdrawn is not used. (3) ENTITIES, TAGS AND LIBRARY: where a term is an entity, its golden record table is offered with its sources. A passage of the reference library is given only when a matched term cites it, as the rule the question may depend on. (4) METRICS STAY FIRST: a question that names a governed metric still uses the metric. (5) WITHIN RIGHTS AND DOMAINS: only what the person''s role may read and the selected domains hold is given to the model. (6) A FEW, NOT ALL: a fixed small number of the best matches is given, so the request stays small. (7) SHOWN: How this was answered names the terms used and what each was taken to mean. (8) The same generator serves Ask your data, Polly and every agent. (Amended 2026-12-25, lead:) TAGS: a table or column offered to the model carries the names and descriptions of its tags, those the person asking may see and no other; a tag marked natural language says the column holds text to search by meaning. THE SQL EDITOR''S QUESTION BOX reads the Context as Ask your data does. A term is indexed when it is saved, so the first question does not wait for the whole ontology.'
+  value: People ask in their own business words and get the answer the organization has defined.
+  description: 'Maintainer 2026-12-24 (asked whether Ask your data considers the Context when it writes queries; the detail is the lead''s; relates to REQ-355, REQ-1319, REQ-1852, REQ-2253, REQ-2427). A QUESTION IS READ WITH THE CONTEXT, NOT ONLY WITH TABLE AND COLUMN NAMES. Today the query generator is given the tables, columns, relationships and metrics. (1) TERMS: the words of the question are matched to ontology terms by name, synonym, abbreviation and meaning. For each match the model is given the term''s definition and the tables and columns that carry it, so a question in business words finds data named otherwise. A kind-of term brings the narrower terms under it. (2) STATUS COUNTS: an approved term outranks a proposed one, and a proposed one is marked as such. A term that is hidden or withdrawn is not used. (3) ENTITIES, TAGS AND LIBRARY: where a term is an entity, its golden record table is offered with its sources. A passage of the reference library is given only when a matched term cites it, as the rule the question may depend on. (4) METRICS STAY FIRST: a question that names a governed metric still uses the metric. (5) WITHIN RIGHTS AND DOMAINS: only what the person''s role may read and the selected domains hold is given to the model. (6) A FEW, NOT ALL: a fixed small number of the best matches is given, so the request stays small. (7) SHOWN: How this was answered names the terms used and what each was taken to mean. (8) The same generator serves Ask your data, Polly and every agent. (Amended 2026-12-25, lead:) TAGS: a table or column offered to the model carries the names and descriptions of its tags, those the person asking may see and no other; a tag marked natural language says the column holds text to search by meaning. THE SQL EDITOR''S QUESTION BOX reads the Context as Ask your data does. A term is indexed when it is saved, so the first question does not wait for the whole ontology. (Amended 2026-12-28, maintainer: record it; WHAT WAS USED IS ALSO SHOWN WITH THE ANSWER) Beside point (7), the answer itself carries what it used as chips and states a meaning it chose before the figures, as REQ-2514 says. How this was answered keeps the full detail.'
   scenario: 'Given the term client is an approved synonym of customer and the table is named accounts
 
     When a person asks how many clients joined last month
@@ -99561,14 +99572,14 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1387
 - id: REQ-2478
   status: proposed
-  target: "2027-Q1"
+  target: 2027-Q1
   group: 10. UI & Admin Surfaces
   category: MCP & AI Integration
   feature: mcp-server-connect
   priority: SHOULD
   type: behavioral
-  value: 'A capability is built once as an agent and used by people and by other agents.'
-  description: 'Maintainer 2026-12-25: agents are building blocks; an agent may be headless and supply its results to another agent. (Lead, the detail:) (1) HEADLESS: an agent whose contract has results and no layout has no page. It is not offered among the agents to open, and stays listed for those who define agents. (2) AN AGENT IS A COMMAND, AND ITS PAGE IS HOW A HUMAN INTERACTS WITH IT (maintainer, the same day). AGENT IS A TYPE OF COMMAND beside function (maintainer, the same day; a webhook is a function, REQ-209), like a function but its answers may vary and it is expensive, and saving one is all the registering there is. A command shows both facts to its callers, whatever implements it: that its answers may vary, that it uses a model, and its usual time and cost. The Commands page lists both types together, each marked with its type and narrowed by it, and is the one place an agent is defined; its form has the parts of an agent (contract, behaviour, presentation, governance) that a function does not. The Agents section is where a person opens one, and Edit there leads to its form. An agent shares no name with another command of its domain. Its arguments are the typed ask of the agent and its output is a named result, whose rows are the rows returned; a text or an estimate is a row too, and an agent with several results is called with the name of the one wanted, the first where none is given. So an agent is called wherever a command is, by SQL, GraphQL, Cypher, REST and MCP, and by another agent, under the rules commands already have, and no second way of calling is built. An agent names the commands it uses, whatever implements them. A call is one ask and its results; the page adds the conversation, and both run the same agent. An agent is never run once for each row of a statement: as with an external command, that is refused. (3) RESULTS ARE PASSED ON AS THEY ARE: the using agent may present a result it received, or compute from it, and the figure is the one received, never retyped by a model. The result keeps the name of the agent it came from. (4) RIGHTS NEVER WIDEN: every agent in the chain runs with the rights of the person who started it, and that person needs the entitlement to each. The form names the used agents that a role entitled to this one lacks. (5) ONE BUDGET: the time, token and row limits of the start hold for the whole chain, and agents that do not depend on one another run at the same time. (6) NO CIRCLES: saving an agent that would use itself, directly or through others, is refused with the circle named. (7) FAILURE: a used agent that fails or is refused is named in the Results view, and what depended on it is shown as missing, never estimated. (8) A CHANGE TO DATA that a used agent asks for is asked of the person by the agent they started, with both named. (9) CHAT shows a used agent as one step that opens to its own steps. (10) An agent that others use cannot be deleted while they name it, a rename follows, and a change to its contract that breaks one of them is refused with that agent named. Agents, the ones they use and their results are in lineage. (11) AN IMAGE IS ONE MORE KIND OF RESULT (maintainer, the same day), beside rows, estimates and text: an agent that gives a chart as a picture names it in its contract, and it is called by its name like any other result. It is returned as one row: media type, content and a caption in words; REST can give it as the image itself by its Accept header, and MCP returns it as an image. An image comes from a command the agent uses, or is a chart Provisa draws from another result of the same answer, which the contract names, with no call to a model, so that picture and rows agree. INCLUDING ONE IS SIMPLE FOR THE AUTHOR (maintainer): in the form, an image result says where it comes from, a chart of a named result (its kind and columns, chosen as on the chart widget) or a command, and nothing is written in the instructions. The agent handles an image by its name; its bytes never pass through the model. The layout may show an image like any other result. (Amended 2026-12-25, from the maintainer''s remark that a function is open in how it is implemented and presumably, but not known, to be deterministic, while an agent is highly structured and presumably probabilistic; the rule is the lead''s:) WHETHER ANSWERS MAY VARY IS DECLARED BY THE AUTHOR AND NEVER ASSUMED. A function says that the same input gives the same answer, that it may vary, or nothing, which is shown as not declared; an agent always may vary. Nothing that depends on it, such as keeping an answer for reuse, treats not declared as the same answer. (Amended 2026-12-25, maintainer: a command carries hints such as deterministic and idempotent, as structured documentation for people and agents; the list is the lead''s:) HINTS OF A COMMAND, on functions and agents alike. DECLARED BY THE AUTHOR, each yes, no or not declared: deterministic (the same input gives the same answer), idempotent (calling it twice does no more than calling it once), reversible (what it changes can be undone) and reaches outside (it calls a service Provisa does not run). KNOWN BY PROVISA and not asked of the author: whether it reads or writes, whether it uses a model, and its usual time and cost from its own calls. They are shown on the Commands page and in the catalog, can be read in SQL, are given to an agent with the command, and go to an MCP client as the annotations MCP defines where it has one. A hint informs and grants nothing: no approval, right or limit is loosened because of one. Provisa never repeats a call that failed part way unless the command is declared idempotent. (Amended 2026-12-27, maintainer: see the REQ-2427 amendment of this date for the shipped agent on Commands, "Back to the list", the closing "How this was answered" bar, and the Chart | Table switch shown only where a chart can be drawn.) (Amended 2026-12-27, AN AGENT COMMAND HAS A CONTRACT:) Maintainer 2026-12-27: an agent command has an input and output contract, so it can be called headless, and language bindings like other commands. (1) EVERY AGENT IS CALLABLE HEADLESS: the shipped Ask your data agent is registered as a command like any defined agent and is callable on every surface, under the same entitlement checks. (2) A ROWS RESULT DECLARES ITS COLUMNS: a rows result may declare its columns and their types, and each answer is checked against them; where the columns depend on the question, as for Ask your data, the contract says they vary. (3) BINDINGS: an agent has the same Bindings tab and rules as other commands (REQ-2168, command bindings): renamed or left out per language, SQL always offered, a name clash refused naming both. (4) THE CONTRACT TAB: the agent panel''s "Results and settings" tab is named Contract and shows the inputs (the question, a typed ask, the settings a caller may pass), the result, the outputs and an example call.'
+  value: A capability is built once as an agent and used by people and by other agents.
+  description: 'Maintainer 2026-12-25: agents are building blocks; an agent may be headless and supply its results to another agent. (Lead, the detail:) (1) HEADLESS: an agent whose contract has results and no layout has no page. It is not offered among the agents to open, and stays listed for those who define agents. (2) AN AGENT IS A COMMAND, AND ITS PAGE IS HOW A HUMAN INTERACTS WITH IT (maintainer, the same day). AGENT IS A TYPE OF COMMAND beside function (maintainer, the same day; a webhook is a function, REQ-209), like a function but its answers may vary and it is expensive, and saving one is all the registering there is. A command shows both facts to its callers, whatever implements it: that its answers may vary, that it uses a model, and its usual time and cost. The Commands page lists both types together, each marked with its type and narrowed by it, and is the one place an agent is defined; its form has the parts of an agent (contract, behaviour, presentation, governance) that a function does not. The Agents section is where a person opens one, and Edit there leads to its form. An agent shares no name with another command of its domain. Its arguments are the typed ask of the agent and its output is a named result, whose rows are the rows returned; a text or an estimate is a row too, and an agent with several results is called with the name of the one wanted, the first where none is given. So an agent is called wherever a command is, by SQL, GraphQL, Cypher, REST and MCP, and by another agent, under the rules commands already have, and no second way of calling is built. An agent names the commands it uses, whatever implements them. A call is one ask and its results; the page adds the conversation, and both run the same agent. An agent is never run once for each row of a statement: as with an external command, that is refused. (3) RESULTS ARE PASSED ON AS THEY ARE: the using agent may present a result it received, or compute from it, and the figure is the one received, never retyped by a model. The result keeps the name of the agent it came from. (4) RIGHTS NEVER WIDEN: every agent in the chain runs with the rights of the person who started it, and that person needs the entitlement to each. The form names the used agents that a role entitled to this one lacks. (5) ONE BUDGET: the time, token and row limits of the start hold for the whole chain, and agents that do not depend on one another run at the same time. (6) NO CIRCLES: saving an agent that would use itself, directly or through others, is refused with the circle named. (7) FAILURE: a used agent that fails or is refused is named in the Results view, and what depended on it is shown as missing, never estimated. (8) A CHANGE TO DATA that a used agent asks for is asked of the person by the agent they started, with both named. (9) CHAT shows a used agent as one step that opens to its own steps. (10) An agent that others use cannot be deleted while they name it, a rename follows, and a change to its contract that breaks one of them is refused with that agent named. Agents, the ones they use and their results are in lineage. (11) AN IMAGE IS ONE MORE KIND OF RESULT (maintainer, the same day), beside rows, estimates and text: an agent that gives a chart as a picture names it in its contract, and it is called by its name like any other result. It is returned as one row: media type, content and a caption in words; REST can give it as the image itself by its Accept header, and MCP returns it as an image. An image comes from a command the agent uses, or is a chart Provisa draws from another result of the same answer, which the contract names, with no call to a model, so that picture and rows agree. INCLUDING ONE IS SIMPLE FOR THE AUTHOR (maintainer): in the form, an image result says where it comes from, a chart of a named result (its kind and columns, chosen as on the chart widget) or a command, and nothing is written in the instructions. The agent handles an image by its name; its bytes never pass through the model. The layout may show an image like any other result. (Amended 2026-12-25, from the maintainer''s remark that a function is open in how it is implemented and presumably, but not known, to be deterministic, while an agent is highly structured and presumably probabilistic; the rule is the lead''s:) WHETHER ANSWERS MAY VARY IS DECLARED BY THE AUTHOR AND NEVER ASSUMED. A function says that the same input gives the same answer, that it may vary, or nothing, which is shown as not declared; an agent always may vary. Nothing that depends on it, such as keeping an answer for reuse, treats not declared as the same answer. (Amended 2026-12-25, maintainer: a command carries hints such as deterministic and idempotent, as structured documentation for people and agents; the list is the lead''s:) HINTS OF A COMMAND, on functions and agents alike. DECLARED BY THE AUTHOR, each yes, no or not declared: deterministic (the same input gives the same answer), idempotent (calling it twice does no more than calling it once), reversible (what it changes can be undone) and reaches outside (it calls a service Provisa does not run). KNOWN BY PROVISA and not asked of the author: whether it reads or writes, whether it uses a model, and its usual time and cost from its own calls. They are shown on the Commands page and in the catalog, can be read in SQL, are given to an agent with the command, and go to an MCP client as the annotations MCP defines where it has one. A hint informs and grants nothing: no approval, right or limit is loosened because of one. Provisa never repeats a call that failed part way unless the command is declared idempotent. (Amended 2026-12-27, maintainer: see the REQ-2427 amendment of this date for the shipped agent on Commands, "Back to the list", the closing "How this was answered" bar, and the Chart | Table switch shown only where a chart can be drawn.) (Amended 2026-12-27, AN AGENT COMMAND HAS A CONTRACT:) Maintainer 2026-12-27: an agent command has an input and output contract, so it can be called headless, and language bindings like other commands. (1) EVERY AGENT IS CALLABLE HEADLESS: the shipped Ask your data agent is registered as a command like any defined agent and is callable on every surface, under the same entitlement checks. (2) A ROWS RESULT DECLARES ITS COLUMNS: a rows result may declare its columns and their types, and each answer is checked against them; where the columns depend on the question, as for Ask your data, the contract says they vary. (3) BINDINGS: an agent has the same Bindings tab and rules as other commands (REQ-2168, command bindings): renamed or left out per language, SQL always offered, a name clash refused naming both. (4) THE CONTRACT TAB: the agent panel''s "Results and settings" tab is named Contract and shows the inputs (the question, a typed ask, the settings a caller may pass), the result, the outputs and an example call. (Amended 2026-12-28, maintainer: record it; A USED AGENT REPORTS ITS PROGRESS) A used agent''s plan, steps and state are reported to the run the person started while it works, where before its caller kept only its answer, its results and its cost. REQ-2513 states how they are kept and watched, and Chat reads the steps of point (9) from there.'
   scenario: 'Given a headless agent, revenue_drivers, that returns a list of drivers
 
     And a profitability agent that uses it and a headless forecast agent
@@ -100873,3 +100884,133 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2179
   - REQ-2281
   - REQ-2463
+- id: REQ-2513
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-connect
+  priority: SHOULD
+  type: behavioral
+  value: A person waiting on agents that use other agents sees what each one is doing, in Provisa or in their own application, instead of a spinner.
+  description: 'Maintainer 2026-12-28 (relates to REQ-2465, REQ-2468, REQ-2471, REQ-2478, REQ-2397): "UIs built on agents of agents of agents could create richer real time views of progress"; "a separate service - keyed on the root agent"; "could be a graphql subscription - or a socket". (Claude, the detail the maintainer accepted:) (1) KEYED ON THE ROOT RUN. The run a person or a trigger starts is the root, and every agent it uses, at any depth, reports to it. The key is the run and not the agent, since one agent may be running for many people at once. (2) AN EVENT carries the root run, its own run, the run that called it, the agent, a sequence number within the root run, the time, and the trace id where the request is traced. From these a UI draws the tree. (3) THE KINDS OF EVENT are few: run started, plan, step started, step ended, progress, waiting for a person, result ready, and run finished, failed or stopped. An event may carry the time and cost used so far against the budget the chain shares (REQ-2478 point 5). (4) PROGRESS IS REPORTED, NEVER GUESSED: a count and a total (3 of 8) when the agent knows the total, and otherwise only the step it is on. No percentage is estimated. (5) EVENTS ARE ROWS OF A BUILT-IN TABLE. The same events are followed live while the run works and queried afterwards in any language Provisa speaks, whichever worker runs the agent. (6) WATCHED BY A GRAPHQL SUBSCRIPTION, limited to one root run, over the WebSocket and server-sent events that GraphQL subscriptions already have (REQ-2397). No socket format of its own is built. A subscriber may give the last sequence number it saw: it receives every event since, then follows live, with none missed or repeated between the two. (7) WHO SEES A RUN: the person who started it, by a row rule on the table, because steps may show their data. For a run started by a trigger, that is the person it acts for (REQ-2471). (8) START, WATCH, STOP: a run can be started without waiting for its answer, which returns its id at once; stopping the root stops every agent under it. Both are GraphQL mutations. (9) THE WORDS A MODEL IS WRITING ARE NOT EVENTS; they stay in the chat''s stream. Events are steps and milestones only. (10) REPORTING NEVER CHANGES A RUN: it neither slows one noticeably nor fails one. When an event could not be kept, its sequence number is missing and the viewer shows a gap; a run is never shown as finished without the event that says so. (11) KEPT FOR A SET TIME, 7 days unless an administrator changes it, then deleted. (12) SHOWN IN PROVISA by a progress widget among the agent page''s layout widgets, and in other applications by the pieces of REQ-2468. (13) TRACES ARE NOT THE MEANS: a span is exported when it ends, may be sampled out, and is meant for operators. The trace id in an event leads from a step to its trace. (14) NOT PART OF THIS, for later: agents that run outside Provisa posting events into a run, and progress sent to MCP clients as MCP''s own progress notifications.'
+  scenario: 'Given an agent that uses a second agent, which uses a third
+
+
+    When a person starts the first and subscribes to its run
+
+
+    Then events of all three arrive while they work, each naming the run that called it
+
+
+    Given a subscriber that saw event 41 and lost its connection
+
+
+    When it subscribes again after 41
+
+
+    Then it receives every later event once and in order, then follows live
+
+
+    Given a run another person started
+
+
+    When someone subscribes to it or queries its events
+
+
+    Then they receive none of them
+
+
+    Given a run with two used agents at work
+
+
+    When the person stops the root run
+
+
+    Then both stop and the run is shown as stopped
+
+
+    Given an agent that does not know how much work it has
+
+
+    Then its current step is shown and no percentage
+
+
+    Given a run that ended an hour ago
+
+
+    Then its events can be queried with SQL
+
+
+    Given an event that could not be kept
+
+
+    Then the run goes on and the viewer shows a gap'
+  related_reqs:
+  - REQ-2397
+  - REQ-2465
+  - REQ-2468
+  - REQ-2471
+  - REQ-2478
+- id: REQ-2514
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: chat-assistant-actions
+  priority: SHOULD
+  type: behavioral
+  value: A person sees at a glance what an answer rests on, corrects it where it is wrong, and the correction is kept for everyone instead of being lost in one conversation.
+  description: 'Maintainer 2026-12-28 (relates to REQ-2406, REQ-2427, REQ-2467, REQ-2468, REQ-2473). AN ANSWER SHOWS WHAT IT RESTS ON AND CAN BE CORRECTED WHERE IT STANDS, in Polly, Ask your data and every agent''s chat. (Claude, the detail the maintainer accepted:) (1) CHIPS: above the answer, a chip for each term, metric and table it used, terms and metrics first, a few shown and the rest behind a count (+10 more). A chip opens the definition in place, with a link to the object. The chips are what the statements and commands of the answer used, as recorded, and not what the model says it used. Only what the reader may see is named. (2) THE MEANING IT CHOSE: where a word of the question could be read in more than one way, or was matched to a term by meaning and not by name, one line before the figures says how it was read ("Revenue means net revenue"), with Change beside it. Where nothing was chosen there is no line. (3) CHANGE lists the other readings that were found, and lets the person type their own. Choosing one runs the question again with that meaning, for this conversation only, and changes nothing in the model. (4) THE TEACH CARD: when the person corrects an answer, changes a meaning or explains a word, the chat offers a card with the object, the old wording and the new wording, which the person may edit. It is offered and never saved or sent by itself, it can be dismissed, and a dismissed card is not offered again for the same correction in that conversation. (5) WHAT IT CAN CHANGE: a term''s definition, a synonym, a description or a new draft term first; metrics and relationships as REQ-2406 orders them. The change is made to the object itself, so every query language and every agent reads it, and is not a note kept beside it. (6) SAVE OR SEND, BY RIGHTS: a person with the right to change the object sees Save, which goes through the same checks as its form. Anyone else sees Send to the steward, which makes the request of REQ-2467. Both people also have Ask someone, which sends the card as a question to the object''s steward (REQ-2406). (7) AFTERWARDS the card says what happened: who changed what, with a link to it and Undo where the change can be undone, or that it was sent and to whom. The person hears the outcome as REQ-2467 says. (8) A RATING ALONE IS NOT ENOUGH: where an answer can be marked as inaccurate, that opens the card and asks what was wrong. (9) The chips, the line and the card are pieces of the embedding package (REQ-2468), so an application that embeds an agent has them. (10) An agent called without a page returns what it used and the meanings it chose with its result, as data, and offers no card.'
+  scenario: 'Given an answer that used the terms Store and Gross margin and one table
+
+
+    When a person reads it
+
+
+    Then a chip names each, and choosing Gross margin opens its definition
+
+
+    Given a question with the word revenue, which matches net revenue and gross revenue
+
+
+    When it is answered as net revenue
+
+
+    Then a line before the figures says so with Change beside it
+
+
+    And choosing gross revenue answers again with that meaning and changes no term
+
+
+    Given a person who may edit the term Active customer and corrects its meaning in the chat
+
+
+    Then a card shows the old and the new wording, which they may edit
+
+
+    And nothing is saved until they choose Save
+
+
+    Given a person who may not edit the term
+
+
+    Then the card offers to send it to the steward and has no Save
+
+
+    Given a table the reader may not see
+
+
+    Then no chip names it
+
+
+    Given a card the person dismissed
+
+
+    Then it is not offered again for that correction in that conversation'
+  related_reqs:
+  - REQ-2406
+  - REQ-2427
+  - REQ-2467
+  - REQ-2468
+  - REQ-2473

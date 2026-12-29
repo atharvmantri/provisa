@@ -5,11 +5,11 @@
 # found in the LICENSE file in the root directory of this source tree.
 #
 # One step of the BEAVER trial (PROTOCOL.md) on a CI runner, as beaver-trial.yml runs it:
-#   trial.sh setup | data | questions | retrieve | build <derived|assisted> | arm <raw|derived|assisted>
+#   trial.sh setup | databases | data | questions | retrieve | build <derived|assisted> | arm <raw|derived|assisted>
 #
 # The repository's logs are public and the dataset is behind a sign-in. So each step's output goes to
 # a file on the runner, never uploaded, and the log gets counts, scores and, when a step fails, its
-# exit code and the built-in name of the error, never its text.
+# exit code, the class of the error and the line of this repository that raised it (failure.py).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,14 +29,9 @@ quietly() { # quietly <name> <command...>
     echo "$name: done in $((SECONDS - began))s"
     return
   fi
-  # Only a name Python itself defines: any other word of the output could be the dataset's.
-  local kind
-  kind="$("$PY" -c 'import builtins, re, sys
-said = re.findall(r"^([A-Za-z]+)(?::|$)", open(sys.argv[1], errors="replace").read(), re.M)
-known = [w for w in said if isinstance(getattr(builtins, w, None), type)
-         and issubclass(getattr(builtins, w), BaseException)]
-print(known[-1] if known else "no built-in error named")' "$log")"
-  echo "::error::$name failed with exit code $code after $((SECONDS - began))s ($kind)"
+  local reason
+  reason="$("$PY" "$HERE/failure.py" "$log")"
+  echo "::error::$name failed with exit code $code after $((SECONDS - began))s ($reason)"
   exit 1
 }
 
@@ -48,6 +43,26 @@ case "${1:?a step}" in
     # Tools of the trial alone, in no lock file: nothing of them ships.
     quietly packages uv pip install --python "$PY" claude-agent-sdk==0.2.205 datasets==5.2.0 \
       mysql-connector-python==26.10.0 sqlparse==0.6.1
+    ;;
+  databases)
+    # Not the job's services: when a job ends GitHub prints what its services logged, and PostgreSQL
+    # logs each statement that fails, table names and all.
+    quietly start-postgres docker run -d --name beaver-postgres --shm-size=264m \
+      -e POSTGRES_PASSWORD="$PG_PASSWORD" -p "$PG_PORT:5432" postgres:16.4
+    quietly start-mysql docker run -d --name beaver-mysql \
+      -e MYSQL_ROOT_PASSWORD="$MYSQL_PASSWORD" -p "$MYSQL_PORT:3306" mysql:8.4
+    # Asked over TCP: the first start's temporary servers listen on their sockets alone.
+    ready() {
+      local tries=0
+      until docker exec beaver-postgres pg_isready -h 127.0.0.1 -U "$PG_USER" &&
+        docker exec -e MYSQL_PWD="$MYSQL_PASSWORD" beaver-mysql \
+          mysql -h 127.0.0.1 -u "$MYSQL_USER" -e 'SELECT 1'; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || return 1
+        sleep 3
+      done
+    }
+    quietly databases-ready ready
     ;;
   data)
     cd "$BEAVER"
