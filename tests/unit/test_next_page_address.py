@@ -525,3 +525,90 @@ def test_a_crate_file_where_its_index_says(monkeypatch, tmp_path, place, carried
     with pytest.raises(BundleRefused, match="holds no Cargo.toml"):
         install.fetch_crate(install.CrateCode("serde", "1.0.0"), [registry], http, tmp_path)
     assert sent == [True, carried]
+
+
+def test_a_query_keyed_sources_next_page_is_its_link_whole(hosts):
+    """A key sent in the query is not added to the address the answer gave."""
+    import asyncio
+
+    from provisa.api_source.caller import _paginate
+    from provisa.api_source.models import ApiEndpoint
+    from provisa.core.paging import PaginationConfig, PaginationType
+
+    endpoint = ApiEndpoint(
+        source_id="s",
+        path="/rows",
+        method="GET",
+        table_name="t",
+        columns=[],
+        pagination=PaginationConfig(type=PaginationType.link_header, max_pages=3),
+    )
+    _two_pages(
+        hosts,
+        httpx.Response(200, json=[1], headers={"link": f'<{AWAY[0]}/rows?p=2>; rel="next"'}),
+        httpx.Response(200, json=[2]),
+    )
+
+    async def read():
+        async with httpx.AsyncClient() as client:
+            return await _paginate(
+                client, endpoint, f"{HOME}/rows", {"key": "value-1"}, {}, None, 5.0
+            )
+
+    assert asyncio.run(read()) == [[1], [2]]
+    assert [str(r.url) for r in hosts.requests] == [
+        f"{HOME}/rows?key=value-1",
+        f"{AWAY[0]}/rows?p=2",
+    ]
+
+
+@places
+def test_an_npm_tarball_where_its_registry_says(monkeypatch, tmp_path, place, carried):
+    import base64
+    import hashlib
+
+    from provisa.core.package_registries import Resolved
+    from provisa.node import install
+
+    registry = Resolved("r", "npm", f"{HOME}/", None, "value-1", True)
+    monkeypatch.setattr(install, "unpack", lambda *_args: tmp_path)
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"x").digest()).decode()
+    dist = {"tarball": f"{place}/p/-/p-1.0.0.tgz", "integrity": integrity}
+    sent: list[bool] = []
+
+    def http(url: str, headers: dict[str, str]) -> bytes:
+        sent.append("Authorization" in headers)
+        return (
+            b"x" if ".tgz" in url else json.dumps({"versions": {"1.0.0": {"dist": dist}}}).encode()
+        )
+
+    install.fetch_npm(install.NpmCode("p", "1.0.0"), [registry], http, tmp_path)
+    assert sent == [True, carried]
+
+
+@pytest.mark.parametrize(
+    ("place", "carried"),
+    [(HOME, True), (HOME + ":443", True), (AWAY[0], False), (AWAY[1], False)],
+)
+def test_a_wheel_where_its_index_says(monkeypatch, tmp_path, place, carried):
+    import hashlib
+
+    from provisa.core.package_registries import Resolved
+    from provisa.python import install
+
+    index = Resolved("i", "pypi", f"{HOME}/simple/", None, "value-1", True)
+    monkeypatch.setattr(install, "unpack", lambda *_args: tmp_path)
+    name = "rates-1.2.0-py3-none-any.whl"
+    listed = {
+        "filename": name,
+        "url": f"{place}/files/{name}",
+        "hashes": {"sha256": hashlib.sha256(b"x").hexdigest()},
+    }
+    sent: list[bool] = []
+
+    def http(url: str, headers: dict[str, str]) -> bytes:
+        sent.append("Authorization" in headers)
+        return b"x" if url.endswith(".whl") else json.dumps({"files": [listed]}).encode()
+
+    install.fetch_wheel(install.PypiCode("rates", "1.2.0"), [index], http, tmp_path)
+    assert sent == [True, carried]
