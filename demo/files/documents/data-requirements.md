@@ -40,6 +40,6 @@ Enter the visit on the day it happens, with the reason in a short phrase such as
 
 ## Staff Records
 
-Personnel records live with the shelter. An employee record needs a legal name, a hire date, a department and contact details. The hire date sets seniority, and the department limits which breeds the person can be given.
+Personnel records live with the shelter. An employee record needs a legal name, a Social Security number, a hire date, a department and contact details. The hire date sets seniority, and the department limits which breeds the person can be given.
 
-Contact details include a Social Security number, which makes the whole field restricted. If a report needs to say who was on duty, the employee's name and department are enough.
+The Social Security number identifies the employee on payroll and is restricted. If a report needs to say who was on duty, the employee's name and department are enough.

@@ -50,30 +50,6 @@ jobs:
       PG_PORT: "15432"
       PG_USER: postgres
       PG_PASSWORD: beaver-trial
-    services:
-      postgres:
-        image: postgres:16.4
-        env:
-          POSTGRES_PASSWORD: beaver-trial
-        ports:
-          - 15432:5432
-        options: >-
-          --shm-size=264m
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: beaver-trial
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pbeaver-trial"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -82,6 +58,8 @@ jobs:
           cache: "true"
       - name: BEAVER's own method, patched
         run: bash bench/beaver/trial.sh setup
+      - name: Start the databases
+        run: bash bench/beaver/trial.sh databases
       - name: Load the databases
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
