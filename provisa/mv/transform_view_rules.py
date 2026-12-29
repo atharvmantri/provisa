@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -48,11 +49,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
-from provisa.compiler.cte_utils import is_a_group, physical_tables
+from provisa.compiler.cte_utils import cte_in_scope, is_a_group, physical_tables
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
 from provisa.core.read_refusal import ReadRefused
+from provisa.mv.item_columns import gives_one_column
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
@@ -104,15 +106,48 @@ def rule_columns(rule: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateIm
     return {c.name for c in rule.find_all(exp.Column) if _top_scope(c)}
 
 
+#: The aggregates of the engines and sources that the parser knows by their name only.
+_AGGREGATES_BY_NAME = frozenset(
+    """
+    approx_most_frequent approx_percentile approx_set arbitrary arg_max_null arg_max_nulls_last
+    arg_min_null arg_min_nulls_last bitstring_agg checksum collect_list collect_set combine_aggr
+    count_star decimal_average entropy every favg fsum geometric_mean group_concat grouparray
+    groupuniqarray histogram histogram_exact json_agg json_agg_strict json_arrayagg
+    json_group_array json_group_object json_object_agg json_object_agg_strict
+    json_object_agg_unique json_object_agg_unique_strict jsonb_agg jsonb_agg_strict
+    jsonb_group_array jsonb_group_object jsonb_object_agg jsonb_object_agg_strict
+    jsonb_object_agg_unique jsonb_object_agg_unique_strict kahan_sum kurtosis_pop list listagg
+    lttb mad map_agg map_union mean multimap_agg numeric_histogram product quantile_cont
+    quantile_disc range_agg range_intersect_agg reduce_agg reservoir_quantile sem set_agg
+    st_collect st_union sum_no_overflow sumkahan total uniq variant_group_object wavg
+    weighted_avg xmlagg
+    """.split()
+)
+
+
+def _reads_other_rows(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` gives a value of rows beside its own: an aggregate or a window. A window
+    over a function known by its name only is one; ROW_NUMBER's gives a row's place, and no value
+    of another. An aggregate the parser does not know is told by its form or by its name."""
+    if isinstance(node, exp.Window):
+        return not isinstance(node.this, exp.RowNumber)
+    if isinstance(node, exp.Anonymous):
+        return node.name.lower() in _AGGREGATES_BY_NAME or any(
+            isinstance(given, (exp.Order, exp.Distinct)) for given in node.expressions
+        )
+    return isinstance(node, (exp.AggFunc, exp.List, exp.Filter, exp.WithinGroup))
+
+
 def _projection(select: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether each row of ``select`` is one row of its inputs: a stored row then carries the
     input values a row rule reads. An aggregate, a DISTINCT or a set operation folds input rows
-    together, so no input value belongs to its output row."""
+    together, so no input value belongs to its output row, and a window gives it the values of
+    others (:func:`_reads_other_rows`)."""
     if not isinstance(select, exp.Select):
         return False
     if select.args.get("group") or select.args.get("having") or select.args.get("distinct"):
         return False
-    return not any(e.find(exp.AggFunc) for e in select.expressions)
+    return not any(_reads_other_rows(node) for e in select.expressions for node in e.walk())
 
 
 def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -124,20 +159,86 @@ def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportP
 def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str, int]]:
     """(alias, table id) of each registered table the definition's rows are rows of: a table its
     own FROM or a join reads, when it is a projection (:func:`_projection`). A table read anywhere
-    else -- inside a derived table, a subquery, another view -- is none of these."""
+    else -- inside a derived table, a subquery, another view -- is none of these, nor is one a
+    PIVOT or an UNPIVOT reshapes: its rows and columns are not the table's (REQ-039, amended
+    2026-12-26), so a rule on it is held by none of the definition's outputs. Nor is one whose
+    alias names its columns anew: a column the rule names is another there."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
     select = parsed_view(definition)
     if not _projection(select):
         return []
     assert isinstance(select, exp.Select)  # _projection admits only a SELECT
+    if any(j.args.get("pivots") for j in select.args.get("joins") or []):
+        return []  # what the join gives is reshaped, every relation of it
     found: list[tuple[str, int]] = []
     for relation in _relations(select):
-        if not isinstance(relation, exp.Table):
+        if not isinstance(relation, exp.Table) or relation.args.get("pivots"):
+            continue
+        if _named_columns(relation):
             continue
         table_id = table_id_of(relation, table_map)
         if table_id is not None:
             found.append((relation.alias_or_name, table_id))
+    return found
+
+
+def reshaped_tables(
+    definition: str,
+    table_map: Mapping[str, int],
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+) -> set[int]:
+    """Every registered table whose rows a PIVOT or an UNPIVOT reshapes in ``definition`` or in a
+    view it reads, at any depth: what the FROM item it turns reads (:func:`tables_read`), a CTE it
+    names read through the CTE's body, and all a join it turns reads. No output of the definition
+    is a column of such a table as it is, so no row rule on one is read through it (REQ-039,
+    amended 2026-12-26)."""
+    from provisa.mv.view_read import view_names  # noqa: PLC0415
+
+    names = view_names(views, table_map)
+    found: set[int] = set()
+    pending, seen = [definition], set()
+    while pending:
+        tree = parsed_view(pending.pop())
+        for table in physical_tables(tree):
+            if (view := view_of(table, views, names)) is not None and view not in seen:
+                seen.add(view)
+                pending.append(views[view])
+        for pivot in tree.find_all(exp.Pivot):
+            if pivot.arg_key != "pivots":
+                continue  # a PIVOT standing as a statement is refused (served_statements)
+            found |= tables_read(_turned_read(pivot), table_map, views, commands)
+    return found
+
+
+def _turned_read(pivot: exp.Pivot) -> str:
+    """A statement reading what ``pivot`` turns: the FROM item it follows, or the whole SELECT of
+    a join it follows, under every WITH around it, so a CTE it names is read through its body."""
+    turned = pivot.parent
+    assert turned is not None  # a PIVOT after a relation stands on it
+    if isinstance(turned, exp.Join):
+        select = turned.find_ancestor(exp.Select)
+        assert select is not None  # a join stands in a SELECT
+        read = select.copy()
+    else:
+        read = exp.select("*").from_(turned.copy())
+    ctes = [
+        cte.copy()
+        for scope in _ancestors(turned)
+        if (around := scope.args.get("with_")) is not None
+        for cte in around.expressions
+    ]
+    if ctes:
+        read.set("with_", exp.With(expressions=ctes))
+    return read.sql(dialect="postgres")
+
+
+def _ancestors(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    found: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    while node.parent is not None:
+        node = node.parent
+        found.append(node)
     return found
 
 
@@ -1070,17 +1171,16 @@ class _Lineage:
             for window in select.args["windows"]:  # an item may name one: OVER w
                 for held in window.iter_expressions():
                     lineage |= self._value(held, scope, ctes)
-        if isinstance(item, exp.Anonymous) and item.name.lower() in self.transforms:
+        if (names := _transformed(item, self.transforms)) is not None:
             # REQ-2131: a transform's call stands for its output columns, each computed from all
             # of its inputs.
             lineage = lineage.union(*(self._value(e, scope, ctes) for e in item.expressions))
-            columns = self.transforms[item.name.lower()]["output_columns"]
-            return _Relation(tuple(_Output(c["name"], lineage) for c in columns))
+            return _Relation(tuple(_Output(name, lineage) for name in names))
         if (starred := self._starred(item, scope, ctes)) is not None:
             return starred
         lineage |= self._value(item, scope, ctes)
-        if item.is_star or item.find(*_MANY_COLUMNS) is not None:
-            return _open(lineage)
+        if not gives_one_column(item):
+            return _open(lineage, _said(item) if isinstance(item, exp.Alias) else "")
         certain = isinstance(item, (exp.Alias, exp.Column))
         return _Relation((_Output(_said(item), lineage, certain),))
 
@@ -1232,8 +1332,40 @@ _CLAUSES = ("distinct", "group", "windows", "order", "limit", "offset")
 #: How often a recursive query's columns are followed through it before they are taken to derive
 #: from everything it reads.
 _ROUNDS = 50
-#: The expressions one select item of which may be several columns, of names not known.
-_MANY_COLUMNS = (exp.Columns, exp.Explode, exp.Unnest, exp.Aliases)
+
+
+def _transformed(
+    item: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Mapping[str, dict],
+) -> list[str] | None:
+    """The names of the output columns the select item ``item`` stands for as the call of one of
+    the column ``transforms`` (by lower-cased name, REQ-2131); None for any other item."""
+    if not isinstance(item, exp.Anonymous) or item.name.lower() not in transforms:
+        return None
+    if not all(gives_one_column(given) for given in item.expressions):
+        return None  # it is given other columns than those its outputs are counted from
+    return [c["name"] for c in transforms[item.name.lower()]["output_columns"]]
+
+
+def _names_of_items(
+    select: exp.Select,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Mapping[str, dict],
+) -> list[tuple[exp.Expr, list[str]]] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Each select item of ``select`` that is no star with the names of the columns it gives; None
+    where one is not known to be just those: a store gives a name two outputs share to the first,
+    so no output is then known to be stored under its own."""
+    lowered = {name.lower(): transform for name, transform in transforms.items()}
+    found: list[tuple[exp.Expr, list[str]]] = []  # pyright: ignore[reportPrivateImportUsage]
+    for item in select.expressions:
+        if item.is_star:
+            continue
+        names = _transformed(item, lowered)
+        if names is None:
+            if not gives_one_column(item):
+                return None
+            names = [_said(item)]
+        found.append((item, names))
+    return found
 
 
 def _named_too(
@@ -1321,7 +1453,20 @@ def tables_read(
     it reads (each view's own table among them: its rules hold on its rows) and as the tables a
     code command it calls is given (REQ-2249). A view among ``owned`` is its own table alone: what
     it reads is the system's (REQ-2282). A CTE is none of them, whatever it is named."""
-    from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
+    return set(table_reads(definition, table_map, views, commands, owned))
+
+
+def table_reads(
+    definition: str,
+    table_map: Mapping[str, int],
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    owned: Collection[str] = (),
+) -> Counter[int]:
+    """How many times ``definition`` reads each table :func:`tables_read` names: each reference to
+    it, each reference inside a view it reads (once for each read of the view) and each call of a
+    command it is given to. What a CTE's body reads is read once for each reference to the CTE
+    (:func:`_times_read`)."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
@@ -1330,30 +1475,69 @@ def tables_read(
 
     lowered = {name.lower(): command for name, command in commands.items()}
     names = view_names(views, table_map)
-    found: set[int] = set()
-    pending, seen = [definition], set()
-    while pending:
-        tables = physical_tables(parsed_view(pending.pop()))
+    of_view: dict[str, Counter[int]] = {}
+
+    def reads(sql: str, within: frozenset[str]) -> Counter[int]:
+        found: Counter[int] = Counter()
+        tables = _times_read(parsed_view(sql))
         while tables:
-            table = tables.pop()
+            table, times = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
-                tables += command_table_arguments(table, command)
+                tables += [(given, times) for given in command_table_arguments(table, command)]
             elif (view := view_of(table, views, names)) is not None:
-                if view not in seen:
-                    seen.add(view)
-                    if view not in owned:
-                        pending.append(views[view])
-                    if (own := view_table_id(view, table_map)) is not None:
-                        found.add(own)
+                if (own := view_table_id(view, table_map)) is not None:
+                    found[own] += times
+                if view in owned or view in within:
+                    continue
+                if view not in of_view:
+                    of_view[view] = reads(views[view], within | {view})
+                found.update({t: n * times for t, n in of_view[view].items()})
             elif (table_id := table_id_of(table, table_map)) is not None:
-                found.add(table_id)
-    return found
+                found[table_id] += times
+        return found
+
+    return reads(definition, frozenset())
+
+
+def _times_read(tree: exp.Expr) -> list[tuple[exp.Table, int]]:  # pyright: ignore[reportPrivateImportUsage]
+    """Each reference of ``tree`` to a relation that is no CTE, with how many times it is read:
+    one in a CTE's body, once for each time the CTE is, through the CTEs that read it too. A
+    recursive CTE's read of itself is one more, and a body nothing reads counts as written, once."""
+    readers: dict[int, list[exp.Table]] = {}
+    for table in tree.find_all(exp.Table):
+        if (cte := cte_in_scope(table)) is not None:
+            readers.setdefault(id(cte), []).append(table)
+    counted: dict[int, int] = {}
+
+    def times(table: exp.Table) -> int:
+        cte = table.find_ancestor(exp.CTE)
+        if cte is None:
+            return 1
+        if id(cte) not in counted:
+            counted[id(cte)] = 1  # what its own body's read of it counts
+            counted[id(cte)] = max(1, sum(times(r) for r in readers.get(id(cte), [])))
+        return counted[id(cte)]
+
+    return [(table, times(table)) for table in physical_tables(tree)]
 
 
 def _named_columns(relation: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether the alias of a FROM item names its columns."""
     alias = relation.args.get("alias")
     return isinstance(alias, exp.TableAlias) and bool(alias.args.get("columns"))
+
+
+def _of_a_relation(
+    star: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    relations: Iterable[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+) -> bool:
+    """Whether the item ``star`` stands for the columns of ``relations``, or of one of them, and
+    not for the fields of a column."""
+    if isinstance(star, exp.Star):
+        return True
+    if not isinstance(star, exp.Column) or star.args.get("db") is not None:
+        return False
+    return any(_key(r.alias_or_name) == _key(star.table) for r in relations)
 
 
 def stored_beside(
@@ -1363,6 +1547,7 @@ def stored_beside(
     gov: "GovernanceContext",
     views: Mapping[str, str],
     commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
 ) -> str | None:
     """The output of ``definition`` that holds, in each stored row, ``column`` of the very row of
     table ``table_id`` the rest of the stored row was made from; None when none is known to. It is
@@ -1388,9 +1573,21 @@ def stored_beside(
     select = parsed_view(definition)
     if len(rows_of) != 1 or any(select.find_all(exp.Window)):
         return None
-    relations = _relations(select) if isinstance(select, exp.Select) else []
+    if any(
+        star.args.get("rename") or star.args.get("replace") for star in select.find_all(exp.Star)
+    ):
+        return None  # it gives a column's name to another, or to a computed value
+    assert isinstance(select, exp.Select)  # rule_inputs finds a row's table in no other
+    named = _names_of_items(select, transforms)
+    if named is None:
+        return None
+    relations = _relations(select)
     for table in select.find_all(exp.Table):
-        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        own = (
+            any(table is r for r in relations)
+            and not table.args.get("pivots")
+            and table_id_of(table, gov.table_map) == table_id
+        )
         read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
         if not own and table_id in tables_read(read, gov.table_map, views, commands):
             return None
@@ -1401,12 +1598,19 @@ def stored_beside(
             return column if given.get(column, column) == column else None
         return next((said for said, c in given.items() if c == column), None)
     starred: set[str] | None = set()  # the names a star gives another column by; None: not told
-    if any(item.is_star for item in select.expressions):
+    stars = [item for item in select.expressions if item.is_star]
+    if not all(_of_a_relation(star, relations) for star in stars):
+        return None
+    if stars:
         for relation in relations:
             other = (
                 table_id_of(relation, gov.table_map) if isinstance(relation, exp.Table) else None
             )
-            renamed_or_more = _named_columns(relation) or relation.args.get("joins")
+            renamed_or_more = (
+                _named_columns(relation)
+                or relation.args.get("joins")
+                or relation.args.get("pivots")
+            )
             if other is None or starred is None or other in view_ids or renamed_or_more:
                 starred = None
                 continue
@@ -1424,7 +1628,7 @@ def stored_beside(
             found.append(_said(item))
     if starred is None:
         return None
-    said = [_key(_said(item)) for item in select.expressions]
+    said = [_key(name) for _, names in named for name in names]
     return next(
         (n for n in found if said.count(_key(n)) == 1 and _key(n) not in starred),
         None,
@@ -1711,6 +1915,7 @@ def _named_rows(
     gov: "GovernanceContext",
     views: Mapping[str, str],
     commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
     history: bool,
 ) -> _Named | None:
     """:class:`_Named` of the hub ``table_id``; None where the stored rows cannot tell whose name
@@ -1725,7 +1930,11 @@ def _named_rows(
         return None
     relations = _relations(select)
     for table in select.find_all(exp.Table):
-        own = any(table is r for r in relations) and table_id_of(table, gov.table_map) == table_id
+        own = (
+            any(table is r for r in relations)
+            and not table.args.get("pivots")
+            and table_id_of(table, gov.table_map) == table_id
+        )
         read = exp.select("*").from_(table.copy()).sql(dialect="postgres")
         if not own and table_id in tables_read(read, gov.table_map, views, commands):
             return None
@@ -1751,7 +1960,7 @@ def _named_rows(
             chosen = True
     if not history:
         return _Named(tuple(rule_input(a, NAMED_BY) for a in aliases), chosen)
-    beside = stored_beside(definition, table_id, NAMED_BY, gov, views, commands)
+    beside = stored_beside(definition, table_id, NAMED_BY, gov, views, commands, transforms)
     return None if beside is None else _Named((beside,), chosen)
 
 
@@ -1769,6 +1978,7 @@ def _reader_filter(
     """The reader's row ``rule`` on the input read as ``alias``, read over the stored table
     (under ``held``)'s kept columns of it: each the kept input column (:func:`rule_input`), or
     the stored column ``kept_as`` names for it."""
+    from provisa.compiler.governed_relation import mark_read_now  # noqa: PLC0415
     from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
 
     refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
@@ -1778,7 +1988,7 @@ def _reader_filter(
         if _top_scope(column):
             stored = rule_input(alias, column.name) if kept_as is None else kept_as[column.name]
             column.replace(exp.column(stored, table=held, quoted=True))
-    return pred
+    return mark_read_now(pred)  # REQ-1893
 
 
 def command_inputs(
@@ -1835,6 +2045,122 @@ def view_keys(
     return found
 
 
+def _names_given(
+    relation: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov: "GovernanceContext",
+    commands: Mapping[str, dict],
+) -> list[str] | None:
+    """The names of the columns a FROM item gives that calls one of ``commands`` or reads a
+    registered table as it is; None for any other."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import stored_view_names  # noqa: PLC0415
+    from provisa.core.models import queried_name  # noqa: PLC0415
+
+    if not isinstance(relation, exp.Table) or _named_columns(relation):
+        return None
+    if relation.args.get("pivots") or relation.args.get("joins"):
+        return None
+    if (command := _command_of(relation, commands)) is not None:
+        return [queried_name(c) for c in command.get("output_columns") or []]
+    table_id = table_id_of(relation, gov.table_map)
+    return None if table_id is None else list(stored_view_names(gov, table_id))
+
+
+def _given_to_keyed_call(
+    definition: str,
+    key: str,
+    gov: "GovernanceContext",
+    commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
+) -> set[int]:
+    """The registered tables given to the call of a code command whose column the output ``key``
+    of ``definition`` is, in each row the column of the very row of the call the rest of the row
+    was made from: only then does a filter on ``key`` hold the call's rows. The call is a FROM
+    item of the definition itself, a projection (:func:`_projection`), and ``key`` is a column of
+    it, or one an inner join or the WHERE keeps equal to a column of it. None (the empty set)
+    where that is not told."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
+
+    select = parsed_view(definition)
+    if not _projection(select):
+        return set()
+    assert isinstance(select, exp.Select)  # _projection admits only a SELECT
+    joins = select.args.get("joins") or []
+    if any(j.args.get("pivots") for j in joins):
+        return set()  # what the join gives is reshaped, every relation of it
+    named_items = _names_of_items(select, transforms)
+    if named_items is None:
+        return set()
+    lowered = {name.lower(): command for name, command in commands.items()}
+    relations = _relations(select)
+
+    def read_of(column: exp.Expr) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The FROM item ``column`` is read of."""
+        if not isinstance(column, exp.Column):
+            return None
+        if column.table:
+            found = [r for r in relations if _key(r.alias_or_name) == _key(column.table)]
+        elif len(relations) == 1:
+            found = relations
+        else:
+            named = _key(column.name)
+            found = [
+                r for r in relations
+                if named in {_key(n) for n in _names_given(r, gov, lowered) or ()}
+            ]  # fmt: skip
+        return found[0] if len(found) == 1 else None
+
+    outputs = [(name, item.unalias()) for item, names in named_items for name in names]
+    for item in select.expressions:
+        if not item.is_star:
+            continue
+        star = item.this if isinstance(item, exp.Column) else item
+        if any(star.args.values()):
+            return set()  # it leaves out, replaces or renames columns
+        for relation in relations if star is item else [read_of(item)]:
+            names = None if relation is None else _names_given(relation, gov, lowered)
+            if relation is None or names is None:
+                return set()
+            outputs += [
+                (n, exp.column(n, table=relation.alias_or_name, quoted=True)) for n in names
+            ]
+    keyed = [value for name, value in outputs if _key(name) == _key(key)]
+    if len(keyed) != 1 or not isinstance(keyed[0], exp.Column):
+        return set()
+
+    held = [select.args["where"].this] if select.args.get("where") else []
+    held += [
+        j.args["on"]
+        for j in joins
+        if j.args.get("on")
+        and not (j.args.get("side") or j.args.get("method"))
+        and (j.args.get("kind") or "INNER").upper() == "INNER"
+    ]
+    same: list[exp.Expr] = [keyed[0]]  # pyright: ignore[reportPrivateImportUsage]
+    for condition in held:
+        plain = condition.unnest()
+        for test in plain.flatten() if isinstance(plain, exp.And) else [plain]:
+            if not isinstance(test, exp.EQ):
+                continue
+            for side, other in ((test.this, test.expression), (test.expression, test.this)):
+                if (
+                    isinstance(side, exp.Column)
+                    and _key(side.name) == _key(keyed[0].name)
+                    and (of := read_of(side)) is not None
+                    and of is read_of(keyed[0])
+                ):
+                    same.append(other)
+    for column in same:
+        call = read_of(column)
+        if not isinstance(call, exp.Table) or call.args.get("pivots"):
+            continue
+        if (command := _command_of(call, lowered)) is not None:
+            ids = (table_id_of(t, gov.table_map) for t in command_table_arguments(call, command))
+            return {table_id for table_id in ids if table_id is not None}
+    return set()
+
+
 def _related_filter(
     rule: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     name: str,
@@ -1847,6 +2173,7 @@ def _related_filter(
     """EXISTS a row of the table ``name`` under the reader's ``rule`` whose ``input_column`` is
     the stored row's ``view_column``: the reader's rule on that input, held through its
     relationship to the view."""
+    from provisa.compiler.governed_relation import mark_read_now  # noqa: PLC0415
     from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
 
     refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
@@ -1865,7 +2192,7 @@ def _related_filter(
         .from_(exp.to_table(name, dialect="postgres").as_(inner))
         .where(exp.and_(joined, pred))
     )
-    return exp.Exists(this=read)
+    return mark_read_now(exp.Exists(this=read))  # REQ-1893
 
 
 def _table_name(table_id: int, gov: "GovernanceContext") -> str:
@@ -1969,8 +2296,20 @@ def reader_rows(
     # A history keeps no input column beside the view's own (``history``).
     kept = [] if history else kept_inputs(definition, gov.table_map, roles_rules(state))
     kept_set = {(alias, column) for alias, _, column in kept}
+    reshaped = sorted(
+        t
+        for t in reshaped_tables(definition, gov.table_map, views, commands) - whole
+        if t in gov.rls_rules
+    )
+    if reshaped:
+        raise RowRuleUnheld(
+            f"[V003] This role's row rule on table {_table_name(reshaped[0], gov)!r} cannot "
+            f"filter view {view!r}: the view reshapes its rows with a PIVOT or an UNPIVOT"
+        )
     filters: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
-    filtered: set[int] = set()
+    # Each read of a table its rule filters, counted: a table read beside it a second time (a
+    # derived table, a LATERAL, a CTE, a view) is read unfiltered there.
+    filtered: Counter[int] = Counter()
     for alias, table_id in rule_inputs(definition, gov.table_map):
         rule = gov.rls_rules.get(table_id)
         if rule is None:
@@ -1978,11 +2317,11 @@ def reader_rows(
         columns = sorted(rule_columns(rule))
         if history:
             beside = {
-                c: stored_beside(definition, table_id, c, gov, views, commands) for c in columns
+                c: stored_beside(definition, table_id, c, gov, views, commands, transforms)
+                for c in columns
             }
             lacking = [c for c, output in beside.items() if output is None]
             if lacking and table_id in whole:
-                filtered.add(table_id)
                 continue
             if lacking:
                 raise RowRuleUnheld(
@@ -1991,7 +2330,7 @@ def reader_rows(
                 )
             kept_as = {c: output for c, output in beside.items() if output is not None}
             filters.append(_reader_filter(rule, alias, table_id, held, gov, kept_as))
-            filtered.add(table_id)
+            filtered[table_id] += 1
             continue
         missing = [c for c in columns if (alias, c) not in kept_set]
         if missing:
@@ -2002,7 +2341,7 @@ def reader_rows(
         if stored is None or any(rule_input(alias, c) not in stored for c in columns):
             raise ViewAwaitsRuleRebuild(view)
         filters.append(_reader_filter(rule, alias, table_id, held, gov))
-        filtered.add(table_id)
+        filtered[table_id] += 1
     grouped = _grouped(definition, gov) if history else None
     if grouped is not None and grouped.table_id not in whole:
         rule = gov.rls_rules.get(grouped.table_id)
@@ -2027,7 +2366,7 @@ def reader_rows(
             filters.append(
                 _reader_filter(rule, grouped.alias, grouped.table_id, held, gov, kept_as)
             )
-            filtered.add(grouped.table_id)
+            filtered[grouped.table_id] += 1
     given = command_inputs(definition, gov.table_map, commands)
     keys = view_keys(view_table_id, given, state.relationships)
     for table_id, (name, input_column, view_column) in sorted(keys.items()):
@@ -2038,13 +2377,17 @@ def reader_rows(
             filters.append(
                 _related_filter(rule, name, table_id, input_column, view_column, held, gov)
             )
-            filtered.add(table_id)
-    inputs = tables_read(definition, gov.table_map, views, commands)
+            # One relationship ties one read the command is given to the view's key, where the
+            # key is that call's column.
+            if table_id in _given_to_keyed_call(definition, view_column, gov, commands, transforms):
+                filtered[table_id] += 1
+    reads = table_reads(definition, gov.table_map, views, commands)
+    inputs = set(reads)
     named: dict[int, _Named] = {}
     for table_id in sorted(inputs - whole):
         if not held_names(gov, table_id):
             continue
-        rows = _named_rows(definition, table_id, gov, views, commands, history)
+        rows = _named_rows(definition, table_id, gov, views, commands, transforms, history)
         rule = next(
             (r for (tid, _), (r, _) in gov.masking_rules.items()
              if tid == table_id and r.only_from is not None),
@@ -2069,12 +2412,16 @@ def reader_rows(
                 else exp.false()
                 for source in rows.sources
             ]
-    for table_id in sorted(inputs - filtered - whole):
-        if table_id in gov.rls_rules:
+    for table_id in sorted(inputs - whole):
+        if table_id in gov.rls_rules and reads[table_id] > filtered[table_id]:
             raise PermissionError(
                 f"[V003] This role's row rule on table {_table_name(table_id, gov)!r} cannot "
                 f"filter view {view!r}: "
-                "its stored rows carry no values of that table's columns"
+                + (
+                    "it reads that table again where its stored rows carry no values of its columns"
+                    if filtered[table_id]
+                    else "its stored rows carry no values of that table's columns"
+                )
             )
 
     if history:
@@ -2162,7 +2509,7 @@ def reader_rows(
                 # REQ-2281: the mask is chosen by the row's source, a column beside the masked one.
                 assert rule.source_column is not None
                 beside = stored_beside(
-                    definition, table_id, rule.source_column, gov, views, commands
+                    definition, table_id, rule.source_column, gov, views, commands, transforms
                 )
                 if beside is None:
                     raise PermissionError(

@@ -110,20 +110,26 @@ pub fn graphql_aggregate(batches: &[Batch], spec: &[Col], agg_alias: &str) -> Re
     Ok(out)
 }
 
+/// The nesting level a row of a REST answer is written at.
+pub const REST_DEPTH: usize = 3;
+
+/// REST: an aggregate's answer, the object its columns make under `agg_alias`.
+pub fn rest_aggregate(batches: &[Batch], spec: &[Col], agg_alias: &str, out: &mut Vec<u8>) -> Res<()> {
+    let (t, _, inner) = nest::aggregate(batches, spec, agg_alias)?;
+    t.write_obj(inner, out, 2)
+}
+
 /// REST: `{"data": rows}` (rows and group-by), or `{"data": aggregate}`.
 pub fn rest(batches: &[Batch], spec: &[Col], agg_alias: Option<&str>) -> Res<(Vec<u8>, Written)> {
     let mut out = Vec::new();
     let mut w = Written::default();
     out.extend_from_slice(b"{\"data\":");
     match agg_alias {
-        Some(alias) => {
-            let (t, _, inner) = nest::aggregate(batches, spec, alias)?;
-            t.write_obj(inner, &mut out, 2)?;
-        }
+        Some(alias) => rest_aggregate(batches, spec, alias, &mut out)?,
         None => {
             let p = nest::plan(spec);
             out.push(b'[');
-            w = rows_into(batches, &p, None, 3, &mut out)?;
+            w = rows_into(batches, &p, None, REST_DEPTH, &mut out)?;
             out.push(b']');
         }
     }

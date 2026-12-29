@@ -164,22 +164,24 @@ async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
                 # REQ-2281 (amended 2026-12-14): a source its rows name that no column is known
                 # for names no table.
                 "value_sources": [{"ref": "gone.name", "table_id": None, "column_name": None}],
-            }
+            },
+            {
+                # REQ-2282 (amended 2026-12-27): an entity with no grounding, its names found in
+                # a text scanned now and in one scanned no more.
+                "name": "company",
+                "term_id": 8,
+                "alias_lists": [],
+                "value_sources": [
+                    {"ref": "text:found", "table_id": 6, "column_name": "body"},
+                    {"ref": "text:found", "table_id": 9, "column_name": "body"},
+                ],
+            },
         ],
         [
             _source(1, "crm", "name"),
             _source(2, "crm", "alias"),
             _source(3, "billing", "attribute", {"table_id": 4}),
         ],
-        [
-            {
-                "name": "company",
-                "term_id": 8,
-                # A text scanned no more, that names of it were found in.
-                "value_sources": [{"ref": "text:found", "table_id": 9, "column_name": "body"}],
-            }
-        ],
-        [6],
         # REQ-2281 (amended 2026-12-01): each entity view by its registration's id.
         {
             (HUB, "party"): 101,
@@ -811,7 +813,13 @@ async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted
 
 async def test_found_names_are_counted_for_a_reader_who_is_no_steward(found_names):
     out = await _found("entity_reader")
-    assert out == {"can_decide": False, "choices": {}, "values": [], "hidden_count": 1}
+    assert out == {
+        "can_decide": False,
+        "choices": {},
+        "undecided": [],
+        "values": [],
+        "hidden_count": 1,
+    }
 
 
 def _exclusion(raw: str | None) -> dict:
@@ -963,6 +971,9 @@ async def _folding() -> list:
         read.append(sql)
         return []
 
+    async def built(_state, _kind) -> set[str]:
+        return {"party"}
+
     weighed: list[list[str]] = []
 
     async def name_weights(_name, _domains, names):
@@ -971,6 +982,7 @@ async def _folding() -> list:
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(_entity_rows, "_governed", governed)
+        patched.setattr(entity_tools, "_built", built)
         await _entity_rows.find_rows(appmod.state.model_db, "party", "ober", "entity_steward")
         searched = read.copy()
         await _entity_rows.find_rows(appmod.state.model_db, "party", "nobody", "entity_steward")

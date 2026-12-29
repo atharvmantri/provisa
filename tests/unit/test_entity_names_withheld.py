@@ -125,7 +125,7 @@ def _state(masks: dict | None = None) -> RoleState:
         for tid, d, t in ((_CUSTOMERS, "crm", "customers"), (_ACCOUNTS, "billing", "accounts"))
     ]  # fmt: skip
     entity = {"name": "party", "alias_lists": [], "value_sources": []}
-    inputs = held_inputs([entity], declared, [], [], _IDS, tables, {})
+    inputs = held_inputs([entity], declared, _IDS, tables, {})
     own = [
         {"role_id": "ruled", "table_id": _HUB, "domain_id": None, "right": "R",
          "filter_expr": sqlglot.parse_one("retired = 'false'", read="postgres")},

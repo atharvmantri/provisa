@@ -954,7 +954,7 @@ def test_a_star_beside_a_column_gives_the_columns_of_every_table_joined(monkeypa
         monkeypatch.setattr(stage2, name, does)
     gov = SimpleNamespace(table_map={"s.dept": 1, "s.other": 2, "s.wider": 3})
     definition = f"SELECT *, d.title AS label FROM s.dept d JOIN {joined}"
-    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}) == held
+    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}, {}) == held
 
 
 @pytest.mark.parametrize(

@@ -14,8 +14,10 @@
 import { Alert, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { furtherValues } from "../../api/agents";
+import { shownOnly } from "../../components/agent-widgets/pageValues";
 import { AgentBlocks, askedWithin, useSuggestions } from "./AgentBlocks";
 import { sampleVersion } from "./agentDraft";
+import { openingTyped } from "./agentPage";
 import type { Drawn, useDrawnPage } from "./useDrawnPage";
 
 /** The blocks of the drawn page, with sample results and the questions it would start from. */
@@ -32,19 +34,23 @@ function LivePage({ drawn }: { drawn: Drawn }) {
     drawn.page.layout,
     askedWithin({ offer, page: drawn.page, domains: null }),
   );
+  const ask = furtherValues(drawn.page, drawn.contract);
   return (
     <AgentBlocks
       blocks={drawn.page.layout}
       of={{
         offer,
         page: drawn.page,
-        ask: furtherValues(drawn.page, drawn.contract),
+        ask,
         version: sampleVersion(drawn.contract, t("agents.sample")),
         made: { question: t("agents.sampleQuestion"), plan: undefined },
         changed: new Set(),
         onSeen: () => {},
         held: true,
         onAsk: () => {},
+        typed: openingTyped(ask, null),
+        onTyped: () => {},
+        charts: null,
         onSetting: () => {},
         domains: null,
         onDomains: () => {},
@@ -54,6 +60,7 @@ function LivePage({ drawn }: { drawn: Drawn }) {
           </Text>
         ),
         suggestions,
+        ...shownOnly(drawn.page.layout),
       }}
     />
   );

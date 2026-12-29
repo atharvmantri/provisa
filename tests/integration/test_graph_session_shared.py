@@ -345,7 +345,8 @@ def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(s
 
 def _http_values(boot, statement: str) -> list[dict]:
     status, read = _cypher(boot, statement)
-    assert status == 200, read
+    # As text, so pytest shows the whole answer (its SQL) rather than a shortened repr.
+    assert status == 200, json.dumps(read)
     return read["rows"]
 
 
@@ -421,14 +422,19 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
         # REQ-394: the id of a node read by no label is its number, as at a hop's end.
         any_node = "MATCH (n) WHERE n.name IN ['ann', 'bo'] RETURN n.name AS n, id(n) AS i"
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
+        ((held,),) = (r.values() for r in values(server, "MATCH (p:Star) RETURN labels(p) AS l"))
+        assert "Star" in held, held
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
-            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
+            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b, labels(a) AS of"
             # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
             # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
             read_rows = values(server, read)
-            assert all(type(i) is int for r in read_rows for i in r.values()), read_rows
+            assert all(type(r[k]) is int for r in read_rows for k in ("a", "b")), read_rows
             own = [r for r in read_rows if values is _bolt_values or r["a"] in ids.values()]
-            assert own == [{"a": ids["bo"], "b": ids["ann"]}], (walk, read_rows)
+            # REQ-2176: the end of a hop of no type has every label the session holds for it.
+            assert [{**r, "of": sorted(r["of"])} for r in own] == [
+                {"a": ids["bo"], "b": ids["ann"], "of": sorted(held)}
+            ], (walk, read_rows)
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
@@ -1118,3 +1124,67 @@ def test_an_imputed_relationship_ends_at_the_nodes_as_they_are_shown(server):
                 )
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_native_projection_takes_the_sessions_own_labels_and_types(server, rows):
+    """REQ-2448, REQ-2174: gds.graph.project takes the labels and relationship types the session
+    made beside the model's, as gds.graph.project.cypher does, and an algorithm of each family runs
+    on it: bo IS_BOSS ann; ann and bo each ROAD to stop a, and a ROAD to stop b."""
+    try:
+        rows(
+            server,
+            "MATCH (ann:People {name: 'ann'}) "
+            "CREATE (ann)-[:ROAD]->(:Stop {name: 'a'})-[:ROAD]->(:Stop {name: 'b'})",
+        )
+        rows(
+            server, "MATCH (bo:People {name: 'bo'}), (a:Stop {name: 'a'}) CREATE (bo)-[:ROAD]->(a)"
+        )
+        (made,) = rows(
+            server,
+            "CALL gds.graph.project('mix', ['Sales:People', 'Stop'], ['IS_BOSS', 'ROAD']) "
+            "YIELD nodeCount, relationshipCount",
+        )
+        assert made == {"nodeCount": 4, "relationshipCount": 4}
+        (own,) = rows(
+            server,
+            "CALL gds.graph.project('own', {Halt: {label: 'Stop'}}, {WAY: {type: 'ROAD'}}) "
+            "YIELD nodeCount, relationshipCount",
+        )
+        assert own == {"nodeCount": 2, "relationshipCount": 1}
+        ranked = {
+            r["name"]: r["score"]
+            for r in rows(
+                server,
+                "CALL gds.pageRank.stream('mix') YIELD nodeId, score "
+                "RETURN gds.util.asNode(nodeId).name AS name, score",
+            )
+        }
+        assert set(ranked) == {"ann", "bo", "a", "b"}
+        assert max(ranked, key=ranked.__getitem__) == "b"
+        parts = rows(
+            server,
+            "CALL gds.wcc.stream('mix') YIELD componentId "
+            "RETURN count(DISTINCT componentId) AS parts",
+        )
+        assert parts == [{"parts": 1}]
+        alike = {
+            (r["a"], r["b"]): r["similarity"]
+            for r in rows(
+                server,
+                "CALL gds.nodeSimilarity.stream('mix') YIELD node1, node2, similarity "
+                "RETURN gds.util.asNode(node1).name AS a, gds.util.asNode(node2).name AS b, "
+                "similarity",
+            )
+        }
+        assert alike == {("ann", "bo"): 0.5, ("bo", "ann"): 0.5}
+        walked = rows(
+            server,
+            "MATCH (s:People {name: 'bo'}), (t:Stop {name: 'b'}) "
+            "CALL gds.shortestPath.dijkstra.stream('mix', {sourceNode: s, targetNodes: t}) "
+            "YIELD nodeIds, totalCost "
+            "RETURN [i IN nodeIds | gds.util.asNode(i).name] AS names, totalCost",
+        )
+        assert walked == [{"names": ["bo", "a", "b"], "totalCost": 2.0}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})

@@ -45,6 +45,8 @@ const COMPANY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: 0.02,
   blocking_keys: null,
   block_size_limit: 1000,
@@ -143,7 +145,8 @@ async function entityRoutes(page: Page, saved: object[]) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: ["crm"] } }),
+    (route) =>
+      route.fulfill({ json: { views: [], hidden_count: 0, domains: ["crm"], built: true } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/references",

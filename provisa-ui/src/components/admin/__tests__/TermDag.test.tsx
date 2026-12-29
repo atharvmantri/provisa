@@ -88,6 +88,7 @@ const term: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 };
 
 /** ``term`` as the ontology's query reads it around the term: its neighbours, its column and

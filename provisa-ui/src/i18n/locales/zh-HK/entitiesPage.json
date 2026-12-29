@@ -160,8 +160,8 @@
     "savedRequested_other": "已儲存。{{count}} 項角色更改已傳送給各自領域的資料管理員。",
     "attributesTitle": "屬性",
     "attributesIntro": "來自術語：其類別的表中除鍵和識別碼以外的欄，每欄以其中錨定的屬性命名。每個屬性的值按其自身規則選取。",
-    "notASourceWithdrawn": "不是來源：已撤回",
-    "notASourceGroup": "不是來源（{{count}}）",
+    "notASourceWithdrawn": "已略去",
+    "notASourceGroup": "不作比對（{{count}}）",
     "goldenTitle": "黃金記錄",
     "goldenHelp": "網域將此實體的記錄具體化為自己擁有的檢視，從而將其採用為黃金記錄。星狀結構描述、產品和報表使用該檢視。",
     "goldenNone": "沒有網域採用這些記錄。",
@@ -237,7 +237,15 @@
       "suggested": "建議：{{what}}",
       "aliasTarget": "{{entity}}（{{name}} 的別名）",
       "filterPlaceholder": "篩選名稱",
-      "noMatch": "沒有符合篩選條件的名稱。"
+      "noMatch": "沒有符合篩選條件的名稱。",
+      "choiceTitle": "為{{type}}選擇實體",
+      "choiceWhy": "名為「{{name}}」的詞語已存在，因此這些名稱正在等待選擇。",
+      "choiceHelp": "這些名稱會成為現有詞語的實體或獨立詞語的實體的記錄。只需選擇一次，之後的掃描都會遵循。已關閉的實體不接受新記錄。",
+      "choiceLabel": "詞語",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})，已關閉",
+      "choiceSeparate": "新詞語：{{name}}",
+      "chosen": "此類型的名稱現在是 {{entity}} 的記錄。"
     },
     "definedTitle": "定義於",
     "newTitle": "新增實體",
@@ -249,6 +257,10 @@
     "pickNoTerm": "沒有合適的詞語？實體需要先有詞語。",
     "pickCreate": "在詞彙表中建立詞語",
     "pickCreateNamed": "在詞彙表中建立詞語「{{name}}」",
-    "goldenRelationships": "隨之建立的關聯："
+    "goldenRelationships": "隨之建立的關聯：",
+    "definitionGenerated": "自動產生",
+    "textSource": "文字中發現的名稱",
+    "textSourceOf": "在已掃描文字中發現的名稱是此實體的記錄：{{type}}。",
+    "textHandling": "文字中發現的名稱如何處理"
   }
 }

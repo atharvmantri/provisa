@@ -4,7 +4,7 @@ The ontology is a living vocabulary over your data model. Every physical column 
 
 It is a graph of concepts, their definitions and the relationships between them. Provisa maps it to the tables and columns that hold the values, which is what lets it answer questions about your data. A term is a draft until a steward approves it, and whether it reaches data is worked out from the graph. The ontology is separate from the metrics. A term says what a concept is, and a metric says how a number is computed.
 
-That shared vocabulary connects business language to physical data. An AI agent that knows "customer" names every column carrying a customer identifier doesn't have to guess which of `cust_id`, `customerId` and `CUSTOMER_KEY` is the right one. They all resolve to the same term, and the term carries the definition.
+That shared vocabulary connects business language to physical data. An AI client that knows "customer" names every column carrying a customer identifier doesn't have to guess which of `cust_id`, `customerId` and `CUSTOMER_KEY` is the right one. They all resolve to the same term, and the term carries the definition.
 
 ## Classes, properties and concepts
 
@@ -64,7 +64,7 @@ An entity is **open** by default: any source's rows can mint a hub row. Switch o
 
 ### Identifier kinds and foreign keys
 
-A grounding takes a role: name, identifier, surrogate or attribute. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
+A grounding takes a role: name, identifier, alias or authoritative key. Any other column of a table the entity's Class grounds is an **Attribute**: its value is kept in the golden record and nothing is matched by it. **Leave out** does neither. Choosing Attribute again brings back a column that was left out. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
 
 A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
 
@@ -291,7 +291,7 @@ The generic set covers attribute nouns (`name`, `date`, `status`, `type`, `amoun
 
 A derived term follows the column's **business name**: its alias when the modeler set one, and its physical name otherwise. When `usr_nm` is aliased to `user name`, the derived term is `user name`, where expanding `usr_nm` might have given `user number`.
 
-Aliasing a column is the stronger correction. An alias travels to every surface that reads the column (SQL, GraphQL, AI agents, the catalog), so the model describes itself correctly everywhere. Renaming the term fixes one catalog entry and leaves the column reading `usr_nm` for the next reader. Alias the column first, and rename the term only when the column name is right and the vocabulary isn't.
+Aliasing a column is the stronger correction. An alias travels to every surface that reads the column (SQL, GraphQL, AI clients, the catalog), so the model describes itself correctly everywhere. Renaming the term fixes one catalog entry and leaves the column reading `usr_nm` for the next reader. Alias the column first, and rename the term only when the column name is right and the vocabulary isn't.
 
 Re-aliasing a column re-derives its draft term, so the ontology follows the model and never asks for the same correction twice. Once a curator has added a definition, a relationship, an expert or a tag to a term, an alias edit leaves the column where it is, because that work is the curator's and it stays.
 
@@ -303,9 +303,9 @@ Without the cut, `user_by_name` would propose a Class `user name` that collides 
 
 ## Why approval and grounding matter
 
-Agents and other automation find the data they operate on through the ontology, and they cite it. An agent starts from a term a person approved. It follows a route down to data whose trust it can see, grounded or still waiting on an approval. It arrives at tables and columns it reads under its role's grants, row rules and masks. Every step of that route has a name an agent can put in a citation.
+AI and other automation find the data they operate on through the ontology, and they cite it. AI starts from a term a person approved. It follows a route down to data whose trust it can see, grounded or still waiting on an approval. It arrives at tables and columns it reads under its role's grants, row rules and masks. Every step of that route has a name AI can put in a citation.
 
-So two facts about a term decide what an agent can do with it. People set its **status**. Provisa computes its **grounding**. The page shows them as two separate chips, and you filter on each.
+So two facts about a term decide what AI can do with it. People set its **status**. Provisa computes its **grounding**. The page shows them as two separate chips, and you filter on each.
 
 ## Status
 
@@ -342,17 +342,17 @@ Some cases follow directly from the rule:
 - A second path that is clean is enough. A draft beside it changes nothing.
 - Deprecated and retired terms break the chain. A term whose only path ran through one stops being grounded, and its chips and filters say so.
 
-## What an agent sees
+## What AI sees {: #what-an-agent-sees }
 
-The MCP term search, SPARQL's vocabulary and every other agent-facing surface show an agent the same slice of the ontology:
+The MCP term search, SPARQL's vocabulary and every other surface for AI show it the same slice of the ontology:
 
 - an approved term on a path to data;
 - a defined draft term on a path to data that holds at least one approved term, marked draft;
 - an undefined term on such a path only as an anonymous hop, with no name or definition. Each hop stays distinct, so the shape of the route is unchanged.
 
-Nothing else reaches an agent. A chain with no approved term on it stays hidden, and so do terms that reach no data and deprecated or retired terms. People see every term on the Ontology page, with its status and its grounding.
+Nothing else reaches AI. A chain with no approved term on it stays hidden, and so do terms that reach no data and deprecated or retired terms. People see every term on the Ontology page, with its status and its grounding.
 
-Each search result carries the term's status and grounding, its columns and tables, its experts and its paths down to data. Every step on a path is a named term or an anonymous hop, and the data end lists what it is bound to. That route is what an agent follows and cites.
+Each search result carries the term's status and grounding, its columns and tables, its experts and its paths down to data. Every step on a path is a named term or an anonymous hop, and the data end lists what it is bound to. That route is what AI follows and cites.
 
 ### Deprecating a term
 
@@ -421,7 +421,7 @@ The edges live in an associative table declared as a junction relationship. Its 
 
 ## Building a glossary that grounds
 
-A term helps an agent only when it is grounded, meaning some path of relationships leads from it to a column or a table. Agents see only the terms on such paths, as [What an agent sees](#what-an-agent-sees) describes. A grounded term tells you where its data lives. An ungrounded one names an idea and leaves you to find the data yourself.
+A term helps AI only when it is grounded, meaning some path of relationships leads from it to a column or a table. AI sees only the terms on such paths, as [What AI sees](#what-an-agent-sees) describes. A grounded term tells you where its data lives. An ungrounded one names an idea and leaves you to find the data yourself.
 
 The relationship types you choose decide whether that path exists. Grounding runs from a broader term down to a narrower one. `revenue` reaches data because `order amount` is part of it and `order amount` holds a column. It never runs the other way, so `order amount` gains nothing from being part of `revenue`.
 
@@ -447,7 +447,7 @@ When you add or retype a relationship, the type picker lists Kind of, Part of an
 
 Related to is the last resort. Since it doesn't ground, a term whose only links are Related to reaches no data, however many of them it has. Treat each one as a placeholder for a pair you haven't resolved yet.
 
-To work through the placeholders, tick **Related to** above the term list, beside **Grounding** and **Visible to agents**. The list narrows to terms with at least one Related to link, at either end. The book icon beside the box opens this section.
+To work through the placeholders, tick **Related to** above the term list, beside **Grounding** and **Visible to AI**. The list narrows to terms with at least one Related to link, at either end. The book icon beside the box opens this section.
 
 A term that reaches no data and has only Related to links shows a note on its page. The note says the pair may lack a term in between and names the shapes that would resolve it. It is guidance only. Nothing about the term is blocked.
 
@@ -469,7 +469,7 @@ Sometimes the term in between already exists, and you only need to retype the li
 
 ### Prefer the tightest shape
 
-The broader the new term, the less its grounding tells a reader. Party connects cake and candles as surely as cake decoration does. But a hub that broad also sits above the guest list, the venue and the music, so its grounding no longer says which data answers a question about candles. Cake decoration gives an agent a short path to the right columns. Party gives it a long path to many.
+The broader the new term, the less its grounding tells a reader. Party connects cake and candles as surely as cake decoration does. But a hub that broad also sits above the guest list, the venue and the music, so its grounding no longer says which data answers a question about candles. Cake decoration gives AI a short path to the right columns. Party gives it a long path to many.
 
 Start with component type and move down the list only when a tighter shape doesn't fit. Use a common genus or a common enumeration when the pair shares nothing narrower.
 
@@ -496,7 +496,7 @@ The assistant links terms that already exist, and it never adds a term. For ever
 The **Ontology quality** report measures the glossary from the model, by domain and by steward. Open it in the [Reports viewer](admin.md#reports-viewer). It reports:
 
 - the share of in-service terms that are grounded, with fully grounded terms and those pending approval counted apart;
-- the share that are approved and grounded, which are the terms an agent may use;
+- the share that are approved and grounded, which are the terms AI may use;
 - unresolved placeholders, meaning Related to links and the terms whose only links are Related to;
 - grounding precision, as the hops from each term to data and the number of paths that pass through a broad hub term;
 - terms grounded only through drafts, each with the term whose approval would ground it fully;
@@ -511,7 +511,7 @@ Drift is shown below the report and is computed from the model's version history
 
 A Concept has no columns or tables of its own. Use one for a business idea that spans several concrete terms, then wire it to the terms that do hold data. `revenue`, for example, might be a Concept, with `PART_OF` edges from `order amount`, `adjustment amount` and `refund amount`.
 
-A Concept that can't reach any column or table through the relationship graph names no data. It doesn't appear in agent term search or in metadata export, and **To review** lists it as *no data*. Domains apply to a Concept only. Every other term takes its domains from the tables it grounds or the columns it holds.
+A Concept that can't reach any column or table through the relationship graph names no data. It doesn't appear in AI term search or in metadata export, and **To review** lists it as *no data*. Domains apply to a Concept only. Every other term takes its domains from the tables it grounds or the columns it holds.
 
 ## PII on meanings
 
@@ -542,7 +542,7 @@ A column that keeps the tag through its own mark needs no confirmation. Moves th
 
 ## To review
 
-The ontology reports what needs your attention as findings. A term with any finding is **To review**, and the term list filters on it. A plain draft isn't a finding; drafts are the ontology's ordinary state. A term that reaches data only through drafts is one, because one approval would put it in front of agents.
+The ontology reports what needs your attention as findings. A term with any finding is **To review**, and the term list filters on it. A plain draft isn't a finding; drafts are the ontology's ordinary state. A term that reaches data only through drafts is one, because one approval would put it in front of AI.
 
 | Finding | What it means | The fix |
 | --- | --- | --- |
@@ -551,7 +551,7 @@ The ontology reports what needs your attention as findings. A term with any find
 | Tag on wrong kind | A term that isn't a Property carries a tag only a Property passes to columns. | Unmark the tag. |
 | Retirement blocked | A deprecated term is past its planned retirement but still holds columns or tables. | Retire it with a successor. |
 | No data | A draft Concept reaches no data. | Relate it to a term that holds data. |
-| Approved, not grounded | An approved term reaches no data, so no agent sees it. | Relate it to a term that holds data. |
+| Approved, not grounded | An approved term reaches no data, so AI does not see it. | Relate it to a term that holds data. |
 | Grounded · path pending approval | Every path down to data runs through a draft. The finding names the draft whose approval grounds the term. | Open that term and approve it. |
 
 Findings report; they change nothing until you act.
@@ -590,7 +590,7 @@ These controls narrow the list, and they combine:
 - The status pills beside the search box count the terms in each status. Click one to list only that status.
 - The **To review** pill, after the status pills, narrows the list to terms with findings. It appears only when there are some, or while it is on.
 - **Grounding** narrows the list to one grounding.
-- **Visible to agents** narrows it to the terms agents can see.
+- **Visible to AI** narrows it to the terms AI can see.
 - **Related to** narrows it to terms with a Related to link.
 
 Click a term to open its panel on the right. The list narrows to the names, and a deprecated or retired term keeps its status beside its name. Click another name to switch terms. Close the panel, or click the open term again, and the full list comes back with the same page, sort and filters.
@@ -601,13 +601,13 @@ The panel shows the term's role, its status and its grounding. For a Property, t
 
 ### Stewardship summary
 
-The stewardship summary is at the top of **Context**, then **Context Health**. It has three lists: the terms agents can see, the muted ⏚ terms each waiting on one approval with the term to approve, and the approved terms that reach no data. Each list has its own filter, and each term links to its panel on the Ontology page.
+The stewardship summary is at the top of **Context**, then **Context Health**. It has three lists: the terms AI can see, the muted ⏚ terms each waiting on one approval with the term to approve, and the approved terms that reach no data. Each list has its own filter, and each term links to its panel on the Ontology page.
 
 **Approve defined, grounded drafts** lists every draft that has a definition and is grounded; untick any whose definition isn't right, and approve the rest together. You need the `glossary_rw` capability to see the button.
 
 ### Seeing the impact first
 
-Approving, retiring and binding a term each change what reaches data. Before any of them, the page shows what the action would change: how many terms become grounded, muted ⏚ or not grounded, and how many tables agents gain or lose a path to. For example, "Approving region makes 3 terms grounded and gives agents a path to 2 more tables". **Approve** opens the preview with its confirm button, **Retire** shows it under the successor you pick, and grounding a table in the edit form shows it under the table before you save.
+Approving, retiring and binding a term each change what reaches data. Before any of them, the page shows what the action would change: how many terms become grounded, muted ⏚ or not grounded, and how many tables AI gains or loses a path to. For example, "Approving region makes 3 terms grounded and gives AI a path to 2 more tables". **Approve** opens the preview with its confirm button, **Retire** shows it under the successor you pick, and grounding a table in the edit form shows it under the table before you save.
 
 **Edit** opens the whole term as one form. Save applies every change together.
 

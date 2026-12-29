@@ -27,6 +27,7 @@ import { useLeaveGuard } from "../list/panelLeave";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useDomains } from "../../hooks/useAdminQueries";
 import { ERD_FILTER_PARAM, erdViewHref } from "../../lib/entityHref";
+import { SYSTEM_DOMAIN_IDS } from "../../lib/internalDomains";
 import type { ListedTable } from "../../types/admin";
 import { ErdFavoriteStar } from "./ErdFavoriteStar";
 import { ErdPanel } from "./ErdPanel";
@@ -212,18 +213,17 @@ export function ErdView({
   );
   // The filter hides only the domains it offers and the reader unticked: a domain it does not offer
   // (a system domain the acting roles' domain list leaves out, ops among them) cannot be ticked
-  // again from the page, so it stays drawn.
-  const narrowed = useMemo(
-    () =>
-      checkedDomains.size > 0 && checkedDomains.size < filterDomains.length
-        ? new Set(
-            tables
-              .map((t) => t.domainId)
-              .filter((d) => checkedDomains.has(d) || !filterDomains.includes(d)),
-          )
-        : null,
-    [checkedDomains, filterDomains, tables],
-  );
+  // again from the page, so it stays drawn. REQ-2459: but on the Entities page, whose diagram is of
+  // the business, a system domain is drawn only while it is ticked.
+  const narrowed = useMemo(() => {
+    const some = checkedDomains.size > 0 && checkedDomains.size < filterDomains.length;
+    if (!some && page !== "entities") return null;
+    const drawnIn = (d: string) =>
+      checkedDomains.has(d) ||
+      ((!some || !filterDomains.includes(d)) &&
+        (page !== "entities" || !SYSTEM_DOMAIN_IDS.includes(d)));
+    return new Set(tables.map((t) => t.domainId).filter(drawnIn));
+  }, [checkedDomains, filterDomains, page, tables]);
   const shownDomains = resolved.shownDomains ?? narrowed;
   const filterDrawn = useCallback(
     (placed: ListedTable[]) =>

@@ -37,6 +37,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveAgentDefinition",
     "previewAgentPage",
     "deleteAgentDefinition",
+    // A data widget's rows, read (REQ-2465); an answer put on an agent's page.
+    "fetchWidgetRows",
+    "addAnswerToPage",
   ],
   // The access reviews.
   "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
@@ -154,8 +157,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "components/graph/useSparqlExplorer.ts": ["askTriples"],
   // A translated query.
   "components/graph3d/ontologyCypher.ts": ["cypherAsSparql"],
-  // A chat turn; what its tools change is read again by pollyWrites.ts.
-  "hooks/useMcpChat.ts": ["streamOnce"],
+  // Counts that a demo visit ran a query (REQ-2006).
+  "lib/demoVisit.ts": ["noteQueryRun"],
   // Wakes the engine.
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.
@@ -194,6 +197,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
+    // The SQL of a suggested view and its counts: read, not saved.
+    "chooseMdmReadings",
+    "previewMdmMapping",
     // People, their accounts and roles, and the orgs.
     "updateProfile",
     "deleteSandboxAccount",

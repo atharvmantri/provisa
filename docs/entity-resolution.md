@@ -101,7 +101,7 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 | Add [aliases](ontology.md#alias-columns), and names that never match | The next refresh applies them |
 | Exclude a link or a whole record | It stays out on every refresh until the exclusion is reversed |
 
-The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an agent made over MCP.
+The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an AI client made over MCP.
 
 **Upgrading from 0.1.0-alpha.521 or earlier.** Those releases made `hub_key` from the record's own value. Keys are random now, so a decision saved against an old key matches no record, and Provisa deletes it when it first starts after the upgrade. You lose excluded links and records, excluded relationships between records, and decisions about where a text mentions a record. What you had excluded comes back at the next refresh. Before you upgrade, write down the exclusions on each entity's **Matching** tab, then create them again afterwards.
 
@@ -140,6 +140,27 @@ You can mark more than one table, for example one per MDM. Nothing is declared o
 `columns` can name any columns that identify one row, not only the table's key. Each key is compared as its column's type, so `1007` and `"1007"` find the same row of an integer column. A key that is `null` matches nothing.
 
 Write text keys with the characters themselves. Inside a string, only `\"`, `\\` and `\/` are read as escapes, and a row that uses `\n` or `\u00e9` is not applied.
+
+### Let discovery write the view
+
+First make the entity, with two or more tables that feed it, and register the MDM's crosswalk table. Then open **Relationships**, press **Discover**, and run it over the domains that hold them.
+
+Above the run's suggestions, Provisa names each table that looks like the crosswalk table of an external MDM. It goes by the keys in the table, not by its name. Three things must hold:
+
+- its keys belong to at least two tables that feed the entity
+- each key appears about once
+- the records it pairs agree on a name or an identifier
+
+A list of orders, or of companies and their parents, does not pass. Neither does a table whose keys are hashed or random, because they match no record.
+
+Press **Review the view** to see:
+
+- how each system's keys read, with an example. Provisa handles leading zeros, a fixed text in front, several key columns in one text, and the system's name written into the key
+- the SQL, which you can edit
+- how many rows find their record, and samples of those that do not
+- the systems in the MDM that are mapped to no table of the entity
+
+If a system's keys fit two tables equally well, Provisa shows both and you choose. If you edit the SQL, press **Count again** before you create the view. **Create view** saves it in the MDM table's domain with **MDM mapping** switched on. The entity's next build reads it.
 
 ### Rows that are not applied
 
@@ -315,9 +336,9 @@ The hub belongs to the Entities domain. To report on its records, a domain adopt
 
 **View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
-### Entity tools for agents
+### Entity tools for AI clients
 
-Agents reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
+AI clients reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
 
 | Tool | What it does |
 | --- | --- |
@@ -329,4 +350,4 @@ Agents reach entities through the [MCP server](integrations.md#mcp-ai-agents), u
 | `request_entity_exclusion` | Asks the entity's stewards to exclude a link or a record |
 | `request_entity_grounding` | Asks a column's stewards to make it a source of the entity |
 
-An agent cannot change an entity. The last two tools raise requests, and a steward decides them.
+An AI client cannot change an entity. The last two tools raise requests, and a steward decides them.

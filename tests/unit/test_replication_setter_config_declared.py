@@ -39,6 +39,7 @@ _STORED = SimpleNamespace(
     schema_name="public",
     table_name="customers",
     alias=None,
+    view_sql=None,  # a table, not a view: no agent page draws it by a name to move
     change_signal="kafka",
     cache_ttl=None,
     materialize=False,

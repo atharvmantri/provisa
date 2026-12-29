@@ -35,6 +35,8 @@ const entity = (name: string, term_id: number) => ({
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
@@ -95,6 +97,8 @@ const RECORD = {
   entity: "company",
   hub_key: HUB_KEY,
   display_name: "Acme Manufacturing Holdings",
+  mentions: [],
+  text_type: null,
   details: {
     norm_name: "acme manufacturing holdings",
     first_seen: "2026-12-01 09:00:00",
@@ -275,7 +279,8 @@ async function served(page: Page) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: ["finance"] } }),
+    (route) =>
+      route.fulfill({ json: { views: [], hidden_count: 0, domains: ["finance"], built: true } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/record",

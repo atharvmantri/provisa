@@ -304,6 +304,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "observability/ops_schema.py": "the ops schema",
     "observability/ops_trino.py": "the otel catalog",
     "scheduler/jobs.py": "the otel catalog",
+    "traces/compact.py": "a traces source's span tables in the otel catalog (data)",
     "api_source/engine_cache.py": "an API source's cache catalog",
     "api/demo_region_seed.py": "a region store's copy of a demo seed (data)",
     "api/admin/schema_mutation_ops.py": "a view deployed to a source",
@@ -354,6 +355,8 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/trino_connectors.py": "a Trino lakehouse catalog's schema in its metastore",
     "federation/snowflake_connectors.py": "a Snowflake engine's database, schema, stage and "
     "external tables of a source",
+    "federation/duckdb_driver.py": "a DuckDB engine's macro telling its driver the pool size, "
+    "dropped after the LOAD",
     "federation/duckdb_runtime.py": "a DuckDB engine",
     "federation/mail_write.py": "an in-process scratch table",
     "federation/materialize_broker.py": "replicas in the materialization store (data)",

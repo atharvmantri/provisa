@@ -34,6 +34,7 @@ const READ: AgentDefinition = {
   views: [],
   hints: { deterministic: null, idempotent: true, reversible: null, reachesOutside: null },
   known: { usesModel: true, usualSeconds: 12, usualCostUsd: 0.04 },
+  sites: ["https://app.example.com"],
   plan: [{ name: "answer", does: "model" }],
 };
 

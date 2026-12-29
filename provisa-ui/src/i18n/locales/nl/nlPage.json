@@ -25,7 +25,6 @@
     "chartOf": "{{measure}} per {{category}}",
     "chartMeasure": "Getal",
     "chartCategory": "Per",
-    "chartNeeds": "Geen grafiek: er is een numerieke kolom nodig die geen sleutel is, en een andere kolom om die tegen uit te zetten",
     "routeDirect": "direct",
     "routeEngine": "gefedereerd",
     "routeCache": "uit cache",

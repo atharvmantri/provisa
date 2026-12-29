@@ -952,7 +952,7 @@
   ],
   "SELECT now() - interval '1 day 02:03' AS v": [
    "11dfd9679fb11b123c06",
-   "c7c51d40129cedb1caec",
+   "5e38eb008d0d99ec3e09",
    "bb36032afaa72fa8c5fb"
   ],
   "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY c1) AS v FROM (VALUES (NULL::interval)) AS t(c1)": [

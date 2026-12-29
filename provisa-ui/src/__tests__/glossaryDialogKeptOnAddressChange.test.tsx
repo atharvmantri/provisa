@@ -102,6 +102,7 @@ const DETAIL: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: true,
+  definition_generated: false,
 };
 
 /** Another part of the page writing its own parameter into the address. */

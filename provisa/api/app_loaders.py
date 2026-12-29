@@ -2024,7 +2024,9 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
     from provisa.agents.as_command import command_of
     from provisa.core.repositories import agent as _agent_repo
 
-    tracked_functions += [command_of(a) for a in await _agent_repo.list_all(conn)]
+    # Whether one is deterministic follows from the commands its plan calls (REQ-2479).
+    registered = {f["name"]: f for f in tracked_functions}
+    tracked_functions += [command_of(a, registered) for a in await _agent_repo.list_all(conn)]
     # REQ-2001: a statement command's contract, derived again at every build; one whose statement
     # no longer resolves against the model carries why (contract.broken), and a call is refused.
     from provisa.compiler.statement_contract import derive as _derive_contract

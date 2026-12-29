@@ -21,6 +21,9 @@ import socket
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import Any
 
 import psutil
@@ -545,12 +548,100 @@ def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
     assert _ask(server, sql).status == 200
 
 
-# -- callers who sign in --------------------------------------------------------------------------
+# -- the threshold over which a result is delivered elsewhere (REQ-1224) --------------------------
 
 
 def _ids(answer: Answer) -> list[int]:
     assert answer.status == 200, answer
     return [row["id"] for row in json.loads(answer.body)["data"]["sql"]]
+
+
+def test_a_result_within_the_threshold_is_kept_and_one_over_it_is_pythons(server):
+    sql = "SELECT id FROM sales.trips WHERE id > $1 ORDER BY id"
+    # Stored as an operator saves them: they outrank the launch's environment, and hold at once.
+    _set(server, redirect__enabled=True, redirect__threshold=2)
+    try:
+        assert _kept(server, sql, [1]) == _ask(server, sql, [1], **_PYTHONS)
+        served = _state(server)["served"]
+        over = _ask(server, sql, [0])
+        assert _state(server)["served"] == served
+        pythons = _ask(server, sql, [0], **_PYTHONS)
+        assert over.status == pythons.status
+        assert json.loads(over.body).keys() == json.loads(pythons.body).keys()
+        # A page its caller bounds is not measured against it.
+        paged = {"body": {"paged": True}}
+        whole = _kept(server, sql, [0], **paged)
+        assert _ids(whole) == [1, 2, 3]
+        assert whole == _ask(server, sql, [0], **paged, **_PYTHONS)
+    finally:
+        _set(server, redirect__enabled=None, redirect__threshold=None)
+
+
+# -- the processor's time and the GIL -------------------------------------------------------------
+
+
+def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
+    sql, _ = READS["every kind of value"]
+    _stays_kept(server, sql)
+    held_s, began = 4.0, tmp_path / "began"
+    ended: list[float] = []
+
+    def hold() -> None:
+        asked = urllib.parse.urlencode({"us": int(held_s * 1e6), "began": str(began)})
+        with _connect(server) as sock:
+            assert _send(sock, "GET", f"/test/hold?{asked}", b"", {}).status == 200
+        ended.append(time.monotonic())
+
+    expected = _ask(server, sql)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    while not began.exists():
+        time.sleep(0.005)
+    time.sleep(0.2)
+    answers = [_ask(server, sql) for _ in range(20)]
+    assert not ended, "the GIL was let go before the requests were answered"
+    assert answers == [expected] * 20
+    holder.join()
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
+def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
+    """Requests a second and CPU a request, on one connection, by each path."""
+    sql, params = "SELECT id, region FROM sales.orders WHERE id = $1", [1]
+    _query_log(server, logged)
+    _stays_kept(server, sql, params)
+    body = _sent(sql, params, {})
+    worker = psutil.Process(server.worker_pids()[0])
+
+    def spent() -> float:
+        times = worker.cpu_times()
+        return times.user + times.system
+
+    def measured(sock: socket.socket, count: int, headers: dict[str, str]) -> tuple[float, float]:
+        sent = {"X-Provisa-Role": "analyst", **headers}
+        _send(sock, "POST", "/data/sql", body, sent)
+        before, start = spent(), time.monotonic()
+        for _ in range(count):
+            _send(sock, "POST", "/data/sql", body, sent)
+        took = time.monotonic() - start
+        time.sleep(1.0)  # what is left to settle is the requests' too
+        return (spent() - before) / count * 1000, count / took
+
+    with _connect(server) as sock:
+        before = measured(sock, 500, _PYTHONS)
+        served = _state(server)["served"]
+        after = measured(sock, 4000, {})
+    assert _state(server)["served"] == served + 4001
+    with capsys.disabled():
+        for path, (cpu, rate) in (("Python", before), ("kept", after)):
+            print(
+                f"\n/data/sql one row, query log {'on' if logged else 'off'}, {path}: "
+                f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
+            )
+    assert after[0] < 1.0
+
+
+# -- callers who sign in --------------------------------------------------------------------------
 
 
 def test_one_callers_session_is_never_anothers(secured):
@@ -769,16 +860,54 @@ def test_a_roles_rate_limit_counts_both_paths_requests(secured):
     assert refused == _ask(secured, sql, role="limited", **who, **_PYTHONS)
 
 
+#: How the check of the sources' column types reads the scale of an unsized numeric column.
+_TYPE_CHECK = "SELECT MAX(SCALE("
+
+
+@contextmanager
+def _kinds_locked(boot: WorkerBoot) -> Iterator[Callable[[], tuple[list[str], list[str]]]]:
+    """Every read of ``kinds`` waits. Gives the texts of the requests' statements that do, and of
+    the column-type checks that do: a worker begins one every 15 minutes and after each build
+    (REQ-2320), and being no request's it has no time limit to end at. A sign-in after a write to
+    the model builds it again whatever the reload interval, so the tests of attributes start one
+    that may reach ``kinds`` while a later test holds it."""
+    engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with _locked(boot, "kinds"), engine.connect() as watcher:
+
+        def waiting() -> tuple[list[str], list[str]]:
+            texts = watcher.execute(
+                sa.text(
+                    "SELECT query FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND datname = current_database() AND query LIKE '%kinds%'"
+                )
+            ).scalars()
+            requests, checks = [], []
+            for text in texts:
+                (checks if text.startswith(_TYPE_CHECK) else requests).append(text)
+            return requests, checks
+
+        yield waiting
+    engine.dispose()
+
+
+def _ended(waiting: Callable[[], tuple[list[str], list[str]]]) -> None:
+    """Wait until no request's statement waits any more; one that still does is named."""
+    deadline = time.monotonic() + 20
+    while left := waiting()[0]:
+        assert time.monotonic() < deadline, left
+        time.sleep(0.05)
+
+
 def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, "hurried", "brief")
     _stays_kept(secured, sql, role="brief", **who)
-    with _locked(secured, "kinds") as waiting:
+    with _kinds_locked(secured) as waiting:
         start = time.monotonic()
         late = _ask(secured, sql, role="brief", **who)
         assert 1.0 < time.monotonic() - start < 8
         pythons = _ask(secured, sql, role="brief", **who, **_PYTHONS)
-        _until(lambda: waiting() == 0)
+        _ended(waiting)
     assert late.status == 504
     assert late == pythons
 
@@ -791,7 +920,7 @@ def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured,
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, f"hurried-{len(sent)}", "brief")
     _stays_kept(secured, sql, role="brief", **who)
-    with _locked(secured, "kinds") as waiting:
+    with _kinds_locked(secured) as waiting:
         engine = sa.create_engine(secured.url)
         with engine.connect() as conn:
             sessions = conn.execute(
@@ -812,7 +941,29 @@ def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured,
             for session in stopped:
                 session.resume()
         time.sleep(0.5)  # what they were sent has begun
-        _until(lambda: waiting() == 0)
+        _ended(waiting)
+
+
+def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
+    """A worker reads the scale of each unsized numeric column every 15 minutes and after each build
+    (REQ-2320). Begun while the table is locked, that read is no request's and waits as long as the
+    lock is held; the statements of the requests beside it end at their time limit."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    described = "UPDATE registered_tables SET description = {} WHERE table_name = 'kinds'"
+    _set(server, limits__request_timeout=2)
+    try:
+        with ThreadPoolExecutor(1) as caller, _kinds_locked(server) as waiting:
+            _write(server, described.format("'Built again.'"))
+            _until(lambda: len(waiting()[1]) == 1)
+            for sent in ({}, _PYTHONS):
+                late = caller.submit(_ask, server, sql, **sent)
+                _until(lambda: len(waiting()[0]) == 1)  # the request's own statement is counted
+                assert late.result().status == 504
+                _ended(waiting)
+            assert len(waiting()[1]) == 1
+    finally:
+        _write(server, described.format("NULL"))
+        _set(server, limits__request_timeout=None)
 
 
 def test_callers_at_once_each_read_their_own(secured):
@@ -845,35 +996,7 @@ def test_callers_at_once_each_read_their_own(secured):
         _write(secured, "UPDATE public.kinds SET owner = left(owner, -2)")
 
 
-# -- the threshold over which a result is delivered elsewhere (REQ-1224) --------------------------
-
-
-@pytest.fixture(scope="module")
-def delivering(postgres):  # noqa: F811
-    env = {"PROVISA_REDIRECT_ENABLED": "true", "PROVISA_REDIRECT_THRESHOLD": "2"}
-    with _launched(
-        postgres, "provisa_kept_sql_delivering", setup=_SETUP, tables=_TABLES, env=env
-    ) as boot:
-        yield boot
-
-
-def test_a_result_within_the_threshold_is_kept_and_one_over_it_is_pythons(delivering):
-    sql = "SELECT id FROM sales.trips WHERE id > $1 ORDER BY id"
-    assert _kept(delivering, sql, [1]) == _ask(delivering, sql, [1], **_PYTHONS)
-    served = _state(delivering)["served"]
-    over = _ask(delivering, sql, [0])
-    assert _state(delivering)["served"] == served
-    pythons = _ask(delivering, sql, [0], **_PYTHONS)
-    assert over.status == pythons.status
-    assert json.loads(over.body).keys() == json.loads(pythons.body).keys()
-    # A page its caller bounds is not measured against it.
-    paged = {"body": {"paged": True}}
-    whole = _kept(delivering, sql, [0], **paged)
-    assert _ids(whole) == [1, 2, 3]
-    assert whole == _ask(delivering, sql, [0], **paged, **_PYTHONS)
-
-
-# -- spans, metrics, the processor's time and the GIL ---------------------------------------------
+# -- spans and metrics ----------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -912,64 +1035,3 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced):
     assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)
     assert span["org"] == "default"  # REQ-1349: shown to the org whose request it was
-
-
-def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
-    sql, _ = READS["every kind of value"]
-    _stays_kept(server, sql)
-    held_s, began = 4.0, tmp_path / "began"
-    ended: list[float] = []
-
-    def hold() -> None:
-        asked = urllib.parse.urlencode({"us": int(held_s * 1e6), "began": str(began)})
-        with _connect(server) as sock:
-            assert _send(sock, "GET", f"/test/hold?{asked}", b"", {}).status == 200
-        ended.append(time.monotonic())
-
-    expected = _ask(server, sql)
-    holder = threading.Thread(target=hold)
-    holder.start()
-    while not began.exists():
-        time.sleep(0.005)
-    time.sleep(0.2)
-    answers = [_ask(server, sql) for _ in range(20)]
-    assert not ended, "the GIL was let go before the requests were answered"
-    assert answers == [expected] * 20
-    holder.join()
-
-
-@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
-def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
-    """Requests a second and CPU a request, on one connection, by each path."""
-    sql, params = "SELECT id, region FROM sales.orders WHERE id = $1", [1]
-    _query_log(server, logged)
-    _stays_kept(server, sql, params)
-    body = _sent(sql, params, {})
-    worker = psutil.Process(server.worker_pids()[0])
-
-    def spent() -> float:
-        times = worker.cpu_times()
-        return times.user + times.system
-
-    def measured(sock: socket.socket, count: int, headers: dict[str, str]) -> tuple[float, float]:
-        sent = {"X-Provisa-Role": "analyst", **headers}
-        _send(sock, "POST", "/data/sql", body, sent)
-        before, start = spent(), time.monotonic()
-        for _ in range(count):
-            _send(sock, "POST", "/data/sql", body, sent)
-        took = time.monotonic() - start
-        time.sleep(1.0)  # what is left to settle is the requests' too
-        return (spent() - before) / count * 1000, count / took
-
-    with _connect(server) as sock:
-        before = measured(sock, 500, _PYTHONS)
-        served = _state(server)["served"]
-        after = measured(sock, 4000, {})
-    assert _state(server)["served"] == served + 4001
-    with capsys.disabled():
-        for path, (cpu, rate) in (("Python", before), ("kept", after)):
-            print(
-                f"\n/data/sql one row, query log {'on' if logged else 'off'}, {path}: "
-                f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
-            )
-    assert after[0] < 1.0

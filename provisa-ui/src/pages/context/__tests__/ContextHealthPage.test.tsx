@@ -380,7 +380,7 @@ describe("Context Health's cards, from real reads", () => {
     expect(screen.getByTestId("context-health").firstElementChild).toContainElement(summary);
   });
 
-  it("counts terms visible to agents, approved from data, reaching no data, and drafts", async () => {
+  it("counts terms visible to AI, approved from data, reaching no data, and drafts", async () => {
     render(<ContextHealthPage />);
     expect(await count("health-terms-agent-visible")).toHaveTextContent("3");
     expect(screen.getByTestId("health-terms-from-data")).toHaveTextContent("2");
@@ -661,7 +661,7 @@ describe("the stewardship summary's three lists", () => {
   });
 
   // REQ-2277 (amended 2026-12-20): the list with a status column counts each status.
-  it("counts the terms agents see by status, and narrows to a status chip", async () => {
+  it("counts the terms AI sees by status, and narrows to a status chip", async () => {
     render(<ContextHealthPage />);
     const strip = await screen.findByTestId("stewardship-agent-visible-counts");
     expect(within(strip).getByTestId("stewardship-agent-visible-counts-total")).toHaveTextContent(

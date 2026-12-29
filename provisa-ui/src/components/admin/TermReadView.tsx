@@ -32,6 +32,7 @@ import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { TagControl } from "../TagControl";
 import { EntityLink } from "../EntityLink";
 import { entityName } from "../entityName";
+import { GeneratedBadge } from "../../pages/context/textSource";
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
 import { GlossaryGroundedTables } from "./GlossaryGroundedTables";
@@ -141,7 +142,15 @@ export function TermReadView({
         <ReadRow label={t("glossaryTab.nameLabel")} value={term.name} size="full" />
         <ReadRow
           label={t("glossaryTab.definitionLabel")}
-          value={term.definition || t("glossaryTab.hoverNoDefinition")}
+          value={
+            term.definition_generated ? (
+              <>
+                {term.definition} <GeneratedBadge testId="glossary-definition-generated" />
+              </>
+            ) : (
+              term.definition || t("glossaryTab.hoverNoDefinition")
+            )
+          }
           size="full"
         />
         {/* REQ-2243: how the measure is computed, when the term says. */}

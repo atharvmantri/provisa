@@ -212,7 +212,7 @@ export function AgentsPage() {
                 domain={a.shipped ? null : a.domainId}
                 to={mayChat && a.chatPage ? `/agents/${encodeURIComponent(a.name)}` : null}
                 mcpAddress={mcpAddressOf(held.server, a.name)}
-                edit={held.defined.has(a.name) ? editAgent(a.name) : null}
+                edit={!a.shipped && held.defined.has(a.name) ? editAgent(a.name) : null}
                 copy={a.shipped && mayDefine ? copyAgent(a.name) : null}
                 testId={`agent-${a.name}`}
               />

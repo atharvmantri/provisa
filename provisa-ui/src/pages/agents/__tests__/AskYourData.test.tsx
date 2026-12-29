@@ -62,6 +62,7 @@ import { AgentPage } from "../../AgentPage";
 import { ChatPanel } from "../../../components/ChatPanel";
 import { resetPollyHintsForTest } from "../../../context/pollyHints";
 import { conversationKey } from "../agentPage";
+import { restoreOwnAnswer, showDemoAnswer } from "../../../tour/askDemo";
 import { readBulk } from "../../../lib/bulkStorage";
 
 const EXAMPLES = ["How many pets per species?", "Inquiries of each user", "List the pets"];
@@ -128,7 +129,7 @@ let turns: Turn[];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
+  if (url.includes("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
   if (url.endsWith("/admin/mcp-server")) return json({ enabled: false, url: null });
   if (url.endsWith(`/admin/agents/${NAME}`))
     return json({
@@ -609,7 +610,6 @@ describe("the answer", () => {
   it("shows a list as a table, and its price by name once Chart is chosen", async () => {
     await askedAnd("show me pets", PETS);
     expect(card().getByRole("cell", { name: "Siamese" })).toBeInTheDocument();
-    expect(card().queryByTestId("agent-no-chart")).not.toBeInTheDocument();
     await userEvent.click(card().getByText("Chart"));
     const bars = () =>
       card()
@@ -628,6 +628,21 @@ describe("the answer", () => {
     expect(bars()).toEqual(["dog1", "cat2"]);
   });
 
+  it("switches between chart and table in the row of the card's heading", async () => {
+    await askedAnd("inquiries by user", BY_USER);
+    const head = () => card().getByRole("heading", { name: "Answer" }).parentElement!;
+    const inHead = () =>
+      [...head().querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    expect(inHead()).toEqual(["agent-answer-view"]);
+    // An update is marked beside the title, and the switch stays after the mark.
+    const fewer = { ...BY_USER, rows: BY_USER.rows.slice(0, 1) };
+    await (await askFor("only Frank Lee")).answer(...answer(fewer));
+    await waitFor(() => expect(inHead()).toEqual(["agent-changed-answer", "agent-answer-view"]));
+    await userEvent.click(within(head()).getByLabelText("Table"));
+    expect(card().getByRole("cell", { name: "Frank Lee" })).toBeInTheDocument();
+    expect(within(head()).getByTestId("agent-answer-view")).toBeInTheDocument();
+  });
+
   it("offers no pickers where there is nothing else to draw", async () => {
     await askedAnd("inquiries by user", BY_USER);
     expect(card().getByText("inquiries by name")).toBeInTheDocument();
@@ -635,13 +650,12 @@ describe("the answer", () => {
     expect(card().queryByTestId("nl-chart-category")).not.toBeInTheDocument();
   });
 
-  it("shows an answer with no number as a table and says why it has no chart", async () => {
+  it("shows an answer with no number as a table alone, with no chart offered", async () => {
     await askedAnd("pets", { columns: ["name"], rows: [{ name: "Rex" }] });
     expect(card().getByRole("cell", { name: "Rex" })).toBeInTheDocument();
-    expect(card().getByRole("radio", { name: "Chart" })).toBeDisabled();
-    expect(card().getByTestId("agent-no-chart")).toHaveTextContent(
-      "it needs a numeric column that is not a key",
-    );
+    expect(card().queryByTestId("agent-answer-view")).not.toBeInTheDocument();
+    expect(card().queryByRole("radio")).not.toBeInTheDocument();
+    expect(card().queryByText(/chart/i)).not.toBeInTheDocument();
   });
 
   it("says why there is none, in the agent's reply", async () => {
@@ -676,18 +690,71 @@ describe("the kept conversation", () => {
     const second = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.getByTestId("agent-queries")).toHaveTextContent("sql query");
-    // A question typed and not sent is not kept beside the answer of another.
+    // A question typed and not sent is there again with the answer.
     await userEvent.type(screen.getByTestId("agent-question"), "how many pets");
     second.unmount();
     const third = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
-    expect(screen.getByTestId("agent-question")).toHaveValue("");
+    expect(screen.getByTestId("agent-question")).toHaveValue("how many pets");
     await userEvent.click(screen.getByTestId("agent-new-conversation"));
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toBeNull());
     third.unmount();
     open();
     await screen.findByTestId("agent-question");
     expect(screen.queryByTestId("agent-answer-heading")).not.toBeInTheDocument();
+  });
+});
+
+describe("the page as it was left", () => {
+  const asTable = () => within(card().getByTestId("agent-answer-view")).getByLabelText("Table");
+
+  it("shows the answer as the reader last looked at it", async () => {
+    const first = await askedAnd("how many owners", BY_USER);
+    expect(asTable()).not.toBeChecked();
+    await userEvent.click(asTable());
+    first.unmount();
+    open();
+    await screen.findByTestId("agent-answer-title");
+    expect(asTable()).toBeChecked();
+  });
+
+  it("keeps its table sorted and grouped as the reader left it", async () => {
+    const names = () =>
+      card()
+        .getAllByRole("row")
+        .map((r) => r.firstElementChild!.textContent);
+    const rows = [
+      { name: "Rex", species: "dog" },
+      { name: "Tom", species: "cat" },
+      { name: "Ace", species: "dog" },
+    ];
+    const first = await askedAnd("pets", { columns: ["name", "species"], rows });
+    await userEvent.click(card().getByTestId("results-group-species"));
+    await userEvent.click(card().getByTestId("results-sort-name"));
+    const left = names().slice(1);
+    expect(left).toEqual(["species:dog(2)", "Ace", "Rex", "species:cat(1)", "Tom"]);
+    first.unmount();
+    open();
+    await screen.findByTestId("agent-answer-title");
+    expect(names().slice(1)).toEqual(left);
+  });
+
+  it("is set aside for the tour's answer and put back after it", async () => {
+    const own = await askedAnd("how many owners", BY_USER);
+    await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toHaveLength(2));
+    await userEvent.type(screen.getByTestId("agent-question"), "and pets");
+    own.unmount();
+    showDemoAnswer();
+    const tour = open();
+    expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent(
+      "How many pets per species",
+    );
+    expect(screen.getByTestId("agent-question")).toHaveValue("");
+    tour.unmount();
+    await restoreOwnAnswer();
+    open();
+    expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
+    expect(screen.getByTestId("agent-question")).toHaveValue("and pets");
   });
 });
 
@@ -735,6 +802,21 @@ describe("how this was answered", () => {
     expect(fact("sent")).toHaveTextContent("The columns and relationships of 2 tables");
     expect(fact("sent")).toHaveTextContent("No row data");
     expect(fact("security")).toHaveTextContent("No row rule for analyst applies here");
+  });
+
+  it("closes to a bar at the side, and stays closed when the page is opened again", async () => {
+    const first = await answeredHow();
+    await userEvent.click(screen.getByTestId("agent-explanation-close"));
+    expect(screen.queryByTestId("nl-how")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /How this was answered/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByTestId("agent-result-answer")).toBeInTheDocument();
+    first.unmount();
+    open();
+    await userEvent.click(await screen.findByTestId("agent-explanation-open"));
+    expect(screen.getByTestId("nl-how")).toBeVisible();
   });
 
   it("names each term used and what it was taken to mean, and no list when none was", async () => {

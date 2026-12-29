@@ -120,14 +120,29 @@ class Reached:
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: a Druid broker, and a
-#: Pinot controller.
-REACHED_TYPES = frozenset({"trino", "druid", "pinot"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
+#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker, and a Pinot
+#: controller.
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid", "pinot"})
 
-#: REQ-2486 (amended 2026-12-26), REQ-2491: the built-in types an engine may read in place with a
-#: connector of its own (Trino's Druid and Pinot connectors), which wins over the built-in code where it
-#: exists: on such an engine a source of the type has no code written (attach.reads_natively).
-NATIVE_READ_TYPES = frozenset({"druid", "pinot"})
+#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2491: the built-in types an engine may read in
+#: place with a connector of its own (Trino's Elasticsearch, Druid and Pinot connectors), which
+#: wins over the built-in code where it exists: on such an engine a source of the type has no code
+#: written (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid", "pinot"})
+
+
+#: REQ-2491: the built-in types whose code is written from the source's row and its registered
+#: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
+#: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
+#: their paths and types are the ones its tables register (Cosmos DB).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb"})
+
+
+def written_at_save(source_type: str) -> bool:
+    """Whether a source of ``source_type`` has its built-in code written when it is saved or a
+    configuration declaring it is applied: a built-in not of :data:`TABLE_WRITTEN_TYPES`."""
+    return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
@@ -248,11 +263,19 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
     Python host."""
     module = module_of(source_type)
-    if source_type in REACHED_TYPES:  # REQ-2486, REQ-2491
+    if source_type == "cosmosdb":  # REQ-2491
+        cosmos = module.CosmosCode.load(directory)
+        manifest = cosmos.manifest()
+        return manifest, cosmos.host_command(directory, manifest)
+    if source_type in ("trino", "druid", "pinot"):  # REQ-2486, REQ-2491
         code_class = {"trino": "TrinoCode", "druid": "DruidCode", "pinot": "PinotCode"}[source_type]
         reached = getattr(module, code_class).load(directory)
         manifest = reached.manifest()
         return manifest, reached.host_command(directory, manifest)
+    if source_type == "elasticsearch":  # REQ-2487
+        elastic = module.ElasticsearchCode.load(directory)
+        manifest = elastic.manifest()
+        return manifest, elastic.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -463,6 +486,30 @@ async def _pinot_code(directory: Path, reached: Reached | None) -> dict:
     return declared_secrets()
 
 
+async def _elasticsearch_code(directory: Path, reached: Reached | None, mapping: dict) -> dict:
+    """REQ-2487: an Elasticsearch source's code, its tables read from its index mappings with its
+    password (the reference's value, read now), its TLS and defined tables from its ``mapping``;
+    its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.elasticsearch.code_source import (
+        cluster,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("an Elasticsearch source's code is written from its host and port")
+    found = cluster(reached.host, reached.port, reached.username, reached.password, mapping)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password, mapping)))
+    return secrets
+
+
 async def _druid_code(directory: Path, reached: Reached | None) -> dict:
     """REQ-2491: a Druid source's code, its tables read from its broker's INFORMATION_SCHEMA; its
     declared secrets (none: Druid is read with no credential, as its Python client reads it)."""
@@ -494,11 +541,18 @@ async def _generate(
     """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
     source's capability settings, page bound and write settings are kept in ``mapping`` (in
     place). Whatever stops it is refused by name."""
+    if source_type in TABLE_WRITTEN_TYPES:
+        raise TypeError(
+            f"a {source_type} source's code is written from its registered tables "
+            "(write_from_tables), never from its save"
+        )
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
         elif source_type == "pinot":
             secrets = await _pinot_code(directory, reached)
+        elif source_type == "elasticsearch":
+            secrets = await _elasticsearch_code(directory, reached, mapping)
         elif source_type == "druid":
             secrets = await _druid_code(directory, reached)
         elif source_type == "openapi":
@@ -576,6 +630,45 @@ async def write(
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
+
+
+def write_from_tables(
+    source_id: str, source_type: str, mapping: dict, row: dict, tables: list[dict], ctx: Context
+) -> bool:
+    """REQ-2491: the code of a source of a :data:`TABLE_WRITTEN_TYPES` type written from its
+    ``sources`` ``row`` and its registered ``tables`` (``state.tables`` rows), and recorded in
+    ``mapping`` (in place) as :func:`write` records a save's. The source's folder takes the code
+    in one step per file, only where it holds other code (processes sharing the folder may write
+    it at once, with the same bytes). Each table the code does not serve is logged by name.
+    Whether ``mapping`` changed. Refused by name (:class:`BundleRefused`) when the code cannot be
+    written from them."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
+
+    module = module_of(source_type)
+    staging = Path(mkdtemp("builtin-code-", ctx.org_id))
+    try:
+        try:
+            config, secrets, unserved = module.configuration(source_id, row, tables)
+            module.write_code(staging, config)
+        except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
+            named = _refused(refused, source_id)
+            if named is refused:
+                raise  # already refused by name: raised as it is, never as its own cause
+            raise named from refused
+        generated = content_hash(staging)
+        directory = code_directory(ctx.org_id, source_id)
+        if content_hash(directory) != generated:
+            _replace_files(directory, staging)
+    finally:
+        shutil.rmtree(staging)
+    for table, why in unserved.items():
+        # One table the code cannot serve leaves the others served; it is not attached.
+        log.warning("source %r: table %r is not read live: %s", source_id, table, why)
+    recorded = {"code": {"kind": BUILTIN_KIND}, "secrets": secrets, "content_hash": generated}
+    changed = any(mapping.get(key) != value for key, value in recorded.items())
+    mapping.update(recorded)
+    return changed
 
 
 # -- a server whose folder does not hold the recorded code --------------------------------------------

@@ -160,8 +160,8 @@
     "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "attributesTitle": "Attributs",
     "attributesIntro": "Issus du terme : les colonnes des tables de ses classes hormis les clés et les identifiants, chacune nommée d'après la propriété qui y est ancrée. La valeur de chaque attribut est choisie selon sa propre règle.",
-    "notASourceWithdrawn": "Pas une source : retirée",
-    "notASourceGroup": "Pas une source ({{count}})",
+    "notASourceWithdrawn": "Exclue",
+    "notASourceGroup": "Non rapprochées ({{count}})",
     "goldenTitle": "Golden records",
     "goldenHelp": "Un domaine adopte les enregistrements de cette entité comme golden records en les matérialisant dans une vue qui lui appartient. Les schémas en étoile, produits et rapports utilisent cette vue.",
     "goldenNone": "Aucun domaine n'a adopté ces enregistrements.",
@@ -237,7 +237,15 @@
       "suggested": "Suggestion : {{what}}",
       "aliasTarget": "{{entity}} (alias de {{name}})",
       "filterPlaceholder": "Filtrer les noms",
-      "noMatch": "Aucun nom trouvé ne correspond au filtre."
+      "noMatch": "Aucun nom trouvé ne correspond au filtre.",
+      "choiceTitle": "Choisir l'entité pour {{type}}",
+      "choiceWhy": "Un terme nommé « {{name}} » existe déjà : ces noms attendent donc un choix.",
+      "choiceHelp": "Les noms deviennent des enregistrements de l'entité du terme existant, ou d'un terme distinct. Le choix est fait une seule fois et les analyses suivantes l'appliquent. Une entité fermée n'accepte pas de nouveaux enregistrements.",
+      "choiceLabel": "Terme",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), fermée",
+      "choiceSeparate": "Nouveau terme : {{name}}",
+      "chosen": "Les noms de ce type sont désormais des enregistrements de {{entity}}."
     },
     "definedTitle": "Défini dans",
     "newTitle": "Nouvelle entité",
@@ -251,6 +259,10 @@
     "pickCreateNamed": "Créer le terme « {{name}} » dans le glossaire",
     "linkCount_many": "{{count}} de liens",
     "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
-    "goldenRelationships": "Relations créées avec elle :"
+    "goldenRelationships": "Relations créées avec elle :",
+    "definitionGenerated": "Générée",
+    "textSource": "noms trouvés dans le texte",
+    "textSourceOf": "Les noms trouvés dans le texte analysé sont des enregistrements de cette entité : {{type}}.",
+    "textHandling": "Traitement des noms trouvés dans le texte"
   }
 }

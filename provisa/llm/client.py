@@ -20,6 +20,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Optional, TypeVar
+from urllib.parse import urlsplit
 
 from provisa.llm.anthropic_thinking import thinking_off
 from provisa.llm.limits import Limits, limits_for
@@ -53,6 +54,8 @@ _ANTHROPIC_WHOLE_REQUEST_S = 600.0
 _CUT_OFF_REASONS = frozenset({"length", "max_tokens"})
 #: The host of an OpenAI-wire endpoint that takes OpenRouter's ``reasoning`` request object.
 _OPENROUTER_HOST = "openrouter.ai"
+#: OpenAI's own host: a custom endpoint there is OpenAI (:meth:`ProvisaLLMClient._is_openai`).
+_OPENAI_HOST = "api.openai.com"
 #: The roles that write a query from a natural-language question (REQ-355, REQ-356): each call
 #: asks its model with reasoning off (:meth:`ProvisaLLMClient._reasoning_off`). A sandbox's roles
 #: run the tier's model (REQ-2006, default anthropic/claude-haiku-5.5 on OpenRouter), which reasons
@@ -314,6 +317,17 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         endpoint = self._endpoints.get(vendor)
         return endpoint["style"] if endpoint is not None else vendor
 
+    def _is_openai(self, vendor: str) -> bool:
+        """Whether ``vendor`` is OpenAI's own API: the vendor itself, or a custom endpoint on
+        OpenAI's wire whose host is OpenAI's."""
+        endpoint = self._endpoints.get(vendor)
+        if endpoint is None:
+            return vendor == "openai"
+        return (
+            endpoint["style"] == "openai"
+            and urlsplit(str(endpoint["base_url"])).hostname == _OPENAI_HOST
+        )
+
     def streams(self, vendor: str, model: str, max_tokens: int) -> bool:
         """Whether a request to ``vendor``'s model for ``max_tokens`` is streamed and collected:
         on Anthropic's wire, when its SDK requires it (:func:`anthropic_requires_stream`). The
@@ -358,8 +372,11 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         """The output limit under the name ``vendor`` takes it by. OpenAI's own API takes
         ``max_completion_tokens`` for every model: it deprecates ``max_tokens``, which its
         reasoning models refuse with a 400. Every other wire takes ``max_tokens``, a custom
-        endpoint speaking OpenAI's (OpenRouter, vLLM, LiteLLM) among them."""
-        if vendor == "openai" and vendor not in self._endpoints:
+        endpoint speaking OpenAI's at another host (OpenRouter, vLLM, LiteLLM) among them. So does
+        Azure: its v1 API serves models that take only one name or the other (reasoning models
+        refuse ``max_tokens``, gpt-4 turbo ``max_completion_tokens``) under deployment names the
+        customer chose, so neither the address nor the name says which to send."""
+        if self._is_openai(vendor):
             return {"max_completion_tokens": max_tokens}
         return {"max_tokens": max_tokens}
 
@@ -374,8 +391,10 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         wire = self._wire(vendor)
         if wire == "anthropic":
             return {"output_config": {"format": {"type": "json_schema", "schema": schema}}}
-        if wire == "openai" and (
-            endpoint is None or _OPENROUTER_HOST in str(endpoint.get("base_url") or "")
+        if self._is_openai(vendor) or (
+            wire == "openai"
+            and endpoint is not None
+            and _OPENROUTER_HOST in str(endpoint.get("base_url") or "")
         ):
             return {
                 "response_format": {

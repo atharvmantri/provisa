@@ -160,8 +160,8 @@
     "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini.",
     "attributesTitle": "Attributi",
     "attributesIntro": "Dal termine: le colonne delle tabelle delle sue classi tranne chiavi e identificatori, ciascuna denominata dalla proprietà ancorata in essa. Il valore di ogni attributo è scelto dalla propria regola.",
-    "notASourceWithdrawn": "Non è una fonte: ritirata",
-    "notASourceGroup": "Non è una fonte ({{count}})",
+    "notASourceWithdrawn": "Esclusa",
+    "notASourceGroup": "Non confrontate ({{count}})",
     "goldenTitle": "Golden record",
     "goldenHelp": "Un dominio adotta i record di questa entità come golden record materializzandoli in una vista di sua proprietà. Schemi a stella, prodotti e report usano quella vista.",
     "goldenNone": "Nessun dominio ha adottato questi record.",
@@ -237,7 +237,15 @@
       "suggested": "Suggerimento: {{what}}",
       "aliasTarget": "{{entity}} (alias di {{name}})",
       "filterPlaceholder": "Filtra nomi",
-      "noMatch": "Nessun nome trovato corrisponde al filtro."
+      "noMatch": "Nessun nome trovato corrisponde al filtro.",
+      "choiceTitle": "Scegli l'entità per {{type}}",
+      "choiceWhy": "Esiste già un termine chiamato \"{{name}}\", quindi questi nomi attendono una scelta.",
+      "choiceHelp": "I nomi diventano record dell'entità del termine esistente o di un termine separato. La scelta si fa una volta sola e le scansioni successive la seguono. Un'entità chiusa non accetta nuovi record.",
+      "choiceLabel": "Termine",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), chiusa",
+      "choiceSeparate": "Nuovo termine: {{name}}",
+      "chosen": "I nomi di questo tipo sono ora record di {{entity}}."
     },
     "definedTitle": "Definito in",
     "newTitle": "Nuova entità",
@@ -251,6 +259,10 @@
     "pickCreateNamed": "Crea il termine \"{{name}}\" nel glossario",
     "linkCount_many": "{{count}} di collegamenti",
     "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
-    "goldenRelationships": "Relazioni create con essa:"
+    "goldenRelationships": "Relazioni create con essa:",
+    "definitionGenerated": "Generata",
+    "textSource": "nomi trovati nel testo",
+    "textSourceOf": "I nomi trovati nel testo analizzato sono record di questa entità: {{type}}.",
+    "textHandling": "Come vengono gestiti i nomi trovati nel testo"
   }
 }

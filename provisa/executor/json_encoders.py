@@ -309,34 +309,38 @@ def rest_csv(batches: Any, columns: list[ColumnRef]) -> tuple[bytes, list[str]]:
 # ------------------------------------------------------------------ JSON:API
 
 
-def jsonapi(batches: Any, columns: list[ColumnRef], **document: Any) -> tuple[bytes, list[str]]:  # noqa: ANN401
-    """A JSON:API table read's compound document (data, relationships, included, meta, links);
-    ``document`` is what the router built for it (``jsonapi.encode``'s keywords). Each truncated
-    to-one path is in ``meta.warnings``; the paths are returned for the response's header."""
+def jsonapi_document(columns: list[ColumnRef], **document: Any) -> Any:  # noqa: ANN401 — a Document
+    """A JSON:API table read's compound document (data, relationships, included, meta, links), all
+    but its rows; ``document`` is what the router built for it (``jsonapi.document``'s keywords)."""
     from provisa.executor.serialize import TO_ONE_TRUNCATED, TO_ONE_TRUNCATED_MESSAGE
 
-    return _encoded(
-        lambda: _encoders().jsonapi.encode(
-            batches,
-            plan_tuples(columns),
-            truncation=(TO_ONE_TRUNCATED, TO_ONE_TRUNCATED_MESSAGE),
-            **document,
-        )
+    return _encoders().jsonapi.document(
+        plan_tuples(columns), truncation=(TO_ONE_TRUNCATED, TO_ONE_TRUNCATED_MESSAGE), **document
     )
+
+
+def jsonapi(batches: Any, columns: list[ColumnRef], **document: Any) -> tuple[bytes, list[str]]:  # noqa: ANN401
+    """``jsonapi_document`` written with ``batches``. Each truncated to-one path is in
+    ``meta.warnings``; the paths are returned for the response's header."""
+    return _encoded(lambda: jsonapi_document(columns, **document).write(batches))
+
+
+def jsonapi_group_by_document(columns: list[ColumnRef], **names: Any) -> Any:  # noqa: ANN401
+    """JSON:API ``?groupBy=``: each group as a resource, its groupKey and nodes renamed."""
+    return _encoders().jsonapi.group_by_document(plan_tuples(columns), **names)
 
 
 def jsonapi_group_by(batches: Any, columns: list[ColumnRef], **names: Any) -> bytes:  # noqa: ANN401
-    """JSON:API ``?groupBy=``: each group as a resource, its groupKey and nodes renamed."""
-    return _encoded(
-        lambda: _encoders().jsonapi.encode_group_by(batches, plan_tuples(columns), **names)
-    )
+    return _encoded(lambda: jsonapi_group_by_document(columns, **names).write(batches)[0])
+
+
+def jsonapi_aggregate_document(columns: list[ColumnRef], agg_alias: str) -> Any:  # noqa: ANN401
+    """JSON:API ``?aggregate``: ``{"data": null, "meta": {"aggregate": {...}}}``."""
+    return _encoders().jsonapi.aggregate_document(plan_tuples(columns), agg_alias)
 
 
 def jsonapi_aggregate(batches: Any, columns: list[ColumnRef], agg_alias: str) -> bytes:
-    """JSON:API ``?aggregate``: ``{"data": null, "meta": {"aggregate": {...}}}``."""
-    return _encoded(
-        lambda: _encoders().jsonapi.encode_aggregate(batches, plan_tuples(columns), agg_alias)
-    )
+    return _encoded(lambda: jsonapi_aggregate_document(columns, agg_alias).write(batches)[0])
 
 
 # ------------------------------------------------------------------ OData
@@ -367,14 +371,22 @@ def odata_entity(entity: Any, fields: tuple[str, ...], plans: tuple[Any, ...]) -
     )
 
 
-def odata(batches: Any, names: list[str], entity: tuple, **document: Any) -> bytes:  # noqa: ANN401
-    """An OData entity set read's document: ``@odata.context``, ``@odata.count``,
-    ``@Provisa.warnings``, ``value`` (each expansion with its own nextLink) and
+def odata_document(names: list[str], entity: tuple, **document: Any) -> Any:  # noqa: ANN401
+    """An OData entity set read's document, all but its rows: ``@odata.context``,
+    ``@odata.count``, ``@Provisa.warnings``, ``value`` (each expansion with its own nextLink) and
     ``@odata.nextLink``."""
-    return _encoded(lambda: _encoders().odata.encode(batches, names, entity, **document))
+    return _encoders().odata.document(names, entity, **document)
+
+
+def odata(batches: Any, names: list[str], entity: tuple, **document: Any) -> bytes:  # noqa: ANN401
+    return _encoded(lambda: odata_document(names, entity, **document).write(batches)[0])
+
+
+def odata_navigation_document(names: list[str], entity: tuple, **document: Any) -> Any:  # noqa: ANN401
+    """A navigation read's document (``set(key)/navigation``): the parent row's list, the page,
+    as ``value``, with the request's warnings and the list's nextLink when it goes on."""
+    return _encoders().odata.navigation_document(names, entity, **document)
 
 
 def odata_navigation(batches: Any, names: list[str], entity: tuple, **document: Any) -> bytes:  # noqa: ANN401
-    """A navigation read's document (``set(key)/navigation``): the parent row's list, the page,
-    as ``value``, with the request's warnings and the list's nextLink when it goes on."""
-    return _encoded(lambda: _encoders().odata.encode_navigation(batches, names, entity, **document))
+    return _encoded(lambda: odata_navigation_document(names, entity, **document).write(batches)[0])
