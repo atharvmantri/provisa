@@ -171,7 +171,10 @@ async def test_a_set_of_registrations_is_removed_without_the_guard(plane):
 
 async def _loop(db: Database, name: str, sql: str) -> list[str]:
     async with db.acquire() as conn:
-        return await integrity.view_loop(conn, name, sql, domain_id="sales", schema_name="public")
+        saved = integrity.TableNames.of(
+            {"table_name": name, "alias": None, "domain_id": "sales", "schema_name": "public"}
+        )
+        return await integrity.view_loop(conn, name, sql, saved)
 
 
 async def test_a_view_that_reads_tables_and_other_views_closes_no_loop(plane):

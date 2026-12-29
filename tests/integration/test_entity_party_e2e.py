@@ -177,6 +177,15 @@ def server():
         boot.cleanup()
 
 
+def _said(boot, call: str, exc: urllib.error.HTTPError) -> str:
+    """What the server answered ``call``; for a failure of its own, with the traceback it logged,
+    which its answer leaves out."""
+    said = f"{call}: {exc.code} {exc.read().decode()}"
+    if exc.code >= 500:
+        said += boot.log_text().rpartition("Traceback (most recent call last)")[2][-6000:]
+    return said
+
+
 def _login(boot, user: str = "steward") -> str:
     req = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}/auth/login",
@@ -203,7 +212,7 @@ def _steward(boot, method: str, path: str, body: dict | None = None) -> dict:
         with urllib.request.urlopen(req, timeout=300) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
-        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+        raise AssertionError(_said(boot, f"{method} {path}", exc)) from exc
 
 
 def _sql(boot, statement: str) -> list[dict]:
@@ -439,7 +448,7 @@ def _read(
         with urllib.request.urlopen(req, timeout=300) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
-        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+        raise AssertionError(_said(boot, f"{method} {path}", exc)) from exc
 
 
 def _graphql(boot, user: str, query: str) -> dict:

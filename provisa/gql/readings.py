@@ -74,6 +74,7 @@ _KNOWN_NAMES = (
     "_json_list_vars",
     "_json_list_lists",
     "_json_value_vars",
+    "_session_json_vars",
     "_map_key_maps",
 )
 

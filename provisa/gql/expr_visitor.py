@@ -66,7 +66,7 @@ from provisa.gql.expr_ast import (
     Variable,
     walk,
 )
-from provisa.gql import spatial, temporal
+from provisa.gql import spatial, temporal, vectors
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
 from provisa.gql.translator_types import NODE_ID_FUNCTIONS, UNION_NODE, CypherTranslateError
@@ -282,6 +282,11 @@ class ExprContext(Protocol):
         """Whether ``expr`` is a property held as one JSON value (a column of type json)."""
         ...
 
+    def is_session_json(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a graph session's property held as JSON, or a variable bound to
+        one: a point, where it has parts."""
+        ...
+
     def resolve_element_value(self, name: str) -> exp.Expression | None:
         """A bound node, relationship or path as the JSON object a list, a map or collect()
         holds, None for any other name."""
@@ -363,6 +368,9 @@ _NUMBER_CONVERSIONS = frozenset({"tointeger", "tointegerornull", *_FLOAT_FUNCTIO
 _NUMBER_AGGREGATES = frozenset(
     {"sum", "avg", "stdev", "stdevp", "percentilecont", "percentiledisc"}
 )
+
+#: The functions of points and vectors whose value is a float.
+_MEASURES = frozenset({"point.distance", *vectors.FUNCTIONS})
 
 _FLOAT_TYPES = re.compile(r"^(real|float|double|decimal|numeric)", re.I)
 
@@ -1040,6 +1048,8 @@ class ExprLowering:
             return value if held is None else exp.Cast(this=value, to=held)
         if self._ctx.is_null(node.obj):
             return exp.Null()  # null.k is null (openCypher)
+        if node.name in spatial.PARTS and self._ctx.is_session_json(node.obj):
+            return spatial.point_property(spatial.of_json(self.lower(node.obj)), node.name)
         if not isinstance(node.obj, (MapLiteral, Variable)):
             held = self.lower(node.obj)
             if isinstance(node.obj, Parameter) and self._given_type(node.obj) is dict:
@@ -1116,7 +1126,7 @@ class ExprLowering:
         if isinstance(node, Literal):
             return isinstance(node.value, float)
         if isinstance(node, FunctionCall):
-            return node.name.lower() in _FLOAT_FUNCTIONS
+            return node.name.lower() in _FLOAT_FUNCTIONS | _MEASURES
         if isinstance(node, Property):
             data_type = self._ctx.property_type(self.lower(node.obj), node.name)
             return data_type is not None and bool(_FLOAT_TYPES.match(data_type))
@@ -1335,6 +1345,8 @@ class ExprLowering:
             return "boolean"
         if self._ctx.is_text(node):
             return "text"
+        if isinstance(node, FunctionCall) and node.name.lower() in _MEASURES:
+            return "number"
         if isinstance(node, FunctionCall) and len(node.args) == 1:
             return _CONVERTED_KIND.get(node.name.lower())
         return None
@@ -1791,6 +1803,60 @@ class ExprLowering:
 
         return virtual.Made(node, self.lower, bound, element, self._ctx.given_value).sql()
 
+    def _points(self, node: FunctionCall, count: int) -> list[exp.Expression]:
+        """The arguments of a function of ``count`` points, each held as its list; refused where
+        the statement says one is something else."""
+        if len(node.args) != count:
+            raise CypherTranslateError(f"{node.name}() takes {count} points")
+        points: list[exp.Expression] = []
+        for arg in node.args:
+            if self._ctx.is_null(arg):
+                points.append(exp.Cast(this=exp.Null(), to=exp.DataType.build(spatial.SQL_TYPE)))
+                continue
+            if (
+                self._ctx.temporal_kind(arg) not in (None, spatial.POINT)
+                or self._kind_beside_map(arg) is not None
+                or self._static_kind(arg) is not None
+            ):
+                raise CypherTranslateError(f"{node.name}() takes {count} points")
+            held = self.lower(arg)
+            if self._json_item(arg) or _json_valued(held) == "value":
+                held = spatial.of_json(held)
+            points.append(held)
+        return points
+
+    def _vectors(self, node: FunctionCall) -> list[exp.Expression]:
+        """The arguments of a similarity of two vectors, each a list of numbers; refused where the
+        statement says one is something else."""
+        refusal = CypherTranslateError(f"{node.name}() takes two lists of numbers")
+        if len(node.args) != 2:
+            raise refusal
+        lists: list[exp.Expression] = []
+        for arg in node.args:
+            numbers = exp.DataType.build("DOUBLE[]")
+            if self._ctx.is_null(arg):
+                lists.append(exp.Cast(this=exp.Null(), to=numbers))
+                continue
+            if not self._ctx.is_list(arg) and (
+                self._ctx.temporal_kind(arg) is not None
+                or self._kind_beside_map(arg) is not None
+                or self._static_kind(arg) is not None
+            ):
+                raise refusal
+            held = self.lower(arg)
+            as_json = _json_valued(held)
+            if as_json == "list":
+                held = vectors.json_numbers(held)
+            elif as_json == "value" or self._json_item(arg):
+                held = vectors.json_numbers(_anon("json_items", held))
+            elif not isinstance(held, exp.Column):
+                # A list the statement or the client gives, which an engine may not type. A
+                # column's items are each read as a number instead: cast whole, it would be cast
+                # again for every item read.
+                held = exp.Cast(this=held, to=numbers)
+            lists.append(held)
+        return lists
+
     def _lower_call(self, node: FunctionCall) -> exp.Expression:
         if node.star:
             return exp.Count(big_int=True, this=exp.Star())
@@ -1915,6 +1981,12 @@ class ExprLowering:
                 return exp.Length(this=self.lower(given))
         if node.name.lower() == spatial.POINT:
             return spatial.constructed(node.args, self.lower)
+        if node.name.lower() == "point.distance":
+            return spatial.distance(*self._points(node, 2))
+        if node.name.lower() == "point.withinbbox":
+            return spatial.within_box(*self._points(node, 3))
+        if node.name.lower() in vectors.FUNCTIONS:
+            return vectors.similarity(node.name.lower(), *self._vectors(node))
         if node.name.lower() in temporal.DURATION_FUNCTIONS:  # REQ-2173
             if any(isinstance(a, Literal) and a.kind == "null" for a in node.args):
                 return exp.Null()
