@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 from provisa.core import request_deadline
@@ -130,6 +131,12 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, self._jdbc_run, statement)
         return await super().execute(statement)
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        """A ``jdbc:`` URL's one connection commits each statement: None."""
+        return None if self._jdbc is not None else super().one_transaction()
 
     def _load(self, load: RowLoad) -> None:  # REQ-586
         if self._jdbc is None:
