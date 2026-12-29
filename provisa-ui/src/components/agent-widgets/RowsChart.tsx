@@ -12,7 +12,8 @@
 // agent's answer and for a source a data widget reads itself.
 
 import { useState } from "react";
-import { Group, SegmentedControl, Stack, Text } from "@mantine/core";
+import { createPortal } from "react-dom";
+import { SegmentedControl, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { AgentResultValue } from "../../hooks/useMcpChat";
 import { AnswerChart } from "../../pages/nl/AnswerChart";
@@ -43,11 +44,15 @@ export function PartOfRows({ result }: { result: AgentResultValue }) {
 export function RowsChart({
   result,
   tableSwitch,
+  controls,
   kept = { view: null, shape: null },
   onChoose,
 }: {
   result: RowsResult;
   tableSwitch: boolean;
+  /** Where its card's heading row holds controls, which the switch is drawn in; null only until the
+   *  card is first in the page. */
+  controls: HTMLElement | null;
   /** What the reader chose when they last saw it. */
   kept?: ChartChoice;
   onChoose?: (choice: ChartChoice) => void;
@@ -84,9 +89,11 @@ export function RowsChart({
   const switched = tableSwitch && columns !== null && rows.rows.length > 0;
   return (
     <Stack gap="sm">
-      {switched && (
-        <Group gap="xs" justify="flex-end">
+      {switched &&
+        controls !== null &&
+        createPortal(
           <SegmentedControl
+            ms="auto"
             size="xs"
             aria-label={t("nlPage.answerView")}
             value={as}
@@ -96,9 +103,9 @@ export function RowsChart({
               { value: "table", label: t("nlPage.table") },
             ]}
             data-testid="agent-answer-view"
-          />
-        </Group>
-      )}
+          />,
+          controls,
+        )}
       {as === "chart" && columns !== null && shape !== null ? (
         <>
           <ChartPickers
