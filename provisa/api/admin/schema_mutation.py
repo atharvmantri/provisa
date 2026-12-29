@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.rebuild_trace import passes_on
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -599,7 +600,7 @@ async def _change_product_status(
     require_capability(info, "data_product_rw")
     identity = getattr(info.context["request"].state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    by = None if user_id is None or user_id == "anonymous" else str(user_id)
+    by = None if user_id is None or is_unsecured_user(user_id) else str(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         conn = cast("Connection", conn)
@@ -636,7 +637,7 @@ def _writer_id(info: StrawberryInfo) -> str | None:
     from provisa.api.admin.capabilities import _identity_from_info
 
     user_id = getattr(_identity_from_info(info), "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _owner_refusal(refused: Any, kind: str, object_id: str) -> MutationResult:

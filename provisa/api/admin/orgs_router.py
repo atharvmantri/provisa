@@ -51,6 +51,7 @@ from provisa.api.admin._platform_guard import (
     is_anonymous,
     platform_rights,
     refuse_token_for_another_env,
+    request_identity,
 )
 from provisa.security.rights import can_act_cross_org
 
@@ -63,16 +64,6 @@ router = APIRouter(prefix="/admin/orgs", tags=["admin"])
 _provisioning_tasks: set[concurrent.futures.Future[None]] = set()
 
 
-def _is_dev_mode(request: Request) -> bool:  # REQ-1265
-    """Whether the caller is the one caller of a deployment with no sign-in configured. Under a
-    configured sign-in a user id is only a name, whatever word a directory gives as one."""
-    if not is_anonymous(request):
-        return False
-    from provisa.api.app import state
-
-    return not state.auth_middleware_active
-
-
 def _acts_cross_org(request: Request) -> bool:  # REQ-1297, REQ-1337
     """Whether the caller acts with ``cross_org``, read by :func:`platform_rights` from the roles
     the request ACTS as (REQ-1602), never every role held."""
@@ -83,14 +74,15 @@ def _acts_cross_org(request: Request) -> bool:  # REQ-1297, REQ-1337
 def _require_platform_admin(request: Request) -> None:  # REQ-042, REQ-125, REQ-1297
     """Raise 403 unless the caller acts with ``cross_org`` — the right over org lifecycle
     (REQ-1337). Dev mode (no sign-in configured) is allowed."""
-    if not _is_dev_mode(request) and not _acts_cross_org(request):
+    if not is_anonymous(request) and not _acts_cross_org(request):
         raise ApiError(403, "orgs.platform_admin_required", "platform_admin required")
 
 
 def _caller_user_id(request: Request) -> str | None:
     """The authenticated user id, or None in dev mode (no sign-in configured)."""
-    identity = getattr(request.state, "identity", None)
-    return None if identity is None or _is_dev_mode(request) else identity.user_id
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
 async def _org_record_db(org_id: str) -> Database:  # REQ-1305, REQ-1922
@@ -607,12 +599,10 @@ async def _provision_org_task(
 @router.post("/")
 async def create_org(body: CreateOrgBody, request: Request):  # REQ-042, REQ-059, REQ-701, REQ-1266
     # Self-service: any authenticated (non-anonymous) user may create an org and becomes its
-    # org_admin. Dev/no-auth (anonymous) is allowed, matching _require_platform_admin's dev bypass — but
-    # then there is no real identity to own the org (created_by stays None).
+    # org_admin. A deployment with no sign-in has nobody to own one, so its caller is refused; an
+    # unsecured call that carries no identity at all registers an org no one created.
     identity = getattr(request.state, "identity", None)
-    created_by = getattr(identity, "user_id", None) if identity is not None else None
-    if created_by == "anonymous":
-        created_by = None
+    created_by = _caller_user_id(request)
     if identity is not None and created_by is None:
         raise ApiError(401, "orgs.auth_required_create", "Authentication required to create an org")
     refuse_token_for_another_env(request)  # REQ-1503: the account's act, not an environment's
@@ -767,7 +757,7 @@ async def org_status(org_id: str, request: Request):  # REQ-1266
         row = result.fetchone()
     caller = _caller_user_id(request)
     is_creator = row is not None and caller is not None and row._mapping["created_by"] == caller
-    if not (is_creator or _is_dev_mode(request) or _acts_cross_org(request)):
+    if not (is_creator or is_anonymous(request) or _acts_cross_org(request)):
         raise ApiError(403, "orgs.view_not_permitted", "Not permitted to view this org")
     if row is None:
         raise ApiError(404, "orgs.not_found", "Org not found")
@@ -1337,11 +1327,12 @@ async def retry_provisioning(org_id: str, request: Request):  # REQ-1315
             ).where(orgs.c.id == org_id)
         )
         row = result.fetchone()
+        # Asked before the org is said to exist: everyone else gets one answer, whichever it names.
+        if row is None or row[0] != caller:
+            _require_platform_admin(request)
         if row is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
         created_by, prov_state, seeded_demo, iso_engine = row[0], row[1], row[2], row[3]
-        if caller is not None and created_by != caller:
-            _require_platform_admin(request)
         if prov_state != "failed":
             raise ApiError(
                 409,

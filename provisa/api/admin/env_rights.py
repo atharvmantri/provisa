@@ -37,6 +37,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from provisa.api.admin._platform_guard import is_unsecured
 from provisa.core.environments import PROD
 from provisa.core.request_context import active_env
 
@@ -124,9 +125,9 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
     """What the caller holds in environment ``env`` of ``org_id``, which must exist and be the org
     the request is bound to."""
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         # With no sign-in there is no one to ask about: every capability gate admits the
-        # request without reading a role.
+        # request without reading a role. Under one, a request nobody makes holds nothing.
         return EnvRights(identity, {})
     if served_by_prod(env):
         return bound_rights(request)
