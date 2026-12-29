@@ -31,8 +31,8 @@ those rows. Any other filter is served here:
   key (``query_residency.land_whole``): it may have changed, and another filter or a join still
   count on it.
 - Then, in ONE store transaction, those the source no longer has are deleted, the fetched rows are
-  upserted by key, and the filter's fetch time is recorded. A reader sees all of the filter's old rows or all of
-  its new ones; a fetch cut by the request deadline commits nothing.
+  upserted by key, and the filter's fetch time is recorded. A reader sees all of the filter's old
+  rows or all of its new ones; a fetch cut by the request deadline commits nothing.
 
 This module serves sources that evaluate SQL themselves: a direct-driver source read through its
 own pool. Other source types translate the filter into their native form (per-type translation,

@@ -1894,9 +1894,10 @@ def _key_probe(
     select: exp.Select, pending: dict[str, _PendingJoin], params: list[Any]
 ) -> list[str]:
     """Make ``select``, a copy of a statement, ask for the join keys alone of the row-level tables
-    ``pending`` (by replica), ``params`` the values it binds, and return the ones it asks for: each whose key is on a relation wholly here. A key on a table
-    that is itself still pending, or joined after one, waits for the next pass: some of its rows
-    may be cached already, and their keys are not all of them.
+    ``pending`` (by replica), ``params`` the values it binds, and return the ones it asks for: each
+    whose key is on a relation wholly here. A key on a table that is itself still pending, or
+    joined after one, waits for the next pass: some of its rows may be cached already, and their
+    keys are not all of them.
 
     Nothing of a pending table may be here yet, so nothing it would decide may hide a key: its
     join is an outer one, as is each later join on a column of it, and a condition that reads any
@@ -2573,10 +2574,10 @@ async def _land_joined_rows(
 ) -> list[tuple[Any, ...]]:
     """Land the rows a join's fetch returned (``data``, Arrow) for ``values`` of the column ``by``,
     in ONE store transaction (REQ-1865), or change nothing and answer the keys of the cached rows
-    holding one of the values that it did not return (:func:`land_whole`, which asks for them:
-    ``asked``, and ``refetched`` the rows the source has of those): one of them the source no longer
-    has goes, the fetched rows are upserted by ``pk_columns``, stamped landed at ``fetched_at`` and reapable after ``reap_horizon``, the
-    longest TTL any reader accepts (REQ-1907), and each of ``recorded``
+    holding one of the values that it did not return. :func:`land_whole` asks for those by key:
+    ``asked``, with ``refetched`` the rows the source has of them. One the source no longer has
+    goes, the fetched rows are upserted by ``pk_columns``, stamped landed at ``fetched_at`` and
+    reapable after ``reap_horizon``, the longest TTL any reader accepts (REQ-1907), and each of ``recorded``
     (``row_filter.value_fetch``) is recorded as fetched whole. On a DuckDB store the rows stay
     columnar, never per-row events (~3M keyed rows spent ~45s as Python rows live). A declared
     column the fetch did not return lands NULL. Stamps are naive UTC: the DuckDB store's TIMESTAMP
