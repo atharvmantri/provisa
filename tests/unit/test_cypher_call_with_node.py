@@ -221,8 +221,12 @@ def test_a_node_held_already_and_matched_on_from_goes_on(s, statement, read):
         "MATCH (x) WHERE x.name = n.name RETURN x.name AS v",
         "RETURN n.name AS v ORDER BY n.name LIMIT 1",
         "WITH collect(n) AS ns UNWIND ns AS x RETURN x.name AS v",
-        "WITH n {.name} AS p RETURN p.name AS v",
     ],
 )
 def test_a_body_reads_a_property_of_a_node_wherever_it_is_written(s, body):
     assert _values(s, f"MATCH (n) CALL {{ WITH n {body} }} RETURN v") == ["a", "b", "v"]
+
+
+def test_a_body_projects_a_map_of_a_node(s):
+    projected = _values(s, "MATCH (n) CALL { WITH n RETURN n {.name} AS v } RETURN v")
+    assert projected == [_said({"name": name}) for name in ("a", "b", "v")]
