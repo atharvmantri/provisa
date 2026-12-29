@@ -496,11 +496,15 @@ async def register_table(
     elif input.view_sql or input.view_metrics is not None:
         # view registration (free-hand SQL or REQ-1318 metric-composed spec):
         # create_view or query_development suffice
-        from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+        from provisa.api.admin.capabilities import (
+            _identity_from_info,
+            _resolved_capabilities,
+            no_rights_asked,
+        )
         from provisa.api.app import state as _cap_state
 
         identity = _identity_from_info(info)
-        if identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous":
+        if not no_rights_asked(info):
             caps = _resolved_capabilities(identity, _cap_state)
             # REQ-1337: rights only — the two rights that author a view, and nothing in their place.
             if not (caps & {"create_view", "query_development"}):

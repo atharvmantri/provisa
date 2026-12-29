@@ -75,7 +75,11 @@ from provisa.core.env_store import (
 )
 from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNameTaken
 from provisa.core.schema_admin import user_org_memberships, user_profiles
-from provisa.api.admin._platform_guard import require_deployment_settings
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    request_identity,
+    require_deployment_settings,
+)
 from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
 from provisa.api.admin.env_rights import (
     EnvRights,
@@ -127,9 +131,11 @@ def _pool() -> Database:
 
 
 def _caller_user_id(request: Request) -> str | None:
-    identity = getattr(request.state, "identity", None)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
-    return None if user_id in (None, "anonymous") else user_id
+    """The signed-in caller's user id; None on a deployment with no sign-in, where every gate is
+    open."""
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
 async def _guard(

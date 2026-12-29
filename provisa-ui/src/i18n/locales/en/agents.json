@@ -15,6 +15,7 @@
     "edit": "Edit",
     "editNamed": "Edit {{name}}",
     "copyAddress": "Copy the MCP address",
+    "mcpAddress": "MCP address",
     "helpUse": "Each agent has a chat page, unless its owners gave it none, and an address any MCP client can connect to. You reach through an agent only the data your own roles already reach.",
     "helpViews": "It is one conversation seen two ways. Results shows what the agent keeps up to date as it stands now. Chat shows the whole conversation, with the results as they were at each update.",
     "helpUpdates": "Only an update the agent makes changes the results; a question on the side leaves them as they are. In Chat, open an earlier update to make its results current again.",
