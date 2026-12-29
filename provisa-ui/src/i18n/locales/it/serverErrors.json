@@ -611,7 +611,6 @@
       "domain_stewards_saved": "Steward del dominio '{{domain}}' salvati",
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
-      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
       "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
@@ -633,6 +632,9 @@
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
       "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
+      "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia",
+      "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi",
+      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
     },
     "secrets": {
@@ -1154,7 +1156,10 @@
       "library_grounding_only": "Il termine {{term}} è ancorato solo a tabelle di libreria ({{tables}}): non contengono suoi record, quindi non può essere un'entità. Ancoralo prima a una tabella che contiene i suoi record.",
       "mdm_mapping_missing_column": "{{table}} non può essere una mappatura MDM: manca la colonna {{missing}}. La tabella canonica di crosswalk MDM ha le colonne {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} non può essere una mappatura MDM: per leggerla occorre indicare {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno."
+      "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno.",
+      "unknown_text_type": "{{type}} non è un tipo di nome trovato nel testo.",
+      "text_type_keyed": "L'entità {{entity}} ha una chiave: solo la sua fonte autorevole vi aggiunge righe.",
+      "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",
@@ -1202,6 +1207,10 @@
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
       "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
+      "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
+      "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
+      "question_names_no_change": "Questa domanda non chiede alcuna modifica",
+      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui",
       "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
       "name_taken": "Non salvato: {{reason}}",
       "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",
@@ -1243,7 +1252,12 @@
       "entity_closed": "L'entità {{entity}} è chiusa: solo le sue fonti autorevoli vi aggiungono righe.",
       "name_never_matches": "{{name}} non può mai corrispondere all'entità {{entity}}: lo impediscono le sue regole sui nomi o i nomi esclusi.",
       "alias_of_no_row": "{{name}} non è una riga a sé di {{entity}}, quindi nessun nome può esserne un alias.",
-      "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe."
+      "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe.",
+      "type_ignored": "I nomi di tipo {{type}} vengono ignorati. Impostate prima il tipo su Aggiungi o Revisione.",
+      "type_undecided": "Esiste già un termine chiamato {{type}}. Scegliete prima l'entità per questo tipo.",
+      "term_not_offered": "Nessun termine in servizio che potete scegliere si chiama {{type}}.",
+      "separate_taken": "Esiste già un termine chiamato {{name}}.",
+      "bad_choice": "Scegliete un termine esistente, o uno separato, per un tipo di nome trovato nel testo."
     }
   }
 }

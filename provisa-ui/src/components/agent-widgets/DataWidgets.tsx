@@ -267,6 +267,7 @@ function FilterField({
         options={filter.options}
         value={draft}
         required={bound}
+        saves={false}
         onChange={(next) => {
           setDraft(next);
           if (picked) commit(next);

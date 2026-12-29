@@ -57,6 +57,7 @@ export function AddToPage({
       {named.map(({ id, name, sql }) =>
         (["chart", "table"] as const).map((widget) => (
           <Button
+            data-changes="true"
             key={`${id}-${widget}`}
             size="compact-xs"
             variant="subtle"

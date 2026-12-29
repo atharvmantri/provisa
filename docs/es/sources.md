@@ -1887,7 +1887,7 @@ Las consultas Cypher deben usar accesos a propiedades en la cláusula `RETURN` (
 
 Declare un origen `neo4j` y sus tablas en YAML. Cada tabla requiere un `query_template` (el Cypher que produce sus filas) y columnas tipadas. La clave `query_template` no es válida bajo ningún otro tipo de origen.
 
-Un origen requiere `host`, `port` y `database`. Las filas se obtienen enviando un POST con `{"statements": [{"statement": <cypher>}]}` a `/db/<database>/tx/commit` (la API de transacciones HTTP de Neo4j). Una respuesta con una lista `errors` no vacía se trata como una consulta fallida, no como un resultado vacío.
+Un origen requiere `host`, `port` y `database`. Establezca `federation_hints: {use_https: "true"}` para acceder a él por HTTPS; si se omite, las solicitudes y las credenciales que llevan viajan por http sin cifrar. Las filas se obtienen enviando un POST con `{"statements": [{"statement": <cypher>}]}` a `/db/<database>/tx/commit` (la API de transacciones HTTP de Neo4j). Una respuesta con una lista `errors` no vacía se trata como una consulta fallida, no como un resultado vacío.
 
 Cada columna requiere `data_type`. El cargador convierte los tipos de configuración al tipo de columna de la API usado en el momento de la consulta:
 

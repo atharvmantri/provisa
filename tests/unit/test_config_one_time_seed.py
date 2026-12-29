@@ -1248,7 +1248,9 @@ async def _seed_like_the_boot(plane: Database, raw: dict) -> None:
     ]
     classes = {t["class_term"] for t in tables if "class_term" in t}
     # Only what those tables stand on, the terms they declare as their Classes included: anything
-    # more of the file would stand in for what the export must bring itself.
+    # more of the file would stand in for what the export must bring itself. So a Class comes with
+    # no edges: they name terms no seeded table stands on (employee is a kind of party), and the
+    # export brings both the terms and the edges.
     seeded = {
         **{k: v for k, v in raw.items() if k not in MODEL_SECTIONS and k != "views"},
         "sources": [s for s in raw.get("sources", []) if s["id"] in SEEDED_SOURCE_IDS],
@@ -1256,7 +1258,11 @@ async def _seed_like_the_boot(plane: Database, raw: dict) -> None:
         "regions": raw.get("regions", []),
         "domains": raw.get("domains", []),
         "roles": raw.get("roles", []),
-        "glossary_terms": [t for t in raw.get("glossary_terms", []) if t["name"] in classes],
+        "glossary_terms": [
+            {k: v for k, v in t.items() if k != "edges"}
+            for t in raw.get("glossary_terms", [])
+            if t["name"] in classes
+        ],
         "tables": tables,
     }
     async with plane.acquire() as conn:

@@ -349,6 +349,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     from provisa.agents.chat_page import CalledTurn
     from provisa.api.admin.agents_admin import agent_at_mcp_address
     from provisa.api.data_change_commands import caller_request
+    from provisa.api.mcp import standing_approval
     from provisa.api.mcp.chat import run_chat
     from provisa.api.mcp.polly_helpers import shared_budget
     from provisa.security import selected_domains
@@ -395,6 +396,10 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
         said, version = await _within_the_start(name, _answer(name, turn))
     finally:
         _AT_WORK.reset(token)
+    if standing_approval.in_unattended_run():
+        # REQ-2471: a statement may take its rows from this answer, and no step of the run is left
+        # before it is made: what the run is held to is read again before they are given to it.
+        await standing_approval.still_acts(state)
     if not contract.results:
         if not said:
             raise _failed(name, "it said nothing")

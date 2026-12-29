@@ -51,6 +51,7 @@ function JoinTypeMenu({
       <Menu.Dropdown>
         {JOIN_TYPES.map((offered) => (
           <Menu.Item
+            data-changes="false"
             key={offered}
             aria-current={offered === type}
             leftSection={
@@ -130,6 +131,7 @@ export function JoinLabel({
         />
       )}
       <ActionIcon
+        data-changes="false"
         type="button"
         variant="transparent"
         size="xs"

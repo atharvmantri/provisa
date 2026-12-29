@@ -312,6 +312,7 @@ export function SqlEditorPanel({
           />
         </Tip>
         <Button
+          data-changes="true"
           size="xs"
           disabled={nlLoading}
           data-testid="sql-nl-generate"

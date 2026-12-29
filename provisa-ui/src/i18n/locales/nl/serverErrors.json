@@ -611,7 +611,6 @@
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
-      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
@@ -633,6 +632,9 @@
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
       "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
+      "trigger_agent_required": "Trigger {{trigger}}: een agenttrigger noemt de agent die hij start",
+      "trigger_table_unread": "Trigger {{trigger}}: hij staat op {{table}}, die uw rol {{role}} niet leest. Een agenttrigger handelt als u, dus staat hij op een tabel die u leest",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
     },
     "secrets": {
@@ -1154,7 +1156,10 @@
       "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat.",
       "mdm_mapping_missing_column": "{{table}} kan geen MDM-koppeling zijn: de kolom {{missing}} ontbreekt. De canonieke MDM-crosswalktabel heeft de kolommen {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} kan geen MDM-koppeling zijn: om te lezen moet {{parameters}} worden opgegeven.",
-      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering."
+      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering.",
+      "unknown_text_type": "{{type}} is geen type naam dat in tekst wordt gevonden.",
+      "text_type_keyed": "Entiteit {{entity}} heeft een sleutel: alleen de gezaghebbende bron voegt er rijen aan toe.",
+      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
@@ -1202,6 +1207,10 @@
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
       "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
+      "no_question": "Hier wacht geen vraag van dien aard op u",
+      "question_names_no_change": "Deze vraag vraagt om geen wijziging",
+      "question_withheld": "Waar deze vraag over gaat wordt niet aan uw rol getoond, dus kan hij hier niet worden uitgevoerd",
       "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
       "name_taken": "Niet opgeslagen: {{reason}}",
       "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
@@ -1243,7 +1252,12 @@
       "entity_closed": "Entiteit {{entity}} is gesloten: alleen de gezaghebbende bronnen voegen er rijen aan toe.",
       "name_never_matches": "{{name}} kan nooit overeenkomen met entiteit {{entity}}: de naamregels of uitgesloten namen verhinderen dat.",
       "alias_of_no_row": "{{name}} is geen eigen rij van {{entity}}, dus geen enkele naam kan er een alias van zijn.",
-      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn."
+      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn.",
+      "type_ignored": "Namen van type {{type}} worden genegeerd. Zet het type eerst op Toevoegen of Beoordelen.",
+      "type_undecided": "Er bestaat al een term met de naam {{type}}. Kies eerst de entiteit voor dit type.",
+      "term_not_offered": "Geen actieve term die u kunt kiezen heet {{type}}.",
+      "separate_taken": "Er bestaat al een term met de naam {{name}}.",
+      "bad_choice": "Kies een bestaande term, of een aparte, voor een type naam dat in tekst is gevonden."
     }
   }
 }

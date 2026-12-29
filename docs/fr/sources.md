@@ -1903,7 +1903,7 @@ Les requêtes Cypher doivent utiliser des accès aux propriétés dans la clause
 
 Déclarez une source `neo4j` et ses tables en YAML. Chaque table exige un `query_template` (le Cypher qui produit ses lignes) et des colonnes typées. La clé `query_template` est invalide pour tout autre type de source.
 
-Une source exige `host`, `port` et `database`. Les lignes sont récupérées en envoyant `{"statements": [{"statement": <cypher>}]}` en POST à `/db/<database>/tx/commit` (l'API de transaction HTTP de Neo4j). Une réponse avec une liste `errors` non vide est traitée comme une requête échouée, pas comme un résultat vide.
+Une source exige `host`, `port` et `database`. Définissez `federation_hints: {use_https: "true"}` pour la joindre en HTTPS ; sans ce réglage, les requêtes et les identifiants qu'elles portent passent en http non chiffré. Les lignes sont récupérées en envoyant `{"statements": [{"statement": <cypher>}]}` en POST à `/db/<database>/tx/commit` (l'API de transaction HTTP de Neo4j). Une réponse avec une liste `errors` non vide est traitée comme une requête échouée, pas comme un résultat vide.
 
 Chaque colonne exige `data_type`. Le chargeur fait correspondre les types de configuration au type de colonne d'API utilisé au moment de la requête :
 

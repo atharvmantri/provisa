@@ -460,6 +460,8 @@ def _hub_table_id(name: str) -> int | None:
 
 
 def _public(entity: dict) -> dict:
+    from provisa.entities.text.builtin import definition_generated
+
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
@@ -469,6 +471,10 @@ def _public(entity: dict) -> dict:
         # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
         "kind": entity["kind"],
         "definition": entity["definition"],
+        # REQ-2282 (amended 2026-12-27): the type of name found in text whose names are its rows,
+        # and whether its term's definition is still the one generated for that type.
+        "text_type": entity["text_type"],
+        "definition_generated": definition_generated(entity),
         "normalization": entity["normalization"],
         "canonical": entity["canonical"],
         "closed": entity["closed"],

@@ -984,6 +984,23 @@ async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     ]
 
 
+def canonical_roles(kind: str) -> tuple[str, ...]:
+    """The roles a canonical source of an entity of ``kind`` holds (REQ-2281): its authoritative
+    key for a keyed one, a name or an identifier for a resolved one."""
+    return (KEY_ROLE,) if kind == "keyed" else ("name", "identifier")
+
+
+async def canonical_columns(conn: "Connection", term_id: int, kind: str) -> set[tuple[int, str]]:
+    """The ``(table_id, column_name)`` that can be canonical sources of the entity of ``term_id``
+    now: each confirmed in one of :func:`canonical_roles`."""
+    roles = canonical_roles(kind)
+    return {
+        (g["table_id"], g["column_name"])
+        for g in await _confirmed(conn, term_id)
+        if g["role"] in roles
+    }
+
+
 @once
 async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
     """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the ``(table_id, column_name)`` of
@@ -2155,6 +2172,15 @@ async def refuse_key_on_resolved(conn: "Connection", term_id: int) -> None:
         )
 
 
+async def holds_found_names(conn: "Connection", name: str) -> bool:
+    """REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): whether the names found in text of a type
+    are rows of entity ``name``: they are a source of it, so it needs no grounding."""
+    held = (
+        await conn.execute_core(select(entities.c.text_type).where(entities.c.name == name))
+    ).scalar()
+    return held is not None
+
+
 async def refuse_last_role_change(
     conn: "Connection", table_id: int, column_name: str, term_id: int, *, new_role: str | None
 ) -> None:
@@ -2178,6 +2204,8 @@ async def refuse_last_role_change(
             )
         return
     if new_role in MATCHED_ROLES:
+        return
+    if await holds_found_names(conn, entity):
         return
     matched = await _matched(conn, term_id)
     if [(g["table_id"], g["column_name"]) for g in matched] != [(table_id, column_name)]:

@@ -195,7 +195,7 @@ def test_a_change_is_put_to_the_person_only_of_a_command_the_agent_names(monkeyp
     command = {"name": "add_note", "kind": "mutation", "arguments": [], "description": "Adds."}
     monkeypatch.setattr(command_tools, "change", lambda *_: command)
     agent = SimpleNamespace(
-        name="refund_desk", served=SimpleNamespace(commands=names), called=False
+        name="refund_desk", served=SimpleNamespace(commands=names), called=False, attended=True
     )
     calls = [{"id": "1", "name": "call_command", "input": {"name": "add_note", "arguments": {}}}]
     tools = [{"name": "call_command"}]
