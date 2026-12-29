@@ -317,6 +317,32 @@ async def test_a_shape_whose_proof_fails_is_kept_per_text(orders, monkeypatch, c
     assert "a rule or a writer read a value of it" in caplog.text
 
 
+class StoreUnresolved(RuntimeError):
+    """An error the engine's store read raises, of a type ``statement_shape`` knows nothing of."""
+
+
+def unread_store_engine() -> _Engine:
+    """The DuckDB engine, its runtime not built, whose store cannot be read."""
+
+    def unresolved() -> str:
+        raise StoreUnresolved("store not resolved")
+
+    engine = _Engine("duckdb", built=False)
+    engine.engine.materialize_store = unresolved
+    return engine
+
+
+async def test_a_store_that_cannot_be_read_fails_the_request(orders):
+    """REQ-1877: the request that reads the statement's values reads the engine's store, and fails
+    with that read's own error; the shape is never kept per text for it."""
+    orders.state.federation_engine = unread_store_engine()
+    sql = "SELECT o.id FROM sales.orders o WHERE o.placed >= '2024-01-0{}'"
+    await _sql(orders, sql.format(1))  # the first is planned on its own text, unread
+    for value in (2, 3):
+        with pytest.raises(StoreUnresolved, match="store not resolved"):
+            await _sql(orders, sql.format(value))
+
+
 async def test_a_refused_proof_refuses_no_request_and_records_no_denial(orders, monkeypatch):
     from provisa.audit import pipeline as audit
     from provisa.audit.context import audit_identity_scope
