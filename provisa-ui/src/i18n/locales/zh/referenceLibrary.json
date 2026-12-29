@@ -88,7 +88,7 @@
     "discardTitle": "舍弃此提议的文档？",
     "discardConsequence": "“{{title}}”将被移除，任何助手都不再依据它。",
     "helpWhat": "一小组精选的参考文档（政策、法规、合同、流程），通过文件或 URL 添加。它不是文档存储库。",
-    "helpWho": "Polly 依据它作答并引用段落。通过 Provisa 的 MCP 服务器连接的 AI 智能体会搜索它（search_reference_library）。“查找术语”会读取它，以提出术语表的术语和定义。",
+    "helpWho": "Polly 依据它作答并引用段落。通过 Provisa 的 MCP 服务器连接的 AI 客户端会搜索它（search_reference_library）。“查找术语”会读取它，以提出术语表的术语和定义。",
     "helpSees": "代表某个角色工作的助手只使用该角色可读取的域中已保留的文档，以及面向整个组织的文档。",
     "helpEmbedding": "每个域的章节与任何自然语言列一样，由组织的嵌入模型进行嵌入，并按语义搜索；该模型更改时会自动重新嵌入。",
     "reviewsDueOnly": "待审阅",
