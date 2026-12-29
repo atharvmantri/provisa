@@ -584,8 +584,8 @@ Each step has:
 | `as_recorded` | an ISO 8601 time | SQL explorer's "As recorded at" picker; the statements after it read bitemporal views as Provisa had recorded them then |
 | `as_recorded_from` | `{step: <an earlier sql step's key>, row: <0-based>, column: <a column it returns>}` | SQL explorer's "As recorded at" picker, set to that value of the earlier step's answer when the step runs |
 | `notebook` | `true` | Notebook tab: the demo's `notebook.ipynb` cells added to the open notebook and run |
-| `mcp` | a natural-language question | MCP explorer (`/explore`): its agent answers live, as the header's role, its tool calls shown as they run |
-| `mcp_explain` | `true` | MCP explorer: the explain of the agent's last `run_sql` call, the statement it sent beside the statement that ran for the role |
+| `mcp` | a natural-language question | MCP explorer (`/explore`): its assistant answers live, as the header's role, its tool calls shown as they run |
+| `mcp_explain` | `true` | MCP explorer: the explain of the assistant's last `run_sql` call, the statement it sent beside the statement that ran for the role |
 | `mcp_connect` | `true` | MCP explorer: the Connect Claude Desktop panel, opened |
 | `find_terms` | a document's address, one the demo's `setup.yaml` scans, or `{url, domains}` with the demo's domains its scan is curated in | Ontology (`/context/ontology`): Find terms opened, the address typed, a scan started and cancelled; the stopped scan explained |
 | `scan` | a document's address, one the demo's `setup.yaml` scans | Ontology: the scan of it done ahead, opened from Find terms' list, its candidate terms shown |
@@ -607,10 +607,10 @@ when the demo ships no notebook, when its first code cell does not import `provi
 call `provisa_client.sign_in()`, and when a statement it reads (`provisa_client.query("...")`)
 names anything but the demo's own tables and views.
 
-An `mcp` step hands its question to the MCP explorer, which shows what an outside agent sees over
-Provisa's MCP server; unlike a `polly` step, the agent answers it live, on the sandbox's model. The
+An `mcp` step hands its question to the MCP explorer, which shows what an outside AI client sees over
+Provisa's MCP server; unlike a `polly` step, the assistant answers it live, on the sandbox's model. The
 step waits until the answer is in. An `mcp_explain` step opens the explain of the last `run_sql`
-call that answer made: the statement the agent sent, and the statement the pipeline ran for the
+call that answer made: the statement the assistant sent, and the statement the pipeline ran for the
 role, with the row filters and masks governance added. Next closes it. The tour test refuses an
 `mcp_explain` step with no `mcp` step before it, and any of the three off `/explore`. The
 `agentdata` demo walks all three.

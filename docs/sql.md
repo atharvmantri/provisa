@@ -99,3 +99,13 @@ A clause Provisa cannot replace is refused with the reason, and is never left ou
 | The columns of the source are not known here | Name them in a subquery: `FROM (SELECT a, b FROM ...) AS source PIVOT (...)` |
 | Its result would have two columns of one name | Leave the other column out of the subquery, or give it another name there |
 | It stands on a join | Put the join in a subquery that names its columns |
+
+## Stars PostgreSQL doesn't have
+
+Some engines accept a star that stands for columns picked by a pattern, or a star in places PostgreSQL has none. Provisa refuses these on every engine, in a query and when you save a view:
+
+- `COLUMNS(...)`
+- a star with a pattern, as in `* LIKE 'a%'`, or with `ILIKE`, `SIMILAR TO` or `GLOB`
+- `ORDER BY *`, `(*)`, `ROW(*)` and `* AS name`
+
+The message names the form and asks you to name the columns. PostgreSQL's own stars work as usual, `t.*`, `count(*)` and `ROW(t.*)` among them.

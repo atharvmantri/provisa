@@ -64,12 +64,11 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: bash bench/beaver/trial.sh data
+      - name: Pick the questions
+        run: bash bench/beaver/trial.sh questions
       - name: Build the derived model alone
         if: inputs.questions == '0'
         run: bash bench/beaver/trial.sh build derived
-      - name: Pick the questions
-        if: inputs.questions != '0'
-        run: bash bench/beaver/trial.sh questions
       - name: Retrieve the tables
         if: inputs.questions != '0'
         env:

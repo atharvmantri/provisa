@@ -93,7 +93,7 @@ Find terms proposes new terms from the places your organization already writes d
 Tags come from one org-wide registry. A tag can apply to sources, tables, columns or relationships, and can take a parameter such as the entity a column holds. People assign tags; nothing assigns them automatically. A few system tags have fixed meaning, and the deprecated tag works on any model object. Tags travel with metadata exports and show up in catalog comments.
 { #glossary-tags-ontology-tags }
 
-The glossary and the tag graph are data. Terms, their physical references and relationships, and every tag assignment can be queried like any other table in the meta domain, so a report or an agent can ask what a column means or what is tagged sensitive.
+The glossary and the tag graph are data. Terms, their physical references and relationships, and every tag assignment can be queried like any other table in the meta domain, so a report or an AI client can ask what a column means or what is tagged sensitive.
 { #glossary-tags-ontology-queryable-metadata }
 
 Entity resolution scores and explains every match. A name match is weighted by how common the name is, so a rare name is strong evidence and a common one only a candidate. Two rows of one domain that carry different identifiers of one kind never merge. Fuzzy matching compares rows only within blocks, so it scales to many millions of rows. A hub row that would grow too large or gather conflicting identifiers is held for a steward, and every hub row says which rule, evidence and score joined each of its rows.
@@ -188,12 +188,12 @@ Platform administration and organization administration are separate roles. The 
 The sandbox role lets a visitor see how an admin surface looks without being able to change anything. It shows read-only views of normally restricted pages and data, and it can display a control the role does not hold as an inert, visibly disabled one. It is meant for demos and evaluation.
 { #roles-and-capabilities-sandbox-role }
 
-A join is allowed only where a relationship has been registered and approved. When the guard refuses a join, it names the valid paths between the two tables, computed in one place so the refusal, the API and agents all agree. A role with the ignore-relationships capability can join tables that have no registered relationship.
+A join is allowed only where a relationship has been registered and approved. When the guard refuses a join, it names the valid paths between the two tables, computed in one place so the refusal, the API and AI clients all agree. A role with the ignore-relationships capability can join tables that have no registered relationship.
 { #roles-and-capabilities-join-guard }
 
 ### Row-level security, column visibility and masking
 
-Access is enforced twice. Schema visibility hides tables and columns a role may not see, so they never appear in the schema, the query builder or the admin API's listings. Then the SQL layer filters rows and strips columns from every query before it runs, on every surface. No code path returns rows without a role bound to them. A request acts only as roles its caller holds: naming one it does not hold is refused, recorded as a high-severity security event and, for a token-based client, suspends that token until an administrator lifts it. An AI agent over MCP is held to the roles it was given.
+Access is enforced twice. Schema visibility hides tables and columns a role may not see, so they never appear in the schema, the query builder or the admin API's listings. Then the SQL layer filters rows and strips columns from every query before it runs, on every surface. No code path returns rows without a role bound to them. A request acts only as roles its caller holds: naming one it does not hold is refused, recorded as a high-severity security event and, for a token-based client, suspends that token until an administrator lifts it. An AI client over MCP is held to the roles it was given.
 { #row-security-and-masking-two-layers }
 
 Row filters are written as SQL predicates and attached to a table, a whole domain or a tag. They are checked when saved, so a bad rule fails at once instead of at the first query. Predicates can use attributes of the signed-in user, taken from the identity provider or set locally, constants the role carries, and the region of the node answering; those values take the type of the column they are compared with. A role constant can be a reference to an environment variable or a secret, resolved when a query uses it.
@@ -396,18 +396,18 @@ Provisa answers on the Bolt protocol, so Neo4j Browser, Bloom and the Neo4j driv
 A graph visible in Provisa can be exported to a real Neo4j instance. Nodes and relationships are merged by a stable id, in batches, and the call reports how many were imported and which statements failed. Connection and auth failures come back as distinct errors.
 { #neo4j-compatibility-export }
 
-### MCP server for AI agents
+### MCP server for AI clients
 
-Provisa exposes a Model Context Protocol server, so agents such as Claude Desktop can discover the catalog and run governed queries. An agent can also propose a new source or table for a human to approve, but never creates one itself. An optional tool exposes an external decision-evaluation service when its key is configured, and agents can run Cypher under the caller's role.
+Provisa exposes a Model Context Protocol server, so AI clients such as Claude Desktop can discover the catalog and run governed queries. An AI client can also propose a new source or table for a human to approve, but never creates one itself. An optional tool exposes an external decision-evaluation service when its key is configured, and AI clients can run Cypher under the caller's role.
 { #mcp-server-tools }
 
 The desktop build turns on a local MCP server, bound to loopback. The Explore page gives a copy-ready Claude Desktop configuration with a connect URL that is aware of proxies, and the bundled bridge needs no Node install. The local connector speaks plain HTTP, with optional TLS for public deployments. Each agent you define has its own address on the same server, which gives a client that agent's instructions, skills and domains.
 { #mcp-server-connect }
 
-Remote bearer tokens map to Provisa roles. Every tool call is scoped to the capabilities of the identity behind it, so an agent can never do more than that person could. A remote agent names only roles its token's holder holds, and a local agent only the roles the operator pinned for it; any other role is refused. An agent can ask which role it acts as and what that role is for, but never sees the rules that narrowed its results.
+Remote bearer tokens map to Provisa roles. Every tool call is scoped to the capabilities of the identity behind it, so an AI client can never do more than that person could. A remote client names only roles its token's holder holds, and a local client only the roles the operator pinned for it; any other role is refused. A client can ask which role it acts as and what that role is for, but never sees the rules that narrowed its results.
 { #mcp-server-identity }
 
-Agents can describe, correlate, regress, compare and forecast over any SQL the caller's role may run. Each tool runs the SQL through the same governed pipeline as run_sql, so row rules, masks and redaction apply, and returns only results with their method and n. The rows behind an analysis never enter the model's context, which is data minimization by default. Counts, means and group comparisons are computed by the engine over every row; a fitted model reads up to a set number of rows and says when the result held more.
+AI clients can describe, correlate, regress, compare and forecast over any SQL the caller's role may run. Each tool runs the SQL through the same governed pipeline as run_sql, so row rules, masks and redaction apply, and returns only results with their method and n. The rows behind an analysis never enter the model's context, which is data minimization by default. Counts, means and group comparisons are computed by the engine over every row; a fitted model reads up to a set number of rows and says when the result held more.
 { #mcp-server-stats }
 
 ### Vector and semantic search
