@@ -60,6 +60,7 @@ __all__ = [
     "MATCHED_ROLES",
     "RETIRED_ROLE",
     "ROLES",
+    "SOURCE_ROLE",
     "SUPERSEDED_ROLES",
     "SURVIVORSHIP",
     "WITHDRAWN_ROLE",
@@ -94,6 +95,9 @@ ATTRIBUTE_ROLE = "attribute"
 #: "authoritative key": its table is the keyed entity's authoritative source and its value the
 #: entity's identity. It is compared with nothing from another source.
 KEY_ROLE = "key"
+#: REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): the role of a values-table
+#: row naming a table with a row matched to the hub row. It is never a grounding's role.
+SOURCE_ROLE = "source"
 #: REQ-2281 (amended 2026-12-03): an entity is resolved (matched across sources on its name and
 #: identifier groundings) or keyed (recognized only by its authoritative source's key).
 KINDS: tuple[str, ...] = ("resolved", "keyed")

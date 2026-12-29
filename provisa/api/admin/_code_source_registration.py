@@ -78,7 +78,7 @@ async def record_code(
 
         if reads_natively(state, source_type):
             # REQ-2486 (amended 2026-12-26): the engine's own in-place connector reads it, so no
-            # code is written for it and none recorded (REQ-2491: Druid on Trino).
+            # code is written for it and none recorded (REQ-2491: Druid and Pinot on Trino).
             for recorded in BUILTIN_RECORDED:
                 mapping.pop(recorded, None)
             return None

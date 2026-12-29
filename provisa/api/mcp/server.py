@@ -36,6 +36,7 @@ import os
 from contextvars import ContextVar
 from typing import Any, Literal
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.agents import mcp_address
 from provisa.api import catalog_commands, data_change_commands, search_commands
 from provisa.api.mcp import edge_types, entity_tools, sessions, tool_commands, tools
@@ -394,7 +395,7 @@ def _call_principal(state: Any) -> tuple[str, list[str]]:
 def _call_actor() -> str | None:
     """The member a tool call was made by: the identity it runs as (REQ-1524)."""
     user_id = getattr(_request_identity.get() or _local_identity.get(), "user_id", None)
-    return None if user_id in (None, "anonymous") else user_id
+    return None if is_unsecured_user(user_id) else user_id
 
 
 async def _within_request(make_coro: Any, label: str) -> Any:
