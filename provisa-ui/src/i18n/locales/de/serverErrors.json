@@ -611,7 +611,6 @@
       "domain_stewards_saved": "Stewards der Domäne '{{domain}}' gespeichert",
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
       "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben.",
-      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
       "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar",
       "relationship_column_not_registered": "Die Beziehung '{{relationship}}' verknüpft über eine Spalte, die in der Tabelle '{{table}}' nicht registriert ist: {{columns}}. Registrieren Sie zuerst die Spalte in der Tabelle.",
@@ -633,6 +632,9 @@
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
       "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
+      "trigger_agent_required": "Trigger {{trigger}}: Ein Agent-Trigger nennt den Agenten, den er startet",
+      "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen",
+      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}"
     },
     "secrets": {
@@ -1205,6 +1207,10 @@
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
       "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
+      "no_question": "Hier wartet keine solche Frage an Sie",
+      "question_names_no_change": "Diese Frage verlangt keine Änderung",
+      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden",
       "site_not_listed": "Der Agent {{name}} darf nicht in {{site}} eingebettet werden: Seine Verantwortlichen legen fest, in welche Websites er eingebettet werden darf",
       "name_taken": "Nicht gespeichert: {{reason}}",
       "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",

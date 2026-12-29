@@ -365,6 +365,7 @@ function Readings({
                     p.options[0].table
                   ) : (
                     <Select
+                      data-changes="true"
                       aria-label={t("mdmMapping.choose")}
                       placeholder={t("mdmMapping.choose")}
                       data={p.options.map((o, nth) => ({

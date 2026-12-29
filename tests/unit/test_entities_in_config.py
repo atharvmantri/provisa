@@ -248,6 +248,37 @@ async def test_the_store_writes_the_entity_back_as_declared_and_a_reapply_holds(
         assert _blocks(await store_model(conn)) == [ENTITY]
 
 
+async def test_a_column_set_not_a_source_is_declared_written_back_and_a_reapply_holds(
+    control_plane, monkeypatch
+):
+    """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): an entity's configuration carries the
+    choice, so a column of a Class's table feeds no attribute where the model is loaded."""
+    from provisa.core.store_config import store_model, with_store_model
+    from provisa.entities.groundings import entity_attributes
+
+    left_out = {"table": "customers", "column": "tier", "role": "withdrawn"}
+    block = {**ENTITY, "groundings": [*ENTITY["groundings"][:-1], left_out]}
+    raw = _raw(block)
+    raw["tables"][0]["class_term"] = "customer"
+
+    async def attributes(conn) -> set[str]:
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        return {a["column_name"] for a in await entity_attributes(conn, entity["term_id"])}
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, raw)
+        assert ("customers", "tier", "withdrawn", None, None) in await _grounded(conn)
+        assert "tier" not in await attributes(conn)
+        model = await store_model(conn)
+        [written] = _blocks(model)
+        [kept] = [g for g in written["groundings"] if g["role"] == "withdrawn"]
+        assert (kept["table"], kept["column"]) == ("customers", "tier")
+        await _apply(conn, with_store_model(raw, model))
+        assert ("customers", "tier", "withdrawn", None, None) in await _grounded(conn)
+        assert "tier" not in await attributes(conn)
+
+
 async def test_a_views_computed_columns_are_grounded_as_declared_and_stay_so(
     control_plane, monkeypatch
 ):

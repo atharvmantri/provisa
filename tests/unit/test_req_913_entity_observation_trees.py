@@ -290,7 +290,7 @@ class _Broker:
     def __init__(self) -> None:
         self.sent: list[str] = []
 
-    def execute(self, sql: str, params: list | None = None) -> list[tuple]:
+    def execute(self, sql: str, params: list | None = None, *, written=None) -> list[tuple]:
         self.sent.append(sql)
         return _counted(sql)
 
@@ -298,7 +298,7 @@ class _Broker:
         self.sent.append(sql)
         return NOTHING_ASKED
 
-    def execute_all(self, sqls: list[str]) -> None:
+    def execute_all(self, sqls: list[str], *, written=None) -> None:
         self.sent.extend(sqls)
 
     def table_columns(self, schema: str, table: str) -> list[str]:
