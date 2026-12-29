@@ -97,7 +97,11 @@ def made_up() -> Iterator[dict[str, str]]:
 
 def test_the_derived_model_is_built_and_served(made_up: dict[str, str], tmp_path: Path) -> None:
     record = tmp_path / "derived.json"
-    asked = [["list_schemas", {}], ["search_catalog", {"query": "visit"}]]
+    asked = [
+        ["list_schemas", {}],
+        ["search_catalog", {"query": "visit"}],
+        ["describe_table", {"schema": DATABASE, "table": "visit"}],
+    ]
     # The runner's environment, not this session's: only what beaver-trial.yml sets.
     env = {name: os.environ[name] for name in ("PATH", "HOME")}
     env |= {name: os.environ[name] for name in ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")}
@@ -128,6 +132,8 @@ def test_the_derived_model_is_built_and_served(made_up: dict[str, str], tmp_path
     } <= set(said["offered"])
     assert DATABASE in said["list_schemas"]
     assert "visit" in said["search_catalog"]
+    # The join only the values show, as an agent is told it.
+    assert "place" in said["describe_table"], said["describe_table"]
 
 
 def test_the_trial_starts_the_postgresql_the_product_ships() -> None:

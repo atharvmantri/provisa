@@ -222,7 +222,8 @@ def main() -> int:
         config=str(config),
         control_plane="own",
         # The derived model is built with no AI: its server is given no key to call one with.
-        env={"PROVISA_MCP_PORT": str(mcp_port)}
+        # MCP answers on this machine alone, where a caller needs no token.
+        env={"PROVISA_MCP_PORT": str(mcp_port), "PROVISA_MCP_HOST": "127.0.0.1"}
         | ({"ANTHROPIC_API_KEY": "", "OPENROUTER_API_KEY": ""} if args.arm == "derived" else {}),
     )
     server.start()
