@@ -56,7 +56,10 @@ def _identity_from_info(info: "strawberry.types.Info") -> object | None:
 def no_rights_asked(info: "strawberry.types.Info") -> bool:
     """Whether no gate judges the call behind ``info``: the caller of a deployment with no sign-in,
     or no request at all, which is the process asking itself (the boot's warm-up queries)."""
-    return _request_of(info) is None or is_unsecured(_identity_from_info(info))
+    identity = _identity_from_info(info)
+    if identity is None and _request_of(info) is None:
+        return True
+    return is_unsecured(identity)
 
 
 def acting_role_of(info: "strawberry.types.Info") -> str:  # REQ-2154
