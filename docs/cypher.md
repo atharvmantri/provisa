@@ -35,7 +35,7 @@ Provisa translates a subset of openCypher to SQL via the `provisa/cypher/` modul
 | `(a)<-[:TYPE]-(b)` | ✓ | Backward traversal; join columns reversed |
 | `(a)-[]->(b)` | ✓ | Any directed relationship a→b; UNION ALL if multiple types match |
 | `(a)-[]-(b)` | ✓ | Bidirectional; expands to UNION ALL of all forward and backward relationships |
-| `(a)-[:TYPE*..N]->(b)` | ✓ | Variable-length with upper bound; recursive CTE for self-referential, flat JOIN otherwise |
+| `(a)-[:TYPE*..N]->(b)` | ✓ | Variable-length with upper bound; recursive CTE for self-referential or undirected, flat JOIN otherwise |
 | `(a)-[:TYPE*]->(b)`, `[*n..]` | ✓ | Variable-length with no upper bound; walks up to the maximum depth (see below) |
 | `(a)-[]->(b)-[]->(c)` | ✓ | Multi-hop chained JOINs |
 | `(n:DomainLabel)` | ✓ | Domain label → UNION ALL subquery over all types in the domain |

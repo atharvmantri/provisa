@@ -319,12 +319,42 @@ def _within_reach(
     return [r for r in rels if r.source_label in seen]
 
 
+def _within_bound(
+    rels: list[RelationshipMapping], src_types: list[str], tgt_types: list[str], depth: int
+) -> list[RelationshipMapping]:
+    """The relationships that lie on some walk of at most ``depth`` hops from ``src_types`` to
+    ``tgt_types``: one the walk can take and still reach the end within the bound. Any other is a
+    hop of no path the pattern matches, and is not read."""
+
+    def hops_from(starts: list[str], step_from: str, step_to: str) -> dict[str, int]:
+        away, frontier = dict.fromkeys(starts, 0), list(starts)
+        while frontier:
+            at = frontier.pop(0)
+            for r in rels:
+                reached = getattr(r, step_to)
+                if getattr(r, step_from) == at and reached not in away:
+                    away[reached] = away[at] + 1
+                    frontier.append(reached)
+        return away
+
+    from_src = hops_from(src_types, "source_label", "target_label")
+    to_tgt = hops_from(tgt_types, "target_label", "source_label")
+    return [
+        r
+        for r in rels
+        if r.source_label in from_src
+        and r.target_label in to_tgt
+        and from_src[r.source_label] + 1 + to_tgt[r.target_label] <= depth
+    ]
+
+
 def _needs_recursive_cte(
     variable_length: bool,
     is_undirected: bool,
     src_type: str,
     tgt_type: str,
     allowed_rels: list[RelationshipMapping],
+    is_all_paths: bool,
 ) -> bool:
     """Return True when a recursive CTE is required instead of flat JOINs.
 
@@ -332,9 +362,11 @@ def _needs_recursive_cte(
     allowed rel loops back to the same node type (e.g. KNOWS: Person→Person).
     """
     if is_undirected:
-        # #310: a walk from a type back to the same type, either way, recurses; one between two
-        # types follows the schema's paths between them, flat.
-        return variable_length and src_type == tgt_type
+        # #310: a walk from a type back to the same type, either way, recurses. So does a pattern
+        # of every path between two types (REQ-751: ``[*..n]`` is 1 to n hops, undirected too):
+        # walked either way, a path may pass one type twice, and takes no relationship twice. A
+        # shortest path between two types follows the schema's shortest, flat (REQ-576).
+        return variable_length and (is_all_paths or src_type == tgt_type)
     return variable_length and (
         src_type == tgt_type or any(r.source_label == r.target_label for r in allowed_rels)
     )
@@ -343,10 +375,9 @@ def _needs_recursive_cte(
 def _select_candidate_paths(
     all_paths: list[list[RelationshipMapping]],
     is_all_paths: bool,
-    is_undirected: bool,
 ) -> list[list[RelationshipMapping]]:
     """Choose which schema paths to emit as UNION branches."""
-    if is_all_paths and not is_undirected:
+    if is_all_paths:
         return all_paths
     min_hops = min(len(p) for p in all_paths)
     return [p for p in all_paths if len(p) == min_hops]
@@ -380,7 +411,11 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
 
 def _reversed(rel: RelationshipMapping) -> RelationshipMapping:
     """``rel`` walked from its target to its source: an undirected pattern's step the other way
-    (#310). Its key columns, join expressions and junction foreign keys trade places."""
+    (#310). Its key columns, join expressions and junction foreign keys trade places; a constant
+    its source is joined by is what its new target is."""
+    if rel.source_constant is not None:
+        constant = exp.Literal.string(str(rel.source_constant))
+        rel = dataclasses.replace(rel, source_constant=None, source_expr=constant)
     via = rel.via
     return dataclasses.replace(
         rel,
@@ -698,23 +733,27 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             else _rels_between(allowed_rels, src_types, tgt_types)
         )
         in_parts = src_type in self._lm.read_as or tgt_type in self._lm.read_as
+        is_all_paths = pf.func_name.lower() == "allpaths"
         needs_recursive = in_parts or _needs_recursive_cte(
-            variable_length, is_undirected, src_type, tgt_type, allowed_rels
+            variable_length, is_undirected, src_type, tgt_type, allowed_rels, is_all_paths
         )
 
         if clause.variable and src_var and tgt_var:
             self._path_vars[clause.variable] = (src_var, tgt_var, needs_recursive)
 
-        # #310: an undirected walk takes each relationship either way. A link from a constant
-        # (HAS_TABLE's anchor) has no row to walk back from.
+        # #310: an undirected walk takes each relationship either way.
         backward: list[RelationshipMapping] = []
         if needs_recursive and is_undirected:
-            backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
-            allowed_rels = _within_reach(
-                [*allowed_rels, *backward], src_types, max_hops + 1 if by_limit else max_hops
-            )
-
-        is_all_paths = pf.func_name.lower() == "allpaths"
+            depth = max_hops + 1 if by_limit else max_hops
+            if src_type == tgt_type or in_parts:
+                # A link from a constant (HAS_TABLE's anchor) has no row to walk back from.
+                backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
+                allowed_rels = _within_reach([*allowed_rels, *backward], src_types, depth)
+            else:
+                backward = [_reversed(r) for r in allowed_rels]
+                allowed_rels = _within_bound(
+                    [*allowed_rels, *backward], src_types, tgt_types, depth
+                )
 
         if needs_recursive:
             return self._translate_path_recursive_branch(
@@ -1138,7 +1177,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 clause, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
             )
 
-        candidate_paths = _select_candidate_paths(all_paths, is_all_paths, is_undirected)
+        candidate_paths = _select_candidate_paths(all_paths, is_all_paths)
         return self._build_flat_join_result(
             clause, candidate_paths, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
         )
