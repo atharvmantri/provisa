@@ -466,43 +466,6 @@ def append_arrow_duckdb_native(
         con.unregister(view)
 
 
-def upsert_arrow_duckdb_native(
-    con: Any,
-    *,
-    catalog: str,
-    schema: str,
-    table: str,
-    columns: list[tuple[str, str]],
-    pk_columns: list[str],
-    data: Any,
-) -> int:
-    """Upsert the Arrow table ``data`` by ``pk_columns`` into the DuckDB store's landing table
-    (REQ-1865/REQ-1901), columnar end to end: one DELETE of every key ``data`` carries, one
-    INSERT ... SELECT from the registered Arrow table -- no per-row Python objects. ``data`` holds
-    each of ``columns`` by name (a key is trusted unique within it, REQ-1865 design constraint 6).
-    Returns the row count landed."""
-    if not pk_columns:
-        raise ValueError(
-            f"upsert into {_qualified(catalog, schema, table)} requires primary key columns"
-        )
-    dialect = _duckdb_dialect()
-    _ensure_schema(con, catalog, schema, dialect)
-    require_duckdb_replica_table(con, catalog, schema, table, action="write the replica")
-    con.execute(_create_ddl(catalog, schema, table, columns))  # create-if-absent (first land)
-    target = _table(catalog, schema, table)
-    import uuid
-
-    view = f"_upsert_arrow_{uuid.uuid4().hex}"
-    con.register(view, data)
-    try:
-        con.execute(_delete(target, _keys_of(pk_columns, view)))
-        colnames = [name for name, _ in columns]
-        con.execute(insert_select(target, colnames, table_node(view)).sql(_DUCKDB))
-    finally:
-        con.unregister(view)
-    return int(data.num_rows)
-
-
 def land_duckdb_native(
     con: Any,
     *,
@@ -569,10 +532,9 @@ def ensure_row_cache_table_duckdb_native(
             return
         if have:
             cur.execute(drop_table(_table(catalog, schema, table)).sql(_DUCKDB))
-            # The record of the filters fetched into it goes with it: their rows are gone.
-            cur.execute(
-                drop_table(_table(catalog, schema, filter_record_table(table))).sql(_DUCKDB)
-            )
+        # The record of what was fetched into it goes with it, and one left by a table dropped
+        # behind Provisa goes too: their rows are gone.
+        cur.execute(drop_table(_table(catalog, schema, filter_record_table(table))).sql(_DUCKDB))
         cur.execute(_create_ddl(catalog, schema, table, columns))
     finally:
         cur.close()
@@ -640,9 +602,12 @@ def read_row_cache_duckdb_native(
 
 
 def filter_record_table(table: str) -> str:
-    """The table, beside a row-level replica, recording which filters were fetched into it and
-    when (REQ-1915)."""
-    return f"{table}__filters"
+    """The table, beside a row-level replica, recording what was fetched into it whole and when:
+    each filter (REQ-1915), and each value of a column a join read the table by (REQ-1865)."""
+    from provisa.federation.replica_address import _bounded
+
+    # Within the identifier limit: PostgreSQL would cut a longer name to the replica's own.
+    return _bounded(f"{table}__filters", f"{table}\0filters")
 
 
 def replace_filtered_rows_duckdb_native(
@@ -693,18 +658,126 @@ def replace_filtered_rows_duckdb_native(
                 finally:
                     con.unregister(view)
                 landed += batch.num_rows
-        by_hash = exp.EQ(this=exp.column("filter_hash", quoted=True), expression=exp.Placeholder())
-        con.execute(_delete(record, by_hash), [filter_hash])
-        recorded = exp.Insert(
-            this=exp.Schema(this=record.copy(), expressions=_filter_record_names()),
-            expression=exp.Values(expressions=[placeholder_row(3)]),
-        )
-        con.execute(recorded.sql(_DUCKDB), [filter_hash, filter_sql, fetched_at])
+        _record_fetched(con, record, [(filter_hash, filter_sql)], fetched_at)
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")
         raise
     return landed
+
+
+def _record_fetched(
+    con: Any, record: exp.Table, fetched: list[tuple[str, str]], fetched_at: Any
+) -> None:
+    """Record in ``record`` (made already) that each of ``fetched``, (digest, text), was fetched
+    whole at ``fetched_at``, in place of what it said of them: one DELETE and one INSERT."""
+    import uuid
+
+    import pyarrow as pa
+
+    if not fetched:
+        return
+    names = [n.name for n in _filter_record_names()]
+    digests, texts = zip(*fetched, strict=True)
+    at = pa.array([fetched_at] * len(fetched), pa.timestamp("us"))
+    view = f"_recorded_{uuid.uuid4().hex}"
+    con.register(view, pa.table(dict(zip(names, (list(digests), list(texts), at), strict=True))))
+    try:
+        con.execute(_delete(record, _keys_of(names[:1], view)))
+        con.execute(insert_select(record, names, table_node(view)).sql(_DUCKDB))
+    finally:
+        con.unregister(view)
+
+
+def replace_joined_rows_duckdb_native(
+    con: Any,
+    *,
+    catalog: str,
+    schema: str,
+    table: str,
+    columns: list[tuple[str, str]],
+    pk_columns: list[str],
+    by: str,
+    values: list[Any],
+    data: Any,
+    recorded: list[tuple[str, str]],
+    fetched_at: Any,
+) -> int:
+    """Replace the rows of the DuckDB store's row-level replica that hold one of ``values`` in the
+    column ``by`` with the rows the source returned for them (REQ-1865), in ONE transaction: a row
+    the source no longer has under its value goes, the Arrow table ``data`` (stamped with the
+    cache's columns) is upserted by key, and each of ``recorded`` is recorded as fetched whole at
+    ``fetched_at``. Set-based throughout: a join may name a million values. Returns the rows
+    landed."""
+    import uuid
+
+    import pandas as pd
+
+    require_duckdb_replica_table(con, catalog, schema, table, action="write the row-level replica")
+    target = _table(catalog, schema, table)
+    record = _table(catalog, schema, filter_record_table(table))
+    asked, landed = f"_joined_{uuid.uuid4().hex}", f"_landed_{uuid.uuid4().hex}"
+    con.execute("BEGIN TRANSACTION")
+    try:
+        con.execute(_create_filter_record(record))
+        con.register(asked, pd.DataFrame({by: values}))
+        con.register(landed, data)
+        try:
+            con.execute(_delete(target, _keys_of([by], asked)))
+            if data.num_rows:
+                con.execute(_delete(target, _keys_of(pk_columns, landed)))
+                names = [name for name, _ in columns]
+                con.execute(insert_select(target, names, table_node(landed)).sql(_DUCKDB))
+        finally:
+            con.unregister(asked)
+            con.unregister(landed)
+        _record_fetched(con, record, recorded, fetched_at)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return int(data.num_rows)
+
+
+def _has_table(con: Any, catalog: str, schema: str, table: str) -> bool:
+    found = con.execute(
+        "SELECT 1 FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? "
+        "AND table_name = ?",
+        [catalog, schema, table],
+    )
+    return engine_memory.first_row(found) is not None
+
+
+def reap_row_cache_duckdb_native(
+    con: Any, *, catalog: str, schema: str, table: str, landed_before: Any, expired_before: Any
+) -> int:
+    """Delete the rows of the DuckDB store's row-level replica that landed before
+    ``landed_before`` and expired before ``expired_before`` (REQ-1865), with every record of a
+    fetch made before ``landed_before``: rows that are gone are never taken as fetched. One
+    transaction, each condition in its own DELETE, so a row landed again since is kept. Returns
+    the rows deleted; 0 for a table nothing was ever fetched into."""
+    if not _has_table(con, catalog, schema, table):
+        return 0
+
+    def before(column: str) -> exp.LT:
+        return exp.LT(this=exp.column(column, quoted=True), expression=exp.Placeholder())
+
+    record = filter_record_table(table)
+    old = exp.and_(before("_row_cached_at"), before("_row_expires_at"))
+    con.execute("BEGIN TRANSACTION")
+    try:
+        if _has_table(con, catalog, schema, record):
+            con.execute(
+                _delete(_table(catalog, schema, record), before("fetched_at")), [landed_before]
+            )
+        deleted = con.execute(
+            _delete(_table(catalog, schema, table), old), [landed_before, expired_before]
+        ).fetchall()
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return int(deleted[0][0])
 
 
 def _filter_record_names() -> list[exp.Identifier]:
@@ -730,28 +803,29 @@ def _create_filter_record(record: exp.Table) -> str:
     return exp.Create(this=defs, kind="TABLE", exists=True).sql(_DUCKDB)
 
 
-def filter_fetched_at_duckdb_native(
-    con: Any, *, catalog: str, schema: str, table: str, filter_hash: str
-) -> Any:
-    """When the filter ``filter_hash`` was last fetched into the row-level replica ``table``
-    (REQ-1915), or None when it never was (or no filter has been recorded at all)."""
+def filters_fetched_at_duckdb_native(
+    con: Any, *, catalog: str, schema: str, table: str, digests: list[str]
+) -> dict[str, Any]:
+    """When each of ``digests`` was last fetched whole into the row-level replica ``table``
+    (REQ-1915, REQ-1865); one that never was is absent. Read set-based, by a registered frame."""
+    import uuid
+
+    import pandas as pd
+
     record = filter_record_table(table)
-    exists = engine_memory.first_row(
-        con.execute(
-            "SELECT 1 FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? "
-            "AND table_name = ?",
-            [catalog, schema, record],
+    if not digests or not _has_table(con, catalog, schema, record):
+        return {}
+    view = f"_digests_{uuid.uuid4().hex}"
+    con.register(view, pd.DataFrame({"filter_hash": digests}))
+    try:
+        fetched = (
+            exp.select(*column_nodes(["filter_hash", "fetched_at"]))
+            .from_(_table(catalog, schema, record))
+            .where(_keys_of(["filter_hash"], view))
         )
-    )
-    if exists is None:
-        return None
-    fetched = (
-        exp.select(exp.column("fetched_at", quoted=True))
-        .from_(_table(catalog, schema, record))
-        .where(exp.EQ(this=exp.column("filter_hash", quoted=True), expression=exp.Placeholder()))
-    )
-    row = engine_memory.first_row(con.execute(fetched.sql(_DUCKDB), [filter_hash]))
-    return None if row is None else row[0]
+        return dict(con.execute(fetched.sql(_DUCKDB)).fetchall())
+    finally:
+        con.unregister(view)
 
 
 def tombstone_row_cache_duckdb_native(
