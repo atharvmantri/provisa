@@ -1109,6 +1109,22 @@ def alias_side(source_ref: str) -> str | None:
     return source_ref.partition(_MATCHED)[2] or None
 
 
+#: What a :func:`referring_ref` says after the column's own reference.
+_REFERRING = " as a reference"
+
+
+def referring_ref(own: str) -> str:
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): the ``source_ref`` of a
+    source row told by ``own``, a column an attribute is only looked up by. It gives no value of
+    its own, and a reference names no domain: ``own`` alone may be another table's grounded column."""
+    return f"{own}{_REFERRING}"
+
+
+def is_referring(source_ref: str) -> bool:
+    """Whether ``source_ref`` is a :func:`referring_ref`."""
+    return source_ref.endswith(_REFERRING)
+
+
 def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]:
     """REQ-2281 (amended 2026-12-03): the aliases the text scanner's vocabulary holds for
     ``entity`` (REQ-2282): its column aliases (``column``: the rows of its domains' column alias
@@ -3324,15 +3340,23 @@ class Resolution:
         # REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): each table with a
         # row matched to the hub row, whether or not a value of it is kept: by its row's own name
         # for it, once per column of its own linked, so a reader is told of the table only by a
-        # column of it they read whole (a looked-up attribute's source is another table's column).
+        # column of it they read whole. A looked-up attribute's link names the lookup's column, so
+        # its row's own column, which only refers to it, is told as that (:func:`referring_ref`).
         # A name found in text and a crosswalk's row are of no source.
+        own = [c("source_table"), lit("."), c("source_column")]
         sources = query(
             [
                 c("hub_key"),
                 _as(lit(SOURCE_ROLE), "role"),
                 _as(null_of("TEXT"), "key_space"),
                 _as(c("served_name"), "value"),
-                _as(concat([c("source_table"), lit("."), c("source_column")]), "source_ref"),
+                _as(
+                    case(
+                        [(eq(c("source_ref"), concat(own)), c("source_ref"))],
+                        concat([*(part.copy() for part in own), lit(_REFERRING)]),
+                    ),
+                    "source_ref",
+                ),
                 _as(boolean(False), "reference"),
                 _as(null_of("TEXT"), "reason"),
             ],

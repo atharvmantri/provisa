@@ -29,6 +29,7 @@ from sqlglot import exp
 from provisa.core.schema_org import registered_tables, relationships, table_columns
 from provisa.entities import groundings, store, views
 from provisa.entities.attribute_checks import checked
+from provisa.entities.build import referring_ref
 from provisa.mv.view_inputs import table_refs
 from tests.unit.test_entity_attributes_from_term import _conn, _ref, _table, _term
 from tests.helpers import KEYRING
@@ -162,7 +163,7 @@ async def test_a_record_names_its_source_tables_as_sql_serves_them(control_plane
     # Told by a column of its own, never by the lookup table's: a reader of that table alone is
     # not told what refers to it.
     refs = {ref for _space, _name, ref in kept}
-    assert refs == {"pets.pet_name", "pets.status_code", "pets.changed_at"}
+    assert refs == {"pets.pet_name", referring_ref("pets.status_code"), "pets.changed_at"}
     # Each is a column the entity is known to read: one that is not would withhold the names a
     # steward's alias gives from every role.
     async with _conn(control_plane) as conn:

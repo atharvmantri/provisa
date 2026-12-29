@@ -24,7 +24,7 @@ from sqlglot import exp
 
 from provisa.core.schema_org import registered_tables, relationships
 from provisa.entities import groundings, store
-from provisa.entities.build import Grounding, Lookup
+from provisa.entities.build import Grounding, Lookup, referring_ref
 from provisa.entities.governance import (
     entity_value_sources,
     held_inputs,
@@ -266,19 +266,22 @@ def test_a_reader_of_a_referencing_column_alone_is_shown_no_broader_row(con, sta
         vis._table(1, "crm", "pets", {"pet_name": ["a", "b"], "code": ["a", "b", "c"]}),
         vis._table(2, "ref", "statuses", {"code": ["a"], "label": ["a"]}),
     ]
-    # What a build records (store.record_value_sources): the referencing column too.
+    # What a build records (store.record_value_sources): the referencing column too, as one.
+    referring = referring_ref("pets.code")
     recorded = [
         {"ref": ref, "table_id": table_id, "column_name": column}
         for ref, columns in sorted(entity_value_sources(vis._entity(), declared, {}).items())
         for table_id, column in sorted(columns)
     ]
-    assert {"pets.pet_name", "pets.code", "statuses.label"} <= {r["ref"] for r in recorded}
+    refs = {r["ref"] for r in recorded}
+    assert {"pets.pet_name", referring, "statuses.label"} <= refs
+    assert "pets.code" not in refs
     if state == "never built":
         recorded = []
     if state == "built, lookup withdrawn":
         declared.pop()
     # c reads the referencing column alone: it is still told of the table it reads.
-    assert _told(con, declared, tables, "c", recorded) == {("source", "animals", "pets.code")}
+    assert _told(con, declared, tables, "c", recorded) == {("source", "animals", referring)}
     # b reads a source whole, the name column.
     broader = ("broader", "BROADER_KEY", None)
     assert broader in _told(con, declared, tables, "b", recorded)
