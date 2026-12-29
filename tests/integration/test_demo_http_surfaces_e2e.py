@@ -324,7 +324,17 @@ def test_every_label_of_the_demo_is_counted(instance):
             for line in instance.backend_log()[before:].splitlines()
             if "[MAT]" in line or "hot" in line.lower() or "photo" in line
         ]
-        assert uncounted == {}, "\n".join([str(uncounted), *said])
+        if uncounted:
+            refused = [
+                httpx.post(
+                    f"{instance.url}/data/cypher",
+                    headers=_ADMIN,
+                    json={"query": f"MATCH (n:{label}) RETURN count(n) AS cnt", "params": {}},
+                    timeout=_TIMEOUT,
+                ).text
+                for label in uncounted
+            ]
+            raise AssertionError("\n".join([str(uncounted), *refused, *said]))
         assert counts["Ontology:Pet"]["count"] > 0, counts
         _cypher_ok(instance, "MATCH (n:PetStore:PetByStatus) RETURN n LIMIT 5")
         _cypher_ok(instance, "MATCH (n:Ontology:Pet) RETURN n LIMIT 5")
