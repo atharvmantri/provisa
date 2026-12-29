@@ -628,6 +628,18 @@ describe("the answer", () => {
     expect(bars()).toEqual(["dog1", "cat2"]);
   });
 
+  it("switches between chart and table in the row of the card's heading", async () => {
+    await askedAnd("inquiries by user", BY_USER);
+    const head = () => card().getByRole("heading", { name: "Answer" }).parentElement!;
+    const inHead = () =>
+      [...head().querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    // What changed is said beside the title, and the switch comes after it.
+    expect(inHead()).toEqual(["agent-changed-answer", "agent-answer-view"]);
+    await userEvent.click(within(head()).getByLabelText("Table"));
+    expect(card().getByRole("cell", { name: "Frank Lee" })).toBeInTheDocument();
+    expect(within(head()).getByTestId("agent-answer-view")).toBeInTheDocument();
+  });
+
   it("offers no pickers where there is nothing else to draw", async () => {
     await askedAnd("inquiries by user", BY_USER);
     expect(card().getByText("inquiries by name")).toBeInTheDocument();
