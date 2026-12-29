@@ -106,6 +106,28 @@ def test_a_go_replace_outside_the_code_is_refused_before_the_go_command_reads_it
         build_module(code, ".", [], into)
 
 
+@pytest.mark.parametrize("verb", ["replace  (", "replace(", "replace\t("])
+def test_a_go_replace_block_is_read_however_its_parenthesis_is_spaced(tmp_path, verb):
+    lib = _go_lib(tmp_path / "lib", "approved code")
+    code = _go_code(tmp_path / "code", "./lib")
+    (code / "go.mod").write_text(
+        f"module example.com/greet\n\ngo 1.23\n\n{verb}\n\texample.com/lib => {lib}\n)\n"
+    )
+    with pytest.raises(BundleRefused) as refused:
+        go_install.check_lockfile(code)
+    assert refused.value.code == "codesource.replace_outside"
+
+
+def test_a_go_replace_that_names_no_replacement_is_refused_by_name(tmp_path):
+    code = _write(
+        tmp_path / "code",
+        {"go.mod": "module example.com/greet\n\ngo 1.23\n\nreplace example.com/lib ./lib\n"},
+    )
+    with pytest.raises(BundleRefused) as refused:
+        go_install.check_lockfile(code)
+    assert refused.value.code == "codesource.replace_unreadable"
+
+
 def test_a_go_replace_inside_the_code_is_carried_as_the_codes_directory(tmp_path):
     code = _go_code(tmp_path / "code", "./lib")
     _go_lib(code / "lib", "approved code")
@@ -460,6 +482,19 @@ def test_a_build_on_linux_writes_only_its_directory_and_connects_nowhere():
     assert "--proxy-port" not in argv and "--connect-port" not in argv
     assert argv[argv.index("--write") + 1] == "/staging"
     assert argv[argv.index("--") + 1 :] == ["/go/bin/go", "build"]
+
+
+def test_a_dependency_install_connects_only_to_the_install_proxy(tmp_path):
+    argv = lx.launcher_argv(
+        "/py", read=["/uv"], proxy_port=4141, argv=["/uv", "sync"], write=["/code", "/scratch"]
+    )
+    assert argv[argv.index("--proxy-port") + 1] == "4141" and "--connect-port" not in argv
+    profile = macos_sandbox.build_profile(
+        tools=[tmp_path / "uv"], read=[], write=[tmp_path / "code"], proxy_port=4141
+    )
+    assert [ln for ln in profile.splitlines() if "network" in ln] == [
+        '(allow network-outbound (remote ip "localhost:4141"))'
+    ]
 
 
 def test_a_build_on_macos_writes_only_its_directory_and_has_no_network(tmp_path):

@@ -88,7 +88,7 @@
     "discardTitle": "Descartar este documento proposto?",
     "discardConsequence": "\"{{title}}\" é removido e nenhum assistente se baseia nele.",
     "helpWhat": "Um conjunto pequeno e escolhido de documentos de referência (políticas, regulamentos, contratos, processos), adicionados por arquivo ou URL. Não é um repositório de documentos.",
-    "helpWho": "Polly responde com base nela e cita os trechos. Agentes de IA conectados pelo servidor MCP do Provisa pesquisam nela (search_reference_library). \"Encontrar termos\" a lê para propor termos e definições do glossário.",
+    "helpWho": "Polly responde com base nela e cita os trechos. Clientes de IA conectados pelo servidor MCP do Provisa pesquisam nela (search_reference_library). \"Encontrar termos\" a lê para propor termos e definições do glossário.",
     "helpSees": "Um assistente agindo por uma função usa apenas documentos mantidos em domínios que a função lê, além dos da organização inteira.",
     "helpEmbedding": "As seções de cada domínio são incorporadas pelo modelo de embeddings da organização, como qualquer coluna de linguagem natural, e pesquisadas pelo significado; são reincorporadas automaticamente quando esse modelo muda.",
     "reviewsDueOnly": "Revisões pendentes",

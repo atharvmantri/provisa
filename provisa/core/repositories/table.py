@@ -59,6 +59,7 @@ from provisa.core.repositories.consequences import (
 from provisa.core.repositories.integrity import (
     Dependent,
     ObjectRef,
+    TableNames,
     refuse_view_calling_agent,
     remove_parts,
     rename_view,
@@ -572,7 +573,15 @@ async def upsert(
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
         if view_sql:
-            loop = await view_loop(conn, table.table_name, view_sql)
+            saved = TableNames.of(
+                {
+                    "table_name": table.table_name,
+                    "alias": table.alias,
+                    "domain_id": domain_policy.table_domain_id(table.domain_id, table.table_name),
+                    "schema_name": table.schema_name,
+                }
+            )
+            loop = await view_loop(conn, table.table_name, view_sql, saved)
             if loop:
                 raise ViewLoopRefused(loop)
             await refuse_view_calling_agent(conn, table.table_name, view_sql)  # REQ-2478

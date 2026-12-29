@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Begriffe",
-    "termsAgentVisible": "Für Agents sichtbar",
+    "termsAgentVisible": "Für KI sichtbar",
     "termsFromData": "Freigegeben, mit Daten",
     "termsNoData": "Freigegeben, ohne Daten",
     "termsDrafts": "Entwürfe in Prüfung",
