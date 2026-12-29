@@ -16,6 +16,7 @@ event loop included, where no other loop can run."""
 
 from __future__ import annotations
 
+import gc
 import threading
 from collections.abc import Iterator
 
@@ -56,20 +57,31 @@ def _pulled_once(closed: threading.Event) -> list[LoopHeldBatches]:
     return held
 
 
-async def _drop(held: list[LoopHeldBatches]) -> None:
-    held.clear()
+def _drop(held: list[LoopHeldBatches], how: str) -> None:
+    if how == "in a cycle":
+        cycle: list[object] = [held.pop()]
+        cycle.append(cycle)
+        del cycle
+        gc.collect()
+    else:
+        held.clear()
 
 
+async def _drop_in_a_loop(held: list[LoopHeldBatches], how: str) -> None:
+    _drop(held, how)
+
+
+@pytest.mark.parametrize("how", ["by its last holder", "in a cycle"])
 @pytest.mark.parametrize("where", ["no loop", "a bound loop", "a running loop"])
-def test_a_dropped_stream_closes_its_source_on_whichever_thread_drops_it(where):
+def test_a_dropped_stream_closes_its_source_on_whichever_thread_drops_it(where, how):
     closed = threading.Event()
     held = _pulled_once(closed)
     if where == "no loop":
-        held.clear()
+        _drop(held, how)
     else:
         with connection_loop() as cl:
             if where == "a bound loop":
-                held.clear()
+                _drop(held, how)
             else:
-                cl.run(_drop(held))
+                cl.run(_drop_in_a_loop(held, how))
     assert closed.wait(10)
