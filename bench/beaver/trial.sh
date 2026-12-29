@@ -5,11 +5,11 @@
 # found in the LICENSE file in the root directory of this source tree.
 #
 # One step of the BEAVER trial (PROTOCOL.md) on a CI runner, as beaver-trial.yml runs it:
-#   trial.sh setup | data | questions | retrieve | build <arm> | arm <raw|arm>
+#   trial.sh setup | data | questions | retrieve | build <derived|assisted> | arm <raw|derived|assisted>
 #
 # The repository's logs are public and the dataset is behind a sign-in. So each step's output goes to
-# a file on the runner, never uploaded, and the log gets counts, scores and, when a step fails, the
-# kind of the error without its text.
+# a file on the runner, never uploaded, and the log gets counts, scores and, when a step fails, its
+# exit code and the built-in name of the error, never its text.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,13 +23,20 @@ quietly() { # quietly <name> <command...>
   local name="$1" log="$WORK/logs/$1.log"
   shift
   local began=$SECONDS
-  if "$@" >"$log" 2>&1; then
+  local code=0
+  "$@" >"$log" 2>&1 || code=$?
+  if [ "$code" = 0 ]; then
     echo "$name: done in $((SECONDS - began))s"
     return
   fi
+  # Only a name Python itself defines: any other word of the output could be the dataset's.
   local kind
-  kind="$(grep -oE '^([A-Za-z_]+\.)*[A-Za-z_]*(Error|Exception|Refused|Exit)\b' "$log" | tail -1 || true)"
-  echo "::error::$name failed after $((SECONDS - began))s (${kind:-no Python error named})"
+  kind="$("$PY" -c 'import builtins, re, sys
+said = re.findall(r"^([A-Za-z]+)(?::|$)", open(sys.argv[1], errors="replace").read(), re.M)
+known = [w for w in said if isinstance(getattr(builtins, w, None), type)
+         and issubclass(getattr(builtins, w), BaseException)]
+print(known[-1] if known else "no built-in error named")' "$log")"
+  echo "::error::$name failed with exit code $code after $((SECONDS - began))s ($kind)"
   exit 1
 }
 
@@ -60,12 +67,11 @@ get('beaverbench/beaver-table', 'beaver_db.zip', repo_type='dataset', local_dir=
   questions)
     quietly pick "$PY" "$HERE/pick_questions.py" --beaver "$BEAVER" --dataset "$DATASET"
     # A smoke run asks the first of the five questions kept apart from the trial's.
-    "$PY" -c "import json, sys
+    quietly smoke-questions "$PY" -c "import json
 folder, asked = '$BEAVER/data/$DATASET', int('$QUESTIONS')
 smoke = json.load(open(folder + '/dev_smoke.json'))
 assert 1 <= asked <= len(smoke), 'a smoke run asks 1 to %d questions' % len(smoke)
-json.dump(smoke[:asked], open(folder + '/dev_sampled.json', 'w'))
-print('questions:', asked)"
+json.dump(smoke[:asked], open(folder + '/dev_sampled.json', 'w'))"
     ;;
   retrieve)
     cd "$BEAVER"
@@ -94,8 +100,10 @@ print('questions:', asked)"
     cd "$BEAVER/eval"
     quietly "score-$2" "$PY" evaluate_ex_acc.py --dataset "$DATASET" \
       --input_dir "unified-output/claudecode/$name"
-    "$PY" "$HERE/report_arm.py" --arm "$2" --output "claudecode/output/$name" \
-      --unified "unified-output/claudecode/$name"
+    quietly "report-$2" "$PY" "$HERE/report_arm.py" --arm "$2" \
+      --output "claudecode/output/$name" --unified "unified-output/claudecode/$name" \
+      --record "$WORK/records/$2-result.json"
+    cat "$WORK/records/$2-result.json"
     ;;
   *)
     echo "no step $1" >&2

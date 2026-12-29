@@ -4,7 +4,7 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""One arm's result as counts alone: nothing of a question, its SQL or a transcript is printed."""
+"""One arm's result as counts alone: nothing of a question, its SQL or a transcript is kept."""
 
 from __future__ import annotations
 
@@ -40,8 +40,10 @@ def main() -> None:
     parser.add_argument("--arm", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--unified", type=Path, required=True)
+    parser.add_argument("--record", type=Path, required=True)
     args = parser.parse_args()
-    print(json.dumps({"arm": args.arm, **report(args.output, args.unified)}))
+    counts = {"arm": args.arm, **report(args.output, args.unified)}
+    args.record.write_text(json.dumps(counts) + "\n")
 
 
 if __name__ == "__main__":
