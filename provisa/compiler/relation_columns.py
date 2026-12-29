@@ -179,20 +179,56 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
             named.append(alias)
             if not gives_one_column(projection.this):
                 several |= alias
-        elif not projection.is_star:
-            column = isinstance(projection, exp.Column)
-            named.append(frozenset({folded_identifier(projection.this)} if column else ()))
-        else:
+        elif isinstance(projection, exp.Dot) and projection.is_star:
+            whole = False  # the fields of a value, ``(x).*``: nothing says which
+        elif isinstance(projection, exp.Star) or (
+            isinstance(projection, exp.Column) and projection.is_star
+        ):
             star = projection.this if isinstance(projection, exp.Column) else projection
-            one = relation_named(projection) if isinstance(projection, exp.Column) else None
-            stood_for = [one] if isinstance(projection, exp.Column) else relations_starred(query)
             whole = whole and not any(star.args.values())  # ``* EXCLUDE`` and the like
+            if star.args.get("ilike"):
+                continue  # those a pattern picks: nothing says which
+            stood_for = (
+                [_row_starred(projection, query, registered, read)]
+                if isinstance(projection, exp.Column)
+                else relations_starred(query)
+            )
             for relation in stood_for:
                 given = UNKNOWN if relation is None else columns_given(relation, registered, read)
-                named += [n for n in given.named if not _left_out(star, n)]
+                kept = [n for n in given.named if not _left_out(star, n)]
+                named += kept
                 whole, other = whole and given.whole, other | given.other
-                several |= given.several
+                several |= {n for n in given.several if not _left_out(star, frozenset({n}))}
+                several |= {n for names in kept for n in names if folded(n) in _spread(star)}
+        else:
+            column = isinstance(projection, exp.Column)
+            named.append(frozenset({folded_identifier(projection.this)} if column else ()))
     return Columns(tuple(named), whole, other, several)
+
+
+def _row_starred(
+    star: exp.Column, query: exp.Select, registered: RegisteredColumns, read: frozenset[int]
+) -> exp.Expr | None:
+    """The relation ``star`` (``x.*``) of ``query`` gives the columns of. None where nothing says:
+    no relation goes by the name, or only one of a statement around ``query`` does and one of its
+    own may have a column of that name, whose fields the star then is."""
+    one = relation_named(star)
+    own = relations_starred(query)
+    if one is None or any(one is relation for relation in own):
+        return one
+    name = folded_identifier(star.args["table"])
+    fields = any(columns_given(r, registered, read).has_name(name) is not False for r in own)
+    return None if fields else one
+
+
+def _spread(star: exp.Expr) -> frozenset[str]:
+    """The columns ``* REPLACE (item AS c)`` gives an item for that may be several columns, none of
+    them called ``c``; without letter case, as DuckDB compares them."""
+    return frozenset(
+        folded(item.alias)
+        for item in star.args.get("replace") or []
+        if not gives_one_column(item.this)
+    )
 
 
 def _left_out(star: exp.Expr, names: frozenset[str]) -> bool:

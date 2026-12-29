@@ -44,8 +44,6 @@ from tests.unit.test_view_names_bound_once import (  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
-_UNSURE = r"\[V006\] nothing says whether"
-
 #: Items DuckDB gives a column for each field of, whatever their alias.
 _SEVERAL = (
     "unlist(struct_pack(k := 1))",
@@ -77,7 +75,22 @@ _ONE = (
 def keyed(request, monkeypatch):
     """``s.people`` joined to ``s.acct`` by a relationship on a column the role reads hidden
     (``ssn``) or masked (``pay``); its name."""
-    key = request.param
+    _joined_by(request.param, monkeypatch)
+    return request.param
+
+
+@pytest.fixture
+def masked(monkeypatch):
+    """:func:`keyed` by the masked column, to a role hidden none: no rule on a name no table has
+    (V003) refuses a statement before what it reads is found."""
+    _joined_by("pay", monkeypatch, hidden=())
+    return "pay"
+
+
+def _joined_by(key: str, monkeypatch, hidden: tuple[str, ...] = ("ssn", "held_by")) -> None:
+    def text(name: str):
+        return _col(name, "varchar", "owner") if name in hidden else _col(name, "varchar")
+
     st = _state(["*"])
     acct = _meta(2, "acct", "acct")
     ctx = st.contexts["analyst"]
@@ -94,19 +107,16 @@ def keyed(request, monkeypatch):
         )
     }
     st.tables = [
-        _table(
-            1,
-            "people",
-            [_col("id"), _col("pay", "varchar"), _col("ssn", "varchar", "owner")],
-        ),
-        _table(2, "acct", [_col("id"), _col("held_by", "varchar", "owner")]),
+        _table(1, "people", [_col("id"), text("pay"), text("ssn")]),
+        _table(2, "acct", [_col("id"), text("held_by")]),
     ]
     mask = MaskingRule(mask_type=MaskType.constant, value="***")
-    st.masking_rules = {(1, "analyst"): {"pay": (mask, "varchar")}}
+    st.masking_rules = {
+        (1, "analyst"): {c: (mask, "varchar") for c in ("pay", "ssn") if c not in hidden}
+    }
     st.rls_contexts = {"analyst": RLSContext(rules={})}
     st.roles["analyst"]["capabilities"] = ["full_results"]
     monkeypatch.setattr(app_mod, "state", st, raising=False)
-    return key
 
 
 async def _answers(sql: str) -> list[list[tuple]]:
@@ -181,10 +191,10 @@ async def test_a_row_beside_such_an_item_is_its_served_columns(keyed, item):
 
 
 @pytest.mark.asyncio
-async def test_a_relation_whose_name_may_be_read_otherwise_is_refused(keyed):
+async def test_a_relation_whose_name_may_be_read_otherwise_is_read_by_another(keyed):
     said = "SELECT (SELECT CAST(c AS text) FROM (SELECT unnest(ARRAY['own']) AS c) a) AS x "
-    with pytest.raises(PermissionError, match=_UNSURE):
-        await _answers(said + _JOINED.format(key=keyed))
+    for found in await _answers(said + _JOINED.format(key=keyed)):
+        assert found == [("own",)]
 
 
 @pytest.mark.asyncio
@@ -329,8 +339,8 @@ def _merging(served: bool) -> stage2.GovernanceContext:
 @pytest.mark.parametrize("item", _SEVERAL)
 @pytest.mark.parametrize("does", _MERGES)
 def test_a_merge_reads_no_column_of_its_target_by_such_a_name(does, item, served):
-    with pytest.raises(PermissionError, match="V003"):
-        _governed(_MERGES[does].format(item=item), _merging(served))
+    with pytest.raises((PermissionError, duckdb.BinderException)):
+        _written(_MERGES[does].format(item=item), _merging(served))
 
 
 @pytest.mark.parametrize("dialect", ["duckdb", "postgres"])
