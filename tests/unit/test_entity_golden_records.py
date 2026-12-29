@@ -260,6 +260,8 @@ async def test_a_view_may_take_the_name_its_entitys_hub_is_served_under(adopting
         schema_name=hub.schema_name,
         table_name=hub.table_name,
         alias=hub.alias,
+        # The hub is built from its sources: it does not read itself.
+        view_sql="SELECT c.id AS hub_key FROM crm.customers AS c",
     )
     made = await _adopt({**_BODY, "table_name": "party"})
     assert (made["domain_id"], made["table_name"]) == ("crm", "party")
