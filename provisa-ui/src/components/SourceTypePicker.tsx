@@ -274,7 +274,7 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
       <Chip.Group multiple={false} value={category} onChange={(v) => setCategory(v as string)}>
         <Group gap={6}>
           <Chip size="xs" value="__all__" data-testid="source-type-picker-cat-all">
-            {t("sourceTypePicker.all")}
+            {t("sourceTypePicker.all")} ({groups.reduce((n, g) => n + g.items.length, 0)})
           </Chip>
           {groups.map((g) => (
             <Chip

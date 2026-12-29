@@ -35,7 +35,7 @@ from sqlglot.dialects.redshift import Redshift as _Redshift
 from sqlglot.dialects.risingwave import RisingWave as _RisingWave
 from sqlglot.tokenizer_core import TokenizerCore
 
-from provisa.transpiler import oracle_dialect, sqlglot_ext
+from provisa.transpiler import keyword_calls, oracle_dialect, sqlglot_ext
 from provisa.transpiler.pg_syntax import quoted_call_sql
 from provisa.transpiler.semantic_dialect import keyword_lambda_sql
 
@@ -123,11 +123,26 @@ class RisingWave(_RisingWave):
         anonymous_sql = _make_anonymous_sql(_RisingWave.Generator)
 
 
+# On sqlglot's own table, which the class below inherits: a writer registered on it later
+# (bind_style.register_writer) is read too.
+_DuckDB.Generator.TRANSFORMS.update(keyword_calls.DUCKDB_TRANSFORMS)
+
+
 class DuckDB(_DuckDB):
     Parser = sqlglot_ext.ProvisaDuckDBParser
 
     class Generator(_DuckDB.Generator):  # type: ignore[name-defined,misc]
+        """DuckDB's generator, each keyword that is a value written as a call (keyword_calls)."""
+
         lambda_sql = keyword_lambda_sql
+
+        def anonymous_sql(self, expression: exp.Anonymous) -> str:
+            written = keyword_calls.duckdb_macro_sql(self, expression)
+            return super().anonymous_sql(expression) if written is None else written
+
+        def dot_sql(self, expression: exp.Dot) -> str:
+            written = keyword_calls.duckdb_macro_sql(self, expression)
+            return super().dot_sql(expression) if written is None else written
 
 
 class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,misc]

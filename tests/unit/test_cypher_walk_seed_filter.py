@@ -194,7 +194,12 @@ def test_the_walk_is_bounded_to_the_term_links() -> None:
     # Only the terms and their links: no other label's table, no other relationship.
     tables = set(re.findall(r'"provisa_admin"\."(\w+)"\."(\w+)"', sql))
     assert tables == {("ontology", "_terms"), ("ontology", "_term_edges")}
-    assert set(re.findall(r"\"rel_type\" = '(\w+)'", walk)) == set(_LINKS)
+    # The links are read once each way round, whatever the number of types, and of those types
+    # alone (REQ-603: test_cypher_walk_link_types).
+    read = re.findall(r"\"rel_type\" IN \(([^)]*)\)", walk)
+    assert len(read) == 2, walk
+    assert all(set(re.findall(r"'(\w+)'", types)) == set(_LINKS) for types in read), walk
+    assert '"rel_type" =' not in walk
     # The walk goes no further than the depth the view walked.
     assert "hops < 4" in walk
     assert "table_columns" not in sql and "_term_refs" not in sql
