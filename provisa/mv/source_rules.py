@@ -706,6 +706,9 @@ class _Copier:
         if view.kind == GOLDEN:
             if name == "hub_key":
                 return frozenset(), True
+            if name == "sources":
+                # A table's name, told by the columns of its own rows, never by a lookup's.
+                return frozenset((s["table_id"], s["column_name"]) for s in fed), False
             of = [
                 s
                 for s in fed

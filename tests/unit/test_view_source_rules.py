@@ -420,6 +420,19 @@ async def golden_animal(control_plane):
         yield conn, adopt
 
 
+async def _source_rules(conn, table: str, masks: dict[str, list[dict]]) -> None:
+    """Every column of ``table`` read by both roles, through ``masks`` alone."""
+    of_table = select(registered_tables.c.id).where(registered_tables.c.table_name == table)
+    table_id = (await conn.execute_core(of_table)).scalar_one()
+    names = select(table_columns.c.column_name).where(table_columns.c.table_id == table_id)
+    for name in (await conn.execute_core(names)).scalars().all():
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.table_id == table_id, table_columns.c.column_name == name)
+            .values(masks=masks.get(name, []), visible_to=BOTH)
+        )
+
+
 async def test_each_column_of_a_golden_record_starts_with_its_own_sources_rules(golden_animal):
     """REQ-2281: its definition folds every value out of one column; the masks are told apart."""
     conn, adopt = golden_animal
@@ -431,6 +444,7 @@ async def test_each_column_of_a_golden_record_starts_with_its_own_sources_rules(
         "hub_key": "abc",
         "display_name": "a***",
         "aliases": "****",
+        "sources": "****",
         "email_address": "***c",
         "born": "****",  # a year of a date is no mask of its text
         "breeder": "abc",
@@ -439,8 +453,51 @@ async def test_each_column_of_a_golden_record_starts_with_its_own_sources_rules(
     assert {c: await _reads(conn, "golden_animal", c, "steward") for c in held} == dict.fromkeys(
         held, "abc"
     )
-    assert held["breeder"][1] == ["steward"]
-    assert all(readers == BOTH for c, (_masks, readers) in held.items() if c != "breeder")
+    # The sources are told by every column of their rows, the hidden breeder among them.
+    hidden = {"breeder", "sources"}
+    assert {c for c, (_masks, readers) in held.items() if readers == ["steward"]} == hidden
+    assert all(readers == BOTH for c, (_masks, readers) in held.items() if c not in hidden)
+
+
+@pytest.mark.parametrize("column", ["animal_name", "chip", "color"])
+async def test_a_role_reading_a_source_column_masked_starts_with_the_sources_masked(
+    golden_animal, column
+):
+    """REQ-1922, REQ-2281: whichever of a name, an identifier and an attribute it reads masked."""
+    conn, adopt = golden_animal
+    await _source_rules(conn, "animals", {column: _masked(PARTIAL)})
+    await adopt()
+    assert await _reads(conn, "golden_animal", "sources", "reader") == "****"
+    assert await _reads(conn, "golden_animal", "sources", "steward") == "abc"
+    assert (await _held(conn, "golden_animal"))["sources"][1] == BOTH
+
+
+async def test_a_lookups_mask_is_on_the_value_looked_up_and_not_on_the_sources(golden_animal):
+    """REQ-2281: a table only looked up in is no source of the record; the column of the source
+    that refers to it is one the source is told by."""
+    from provisa.core.schema_org import relationships
+    from tests.unit.test_entity_attributes_from_term import _table as _source
+
+    conn, adopt = golden_animal
+    shades = await _source(conn, "shades", ([("code", "varchar"), ("label", "varchar")], []))
+    animals = select(registered_tables.c.id).where(registered_tables.c.table_name == "animals")
+    await conn.execute_core(
+        insert(relationships).values(
+            id="animal_shade",
+            relation_kind="lookup",
+            relation_kind_confirmed=True,
+            source_table_id=(await conn.execute_core(animals)).scalar_one(),
+            source_column="color",
+            target_table_id=shades,
+            target_column="code",
+            cardinality="many-to-one",
+        )
+    )
+    await _source_rules(conn, "animals", {})
+    await _source_rules(conn, "shades", {"label": _masked(PARTIAL)})
+    await adopt()
+    assert await _reads(conn, "golden_animal", "shades_label", "reader") == "a***"
+    assert (await _held(conn, "golden_animal"))["sources"] == ([], BOTH)
 
 
 async def test_a_golden_record_starts_with_a_mask_set_on_the_entitys_own_table(golden_animal):
