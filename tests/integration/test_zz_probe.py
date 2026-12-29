@@ -1,0 +1,197 @@
+import json
+import os
+import re
+import select
+import socket
+import threading
+import time
+import urllib.request
+import warnings
+
+import pytest
+import sqlalchemy as sa
+
+from tests.integration import worker_boot_harness as h
+
+pytestmark = [pytest.mark.integration]
+ROLE = "graph_user"
+N, M = 300_000, 3_000_000
+
+
+def table(name, *cols):
+    return {
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": [
+            {"name": c, "data_type": "integer", "visible_to": [ROLE], "is_primary_key": c == "id"}
+            for c in cols
+        ],
+    }
+
+
+CONFIG = {
+    "tables": [table("people", "id", "age"), table("knows", "id", "src_id", "dst_id")],
+    "limits": {"request_timeouts": {"bolt": 600, "http": 600}},
+    "relationships": [
+        {
+            "id": "knows",
+            "source_table_id": "people",
+            "target_table_id": "people",
+            "source_column": "id",
+            "target_column": "id",
+            "cardinality": "one-to-many",
+            "alias": "KNOWS",
+            "via_table": "knows",
+            "via_source_column": "src_id",
+            "via_target_column": "dst_id",
+            "via_label_source": "fixed",
+        }
+    ],
+    "roles": [
+        {
+            "description": "Test role.",
+            "id": ROLE,
+            "capabilities": ["query_development", "full_results", "catalog_read", "write"],
+            "parents": ["developer", "data_writer"],
+            "domain_access": ["*"],
+        }
+    ],
+}
+LOAD = (
+    "CREATE TABLE public.people (id integer PRIMARY KEY, age integer)",
+    "CREATE TABLE public.knows (id integer PRIMARY KEY, src_id integer, dst_id integer)",
+    f"INSERT INTO public.people SELECT i, i % 90 FROM generate_series(1,{N}) i",
+    f"INSERT INTO public.knows SELECT i, 1+floor(random()*{N})::int, 1+floor(random()*{N})::int "
+    f"FROM generate_series(1,{M}) i",
+    "ANALYZE public.people",
+    "ANALYZE public.knows",
+)
+
+
+def bolt(boot, q):
+    from neo4j import GraphDatabase
+
+    uri = f"bolt://127.0.0.1:{boot.ports['bolt']}"
+    with GraphDatabase.driver(uri, auth=(ROLE, "")) as d, d.session() as s:
+        n, last = 0, None
+        for r in s.run(q):
+            n, last = n + 1, r
+        return n, str(last)[:120]
+
+
+def sql(boot, q):
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/sql",
+        data=json.dumps({"sql": q}).encode(),
+        headers={"Content-Type": "application/json", "x-provisa-role": ROLE},
+    )
+    with urllib.request.urlopen(req, timeout=600) as r:
+        return len(r.read())
+
+
+RUNS = {
+    "project": lambda b: bolt(
+        b, "CALL gds.graph.project('g', '*', 'KNOWS') YIELD nodeCount, relationshipCount"
+    ),
+    "pagerank": lambda b: bolt(
+        b,
+        "CALL gds.pageRank.stream('g', {maxIterations: 20}) YIELD nodeId, score "
+        "RETURN nodeId, score ORDER BY score DESC LIMIT 20",
+    ),
+    "bolt 3M": lambda b: bolt(b, "MATCH (k:Knows) RETURN k.id AS a, k.src_id AS b, k.dst_id AS c"),
+    "sql json 3M": lambda b: sql(b, "SELECT id, src_id, dst_id FROM sales.knows ORDER BY src_id"),
+}
+
+
+def stacks_of(log):
+    tops: dict[str, int] = {}
+    for st in re.findall(r"Timeout \(.*?\n(.*?)(?=\nTimeout|\nGILGAP|\nINFO|\nWARN|\Z)", log, re.S):
+        for th in st.split("\n\n"):
+            ls = [x.strip() for x in th.splitlines() if x.strip().startswith("File")]
+            idle = r"in (wait|select|_worker|_tick|pong|accept|poll|recv|_recv)$"
+            if ls and not re.search(idle, ls[0]):
+                k = " < ".join(x.split("site-packages/")[-1][-90:] for x in ls[:5])
+                tops[k] = tops.get(k, 0) + 1
+    return [f"   held x{v}: {k}" for k, v in sorted(tops.items(), key=lambda i: -i[1])[:12]]
+
+
+def one(boot, name, limit, out):
+    idle = [socket.create_connection(("127.0.0.1", boot.ports["bolt"])) for _ in range(8)]
+    hello = bytes.fromhex("6060b017") + bytes.fromhex("00000405000004040000000400000003")
+    for s in idle:
+        s.sendall(hello)
+        s.recv(4)
+    at, began = len(boot.log_text()), time.time()
+    slow, bad, done = [0.0], [], threading.Event()
+
+    def beside():
+        while not done.is_set():
+            t = time.time()
+            try:
+                url = f"http://127.0.0.1:{boot.ports['http']}/health"
+                with urllib.request.urlopen(url, timeout=200) as r:
+                    r.read()
+            except Exception as x:
+                bad.append(f"{time.time() - began:.1f}s {type(x).__name__} {x}"[:120])
+            slow[0] = max(slow[0], time.time() - t)
+            time.sleep(0.2)
+
+    ts = [threading.Thread(target=beside) for _ in range(4)]
+    for t in ts:
+        t.start()
+    try:
+        said = str(RUNS[name](boot))
+    except Exception as x:
+        said = f"{type(x).__name__}: {x}"[:300]
+    took = time.time() - began
+    done.set()
+    for t in ts:
+        t.join()
+    lost = 0
+    for s in idle:
+        if select.select([s], [], [], 0)[0]:
+            try:
+                lost += s.recv(1) == b""
+            except OSError:
+                lost += 1
+        s.close()
+    log = boot.log_text()[at:]
+    out.append(
+        f"### limit={limit} {name}: {took:.1f}s -> {said}; idle Bolt connections lost {lost}/8; "
+        f"/health slowest {slow[0]:.1f}s failures {len(bad)} {bad[:4]}"
+    )
+    out += [x[:220] for x in log.splitlines() if "GILGAP" in x or "hild process" in x][:40]
+    out += stacks_of(log)
+    if "died" in log:
+        time.sleep(40)
+
+
+@pytest.mark.parametrize("limit", [120, 5])
+def test_probe(limit, monkeypatch):
+    monkeypatch.setattr(h, "WORKER_HEALTHCHECK_S", limit)
+    boot = h.WorkerBoot(
+        2,
+        pg_host=os.environ.get("PG_HOST", "localhost"),
+        pg_port=int(os.environ.get("PG_PORT", "5432")),
+        per_worker_http=True,
+        app="tests.integration.zz_gil_main:app",
+        extra_config=CONFIG,
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_BOLT_RECV_TIMEOUT": "600"},
+    )
+    boot.create_database()
+    out: list[str] = []
+    try:
+        e = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+        with e.connect() as c:
+            for s in LOAD:
+                c.execute(sa.text(s))
+        e.dispose()
+        boot.start()
+        boot.wait_all_ready(timeout=400)
+        for name in RUNS:
+            one(boot, name, limit, out)
+    finally:
+        boot.cleanup()
+        warnings.warn("PROBE\n" + "\n".join(out))
