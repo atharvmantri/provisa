@@ -183,29 +183,25 @@ def _needs_shared_stack(items) -> bool:
     """True when this session has any item that talks to the shared compose stack.
 
     ``tests/unit`` touches no external service and ``tests/mvmvp`` brings up its own isolated
-    Postgres (docker-compose.mvmvp.yml); everything else — integration, steps/BDD, features, e2e —
-    runs against the isolated core stack. This is the SAME predicate ``_wait_for_trino`` uses to
-    decide whether to block on Trino. They used to disagree: provisioning keyed on ``"integration"
+    Postgres (docker-compose.mvmvp.yml); everything else under tests/ — integration, steps/BDD,
+    features, e2e — runs against the isolated core stack. A file outside tests/ (the SDK's and the
+    client's tests, bench/) never does: this conftest is not loaded for it on its own, so it has
+    no stack to rely on, and it asks for none when it shares a run with tests/unit. This is the
+    SAME predicate ``_wait_for_trino`` uses to decide whether to block on Trino. They used to disagree: provisioning keyed on ``"integration"
     in fspath`` while the wait keyed on "outside unit/mvmvp", so a plain
     ``pytest tests/steps/steps_security.py`` never brought a stack up, then sat 360s on the Trino
     probe and errored every item at setup with connection-refused.
     """
-    if not items:
-        return False
     here = os.path.dirname(__file__)
     self_provisioned = tuple(os.path.join(here, sub) + os.sep for sub in ("unit", "mvmvp"))
-    # The Python SDK's tests (provisa-sdk/python/tests) run pyright and read files; like
-    # tests/unit they touch no service, so they may share a run with tests/unit.
-    self_provisioned += (
-        os.path.join(os.path.dirname(here), "provisa-sdk", "python", "tests") + os.sep,
-    )
     # A local_platform test runs on the local platform (tests/local_platform.py), not the stack —
     # unless the session asks for the real services (PROVISA_TEST_PLATFORM=docker: the nightly run
     # of the same tests against real Postgres and Redis, to catch divergence).
     local = os.environ.get("PROVISA_TEST_PLATFORM", "local") != "docker"
-    return not all(
-        str(item.path).startswith(self_provisioned)
-        or (local and item.get_closest_marker("local_platform"))
+    return any(
+        str(item.path).startswith(here + os.sep)
+        and not str(item.path).startswith(self_provisioned)
+        and not (local and item.get_closest_marker("local_platform"))
         for item in items
     )
 
