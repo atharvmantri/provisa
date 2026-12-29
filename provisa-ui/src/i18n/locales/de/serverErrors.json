@@ -1225,7 +1225,8 @@
       "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
       "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
       "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
-      "plan_not_fixed": "Der Plan lässt sich nicht festlegen: {{reason}}"
+      "plan_not_fixed": "Der Plan lässt sich nicht festlegen: {{reason}}",
+      "command_outside_domains": "Nicht gespeichert: Der Befehl {{command}} liegt in der Domäne {{domain}}, die nicht zu den Domänen des Agenten gehört. Fügen Sie {{domain}} unter „Weitere Domänen“ hinzu oder entfernen Sie den Befehl."
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

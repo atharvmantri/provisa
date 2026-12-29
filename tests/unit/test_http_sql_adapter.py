@@ -58,12 +58,15 @@ _KINDS_TABLE = """
 CREATE TABLE public.kinds (
     id integer PRIMARY KEY, small smallint, ratio real, whole double precision, price numeric,
     tags text[], counts integer[], costs numeric(10, 2)[], parts double precision[], fare numeric(10, 2), held interval, seen timestamptz,
-    code character(4), owner text, team integer, odd numeric DEFAULT 5);
+    code character(4), owner text, team integer, odd numeric DEFAULT 5, doc json);
 INSERT INTO public.kinds VALUES
     (1, 7, 0.1, 1e300, 12345678901234567890.10, '{a,"b c",NULL}', '{1,2}', '{1.50}', '{5,NaN,1e-7,0.00001}', 5.00, '1 mon 2 days', '2024-01-01 00:00:00.5+00', 'ab', 'alice', 7),
     (2, NULL, NULL, '-0', NULL, NULL, NULL, NULL, '{Infinity}', 'NaN', NULL, 'infinity', NULL, 'bob', 8),
     (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8);
-UPDATE public.kinds SET odd = 'NaN' WHERE id = 2
+UPDATE public.kinds SET odd = 'NaN' WHERE id = 2;
+UPDATE public.kinds SET doc = '{"ns": [1.10, 1e-7, 1E+3, -0, 12345678901234567890123], "é": "a\\u0001\\n\\u00e9", "n" : {"k": null, "k": 2.50}}' WHERE id = 1;
+UPDATE public.kinds SET doc = '"NaN"' WHERE id = 2;
+UPDATE public.kinds SET doc = '[ ]' WHERE id = 3
 """
 _KINDS_COLUMNS = {
     "id": "integer",
@@ -82,6 +85,7 @@ _KINDS_COLUMNS = {
     "owner": "varchar",
     "team": "integer",
     "odd": "integer",
+    "doc": "json",
 }
 _ROLES = ["org_admin", "analyst", "masked", "owner", "holder", "member", "limited", "brief"]
 #: The requests a second of the role whose requests are counted.
@@ -289,6 +293,19 @@ def test_a_float_or_decimal_that_is_no_number_is_its_text_and_never_null(server)
         assert first["parts"] == [5, "NaN", 1e-7, 0.00001]
         assert second == {"ratio": None, "parts": ["Infinity"], "fare": "NaN"}
         assert third["ratio"] == "NaN"
+
+
+def test_a_json_column_is_its_json_and_no_string_of_it(server):
+    """REQ-1965: by either path, a number in it with the digits it was stored with."""
+    sql = "SELECT id, doc FROM sales.kinds ORDER BY id"
+    for answer in (_ask(server, sql, **_PYTHONS), _kept(server, sql)):
+        docs = [row["doc"] for row in json.loads(answer.body)["data"]["sql"]]
+        assert docs == [
+            {"ns": [1.1, 1e-7, 1000, 0, 12345678901234567890123], "é": "a\x01\né", "n": {"k": 2.5}},
+            "NaN",
+            [],
+        ]
+        assert b'"ns":[1.10,1e-7,1E+3,0,12345678901234567890123]' in answer.body
 
 
 def test_a_nan_in_a_column_registered_as_an_integer_is_refused_as_python_refuses_it(server):

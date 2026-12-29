@@ -1225,7 +1225,8 @@
       "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
       "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
       "widget_refused": "I dati di questo widget sono stati negati: {{reason}}",
-      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}"
+      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}",
+      "command_outside_domains": "Non salvato: il comando {{command}} è nel dominio {{domain}}, che non è uno dei domini dell'agente. Aggiungi {{domain}} in Altri domini oppure rimuovi il comando."
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",

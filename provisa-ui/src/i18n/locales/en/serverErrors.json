@@ -1225,7 +1225,8 @@
       "no_source": "Block {{at}} of the page of {{name}} reads no rows of a source of its own",
       "value_refused": "A page value was refused: {{reason}}",
       "widget_refused": "The data of this widget was refused: {{reason}}",
-      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}",
+      "command_outside_domains": "Not saved: the command {{command}} is in the domain {{domain}}, which is not one of the agent's domains. Add {{domain}} under Other domains, or remove the command."
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

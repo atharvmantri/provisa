@@ -1225,7 +1225,8 @@
       "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
       "value_refused": "Une valeur de la page a été refusée : {{reason}}",
       "widget_refused": "Les données de ce widget ont été refusées : {{reason}}",
-      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}"
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}",
+      "command_outside_domains": "Non enregistré : la commande {{command}} se trouve dans le domaine {{domain}}, qui ne fait pas partie des domaines de l'agent. Ajoutez {{domain}} sous Autres domaines ou retirez la commande."
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",
