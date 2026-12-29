@@ -173,7 +173,7 @@ fn only_query(text: &[u8]) -> Option<Cow<'_, str>> {
 }
 
 /// `unquote_plus` of `text`, when every `%` begins an escape and what they spell is UTF-8.
-fn decoded(text: &[u8]) -> Option<Cow<'_, str>> {
+pub fn decoded(text: &[u8]) -> Option<Cow<'_, str>> {
     if !text.iter().any(|b| matches!(b, b'%' | b'+')) {
         return std::str::from_utf8(text).ok().map(Cow::Borrowed);
     }
