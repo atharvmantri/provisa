@@ -888,6 +888,14 @@ def _kinds_locked(boot: WorkerBoot) -> Iterator[Callable[[], tuple[list[str], li
     engine.dispose()
 
 
+def _ended(waiting: Callable[[], tuple[list[str], list[str]]]) -> None:
+    """Wait until no request's statement waits any more; one that still does is named."""
+    deadline = time.monotonic() + 20
+    while left := waiting()[0]:
+        assert time.monotonic() < deadline, left
+        time.sleep(0.05)
+
+
 def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, "hurried", "brief")
@@ -897,7 +905,7 @@ def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
         late = _ask(secured, sql, role="brief", **who)
         assert 1.0 < time.monotonic() - start < 8
         pythons = _ask(secured, sql, role="brief", **who, **_PYTHONS)
-        _until(lambda: waiting()[0] == [])
+        _ended(waiting)
     assert late.status == 504
     assert late == pythons
 
@@ -931,7 +939,7 @@ def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured,
             for session in stopped:
                 session.resume()
         time.sleep(0.5)  # what they were sent has begun
-        _until(lambda: waiting()[0] == [])
+        _ended(waiting)
 
 
 def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
@@ -949,7 +957,7 @@ def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
                 late = caller.submit(_ask, server, sql, **sent)
                 _until(lambda: len(waiting()[0]) == 1)  # the request's own statement is counted
                 assert late.result().status == 504
-                _until(lambda: waiting()[0] == [])
+                _ended(waiting)
             assert len(waiting()[1]) == 1
     finally:
         _write(server, described.format("NULL"))
