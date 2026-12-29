@@ -24,7 +24,7 @@ import {
 } from "../../api/agents";
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { EntityLink } from "../../components/EntityLink";
-import { FieldGroup, FormField } from "../../components/form/FormLayout";
+import { FieldGroup, FormField, LabelWithHelp } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
 import { Autocomplete, Select } from "../../components/Select";
 import { resultsReturned } from "./agentDraft";
@@ -156,7 +156,12 @@ function ModelChoice({
     provider === undefined || providers.includes(provider) ? providers : [...providers, provider];
   return (
     <FieldGroup row>
-      <FormField size="medium" hint={unlisted ?? t("agents.stepProviderHint")}>
+      <FormField
+        size="medium"
+        hint={unlisted ?? t("agents.stepProviderHint")}
+        help={t("agents.stepProviderHelp")}
+        docs="define-an-agent/#steps"
+      >
         <Select
           label={t("agents.stepProvider")}
           placeholder={t("agents.organizationModel")}
@@ -174,7 +179,12 @@ function ModelChoice({
         />
       </FormField>
       {provider !== undefined && (
-        <FormField size="medium" hint={known?.problem}>
+        <FormField
+          size="medium"
+          hint={known?.problem}
+          help={t("agents.stepModelHelp")}
+          docs="define-an-agent/#steps"
+        >
           <Autocomplete
             label={t("agents.stepModel")}
             required
@@ -207,7 +217,17 @@ export function StepsFields({
           className="form-field form-field--full agent-step"
           data-testid={`agent-step-${i}`}
         >
-          <Title order={6}>{t("agents.stepHeading", { number: i + 1, name: step.name })}</Title>
+          <Title order={6}>
+            {read ? (
+              t("agents.stepHeading", { number: i + 1, name: step.name })
+            ) : (
+              <LabelWithHelp
+                label={t("agents.stepHeading", { number: i + 1, name: step.name })}
+                help={t("agents.stepHelp")}
+                docs="define-an-agent/#steps"
+              />
+            )}
+          </Title>
           <DetailFields fields={fieldsOf(t, step, agent, read)} />
           {!read && step.does === "model" && (
             <ModelChoice
