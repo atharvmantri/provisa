@@ -243,7 +243,9 @@ def _gate(roles_held: list[str], monkeypatch) -> None:
     monkeypatch.setattr(
         app_mod,
         "state",
-        types.SimpleNamespace(roles=SINGLE_TENANT_ROLES, platform_roles=SINGLE_TENANT_ROLES),
+        types.SimpleNamespace(
+            roles=SINGLE_TENANT_ROLES, platform_roles=SINGLE_TENANT_ROLES, multitenancy=False
+        ),
     )
     identity = types.SimpleNamespace(user_id="u1", roles=roles_held, acting_roles=roles_held)
     request = types.SimpleNamespace(state=types.SimpleNamespace(identity=identity))

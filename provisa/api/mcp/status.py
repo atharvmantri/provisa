@@ -320,6 +320,9 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     from provisa.agents.chat_page import CONTEXT_LIMIT, AgentTurn
     from provisa.agents.contract import QUESTION, contract_of
     from provisa.api.admin.agents_admin import agent_to_chat_with
+    from provisa.api.admin.capabilities import acting_role_of_request, require_person
+    from provisa.api.app import state
+    from provisa.api.mcp.standing_approval import standing_of
 
     name, showing, values = body.get("agent"), body.get("showing"), body.get("values")
     given = body.get("asked")
@@ -340,6 +343,11 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
             status_code=413, detail=f"context is over {CONTEXT_LIMIT} characters: send less of it"
         )
     served = await agent_to_chat_with(request, name)
+    person = require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
+    # REQ-2471: read with every message, so an approval withdrawn covers nothing from then on.
+    standing = await standing_of(state, name, person, acting_role_of_request(request))
     # REQ-2479: a message sent with the values of the agent's ask starts it with them, and one with
     # a fixed plan runs its steps; a message without them is a question of the chat.
     asked = (
@@ -350,7 +358,7 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
             **asked_of(contract_of(served.agent), name, given, served.domains),
         }
     )
-    turn = AgentTurn(served, showing, values, context=context, asked=asked)
+    turn = AgentTurn(served, showing, values, context=context, asked=asked, standing=standing)
     try:
         turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
     except ValueError as exc:

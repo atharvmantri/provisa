@@ -21,7 +21,7 @@ from demo.graphql_server import server as shelter
 from provisa.entities.served import link_table
 from tests.unit.test_table_relationships_are_entity_edges import built, demo  # noqa: F401 - fixtures
 
-_USERS, _STAFF, _VETS = "users", "employee_directory", "vets"
+_USERS, _STAFF, _VETS = "users", "employees", "vets"
 
 
 def _links(built) -> str:  # noqa: F811
@@ -86,7 +86,7 @@ async def test_bob_and_robert_martinez_are_the_one_pair_suggested_and_not_merged
 
 async def test_no_ssn_reaches_the_view_or_a_record_of_a_party(built, demo):  # noqa: F811
     from provisa.core.schema_org import glossary_terms
-    from provisa.entities.groundings import entity_attributes
+    from provisa.entities.groundings import entity_attributes, entity_sources
     from sqlalchemy import select
 
     async with demo.acquire() as conn:
@@ -96,7 +96,21 @@ async def test_no_ssn_reaches_the_view_or_a_record_of_a_party(built, demo):  # n
             )
         ).fetchall()
         read = {(a["table_name"], a["column_name"]) for a in await entity_attributes(conn, term.id)}
-    assert not {t for t, _ in read} & {"employees", "employee"}, read
+        # The directory is a view of the roster, so it is no source beside it (REQ-2475).
+        assert {s["table_name"] for s in await entity_sources(conn, "party")} == {
+            _USERS,
+            _STAFF,
+            _VETS,
+        }
+    # The roster is the employee's own table, and its SSN is no source of a party.
+    assert {c for t, c in read if t == _STAFF} == {
+        "contact",
+        "department",
+        "first_name",
+        "hire_date",
+        "last_name",
+    }
+    assert not {t for t, _ in read} & {"employee", "employee_directory"}, read
     names = [
         f'"{s}"."{t}"'
         for s, t in built.con.execute(
@@ -105,7 +119,7 @@ async def test_no_ssn_reaches_the_view_or_a_record_of_a_party(built, demo):  # n
         ).fetchall()
     ]
     assert 'src"."employee_directory' in " ".join(names)
-    ssns = [e["contact"]["ssn"] for e in shelter._EMPLOYEES]
+    ssns = [e["ssn"] for e in shelter._EMPLOYEES]
     for name in names:
         held = str(built.con.execute(f"SELECT * FROM {name}").fetchall())
         assert not [n for n in ssns if n in held], name

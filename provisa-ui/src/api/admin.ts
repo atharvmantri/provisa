@@ -2482,6 +2482,9 @@ export interface SqlCanvasModel {
   /** Each type the statement's joins have, once. */
   joinTypes: SqlJoinType[];
   columns: { alias: string; column: string }[];
+  /** Each select item that is no plain column and reads one table alone, on that table's card:
+   * its name in the result (null when it has none), the columns it reads and its SQL. */
+  expressions: { alias: string; name: string | null; reads: string; sql: string }[];
   /** The aliases the select list reads with a star: no column of theirs is ticked. */
   star: string[];
   metric: { name: string; dimensions: string[] } | null;
@@ -2497,6 +2500,7 @@ export type SqlCanvasEdit =
   | { op: "addTable"; tableId: number; type: SqlJoinType }
   | { op: "removeTable"; alias: string }
   | { op: "toggleColumn"; alias: string; column: string }
+  | { op: "removeExpression"; alias: string; sql: string }
   | {
       op: "removeJoin";
       fromAlias: string;
@@ -2990,9 +2994,12 @@ export interface ScheduledTask {
   /** change | error | quarantine. */
   onEvent: string | null;
   webhookUrl: string | null;
-  kind: "webhook" | "sql" | "command";
+  kind: "webhook" | "sql" | "command" | "agent";
   sql: string | null;
   command: string | null;
+  /** The agent it starts, and the person it acts for (REQ-2471). */
+  agent: string | null;
+  person: string | null;
   role: string | null;
   enabled: boolean;
   lastRunAt: string | null;

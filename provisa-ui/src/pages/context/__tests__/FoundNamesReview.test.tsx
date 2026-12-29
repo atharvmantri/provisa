@@ -323,8 +323,15 @@ describe("FoundNamesReview", () => {
     expect(screen.queryByTestId("found-names-accept")).toBeNull();
     expect(screen.getByTestId("found-names-resolved-0")).toHaveTextContent(/^$/);
     expect(screen.getByTestId("found-names-keep")).toBeDisabled();
-    expect(screen.getByTestId("found-names-choice-save-place")).toBeDisabled();
-    await userEvent.click(screen.getByTestId("found-names-choice-term-place"));
+    // REQ-1968: Save is never disabled by a missing field; its press marks the field and focuses it.
+    const term = screen.getByTestId("found-names-choice-term-place");
+    expect(term).toBeRequired();
+    expect(screen.queryByText("Required")).toBeNull();
+    await userEvent.click(screen.getByTestId("found-names-choice-save-place"));
+    expect(await screen.findByText("Required")).toBeInTheDocument();
+    expect(term).toHaveFocus();
+    expect(api.chooseTypeEntity).not.toHaveBeenCalled();
+    await userEvent.click(term);
     const closed = await screen.findByRole("option", { name: "place (crm), closed", hidden: true });
     expect(closed).toHaveAttribute("data-combobox-disabled", "true");
     await userEvent.click(

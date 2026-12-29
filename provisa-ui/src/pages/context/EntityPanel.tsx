@@ -155,7 +155,12 @@ function ReverseForm({
         onCancel={onCancel}
         saving={saving}
         action={
-          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
+          <Button
+            data-changes="true"
+            onClick={save}
+            loading={saving}
+            data-testid="entity-reverse-submit"
+          >
             {t("entitiesPage.reverse")}
           </Button>
         }
@@ -462,6 +467,7 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
+                  data-changes="true"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}

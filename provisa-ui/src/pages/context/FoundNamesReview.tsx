@@ -26,6 +26,7 @@ import { RowPicker } from "../../components/entities/RowPicker";
 import { DataMultiSelect, Select } from "../../components/Select";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { CountStrip } from "../../components/list/CountStrip";
 import { EmptyState } from "../../components/list/EmptyState";
 import { undoNarrowingAction } from "../../components/list/emptyStateAction";
@@ -74,6 +75,11 @@ function TypeChoice({
 }) {
   const { t } = useTranslation();
   const [chosen, setChosen] = useState<string | null>(null);
+  const required = useRequiredFields({ chosen });
+  const save = () => {
+    if (!required.validate() || chosen === null) return;
+    onChoose(chosen === SEPARATE ? null : Number(chosen));
+  };
   const label = t(`entityTextScan.type.${type.type}`);
   return (
     <PanelSection
@@ -85,6 +91,7 @@ function TypeChoice({
         <FieldGroup row>
           <FormField size="medium" help={t("entitiesPage.foundNames.choiceHelp")} docs={DOCS}>
             <Select
+              {...required.field("chosen")}
               label={t("entitiesPage.foundNames.choiceLabel")}
               data={[
                 ...type.terms.map((term) => ({
@@ -112,12 +119,9 @@ function TypeChoice({
           </FormField>
         </FieldGroup>
         <FormFooter
-          onSave={() => chosen !== null && onChoose(chosen === SEPARATE ? null : Number(chosen))}
+          onSave={save}
           saving={busy}
-          saveProps={{
-            "data-testid": `found-names-choice-save-${type.type}`,
-            disabled: chosen === null,
-          }}
+          saveProps={{ "data-testid": `found-names-choice-save-${type.type}` }}
         />
       </FormLayout>
     </PanelSection>
@@ -436,6 +440,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                 </Text>
                 {suggested !== null && (
                   <Button
+                    data-changes="true"
                     size="xs"
                     disabled={busy}
                     data-testid="found-names-accept"
@@ -463,6 +468,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   {t("entitiesPage.foundNames.alias")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="xs"
                   variant="light"
                   disabled={busy || selected.some((n) => undecided.has(n.entity))}
@@ -472,6 +478,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                   {t("entitiesPage.foundNames.keep", { count: selected.length })}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="xs"
                   variant="light"
                   color="red"

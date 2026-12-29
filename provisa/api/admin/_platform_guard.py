@@ -33,6 +33,7 @@ from provisa.security.rights import (
     OrgAdminGrantError,
     PlatformRoleGrantError,
     check_role_grant,
+    is_tenant_org,
     platform_rights_in,
     role_domain_problem,
     unknown_capabilities,
@@ -55,6 +56,17 @@ class _DeploymentRoleDefinitions:
         return state.platform_roles
 
 
+def _bound_to_tenant_org() -> bool:  # REQ-1297
+    """Whether this request is bound to an org other than the deployment's own. The platform plane
+    binds none, and a single-tenant deployment has no tenant org."""
+    from provisa.api.app import state
+    from provisa.auth.held_assignments import root_org_id
+    from provisa.core.request_context import current_org
+
+    org_id = current_org.get()
+    return org_id is not None and state.multitenancy and is_tenant_org(org_id, root_org_id(state))
+
+
 def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     """The PLATFORM rights (``platform_settings``, ``cross_org``) ``identity`` acts with, read from
     the DEPLOYMENT org's role definitions, where the platform grants live.
@@ -64,9 +76,14 @@ def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     (``state.roles``) are never where these rights are read. Reading them there failed "No active
     org bound" and answered 500 where the gate owed a decision. Resolved as every other right is
     (the roles the request acts as, ``_resolved_capabilities``), against those definitions.
+
+    They are the rights of roles HELD in that org too: a request bound to a tenant org acts as
+    roles the tenant granted, so it carries none (REQ-1297). A role id says nothing across orgs.
     """
     from provisa.api.admin.capabilities import _resolved_capabilities
 
+    if _bound_to_tenant_org():
+        return set()
     return platform_rights_in(_resolved_capabilities(identity, _DeploymentRoleDefinitions()))
 
 

@@ -866,8 +866,8 @@ async def test_a_table_a_split_brings_in_is_refused(model, routed, monkeypatch, 
     elif path == "keyed":
         real_split = keyed_writes.split
 
-        def split(tree, key=None):
-            two = real_split(tree, key)
+        def split(tree, key=None, types=None):
+            two = real_split(tree, key, types)
             brought(two.read)
             return two
 

@@ -301,6 +301,7 @@ function DraftCard({
             <Group gap={4} wrap="nowrap">
               {draft.proposal === "new" ? (
                 <Button
+                  data-changes="true"
                   size="xs"
                   leftSection={<Check size={12} />}
                   loading={busy}
@@ -334,6 +335,7 @@ function DraftCard({
                 {t("findTerms.edit")}
               </Button>
               <Button
+                data-changes="true"
                 size="xs"
                 variant="subtle"
                 color="red"
@@ -424,6 +426,7 @@ function DraftCard({
                 <Group gap="xs">
                   {draft.variants.map((v) => (
                     <Checkbox
+                      data-changes="true"
                       key={v.text}
                       size="xs"
                       disabled={!open || busy}
@@ -472,6 +475,7 @@ function DraftCard({
               onCancel={() => setMerging(false)}
               action={
                 <Button
+                  data-changes="true"
                   disabled={target === null}
                   loading={busy}
                   onClick={() =>
@@ -751,6 +755,7 @@ export function TermReviewQueue({
             />
             <Tip text={t("findTerms.acceptSelectedHint")}>
               <Button
+                data-changes="true"
                 size="xs"
                 leftSection={<Check size={12} />}
                 disabled={!toReview.some((d) => selected.has(d.id))}
@@ -763,6 +768,7 @@ export function TermReviewQueue({
             </Tip>
             <Tip text={t("findTerms.proposeRelationshipsHint")}>
               <Button
+                data-changes="true"
                 size="xs"
                 variant="light"
                 leftSection={<Share2 size={12} />}

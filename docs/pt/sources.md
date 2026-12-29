@@ -1903,7 +1903,7 @@ Consultas Cypher precisam usar acessos a propriedades na cláusula `RETURN` (`RE
 
 Declare uma fonte `neo4j` e suas tabelas em YAML. Cada tabela exige um `query_template` (o Cypher que produz suas linhas) e colunas tipadas. A chave `query_template` é inválida sob qualquer outro tipo de fonte.
 
-Uma fonte exige `host`, `port` e `database`. Linhas são buscadas fazendo POST de `{"statements": [{"statement": <cypher>}]}` para `/db/<database>/tx/commit` (a API de transação HTTP do Neo4j). Uma resposta com uma lista `errors` não vazia é tratada como uma consulta falha, não como um resultado vazio.
+Uma fonte exige `host`, `port` e `database`. Defina `federation_hints: {use_https: "true"}` para acessá-la por HTTPS; se omitido, as requisições e as credenciais que elas levam trafegam por http sem criptografia. Linhas são buscadas fazendo POST de `{"statements": [{"statement": <cypher>}]}` para `/db/<database>/tx/commit` (a API de transação HTTP do Neo4j). Uma resposta com uma lista `errors` não vazia é tratada como uma consulta falha, não como um resultado vazio.
 
 Cada coluna exige `data_type`. O loader mapeia tipos de config para o tipo de coluna de API usado no momento da consulta:
 
