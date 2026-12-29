@@ -14,6 +14,7 @@ use crate::elasticsearch;
 use crate::graphql;
 use crate::openapi::{self, Read};
 use crate::pinot;
+use crate::prometheus;
 use crate::python::Raised;
 use crate::secret::Asked;
 use crate::trino;
@@ -30,6 +31,8 @@ pub enum Source {
     Cosmos(cosmosdb::Source),
     /// REQ-2487: likewise.
     Elasticsearch(elasticsearch::Source),
+    /// REQ-2491: each table read is one query_range call, compiled by Provisa.
+    Prometheus(prometheus::Source),
     /// REQ-2491: its table reads are sent to the caller in batches as the broker answers.
     Druid(druid::Source),
 }
@@ -46,6 +49,7 @@ impl Source {
             Some("pinot") => pinot::Source::read(value).map(Self::Pinot),
             Some("cosmosdb") => cosmosdb::Source::read(value).map(Self::Cosmos),
             Some("elasticsearch") => elasticsearch::Source::read(value).map(Self::Elasticsearch),
+            Some("prometheus") => prometheus::Source::read(value).map(Self::Prometheus),
             Some("druid") => druid::Source::read(value).map(Self::Druid),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
@@ -60,6 +64,7 @@ impl Source {
             Self::Trino(source) => source.is_table(name),
             Self::Cosmos(source) => source.is_table(name),
             Self::Elasticsearch(source) => source.is_table(name),
+            Self::Prometheus(source) => source.is_table(name),
             Self::Druid(source) => source.is_table(name),
             Self::Pinot(source) => source.is_table(name),
         }
@@ -81,7 +86,7 @@ impl Source {
             Self::Elasticsearch(source) => Some(source.pages(name, context, schema, asked).await),
             Self::Druid(source) => Some(source.pages(name, context, schema).await),
             Self::Pinot(source) => Some(source.pages(name, context, schema).await),
-            Self::OpenApi(_) | Self::Graphql(_) => None,
+            Self::OpenApi(_) | Self::Graphql(_) | Self::Prometheus(_) => None,
         }
     }
 
@@ -93,7 +98,8 @@ impl Source {
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
             | Self::Druid(_)
-            | Self::Pinot(_) => false,
+            | Self::Pinot(_)
+            | Self::Prometheus(_) => false,
         }
     }
 
@@ -126,6 +132,7 @@ impl Source {
             | Self::Elasticsearch(_)
             | Self::Druid(_)
             | Self::Pinot(_) => Err(Self::served_by_pages(name)),
+            Self::Prometheus(source) => source.table(name, context, schema, asked).await,
         }
     }
 
@@ -143,7 +150,8 @@ impl Source {
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
             | Self::Druid(_)
-            | Self::Pinot(_) => Err(Self::served_by_pages(name)),
+            | Self::Pinot(_)
+            | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -160,7 +168,8 @@ impl Source {
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
             | Self::Druid(_)
-            | Self::Pinot(_) => Err(Self::served_by_pages(name)),
+            | Self::Pinot(_)
+            | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -178,7 +187,8 @@ impl Source {
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
             | Self::Druid(_)
-            | Self::Pinot(_) => Err(Self::served_by_pages(name)),
+            | Self::Pinot(_)
+            | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
         }
     }
