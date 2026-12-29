@@ -49,10 +49,12 @@ import asyncio
 import functools
 import logging
 import time
+import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.models import SourceType
@@ -1687,6 +1689,15 @@ def _named(table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]) -> An
     return pk[0].in_([k[0] for k in keys]) if len(pk) == 1 else tuple_(*pk).in_(keys)
 
 
+def _same_form(key: Iterable[Any]) -> tuple[Any, ...]:
+    """A key as it is compared with the store's own: a source may give a numeric as a float where
+    the store gives a Decimal, or a uuid as an object where the store gives its text."""
+    return tuple(
+        Decimal(str(v)) if isinstance(v, float) else str(v) if isinstance(v, uuid.UUID) else v
+        for v in key
+    )
+
+
 async def _land_unless_newer(
     conn: Any,
     table: Any,
@@ -1718,12 +1729,12 @@ async def _land_unless_newer(
                 .where(_named(table, pk_columns, keys))
                 .where(table.c[_ROW_CACHED_AT] > fetched_at)
             )
-            kept = {tuple(row) for row in newer.fetchall()}
+            kept = {_same_form(row) for row in newer.fetchall()}
             await land_rows(
                 conn,
                 table,
                 pk_columns,
-                [row for row, key in zip(batch, keys, strict=True) if key not in kept],
+                [row for row, key in zip(batch, keys, strict=True) if _same_form(key) not in kept],
                 resolved_cache_ttl=reap_horizon,
                 now=fetched_at,
             )
@@ -1753,15 +1764,16 @@ async def replace_fetched(
     from provisa.federation.row_filter import record_fetched
 
     await lock_landing(conn, table)
-    known = set(asked)
+    known = {_same_form(key) for key in asked}
     for batch in batches():
-        known.update(tuple(row.get(c) for c in pk_columns) for row in batch)
+        known.update(_same_form(row.get(c) for c in pk_columns) for row in batch)
     pk = [table.c[c] for c in pk_columns]
     not_newer = table.c[_ROW_CACHED_AT] <= fetched_at
     left: dict[tuple[Any, ...], None] = {}
     for condition in selected:
         held = await conn.execute_core(select(*pk).where(condition).where(not_newer))
-        left.update((key, None) for key in map(tuple, held.fetchall()) if key not in known)
+        rows = map(tuple, held.fetchall())
+        left.update((key, None) for key in rows if _same_form(key) not in known)
     # A row with no key cannot be asked for by it: what the fetch returned stands for it.
     unasked = [key for key in left if None not in key]
     if unasked:

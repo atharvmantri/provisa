@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from decimal import Decimal
 
 import duckdb
 import pytest
@@ -76,7 +77,7 @@ class _MovingShop(_Shop):
         async def _load_keys(_loader, _source, table, columns, keys, **_k):
             shop.fetches.append(f"{columns} {sorted(keys)}")
             wanted = " OR ".join(
-                " AND ".join(f"{c} = {v!r}" for c, v in zip(columns, key, strict=True))
+                " AND ".join(f"{c} = '{v}'" for c, v in zip(columns, key, strict=True))
                 for key in keys
             )
             rows = shop.rows_of(f"SELECT * FROM sales.{table.table_name} WHERE {wanted}")
@@ -123,10 +124,17 @@ class _MovingShop(_Shop):
 
         self.after_read = _wait
         slow = asyncio.create_task(read)
-        await has_read.wait()
-        await meanwhile()
-        go_on.set()
-        await slow
+        reading = asyncio.create_task(has_read.wait())
+        await asyncio.wait({slow, reading}, return_when=asyncio.FIRST_COMPLETED)
+        if slow.done():  # it failed before it read the source: say why, and wait for nothing
+            reading.cancel()
+            await slow
+            raise AssertionError("the read asked the source for nothing")
+        try:
+            await meanwhile()
+        finally:
+            go_on.set()
+            await slow
 
 
 @pytest.fixture(params=["duckdb", "postgres"])
@@ -247,8 +255,6 @@ async def test_rows_reaped_leave_a_newer_record_the_rows_it_covers(shop):
 async def test_a_row_whose_key_the_source_gives_in_another_form_is_kept(shop, monkeypatch):
     """A numeric key asked for as a decimal and given back as a float is the row just landed, not
     one the source no longer has."""
-    from decimal import Decimal
-
     from provisa.events.source_loader import SourceRowLoader
 
     async def _load_keys(*_a, **_k):
@@ -283,6 +289,46 @@ async def test_a_slower_fetch_that_missed_a_new_row_does_not_take_it_away(shop, 
     await shop.held_back(shop.joined("c.id = 7") if read == "join" else shop.by_key(45), _added)
     assert await shop.by_filter("amount = 10") == [42, 45]
     assert shop.fetches.count("filter") == 1
+
+
+async def test_a_slower_fetch_knows_a_newer_row_by_a_key_in_another_form(shop, monkeypatch):
+    """The store gives a numeric key as a Decimal, the source as a float."""
+    from provisa.events.source_loader import SourceRowLoader
+
+    shop.table.columns[0].data_type = "numeric(10,2)"
+    shop.change("ALTER TABLE sales.orders ALTER id TYPE DECIMAL(10, 2)")
+    shop.change("INSERT INTO sales.orders VALUES (0.1, 7, 5)")
+    load_keys = SourceRowLoader.load_keys
+
+    async def _in_floats(loader, source, table, columns, keys, **k):
+        rows = await load_keys(loader, source, table, columns, keys, **k)
+        return [{**row, "id": float(row["id"])} for row in rows] if columns == ["id"] else rows
+
+    monkeypatch.setattr(SourceRowLoader, "load_keys", _in_floats)
+
+    async def _changed() -> None:
+        shop.change("UPDATE sales.orders SET amount = 77 WHERE id = 0.1")
+        assert await shop.joined("c.id = 7") == [Decimal("0.10")]
+
+    await shop.held_back(shop.by_key(Decimal("0.1")), _changed)
+    assert shop.held("amount = 77") == [Decimal("0.10")]
+
+
+async def test_a_uuid_key_is_the_same_row_at_the_next_fetch(shop):
+    names = [f"6f1c0c9e-8a3e-4a9e-9d5b-00000000000{n}" for n in range(3)]
+    shop.table.columns[0].data_type = "uuid"
+    shop.change("DROP TABLE sales.orders")
+    shop.change("CREATE TABLE sales.orders (id UUID, customer_id INTEGER, amount INTEGER)")
+    for name in names:
+        shop.change(f"INSERT INTO sales.orders VALUES ('{name}', 5, 10)")
+    assert [str(i) for i in await shop.joined("c.id = 5")] == names
+    shop.change(f"UPDATE sales.orders SET customer_id = 6 WHERE id = '{names[0]}'")
+    shop.change(f"DELETE FROM sales.orders WHERE id = '{names[1]}'")
+    shop.age(301)
+    assert [str(i) for i in await shop.joined("c.id = 5")] == names[2:]
+    # The value again, then the two rows it no longer has: not the one it still has.
+    assert len(shop.fetches) == 3
+    assert names[2] not in shop.fetches[-1]
 
 
 # -- the keys a statement asks for -----------------------------------------------------------------
