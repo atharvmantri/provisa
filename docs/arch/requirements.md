@@ -30047,3 +30047,15 @@ Maintainer 2026-12-28 (relates to [REQ-2406](#REQ-2406), [REQ-2427](#REQ-2427), 
 **Code:** —
 
 **Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2515 · Cypher Query Frontend (Phase AU) {#REQ-2515}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-29 (relates to [REQ-347](#REQ-347), [REQ-348](#REQ-348), [REQ-351](#REQ-351), [REQ-1586](#REQ-1586), [REQ-2135](#REQ-2135)). SQL/PGQ, THE SQL STANDARD'S GRAPH QUERIES (ISO/IEC 9075-16), IS SERVED WHEREVER SQL IS. A GRAPH_TABLE (graph MATCH pattern COLUMNS (...)) in the FROM of a statement is a table of that statement: it can be joined, filtered, grouped and nested like any other, on every surface that takes SQL. (Claude, the detail the maintainer accepted:) (1) ONE BACK END: a front end parses the pattern into the graph IR of [REQ-2135](#REQ-2135) that Cypher and SPARQL are lowered from, and the back end they share writes the SQL; there is no second translator. (2) THE MODEL IS THE GRAPH: the graph is offered ready made from the registered model by the mapping of [REQ-351](#REQ-351), a table a label, a registered relationship an edge, so nobody declares it; CREATE PROPERTY GRAPH is refused by name, saying so. (3) THE STANDARD'S OWN RULES: what a pattern matches, whether a path may use a relationship twice among it, follows SQL/PGQ and not Cypher; where PostgreSQL has the feature its names, types, errors and catalog are followed. (4) GOVERNED AS ANY READ: a label, relationship or property the role may not see is refused or left out as it is in SQL, and the statement is governed whole. (5) IT ONLY READS: writes and the graph session's own objects stay with Cypher. (6) IN PARTS: fixed-length patterns first; then variable-length and shortest paths; what is not yet served is refused by name.
+
+**Code:** —
+
+**Tests:** —

@@ -100867,3 +100867,46 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2467
   - REQ-2468
   - REQ-2473
+- id: REQ-2515
+  status: proposed
+  target: 2027-Q1
+  group: 5. Query Languages, Compilation & Operations
+  category: Cypher Query Frontend (Phase AU)
+  feature: cypher-and-graph-analytics-translation
+  priority: SHOULD
+  type: behavioral
+  value: Ask a graph question in standard SQL, from any SQL client or BI tool, and join its answer to your tables.
+  description: 'Maintainer 2026-12-29 (relates to REQ-347, REQ-348, REQ-351, REQ-1586, REQ-2135). SQL/PGQ, THE SQL STANDARD''S GRAPH QUERIES (ISO/IEC 9075-16), IS SERVED WHEREVER SQL IS. A GRAPH_TABLE (graph MATCH pattern COLUMNS (...)) in the FROM of a statement is a table of that statement: it can be joined, filtered, grouped and nested like any other, on every surface that takes SQL. (Claude, the detail the maintainer accepted:) (1) ONE BACK END: a front end parses the pattern into the graph IR of REQ-2135 that Cypher and SPARQL are lowered from, and the back end they share writes the SQL; there is no second translator. (2) THE MODEL IS THE GRAPH: the graph is offered ready made from the registered model by the mapping of REQ-351, a table a label, a registered relationship an edge, so nobody declares it; CREATE PROPERTY GRAPH is refused by name, saying so. (3) THE STANDARD''S OWN RULES: what a pattern matches, whether a path may use a relationship twice among it, follows SQL/PGQ and not Cypher; where PostgreSQL has the feature its names, types, errors and catalog are followed. (4) GOVERNED AS ANY READ: a label, relationship or property the role may not see is refused or left out as it is in SQL, and the statement is governed whole. (5) IT ONLY READS: writes and the graph session''s own objects stay with Cypher. (6) IN PARTS: fixed-length patterns first; then variable-length and shortest paths; what is not yet served is refused by name.'
+  scenario: 'Given customers, products and a registered relationship purchased between them
+
+
+    When a SQL client selects from GRAPH_TABLE matching a customer who purchased a product, groups by customer and joins the answer to a regions table
+
+
+    Then the rows are those of the same joins written by hand
+
+
+    And the same statement answers over pgwire, HTTP and Flight SQL
+
+
+    Given a role with a row rule on customers and a mask on their name
+
+
+    When it runs the same statement
+
+
+    Then only its rows come back and the name is masked
+
+
+    When a statement declares CREATE PROPERTY GRAPH
+
+
+    Then it is refused by name, saying the model is already the graph
+
+    '
+  related_reqs:
+  - REQ-347
+  - REQ-348
+  - REQ-351
+  - REQ-1586
+  - REQ-2135
