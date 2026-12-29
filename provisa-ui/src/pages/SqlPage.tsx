@@ -9,6 +9,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
@@ -65,6 +66,7 @@ import {
 import { ViewModal } from "./sql/ViewModal";
 import type { Registration } from "./tables/draftTable";
 import { domainToSqlName } from "../naming";
+import { useViewDomains } from "../lib/viewDomains";
 import { timesOffered, withTimeTravel } from "./sql/timeTravelArgs";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 
@@ -78,6 +80,7 @@ const NO_STATEMENTS: StatementResult[] = [];
 export function SqlPage() {
   const { t } = useTranslation();
   const { checkedDomains, ensureDomainChecked } = useDomainFilter();
+  const viewDomains = useViewDomains();
   const navigate = useNavigate();
   const canCreateView = useCapability("create_view");
   const canRequestView = useCapability("query_development");
@@ -858,6 +861,7 @@ export function SqlPage() {
       return;
     }
     setNoQueryTab(null);
+    void noteQueryRun();
     const aliased = autoAliasConflicts(sqlText);
     if (aliased !== sqlText) setSqlText(aliased);
     // The run's results go to the tab that started it, whichever is active when they arrive.
@@ -1035,6 +1039,7 @@ export function SqlPage() {
             {sqlReferencesMetrics && (
               <>
                 <Button
+                  data-changes="false"
                   size="compact-xs"
                   variant="default"
                   onClick={handleShowExpansion}
@@ -1043,6 +1048,7 @@ export function SqlPage() {
                   {t("sqlPage.showExpansion")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="compact-xs"
                   color="orange"
                   variant="light"
@@ -1106,6 +1112,7 @@ export function SqlPage() {
             metrics={metrics}
             sql={sqlText}
             onSqlChange={setSqlText}
+            domains={viewDomains}
             active={topTab === "canvas"}
           />
         </div>

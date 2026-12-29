@@ -28,6 +28,7 @@ from provisa.core.models import DERIVED_SOURCE_ID, SourceType
 from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.core.schema_org import (
     file_source_mtimes,
     registered_tables,
@@ -495,11 +496,15 @@ async def register_table(
     elif input.view_sql or input.view_metrics is not None:
         # view registration (free-hand SQL or REQ-1318 metric-composed spec):
         # create_view or query_development suffice
-        from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+        from provisa.api.admin.capabilities import (
+            _identity_from_info,
+            _resolved_capabilities,
+            no_rights_asked,
+        )
         from provisa.api.app import state as _cap_state
 
         identity = _identity_from_info(info)
-        if identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous":
+        if not no_rights_asked(info):
             caps = _resolved_capabilities(identity, _cap_state)
             # REQ-1337: rights only — the two rights that author a view, and nothing in their place.
             if not (caps & {"create_view", "query_development"}):
@@ -648,10 +653,23 @@ async def register_table(
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
             async with _conn.transaction():
-                from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+                from provisa.api.admin._metric_compile import (
+                    MetricCheck,
+                    metric_refusal,
+                    table_save_reads,
+                )
                 from provisa.compiler.metric_expand import MetricNotCompiled
 
-                _compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                # REQ-2438: the metrics that read the table; every one where a remote GraphQL
+                # table's registration takes nested columns of the source's other tables.
+                _compiled = await MetricCheck.begin(
+                    _conn,
+                    None
+                    if input.source_id in _reg_state.graphql_remote_sources
+                    else await table_save_reads(
+                        _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                    ),
+                )
                 # REQ-1443: a checker table's columns, watermark and promotions come from its contract, not
                 # from the input — the same derivation the YAML loader runs, so both surfaces register the
                 # same table.
@@ -761,6 +779,7 @@ async def register_table(
                         model.row_materialize,
                         model.replicate,
                         model.load_protected,
+                        model.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -934,6 +953,16 @@ async def register_table(
                             message=str(_shape),
                             code=_shape.code,
                             params=dict(_shape.params),
+                        )
+                    )
+                except ViewCallsAgent as _calls:
+                    # REQ-2478: a view calls no agent; refused at save, naming both.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_calls),
+                            code=_calls.code,
+                            params=dict(_calls.params),
                         )
                     )
                 except table_repo.ViewLoopRefused as _loop:
@@ -1457,6 +1486,26 @@ async def reschedule_org_triggers() -> None:  # REQ-1003
     await register_org_triggers(scheduler, require_current_org(), current_env.get())
 
 
+def agent_trigger_table_refusal(request: Request, trigger: dict) -> MutationResult | None:
+    """REQ-2471 (review 5, B1): an agent trigger on a table acts as its person, so it is saved,
+    and enabled, only on a table their role reads; the refusal, or None."""
+    from provisa.api.admin.capabilities import acting_role_of_request
+    from provisa.api.app import state as _state
+    from provisa.api.mcp.standing_approval import reads_table
+
+    table = trigger.get("on_table")
+    role = acting_role_of_request(request)
+    if table is None or reads_table(_state, role, table):
+        return None
+    return MutationResult(
+        success=False,
+        message=f"Trigger {trigger['id']!r}: it is on {table!r}, which your role {role!r} does "
+        "not read. An agent trigger acts as you, so it is on a table you read",
+        code="schema.trigger_table_unread",
+        params={"trigger": trigger["id"], "table": table, "role": role},
+    )
+
+
 async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     request: Request,
     id: str,
@@ -1471,6 +1520,7 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     on_table: str | None = None,
     on_event: str | None = None,
     command: str | None = None,
+    agent: str | None = None,
     replace: bool = False,
 ) -> MutationResult:
     """Create a scheduled trigger (webhook or SQL) in the CALLER's org and schedule it (REQ-1003).
@@ -1480,7 +1530,8 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     The trigger is stored in the org's model store (REQ-1919) -- never the shared config file --
     and runs bound to that org. url/sql are mutually exclusive — supplying both fails loudly.
     ``request`` is the caller's: a SQL trigger runs as its role, so saving one needs that role
-    held or ``cross_org``."""
+    held or ``cross_org``. An agent trigger acts for the caller and nobody else, under the approval
+    they gave the agent (REQ-2471)."""
     import json as _json
 
     from sqlalchemy import select
@@ -1491,7 +1542,7 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     from provisa.core.schema_org import tracked_webhooks
 
     kind = kind.strip().lower()
-    if kind not in ("webhook", "sql", "command"):
+    if kind not in ("webhook", "sql", "command", "agent"):
         return MutationResult(
             success=False,
             message=f"Unknown trigger kind {kind!r}",
@@ -1559,6 +1610,27 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
         trigger["role"] = role
         if args_json:
             trigger["args"] = _json.loads(args_json)
+    elif kind == "agent":  # REQ-2471
+        from provisa.api.admin.agents_admin import agent_to_use
+        from provisa.api.admin.capabilities import acting_role_of_request, require_person
+
+        if not agent:
+            return MutationResult(
+                success=False,
+                message=f"Trigger {id.strip()!r}: an agent trigger names the agent it starts",
+                code="schema.trigger_agent_required",
+                params={"trigger": id.strip()},
+            )
+        await agent_to_use(acting_role_of_request(request), agent)  # refused as using it is
+        refused_table = agent_trigger_table_refusal(request, trigger)
+        if refused_table is not None:
+            return refused_table
+        trigger["agent"] = agent
+        trigger["person"] = require_person(
+            request, "auth.required", "Authentication required", unsecured="anonymous"
+        )
+        if args_json:
+            trigger["args"] = _json.loads(args_json)
     else:  # sql
         if not sql or not sql.strip():
             return MutationResult(
@@ -1614,6 +1686,8 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
         },
         tables={f"{t['source_id']}.{t['schema_name']}.{t['table_name']}" for t in _held.tables},
         roles=set(_held.roles) | set(SYSTEM_ROLE_IDS),
+        # Found above to be one the caller may use.
+        agents={agent} if agent else set(),
     )
     if refused is not None:
         return MutationResult(

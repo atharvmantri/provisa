@@ -1384,6 +1384,7 @@ name = "provisa_connectors"
 version = "0.1.0"
 dependencies = [
  "arrow",
+ "aws-lc-rs",
  "base64",
  "chrono",
  "encoding_rs",

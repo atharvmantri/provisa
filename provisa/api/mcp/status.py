@@ -25,6 +25,7 @@ call is refused until one is named).
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Annotated
@@ -33,7 +34,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from provisa.api.admin.capabilities import has_capability_request, require_capability_request
+from provisa.api.admin.capabilities import (
+    acting_role_of_request,
+    has_capability_request,
+    require_capability_request,
+)
 from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.command_tools import CONFIRMED_PATH
 
@@ -125,6 +130,13 @@ def _resolve_mcp_url(request: Request | None, port: int) -> str | None:
     return f"{active or req_proto}://{hostname}:{port}/mcp"
 
 
+def connect_url(request: Request | None) -> str | None:
+    """The address clients reach the MCP server at (:func:`_resolve_mcp_url`); None when it is off."""
+    from provisa.core import settings_registry
+
+    return _resolve_mcp_url(request, settings_registry.value("mcp.port"))
+
+
 def mcp_status(request: Request | None = None) -> dict:
     """The MCP server's effective config, read from the same env the start hook uses."""
     from provisa.api.mcp import local_principal
@@ -137,7 +149,7 @@ def mcp_status(request: Request | None = None) -> dict:
 
     max_rows = settings_registry.value("mcp.max_rows")  # REQ-1913
 
-    url = _resolve_mcp_url(request, port)
+    url = connect_url(request)
     # TLS (REQ-1106): when the MCP server serves https, the UI's primary path is Claude Desktop's
     # "Add custom connector" (https-only, no bridge). The mcp-proxy bridge fallback then needs
     # --no-verify-ssl because the cert is a per-machine self-signed one.
@@ -186,17 +198,26 @@ async def get_mcp_server(request: Request):  # REQ-1008
 
 
 @router.get("/admin/mcp/chat/status")
-async def mcp_chat_status(request: Request):  # REQ-1804
+async def mcp_chat_status(request: Request, agent: str | None = None):  # REQ-1804
     """Whether Polly (the chat assistant, REQ-1008) has a usable vendor/model/credential.
 
     A cheap preflight the UI calls BEFORE opening the chat panel (REQ-1804), so an unconfigured
     LLM shows an explanatory modal at the toggle button instead of an open, seemingly-broken panel
     that only reveals the problem after the user has already typed a message and sent it.
-    """
-    from provisa.api.app import state
-    from provisa.api.mcp.chat import _llm_configured
 
-    configured, reason = await _llm_configured(state)
+    ``agent`` asks it of that agent's chat, whose model step may name its own provider (REQ-2479).
+    """
+    from provisa.agents.chat_page import plan_of
+    from provisa.agents.plan import model_named
+    from provisa.api.admin.agents_admin import agent_to_use
+    from provisa.api.app import state
+    from provisa.api.mcp.chat import turn_configured
+
+    named = None
+    if agent is not None:
+        held = await agent_to_use(acting_role_of_request(request), agent)
+        named = model_named(plan_of(held))
+    configured, reason = await turn_configured(state, named)
     # The reason names the missing vendor, model or credential: the org administrator's to read.
     return {
         "configured": configured,
@@ -299,18 +320,73 @@ def _selected_domains(body: dict) -> list[str] | None:
 async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     """The agent the chat of ``body`` is with (REQ-2465), None for Polly's. ``agent`` names it, and
     whether the caller may chat with it is asked with every message; ``showing`` is what its results
-    show now, as the last version of them said."""
-    from provisa.agents.chat_page import AgentTurn
+    show now, as the last version of them said, and ``values`` the page values its filters are set
+    to. ``context`` (REQ-2468) is what the application the chat is embedded in says of its screen:
+    data to the model."""
+    from provisa.agents.as_command import asked_of
+    from provisa.agents.chat_page import CONTEXT_LIMIT, AgentTurn
+    from provisa.agents.contract import QUESTION, contract_of
     from provisa.api.admin.agents_admin import agent_to_chat_with
+    from provisa.api.admin.capabilities import acting_role_of_request, require_person
+    from provisa.api.app import state
+    from provisa.api.mcp.standing_approval import standing_of
 
-    name, showing = body.get("agent"), body.get("showing")
+    name, showing, values = body.get("agent"), body.get("showing"), body.get("values")
+    given = body.get("asked")
+    context = body.get("context")
     if name is None:
+        if context is not None:
+            raise HTTPException(status_code=400, detail="context is told to an agent: name it")
         return None
-    if not isinstance(name, str) or not (showing is None or isinstance(showing, dict)):
+    if not isinstance(name, str) or not all(
+        v is None or isinstance(v, dict) for v in (showing, values, given)
+    ):
         raise HTTPException(
-            status_code=400, detail="agent is an agent's name, and showing an object"
+            status_code=400,
+            detail="agent is an agent's name, and showing, values and asked are objects",
         )
-    return AgentTurn(await agent_to_chat_with(request, name), showing)
+    if context is not None and len(json.dumps(context, ensure_ascii=False)) > CONTEXT_LIMIT:
+        raise HTTPException(
+            status_code=413, detail=f"context is over {CONTEXT_LIMIT} characters: send less of it"
+        )
+    served = await agent_to_chat_with(request, name)
+    person = require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
+    # REQ-2471: read with every message, so an approval withdrawn covers nothing from then on.
+    standing = await standing_of(state, name, person, acting_role_of_request(request))
+    # REQ-2479: a message sent with the values of the agent's ask starts it with them, and one with
+    # a fixed plan runs its steps; a message without them is a question of the chat.
+    asked = (
+        None
+        if given is None
+        else {
+            QUESTION: _question(body),
+            **asked_of(contract_of(served.agent), name, given, served.domains),
+        }
+    )
+    turn = AgentTurn(served, showing, values, context=context, asked=asked, standing=standing)
+    try:
+        turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return turn
+
+
+def _question(body: dict) -> str:
+    """The person's last message of ``body``, the question an agent started with its ask's values
+    answers (REQ-2479)."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        raise HTTPException(status_code=400, detail="messages is a list")
+    said = [
+        m["content"]
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str)
+    ]
+    if not said:
+        raise HTTPException(status_code=400, detail="asked goes with a question the person wrote")
+    return said[-1]
 
 
 class _ChatStream(StreamingResponse):  # REQ-2470
@@ -340,13 +416,21 @@ async def mcp_chat(request: Request):  # REQ-1008
     the SAME trust boundary the admin GraphQL mutations do, not the bare role string.
     """
     require_capability_request(request, "chat")  # REQ-2469
-    import json as _json
-
+    from provisa.agents.embedding import CHAT_FORMAT
     from provisa.api.app import state
     from provisa.api.mcp.chat import run_chat
 
+    # REQ-2468: the role is the verified one, never one the body names.
+    role = getattr(request.state, "role", None)
+    if not role:
+        raise HTTPException(status_code=401, detail="authenticated role required")
     body = await request.json()
-    role = getattr(request.state, "role", None) or body.get("role") or ""
+    # One that names no format was written for the first and only one.
+    if body.get("format", CHAT_FORMAT) != CHAT_FORMAT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"this server speaks chat format {CHAT_FORMAT}, not {body['format']!r}",
+        )
     messages = body.get("messages") or []
     current_route = body.get("current_route") or None  # REQ-1800
     domains = _selected_domains(body)
@@ -379,10 +463,10 @@ async def mcp_chat(request: Request):  # REQ-1008
             )
             async with contextlib.aclosing(turn) as events:
                 async for event in events:
-                    yield f"data: {_json.dumps(event)}\n\n"
+                    yield f"data: {json.dumps(event)}\n\n"
         except (PermissionError, ValueError) as exc:
-            yield f"data: {_json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
         except Exception as exc:  # noqa: BLE001 - surface any LLM/transport failure to the client
-            yield f"data: {_json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
 
     return _ChatStream(_events())

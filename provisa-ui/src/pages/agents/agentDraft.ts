@@ -26,7 +26,7 @@ import { NO_HINTS } from "../commands/hints";
 import type { AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
 
 /** The form's sections, one tab each, the same read and edited. */
-export const AGENT_SECTIONS = ["command", "instructions", "contract", "page"] as const;
+export const AGENT_SECTIONS = ["command", "steps", "instructions", "contract", "page"] as const;
 export type AgentSection = (typeof AGENT_SECTIONS)[number];
 
 export const VALUE_TYPES: readonly AgentValueType[] = [
@@ -59,6 +59,8 @@ export const EMPTY_AGENT: AgentDefinition = {
   updateWhen: null,
   views: [],
   hints: NO_HINTS,
+  sites: [],
+  plan: [{ name: "answer", does: "model" }],
 };
 
 /** The agent as its form holds it: what the server adds to a definition it answers is dropped. */
@@ -113,21 +115,32 @@ export function asSaved(agent: AgentDefinition): AgentDefinition {
     openingMessage: orNone(agent.openingMessage),
     updateWhen: orNone(agent.updateWhen),
     suggestedQuestions: written(agent.suggestedQuestions),
+    sites: written(agent.sites),
     contract:
       contract === null || contract.ask.length + contract.results.length === 0
         ? null
         : { ...contract, ask: contract.ask.map(trimmed) },
     settings: agent.settings.map(trimmed) as AgentSetting[],
+    plan: agent.plan.map((step) =>
+      step.does === "model" && step.provider !== undefined
+        ? { ...step, model: step.model?.trim() }
+        : step,
+    ),
   };
+}
+
+/** The results an agent returns: those of its contract, or the one text of an agent that declares
+ *  none. */
+export function resultsReturned(contract: AgentContract | null) {
+  return contract?.results.length ? contract.results : [{ name: "answer", type: "text" as const }];
 }
 
 /** The results a block may draw: those of the contract of its type, or the one text of an agent
  * that declares none. */
 export function resultsFor(contract: AgentContract | null, type: string | null): string[] {
-  const results = contract?.results.length
-    ? contract.results
-    : [{ name: "answer", type: "text" as const }];
-  return results.filter((r) => r.type === type).map((r) => r.name);
+  return resultsReturned(contract)
+    .filter((r) => r.type === type)
+    .map((r) => r.name);
 }
 
 /** Where an image comes from, as it starts: a chart of the first result of rows, or a command. */
@@ -161,16 +174,28 @@ function firstOf(parameter: WidgetParameter, agent: AgentDefinition): unknown {
   if (parameter.type === "result")
     return resultsFor(agent.contract, parameter.result_type)[0] ?? "";
   if (parameter.type === "setting") return agent.settings[0]?.name ?? "";
+  if (parameter.type === "source")
+    return { kind: parameter.options[0], name: "", sql: "", values: [], by: [] };
+  if (parameter.type === "value") return pageValueNames(agent.layout)[0] ?? "";
   return "";
 }
 
-/** A new block of `widget`: what it must have, filled as far as the agent can fill it. */
+/** The names of the page values a layout's filters set (REQ-2465). */
+export function pageValueNames(layout: AgentBlock[]): string[] {
+  return layout.filter((b) => b.widget === "filter").map((b) => String(b.parameters.name));
+}
+
+/** A new block of `widget`: what it must have, filled as far as the agent can fill it; a data
+ *  widget starts drawing a result. */
 export function newBlock(widget: AgentWidget, agent: AgentDefinition): AgentBlock {
+  const first = widget.drawn_from[0];
   return {
     widget: widget.name,
     width: "whole",
     parameters: Object.fromEntries(
-      widget.parameters.filter((p) => p.required).map((p) => [p.name, firstOf(p, agent)]),
+      widget.parameters
+        .filter((p) => p.required || p.name === first)
+        .map((p) => [p.name, firstOf(p, agent)]),
     ),
   };
 }
@@ -223,3 +248,7 @@ export function sampleVersion(contract: AgentContract, text: string): ResultsVer
     now: null,
   };
 }
+
+/** The choices with what is already chosen among them, so nothing chosen is hidden. */
+export const withChosen = (choices: readonly string[], chosen: readonly string[]) =>
+  [...new Set([...choices, ...chosen])].map((id) => ({ id, label: id }));

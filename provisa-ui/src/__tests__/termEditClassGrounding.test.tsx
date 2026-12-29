@@ -220,6 +220,7 @@ const term = (refs: GlossaryTermDetail["refs"]): GlossaryTermDetail => ({
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
   table_relationships: [],
   edges_rejected: [],
   edges_out: [],

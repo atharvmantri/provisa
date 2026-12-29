@@ -160,8 +160,8 @@
     "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios.",
     "attributesTitle": "Atributos",
     "attributesIntro": "Del término: las columnas de las tablas de sus clases salvo claves e identificadores, cada una con el nombre de la propiedad anclada en ella. El valor de cada atributo se elige con su propia regla.",
-    "notASourceWithdrawn": "No es fuente: retirada",
-    "notASourceGroup": "No es fuente ({{count}})",
+    "notASourceWithdrawn": "Excluida",
+    "notASourceGroup": "Sin cotejar ({{count}})",
     "goldenTitle": "Registros maestros",
     "goldenHelp": "Un dominio adopta los registros de esta entidad como registros maestros al materializarlos en una vista propia. Los esquemas en estrella, productos e informes usan esa vista.",
     "goldenNone": "Ningún dominio ha adoptado estos registros.",
@@ -237,7 +237,15 @@
       "suggested": "Sugerencia: {{what}}",
       "aliasTarget": "{{entity}} (alias de {{name}})",
       "filterPlaceholder": "Filtrar nombres",
-      "noMatch": "Ningún nombre encontrado coincide con el filtro."
+      "noMatch": "Ningún nombre encontrado coincide con el filtro.",
+      "choiceTitle": "Elegir la entidad para {{type}}",
+      "choiceWhy": "Ya existe un término llamado «{{name}}», por lo que estos nombres esperan una elección.",
+      "choiceHelp": "Los nombres pasan a ser registros de la entidad del término existente o de un término aparte. La elección se hace una vez y los análisis posteriores la siguen. Una entidad cerrada no admite registros nuevos.",
+      "choiceLabel": "Término",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), cerrada",
+      "choiceSeparate": "Término nuevo: {{name}}",
+      "chosen": "Los nombres de este tipo son ahora registros de {{entity}}."
     },
     "definedTitle": "Definido en",
     "newTitle": "Nueva entidad",
@@ -251,6 +259,10 @@
     "pickCreateNamed": "Crear el término «{{name}}» en el glosario",
     "linkCount_many": "{{count}} de vínculos",
     "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
-    "goldenRelationships": "Relaciones creadas con ella:"
+    "goldenRelationships": "Relaciones creadas con ella:",
+    "definitionGenerated": "Generada",
+    "textSource": "nombres encontrados en el texto",
+    "textSourceOf": "Los nombres encontrados en el texto analizado son registros de esta entidad: {{type}}.",
+    "textHandling": "Cómo se tratan los nombres encontrados en el texto"
   }
 }

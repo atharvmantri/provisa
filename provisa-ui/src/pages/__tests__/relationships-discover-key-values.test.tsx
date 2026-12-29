@@ -15,7 +15,8 @@
 // both settings. A suggestion admitted on its measure says so.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
+import i18n from "../../i18n";
 import { type DiscoveryScope } from "../../api/admin";
 import {
   SETTINGS_DEFAULT,
@@ -162,6 +163,21 @@ describe("Discovery dialog: Key value overlap", () => {
     await waitFor(() => expect(lastScope()).toEqual(set), SLOW);
     fireEvent.click(runButton());
     await waitFor(() => expect(startMock).toHaveBeenCalledWith(set, SELECTED));
+  });
+
+  // A language that groups digits with a point writes the sample size as it does, and the figure
+  // typed as it writes it is the one sent.
+  it("shows and takes the sample size as the page's language writes it", async () => {
+    await act(async () => void (await i18n.changeLanguage("de")));
+    try {
+      await openDialog();
+      expect(sampleSize()?.value).toBe("10.000");
+      fireEvent.change(sampleSize() as HTMLInputElement, { target: { value: "25.000" } });
+      expect(sampleSize()?.value).toBe("25.000");
+      await waitFor(() => expect(lastScope()).toEqual({ ...SCOPE, sample_size: 25000 }), SLOW);
+    } finally {
+      await act(async () => void (await i18n.changeLanguage("en")));
+    }
   });
 
   it("starts as the person last set it", async () => {

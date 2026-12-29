@@ -17,6 +17,7 @@ import asyncio
 import datetime
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -1534,11 +1535,15 @@ class Query:  # REQ-021, REQ-042
         through its source) is left out; ``include_withdrawn`` lists it, marked withdrawn, to a
         caller who may preview it (table registration reaching its domain)."""
         with _stage(_tracer, "admin.schema_introspect"):
-            from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+            from provisa.api.admin.capabilities import (
+                _identity_from_info,
+                _resolved_capabilities,
+                no_rights_asked,
+            )
             from provisa.api.app import state as _state
 
             identity = _identity_from_info(info)
-            if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+            if no_rights_asked(info):
                 user_can_deploy = True  # dev mode — no auth, allow all
             else:
                 caps = _resolved_capabilities(identity, _state)
@@ -2898,6 +2903,8 @@ class Query:  # REQ-021, REQ-042
                     kind=row["kind"],  # REQ-1003
                     sql=row["sql"],
                     command=row["command"],
+                    agent=row["agent"],
+                    person=row["person"],
                     role=row["role"],
                     enabled=row["enabled"],
                     last_run_at=run["ran_at"].isoformat() if run is not None else None,
@@ -3667,6 +3674,33 @@ async def _derived_view_columns(schema_name: str, table_name: str) -> list[Avail
     ]
 
 
+#: REQ-2320: set while the column check lists the registered tables. It compares the types a source
+#: states, so an operation answering a map, whose columns the spec types only as its values, is not
+#: called: its registered columns are listed with the spec's type of a value.
+listing_without_calls: ContextVar[bool] = ContextVar("listing_without_calls", default=False)
+
+
+async def _registered_map_columns(
+    source_id: str, schema_name: str, table_name: str, query: Any
+) -> list[dict]:
+    """The registered columns of an operation answering a map, but its parameters, each typed as
+    its spec types the map's values (:data:`listing_without_calls`)."""
+    from provisa.api.admin.introspect import openapi_parameter_columns
+    from provisa.api.admin.schema_helpers import map_value_type
+    from provisa.core.repositories.table import registered_columns
+
+    parameters = {c["name"] for c in openapi_parameter_columns(query)}
+    value_type = map_value_type(query)
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        rows = await registered_columns(conn, source_id, schema_name, table_name)
+    return [
+        {"name": r["column_name"], "type": value_type}
+        for r in rows
+        if r["column_name"] not in parameters
+    ]
+
+
 # REQ-2234: Register Table reads the columns of every table it lists, one after another, and an
 # OpenAPI table's columns come from its source's parsed spec. Parsing Stripe's spec (273 read
 # operations) took seconds, once per table read. A loaded spec is parsed once; a spec loaded again
@@ -3894,8 +3928,11 @@ async def _introspect_available_columns(
             return []
         cols = _schema_to_columns(q.response_schema)
         if not cols and not q.path_params and (q.response_schema or {}).get("additionalProperties"):
-            spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
-            cols = await _dynamic_openapi_columns(spec["base_url"], q)
+            if listing_without_calls.get():
+                cols = await _registered_map_columns(source_id, schema_name, table_name, q)
+            else:
+                spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
+                cols = await _dynamic_openapi_columns(spec["base_url"], q)
         existing = {c["name"] for c in cols}
         cols += [c for c in openapi_parameter_columns(q) if c["name"] not in existing]
         return [

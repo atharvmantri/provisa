@@ -30,6 +30,7 @@ import { Fingerprint, SquareArrowOutUpRight } from "lucide-react";
 import type { GlossaryTermDetail } from "../../api/glossary";
 import {
   createEntity,
+  type GroundingDecision,
   fetchTermGroundings,
   type EntityRule,
   type TermGroundings,
@@ -46,9 +47,12 @@ import { GroundingRolesFields } from "../entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../entities/IdentifierRulesFields";
 import { chosenKinds, hasStatedRules, useKindRulesRequired } from "../entities/identifierRules";
 import {
+  ATTRIBUTE,
+  ATTRIBUTE_CHOICE,
   cleanChoice,
   groundingKey,
   initialChoice,
+  isAttribute,
   kindOf,
   listedGroundings,
   roleChoice,
@@ -164,12 +168,14 @@ export function MakeEntityForm({
     setSaving(true);
     setProblem(null);
     try {
-      const sources = listing.groundings.flatMap((g) => {
-        // Not a source and undecided confirm no role.
-        const choice = roleChoice(choices[groundingKey(g)]);
-        return choice
-          ? [{ table_id: g.table_id, column_name: g.column_name, ...cleanChoice(choice) }]
-          : [];
+      const sources = listing.groundings.flatMap((g): GroundingDecision[] => {
+        const at = { table_id: g.table_id, column_name: g.column_name };
+        const held = choices[groundingKey(g)];
+        // An attribute is one already unless a person decided otherwise, which this undoes.
+        if (held === ATTRIBUTE) return isAttribute(g) ? [] : [{ ...at, ...ATTRIBUTE_CHOICE }];
+        // Leave out and undecided confirm no role.
+        const choice = roleChoice(held);
+        return choice ? [{ ...at, ...cleanChoice(choice) }] : [];
       });
       // REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): Not a source (null) is recorded as
       // withdrawn with the entity; undecided is left unrecorded.

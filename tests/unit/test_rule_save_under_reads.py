@@ -37,12 +37,12 @@ class _Adapter:
     """What the adapter has for Python, as the compiled one hands it over."""
 
     def __init__(self) -> None:
-        self.log: list[tuple[str, int, str, int]] = []
+        self.log: list[tuple[str, int, str, str, int]] = []
         self.traces: list[tuple[Any, ...]] = []
 
     def answered(self, n: int, start: int = 0) -> None:
         for i in range(start, start + n):
-            self.log.append(("127.0.0.1", 40000 + i, "/data/cypher", 200))
+            self.log.append(("127.0.0.1", 40000 + i, "POST", "/data/cypher", 200))
             self.traces.append(("template", i))
 
     def take_passes(self) -> list[tuple[str, int]]:
@@ -54,7 +54,7 @@ class _Adapter:
     def take_answered(self) -> list[tuple[str, str]]:
         return []
 
-    def take_log(self) -> list[tuple[str, int, str, int]]:
+    def take_log(self) -> list[tuple[str, int, str, str, int]]:
         taken, self.log = self.log, []
         return taken
 

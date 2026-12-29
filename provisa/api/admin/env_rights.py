@@ -37,6 +37,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from provisa.api.admin._platform_guard import is_unsecured
 from provisa.core.environments import PROD
 from provisa.core.request_context import active_env
 
@@ -84,6 +85,35 @@ def token_elsewhere(request: "Request", *envs: str) -> str | None:  # REQ-1503
     return None if issued_for is None or issued_for in envs else issued_for
 
 
+def refuse_token_for_another(request: "Request", org_id: str | None) -> None:  # REQ-1503
+    """Refuse a token issued for another environment than prod from acting on the organization
+    itself, or on an account: a token acts only in the environment it was issued for, and the
+    organization's own is prod. ``org_id`` names the org in the refusal; None where the request
+    is bound to none."""
+    from provisa.api.errors import ApiError
+
+    issued_for = token_elsewhere(request, PROD)
+    if issued_for is not None:
+        raise ApiError(
+            403,
+            "orgs.token_addresses_another",
+            f"This token was issued for environment {issued_for!r}; a change to the organization "
+            f"needs one issued for {PROD!r}.",
+            org=org_id,
+            token_env=issued_for,
+        )
+
+
+async def org_rights(request: "Request", org_id: str) -> EnvRights:  # REQ-1503, REQ-1539
+    """What the caller holds over the organization itself -- its members and administrators, its
+    invitations, its deletion, the settings and stores it keeps beside every environment: prod's
+    roles and assignments, prod being the organization's own environment, whichever one serves the
+    request (:func:`refuse_token_for_another` first). ``org_id`` must exist and be the org the
+    request is bound to."""
+    refuse_token_for_another(request, org_id)
+    return await rights_in(request, org_id, PROD)
+
+
 def bound_rights(request: "Request") -> EnvRights:
     """What the request itself carries: its caller's rights in the environment serving it."""
     from provisa.api.app import state
@@ -95,9 +125,9 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
     """What the caller holds in environment ``env`` of ``org_id``, which must exist and be the org
     the request is bound to."""
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         # With no sign-in there is no one to ask about: every capability gate admits the
-        # request without reading a role.
+        # request without reading a role. Under one, a request nobody makes holds nothing.
         return EnvRights(identity, {})
     if served_by_prod(env):
         return bound_rights(request)
@@ -141,6 +171,26 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
     # REQ-1528: what owning this environment confers, in place of what owning the serving one did.
     await bind_owner_capabilities(state.admin_db, org_id, env, there)
     return EnvRights(there, roles)
+
+
+async def definitions_beside_prod(org_id: str) -> dict[str, dict[str, dict]]:  # REQ-1539
+    """Every environment of ``org_id`` but prod, each with its own role definitions, read from
+    its schema as :func:`rights_in` reads them: for a role that applies in every environment, such
+    as one on an account (``local_users.roles``), granted as each defines it."""
+    from provisa.api.admin.orgs_router import _org_model_db
+    from provisa.api.app import state
+    from provisa.core.env_store import list_envs
+    from provisa.core.environments import org_schema
+
+    assert state.admin_db is not None  # the platform plane is up before any request is served
+    db = await _org_model_db(org_id)
+    defined: dict[str, dict[str, dict]] = {}
+    for env in await list_envs(state.admin_db, org_id):
+        if env["name"] == PROD:
+            continue
+        async with _EnvironmentStore(db, org_schema(org_id, env["name"])).acquire() as conn:
+            defined[env["name"]] = await _definitions(conn)
+    return defined
 
 
 def _acting(

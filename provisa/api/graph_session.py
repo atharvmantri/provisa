@@ -54,6 +54,7 @@ from typing import Any
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api import graph_session_cache as cache
 from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
@@ -186,17 +187,32 @@ async def write(
     whoever replays it may. One the layer refuses is not kept, nor one that wrote governed rows
     alone, nor a SET, REMOVE or DELETE that reached nothing: replayed, either would write the
     model's rows. One that fails leaves the session as it was (:func:`undo`); model data it wrote
-    before that stays written, and its error says so."""
+    before that stays written, and its error says so. One given a value with no Cypher literal
+    (bytes) that writes the session is refused by name with no model row written: its governed
+    writes are held until the session's part is known, and done only where there is none."""
+    from provisa.cypher.parser import CypherParseError
+    from provisa.cypher.script import refuse_unwritten
+
     governed = done = False
+    unwritten: CypherParseError | None = None
+    try:
+        refuse_unwritten(statement, params)
+    except CypherParseError as exc:
+        unwritten = exc
+    held_back: list[tuple[str, dict[str, Any]]] = []
 
     async def governed_write(text: str, values: dict[str, Any]) -> None:
         nonlocal governed, done
         governed = True
+        if unwritten is not None:
+            held_back.append((text, values))
+            return
         await run_write(text, values)
         done = True
 
     try:
-        return await _write(
+        before = store.written(session)
+        made = await _write(
             statement,
             params,
             model,
@@ -206,6 +222,14 @@ async def write(
             governed_write,
             lambda: governed,
         )
+        if held_back:
+            assert unwritten is not None, "governed writes are held back only for one"
+            if store.written(session) != before:
+                raise unwritten
+            for text, values in held_back:
+                await run_write(text, values)
+                done = True
+        return made
     except BaseException as exc:
         await undo(state)
         if done and isinstance(exc, Exception):
@@ -268,7 +292,7 @@ def claims_of(user_id: str, roles: Any, derived: Any) -> list[str]:
     """The roles a principal holds: its role claims and its derived roles. The anonymous
     principal holds none: an unsecured request names whichever role it acts as, and that is no
     change of rights -- its session ends only when cleared or past its retention."""
-    if user_id == ANONYMOUS:
+    if is_unsecured_user(user_id):
         return []
     return sorted({*(roles or []), *(derived or ())})
 
@@ -424,9 +448,19 @@ async def _keep_statements(conn: Any, held: GraphSession) -> None:
     if held.cleared:
         await _forget(conn, held.user_id)
     if held.ran:
+        from provisa.encryption.runtime import encryption_service
+
+        sealed = encryption_service()
         await conn.execute_core(
             insert(statements).values(
-                [{"user_id": held.user_id, "statement": s, "params": p} for s, p in held.ran]
+                [
+                    {
+                        "user_id": held.user_id,
+                        "statement": sealed.encrypt(s.encode("utf-8")),
+                        "params": sealed.encrypt(json.dumps(p).encode("utf-8")),
+                    }
+                    for s, p in held.ran
+                ]
             )
         )
 
@@ -752,8 +786,18 @@ async def script(state: Any, user_id: str, claims: list[str]) -> str:
         .where(statements.c.user_id == user_id)
         .order_by(statements.c.id)
     )
+    from provisa.encryption.runtime import encryption_service
+
+    sealed = encryption_service()
     async with state.tenant_db.acquire() as conn:
-        return written((r.statement, r.params) for r in (await conn.read_alone(kept)).fetchall())
+        found = (await conn.read_alone(kept)).fetchall()
+    return written(
+        (
+            sealed.decrypt(bytes(r.statement)).decode("utf-8"),
+            json.loads(sealed.decrypt(bytes(r.params))),
+        )
+        for r in found
+    )
 
 
 # --- its end ------------------------------------------------------------------------------------

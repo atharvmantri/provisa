@@ -22,6 +22,7 @@ mod pyrows;
 mod pywrite;
 mod pyval;
 mod rows;
+pub mod sparql;
 mod surfaces;
 mod text;
 
@@ -326,19 +327,40 @@ fn encode_rest_csv<'py>(
     Ok((PyBytes::new(py, &body), truncated))
 }
 
-/// `jsonapi.encode(...) -> (bytes, [truncated path])`: a JSON:API table read's compound document;
-/// `truncation` is `(code, message)` of the warning a truncated to-one path raises, `{path}` in
-/// the message where its path goes.
+/// What a document's rows make of it, and the to-one paths that matched several rows.
+pub(crate) type Writes = dyn Fn(&[nest::Batch], &[Col]) -> Res<(Vec<u8>, Vec<String>)> + Send + Sync;
+
+/// A document as its router planned it, all but the rows: written from a read's batches here, and
+/// from a kept read's by the compiled HTTP adapter (`kept::KeptField::of_document`, REQ-2404).
+#[pyclass(frozen, module = "provisa._encoders.json")]
+pub struct Document {
+    pub(crate) spec: Vec<Col>,
+    pub(crate) writes: Arc<Writes>,
+    /// Whether it is of one row, which its router answers otherwise when there is none.
+    pub(crate) of_one: bool,
+}
+
+#[pymethods]
+impl Document {
+    /// `write(batches) -> (bytes, [truncated path])`.
+    fn write<'py>(&self, py: Python<'py>, batches: Source) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
+        let written = py.allow_threads(|| (self.writes)(&batches.prepare(&self.spec)?, &self.spec));
+        let (body, truncated) = written.map_err(py_err)?;
+        Ok((PyBytes::new(py, &body), truncated))
+    }
+}
+
+/// `jsonapi.document(...) -> Document`: a JSON:API table read's compound document; `truncation` is
+/// `(code, message)` of the warning a truncated to-one path raises, `{path}` in the message where
+/// its path goes.
 #[pyfunction]
 #[pyo3(signature = (
-    batches, columns, *, resource_type, page_size, page_number, probe, total, id_columns,
+    columns, *, resource_type, page_size, page_number, probe, total, id_columns,
     scalar_names, rel_names, rel_links, asked, rel_scalar_names, includes, include_keys, base_path,
     link_params, truncation, warnings=None, include_fields=None, include_names=None, single=false
 ))]
 #[allow(clippy::too_many_arguments)]
-fn encode_jsonapi<'py>(
-    py: Python<'py>,
-    batches: Source,
+fn jsonapi_document(
     columns: Vec<ColumnTuple>,
     resource_type: String,
     page_size: usize,
@@ -360,8 +382,7 @@ fn encode_jsonapi<'py>(
     include_fields: Option<HashMap<String, Vec<String>>>,
     include_names: Option<HashMap<String, surfaces::IncludeNames>>,
     single: bool,
-) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
-    let spec = spec_of(columns);
+) -> Document {
     let a = surfaces::JsonApi {
         single,
         include_fields: include_fields.unwrap_or_default(),
@@ -384,51 +405,35 @@ fn encode_jsonapi<'py>(
         warnings,
         truncation,
     };
-    let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
-        surfaces::jsonapi(&b, &spec, &a)
-    });
-    let (body, truncated) = r.map_err(py_err)?;
-    Ok((PyBytes::new(py, &body), truncated))
+    Document { spec: spec_of(columns), writes: Arc::new(move |batches, spec| surfaces::jsonapi(batches, spec, &a)), of_one: single }
 }
 
-/// `jsonapi.encode_group_by(...) -> bytes`: JSON:API `?groupBy=`.
+/// `jsonapi.group_by_document(...) -> Document`: JSON:API `?groupBy=`.
 #[pyfunction]
-#[pyo3(signature = (batches, columns, *, resource_type, scalar_names, rel_names, rel_scalar_names))]
-fn encode_jsonapi_group_by<'py>(
-    py: Python<'py>,
-    batches: Source,
+#[pyo3(signature = (columns, *, resource_type, scalar_names, rel_names, rel_scalar_names))]
+fn jsonapi_group_by_document(
     columns: Vec<ColumnTuple>,
     resource_type: String,
     scalar_names: HashMap<String, String>,
     rel_names: Vec<(String, String)>,
     rel_scalar_names: HashMap<String, HashMap<String, String>>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let spec = spec_of(columns);
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        surfaces::jsonapi_group_by(&b, &spec, &resource_type, &scalar_names, &rel_names, &rel_scalar_names)
-    })
+) -> Document {
+    let writes = move |batches: &[nest::Batch], spec: &[Col]| {
+        let body = surfaces::jsonapi_group_by(batches, spec, &resource_type, &scalar_names, &rel_names, &rel_scalar_names)?;
+        Ok((body, Vec::new()))
+    };
+    Document { spec: spec_of(columns), writes: Arc::new(writes), of_one: false }
 }
 
-/// `jsonapi.encode_aggregate(batches, columns, aggregate_alias) -> bytes`: JSON:API `?aggregate`.
+/// `jsonapi.aggregate_document(columns, aggregate_alias) -> Document`: JSON:API `?aggregate`.
 #[pyfunction]
-fn encode_jsonapi_aggregate<'py>(
-    py: Python<'py>,
-    batches: Source,
-    columns: Vec<ColumnTuple>,
-    aggregate_alias: String,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let spec = spec_of(columns);
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        surfaces::jsonapi_aggregate(&b, &spec, &aggregate_alias)
-    })
+fn jsonapi_aggregate_document(columns: Vec<ColumnTuple>, aggregate_alias: String) -> Document {
+    let writes = move |batches: &[nest::Batch], spec: &[Col]| Ok((surfaces::jsonapi_aggregate(batches, spec, &aggregate_alias)?, Vec::new()));
+    Document { spec: spec_of(columns), writes: Arc::new(writes), of_one: false }
 }
 
 /// An OData entity level: `(set name, {property: edm name}, fields, [navigation])`; a
 /// navigation: `(name, collection, page, parent_key, link_query, target entity)`.
-
 fn entity_of(t: &Bound<'_, PyAny>) -> PyResult<odata::Entity> {
     let (name, types, fields, plans): (String, HashMap<String, String>, Vec<String>, Vec<Bound<'_, PyAny>>) = t.extract()?;
     let mut tm = HashMap::new();
@@ -443,32 +448,47 @@ fn entity_of(t: &Bound<'_, PyAny>) -> PyResult<odata::Entity> {
     Ok(odata::Entity::new(name, tm, fields, navs))
 }
 
-/// `odata.encode(batches, names, entity, *, context, count, page, next_link, root, warnings=None)`:
-/// an entity set read's document.
+/// Each of `names` as an OData read's row has it: converted, nested in nothing.
+fn plain_columns(names: &[String]) -> Vec<Col> {
+    let column = |n: &String| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None };
+    names.iter().map(column).collect()
+}
+
+/// `odata.document(names, entity, *, context, count, page, next_link, root, warnings=None) ->
+/// Document`: an entity set read's.
 #[pyfunction]
-#[pyo3(signature = (batches, names, entity, *, context, count, page, next_link, root, warnings=None))]
+#[pyo3(signature = (names, entity, *, context, count, page, next_link, root, warnings=None))]
 #[allow(clippy::too_many_arguments)]
-fn encode_odata<'py>(
-    py: Python<'py>,
-    batches: Source,
+fn odata_document(
     names: Vec<String>,
-    entity: Bound<'py, PyAny>,
+    entity: Bound<'_, PyAny>,
     context: String,
     count: Option<i64>,
     page: usize,
     next_link: String,
     root: String,
     warnings: Option<Vec<u8>>,
-) -> PyResult<Bound<'py, PyBytes>> {
+) -> PyResult<Document> {
     let r = odata::Read { context, count, warnings, page, next_link, root, entity: entity_of(&entity)? };
-    let spec: Vec<Col> = names
-        .iter()
-        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None })
-        .collect();
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        odata::read(&b, &names, &r)
-    })
+    let spec = plain_columns(&names);
+    Ok(Document { spec, writes: Arc::new(move |batches, _| Ok((odata::read(batches, &names, &r)?, Vec::new()))), of_one: false })
+}
+
+/// `odata.navigation_document(names, entity, *, context, name, root, warnings=None) -> Document`: a
+/// navigation read's, the first row's `name` list as its value.
+#[pyfunction]
+#[pyo3(signature = (names, entity, *, context, name, root, warnings=None))]
+fn odata_navigation_document(
+    names: Vec<String>,
+    entity: Bound<'_, PyAny>,
+    context: String,
+    name: String,
+    root: String,
+    warnings: Option<Vec<u8>>,
+) -> PyResult<Document> {
+    let n = odata::Navigate { context, warnings, root, entity: entity_of(&entity)?, name };
+    let spec = plain_columns(&names);
+    Ok(Document { spec, writes: Arc::new(move |batches, _| Ok((odata::navigation(batches, &names, &n)?, Vec::new()))), of_one: true })
 }
 
 /// `f` in `m` as `name`.
@@ -476,37 +496,29 @@ fn add_as<'py>(m: &Bound<'py, PyModule>, f: Bound<'py, pyo3::types::PyCFunction>
     m.add(name, f)
 }
 
-/// `odata.encode_navigation(batches, names, entity, *, context, name, root, warnings=None)`: a
-/// navigation read's document, the first row's `name` list as its value.
-#[pyfunction]
-#[pyo3(signature = (batches, names, entity, *, context, name, root, warnings=None))]
-#[allow(clippy::too_many_arguments)]
-fn encode_odata_navigation<'py>(
-    py: Python<'py>,
-    batches: Source,
-    names: Vec<String>,
-    entity: Bound<'py, PyAny>,
-    context: String,
-    name: String,
-    root: String,
-    warnings: Option<Vec<u8>>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let n = odata::Navigate { context, warnings, root, entity: entity_of(&entity)?, name };
-    let spec: Vec<Col> = names
-        .iter()
-        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None })
-        .collect();
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        odata::navigation(&b, &names, &n)
-    })
-}
-
 /// `holds_list_of(text, n) -> bool`: whether JSON text holds a list of exactly `n` entries, at any
 /// depth (`json::holds_list_of`).
 #[pyfunction]
 fn holds_list_of(text: &str, n: usize) -> bool {
     json::holds_list_of(text.as_bytes(), n)
+}
+
+/// `sparql.written(form, format, base, variables, columns, rows) -> bytes | None`: the answer of a
+/// SELECT or an ASK to `variables` of `rows` (each a list of cells by column, the JSON text of an RDF
+/// term or None) as the compiled adapter writes it (`sparql::written`); None where Python writes it.
+#[pyfunction]
+fn sparql_written<'py>(
+    py: Python<'py>,
+    form: &str,
+    format: &str,
+    base: String,
+    variables: Vec<String>,
+    columns: Vec<String>,
+    rows: Vec<Vec<Option<String>>>,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let form = sparql::Form::named(form).ok_or_else(|| PyValueError::new_err(format!("no form {form:?}")))?;
+    let format = sparql::Format::named(format).ok_or_else(|| PyValueError::new_err(format!("no format {format:?}")))?;
+    Ok(sparql::written(form, format, base, variables, columns, rows).map(|out| PyBytes::new(py, &out)))
 }
 
 /// A submodule of `parent` named `name`, registered in sys.modules under its qualified name: the
@@ -531,6 +543,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ResponseRefused", py.get_type::<ResponseRefused>())?;
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
+    m.add_class::<Document>()?;
     m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
@@ -549,11 +562,13 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     add_as(&rest, wrap_pyfunction!(encode_rest, &rest)?, "encode")?;
     add_as(&rest, wrap_pyfunction!(encode_rest_csv, &rest)?, "encode_csv")?;
     let jsonapi = submodule(&m, "jsonapi")?;
-    add_as(&jsonapi, wrap_pyfunction!(encode_jsonapi, &jsonapi)?, "encode")?;
-    add_as(&jsonapi, wrap_pyfunction!(encode_jsonapi_group_by, &jsonapi)?, "encode_group_by")?;
-    add_as(&jsonapi, wrap_pyfunction!(encode_jsonapi_aggregate, &jsonapi)?, "encode_aggregate")?;
+    add_as(&jsonapi, wrap_pyfunction!(jsonapi_document, &jsonapi)?, "document")?;
+    add_as(&jsonapi, wrap_pyfunction!(jsonapi_group_by_document, &jsonapi)?, "group_by_document")?;
+    add_as(&jsonapi, wrap_pyfunction!(jsonapi_aggregate_document, &jsonapi)?, "aggregate_document")?;
     let odata = submodule(&m, "odata")?;
-    add_as(&odata, wrap_pyfunction!(encode_odata, &odata)?, "encode")?;
-    add_as(&odata, wrap_pyfunction!(encode_odata_navigation, &odata)?, "encode_navigation")?;
+    add_as(&odata, wrap_pyfunction!(odata_document, &odata)?, "document")?;
+    add_as(&odata, wrap_pyfunction!(odata_navigation_document, &odata)?, "navigation_document")?;
+    let sparql = submodule(&m, "sparql")?;
+    add_as(&sparql, wrap_pyfunction!(sparql_written, &sparql)?, "written")?;
     Ok(m)
 }

@@ -114,6 +114,7 @@ const MARGIN_DETAIL: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 };
 
 describe("GlossaryTab delete (REQ-2198)", () => {

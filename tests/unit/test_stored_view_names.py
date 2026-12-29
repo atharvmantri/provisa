@@ -954,7 +954,7 @@ def test_a_star_beside_a_column_gives_the_columns_of_every_table_joined(monkeypa
         monkeypatch.setattr(stage2, name, does)
     gov = SimpleNamespace(table_map={"s.dept": 1, "s.other": 2, "s.wider": 3})
     definition = f"SELECT *, d.title AS label FROM s.dept d JOIN {joined}"
-    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}) == held
+    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}, {}) == held
 
 
 @pytest.mark.parametrize(
@@ -1577,10 +1577,6 @@ _BY_TITLE = {
         "(SELECT DISTINCT d.title FROM s.dept d OFFSET 1)",
     ],
     "duckdb": [
-        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
-        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
-        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
-        "WHERE alias.x_title LIKE 'raw%') q",
         "SELECT d.title AS note, d.id, 'x' AS a FROM s.dept d WHERE note LIKE '%title%'",
     ],
 }
@@ -1606,6 +1602,25 @@ async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
     await view.read(run, stored, masked=("region",))
     with pytest.raises(PermissionError, match="V005"):
         await view.read(run, stored, masked=("title",))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+async def test_a_view_that_picks_columns_by_a_pattern_is_refused_masked_or_not(engine, monkeypatch):
+    definition = (
+        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
+        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
+        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
+        "WHERE alias.x_title LIKE 'raw%') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    named = r"^\[V006\] COLUMNS\(\.\.\) is not PostgreSQL"
+    with pytest.raises(PermissionError, match=named):
+        await view.build(run)
+    for masked in ((), ("region",), ("title",)):
+        with pytest.raises(PermissionError, match=named):
+            await view.read(run, ["id", "a"], masked=masked)
 
 
 @pytest.mark.parametrize(

@@ -60,6 +60,7 @@ __all__ = [
     "MATCHED_ROLES",
     "RETIRED_ROLE",
     "ROLES",
+    "SOURCE_ROLE",
     "SUPERSEDED_ROLES",
     "SURVIVORSHIP",
     "WITHDRAWN_ROLE",
@@ -94,6 +95,9 @@ ATTRIBUTE_ROLE = "attribute"
 #: "authoritative key": its table is the keyed entity's authoritative source and its value the
 #: entity's identity. It is compared with nothing from another source.
 KEY_ROLE = "key"
+#: REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): the role of a values-table
+#: row naming a table with a row matched to the hub row. It is never a grounding's role.
+SOURCE_ROLE = "source"
 #: REQ-2281 (amended 2026-12-03): an entity is resolved (matched across sources on its name and
 #: identifier groundings) or keyed (recognized only by its authoritative source's key).
 KINDS: tuple[str, ...] = ("resolved", "keyed")
@@ -108,7 +112,8 @@ SUPERSEDED_ROLES: frozenset[str] = frozenset({RETIRED_ROLE, ATTRIBUTE_ROLE})
 #: REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the stored role of a grounding a person set
 #: Not a source. It is no grounding role a person confirms: the column is never an attribute of the
 #: entity and never feeds its build (even on a table of its Class) until a role is confirmed again,
-#: which replaces it (:func:`provisa.entities.groundings.remove_role`).
+#: which replaces it (:func:`provisa.entities.groundings.remove_role`), or Attribute is chosen, which
+#: removes it (amended 2026-12-27, :func:`provisa.entities.groundings.keep_as_attribute`).
 WITHDRAWN_ROLE = "withdrawn"
 
 #: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column

@@ -38,6 +38,7 @@ from provisa.entities.model import (
     ENTITIES_DOMAIN_ID,
     KEY_ROLE,
     SUPERSEDED_ROLES,
+    WITHDRAWN_ROLE,
 )
 
 if TYPE_CHECKING:
@@ -116,7 +117,10 @@ async def _ground(
     near: set[str],
 ) -> None:
     """The column grounded to its term (the entity's, or the narrower one it names), moving its
-    ref there as a steward's move does, and its role confirmed."""
+    ref there as a steward's move does, or placing it there when the column holds none (a view's
+    computed column), and its role confirmed."""
+    from provisa.core.repositories import glossary as glossary_repo
+
     target = (
         term_id
         if grounding.term is None
@@ -124,11 +128,20 @@ async def _ground(
     )
     table_id = int(table["id"])
     held = await _grounded_to(conn, table_id, grounding.column)
+    if held is None and await glossary_repo.place_ref(conn, table_id, grounding.column, target):
+        held = target
     if held is None:
         raise EntityDeclarationRefused(
             entity,
             f"column {grounding.column!r} of table {grounding.table!r} is grounded to no term",
         )
+    if grounding.role == WITHDRAWN_ROLE:
+        # REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded where the
+        # column is grounded.
+        if grounding.term is not None and held != target:
+            await groundings.move_grounding(conn, table_id, grounding.column, target)
+        await groundings.remove_role(conn, table_id, grounding.column, by=None)
+        return
     if held != target:
         await groundings.move_grounding(conn, table_id, grounding.column, target)
     await groundings.confirm_role(
@@ -201,6 +214,10 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
         if held is not None:
             # Before the groundings: an identifier kind is confirmed against the entity's rules.
             await store.update_entity(conn, entity, **settings)
+            # REQ-2282 (amended 2026-12-27): a declaration naming no type leaves the one this
+            # environment's own scans made the entity of.
+            if decl.text_type is not None:
+                await store.set_text_type(conn, entity, decl.text_type, text_term=decl.text_term)
         for grounding in decl.groundings:
             await _ground(conn, entity, term_id, grounding, tables[grounding.table], near)
         if held is None:
@@ -215,6 +232,8 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
                 blocking_keys=decl.blocking_keys,
                 block_size_limit=settings["block_size_limit"],
                 kind=decl.kind,
+                text_type=decl.text_type,
+                text_term=decl.text_term,
                 by=None,
             )
             if created != entity:
@@ -362,6 +381,8 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 closed=bool(entity["closed"]),
                 attribute_survivorship=entity["attribute_survivorship"],
                 alias_lists=await _alias_lists(conn, entity),
+                text_type=entity["text_type"],
+                text_term=entity["text_term"],
             )
         )
         out[int(entity["term_id"])] = decl.model_dump(exclude_defaults=True)

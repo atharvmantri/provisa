@@ -633,7 +633,12 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         """Record last-seen identity in user_profiles (platform control plane).
 
         provider_name is part of the AuthProvider contract; a missing one is a
-        wiring bug, not something to mask with an "unknown" audit record."""
+        wiring bug, not something to mask with an "unknown" audit record.
+
+        REQ-1263: a personal access token carries no sign-in. Its request records that its owner
+        was seen, and who they are only where no row says so yet: what their last sign-in wrote
+        (the address, whether it was verified, the name, the provider) stays as it is."""
+        by_token = identity.credential == "pat"
         assert self._admin_pool is not None
         assert self._provider is not None
         provider_name = self._provider.provider_name
@@ -651,7 +656,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     "last_seen": func.now(),
                 },
                 index_elements=["user_id"],
-                update_columns=["email", "email_verified", "display_name", "provider", "last_seen"],
+                update_columns=["last_seen"]
+                if by_token
+                else ["email", "email_verified", "display_name", "provider", "last_seen"],
             )
         # REQ-1439: the same identity, copied into the tenant plane, so the ops report views can
         # LEFT JOIN a name onto the user_id they log. The platform profile above is the record of
@@ -668,9 +675,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     "updated_at": func.now(),
                 },
                 index_elements=["user_id"],
-                update_columns=["email", "email_verified", "display_name", "updated_at"],
+                update_columns=[]  # insert if absent
+                if by_token
+                else ["email", "email_verified", "display_name", "updated_at"],
             )
-        if identity.credential == "pat":
+        if by_token:
             # REQ-1263: a personal access token carries no sign-in. What its owner's identity
             # provider sent is READ from these mirrors; a request under the token never rewrites
             # them.

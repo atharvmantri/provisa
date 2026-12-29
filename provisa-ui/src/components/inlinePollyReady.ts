@@ -23,6 +23,21 @@ export function elementAnchor(el: HTMLElement): InlineAnchor {
   return { rect: () => (el.isConnected ? el.getBoundingClientRect() : null) };
 }
 
+export const BOX_WIDTH = 420;
+const GAP = 4;
+const EDGE = 8;
+
+/** Where a box of `height` is drawn: under its anchor, over it when there is no room under it, and
+ *  always within the window. */
+export function placeUnder(r: { left: number; top: number; bottom: number }, height: number) {
+  const left = Math.max(EDGE, Math.min(r.left, window.innerWidth - BOX_WIDTH - EDGE));
+  const lowest = window.innerHeight - EDGE - height;
+  const below = r.bottom + GAP;
+  const over = r.top - GAP - height;
+  const top = below > lowest && over > EDGE ? over : below;
+  return { top: Math.max(EDGE, Math.min(top, lowest)), left };
+}
+
 /** The last fenced code block of `text`, or null when it has none. */
 export function lastCodeBlock(text: string): string | null {
   const blocks = [...text.matchAll(/```[^\n`]*\n([\s\S]*?)```/g)];

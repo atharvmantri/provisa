@@ -75,7 +75,6 @@ import {
 } from "../components/list/leftOut";
 import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
-import { fetchMcpServer, type McpServerStatus } from "../api/admin";
 import { CommandHintFields } from "./commands/CommandHints";
 import { NO_HINTS } from "./commands/hints";
 import {
@@ -86,7 +85,6 @@ import {
 } from "../api/agents";
 import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
 import { EMPTY_AGENT, copyOf, draftOf, type AgentSection } from "./agents/agentDraft";
-import { mcpAddressOf } from "./agents/agentPage";
 import { CountStrip } from "../components/list/CountStrip";
 import { FilterLine } from "../components/list/FilterLine";
 import { useUrlFilter } from "../components/list/useUrlFilter";
@@ -100,6 +98,7 @@ import {
   CODE_ENTERED,
   returnShapeOf,
   returnShapeText,
+  returnedColumns,
   isSourceRead,
 } from "./commands/types";
 import { enteredCommandInput, enteredFieldsOf, enteredSourceInput } from "./commands/enteredCode";
@@ -170,7 +169,6 @@ export function CommandsPage() {
   const mayDefineAgents = useCapability("agent_rw");
   const mayChat = useCapability("chat");
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
-  const [mcpServer, setMcpServer] = useState<McpServerStatus | null>(null);
   // The Agents page's links here open an agent to be edited, or the form of a new one.
   const [error, setError] = useState("");
   const arrived = useLocation();
@@ -262,11 +260,13 @@ export function CommandsPage() {
       kind: "agent" as const,
       id: commandId("agent", a.name),
       name: a.name,
-      domainId: a.domainId,
+      // The shipped agent is of no domain of the organization's: the filter never hides it.
+      domainId: a.shipped ? null : a.domainId,
       texts: [
         a.name,
+        a.shipped ? t("nlPage.title") : null,
         a.domainId,
-        a.purpose,
+        a.shipped ? t("nlPage.subtitle") : a.purpose,
         hasPage(a) ? t("agents.hasChatPage") : t("agents.headless"),
         a.roles.join(", ") || t("restrictedToCell.noRole"),
       ],
@@ -330,13 +330,11 @@ export function CommandsPage() {
     setLoading(true);
     setError("");
     try {
-      const [actions, defined, server] = await Promise.all([
+      const [actions, defined] = await Promise.all([
         fetchActions(),
         mayDefineAgents ? fetchAgentDefinitions() : [],
-        mayDefineAgents ? fetchMcpServer() : null,
       ]);
       setAgents(defined);
-      setMcpServer(server);
       setFunctions(actions.functions);
       setWebhooks(actions.webhooks);
       return actions;
@@ -507,11 +505,13 @@ export function CommandsPage() {
     </FormField>
   );
 
+  // The shipped agent is no command of the model, so no agent names it.
+  const ownAgents = agents.filter((a) => !a.shipped);
   const agentChoices = {
     domains: domainHints,
     roles: roles.map((r) => r.id),
-    commands: [...functions, ...webhooks, ...agents].map((c) => c.name),
-    agents,
+    commands: [...functions, ...webhooks, ...ownAgents].map((c) => c.name),
+    agents: ownAgents,
     roleNodes: roles,
   };
 
@@ -831,6 +831,7 @@ export function CommandsPage() {
               <CommandBindingsFields
                 name={form.name}
                 bindings={form.languageBindings}
+                returned={returnedColumns({ ...fn, outputColumns: form.outputColumns })}
                 onChange={(languageBindings) => setForm({ ...form, languageBindings })}
               />
             ) : fnSection === "columns" ? (
@@ -931,6 +932,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && fn.system && fn.grantOverridden && (
                     <Button
+                      data-changes="true"
                       data-testid={`command-grant-reset-${fn.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -942,6 +944,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && !fn.system && (
                     <ActionIcon
+                      data-changes="false"
                       aria-label={t("commandsPage.editAria", { name: fn.name })}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1000,6 +1003,7 @@ export function CommandsPage() {
                 <Group gap="sm" wrap="nowrap">
                   {mayAuthor && (
                     <ActionIcon
+                      data-changes="false"
                       aria-label={t("commandsPage.editAria", { name: wh.name })}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1040,16 +1044,19 @@ export function CommandsPage() {
       <AgentPanel
         key={selectedAgent.name}
         agent={selectedAgent}
-        editing={editingAgent === selectedAgent.name}
+        editing={editingAgent === selectedAgent.name && !selectedAgent.shipped}
         onEditing={(editing) => setEditingAgent(editing ? selectedAgent.name : null)}
         section={(detail.tab ?? "command") as AgentSection}
         onSection={detail.setTab}
         choices={agentChoices}
-        mcpAddress={mcpServer === null ? null : mcpAddressOf(mcpServer, selectedAgent.name)}
         mayChat={mayChat}
         onSaved={async () => void (await load())}
         onDuplicate={() =>
-          setNewAgent({ ...draftOf(selectedAgent), name: `${selectedAgent.name}_copy`, roles: [] })
+          setNewAgent({
+            ...(selectedAgent.shipped ? copyOf(selectedAgent) : draftOf(selectedAgent)),
+            name: `${selectedAgent.name}_copy`,
+            roles: [],
+          })
         }
         onDeleted={async () => {
           await load();

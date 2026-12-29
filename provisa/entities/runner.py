@@ -541,7 +541,12 @@ class BrokerStore(_Addressed):
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off
         the event loop."""
-        await asyncio.to_thread(lambda: self._broker.execute(self._duckdb(statement)))
+        from provisa.federation.store_changes import written_by
+
+        written = written_by(statement)
+        await asyncio.to_thread(
+            lambda: self._broker.execute(self._duckdb(statement), written=written)
+        )
 
     async def publish(
         self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows] = ()
@@ -550,8 +555,13 @@ class BrokerStore(_Addressed):
         in one transaction under one lock hold of the broker: a reader is served the rows before
         them or those after, never the entity with its rows deleted and the new ones not yet
         written, and one that fails leaves the rows before."""
+        from provisa.federation.store_changes import written_by
+
         every = [*statements, *(s for rows in placed for s in rows.statements())]
-        await asyncio.to_thread(lambda: self._broker.execute_all([self._duckdb(s) for s in every]))
+        written = written_by(*every)
+        await asyncio.to_thread(
+            lambda: self._broker.execute_all([self._duckdb(s) for s in every], written=written)
+        )
 
     async def lays_out_links(self, table: Table) -> bool:
         """An embedded DuckDB-file store replaces rows in any table."""
@@ -675,6 +685,9 @@ class ScanBook:
     #: build's id, kept for the refresh that asked for it (``views.refresh``): the materialized
     #: view machinery records only the error's text.
     raised: dict[str, Exception] = field(default_factory=dict)
+    #: The builds, by id, whose last run failed only because this worker had yet to read a source's
+    #: connection again (``views.first_builds`` runs them again once it has).
+    moved_on: set[str] = field(default_factory=set)
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)
@@ -1074,7 +1087,6 @@ async def refresh_plan(
             feeding,
             now=now,
             found=plan.found,
-            untold=plan.untold,
             crosswalks=plan.crosswalks,
         )
         mentioning = feeding | set(scanned)

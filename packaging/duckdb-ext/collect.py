@@ -64,7 +64,8 @@ HEADROOM_BYTES = 2 * 1000 * 1000
 #: extension no part names.
 PARTS: tuple[tuple[str, ...], ...] = (
     ("crypto", "mssql", "snowflake", "bigquery"),
-    ("mongo", "airport", "firebird", "postgres_scanner"),
+    # Beside postgres_scanner, the Rust driver (driver_extension.py): one trust anchor knows both.
+    ("mongo", "airport", "firebird", "provisa_driver", "postgres_scanner"),
 )
 PRIORITY = tuple(name for part in PARTS for name in part)
 

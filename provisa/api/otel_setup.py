@@ -874,6 +874,7 @@ def record_served(
     server: tuple[str, int],
     host: str | None,
     agent: str | None,
+    query: str | None,
     began_ns: int,
     took_ns: int,
     reads_ns: list[int],
@@ -882,7 +883,8 @@ def record_served(
 ) -> None:  # REQ-2404, REQ-1910
     """The server span and the metrics of a request a compiled adapter answered, as the ASGI
     instrumentation and the pipeline write them for the same request answered by Python: sampled,
-    exported and shown among the recent ones the same way. REQ-2442: the span is recorded by the
+    exported and shown among the recent ones the same way. ``query``: a ``GET``'s query string, as
+    this request sent it. REQ-2442: the span is recorded by the
     span recorder, as this request held it. ``rows``: those this request was
     answered with, whatever the template's had. ``cached_ns``: how long the response cache's answer
     took to find and to write, the two stages of a request it answers; None for one its statements
@@ -892,7 +894,7 @@ def record_served(
 
     if template.span is not None:
         name, facts = template.span
-        attributes = _served_facts(facts, client, server, host, agent)
+        attributes = _served_facts(facts, client, server, host, agent, query)
         attributes["db.row_count"] = rows
         if cached_ns is not None:
             # The template's request may have found the answer and not yet its encoded form.
@@ -931,16 +933,27 @@ def _served_facts(
     server: tuple[str, int],
     host: str | None,
     agent: str | None,
+    query: str | None,
 ) -> dict[str, Any]:
     """The facts of a request's server span: ``facts`` and those of its own."""
+    from urllib.parse import unquote
+
+    from opentelemetry.util.http import redact_url
+
     address = server[0] if server[1] == 80 else f"{server[0]}:{server[1]}"
+    at = address if host is None else host
+    url = f"{facts['http.scheme']}://{at}{facts['http.target']}"
+    if query is not None:
+        # Its own, never the template's, whose values are another caller's; as the ASGI
+        # instrumentation writes it.
+        url = redact_url(f"{url}?{unquote(query)}")
     attributes = {
         **facts,
         "net.peer.ip": client[0],
         "net.peer.port": client[1],
         "net.host.port": server[1],
         "http.host": address,
-        "http.url": f"{facts['http.scheme']}://{address if host is None else host}{facts['http.target']}",
+        "http.url": url,
         "http.status_code": 200,
     }
     attributes.pop("http.server_name", None)

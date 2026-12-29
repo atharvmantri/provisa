@@ -325,9 +325,13 @@ def test_the_display_name_and_reference_identifier_are_the_canonical_sources(par
         ("identifier", "lei", _ALPHABET_LEI, "gleif.lei", True),
         ("name", None, "alphabet", "customers.name", False),
         ("name", None, "alphabet", "gleif.legal_name", False),
+        # REQ-2281 (amended 2026-12-28): each source table, once per column linked.
+        ("source", None, "customers", "customers.name", False),
+        ("source", None, "gleif", "gleif.legal_name", False),
+        ("source", None, "gleif", "gleif.lei", False),
     ]
     # A key column is never a value of the hub.
-    assert {v["role"] for v in values} == {"identifier", "name"}
+    assert {v["role"] for v in values} == {"identifier", "name", "source"}
 
 
 def test_the_sub_foreign_key_resolves_through_the_row_its_key_locates(party):

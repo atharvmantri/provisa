@@ -109,6 +109,7 @@ const golden = () => ({
     : [],
   hidden_count: 0,
   domains: ["crm"],
+  built: true,
 });
 
 function answer(url: string, init?: RequestInit): Response {

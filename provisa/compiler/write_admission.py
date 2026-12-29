@@ -71,7 +71,6 @@ from provisa.compiler.cte_utils import (
     folded_identifier,
     names_a_cte_in_scope,
     registered_spelling,
-    relation_named,
     relations_of,
 )
 from provisa.compiler.definitions import NotAvailableHere
@@ -83,10 +82,13 @@ from provisa.compiler.rls import (
     _said,
     _qualified_predicate,
     all_of,
+    refuse_row_shadowed,
+    relation_of,
     relation_said,
     any_of,
     cast_session_terms,
     every_row,
+    written_as_said,
 )
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
@@ -1010,9 +1012,12 @@ def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
     """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
     in it -- read under a reserved name of its own, and each column that names one requalified to
     it. Nothing the rule reads then answers to a name a client's statement may give the target, so
-    the rule's references to its row bind to the row under whatever alias the client chose."""
+    the rule's references to its row bind to the row under whatever alias the client chose. Which
+    relation a column names is :func:`rls.relation_of`'s to say, as on a read: beside
+    ``s.zones AS trips``, ``s.trips.id`` is no column of it. ``rule``'s tables are named by now
+    (``rls.name_tables_as_registered``), which that reading takes."""
     rule = rule.copy()
-    columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
+    columns = [(column, relation_of(column)) for column in rule.find_all(exp.Column)]
     reserved: dict[int, str] = {}
     for query in rule.find_all(exp.Select):
         for item in relations_of(query):
@@ -1048,14 +1053,24 @@ def over_target(
     by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias.
     The bound rule is governance's own (``stage2.as_governance_own``): the tables it reads are
     read as its author defined them, not through the writer's row rules and masks on them, as a
-    read's rule reads them (REQ-263)."""
-    from provisa.compiler.stage2 import _alias_for, _own_rule, as_governance_own  # noqa: PLC0415
+    read's rule reads them (REQ-263). A relation inside a join group the rule gives an alias keeps
+    its own name: where that is the target's alias, the row cannot be named beside it, and the
+    rule is refused (:func:`rls.refuse_row_shadowed`)."""
+    from provisa.compiler.stage2 import (  # noqa: PLC0415
+        _alias_for,
+        _named_rule,
+        _own_rule,
+        as_governance_own,
+    )
 
+    if written_as_said(rule):
+        rule = _named_rule(rule, gov)
     bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
     alias = _alias_for(table)
     for column in bound.find_all(exp.Column):
         qualifier = column.args.get("table")
         if isinstance(qualifier, exp.Identifier) and qualifier.name == TARGET:
+            refuse_row_shadowed(column, alias)
             column.set("table", exp.to_identifier(alias, quoted=True))
     return as_governance_own(bound)
 
@@ -1126,42 +1141,64 @@ def _row_values(value: exp.Expression) -> list[exp.Expression] | None:
     return None
 
 
+def columns_set(
+    assignment: exp.Expression,
+) -> list[tuple[exp.Expression, exp.Expression]] | None:
+    """Each column a SET item writes with the value it is set to: ``a = 1``, or a list of columns
+    set to a row of as many values (``(a, b) = (1, 2)``, ``(a) = ROW(1)``). None where the item is
+    written as neither."""
+    if not isinstance(assignment, exp.EQ):
+        return None
+    target = assignment.this
+    if isinstance(target, exp.Column):
+        return [(target, assignment.expression)]
+    if isinstance(target, exp.Paren):
+        columns = [target.this]
+    elif isinstance(target, exp.Tuple):
+        columns = list(target.expressions)
+    else:
+        return None
+    values = _row_values(assignment.expression)
+    if (
+        values is None
+        or len(values) != len(columns)
+        or not all(isinstance(c, exp.Column) for c in columns)
+    ):
+        return None
+    return list(zip(columns, values, strict=True))
+
+
 def _spread_set_lists(assignments: list[exp.Expression], name: str) -> list[exp.Expression]:
     """REQ-2074: each SET item of ``assignments`` as one column set to one value: a column list
     set to a row -- ``SET (a, b) = (1, 2)``, ``SET (a) = ROW(1)`` -- is its columns, each set to
     its value, as PostgreSQL writes it, so every step after (the grant's columns, its check, the
     published names) reads each column set. A target that is not a column or a list of columns,
     and a list set to anything but a row of as many values, is refused by name (V006): what it
-    writes cannot be checked against the grant."""
+    writes cannot be checked against the grant. So is a qualified column (``SET a.b = 1``):
+    PostgreSQL reads it as the field ``b`` of the column ``a``, whatever the table goes by."""
     spread: list[exp.Expression] = []
     for assignment in assignments:
         if not isinstance(assignment, exp.EQ):
             spread.append(assignment)
             continue
-        target = assignment.this
-        if isinstance(target, exp.Column):
+        if isinstance(assignment.this, exp.Column):
             spread.append(assignment)
             continue
-        columns = (
-            [target.this]
-            if isinstance(target, exp.Paren)
-            else list(target.expressions)
-            if isinstance(target, exp.Tuple)
-            else None
-        )
-        values = _row_values(assignment.expression)
-        if (
-            columns is None
-            or not all(isinstance(c, exp.Column) for c in columns)
-            or values is None
-            or len(values) != len(columns)
-        ):
+        pairs = columns_set(assignment)
+        if pairs is None:
             raise WriteNotAdmitted(
                 f"[V006] a write to {name!r} sets {assignment.sql(dialect='postgres')}: a SET "
                 "item names a column, or a list of columns set to a row of as many values. Set "
                 "each column to its own value."
             )
-        spread.extend(exp.EQ(this=c.copy(), expression=v.copy()) for c, v in zip(columns, values))
+        spread.extend(exp.EQ(this=c.copy(), expression=v.copy()) for c, v in pairs)
+    for assignment in spread:
+        if isinstance(assignment, exp.EQ) and assignment.this.args.get("table") is not None:
+            written = assignment.this.sql(dialect="postgres")
+            raise WriteNotAdmitted(
+                f"[V006] a write to {name!r} sets {written}: a SET item names its column alone, "
+                "with no table before it"
+            )
     return spread
 
 

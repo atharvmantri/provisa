@@ -25,7 +25,6 @@ from sqlglot import exp
 from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
-    FOUND_UNTOLD,
     AliasList,
     STEWARDS_ALIAS,
     BuildTargets,
@@ -130,7 +129,6 @@ def _refresh(
     entity=PARTY,
     domains=None,
     found=(),
-    untold=(),
     alias_lists=(),
     crosswalks=(),
 ):
@@ -161,7 +159,6 @@ def _refresh(
         feeding,
         now=at,
         found=found,
-        untold=untold,
         crosswalks=crosswalks,
     )
     resolve_in_duckdb(con, resolution)
@@ -227,6 +224,46 @@ def test_identifiers_match_exactly_across_sources_with_scores_of_one(con):
     # (REQ-2281 amended 2026-12-02), and both resolve to the one hub row.
     assert _links(con, "billing") == [("accounts", "email", "bob@x.com", key, 1.0, "exact")] * 2
     assert _values(con, "identifier") == [(key, "email_address", "bob@x.com", False, "linked")]
+
+
+def _sources(con, entity="party"):
+    return con.execute(
+        f'SELECT h.display_name, v.value, v.source_ref FROM "values_{entity}" v '
+        f"JOIN \"hub_{entity}\" h USING (hub_key) WHERE v.role = 'source' ORDER BY ALL"
+    ).fetchall()
+
+
+def test_every_table_with_a_row_matched_is_a_source_whether_or_not_its_value_is_kept(con):
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES)."""
+    _refresh(con)
+    # The accounts' email is the customers' own: one identifier is kept, both tables are named.
+    assert len(_values(con, "identifier")) == 1
+    named = [(None, "accounts", "accounts.email"), (None, "customers", "customers.email")]
+    assert _sources(con) == named
+    _refresh(con, at="2026-11-30 11:00:00")
+    assert _sources(con) == named
+
+
+def test_a_table_giving_only_an_attribute_is_a_source_and_one_matching_nothing_is_not(con):
+    con.execute("CREATE TABLE companies (id INTEGER, email VARCHAR, tier VARCHAR)")
+    con.execute("INSERT INTO companies VALUES (5, 'bob@x.com', 'gold')")
+    con.execute("INSERT INTO accounts VALUES (12, 'other@x.com')")
+    email = _g("erp", "companies", "email", "identifier", "email_address")
+    tier = _g("erp", "companies", "tier", "attribute", "tier", survivorship="most_complete")
+    _refresh(con, [CRM_EMAIL, BILLING_EMAIL, email, tier])
+    held = con.execute(
+        "SELECT hub_key, string_agg(DISTINCT value, ',' ORDER BY value) FROM \"values_party\" "
+        "WHERE role = 'source' GROUP BY hub_key ORDER BY 2"
+    ).fetchall()
+    assert [tables for _key, tables in held] == ["accounts", "accounts,companies,customers"]
+
+
+def test_a_name_found_in_text_is_of_no_source(con):
+    con.execute("UPDATE customers SET name = 'Acme'")
+    groundings = [_g("crm", "customers", "name", "name")]
+    _refresh(con, groundings, found=[("acme", "Acme"), ("zenith", "Zenith")])
+    assert {h[1] for h in _hub(con)} == {"Acme", "Zenith"}
+    assert _sources(con) == [("Acme", "customers", "customers.name")]
 
 
 def test_the_key_is_the_same_on_every_engine_and_every_refresh(con):
@@ -337,7 +374,7 @@ def test_rows_are_located_by_their_tables_key_and_a_key_is_never_a_value(con):
     # REQ-2281 (amended 2026-12-14): a name records the column it was read from, as every
     # other value does, so a reader is shown it only where it reads that column whole.
     stored = con.execute('SELECT DISTINCT role, source_ref FROM "values_party"').fetchall()
-    assert stored == [("name", "customers.name")]
+    assert sorted(stored) == [("name", "customers.name"), ("source", "customers.name")]
 
 
 def test_an_identity_relationship_merges_the_rows_it_joins(con):
@@ -1116,6 +1153,12 @@ def test_a_similar_name_is_a_scored_candidate_never_merged(con, named):
     # REQ-2372: similarity 11/12 is the near_90 band, half of m, against the frequency of the
     # candidate's name (one of three name rows).
     assert fuzzy[0][4] == pytest.approx(_score(DECLARED_M * 0.5, 1 / 3))
+    # A suggested match is none of the record's: its table is no source of it (REQ-2281).
+    assert _sources(con) == [
+        ("Acme Widget", "vendors", "vendors.vname"),
+        ("Acme Widgets", "customers", "customers.name"),
+        ("Zenith Partners", "vendors", "vendors.vname"),
+    ]
 
 
 def test_no_threshold_writes_no_candidates(con, named):
@@ -1171,20 +1214,19 @@ def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
     assert (FOUND_SOURCE,) not in _all_links(con, "crm")
 
 
-def test_a_found_value_of_no_recorded_text_says_so_and_is_forgotten_once_retired(con):
-    text = Entity("text_person")
+def test_a_found_value_no_longer_approved_leaves_a_retired_row(con):
+    person = Entity("person")
     names = [("ada", "Ada"), ("grace", "Grace")]
-    _refresh(con, [], entity=text, found=names, untold=["ada"])
-    hub = 'SELECT display_name, display_source, norm_name, retired FROM "hub_text_person"'
+    _refresh(con, [], entity=person, found=names)
+    hub = 'SELECT display_name, display_source, norm_name, retired FROM "hub_person"'
     assert sorted(con.execute(hub).fetchall()) == [
-        ("Ada", FOUND_UNTOLD, "ada", False),
+        ("Ada", FOUND_SOURCE, "ada", False),
         ("Grace", FOUND_SOURCE, "grace", False),
     ]
-    # Rejected, it leaves the approved names.
-    _refresh(con, [], entity=text, found=names[1:], untold=["ada"], at="2026-12-01 10:00:00")
-    assert sorted(con.execute(hub).fetchall(), key=str) == [
+    _refresh(con, [], entity=person, found=names[1:], at="2026-12-01 10:00:00")
+    assert sorted(con.execute(hub).fetchall()) == [
+        ("Ada", FOUND_SOURCE, "ada", True),
         ("Grace", FOUND_SOURCE, "grace", False),
-        (None, None, None, True),
     ]
 
 

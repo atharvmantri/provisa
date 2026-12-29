@@ -285,11 +285,11 @@ class _Broker:
     def __init__(self) -> None:
         self.sent: list[str] = []
 
-    def execute(self, sql: str, params: list | None = None) -> list[tuple]:
+    def execute(self, sql: str, params: list | None = None, *, written=None) -> list[tuple]:
         self.sent.append(sql)
         return []
 
-    def execute_all(self, sqls: list[str]) -> None:
+    def execute_all(self, sqls: list[str], *, written=None) -> None:
         self.sent.extend(sqls)
 
     def table_columns(self, schema: str, table: str) -> list[str]:
