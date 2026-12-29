@@ -155,7 +155,8 @@ async def _columnless(conn: "Connection", change: Change) -> list[Affected]:
     """An object with no columns to drop, whose save is judged too. Its deletion is judged as
     every kind's. Any other save takes nothing out of it that another object refers to, so none is
     affected: a glossary term kept in service, clearing the deprecation the model set when it lost
-    its last column (REQ-2147); an agent, which is referred to by its name alone (REQ-2465)."""
+    its last column (REQ-2147); an agent, which is referred to by its name alone (REQ-2465); a role,
+    referred to by its id alone, whose default lists change (REQ-2219)."""
     if change.deletes:
         return await _deletion(conn, change)
     if change.drops_columns:
@@ -176,7 +177,7 @@ JUDGEMENTS: dict[str, Judgement] = {
     "reference_collection": _deletion,  # REQ-2389: its documents go with it
     "region": _deletion,
     "relationship": _deletion,
-    "role": _deletion,
+    "role": _columnless,  # REQ-2219: its default lists change with nothing taken out
     "source": _deletion,
     "store": _deletion,
     "table": _table,
