@@ -518,9 +518,24 @@ def _store_scheme(engine: Any) -> str:
     its runtime's attached store once built, else the store it attaches (``materialize_store``)."""
     from sqlalchemy import make_url
 
-    built = engine.engine.backend._runtime
-    dsn = built._store_dsn() if built is not None else engine.engine.materialize_store()
-    return make_url(dsn).get_backend_name()
+    try:
+        built = engine.engine.backend._runtime
+        dsn = built._store_dsn() if built is not None else engine.engine.materialize_store()
+        return make_url(dsn).get_backend_name()
+    except Exception as exc:
+        if proving():
+            raise _StoreUnread(exc) from exc
+        raise
+
+
+class _StoreUnread(Exception):
+    """The engine's store read failed with ``error`` while a shape's values were read: told apart
+    from a statement not read with its values bound, and raised to the request as ``error``
+    (:meth:`ShapeRequest._lifts`)."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
 
 
 class UntypedSource(LookupError):
@@ -984,7 +999,9 @@ class ShapeRequest:
                 found = await analyse()
         except UntypedSource:
             raise  # REQ-1877: a broken guarantee fails the request, as it does on every surface
-        except Exception as exc:  # allow-ble: REQ-1877, a shape not proven is kept per text; the request is planned on its own text next, where any error of its own is raised
+        except _StoreUnread as unread:
+            raise unread.error  # REQ-1877: so does a store that cannot be read, by its own error
+        except Exception as exc:  # allow-ble: REQ-1877, a statement its reader refuses with its values bound is kept per text; it is planned on its own text next, where any error of its own is raised
             return self._per_text(f"it is not read with its values bound: {exc}")
         if not found:
             return self._per_text("each of its values decides its plan")
@@ -1006,7 +1023,7 @@ class ShapeRequest:
         try:
             with _proof():
                 made = await by_shape(positions)
-        except Exception as exc:  # allow-ble: REQ-1877, as in _lifts
+        except Exception as exc:  # allow-ble: REQ-1877, a statement refused with its values bound is kept per text; it is planned on its own text next, where any error of its own is raised
             self._per_text(f"it is refused with its values bound: {exc}")
             return None
         if same(made, first.compared, theirs):
