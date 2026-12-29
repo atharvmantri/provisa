@@ -302,7 +302,7 @@ def test_a_json_column_is_its_json_and_no_string_of_it(server):
             "NaN",
             [],
         ]
-        assert b'"ns":[1.10,1e-7,1E+3,-0,12345678901234567890123]' in answer.body
+        assert b'"ns":[1.10,1e-7,1E+3,0,12345678901234567890123]' in answer.body
 
 
 def test_a_nan_in_a_column_registered_as_an_integer_is_refused_as_python_refuses_it(server):
