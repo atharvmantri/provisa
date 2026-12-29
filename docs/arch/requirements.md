@@ -30071,3 +30071,15 @@ Maintainer 2026-12-29 (relates to [REQ-366](#REQ-366), [REQ-434](#REQ-434), [REQ
 **Code:** —
 
 **Tests:** —
+
+## 7. Result Delivery
+
+### REQ-2517 · Neo4j Export {#REQ-2517}
+
+**Status:** ✓ accepted · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-29 (relates to [REQ-713](#REQ-713), [REQ-2054](#REQ-2054)). A NEO4J UPLOAD RUNS ON A SCHEDULE: "we should be able to trigger a neo4 upload on a schedule." (Claude, the detail:) (1) An upload is one more thing a trigger runs ([REQ-2054](#REQ-2054)), so it has the trigger's schedule, its firing when a table changes, its role, owner, run record and load limits, and nothing of its own beside them. It can also be run by hand. (2) WHAT IS SENT is a saved Cypher query, whole, read through the governed read as the trigger's role: rows, columns and masks are what that role is served. (3) WHERE TO is a registered Neo4j source, whose address and login are used; no second place holds a Neo4j password. (4) EACH RUN LEAVES THE TARGET MATCHING THE QUERY'S ANSWER: nodes and relationships are added or updated by their identity, and those an earlier run of the same upload wrote and the answer no longer holds are removed. What the upload did not write is never changed or removed. (5) A run that fails, is refused or passes the export's limit is recorded as failed with its reason and removes nothing.
+
+**Code:** —
+
+**Tests:** —

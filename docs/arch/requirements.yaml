@@ -100617,3 +100617,49 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1531
   - REQ-1922
   - REQ-2155
+- id: REQ-2517
+  status: accepted
+  target: 2027-Q1
+  group: 7. Result Delivery
+  category: Neo4j Export
+  feature: neo4j-compatibility-export
+  priority: SHOULD
+  type: behavioral
+  value: A Neo4j that people already use is kept up to date from the governed model, with no pipeline to write.
+  description: 'Maintainer 2026-12-29 (relates to REQ-713, REQ-2054). A NEO4J UPLOAD RUNS ON A SCHEDULE: "we should be able to trigger a neo4 upload on a schedule." (Claude, the detail:) (1) An upload is one more thing a trigger runs (REQ-2054), so it has the trigger''s schedule, its firing when a table changes, its role, owner, run record and load limits, and nothing of its own beside them. It can also be run by hand. (2) WHAT IS SENT is a saved Cypher query, whole, read through the governed read as the trigger''s role: rows, columns and masks are what that role is served. (3) WHERE TO is a registered Neo4j source, whose address and login are used; no second place holds a Neo4j password. (4) EACH RUN LEAVES THE TARGET MATCHING THE QUERY''S ANSWER: nodes and relationships are added or updated by their identity, and those an earlier run of the same upload wrote and the answer no longer holds are removed. What the upload did not write is never changed or removed. (5) A run that fails, is refused or passes the export''s limit is recorded as failed with its reason and removes nothing.'
+  scenario: 'Given a saved Cypher query, a registered Neo4j source and a trigger that uploads the one to the other every hour
+
+
+    When the hour comes
+
+
+    Then the target holds the nodes and relationships of the query''s answer, with their properties, as the trigger''s role is served them
+
+
+    And the run is recorded on the trigger with how many were added, updated and removed
+
+
+    Given a row the query answered last time has been deleted at its source
+
+
+    When the upload runs again
+
+
+    Then its node is gone from the target
+
+
+    And a node that someone made in the target by hand is still there
+
+
+    Given the Neo4j server cannot be reached
+
+
+    When the upload runs
+
+
+    Then the run is recorded as failed with the reason, and nothing was removed
+
+    '
+  related_reqs:
+  - REQ-713
+  - REQ-2054
