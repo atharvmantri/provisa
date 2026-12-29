@@ -310,7 +310,7 @@ async def test_an_abandoned_build_records_nothing(control_plane):
 # -- the runner: read at once, indexed after -------------------------------------------------------
 
 
-def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, tasks):
+def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, tasks, store="store-a"):
     locks = BuildLocks(control_plane.url)
     locks._slots = tmp_path / "slots"
 
@@ -330,7 +330,7 @@ def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, task
         permits=None,
         next_refresh_at=none,
         kept_for_good=never_kept,
-        store=lambda: "store-a",
+        store=lambda: store,
         retry=lambda: RetryPolicy(60.0, 3600),
         builds_per_node=lambda: 1,
         engine_jobs=lambda: 1,
@@ -388,6 +388,49 @@ async def test_a_replica_is_read_at_its_landing_and_indexed_after_it(control_pla
     release.set()
     await _drain(tasks)
     assert (await _index_state(db, ORDERS))["built"] == [s.name for s in _specs()]
+
+
+async def test_indexes_are_built_only_where_the_replica_landed(control_plane, tmp_path):
+    """A server whose engine keeps its replicas in another store (a second embedded file, or the
+    store of the engine the deployment ran before) has no such table: its pass leaves the indexes
+    due, and records no failure that would keep the landing's own store from building them."""
+    db = control_plane.org()
+    landed = datetime.now(UTC)
+    await _landed(db, ORDERS, landed)  # in store-a
+    async with db.acquire() as conn:
+        await ri.record_plan(conn, ORDERS, landed, _specs())
+
+    async def build(key, progress):
+        raise AssertionError("no build is requested")
+
+    async def pass_of(store: str, indexer: _Indexer) -> None:
+        tasks: list = []
+
+        async def build_indexes(item):
+            await ri.build_due(db, item, indexer)
+
+        runner = _runner(
+            control_plane,
+            tmp_path,
+            build=build,
+            plan_indexes=None,
+            build_indexes=build_indexes,
+            tasks=tasks,
+            store=store,
+        )
+        await runner.run_pass()
+        await _drain(tasks)
+
+    absent = RuntimeError("the table does not exist")
+    await pass_of("store-b", _Indexer({s.name: absent for s in _specs()}))
+    state = await _index_state(db, ORDERS)
+    assert (state["built"], state["failed"]) == ([], {})
+
+    here = _Indexer()
+    await pass_of("store-a", here)
+    state = await _index_state(db, ORDERS)
+    assert state["built"] == [s.name for s in _specs()] == here.built
+    assert state["failed"] == {}
 
 
 async def test_a_failed_plan_is_noted_and_the_landing_stands(control_plane, tmp_path):
