@@ -33,6 +33,7 @@ from provisa.core.schema_admin import local_users, user_org_memberships
 from provisa.core.schema_org import roles as roles_table
 from provisa.core.schema_org import sources, user_role_assignments
 from provisa.graphql_remote import brands, mapper
+from provisa.graphql_remote import discovered as _discovered  # noqa: F401 -- see ``org``
 from provisa.security.inheritance import flatten_role_dicts
 from tests.unit.test_environment_rights_by_environment import (  # noqa: F401 -- the fixture
     _PASSWORD,
@@ -83,6 +84,8 @@ async def org(deployment, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app, "_rebuild_schemas", nothing)
     monkeypatch.setattr(router_mod, "_verify_live_auth", nothing)
     monkeypatch.setattr("provisa.graphql_remote.introspect.introspect_schema", introspect)
+    # brands and discovered are imported above, before map_schema is stood in for: a module first
+    # imported while the stand-in is in place keeps it for the rest of the process.
     monkeypatch.setattr(mapper, "map_schema", lambda *a, **k: ([], [], []))
     monkeypatch.setattr(brands, "offered_mutation_count", lambda _schema: 0)
     monkeypatch.setattr("provisa.api.admin._code_source_registration.record_code", nothing)
