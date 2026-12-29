@@ -611,7 +611,6 @@
       "domain_stewards_saved": "Steward del dominio '{{domain}}' salvati",
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
-      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
       "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
@@ -633,6 +632,9 @@
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
       "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
+      "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia",
+      "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi",
+      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
     },
     "secrets": {
@@ -1205,6 +1207,10 @@
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
       "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
+      "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
+      "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
+      "question_names_no_change": "Questa domanda non chiede alcuna modifica",
+      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui",
       "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
       "name_taken": "Non salvato: {{reason}}",
       "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",

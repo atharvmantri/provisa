@@ -937,6 +937,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && fn.system && fn.grantOverridden && (
                     <Button
+                      data-changes="true"
                       data-testid={`command-grant-reset-${fn.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -948,6 +949,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && !fn.system && (
                     <ActionIcon
+                      data-changes="false"
                       aria-label={t("commandsPage.editAria", { name: fn.name })}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1006,6 +1008,7 @@ export function CommandsPage() {
                 <Group gap="sm" wrap="nowrap">
                   {mayAuthor && (
                     <ActionIcon
+                      data-changes="false"
                       aria-label={t("commandsPage.editAria", { name: wh.name })}
                       onClick={(e) => {
                         e.stopPropagation();

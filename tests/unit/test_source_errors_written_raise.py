@@ -28,15 +28,16 @@ from exasol.driver.websocket import dbapi2
 from pyexasol.exceptions import ExaRequestError
 
 from provisa.core.pg_error import END, MARK
+from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.federation.clickhouse_runtime import ChdbRefused
 from provisa.federation.duckdb_pg_functions import register
 from provisa.pgwire.catalog_route import CatalogRequest, address
 from provisa.pgwire.client_statement import ClientStatement
-from provisa.security.source_errors import source_errors, told
+from provisa.security.source_errors import SourceBatches, source_errors, told
 from provisa.transpiler.bind_style import QMARK, BoundStatement
 from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.metadata_server_forms import marked_state
-from provisa.transpiler.transpile import lowered_statement, transpile
+from provisa.transpiler.transpile import Lowered, duckdb_lowered, lowered_statement, transpile
 
 
 def _role(sql: str, dialect: str = "postgres") -> BoundStatement:
@@ -486,3 +487,93 @@ def test_a_raise_the_tree_does_not_hold_beside_a_constant_in_its_words_is_told_b
     said = told(raised.value, statement)
     assert "start" not in str(said)
     assert getattr(said, "sqlstate") == "22023"
+
+
+# -- a refusal by name a cast or a Python UDF raises ------------------------------------------------
+# Release 523's functions run: a form that refuses by a cast of its text to an integer, and the
+# UDFs that refuse a value by name, were told by their condition.
+
+
+def _run_on_duckdb(sql: str, value: str) -> tuple[str, str | None]:
+    """What a client's ``sql`` over a table ``t`` whose one row's ``v`` is ``value`` is told."""
+    statement = Lowered(duckdb_lowered(sql, generated=False), "duckdb").bound(QMARK, ())
+    with duckdb.connect() as connection:
+        register(connection)
+        connection.execute("CREATE TABLE t AS SELECT ? AS v", [value])
+        with pytest.raises(duckdb.Error) as raised:
+            connection.execute(statement.text).fetchall()
+    said = told(raised.value, statement)
+    return str(said), getattr(said, "sqlstate")
+
+
+@pytest.mark.parametrize(
+    ("sql", "refused"),
+    [
+        ("SELECT hash_record(ROW(1, v)) FROM t", "hash_record"),
+        ("SELECT max(v::text) FROM t", "max"),
+        ("SELECT min(v::text) FROM t", "min"),
+        ("SELECT to_number(v, '99G999D9') FROM t", "to_number"),
+    ],
+)
+def test_a_refusal_by_name_over_a_row_says_the_same_whatever_the_row(sql, refused):
+    for value in ("two words", "a-b", "max does not read this value"):
+        assert _run_on_duckdb(sql, value) == (f"{refused} does not read this value", "0A000")
+
+
+def test_a_cast_that_raises_a_rows_words_keeps_unsaid_the_constant_one_beside_it_writes():
+    sql = (
+        f"SELECT CASE WHEN random() < 0 THEN CAST('{MARK} 0A000: ' || 'guess does not read this "
+        f"value' || '{END}' AS INT) END AS a, CAST('{MARK} 0A000: ' || v || ' does not read this "
+        f"value{END}' AS INT) AS b FROM t"
+    )
+    matching, differing = _duckdb_told(sql, "guess"), _duckdb_told(sql, "other")
+    assert matching == differing
+    assert "guess" not in matching[0]
+    assert matching[1] == "0A000"
+
+
+def test_a_udfs_refusal_naming_a_rows_value_is_told_by_its_condition():
+    sql = "SELECT provisa_en_us_key('a b', v) AS a, provisa_en_us_key('a', 'max') AS b FROM t"
+    statement = _role(sql, "duckdb")
+    said = set()
+    for value in ("max", "other"):
+        with duckdb.connect() as connection:
+            register(connection)
+            connection.execute("CREATE TABLE t AS SELECT ? AS v", [value])
+            with pytest.raises(duckdb.Error) as raised:
+                connection.execute(sql).fetchall()
+        said.add(str(told(raised.value, statement)))
+    assert said == {"feature not supported (SQLSTATE 0A000)"}
+
+
+@pytest.mark.parametrize(
+    ("opening", "words", "told_as"),
+    [
+        ("", "aclexplode does not read this value", "aclexplode does not read this value"),
+        ("", "other does not read this value", "feature not supported (SQLSTATE 0A000)"),
+        (
+            "Python exception occurred while executing the UDF: ValueError: ",
+            "max does not read this value",
+            "max does not read this value",
+        ),
+        (
+            "Python exception occurred while executing the UDF: ValueError: ",
+            "aclexplode does not read this value",
+            "feature not supported (SQLSTATE 0A000)",
+        ),
+    ],
+)
+def test_a_refusal_met_in_a_later_batch_is_told_as_one_met_in_the_first(opening, words, told_as):
+    statement = _role(
+        f"SELECT error('{MARK} 0A000: aclexplode does not read this value{END}'), "
+        "provisa_en_us_key(v, 'max') FROM t",
+        "duckdb",
+    )
+
+    def reader():
+        raise OSError(f"Invalid Input Error: {opening}{MARK} 0A000: {words}{END}")
+        yield
+
+    with pytest.raises(Exception) as raised:
+        next(SourceBatches(answered_batches(reader()), statement))
+    assert (str(raised.value), getattr(raised.value, "sqlstate")) == (told_as, "0A000")
