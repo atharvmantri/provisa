@@ -172,11 +172,14 @@ _INNER = {
     f"id IN (SELECT t.id FROM s.zones z CROSS JOIN {_PAIR} WHERE y.name = 'b')": [2, 5],
     "id IN (SELECT q.id FROM (s.trips q JOIN s.zones y JOIN s.zones w ON w.id = y.id"
     " AND w.name = 'a' ON y.id = q.id) UNION ALL SELECT 3)": [1, 3],
+}  # fmt: skip
+# One whose group reads the row around, which a rule may not (test_join_group_names).
+_AROUND = {
     "NOT EXISTS (SELECT 1 FROM s.zones z JOIN (s.zones a JOIN s.zones b ON b.id = a.id"
     " AND trips.id = 2) ON z.id = a.id)": [1, 3, 5],
 }  # fmt: skip
-# ClickHouse takes no ``a JOIN b JOIN c ON .. ON ..``, and no column of the row around in an ON.
-_UNREAD = [rule for rule in _INNER if "s.trips q" in rule or "trips.id = 2" in rule]
+# ClickHouse takes no ``a JOIN b JOIN c ON .. ON ..``.
+_UNREAD = [rule for rule in _INNER if "s.trips q" in rule]
 
 
 @pytest.mark.parametrize("rule", [*_BESIDE_OUTER, *_INNER])
@@ -230,7 +233,7 @@ async def test_a_statement_and_a_write_read_what_postgres_reads(monkeypatch, pg,
     assert pg(sql) == [(0,)]
     read = _reads(await source._physical(monkeypatch, sql), pg, clickhouse)
     assert read == {"postgres": [(0,)], "duckdb": [(0,)], "clickhouse": "refused"}
-    for rule, kept in {**_BESIDE_OUTER, **_INNER}.items():
+    for rule, kept in {**_BESIDE_OUTER, **_INNER, **_AROUND}.items():
         write = source._written(_view(f"DELETE FROM s.trips WHERE {rule}"), "duckdb")
         assert _duckdb(write, _READ) == [(i,) for i, _ in _TRIPS if i not in kept], rule
 

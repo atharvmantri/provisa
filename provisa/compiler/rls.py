@@ -41,7 +41,7 @@ from provisa.compiler.cte_utils import (
     table_read,
     unregistered,
 )
-from provisa.compiler.join_groups import is_join_group
+from provisa.compiler.join_groups import is_join_group, open_columns
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
 
@@ -1232,6 +1232,21 @@ def _refuse_listed_groups(rule: Rule) -> None:  # REQ-039, REQ-263
             )
 
 
+def _refuse_open_groups(pred: Rule) -> None:  # REQ-039, REQ-263
+    """Refused (:class:`RuleNameUnanswered`): a condition in a join group that reads a column by
+    none of the group's relations it joins. A relation beside the group could answer the name in
+    the row's place, and the rule would admit rows it excludes."""
+    for item in pred.find_all(exp.Subquery):
+        around = open_columns(item) if is_join_group(item) else []
+        if around:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(around[0])!r}, in an ON of a parenthesised join, is qualified by "
+                "none of the tables that ON joins, so a table beside the parentheses could answer "
+                "it. Qualify a column of theirs by its table, and move a condition on any other "
+                "column to the WHERE"
+            )
+
+
 def qualified_filter(
     rule: Rule,
     alias: str,
@@ -1264,6 +1279,7 @@ def qualified_filter(
     refuse_unresolved_tables(rule)
     _refuse_listed_groups(rule)
     pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
+    _refuse_open_groups(pred)
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
         # REQ-263: a registered table the relation reaches holds only its stored names.

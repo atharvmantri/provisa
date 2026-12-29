@@ -85,12 +85,16 @@ _GROUPED = {
     f"SELECT t.id FROM s.zones z LEFT JOIN {_GROUP} ON z.id = t.id WHERE t.id IS NOT NULL": [2],
     "SELECT t.id FROM s.zones z JOIN (s.trips t LEFT JOIN s.zones y ON y.id = t.id"
     " AND y.name = 'b') ON z.id = t.id WHERE y.id IS NOT NULL": [2],
-    "SELECT t.id FROM s.zones z JOIN (s.trips t JOIN s.zones y ON y.id = t.id AND name = 'b')"
-    " ON z.id = t.id": [2],
     "SELECT t.id FROM s.zones z JOIN (s.trips t JOIN s.zones y USING (id)) ON z.id = t.id"
     " WHERE y.name = 'b'": [2],
 }
-_ALL = {**_FLAT, **_GROUPED}
+_RULED = {**_FLAT, **_GROUPED}
+# One with a bare name in its ON, which a rule may not hold (test_join_group_names).
+_ALL = {
+    **_RULED,
+    "SELECT t.id FROM s.zones z JOIN (s.trips t JOIN s.zones y ON y.id = t.id AND name = 'b')"
+    " ON z.id = t.id": [2],
+}
 
 
 def _on_duckdb(*statements: str) -> list[int]:
@@ -128,7 +132,7 @@ def _joined(text: str, dialect: str) -> int:
     return len(list(sqlglot.parse_one(text, read=dialect).find_all(exp.Join)))
 
 
-@pytest.mark.parametrize("group", _ALL)
+@pytest.mark.parametrize("group", _RULED)
 async def test_a_rule_keeps_the_rows_its_group_reads(monkeypatch, group):
     kept = await _physical(monkeypatch, _READ, f"id IN ({group})")
     assert _on_duckdb(_written(kept, "duckdb")) == _ALL[group]
@@ -145,15 +149,15 @@ async def test_a_rule_keeps_the_rows_its_group_reads_on_clickhouse(monkeypatch, 
         assert _on_clickhouse(clickhouse, _written(left, "clickhouse")) == rest, group
 
 
-@pytest.mark.parametrize("group", _GROUPED)
-async def test_a_group_with_no_flat_form_is_refused_on_clickhouse(monkeypatch, group):
-    kept = await _physical(monkeypatch, _READ, f"id IN ({group})")
+@pytest.mark.parametrize("group", [group for group in _ALL if group not in _FLAT])
+def test_a_group_with_no_flat_form_is_refused_on_clickhouse(group):
+    kept = _lowered(f"SELECT id FROM s.trips WHERE id IN ({group})")
     with pytest.raises(JoinGroupRefused, match="no form on ClickHouse"):
         _written(kept, "clickhouse")
 
 
 @pytest.mark.parametrize("dialect", ["postgres", "trino", "snowflake", "bigquery", "databricks"])
-@pytest.mark.parametrize("group", _ALL)
+@pytest.mark.parametrize("group", _RULED)
 async def test_every_join_of_a_group_is_written(monkeypatch, group, dialect):
     kept = await _physical(monkeypatch, _READ, f"id IN ({group})")
     assert _joined(_written(kept, dialect), dialect) == _joined(group, "postgres")

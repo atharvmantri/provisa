@@ -2848,16 +2848,17 @@ def _traced(target_dialect: str, result: str) -> None:
 
 
 class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
-    """A parenthesised join group with no flat form, or beside an outer join, on ClickHouse. It would
-    read a name of the group's (``trips.fare``) as a column of a relation around the statement, and
-    a row with no match as 0 or an empty string."""
+    """A parenthesised join group with no flat form, beside an outer join, or in a FROM with a
+    condition that reads a name from outside its join, on ClickHouse. It would read a name of the
+    group's (``trips.fare``) as a column of a relation around the statement, a name of the row
+    around as one of a relation beside the join, and a row with no match as 0 or an empty string."""
 
     sqlstate = "0A000"  # feature_not_supported
 
     def __init__(self) -> None:
         super().__init__(
             "this parenthesised join has no form on ClickHouse: join each table by inner joins with "
-            "no parentheses"
+            "no parentheses, and qualify each column of an ON by a table that join reads"
         )
 
 

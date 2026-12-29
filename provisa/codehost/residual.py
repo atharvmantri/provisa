@@ -428,16 +428,28 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
             count = skip = None  # a limit that is no literal: none is given
         if isinstance(count, int) and isinstance(skip, int):
             limit = count + skip
-    if any(isinstance(s, exp.Star) for s in select.expressions) or any(
-        isinstance(c, exp.Column) and isinstance(c.this, exp.Star) and c.table in names
-        for c in select.expressions
+    joins = [] if alone else list(tree.find_all(exp.Join))
+    if (
+        any(isinstance(s, exp.Star) for s in select.expressions)
+        or any(
+            isinstance(c, exp.Column)
+            and isinstance(c.this, exp.Star)
+            and (grouped or c.table in names)
+            for c in select.expressions
+        )
+        or any(join.method == "NATURAL" for join in joins)  # by every column both sides have
     ):
         read_columns = declared
     else:
         named = {name for c in tree.find_all(exp.Column) if (name := own(c)) is not None}
         if not alone:
-            # A group's alias, or no name, may qualify a column of a table in the group.
-            named |= {c.name for c in tree.find_all(exp.Column) if grouped or c.table in names}
+            # A joined table's column may be bare, qualified by a group's alias, or a USING's.
+            named |= {
+                c.name
+                for c in tree.find_all(exp.Column)
+                if grouped or not c.table or c.table in names
+            }
+            named |= {key.name for join in joins for key in join.args.get("using") or []}
         read_columns = [c for c in declared if c in named]
     return {"filters": filters, "order_by": order_by, "limit": limit, "columns": read_columns}
 
