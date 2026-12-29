@@ -8469,6 +8469,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 # Enabling a SQL trigger sets it running as its role, so it is the same act
                 # as saving one. Disabling one runs nothing and needs no role.
                 require_trigger_role(info.context["request"], held["role"])
+            if enabled and held["kind"] == "agent":
+                # Enabling an agent trigger sets it acting as its person: the same act as saving
+                # one, on a table their role reads (REQ-2471, review 5).
+                refused = _ops.agent_trigger_table_refusal(info.context["request"], held)
+                if refused is not None:
+                    return refused
             await trigger_repo.set_enabled(conn, task_id, enabled)
         await _ops.reschedule_org_triggers()
 
@@ -8515,9 +8521,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Create a trigger -- on a cron schedule, or (REQ-2054) on a table's change or event --
-        running a webhook, a SQL statement or a command, and register it live (REQ-1003/1004)."""
+        running a webhook, a SQL statement or a command, or starting an agent for the caller
+        (REQ-2471), and register it live (REQ-1003/1004)."""
         require_capability(info, "query_development")  # REQ-1327: a trigger runs a statement
         return await _ops.create_scheduled_task_op(
             info.context["request"],
@@ -8532,6 +8540,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
         )
 
     @strawberry.mutation
@@ -8549,6 +8558,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Give one of the org's triggers a new definition -- checked as a new one is -- and
         register it live; whether it is enabled stays as it was."""
@@ -8566,6 +8576,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
             replace=True,
         )
 

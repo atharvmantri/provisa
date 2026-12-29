@@ -61,6 +61,7 @@ import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
 import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
+import { AgentApproval } from "./AgentApproval";
 import { BackToAgents } from "./BackToAgents";
 import {
   AgentBlocks,
@@ -392,6 +393,7 @@ export function AgentOpen({
                 data-testid="agent-view"
               />
             )}
+            <AgentApproval name={offer.name} busy={busy} />
             {drawnAtOpening && (
               <Button
                 size="xs"
