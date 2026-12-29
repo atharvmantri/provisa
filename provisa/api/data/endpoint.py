@@ -33,7 +33,7 @@ import copy
 import inspect
 import logging
 import time as _time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any, cast
 
 
@@ -1204,9 +1204,9 @@ class _StreamedField:
         from the read's rows (at most the one row a key names, or the aggregate's)."""
         from provisa.cache.parts import ValueRoot
         from provisa.executor.json_encoders import (
-            _encoders,
             graphql_aggregate,
             graphql_field,
+            row_batches,
             single_row_body,
             written_by,
         )
@@ -1214,7 +1214,7 @@ class _StreamedField:
         compiled = self.compiled
         try:
             rows = await self.open()
-            batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
+            batches = row_batches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
             PermissionError,
@@ -1246,21 +1246,26 @@ class _StreamedField:
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
-        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
+        from provisa.executor.json_encoders import (
+            _encoded,
+            _encoders,
+            plan_tuples,
+            row_batches,
+            written_by,
+        )
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
             plan_tuples(compiled.columns, written_by(self.plan)), compiled.result_limit
         )
-        row_batches = _encoders().RowBatches
 
-        def push(batch: list[tuple], kinds: list | None) -> bytes:
+        def push(batch: Sequence[tuple], kinds: list | None) -> bytes:
             return _part_entry(_encoded(lambda: writer.push(row_batches([batch], kinds))))
 
         try:
             rows = await self.open()
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
-            batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
+            batches = cast(AsyncGenerator[Sequence[tuple], None], rows.batches)
             first = await anext(batches, None)
         except (
             HTTPException,
