@@ -984,6 +984,23 @@ async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     ]
 
 
+def canonical_roles(kind: str) -> tuple[str, ...]:
+    """The roles a canonical source of an entity of ``kind`` holds (REQ-2281): its authoritative
+    key for a keyed one, a name or an identifier for a resolved one."""
+    return (KEY_ROLE,) if kind == "keyed" else ("name", "identifier")
+
+
+async def canonical_columns(conn: "Connection", term_id: int, kind: str) -> set[tuple[int, str]]:
+    """The ``(table_id, column_name)`` that can be canonical sources of the entity of ``term_id``
+    now: each confirmed in one of :func:`canonical_roles`."""
+    roles = canonical_roles(kind)
+    return {
+        (g["table_id"], g["column_name"])
+        for g in await _confirmed(conn, term_id)
+        if g["role"] in roles
+    }
+
+
 @once
 async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
     """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the ``(table_id, column_name)`` of

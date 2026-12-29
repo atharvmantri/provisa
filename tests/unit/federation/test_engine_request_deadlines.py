@@ -245,14 +245,17 @@ def test_clickhouse_http_backend_kills_its_writes_query_id() -> None:
 
 
 def test_clickhouse_native_backend_kills_its_query_id() -> None:
-    from provisa.federation.clickhouse_runtime import _NativeBackend
+    from provisa.federation.clickhouse_runtime import MAX_QUERY_SIZE, _NativeBackend
 
     b = _Blocker()
     seen: dict[str, str] = {}
 
     class _Client:
-        def execute(self, sql: str, params: Any, with_column_types: bool, query_id: str) -> Any:
+        def execute(
+            self, sql: str, params: Any, with_column_types: bool, query_id: str, settings: dict
+        ) -> Any:
             seen["qid"] = query_id
+            seen["max_query_size"] = settings["max_query_size"]
             b.block()
 
     be = _NativeBackend.__new__(_NativeBackend)
@@ -266,6 +269,7 @@ def test_clickhouse_native_backend_kills_its_query_id() -> None:
     be._kill = _kill  # type: ignore[method-assign]
     _expect_deadline_cancel(lambda: be.query("SELECT 1"), b)
     assert killed == [seen["qid"]]
+    assert seen["max_query_size"] == str(MAX_QUERY_SIZE)
 
 
 # -- BigQuery ----------------------------------------------------------------------------------
