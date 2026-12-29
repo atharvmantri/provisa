@@ -644,3 +644,26 @@ async def test_a_metric_saved_over_another_column_gives_its_views_that_ones_rule
     assert (await _held(conn, "tops"))["region"] == ([], BOTH)
     assert await _reads(conn, "tops", "last_one", "reader") == "****"
     assert await _reads(conn, "tops", "last_one", "steward") == "abc"
+
+
+async def test_a_golden_record_its_owner_edited_is_given_the_rules_of_a_source_gained(
+    golden_animal,
+):
+    """REQ-1922, REQ-2281: once, and to the columns that source feeds alone."""
+    from provisa.entities import golden, groundings
+
+    conn, adopt = golden_animal
+    await adopt()
+    columns = golden.record_columns("animal", await groundings.entity_sources(conn, "animal"))
+    edited = golden.record_sql("animal", columns) + " AND h.display_name <> 'Rex'"
+    await adopt(edited)
+    await _owner_opens(conn, "golden_animal")
+    await _ground_chip_two(conn)
+    await adopt(edited)
+    held = await _held(conn, "golden_animal")
+    narrowed = {c for c, (_masks, readers) in held.items() if readers == ["steward"]}
+    assert narrowed == {"email_address", "sources"}
+    assert all(masks == [] for masks, _readers in held.values())
+    await _owner_opens(conn, "golden_animal")
+    await adopt(edited)
+    assert set(map(str, (await _held(conn, "golden_animal")).values())) == {str(([], BOTH))}

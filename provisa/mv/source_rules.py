@@ -503,16 +503,21 @@ class _Copier:
     ) -> frozenset[_Column]:
         """Those of ``sources``, what feeds column ``name`` of view ``table_id`` now, that it was
         never given the rules of."""
+        from provisa.entities.served import golden_table
+
         given = self.columns[table_id][name]["rules_from"]["sources"]
         gained = frozenset(s for s in sources if self._address(s) not in given)
         if not gained or self.rows[table_id]["golden_record"] is None:
             return gained
         if await self._golden_origins(table_id) is not None:
             return gained
-        # A golden record its owner has edited: every value of its entity is traced to the one
-        # column that holds them all, as it was before the edit, so that alone is no gain.
-        was, _carried = (await self._traced(table_id, earlier.sql))[name]
-        return gained - was
+        # A golden record its owner has edited: its SQL traces every value of its entity to the one
+        # column that holds them all, as it did before the edit, so that alone is no gain. What
+        # feeds the record's column of this name is told by the entity.
+        entity = self.rows[table_id]["golden_record"]["entity"]
+        traced, _carried = (await self._traced(table_id, earlier.sql))[name]
+        fed, _carried = await self._of_view(golden_table(entity), name)
+        return gained - (traced - fed)
 
     def _given(
         self, column: dict, given: list["SourceMasks"], carried: bool, due: _Due
