@@ -45,6 +45,7 @@ from provisa.core.org_invite import (
 )
 from provisa.core.org_membership import (
     JOINED_VIA_INVITE,
+    clear_auto_join_suppression,
     membership_values,
 )
 from provisa.core.secrets import resolve_secrets
@@ -981,6 +982,8 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
         )
         assert role_rt.model_db is not None
         await seat_redeemed_roles(role_rt.model_db, user_id, role_id)
+        # REQ-1306: an invitation outranks an earlier departure from the org.
+        await clear_auto_join_suppression(admin_db, user_id, invite["org_id"])
         await _record_redeemed(invite["org_id"], pinned_env, user_id)
         # REQ-1599: an invitation is the other way platform_admin is conferred, and a new administrator
         # is owed the sandbox org the same as the claimant is.

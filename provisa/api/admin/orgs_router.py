@@ -32,6 +32,7 @@ from provisa.core.database import Database
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from provisa.api.admin.env_rights import EnvRights
     from provisa.api.org_runtime import OrgRuntime
 from provisa.core import settings_registry as _settings
 from provisa.core.org_ids import is_org_id
@@ -1379,6 +1380,31 @@ async def list_members(org_id: str, request: Request):  # REQ-042, REQ-059, REQ-
     return [{**r, "is_org_admin": r["user_id"] in admin_ids} for r in rows]
 
 
+async def _require_own_member(held: "EnvRights | None", org_id: str, user_id: str) -> None:
+    """403 unless ``user_id`` is a member of ``org_id``, on a deployment of several organizations:
+    being in an org's reach is what lets its administrators read and change an account, so a person
+    comes into one by invitation, their own act (REQ-1305). Memberships alone are read, so an id
+    that names an account and one that names none are answered alike. ``held`` is what the gate
+    returned (``_require_org_admin``): None is the platform administrator's audited grant
+    (REQ-1303) or a deployment with no sign-in, which reach anyone."""
+    from provisa.api.app import state
+
+    if held is None or not state.multitenancy:
+        return
+    members = user_org_memberships.c
+    async with _admin_pool().acquire() as conn:
+        member = await conn.execute_core(
+            select(members.user_id).where(members.user_id == user_id, members.org_id == org_id)
+        )
+        if member.fetchone() is None:
+            raise ApiError(
+                403,
+                "orgs.member_by_invitation",
+                "Only a member of your organization can be chosen here. Invite the person to join "
+                "it first.",
+            )
+
+
 @router.post("/{org_id}/members")
 async def add_member(org_id: str, body: AddMemberBody, request: Request):  # REQ-042, REQ-059
     from provisa.api.admin.invites_router import _require_org_admin
@@ -1386,12 +1412,14 @@ async def add_member(org_id: str, body: AddMemberBody, request: Request):  # REQ
 
     # Onboarding a member is the same authority as offboarding one (remove_member): the org's own
     # org_admin (REQ-1305). The platform admin never edits an org's members (REQ-1327).
-    await _require_org_admin(request, org_id)
+    held = await _require_org_admin(request, org_id)
     pool = _admin_pool()
     async with pool.acquire() as conn:
         exists_result = await conn.execute_core(select(orgs.c.id).where(orgs.c.id == org_id))
         if exists_result.fetchone() is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
+    await _require_own_member(held, org_id, body.user_id)
+    async with pool.acquire() as conn:
         await conn.upsert(
             user_org_memberships,
             membership_values(body.user_id, org_id, JOINED_VIA_ADMIN),
@@ -1575,7 +1603,8 @@ async def lift_suspension(org_id: str, request: Request):  # REQ-2076
 
 @router.post("/{org_id}/admins/{user_id}")
 async def grant_org_admin_role(org_id: str, user_id: str, request: Request):  # REQ-1303, REQ-1308
-    """Grant org_admin in ``org_id``. Org_admin of that org, or platform_admin for any org.
+    """Grant org_admin in ``org_id``: an org_admin of that org to its members, or platform_admin
+    to anyone in any org.
 
     REQ-1303: this is the recovery path when an org's administrators are unreachable — whatever
     verification satisfies the platform_admin that the request is legitimate is a business process
@@ -1587,7 +1616,7 @@ async def grant_org_admin_role(org_id: str, user_id: str, request: Request):  # 
     from provisa.api.admin.invites_router import _require_org_admin_rights
     from provisa.core.org_membership import grant_org_admin, record_admin_action
 
-    await _require_org_admin_rights(request, org_id)  # REQ-1327
+    held = await _require_org_admin_rights(request, org_id)  # REQ-1327
     actor = _caller_user_id(request)
     if actor is not None and actor == user_id:
         raise ApiError(
@@ -1599,6 +1628,7 @@ async def grant_org_admin_role(org_id: str, user_id: str, request: Request):  # 
         exists = await conn.execute_core(select(orgs.c.id).where(orgs.c.id == org_id))
         if exists.fetchone() is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
+    await _require_own_member(held, org_id, user_id)
     model_db = await _org_model_db(org_id)
     await grant_org_admin(_admin_pool(), model_db, user_id, org_id, joined_via=JOINED_VIA_ADMIN)
     from provisa.api.effective_rows import record_people
