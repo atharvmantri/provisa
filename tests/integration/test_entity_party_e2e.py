@@ -643,11 +643,11 @@ def test_a_customer_reaches_its_golden_record_in_sql(party):
 
 
 def test_cypher_follows_the_golden_records_relationships(party):
-    # This model names in snake case, where a label is the part of a name after ``__``
-    # (naming.table_cypher_label), as party__values is Values.
+    # A label is the part of a name after its domain's prefix (naming.table_cypher_label), so
+    # entities__party__golden is PartyGolden.
     for walk in (
-        "(c:Crm:Customers)-[:IS_PARTY_GOLDEN]->(g:Entities:Golden)",
-        "(g:Entities:Golden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c:Crm:Customers)",
+        "(c:Crm:Customers)-[:IS_PARTY_GOLDEN]->(g:Entities:PartyGolden)",
+        "(g:Entities:PartyGolden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c:Crm:Customers)",
     ):
         query = f"MATCH {walk} RETURN g.display_name AS golden, c.name AS name"
         out = _read(party, "steward", "POST", "/data/cypher", json.dumps({"query": query}).encode())
@@ -683,7 +683,7 @@ def test_graphql_follows_the_golden_record_from_the_hub(party):
 
 
 def test_a_reader_of_the_crm_alone_reads_no_gleif_value_through_the_golden_record(party):
-    query = "MATCH (g:Entities:Golden) RETURN g.display_name AS golden, g.aliases AS aliases"
+    query = "MATCH (g:Entities:PartyGolden) RETURN g.display_name AS golden, g.aliases AS aliases"
     out = _read(party, "carla", "POST", "/data/cypher", json.dumps({"query": query}).encode())
     # Each party's name and LEI are GLEIF's; the names crm.customers states are the reader's.
     assert [r["golden"] for r in out["rows"]] == [None, None]
