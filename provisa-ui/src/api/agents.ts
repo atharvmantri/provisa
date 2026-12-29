@@ -361,15 +361,18 @@ export async function fetchAgentDefinitions(): Promise<AgentDefinition[]> {
     .agents;
 }
 
-/** What a definition is sent as: all but its name and address, which the server takes from the
- *  request's own address and refuses in its body. */
-function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | "uri"> {
+type DefinitionBody = Omit<AgentDefinition, "name" | "uri" | "mcpAddress">;
+
+/** What a definition is sent as: all but its name, which the server takes from the request's own
+ *  address, and what the server alone says of it; it refuses either in the body. */
+function definitionBody(agent: AgentDefinition): DefinitionBody {
   const body: Partial<AgentDefinition> = { ...agent };
   delete body.name;
   delete body.uri;
+  delete body.mcpAddress;
   delete body.known;
   delete body.shipped;
-  return body as Omit<AgentDefinition, "name" | "uri">;
+  return body as DefinitionBody;
 }
 
 /** The providers a model step may name: those the organization has set up. */
