@@ -233,6 +233,23 @@ async def test_a_sparql_drop_keeps_the_rows_its_path_does_not_reach(server):
     assert len({b["u"]["value"] for b in bindings}) == 2
 
 
+@pytest.mark.parametrize("hops", [5, 6, 8, 10])
+@pytest.mark.parametrize("func", ["shortestPath", "allShortestPaths"])
+@pytest.mark.parametrize("ends", ["both", "start"])
+async def test_a_longer_hop_limit_is_answered_on_every_engine(server, func, hops, ends):
+    """REQ-348: the search has a step a hop, each read by the later ones. An engine that computes a
+    step again wherever it is read answers a longer limit too."""
+    staff = (await _labels(server))["staff"]
+    far = " AND b.id = 1" if ends == "both" else ""
+    body = await _cypher(
+        server,
+        f"MATCH p = {func}((a:{staff})-[:BOSS*..{hops}]->(b:{staff}))\n"
+        f"WHERE a.id = 3{far}\nRETURN b.name AS boss, length(p) AS hops ORDER BY hops",
+    )
+    reached = [("Ana", 2)] if ends == "both" else [("Ben", 1), ("Ana", 2)]
+    assert [(r["boss"], r["hops"]) for r in body["rows"]] == reached
+
+
 @pytest.mark.parametrize("func", ["shortestPath", "allShortestPaths"])
 async def test_a_path_function_goes_round_a_parameterized_table(server, func):
     labels = await _labels(server)
