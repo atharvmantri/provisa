@@ -572,7 +572,13 @@ async def upsert(
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
         if view_sql:
-            loop = await view_loop(conn, table.table_name, view_sql)
+            loop = await view_loop(
+                conn,
+                table.table_name,
+                view_sql,
+                domain_id=domain_policy.table_domain_id(table.domain_id, table.table_name),
+                schema_name=table.schema_name,
+            )
             if loop:
                 raise ViewLoopRefused(loop)
             await refuse_view_calling_agent(conn, table.table_name, view_sql)  # REQ-2478

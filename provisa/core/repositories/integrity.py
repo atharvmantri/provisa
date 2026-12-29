@@ -77,6 +77,8 @@ class Match(Enum):
     EQUALS = "equals"  # the column holds the object's key
     MEMBER = "member"  # the column holds a JSON list (or, with ``path``, an object holding one)
     MENTIONS = "mentions"  # the column holds SQL text that names the object
+    # The column holds a view's SQL, which reads the table: by its name bare, or in its own domain.
+    READS = "reads"
     MENTIONS_ANY = "mentions_any"  # SQL text that names the object by any of its names
     MASK_TO = "mask_to"  # the column holds a mask list (REQ-2059); an entry's ``to`` names it
     # REQ-2465: the column holds an agent's layout; a block's source, a button's command, or the SQL
@@ -296,7 +298,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("relationships", "source_table_id", "table", "relationship", "id", ends=_ENDS),
     _dep("relationships", "target_table_id", "table", "relationship", "id", ends=_ENDS),
     _dep("relationships", "via_table_id", "table", "relationship", "id", ends=_ENDS),
-    _dep("registered_tables", "view_sql", "table", "table", "id", match=Match.MENTIONS, by="name"),
+    _dep("registered_tables", "view_sql", "table", "table", "id", match=Match.READS, by="read_as"),
     _dep(
         "materialized_views",
         "source_tables",
@@ -531,11 +533,18 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
     only that way (``SUM(orders.amount)``). Text that does not parse raises ``ValueError``: what
     it reads is unknown, and unknown is not "nothing".
     """
+    relations, metric_names = _relations_in_sql(sql)
+    return {name for _, name in relations}, metric_names
+
+
+def _relations_in_sql(sql: str) -> tuple[set[tuple[str, str]], set[str]]:
+    """:func:`names_in_sql`, each relation as the domain (or schema) the text names it in, empty
+    where it is named bare, and its name."""
     try:
         statement = sqlglot.parse_one(sql)
     except SqlglotError as e:
         raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
-    relations: set[str] = set()
+    relations: set[tuple[str, str]] = set()
     metric_names: set[str] = set()
     for table in statement.find_all(exp.Table):
         if not table.name or names_a_cte_in_scope(table):
@@ -543,13 +552,36 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
         if table.db == "metrics":
             metric_names.add(table.name)
         else:
-            relations.add(table.name)
+            relations.add((table.db, table.name))
     relations |= _tables_passed_to_calls(statement)
-    aliases = {t.alias for t in statement.find_all(exp.Table) if t.alias}
+    # A column's qualifier that is a table in FROM, or its alias, is that table, wherever it is.
+    standing = {t.alias_or_name for t in statement.find_all(exp.Table)}
     for column in statement.find_all(exp.Column):
-        if column.table and column.table not in aliases and not _qualified_by_a_cte(column):
-            relations.add(column.table)
+        if column.table and column.table not in standing and not _qualified_by_a_cte(column):
+            relations.add((column.db, column.table))
     return relations, metric_names
+
+
+@dataclass(frozen=True)
+class _ReadAs:
+    """What a view's SQL reads a table as: its registered name, bare or in one of its ``places``.
+    ``entities.party`` is not the table ``party`` of another domain."""
+
+    name: str
+    places: frozenset[str]
+
+    @classmethod
+    def of(cls, name: str, domain_id: str, schema_name: str) -> _ReadAs:
+        from provisa.compiler.naming import domain_to_sql_name  # noqa: PLC0415
+
+        places = (domain_to_sql_name(domain_id), schema_name)
+        return cls(name, frozenset(p.lower() for p in places))
+
+    def read_by(self, relations: set[tuple[str, str]]) -> bool:
+        return any(
+            name == self.name and (not place or place.lower() in self.places)
+            for place, name in relations
+        )
 
 
 def _qualified_by_a_cte(column: exp.Column) -> bool:
@@ -564,12 +596,13 @@ def _qualified_by_a_cte(column: exp.Column) -> bool:
 _TABLE_NAME_LITERAL = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 
 
-def _tables_passed_to_calls(statement: exp.Expr) -> set[str]:
+def _tables_passed_to_calls(statement: exp.Expr) -> set[tuple[str, str]]:
     """REQ-1986: the tables a call in FROM position reads through its arguments. A function that
     takes tables (a code resolver's bridge, codesource/resolver.call_sql) is given each as a string
     naming it, ``'domain.table'``; the view reads those tables as surely as one it selects from.
-    Each string argument written as a table name counts, by the name after its last dot."""
-    passed: set[str] = set()
+    Each string argument written as a table name counts, as what stands before its last dot (its
+    own last part) and the name after it."""
+    passed: set[tuple[str, str]] = set()
     for table in statement.find_all(exp.Table):
         if not isinstance(table.this, exp.Func):
             continue
@@ -579,7 +612,8 @@ def _tables_passed_to_calls(statement: exp.Expr) -> set[str]:
                 and argument.is_string
                 and _TABLE_NAME_LITERAL.fullmatch(argument.this)
             ):
-                passed.add(argument.this.rsplit(".", 1)[-1])
+                before, _, name = argument.this.rpartition(".")
+                passed.add((before.rpartition(".")[2], name))
     return passed
 
 
@@ -595,6 +629,8 @@ def _matches(reference: Reference, value: Any, wanted: Any) -> bool:
         return any(wanted in (entry.get("to") or ()) for entry in value)
     if reference.match is Match.LAYOUT:
         return _in_layout(value, reference.to, wanted)
+    if reference.match is Match.READS:
+        return wanted.read_by(_relations_in_sql(value)[0])
     relations, metric_names = names_in_sql(value)
     if reference.match is Match.MENTIONS_ANY:
         return bool(relations & wanted)
@@ -628,7 +664,7 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     table = metadata.tables[kind.table]
     columns = [table.c[kind.key]] + ([table.c[kind.name]] if kind.name else [])
     if ref.kind == "table":
-        columns += [table.c.schema_name, table.c.alias]
+        columns += [table.c.schema_name, table.c.alias, table.c.domain_id]
     row = (await conn.execute_core(select(*columns).where(table.c[kind.key] == ref.id))).fetchone()
     if row is None:
         raise LookupError(f"no {ref.kind} {ref.id!r}")
@@ -639,6 +675,7 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
         attributes["view_mv_id"] = view_build_id(row[2], row[1])
         attributes["schema_table"] = f"{row[2]}.{row[1]}"
         attributes["names"] = table_names({"table_name": row[1], "alias": row[3]})
+        attributes["read_as"] = _ReadAs.of(row[1], row[4], row[2])
     return attributes
 
 
@@ -1271,9 +1308,12 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
     return await _dependents(conn, live)
 
 
-async def view_loop(conn: "Connection", name: str, view_sql: str) -> list[str]:
-    """The loop saving view ``name`` with ``view_sql`` would close — the view names in reading
-    order, starting and ending at ``name`` — or ``[]`` when it closes none (REQ-1918).
+async def view_loop(
+    conn: "Connection", name: str, view_sql: str, *, domain_id: str, schema_name: str
+) -> list[str]:
+    """The loop saving view ``name`` of ``domain_id`` with ``view_sql`` would close — the view
+    names in reading order, starting and ending at ``name`` — or ``[]`` when it closes none
+    (REQ-1918). A view named as one it reads in another domain does not read itself.
 
     A view that reads itself, directly or through other views, cannot be evaluated, and is the
     one way objects could come to block each other's deletion in a circle; it is refused when the
@@ -1283,36 +1323,41 @@ async def view_loop(conn: "Connection", name: str, view_sql: str) -> list[str]:
     """
     tables = metadata.tables["registered_tables"]
     rows = await conn.execute_core(
-        select(tables.c.table_name, tables.c.view_sql).where(tables.c.view_sql.isnot(None))
+        select(
+            tables.c.table_name, tables.c.domain_id, tables.c.schema_name, tables.c.view_sql
+        ).where(tables.c.view_sql.isnot(None))
     )
-    views = {row[0]: row[1] for row in rows.fetchall() if row[1]}
-    views[name] = view_sql
+    views = {_ReadAs.of(row[0], row[1], row[2]): row[3] for row in rows.fetchall() if row[3]}
+    saved = _ReadAs.of(name, domain_id, schema_name)
+    views[saved] = view_sql
 
-    def reads(view: str) -> list[str]:
+    def reads(view: _ReadAs) -> list[_ReadAs]:
         try:
-            relations, _ = names_in_sql(views[view])
+            relations, _ = _relations_in_sql(views[view])
         except ValueError as e:
-            raise ValueError(f"view {view!r}: {e}") from e
-        return sorted(r for r in relations if r in views)
+            raise ValueError(f"view {view.name!r}: {e}") from e
+        return sorted(
+            (v for v in views if v.read_by(relations)), key=lambda v: (v.name, sorted(v.places))
+        )
 
     path = [name]
-    seen: set[str] = set()
+    seen: set[_ReadAs] = set()
 
-    def walk(view: str) -> list[str]:
+    def walk(view: _ReadAs) -> list[str]:
         for read in reads(view):
-            if read == name:
+            if read == saved:
                 return [*path, name]
             if read in seen:
                 continue
             seen.add(read)
-            path.append(read)
+            path.append(read.name)
             found = walk(read)
             if found:
                 return found
             path.pop()
         return []
 
-    return walk(name)
+    return walk(saved)
 
 
 class ViewCallsAgent(ValueError):

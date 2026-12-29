@@ -247,6 +247,40 @@ async def test_an_adoption_is_refused_by_name(adopting, change, code):
     assert adopting == []
 
 
+async def _register_view(**kw: Any) -> None:
+    async with appmod.state.model_db.acquire() as conn:
+        await table_repo.upsert(conn, _view(**kw))
+
+
+async def test_a_view_may_take_the_name_its_entitys_hub_is_served_under(adopting):
+    """The hub is ``entities.party``, stored under a name of its own: crm holds no party."""
+    hub = served.hub_table("party")
+    await _register_view(
+        domain_id=hub.domain_id,
+        schema_name=hub.schema_name,
+        table_name=hub.table_name,
+        alias=hub.alias,
+    )
+    made = await _adopt({**_BODY, "table_name": "party"})
+    assert (made["domain_id"], made["table_name"]) == ("crm", "party")
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        # Views share one store schema, whatever their domain.
+        {"domain_id": "billing", "table_name": "party"},
+        {"domain_id": "crm", "table_name": "stored_party", "alias": "party"},
+    ],
+)
+async def test_a_name_stored_by_any_view_or_served_in_the_domain_is_refused(adopting, held):
+    await _register_view(**held)
+    with pytest.raises(ApiError) as refused:
+        await _adopt({**_BODY, "table_name": "party"})
+    assert refused.value.code == "entity.golden_name_taken"
+    assert adopting == []
+
+
 async def test_an_entity_with_no_records_yet_is_refused_by_name(adopting, monkeypatch):
     monkeypatch.setattr(
         "provisa.api._entity_tables.entity_store", lambda _state, _reason: _Built(False)

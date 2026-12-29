@@ -681,3 +681,31 @@ def test_a_reader_of_the_crm_alone_reads_no_gleif_value_through_the_golden_recor
     edges = _sparql_edges(party, "carla")
     assert "IS_PARTY_GOLDEN" in edges
     assert "PARTY_GOLDEN_HAS_GLEIF" not in edges
+
+
+# -- A VIEW NAMED AS ITS ENTITY'S HUB IS (last: every test above reads the edges without it) -----
+
+
+def test_a_domain_adopts_the_records_under_the_entitys_own_name(party):
+    """``entities.party`` holds the name in its own domain only. The view reads that hub, not
+    itself, and its relationships are named for its domain, apart from the hub's."""
+    made = _steward(
+        party,
+        "POST",
+        "/admin/entities/party/golden",
+        {"domain_id": "crm", "table_name": "party", "refresh_interval": 900},
+    )
+    assert {(r["source"], r["name"], r["target"]) for r in made["relationships"]} == {
+        ("customers", "IS_CRM_PARTY", "party"),
+        ("gleif", "IS_CRM_PARTY", "party"),
+        ("party", "CRM_PARTY_HAS_CUSTOMER", "customers"),
+        ("party", "CRM_PARTY_HAS_GLEIF", "gleif"),
+        ("party", "HAS_CRM_PARTY", "party"),
+        ("party", "CRM_PARTY_OF", "party"),
+    }
+    rows = _sql(party, "SELECT display_name, lei FROM crm.party ORDER BY display_name")
+    assert [(r["display_name"], r["lei"]) for r in rows] == [
+        ("ALPHABET INC", _ALPHABET_LEI),
+        ("GOOGLE LLC", _GOOGLE_LEI),
+    ]
+    assert len(_hub(party)) == 2
