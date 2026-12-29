@@ -40,7 +40,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
-from provisa.compiler.sql_types import join_operand
+from provisa.compiler.sql_rewrite import join_operand
 from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import build_governance_context, governed_tree
 from tests.sql_text import apply_governance, statement_tree
