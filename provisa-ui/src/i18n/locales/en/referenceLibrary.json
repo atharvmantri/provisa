@@ -88,7 +88,7 @@
     "discardTitle": "Discard this proposed document?",
     "discardConsequence": "\"{{title}}\" is removed and no assistant draws on it.",
     "helpWhat": "A short, chosen set of reference documents (policies, regulations, contracts, processes), added by file or URL. Not a document store.",
-    "helpWho": "Polly answers from it, citing passages. AI agents connected through Provisa's MCP server search it (search_reference_library). Find terms reads it to propose glossary terms and definitions.",
+    "helpWho": "Polly answers from it, citing passages. AI clients connected through Provisa's MCP server search it (search_reference_library). Find terms reads it to propose glossary terms and definitions.",
     "helpSees": "An assistant acting for a role draws only on kept documents in domains the role reads, plus whole-organization ones.",
     "helpEmbedding": "Each domain's sections are embedded by the organization's embedding model, like any natural-language column, and searched by meaning; they are embedded again on their own when that model changes.",
     "reviewsDueOnly": "Reviews due",
