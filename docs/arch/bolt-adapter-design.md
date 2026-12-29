@@ -8,21 +8,64 @@ The evidence tags are that page's: `[code]` read in this tree, `[measured]` run 
 
 **Build the small form, on one execute interface that names no engine.** Python keeps the socket, the sign-in and the session. For a kept read it hands the core the RUN message as it came. The core finds the plan, binds, runs and encodes with the GIL released, and gives back a result that PULL and DISCARD take bytes from. Python governs nothing, routes nothing, looks no one up and touches no row.
 
-MEASURED_TABLE
+| One worker, a one-row read by key `[measured]` | Connections | Reads a second | CPU a read | Half within | 99 of 100 within |
+|---|---|---|---|---|---|
+| Today | 1 | 960 | 1.02 ms | 0.98 ms | 1.9 ms |
+| | 8 | 830 | 1.24 ms | 8.4 ms | 30 ms |
+| | 64 | 810 | 1.29 ms | 81 ms | 119 ms |
+| **Small form, stood in for** | 1 | 3,110 | 0.17 ms | 0.31 ms | 0.55 ms |
+| | 8 | 13,900 | 0.21 ms | 0.54 ms | 1.2 ms |
+| | 64 | **14,300** | **0.23 ms** | 4.1 ms | 11 ms |
 
-If job 6 finds more than 1 ms of processor time a read at 64 busy connections, job 7 follows: Rust reads the socket itself between Python's messages (section 9). Everything built before it is used unchanged.
+REQ-2404 allows 1 ms of processor time a request. Today's path misses it at every count of connections, and adding connections adds no reads: one processor is full. The small form leaves room for what its stand-in lacks.
+
+If job 7 finds more than 1 ms of processor time a read at 64 busy connections, job 8 follows: Rust reads the socket itself between Python's messages (section 9). Everything built before it is used unchanged.
 
 ## 2. What was measured
 
-MEASURED_TEXT
+The real application, one worker, unsecured, with an embedded PostgreSQL, on a 12-processor Apple M3 Pro shared with other jobs and with the clients. One run of each. **Compare figures within a table only**: the pgwire page's come from a Linux server, where its small form took 0.48 ms at 64 connections.
+
+The small form was stood in for. The core is a call that waits 0.1 ms and computes for about 0.1 ms with the GIL released. It chooses no grant, reads no message and queues no record, and an unsecured connection has no stamps for `_admitted` to compare. Its figures are a floor for the processor time and a ceiling for the rate. At 14,300 reads a second the GIL is held for at most 0.07 ms a read.
+
+The full form does not exist either. Its nearest relative, the same read kept over HTTP, took 0.12 ms of processor time on one connection in the same run.
+
+### Where a read's time goes today
+
+One connection, by stage `[measured]`. A signed-in session adds database reads that are not in it, such as the one for suspended tokens (section 4).
+
+| Stage | Two values | A node |
+|---|---|---|
+| The graph session, opened and closed | 0.26 ms | 0.27 ms |
+| Run on the source | 0.20 | 0.22 |
+| Govern and route | 0.19 | 0.23 |
+| The rest of `_execute_cypher` | 0.14 | 0.13 |
+| The rest of `handle_run` | 0.11 | 0.11 |
+| Node numbers | under 0.01 | 0.59 |
+| Rows as Python values, packing, framing | 0.03 | 0.05 |
+| All else: decode, admission, the kept translation, PULL | 0.06 | 0.06 |
+| **Total** | **0.99** | **1.66** |
+
+A node costs more because its number is asked of the control plane on each read. For one row the encoder is 3% of the time, so most of the gain on a small read is the kept plan's.
+
+An answer of 100 nodes, the default row limit, spends 1.1 ms on Python values, 1.0 ms on numbers and 0.9 ms on packing and framing: 30 µs a row. Those three are the most jobs 1 and 4 can save on a large answer. The Rust one is not written, so what it takes itself is job 1's to measure.
 
 ### What clients send
 
-MEASURED_CLIENTS
+The neo4j Python driver 6.2, recorded at the server `[measured]`:
 
-No recording from these clients can say how often a customer repeats a read, or how often with other values. They run our scripts. What their traffic does show is which messages surround a read, and that a driver sends parameters apart from the text.
+| Call | Messages for each read |
+|---|---|
+| `session.run` | RUN, PULL 1000 |
+| `execute_read`, `driver.execute_query` | BEGIN, RUN, PULL 1000, COMMIT |
+| Any, on `neo4j://` | ROUTE, GOODBYE. The driver gives up: "Unable to retrieve routing information" |
 
-A read whose values are parameters repeats exactly, so it needs nothing from the plan-per-shape work. A value written in the text makes another read of each value, in the core as in the Cypher front. Python finds the translation of the shape for it and binds the value, then governs and routes as for any read `[code]`. The core lifts none, so those reads stay on Python's path until the values are lifted for every front. Drivers and object mappers send parameters. Text typed in a browser or built by a language model carries its values.
+The text was the same bytes each time, with the values in the parameters. `extra` held only the last bookmark. The driver sent no catalog query of its own. The JavaScript driver's test calls `session.run` too `[code]`, but it was not recorded.
+
+`neo4j://` fails because `handle_route` answers a table with no router in it, and names `localhost:17687` whatever the listener's address is `[code]`. That is a defect of its own, outside this design. Until it is fixed only `bolt://` clients gain.
+
+These calls are our own scripts, so they cannot say how often a customer repeats a read, or with which values. They show which messages surround one, and that a driver sends parameters apart from the text.
+
+A read whose values are parameters repeats exactly, so it needs nothing from the plan-per-shape work. A value written in the text makes another read of each value, in the core as in the Cypher front. Python finds the translation of the shape for it and binds the value, then governs and routes as for any read `[code]`. The core lifts none, so each new value is Python's once. That is where `plan-per-shape-fix-3` and the `fc-*` jobs count: they make a read's first answer cheaper. A read sent again does not rest on them.
 
 ## 3. One execute interface
 
@@ -36,10 +79,11 @@ The Bolt front hands a kept statement to `core::source` and does not know what r
 The second arm is the obstacle. Its parts are text already encoded, so each engine needs an encoder for each front. `[design]`:
 
 - **`Statements` gives rows.** A part is `Rows`: libpq's result, an Arrow batch, MySQL's raw result or SQLite's cells. The front's `Writing` takes `Rows`. `Run` becomes one `Arc<dyn Statements>` with `start(values, until)`, `cancel` and `closed`.
+- **Text parts stay for Python's lines.** Oracle's and SQL Server's drivers give Python rows, and so does DuckDB's line for a REAL or a nanosecond time. GraphQL goes on writing those as it does. No other front takes a text part, so a read that has one is Python's there.
 - **One reader of cells.** The JSON crate already turns libpq, Arrow and MySQL values into its cell type `P` `[code]`. That reader moves to where both encoders use it, and SQLite's cells join it.
 - **One choice of what runs a plan.** GraphQL's `_kept_field` holds it today. It moves to `kept_reads.run_of(plan, state)`, which every front calls.
 
-An engine then needs one `Statements`, and every front has it. A front needs one `Writing`, and it has every engine.
+An engine then needs one `Statements` in Rust, and every front has it. A front needs one `Writing`, and it has every engine.
 
 ### Fronts by engines, today `[code]`
 
@@ -50,27 +94,33 @@ An engine then needs one `Statements`, and every front has it. A front needs one
 | GraphQL | Rust | Rust | Rust | Line | Line. DuckDB's call and the encoder are Rust | |
 | SQL, Cypher, SPARQL, REST, JSON:API, OData over HTTP | Rust | | | | | |
 | pgwire | Python, from a kept plan | | Python, from a kept plan | Python, from a kept plan | | |
-| **Bolt, after this design** | **Rust** | **Rust** | | | **Rust** | |
+| **Bolt, after `adapter-bolt`** | **Rust** | **Rust** | | | **Rust** | |
 | Flight SQL, gRPC, MCP | | | | | | |
 
 What each empty cell needs `[design]`:
 
 | Cell | Needs |
 |---|---|
-| Any HTTP front on an engine GraphQL has | The interface above, its `_check_plan` widened to `check_route`, and its answers compared with Python's on that engine |
-| SQLite file, on Bolt | The same. `sqliteexec` is there |
-| MySQL source, on any front | A `Statements` over `mysqlexec`, whose pool Python calls today |
-| Oracle, SQL Server source | A driver in Rust, or the line kept |
-| Trino, ClickHouse, the warehouses | An execute part in `rust/ops` for each, and its backend's `keeps` |
+| PostgreSQL engine, any HTTP front | `_check_plan` widened to `check_route`. The connections are lent already |
+| DuckDB, any front | The table below: `kept-reads-on-duckdb` |
+| SQLite file, MySQL family | `sqliteexec` for every front, and a `Statements` over `mysqlexec`, whose pool Python calls today: `kept-reads-on-sqlite-and-mysql` |
+| Trino | A client of its statement protocol in `rust/ops`: `kept-reads-on-trino` |
+| ClickHouse, the warehouses, Oracle, SQL Server | A driver in Rust for each: `kept-reads-on-clickhouse-and-the-rest` |
+| pgwire | `pgwire-core-call` and `pgwire-handlers` |
 | Flight SQL, gRPC, MCP | A front of their own |
 
-**DuckDB without the line.** `rust/duckdb_driver.rs` runs in the DuckDB library Python loaded, and its functions are exported in C `[code]`. The core takes their addresses once and calls them itself: lend, run, read the Arrow stream, interrupt, give back. Four things Python does around that call move with it:
+Each cell is filled when its answers equal Python's on that engine, for a full, a restricted and a masked role.
+
+**DuckDB without the line.** `rust/duckdb_driver.rs` runs in the DuckDB library Python loaded, and its functions are exported in C `[code]`. The core takes their addresses once and calls them itself: lend, run, read the Arrow stream, interrupt, give back. What Python does around that call moves with it:
 
 | Python's part today | In the core |
 |---|---|
 | The catalog gate, held for reading while a result is open | `Pool` gets `pause`, `let_go` and `resume`, as `sqliteexec::File` has. A write that moves an attachment waits for the lent connections |
 | A source that is not attached, or a live relation | Not kept. An attachment that goes ends the reads of its source, as `end_sources` does |
-| The first description of a statement, for its declared types | Taken when the read is kept |
+| The first description of a statement, for its declared types, and the comparison of each answer's schema with it | Taken when the read is kept, compared on each run. Another shape is Python's |
+| A REAL or a nanosecond time, written from Python rows today (`written_as_its_rows`) | The reader of cells spells them as Python does, or the read is not kept |
+| `refuse_moved`, asked before the statement and at its first batch | `end_sources` ends the read. The first batch is sent only if the read is still current |
+| A failure in DuckDB's words | Given back unsent, and Python words it (`source_errors`) |
 | A statement in a session's own time zone, or a ClickHouse read over HTTP | Not kept |
 
 ## 4. Who owns what
@@ -90,14 +140,14 @@ What one connection keeps, and what it means for a kept read `[code]`:
 | FAILED | RUN and PULL are ignored before the core is asked |
 | The protocol version | Given to the encoder |
 
-**The grant** `[design]`. Python resolves a RUN's `db` to an org, an environment, a role and whether the operations domains are in reach. That is work for each RUN today, some of it in the database. The session keeps the outcome by the `db` string, once Python's path has served a RUN under it. A grant is used while `Standing` holds and is dropped with the sign-in: at LOGON, LOGOFF, a renewed sign-in, and `CREATE` or `DROP DATABASE`. Its role is the resolved one, a meta-role included.
+**The grant** `[design]`. Python resolves a RUN's `db` to an org, an environment, a role and whether the operations domains are in reach. That is work for each RUN today, some of it in the database. The session keeps the outcome by the `db` string, an absent one included, once Python's path has served a RUN under it. A grant is used while `Standing` holds and is dropped with the sign-in: at LOGON, LOGOFF, a renewed sign-in, and `CREATE` or `DROP DATABASE`. Its role is the resolved one, a meta-role included. A database the principal created is no grant: another connection may drop it, so its name is resolved each time.
 
-The suspension of token access is read from the database on each RUN today. It is a column of `user_org_memberships`, whose changes move the access stamp `[code]`, so `Standing` covers it and the kept path does not ask again.
+The suspension of token access is read from the database on each RUN today. It is a column of `user_org_memberships`, whose changes move the access stamp `[code]`, so `Standing` covers it and the kept path does not ask again. The member orgs of a multi-tenant deployment are the same table.
 
 ## 5. A read's way through
 
-1. **RUN.** Python reads the tag and leaves the message packed. It checks `_admitted` and finds the grant. One call hands the core the grant, the message, the time left and a `Stop`.
-2. **The core** reads the text, the parameters and the `extra` map. It finds the plan under `Stage::Bolt`, by the text, the shape of the parameters, the role and the reach of the operations domains. It binds, runs, reads the first batch and encodes it.
+1. **RUN.** Python reads the tag and leaves the message packed. It checks `_admitted`, and calls `_hold_to_reach` with the roles of the grants it holds. One call hands the core those grants, the database BEGIN named, the message, the time left and a `Stop`.
+2. **The core** reads the text, the parameters and the `extra` map, and chooses the grant by its `db`, else by BEGIN's. With no grant the RUN is Python's. It finds the plan under `Stage::Bolt`, by the text, the shape of the parameters, the role and the reach of the operations domains. It binds, runs, reads the first batch and encodes it.
 3. **SUCCESS.** The core gives the field names and any warnings. Python adds `t_first`, the `qid` and the licence notice, and moves the state.
 4. **PULL n, DISCARD n.** Python keeps `may_pull`, `_hold_to_reach` and `results_ended`, which are comparisons in memory. Then `result.take(n)` gives the RECORD bytes and whether more is left. Python writes them, with the closing SUCCESS and its bookmark.
 
@@ -105,15 +155,17 @@ The statement runs at RUN, as now, so a failure answers RUN, and the fields are 
 
 **Parameters.** PackStream says each value's type. Whole numbers, floats, booleans, text, nulls and lists of one of them are bound, where the translation puts them in a comparison. Temporal values, points, bytes and maps stay in the key by value until a test shows the binder and Python's path agree on each.
 
-**Rows left over.** Each result holds one encoded batch with the end of every row, so `take(n)` cuts between rows and `has_more` is known. It asks the source for the next batch when the held one runs out. That is the cursor `cypher-bolt-streams` gives Python's path, with the same limit of one batch ahead. The session holds either kind behind the same `take(n)`. A result keeps its connection to the source while rows are left, as Python's cursor does.
+**Row limits.** An answer that reaches the role's limit is Python's over HTTP. The default is 100 rows, which a `MATCH (n) RETURN n` reaches on any larger table, and it would run twice each time. On Bolt the core cuts the rows and reports the cut, and the last SUCCESS carries the notification Python's path gives. The operator's delivery threshold does not redirect Bolt (REQ-1224, amended 2026-12-29) and is no bound here.
 
-**Transactions, bookmarks, routing, RESET.** `BEGIN`, `COMMIT`, `ROLLBACK`, `ROUTE`, `TELEMETRY`, `LOGON` and `LOGOFF` stay Python's handlers. None reads a table. A bookmark is met when it is given, so `bookmarks` in `extra` changes nothing. RESET, a commit, a rollback and a closed connection drop the session's results. The drop cancels a statement still running and gives its connection back.
+**Rows left over.** Each result holds one encoded batch with the end of every row, so `take(n)` cuts between rows and `has_more` is known. It asks the source for the next batch when the held one runs out. `cypher-bolt-streams` comes after this and gives Python's path the same: the session then holds either kind behind one `take(n)`. Until then Python's answers are held whole, as now. A result keeps its connection to the source while rows are left, as Python's cursor does.
+
+**Transactions, bookmarks, routing, RESET.** `BEGIN`, `COMMIT`, `ROLLBACK`, `ROUTE` (apart from its defect, section 2), `TELEMETRY`, `LOGON` and `LOGOFF` stay Python's handlers. None reads a table. A bookmark is met when it is given, so `bookmarks` in `extra` changes nothing. RESET, a commit, a rollback and a closed connection drop the session's results. The drop cancels a statement still running and gives its connection back.
 
 ### Node and relationship numbers
 
 A node is sent by its registered number. The HTTP front keeps up to 100,000 of each kind in the core and gives up an answer that needs another. A graph client browses nodes it has not seen, so on Bolt that would run many reads twice.
 
-The core instead reads the batch, collects the identities it has no number for, and gives them back with the rows still held. Python registers them in one call, as `node_numbers` and `register_node_ids` do now, and hands the numbers in. The core then encodes. No statement runs twice, and a batch whose numbers are known never enters Python.
+The core instead reads the batch, collects what it has no number for, and gives that back with the rows still held: of a node its identity, label and properties, of a relationship its identity, type and properties. That is what `register_node_ids` and `register_rel_ids` write to the control plane. Python registers them in one call and hands the numbers in. The core then encodes. No statement runs twice, and a batch whose numbers are known never enters Python. Past the 100,000 the core holds, an answer asks Python for the rest, as every answer does today. As over HTTP, a known node whose properties changed is not written again until Python answers one.
 
 ### When the core does not serve it
 
@@ -124,7 +176,7 @@ It says "Python's" before the client has been sent anything. Python unpacks the 
 | Writes, `CALL`, `SHOW`, `CREATE` and `DROP DATABASE`, metric and command calls, a browser's own probes, a full-text listing | Not one read of the model |
 | `tx_metadata` with a `provisa_redirect` entry | Delivered elsewhere |
 | `// @provisa cache=true` | The response cache's answer. A later job, as the HTTP front serves it |
-| What the Cypher front leaves to Python for its plan, and what `kept_reads.check_deployment` and `check_org` refuse | The same reasons |
+| What the Cypher front leaves to Python for its plan, except what only its JSON writer has no form for (a duration, a zoned date-time, a point, a map or mixed list), and what `kept_reads.check_deployment` and `check_org` refuse | The same reasons |
 
 Whether a text is one of the first row's is decided once, when it is kept.
 
@@ -150,19 +202,18 @@ What the Cypher front checks on each request, on Bolt:
 
 ## 7. The encoder
 
-`rust/encoders/packstream`, a crate that builds without Python. It encodes every Bolt answer. A read Python runs gives it the same `Rows` through a Python binding, and `packstream.py` keeps only the reading of messages.
+`rust/encoders/packstream`, a crate that builds without Python. It encodes every Bolt answer. A read Python runs reaches it through a Python binding, and `packstream.py` keeps the reading of messages and the small maps of SUCCESS and FAILURE.
 
 The input is the engine's batches as cells (section 3), and for each column what it holds: a value, a node, a relationship, a path, or a list or map of them. `graph.rs` reads those shapes out of a cell today and writes JSON. The reading is split from the writing and both encoders use it.
 
 The output is RECORD messages in chunks of at most 16,384 bytes. A whole batch goes in one buffer, with the end of each row noted. Identities are read from the whole batch first (section 5).
 
 - **Versions.** 5.1, 5.3 and 5.4 have one form. `packstream.py` writes that form to a 4.4 client too `[code]`. In 4.4 a node has three fields, a relationship five, and a date-time counts local seconds under another tag. The encoder takes the version and writes 4.4 its own form. This is the one place where its bytes differ from today's.
-- **A whole number past 64 bits** is answered as `bolt-large-int-pack` settles it.
 - **Proof.** Every shape and scalar at random, through both encoders, the bytes compared. Then the existing Bolt tests.
 
 ## 8. Warnings, audit and metering
 
-**Notifications** are in RUN's SUCCESS. The core gives its warnings with the fields. A cut at the row limit found later goes in the last PULL's SUCCESS, where `cypher-bolt-streams` puts Python's.
+**Notifications** are in RUN's SUCCESS. The core gives its warnings with the fields. What is known only later, a cut at the row limit, goes in the last PULL's SUCCESS.
 
 **Audit.** The core's `record` queues the record Python would write, under surface `bolt`, with the text as sent. It is queued when the result ends: its last row, a DISCARD, or the session dropping it. The Guaranteed level keeps no read.
 
@@ -180,7 +231,7 @@ The core call, the results, the encoder and the kept reads are the small form's,
 
 | Asked on 2026-12-14 | Answer | Section |
 |---|---|---|
-| CPU and rate of both forms at many connections, the hold on the GIL, a worker's ceiling | MEASURED_Q1 | 1, 2 |
+| CPU and rate of both forms at many connections, the hold on the GIL, a worker's ceiling | 0.23 ms and 14,300 reads a second at 64 connections, against 1.29 ms and 810 today. The full form is about 0.12 ms. The GIL is held for at most 0.07 ms, and the ceiling is the rate given | 1, 2 |
 | Which session state rules a read out | A graph session that holds something or is not known to be empty, an environment other than production, a redirect in `tx_metadata`. A transaction that has written does not. Bolt has no temporary tables or session settings of SQL's kind. A result read in parts is served | 4, 5 |
 | Whether libpq's values can be copied | Text can, after its PackStream length. Whole numbers, floats and temporal values are binary in PackStream and are converted | 7 |
 | Whether the full form reuses the small one's call and encoder | Yes, unchanged | 9 |
@@ -191,14 +242,15 @@ Each job lands by itself on main.
 
 | | Job | Depends on | Size |
 |---|---|---|---|
-| 1 | **Encoder.** `rust/encoders/packstream` with its Python binding, used for every Bolt answer. Measured alone, before and after, at 1 row and 1,000,000 | `cypher-bolt-streams`, `bolt-large-int-pack` | 1 job |
-| 2 | **Execute interface.** `Rows` out of `Statements`, one cell reader, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
-| 3 | **The call from a thread.** A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`. Written for pgwire and Bolt alike. This is `pgwire-core-call`, or takes its place if that has not started | 2 | 1 job |
-| 4 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grant, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 1, 3 | 1 job, the largest |
-| 5 | **DuckDB.** `Statements` over the exported functions, with the gate. Job 4's comparison on DuckDB. GraphQL leaves the line with it | 2, 4 | 1 job |
-| 6 | **Measure and prove.** The table of section 1 on the build, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 4, 5 | 1 job |
-| 7 | **Rust reads the socket** (section 9), only if job 6 misses the line | 6 | 1 to 2 jobs |
+| 1 | **Encoder.** `rust/encoders/packstream` and its Python binding, on one reader of cells and graph shapes shared with JSON. It replaces `pack_message` for every RECORD. Measured alone, before and after, at 1 row and 1,000,000 | nothing | 1 job |
+| 2 | **Execute interface.** `Rows` out of `Statements`, one `Run`, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
+| 3 | **The call from a thread.** A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
+| 4 | **Python's path feeds batches.** `_execute_cypher` hands the encoder the engine's batches and the numbers, in place of `assemble_rows` and dictionaries | 1 | 1 job |
+| 5 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
+| 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |
+| 7 | **Measure and prove.** The table of section 1 on the build, signed in, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 6 | 1 job |
+| 8 | **Rust reads the socket** (section 9), only if job 7 misses the line | 7 | 1 to 2 jobs |
 
-Jobs 1 and 2 can run at once. Job 4 edits the parts of `session.py` that `cypher-bolt-streams` edits, so it starts after that lands. After job 5, SQLite and MySQL for Bolt and the HTTP fronts are jobs of their own, then one for each further engine.
+Jobs 1 and 2 can start today, at once: the first owns the encoder crates, the second `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
 
-**Jobs 1 to 6 should take three days, and six at most**, counted from the landing of `cypher-bolt-streams`. The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 7 would add one to two days.
+**Jobs 1 to 7 should take three to four days, and seven at most.** The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 8 would add one to two days.
