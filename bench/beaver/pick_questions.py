@@ -53,14 +53,16 @@ def pick(questions: list[dict], why_not: Callable[[dict], str | None]) -> dict[s
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--beaver", type=Path, required=True)
-    beaver = parser.parse_args().beaver.resolve()
+    parser.add_argument("--dataset", choices=DATASETS, action="append", help="default: all four")
+    args = parser.parse_args()
+    beaver = args.beaver.resolve()
     sys.path.insert(0, str(beaver / "eval"))
     from dotenv import load_dotenv
     from utils.ex_acc import execute_sql_with_timeout, get_mysql_credentials
 
     load_dotenv(beaver / ".env")
     picked = {}
-    for dataset in DATASETS:
+    for dataset in args.dataset or DATASETS:
         creds = get_mysql_credentials(dataset)
 
         def why_not(q: dict, creds: Any = creds) -> str | None:

@@ -210,7 +210,11 @@ def main() -> int:
             engine="duckdb",
             config=str(config),
             control_plane="own",
-            env={"PROVISA_MCP_PORT": str(mcp_port)},
+            # The derived model is built with no AI: its server is given no key to call one with.
+            env={"PROVISA_MCP_PORT": str(mcp_port)}
+            | (
+                {"ANTHROPIC_API_KEY": "", "OPENROUTER_API_KEY": ""} if args.arm == "derived" else {}
+            ),
         )
         server.start()
         try:
