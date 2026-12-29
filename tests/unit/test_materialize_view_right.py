@@ -32,6 +32,7 @@ from provisa.api.admin.types import ColumnInput, TableInput
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import creation_requests, domains, registered_tables, sources
+from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from tests.unit.table_version import as_read
 from tests.unit.test_table_save_atomic import _served, plane  # noqa: F401 -- fixtures
 
@@ -53,7 +54,12 @@ def _role(*capabilities: str, domains: tuple[str, ...] = ("*",)) -> dict:
     }
 
 
+#: Every right of an organization but the one under test.
+_ALL_BUT = sorted({c.value for c in Capability} - PLATFORM_RIGHTS - {"materialize_view"})
+
 ROLES = {
+    "editor": _role(*_ALL_BUT),
+    "asker": _role("query_development", "materialize_view"),
     "developer": _role("create_view"),
     "sales_developer": _role("create_view", domains=("sales",)),
     "requester": _role("query_development"),
@@ -187,7 +193,12 @@ async def test_a_view_created_materialized_without_the_right_is_a_request(org):
     assert await _stored(org) is None
     row = await _waiting(org, "create", ["sales"])
     # Those who hold the right in the domains it asks, and no holder of approve_view alone.
-    assert sorted(row["addressed_roles"]) == ["materializer", "org_admin", "sales_materializer"]
+    assert sorted(row["addressed_roles"]) == [
+        "asker",
+        "materializer",
+        "org_admin",
+        "sales_materializer",
+    ]
 
 
 async def test_a_holder_of_the_right_creates_it(org):
@@ -556,6 +567,7 @@ async def test_the_forms_are_told_as_the_save_answers(org):
         ("sales_materializer", SQL, False),
         ("sales_materializer", over, True),
         ("org_admin", over, False),
+        ("asker", SQL, True),  # may materialize it, but not author it (REQ-1327)
     ):
         said = await ask(_as(role), domain_id="sales", view_sql=sql)  # pyright: ignore
         saved = await _register(
@@ -573,19 +585,211 @@ async def test_the_admin_mutation_that_carries_out_a_request_asks_the_right_too(
     assert await _stored(org) is None
 
 
-async def test_a_command_that_materializes_a_view_says_it_was_queued(org):
-    """provisa.update_view and provisa.update_table save as the form does and answer the request."""
-    from provisa.api.table_commands import _answered
+async def _command(monkeypatch, command: Any, role: str, **args: Any) -> dict:
+    """The one row a built-in command answers ``role``."""
 
-    await _register("developer")
-    result = await _update(org, "developer", materialize=True)
+    async def _caller(_state, _role):
+        return _as(role).context["request"]
+
+    monkeypatch.setattr("provisa.api.data_change_commands.caller_request", _caller)
+    [row] = await command(args, appmod.state, role)
+    return row
+
+
+async def test_the_table_commands_ask_the_right(org, monkeypatch):
+    """provisa.register_table and provisa.update_table save as the form does and answer the
+    request."""
+    import json
+
+    from provisa.api import table_commands
+
     address = {"source_id": DERIVED_SOURCE_ID, "schema_name": "views", "table_name": "v_orders"}
-    [row] = _answered(result, address, "updated")
-    assert (row["status"], row["code"]) == ("queued", "schema.creation_request_queued")
+    columns = json.dumps([{"name": "id", "dataType": "integer", "visibleTo": []}])
+    made = await _command(
+        monkeypatch,
+        table_commands.register_table,
+        "editor",
+        **address,
+        domain_id="sales",
+        columns=columns,
+        settings=json.dumps({"viewSql": "SELECT id FROM sales.orders", "materialize": True}),
+    )
+    assert (made["status"], made["code"]) == ("queued", QUEUED)
+    assert await _stored(org) is None
+    await _waiting(org, "create", ["sales"])
 
 
-async def test_a_proposal_from_chat_is_the_same_kind_of_request(org):
+async def test_updating_a_table_by_command_asks_the_right(org, monkeypatch):
+    import json
+
+    from provisa.api import table_commands
+
+    await _register("editor")
+    changed = await _command(
+        monkeypatch,
+        table_commands.update_table,
+        "editor",
+        source_id=DERIVED_SOURCE_ID,
+        schema_name="views",
+        table_name="v_orders",
+        domain_id=None,
+        columns=None,
+        settings=json.dumps({"materialize": True}),
+    )
+    assert (changed["status"], changed["code"]) == ("queued", QUEUED)
+    assert not (await _stored(org))["materialize"]
+    await _waiting(org, "materialize", ["sales"])
+
+
+async def test_updating_a_view_by_command_asks_the_right(org, monkeypatch):
+    from provisa.api import view_commands
+
+    await _register("org_admin", materialize=True)
+    changed = await _command(
+        monkeypatch,
+        view_commands.update_view,
+        "editor",
+        name="v_orders",
+        domain=None,
+        sql=SQL + " WHERE id = 1",
+        description=None,
+        columns=None,
+    )
+    assert (changed["status"], changed["code"]) == ("queued", QUEUED)
+    assert (await _stored(org))["view_sql"] == SQL
+    await _waiting(org, "query", ["sales"])
+
+
+def _proposed() -> dict:
     from provisa.api.admin.schema_common import request_payload
 
-    for kw, kind in (({"materialize": True}, "materialized_view"), ({}, "view")):
-        assert _right().request_type_of("table", request_payload(_view(**kw))) == kind
+    return request_payload(_view(materialize=True))
+
+
+async def test_a_proposal_from_chat_is_the_same_kind_of_request(org, monkeypatch):
+    """propose_table queues it; register_table_now, for one who authors views, queues it too."""
+    from provisa.api.mcp import tools
+
+    monkeypatch.setattr(appmod.state, "contexts", dict.fromkeys(ROLES, object()), raising=False)
+    request = _as("requester").context["request"]
+    asked = await tools.propose_table(
+        appmod.state, "requester", _proposed(), "needed", request=request
+    )
+    assert asked["status"] == "pending" and "materialize_view" in asked["message"]
+    await _waiting(org, "create", ["sales"])
+    assert await _stored(org) is None
+
+
+async def test_registering_from_chat_asks_the_right(org, monkeypatch):
+    from provisa.api.mcp import tools
+
+    monkeypatch.setattr(appmod.state, "contexts", dict.fromkeys(ROLES, object()), raising=False)
+    request = _as("developer").context["request"]
+    offered = await tools.propose_table(
+        appmod.state, "developer", _proposed(), "needed", request=request
+    )
+    assert (offered["status"], offered["capability"]) == ("confirm_required", "create_view")
+    made = await tools.register_table_now(
+        appmod.state, "developer", _proposed(), "needed", request=request
+    )
+    assert made["code"] == QUEUED
+    assert await _stored(org) is None
+    await _waiting(org, "create", ["sales"])
+
+
+async def test_applying_an_import_asks_the_right(org):
+    """The import route itself: refused by name, nothing applied and nothing queued."""
+    import yaml
+
+    from provisa.api.admin import import_router
+
+    body = import_router.ImportApplyRequest(config_yaml=yaml.dump(_config(materialize=True)))
+    with pytest.raises(ApiError) as refused:
+        await import_router.apply_import(body, _as("editor").context["request"])
+    assert (refused.value.status_code, refused.value.code) == (
+        403,
+        "import.materialize_view_required",
+    )
+    assert await _stored(org, "v_new") is None and await _requests(org) == []
+
+
+async def test_uploading_a_configuration_asks_the_right(org, monkeypatch, tmp_path):
+    """The configuration route itself: refused before the file or the model is written."""
+    import yaml
+
+    from provisa.api.admin import settings_router
+
+    kept = tmp_path / "provisa.yaml"
+    kept.write_text("sources: []\n")
+    monkeypatch.setattr(settings_router, "config_path", lambda: kept)
+    monkeypatch.setattr(settings_router, "read_config", lambda: {})
+    # Whose upload it is belongs to the deployment's administrators; the right is asked of them too.
+    monkeypatch.setattr(settings_router, "require_deployment_settings", lambda _request: None)
+    request = _as("editor").context["request"]
+
+    async def _body() -> bytes:
+        return yaml.dump(_config(materialize=True)).encode()
+
+    request.body = _body
+    with pytest.raises(ApiError) as refused:
+        await settings_router.upload_config(request)
+    assert (refused.value.status_code, refused.value.code) == (
+        403,
+        "config.materialize_view_required",
+    )
+    assert kept.read_text() == "sources: []\n"
+    assert await _stored(org, "v_new") is None
+
+
+@pytest.mark.parametrize("way", ["admin", "chat"])
+async def test_changing_a_metric_a_materialized_view_is_made_of_asks_the_right(
+    org, monkeypatch, way
+):
+    """The metric's save through each way in: refused, and neither metric nor view changes."""
+    from provisa.api.admin._metric_views import compile_view_metrics_sql
+    from provisa.api.admin.types import MetricInput
+    from provisa.api.mcp import tools
+    from provisa.core.models import Column, Metric, Table, ViewMetricsSpec
+    from provisa.core.repositories import metric as metric_repo
+    from provisa.core.repositories import table as table_repo
+
+    spec = ViewMetricsSpec(metrics=["order_count"], dimensions=[])
+    async with org.acquire() as conn:
+        await table_repo.upsert(
+            conn,
+            Table(
+                source_id="pg",
+                domain_id="sales",
+                schema_name="public",
+                table_name="orders",
+                columns=[Column(name="id", data_type="integer", visible_to=[])],
+            ),
+        )
+        await metric_repo.upsert(conn, Metric(name="order_count", expression="COUNT(orders.id)"))
+        view = Table(
+            source_id=DERIVED_SOURCE_ID,
+            domain_id="sales",
+            schema_name="views",
+            table_name="v_count",
+            columns=[],
+            view_metrics=spec,
+            materialize=True,
+        )
+        view.view_sql = await compile_view_metrics_sql(conn, spec)
+        await table_repo.upsert(conn, view)
+    before = (await _stored(org, "v_count"))["view_sql"]
+
+    changed = "COUNT(DISTINCT orders.id)"
+    if way == "admin":
+        said = await Mutation().update_metric(  # pyright: ignore
+            _as("editor"), MetricInput(name="order_count", expression=changed)
+        )
+        assert (said.success, said.code) == (False, "schema.metric_rewrites_materialized")
+    else:
+        monkeypatch.setattr(appmod.state, "contexts", dict.fromkeys(ROLES, object()), raising=False)
+        request = _as("editor").context["request"]
+        with pytest.raises(_right().RewriteRefused, match="v_count"):
+            await tools.upsert_metric(appmod.state, "editor", request, "order_count", changed)
+    assert (await _stored(org, "v_count"))["view_sql"] == before
+    async with org.acquire() as conn:
+        assert (await metric_repo.get(conn, "order_count"))["expression"] == "COUNT(orders.id)"

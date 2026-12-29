@@ -1,6 +1,6 @@
 {
   "materializeRequest": {
-    "notice": "You do not hold the right to materialize views (materialize_view) in every domain this reads or belongs to. Saving sends a request, and nothing changes until it is approved.",
+    "notice": "Materializing a view needs the rights create_view and materialize_view in every domain it reads or belongs to, and you do not hold them all. Saving sends a request, and nothing changes until it is approved.",
     "asks": "Asks to",
     "create": "Create a materialized view",
     "materialize": "Make an existing view materialized",

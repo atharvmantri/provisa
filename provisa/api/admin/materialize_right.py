@@ -290,8 +290,11 @@ async def becomes_request(
     a form that writes the SQL itself will read (``reads``). ``table_id``: the view being changed."""
     from types import SimpleNamespace
 
+    from provisa.api.admin.capabilities import right_domain_refusal
     from provisa.core.repositories import table as table_repo
 
+    if table_id is None and right_domain_refusal(identity, state, "create_view", ()) is not None:
+        return True  # a new view waits for its author's right as well (REQ-1327)
     if holds(identity, state, {_ANY}):
         return False  # held in every domain, whatever it reads
     given = SimpleNamespace(domain_id=domain_id, view_sql=view_sql, view_metrics=view_metrics)

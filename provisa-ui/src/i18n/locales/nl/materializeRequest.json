@@ -1,6 +1,6 @@
 {
   "materializeRequest": {
-    "notice": "U hebt niet in elk domein waartoe dit behoort of waaruit het leest het recht om views te materialiseren (materialize_view). Opslaan stuurt een verzoek en er verandert niets totdat het is goedgekeurd.",
+    "notice": "Een view materialiseren vereist de rechten create_view en materialize_view in elk domein waartoe de view behoort of waaruit deze leest, en u hebt ze niet allemaal. Opslaan stuurt een verzoek en er verandert niets totdat het is goedgekeurd.",
     "asks": "Vraagt om",
     "create": "Een gematerialiseerde view maken",
     "materialize": "Een bestaande view materialiseren",

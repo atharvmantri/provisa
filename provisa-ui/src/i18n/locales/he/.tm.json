@@ -5449,7 +5449,7 @@
   "he/materializeRequest.json::materializeRequest.create": "Create a materialized view",
   "he/materializeRequest.json::materializeRequest.domains": "Domains the right is needed in",
   "he/materializeRequest.json::materializeRequest.materialize": "Make an existing view materialized",
-  "he/materializeRequest.json::materializeRequest.notice": "You do not hold the right to materialize views (materialize_view) in every domain this reads or belongs to. Saving sends a request, and nothing changes until it is approved.",
+  "he/materializeRequest.json::materializeRequest.notice": "Materializing a view needs the rights create_view and materialize_view in every domain it reads or belongs to, and you do not hold them all. Saving sends a request, and nothing changes until it is approved.",
   "he/materializeRequest.json::materializeRequest.query": "Change a materialized view's query",
   "he/mcpExplore.json::mcpExplore.clear": "Clear input",
   "he/mcpExplore.json::mcpExplore.clearTooltip": "Clear the draft question without sending it. The conversation above is kept.",
