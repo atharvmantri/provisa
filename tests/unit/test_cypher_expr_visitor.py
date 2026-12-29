@@ -62,6 +62,9 @@ class _FakeCtx:
     def is_json_property(self, expr):
         return False
 
+    def is_session_json(self, expr):
+        return False  # no graph session here
+
     def graph_kind(self, name):
         return None  # no pattern variables in scope here
 
