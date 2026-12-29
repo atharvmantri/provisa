@@ -1144,9 +1144,10 @@ def _enter_scope(dl: Deadline, shield: _ThreadShield, wait: _Wait | None = None)
     the watchdog raises as soon as the shield is let go. ``wait``: the task it is entered in."""
     with shield.lock:
         shield.settle()
-        if wait is not None:
-            dl._waits.append(wait)  # noqa: SLF001
         dl._enter(shield)  # noqa: SLF001
+        # Not where another thread works under the deadline: that one's wait is what it ends.
+        if wait is not None and dl._working is shield:  # noqa: SLF001
+            dl._waits.append(wait)  # noqa: SLF001
 
 
 class _Scope:

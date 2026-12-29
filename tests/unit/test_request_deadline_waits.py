@@ -282,3 +282,54 @@ def test_a_scope_left_open_past_its_deadline_is_named(monkeypatch):
     finally:
         deadline.stop()
         scope.__exit__(None, None, None)
+
+
+def test_a_wait_is_ended_whatever_another_thread_does_under_the_deadline(on_loop):
+    """Work fanned out under one deadline: the wait of the thread that entered it first is what
+    the watchdog ends, and the other thread's task is left to its own."""
+    entered, over = threading.Event(), threading.Event()
+    deadline = request_deadline.Deadline(0.5)
+    other: list[str] = []
+
+    async def _fanned_out() -> None:
+        with request_deadline.bound(deadline):
+            entered.set()
+            while not over.is_set():  # at work, or in its loop, at each try of the watchdog
+                await asyncio.sleep(0.01)
+            other.append("went on")
+
+    def _beside() -> None:
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(_fanned_out())
+        finally:
+            loop.close()
+
+    thread = threading.Thread(target=_beside, daemon=True)
+
+    async def _request() -> None:
+        with request_deadline.bound(deadline):
+            thread.start()
+            assert entered.wait(5)
+            await _never([])
+
+    try:
+        with pytest.raises(TimeoutError, match=r"exceeded its 0\.5s budget"):
+            on_loop(lambda cl: cl.run(_request()))
+    finally:
+        over.set()
+        thread.join(5)
+        deadline.stop()
+    assert other == ["went on"]
+
+
+def test_a_flight_catalog_read_that_waits_ends_with_the_requests_timeout(monkeypatch):
+    from provisa.api.flight import catalog
+
+    cleaned: list[str] = []
+    monkeypatch.setattr(catalog, "_build_catalog_tables_async", lambda _s, _r: _never(cleaned))
+    with request_deadline.within(0.2):
+        with pytest.raises(TimeoutError, match=r"exceeded its 0\.2s budget") as raised:
+            catalog.build_catalog_tables(SimpleNamespace(model_db=object()), "analyst")
+        assert not isinstance(raised.value, DeadlinePassed)
+        assert cleaned == ["released"]
