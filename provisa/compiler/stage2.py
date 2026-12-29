@@ -78,6 +78,7 @@ from provisa.core.domain_policy import (
     reserved_name_message,
     trusted_mark,
 )
+from provisa.mv.item_columns import gives_one_column
 from provisa.security.masking import mask_expression
 from provisa.transpiler.node_names import pg_call_name
 
@@ -2672,7 +2673,11 @@ def _read_query_columns(query: exp.Expr, names_of: _NamesOf | None) -> Columns: 
         if query.args.get("by_name"):
             other = _query_columns(query.expression, names_of)
             more = tuple(n for n in other.named if n not in given.named)
-            given = Columns(given.named + more, given.whole and other.whole)
+            given = Columns(
+                given.named + more,
+                given.whole and other.whole,
+                several=given.several | other.several,
+            )
     elif isinstance(query, exp.Values):
         width = len(query.expressions[0].expressions)
         given = Columns(tuple(frozenset({f"column{i + 1}", f"col{i}"}) for i in range(width)), True)
@@ -2683,10 +2688,14 @@ def _read_query_columns(query: exp.Expr, names_of: _NamesOf | None) -> Columns: 
         named = sum((e.named for e in each), ())
         # DuckDB gives the later of two columns of one name another.
         alone = len(frozenset().union(*named)) == sum(map(len, named))
-        given = Columns(named, alone and all(e.whole for e in each))
+        given = Columns(
+            named,
+            alone and all(e.whole for e in each),
+            several=frozenset().union(*(e.several for e in each)),
+        )
     else:
         return UNKNOWN
-    return Columns(given.named, False) if joined else given
+    return Columns(given.named, False, several=given.several) if joined else given
 
 
 def _output_columns(
@@ -2695,24 +2704,17 @@ def _output_columns(
     names_of: _NamesOf | None,  # pyright: ignore[reportPrivateImportUsage]
 ) -> Columns:
     """The columns the item ``output`` of the select list, or RETURNING, of ``query`` gives: known
-    of a star, of a column and of an item with an alias. What an engine names any other, or how
-    many columns it gives for one that may expand, is not."""
+    of a star, of a column and of an item with an alias that is one column. What an engine names
+    any other is not, nor how many columns it gives for one that may be several
+    (``item_columns``): its alias is a name it may answer to."""
     of = output.unalias()
     if isinstance(of, (exp.Star, exp.Column)) and of.is_star:
         return _starred_columns(query, of, names_of)
     if of is output and type(of) is not exp.Column:
         return UNKNOWN
-    return UNKNOWN if _expands(of) else _named_so(output.alias_or_name)
-
-
-def _expands(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether one select item may be several columns, whatever its alias: it unnests, or picks
-    columns by a star or by ``COLUMNS``. A query inside it is one value."""
-    return any(
-        isinstance(node, (exp.Columns, exp.Explode, exp.Unnest))
-        or (isinstance(node, exp.Star) and not isinstance(node.parent, exp.Count))
-        for node in item.walk(prune=lambda n: isinstance(n, exp.Query))
-    )
+    if gives_one_column(of):
+        return _named_so(output.alias_or_name)
+    return Columns(several=frozenset({output.alias_or_name.lower()}))
 
 
 def _starred_columns(
@@ -2745,7 +2747,8 @@ def _starred_columns(
         whole = whole and given.whole
     if not whole:
         named += [n for *_, new in renamed if (n := frozenset({new})) not in named]
-    return Columns(tuple(named), whole)
+    several = frozenset[str]().union(*(given.several for given in each))
+    return Columns(tuple(named), whole, several=several)
 
 
 def _starred_name(column: exp.Expr) -> tuple[str, str]:  # pyright: ignore[reportPrivateImportUsage]
@@ -2957,6 +2960,24 @@ def _has_column(item: exp.Expr, name: str, names_of: _NamesOf | None = None) -> 
         of.this, (exp.Identifier, exp.Query)
     )
     return True if function and _alias_of(item) == name.lower() else None
+
+
+def _may_have(item: exp.Expr, name: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``item`` has a column ``name``, or a select item of it that may be several columns
+    goes by that name."""
+    known = _has_column(item, name)
+    return known is True or (known is None and name.lower() in _item_columns(item).several)
+
+
+def _refuse_unsure(name: str, items: list[exp.Expr]) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """Refuse (V006) the unqualified ``name``, read of an item farther out and about to be written
+    otherwise, where one of ``items`` may have a column of it: only the engine knows which it is."""
+    for item in items:
+        if _may_have(item, name) and not _has_column(item, name):
+            raise PermissionError(
+                f"[V006] nothing says whether {name!r} is a column of {_alias_of(item)!r}, whose "
+                "item of that name may be several columns: qualify it by its relation's name"
+            )
 
 
 def _hides(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) -> bool:
@@ -3384,7 +3405,7 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
             )
             return None if written else item  # _write_fields_back
     elsewhere = any(
-        (i is not item and _alias_of(i) == alias) or _has_column(i, alias) for i in others
+        (i is not item and _alias_of(i) == alias) or _may_have(i, alias) for i in others
     )
     return item if elsewhere and not _alias_kept(col, item, alias) else None
 
@@ -3524,6 +3545,10 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             continue
         if _names_a_row(col, found):
             continue
+        relation, out = found.relation, found.out
+        as_written = _reads_as(out, col.this) and relation.physical[out] not in relation.hidden
+        if not as_written and col.args.get("table") is None:
+            _refuse_unsure(col.name, [*found.nearer, *found.scope.seen])
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
     # Whose statement it is, and no right of theirs: a stored view is built as this identity
@@ -3538,7 +3563,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
     for col, found in alone:
         alias = _alias_of(found.item)
         if any(
-            _alias_of(i) == alias or _has_column(i, alias) for i in found.nearer
+            _alias_of(i) == alias or _may_have(i, alias) for i in found.nearer
         ) and not _alias_kept(col, found.item, alias):
             _own_alias(tree, found.item, stored=stored)
         col.set("table", exp.to_identifier(_alias_of(found.item), quoted=True))
@@ -3598,6 +3623,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             found = _resolve(col, gov_ctx)
             if found is not None and not _names_a_row(col, found):
                 continue  # a column of that name, not the row
+            _refuse_unsure(name, named[1])
         replacement = _whole_row(relation)
         replacement.meta[_GOVERNED] = True
         if in_list:

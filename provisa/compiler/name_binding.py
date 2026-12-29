@@ -412,7 +412,8 @@ def _named_in_a_write(read: _Read, registered: RegisteredColumns) -> None:
                 and not names_a_cte_in_scope(node)
             ):
                 continue  # a table's own columns are read through the table
-            if columns_given(node, registered).has_name(name):
+            given = columns_given(node, registered)
+            if given.has_name(name) or name in given.several:
                 return
     raise NameNotBound(
         f"[V006] {_said(read.column)!r} names no relation of the statement: a column is qualified "

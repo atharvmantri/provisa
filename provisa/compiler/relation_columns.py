@@ -30,6 +30,7 @@ from provisa.compiler.cte_utils import (
     relations_starred,
 )
 from provisa.compiler.naming import table_id_of
+from provisa.mv.item_columns import gives_one_column
 from provisa.transpiler.node_names import pg_call_name
 
 if TYPE_CHECKING:
@@ -52,18 +53,20 @@ _SYSTEM = frozenset({"ctid", "xmin", "xmax", "cmin", "cmax", "tableoid"})
 class Columns:
     """A relation's columns in order, each by every name it answers to: none for one whose name
     nothing says. ``whole``: whether these are all of them. ``other``: names it may answer to that
-    have no place in the order (a column not served, judged by its own rule)."""
+    have no place in the order (a column not served, judged by its own rule). ``several``: the
+    aliases of its select items that may be several columns, which an engine may name otherwise."""
 
     named: tuple[frozenset[str], ...] = ()
     whole: bool = False
     other: frozenset[str] = frozenset()
+    several: frozenset[str] = frozenset()
 
     def under(self, listed: list[str], *, whole: bool = False) -> Columns:
         """These, the first of them under the names ``listed``; ``whole``: with no other."""
         if not listed:
             return self
         named = (*(frozenset({n}) for n in listed), *self.named[len(listed) :])
-        return Columns(named, self.whole or whole, self.other)
+        return Columns(named, self.whole or whole, self.other, self.several)
 
     def has(self, column: exp.Column, *, any_case: bool = False) -> bool | None:
         """Whether one is called what ``column`` is; None where nothing says. ``any_case``: in any
@@ -164,9 +167,13 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
     if not isinstance(query, exp.Select):
         return UNKNOWN
     named: list[frozenset[str]] = []
-    whole, other = True, frozenset[str]()
+    whole, other, several = True, frozenset[str](), frozenset[str]()
     for projection in query.expressions:
-        if isinstance(projection, exp.Alias):
+        if not projection.is_star and not gives_one_column(projection):
+            whole = False  # how many columns it gives, and their names, is the engine's to say
+            if isinstance(projection, exp.Alias):
+                several |= {folded_identifier(projection.args["alias"])}
+        elif isinstance(projection, exp.Alias):
             named.append(frozenset({folded_identifier(projection.args["alias"])}))
         elif not projection.is_star:
             column = isinstance(projection, exp.Column)
@@ -180,7 +187,8 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
                 given = UNKNOWN if relation is None else columns_given(relation, registered, read)
                 named += [n for n in given.named if not _left_out(star, n)]
                 whole, other = whole and given.whole, other | given.other
-    return Columns(tuple(named), whole, other)
+                several |= given.several
+    return Columns(tuple(named), whole, other, several)
 
 
 def _left_out(star: exp.Expr, names: frozenset[str]) -> bool:
