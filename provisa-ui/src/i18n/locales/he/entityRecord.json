@@ -54,6 +54,11 @@
     "keptValue": "ערך",
     "source": "מקור",
     "whyKept": "סיבת השמירה",
-    "valuesOf": "הערכים של {{table}}, {{key}}"
+    "valuesOf": "הערכים של {{table}}, {{key}}",
+    "mentions": "אזכורים בטקסט",
+    "noMentions": "אף טקסט שאתם יכולים לקרוא אינו מזכיר רשומה זו.",
+    "column": "עמודה",
+    "text": "טקסט",
+    "score": "ציון"
   }
 }

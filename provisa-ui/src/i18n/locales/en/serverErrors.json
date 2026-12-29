@@ -634,7 +634,9 @@
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
       "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
       "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",
-      "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view."
+      "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view.",
+      "trigger_agent_required": "Trigger {{trigger}}: an agent trigger names the agent it starts",
+      "trigger_table_unread": "Trigger {{trigger}}: it is on {{table}}, which your role {{role}} does not read. An agent trigger acts as you, so it is on a table you read"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -1155,7 +1157,10 @@
       "library_grounding_only": "Term {{term}} is grounded only on library tables ({{tables}}): they hold no records of it, so it cannot be an entity. Ground it to a table that holds its records first.",
       "mdm_mapping_missing_column": "{{table}} cannot be an MDM mapping: it has no column {{missing}}. The canonical MDM crosswalk table has the columns {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} cannot be an MDM mapping: it needs {{parameters}} given to be read.",
-      "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark."
+      "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark.",
+      "unknown_text_type": "{{type}} is not a type of name found in text.",
+      "text_type_keyed": "Entity {{entity}} is keyed: only its authoritative source adds rows to it.",
+      "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} already has an invitation to #{{channel}}",
@@ -1215,7 +1220,11 @@
       "call_failed": "The agent {{name}} gave no answer: {{reason}}",
       "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column",
       "site_not_listed": "The agent {{name}} may not be embedded in {{site}}: its owners list the sites it may be embedded in",
-      "plan_not_fixed": "The plan cannot be fixed: {{reason}}"
+      "plan_not_fixed": "The plan cannot be fixed: {{reason}}",
+      "approval_empty": "Say in your own words what it may do without asking",
+      "no_question": "No such question of yours waits here",
+      "question_names_no_change": "This question asks for no change",
+      "question_withheld": "What this question is about is not shown to your role, so it cannot be done from here"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",
@@ -1244,7 +1253,12 @@
       "entity_closed": "Entity {{entity}} is closed: only its authoritative sources add rows to it.",
       "name_never_matches": "{{name}} can never match entity {{entity}}: its name rules or its excluded names rule it out.",
       "alias_of_no_row": "{{name}} is not a row of its own in {{entity}}, so no name can be an alias of it.",
-      "alias_of_other_type": "Only a name of {{entity}} can be an alias of one of its rows."
+      "alias_of_other_type": "Only a name of {{entity}} can be an alias of one of its rows.",
+      "type_ignored": "Names of type {{type}} are ignored. Set the type to Add or Review first.",
+      "type_undecided": "A term named {{type}} already exists. Choose the entity for this type first.",
+      "term_not_offered": "No term in service that you can choose is named {{type}}.",
+      "separate_taken": "A term named {{name}} already exists.",
+      "bad_choice": "Choose an existing term, or a separate one, for a type of name found in text."
     }
   }
 }

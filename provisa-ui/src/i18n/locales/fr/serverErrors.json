@@ -634,7 +634,9 @@
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
       "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
       "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
-      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue."
+      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue.",
+      "trigger_agent_required": "Déclencheur {{trigger}} : un déclencheur d'agent nomme l'agent qu'il démarre",
+      "trigger_table_unread": "Déclencheur {{trigger}} : il porte sur {{table}}, que votre rôle {{role}} ne lit pas. Un déclencheur d'agent agit en votre nom, il doit donc porter sur une table que vous lisez"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -1155,7 +1157,10 @@
       "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements.",
       "mdm_mapping_missing_column": "{{table}} ne peut pas être une correspondance MDM : il lui manque la colonne {{missing}}. La table canonique de crosswalk MDM a les colonnes {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} ne peut pas être une correspondance MDM : sa lecture exige {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque."
+      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque.",
+      "unknown_text_type": "{{type}} n'est pas un type de nom trouvé dans le texte.",
+      "text_type_keyed": "L'entité {{entity}} possède une clé : seule sa source de référence y ajoute des lignes.",
+      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
@@ -1215,7 +1220,11 @@
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
       "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
       "site_not_listed": "L'agent {{name}} ne peut pas être intégré dans {{site}} : ses propriétaires indiquent les sites où il peut être intégré",
-      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}"
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}",
+      "approval_empty": "Dites avec vos propres mots ce qu'il peut faire sans demander",
+      "no_question": "Aucune question de ce type ne vous attend ici",
+      "question_names_no_change": "Cette question ne demande aucune modification",
+      "question_withheld": "L'objet de cette question n'est pas montré à votre rôle : elle ne peut donc pas être exécutée ici"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",
@@ -1244,7 +1253,12 @@
       "entity_closed": "L'entité {{entity}} est fermée : seules ses sources de référence y ajoutent des lignes.",
       "name_never_matches": "{{name}} ne peut jamais correspondre à l'entité {{entity}} : ses règles de nom ou ses noms exclus l'interdisent.",
       "alias_of_no_row": "{{name}} n'est pas une ligne à part entière de {{entity}} ; aucun nom ne peut donc en être un alias.",
-      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes."
+      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes.",
+      "type_ignored": "Les noms de type {{type}} sont ignorés. Réglez d'abord le type sur Ajouter ou Revue.",
+      "type_undecided": "Un terme nommé {{type}} existe déjà. Choisissez d'abord l'entité pour ce type.",
+      "term_not_offered": "Aucun terme en service que vous pouvez choisir ne se nomme {{type}}.",
+      "separate_taken": "Un terme nommé {{name}} existe déjà.",
+      "bad_choice": "Choisissez un terme existant, ou un terme distinct, pour un type de nom trouvé dans le texte."
     }
   }
 }

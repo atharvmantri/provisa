@@ -92,5 +92,27 @@ class StoreBrokerSession:
         self._rows = self._broker.execute(sql, params)
         return self
 
+    def write(
+        self, schema: str, table: str, sql: str, params: list | None = None
+    ) -> "StoreBrokerSession":
+        """Run ``sql``, which writes ``schema.table`` alone: the engine's copies of the store's
+        other tables stay in use."""
+        from provisa.federation.store_changes import Written
+
+        self._rows = self._broker.execute(sql, params, written=Written((schema, table)))
+        return self
+
     def fetchall(self) -> list:
         return self._rows
+
+
+def write_table(conn: Any, schema: str, table: str, sql: str, params: list | None = None) -> None:
+    """Run ``sql``, which writes ``schema.table`` alone, on an ``isolated_sync()`` session, and
+    take its rows. A session on the store's broker is told the table (REQ-1901)."""
+    if isinstance(conn, StoreBrokerSession):
+        conn.write(schema, table, sql, params)
+    elif params is None:
+        conn.execute(sql)
+    else:
+        conn.execute(sql, params)
+    conn.fetchall()

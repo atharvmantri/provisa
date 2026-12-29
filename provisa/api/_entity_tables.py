@@ -176,15 +176,10 @@ async def entity_relationships(
     from provisa.entities.mention_edges import stating, text_mentions
     from provisa.entities.groundings import entity_sources
     from provisa.entities.reading import one_reading
-    from provisa.entities.text.builtin import served_rows
 
     ids = served.served_ids(tables)
     with one_reading(conn):
         entities = await store.list_entities(conn)
-        # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values views are
-        # registered in the Entities domain like any entity's once it holds a name; it has no
-        # groundings, so no relationship is generated to a source table.
-        with_builtin = [*entities, *served_rows()]
         declared = await entity_sources(conn)
         # REQ-2281 (amended 2026-11-30): what states each edge view's edges, and the
         # relationships between hubs (below).
@@ -193,7 +188,7 @@ async def entity_relationships(
         mentions = await text_mentions(conn)
     adopted = await _adopted(conn, tables)
     rels = served.relationships(
-        with_builtin,
+        entities,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
@@ -203,10 +198,8 @@ async def entity_relationships(
     )
     # REQ-2281 (amended 2026-11-30): the relationships between hubs each edge view's stating
     # relationships yield (amended 2026-12-01: edges follow from the kind), and (rule 13) from
-    # each document entity's hub to the hubs its texts mention, a built-in one included.
-    rels += served.edge_relationships(
-        with_builtin, declarations, naming_rules=naming_rules, ids=ids
-    )
+    # each document entity's hub to the hubs its texts mention.
+    rels += served.edge_relationships(entities, declarations, naming_rules=naming_rules, ids=ids)
     rels += served.mention_relationships(
         mentions,
         declared,
@@ -239,7 +232,6 @@ async def register_entity_tables(
     from provisa.entities.mention_edges import text_mentions
     from provisa.entities.reading import one_reading
     from provisa.entities.served import EDGES, LINKS, served_ids
-    from provisa.entities.text.found import builtin_held_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
     ids = served_ids(tables)
@@ -250,7 +242,6 @@ async def register_entity_tables(
         )
         targets = await load_targets(conn)
         mentions = await text_mentions(conn)
-        builtin = await builtin_held_rows(conn)
     relationships.extend(rels)
     org_id, env = bound()
     served.publish(org_id, env, declarations, mentions)
@@ -270,16 +261,11 @@ async def register_entity_tables(
     ]
     # REQ-203: what the approval hook is asked for with each of them, and with each hub and
     # values view.
-    state.entity_value_inputs = value_inputs(
-        entities, declared, builtin, [t.table_id for t in targets], ids
-    )
-    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from, a
-    # built-in text entity's found names from every text scanned now or recorded as theirs.
+    state.entity_value_inputs = value_inputs(entities, declared, ids)
+    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from.
     state.entity_held_inputs = held_inputs(
         entities,
         declared,
-        builtin,
-        [(t.table_id, t.column_name) for t in targets],
         ids,
         tables,
         behind,

@@ -157,6 +157,7 @@ from provisa.api.admin._landing_ttl import (  # REQ-1907, REQ-826
 )
 from provisa.api.admin._table_ops import _build_columns_for_input, column_field_refusal
 from provisa.api.admin._query_api_registration import (  # REQ-2138
+    follow_source_edit,
     refresh_sparql_api_source,
     sparql_source_refusal,
 )
@@ -2595,7 +2596,7 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
             success=False, message=str(exc), code=exc.code, params={"tag": model.tag_id}
         )
     known = [e["name"] for e in await entity_store.list_entities(conn)]
-    # REQ-2282 (amended 2026-12-02): a scan may be narrowed to a built-in text entity.
+    # REQ-2282 (amended 2026-12-02): a scan may be narrowed to a type of name found in text.
     known.extend(t.entity for t in builtin_text_types)
     known.extend(
         r.name
@@ -4459,6 +4460,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _code_refusal is not None:
                 return _code_refusal
+            _hints = _federation_hints_from_input(input)
+            _kept = {name: existing[name] for name in source_repo.KEPT_ON_FORM_EDIT}
+            if input.type == "neo4j":  # REQ-295: the address the form shows is the one it saves
+                from provisa.neo4j.persist import edited_address
+
+                _kept["base_url"], _hints = edited_address(existing, input.host, input.port, _hints)
             model = SourceModel(
                 id=input.id,
                 type=SourceTypeEnum(input.type),
@@ -4470,7 +4477,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 path=input.path,
                 description=input.description,
                 mapping=_stored_mapping,
-                federation_hints=_federation_hints_from_input(input),
+                federation_hints=_hints,
                 change_signal=input.change_signal,
                 load_protected=input.load_protected,  # REQ-1141
                 off_peak_window=input.off_peak_window,  # REQ-1141
@@ -4487,7 +4494,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 cdc=await stored_cdc(info, input),  # REQ-1951
                 # REQ-1919: the settings the form does not carry are kept as the store holds them;
                 # writing a default over one would change it without anyone choosing to.
-                **{name: existing[name] for name in source_repo.KEPT_ON_FORM_EDIT},
+                **_kept,
             )
             if carried(input.gql_naming_convention):
                 model.gql_naming_convention = stored_convention(input.gql_naming_convention)
@@ -4512,12 +4519,25 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         async def _save() -> MutationResult:
             """Store the source, and have this worker and the engine follow it."""
             from provisa.core import config_stamp
+            from provisa.quickbooks.settings import InvalidQuickBooksSource
 
             async with pool.acquire() as conn:
-                await source_repo.upsert(cast("Connection", conn), model)
-                if input.allowed_domains is not None:
-                    await source_repo.update_values(
-                        conn, input.id, {"allowed_domains": input.allowed_domains}
+                try:
+                    # One transaction: a source is never stored at one address with its tables
+                    # still read, and its login sent, at another.
+                    async with conn.transaction():
+                        await source_repo.upsert(cast("Connection", conn), model)
+                        if input.allowed_domains is not None:
+                            await source_repo.update_values(
+                                conn, input.id, {"allowed_domains": input.allowed_domains}
+                            )
+                        await follow_source_edit(cast("Connection", conn), model)
+                except InvalidQuickBooksSource as invalid:  # REQ-2197: nothing was stored
+                    return MutationResult(
+                        success=False,
+                        message=str(invalid),
+                        code="quickbooks.source_invalid",
+                        params={"source": input.id},
                     )
                 _stored_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
 
@@ -5564,6 +5584,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def register_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
+        """Register a source's table, or create a view (viewSql), with any computed columns
+        (computedColumns)."""
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
         _no_domain = table_domain_refusal(
             input.domain_id, input.table_name, input.alias, input.columns
@@ -5749,8 +5771,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def update_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-016, REQ-020, REQ-155, REQ-156
-        """Update an existing table's alias, description, and column metadata. A setting left out
-        is kept as stored; null, or an empty list, clears it."""
+        """Update an existing table or view: its alias, description, column metadata, computed
+        columns (computedColumns: add, change or remove one) and a view's SQL (viewSql). A setting
+        left out is kept as stored; null, or an empty list, clears it."""
         from provisa.api.admin._hiding_guard import (
             governance_sets,
             refuse_governance_sets,
@@ -8459,6 +8482,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 # Enabling a SQL trigger sets it running as its role, so it is the same act
                 # as saving one. Disabling one runs nothing and needs no role.
                 require_trigger_role(info.context["request"], held["role"])
+            if enabled and held["kind"] == "agent":
+                # Enabling an agent trigger sets it acting as its person: the same act as saving
+                # one, on a table their role reads (REQ-2471, review 5).
+                refused = _ops.agent_trigger_table_refusal(info.context["request"], held)
+                if refused is not None:
+                    return refused
             await trigger_repo.set_enabled(conn, task_id, enabled)
         await _ops.reschedule_org_triggers()
 
@@ -8505,9 +8534,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Create a trigger -- on a cron schedule, or (REQ-2054) on a table's change or event --
-        running a webhook, a SQL statement or a command, and register it live (REQ-1003/1004)."""
+        running a webhook, a SQL statement or a command, or starting an agent for the caller
+        (REQ-2471), and register it live (REQ-1003/1004)."""
         require_capability(info, "query_development")  # REQ-1327: a trigger runs a statement
         return await _ops.create_scheduled_task_op(
             info.context["request"],
@@ -8522,6 +8553,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
         )
 
     @strawberry.mutation
@@ -8539,6 +8571,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Give one of the org's triggers a new definition -- checked as a new one is -- and
         register it live; whether it is enabled stays as it was."""
@@ -8556,6 +8589,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
             replace=True,
         )
 

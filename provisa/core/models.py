@@ -587,6 +587,16 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
         return self
 
     @model_validator(mode="after")
+    def _neo4j_address_is_said_once(self) -> "Source":  # REQ-295
+        """A Neo4j source's ``use_https`` is refused when saved unless it is true or false, or
+        beside a ``base_url``, whose scheme says the same thing."""
+        if self.type == SourceType.neo4j:
+            from provisa.neo4j.source import check_address
+
+            check_address(self.id, self.base_url, self.federation_hints)
+        return self
+
+    @model_validator(mode="after")
     def _native_port_is_a_clickhouse_port(self) -> "Source":  # REQ-1870, issue #432
         """A source's ``federation_hints.native_port`` is refused when saved unless the source is
         ClickHouse and the value is a TCP port. A reference stands for its value here; what it
@@ -1172,6 +1182,11 @@ class EntityBlockConfig(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
     # SCORE): the entity's alias lists, in order.
     alias_lists: list[EntityAliasListConfig] = Field(default_factory=list)
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text whose
+    # names are the entity's rows (person, organization, ...), and whether the term was created for
+    # that type, so its name is not searched for in prose.
+    text_type: str | None = None
+    text_term: bool = False
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641
@@ -3800,13 +3815,16 @@ def trigger_refusal(
     commands: dict[str, list[str]],
     tables: set[str],
     roles: set[str],
+    agents: set[str],
 ) -> str | None:
     """Why ``trigger`` is refused at save, or None (REQ-2054): the table it is on is registered,
     the command it runs is registered and declares only arguments the trigger gives it, and the
-    role it runs as exists. ``commands`` maps each registered command to its argument names;
+    role it runs as exists, or the agent it starts does (REQ-2471). ``commands`` maps each registered command to its argument names;
     ``tables`` holds each registered table as "source_id.schema.table"."""
     if trigger.on_table is not None and trigger.on_table not in tables:
         return f"trigger {trigger.id!r}: it is on {trigger.on_table!r}, which is not registered"
+    if trigger.agent is not None and trigger.agent not in agents:
+        return f"trigger {trigger.id!r}: it starts {trigger.agent!r}, which is no agent"
     if trigger.command is None:
         return None
     if trigger.command not in commands:
@@ -3826,7 +3844,8 @@ def trigger_refusal(
 class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
     """A trigger: WHEN something runs -- on a ``cron`` schedule, or ``on`` a table's change or
     event-loop event -- and WHAT runs: a webhook, a SQL statement, or a registered ``command``,
-    as ``role``. Exactly one of ``cron`` and ``on_table`` says when."""
+    as ``role``; or an ``agent``, for the ``person`` whose approval in advance it acts under
+    (REQ-2471). Exactly one of ``cron`` and ``on_table`` says when."""
 
     id: str
     cron: str | None = None  # cron expression (e.g. "0 * * * *" for hourly)
@@ -3840,6 +3859,10 @@ class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
     args: dict = Field(default_factory=dict)  # arg name → value for webhook POST body
     # REQ-2054: the registered command it runs, as ``role``, given the trigger's arguments.
     command: str | None = None
+    # REQ-2471: the agent it starts and the person it acts for. It acts under the approval that
+    # person gave it, in the roles they chose there, and does nothing without one.
+    agent: str | None = None
+    person: str | None = None
     # REQ-1003: SQL statement executed against the federated engine on the cron schedule.
     # Mutually exclusive with url/function. REQ-1004: the text may contain {{date-token}}
     # placeholders substituted with the run's execution date/time before execution.
@@ -3882,11 +3905,17 @@ class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
                     f"trigger {self.id!r}: 'on' table {self.on_table!r} is not "
                     "source_id.schema.table"
                 )
-        targets = [n for n in ("url", "webhook_name", "sql", "command") if getattr(self, n)]
+        targets = [
+            n for n in ("url", "webhook_name", "sql", "command", "agent") if getattr(self, n)
+        ]
         if len(targets) > 1 and set(targets) != {"url", "webhook_name"}:
             raise ValueError(f"trigger {self.id!r}: it runs one thing, not {', '.join(targets)}")
         if self.command is not None and not self.role:
             raise ValueError(f"trigger {self.id!r}: a command trigger names the role it runs as")
+        if (self.agent is None) != (self.person is None):  # REQ-2471
+            raise ValueError(
+                f"trigger {self.id!r}: an agent trigger names its agent and the person it acts for"
+            )
         return self
 
     @model_validator(mode="after")

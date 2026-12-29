@@ -10,7 +10,8 @@
 
 """REQ-2282 (amended 2026-12-26): what a steward makes of a name found in text.
 
-:data:`KEEP` makes it a row of its type's own text entity, and :data:`REJECT` none. :data:`ADD`
+:data:`KEEP` makes it a row of the entity its type's names are rows of
+(:mod:`.type_entities`), made if there is none yet, and :data:`REJECT` none. :data:`ADD`
 makes it a row of one or more of the open entities its type resolves against, as one person may be
 a vet and a customer. :data:`ALIAS` makes it another name of a row: a steward's alias of an entity
 its type resolves against, open or closed, or an alias of another name of its own type.
@@ -38,8 +39,8 @@ from provisa.core.schema_org import text_entity_names
 from provisa.entities import store
 from provisa.entities.build import FOUND_SOURCE
 from provisa.entities.model import EntityRefused
-from provisa.entities.text import found
-from provisa.entities.text.builtin import BY_ENTITY, TYPES
+from provisa.entities.text import found, type_entities
+from provisa.entities.text.builtin import BY_ENTITY, TYPES, BuiltinType
 from provisa.entities.text.ner import ADD as ADD_TYPE, IGNORE, TextScanSettings
 
 if TYPE_CHECKING:
@@ -51,7 +52,7 @@ ADD = "add"
 ALIAS = "alias"
 DECISIONS = (KEEP, REJECT, ADD, ALIAS)
 
-#: A found name: its text entity and its normalized name.
+#: A found name: its type's entity key (``text_person``) and its normalized name.
 Name = tuple[str, str]
 
 
@@ -85,8 +86,7 @@ async def _give(
 ) -> None:
     """Record ``target`` as what the name is in that entity, in place of what it was there."""
     entity = target["entity"]
-    columns = (await found.found_sources(conn))[name[0]]
-    await store.add_value_sources(conn, entity, FOUND_SOURCE, columns)
+    await _feed(conn, name[0], entity)
     await conn.execute_core(
         update(text_entity_names)
         .where(_at(name))
@@ -122,27 +122,61 @@ def _offered(settings: TextScanSettings, name: Name, entity: str, *, row: bool) 
 async def settle_as_type(
     conn: "Connection", names: Sequence[Name], *, keep: bool, by: str | None
 ) -> set[str]:
-    """Keep each name as a row of its type, or reject it; the entities that change."""
+    """Keep each name as its type, a row of the type's own entity, or reject it; the entities that
+    change. A name whose text is not known is no row until a scan finds it again."""
     changed: set[str] = set()
     for name in names:
         row = await _held(conn, name, told=False)
+        if keep and row.text_recorded:
+            t = BY_ENTITY[name[0]]
+            own = await type_entities.ensure_for_decision(conn, t, by=by)
+            await _refuse_unheld(conn, own, row.display_value)
+            await _feed(conn, name[0], own)
         await _withdraw(conn, row.resolved_to)
         await found.decide_value(conn, *name, approve=keep, by=by)
-        changed |= {name[0], *(t["entity"] for t in row.resolved_to)}
-    return changed
+        changed |= {t["entity"] for t in row.resolved_to}
+    return changed | await _own(conn, names)
+
+
+async def _own(conn: "Connection", names: Iterable[Name]) -> set[str]:
+    """The entities in service whose rows the names of the types of ``names`` are."""
+    held = await type_entities.in_service(conn)
+    keys = {BY_ENTITY[name[0]].key for name in names}
+    return {entity for key, entity in held.items() if key in keys}
+
+
+async def _feed(conn: "Connection", entity: str, target: str) -> None:
+    """Record the texts of type key ``entity``'s names as sources of the entity ``target``."""
+    columns = (await found.found_sources(conn))[entity]
+    await store.add_value_sources(conn, target, FOUND_SOURCE, columns)
+
+
+async def _refuse_unheld(conn: "Connection", entity: str, display: str) -> None:
+    if await store.row_name(conn, entity, display) is None:
+        raise EntityRefused(
+            f"{display!r} never matches entity {entity!r}, by its name rules or its excluded names",
+            "entity_text.name_never_matches",
+            name=display,
+            entity=entity,
+        )
 
 
 async def follow(conn: "Connection", settings: TextScanSettings) -> set[str]:
     """Each name no steward decided that is still its type's own, waiting or added by the scan, as
     the type's setting now has it; the entities that change. An ``add`` type's name goes where a new
     one would, with no review, unless it is ambiguous. A ``review`` type's stays as it is, but one
-    the scan added to the text entity waits where another entity is expected. Without this a name
-    found before the type resolved against an entity would match its own text row for good."""
+    the scan added to the type's own entity waits where another entity is expected. Without this a
+    name found before the type resolved against an entity would match its own row for good.
+
+    A name approved before its type had an entity makes it now, whoever approved it (amended
+    2026-12-27, A TEXT ENTITY IS A TERM); where that takes a steward's decision, one the scan added
+    waits and a steward's own approval stands until the choice is made."""
     changed: set[str] = set()
     for t in TYPES:
         setting = settings.types[t.key]
         if setting.handling == IGNORE:
             continue
+        changed |= await _entity_of_approved(conn, settings, t)
         given = settings.given_to(setting)
         elsewhere = settings.ambiguous(setting) or settings.expected(setting) is not None
         rows = (
@@ -164,20 +198,53 @@ async def follow(conn: "Connection", settings: TextScanSettings) -> set[str]:
             name = (t.entity, row.norm_value)
             if given is not None and await store.row_name(conn, given, row.display_value):
                 await _give(conn, name, row, {"entity": given}, found.MODEL_FINDER)
-                changed |= {t.entity, given}
+                changed |= {given, *await _own(conn, [name])}
             elif elsewhere and row.approved:
-                # Its decision time stays, so its entity is built again without it
-                # (found.was_decided).
-                await conn.execute_core(
-                    update(text_entity_names)
-                    .where(_at(name))
-                    .values(approved=False, decided_by=None)
-                )
-                changed.add(t.entity)
+                await _wait(conn, _at(name))
+                changed |= await _own(conn, [name])
             elif not elsewhere and setting.handling == ADD_TYPE and not row.approved:
+                own = await type_entities.ensure(conn, t)
+                if own is None or await store.row_name(conn, own, row.display_value) is None:
+                    continue
+                await _feed(conn, t.entity, own)
                 await found.decide_value(conn, *name, approve=True, by=found.MODEL_FINDER)
-                changed.add(t.entity)
+                changed.add(own)
     return changed
+
+
+async def _wait(conn: "Connection", names: Any) -> None:
+    """The names the condition ``names`` holds wait for a decision again."""
+    await conn.execute_core(
+        update(text_entity_names).where(names).values(approved=False, decided_by=None)
+    )
+
+
+async def _entity_of_approved(
+    conn: "Connection", settings: TextScanSettings, t: BuiltinType
+) -> set[str]:
+    """The entity of type ``t`` where names of it are approved and it never had one: made and
+    returned, or the names a scan approved wait where a term of its name exists. A retired one is
+    left as it is: only the next name added restores it."""
+    approved = (
+        (text_entity_names.c.entity == t.entity)
+        & text_entity_names.c.approved.is_(True)
+        & text_entity_names.c.text_recorded.is_(True)
+    )
+    by_model = approved & (text_entity_names.c.decided_by == found.MODEL_FINDER)
+    if settings.ambiguous(settings.types[t.key]) or settings.expected(settings.types[t.key]):
+        approved = approved & text_entity_names.c.decided_by.is_distinct_from(found.MODEL_FINDER)
+    if (
+        await conn.execute_core(select(text_entity_names).where(approved).limit(1))
+    ).first() is None:
+        return set()
+    if await type_entities.known(conn, t):
+        return set()
+    own = await type_entities.ensure(conn, t)
+    if own is None:
+        await _wait(conn, by_model)
+        return set()
+    await _feed(conn, t.entity, own)
+    return {own}
 
 
 async def add_to(
@@ -194,16 +261,9 @@ async def add_to(
             _offered(settings, name, entity, row=True)
             row = await _held(conn, name, told=True)
             await _withdraw(conn, [t for t in row.resolved_to if t["entity"] == entity])
-            if await store.row_name(conn, entity, row.display_value) is None:
-                raise EntityRefused(
-                    f"{row.display_value!r} never matches entity {entity!r}, by its name rules or "
-                    "its excluded names",
-                    "entity_text.name_never_matches",
-                    name=row.display_value,
-                    entity=entity,
-                )
+            await _refuse_unheld(conn, entity, row.display_value)
             await _give(conn, name, row, {"entity": entity}, by)
-    return {*entities, *(name[0] for name in names)}
+    return {*entities, *await _own(conn, names)}
 
 
 async def alias_of(
@@ -230,7 +290,7 @@ async def alias_of(
         await _give(conn, name, row, target, by)
         items.append(target)
     await store.refuse_chained(conn, items)
-    return {entity, *(name[0] for name in names)}
+    return {entity, *await _own(conn, names)}
 
 
 async def _alias_in_type(

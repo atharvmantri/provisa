@@ -54,6 +54,11 @@
     "keptValue": "Waarde",
     "source": "Bron",
     "whyKept": "Reden van behoud",
-    "valuesOf": "Waarden van {{table}}, {{key}}"
+    "valuesOf": "Waarden van {{table}}, {{key}}",
+    "mentions": "Vermeldingen in tekst",
+    "noMentions": "Geen tekst die u kunt lezen noemt dit record.",
+    "column": "Kolom",
+    "text": "Tekst",
+    "score": "Score"
   }
 }

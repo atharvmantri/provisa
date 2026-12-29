@@ -634,7 +634,9 @@
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
       "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
       "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}",
-      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。"
+      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。",
+      "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します",
+      "trigger_table_unread": "トリガー {{trigger}}: {{table}} に設定されていますが、あなたのロール {{role}} はこのテーブルを読み取りません。エージェントのトリガーはあなたとして動作するため、あなたが読み取るテーブルに設定します"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -1155,7 +1157,10 @@
       "library_grounding_only": "用語 {{term}} はライブラリテーブル ({{tables}}) にのみ関連付けられています。これらにはこの用語のレコードがないため、エンティティにできません。先にレコードを含むテーブルに関連付けてください。",
       "mdm_mapping_missing_column": "{{table}} は MDM マッピングにできません。列 {{missing}} がありません。正規 MDM クロスウォークテーブルの列は {{columns}} です。",
       "mdm_mapping_parameterized": "{{table}} は MDM マッピングにできません。読み取りに {{parameters}} の指定が必要です。",
-      "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。"
+      "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。",
+      "unknown_text_type": "{{type}} はテキストから検出される名前のタイプではありません。",
+      "text_type_keyed": "エンティティ {{entity}} にはキーがあります。行を追加できるのは信頼できるソースだけです。",
+      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
@@ -1215,7 +1220,11 @@
       "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
       "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください",
       "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します",
-      "plan_not_fixed": "プランを固定できません: {{reason}}"
+      "plan_not_fixed": "プランを固定できません: {{reason}}",
+      "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
+      "no_question": "そのような回答待ちの質問はここにありません",
+      "question_names_no_change": "この質問は変更を求めていません",
+      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",
@@ -1244,7 +1253,12 @@
       "entity_closed": "エンティティ {{entity}} は閉じています。行を追加できるのは信頼できるソースだけです。",
       "name_never_matches": "{{name}} はエンティティ {{entity}} に一致することがありません。名前ルールまたは除外された名前によるものです。",
       "alias_of_no_row": "{{name}} は {{entity}} の独立した行ではないため、その別名にすることはできません。",
-      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。"
+      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。",
+      "type_ignored": "{{type}} タイプの名前は無視されています。先にタイプを「追加」または「レビュー」に設定してください。",
+      "type_undecided": "{{type}} という用語が既に存在します。先にこのタイプのエンティティを選択してください。",
+      "term_not_offered": "選択できる有効な用語に {{type}} という名前のものはありません。",
+      "separate_taken": "{{name}} という用語が既に存在します。",
+      "bad_choice": "テキストから検出された名前のタイプには、既存の用語または別の用語を選択してください。"
     }
   }
 }

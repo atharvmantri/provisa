@@ -67,6 +67,9 @@ class Pattern:
     phrase: str
     key: PatternKey
     score: float = EXACT_SCORE
+    #: Whether its entity holds the name only because a scan added it, so it is still a guess
+    #: (REQ-2282, A KNOWN ENTITY WINS OVER A GUESS).
+    guess: bool = False
 
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -143,6 +146,8 @@ class EntityValues:
     aliases: dict[str, str] = field(default_factory=dict)
     negative_aliases: frozenset[str] = frozenset()
     unheld: dict[str, str] = field(default_factory=dict)
+    #: The normalized names it holds only because a scan added them.
+    guessed: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -194,13 +199,22 @@ def entity_patterns(entity: EntityValues) -> list[Pattern]:
         if _former(key):
             continue
         keys.setdefault(canonical, set()).add(key)
+        guess = canonical in entity.guessed
         for value in (canonical, display):
-            out.append(Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name)))
+            out.append(
+                Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name), guess=guess)
+            )
     for key, name in entity.names:
         if _former(key):
             continue
         keys.setdefault(name, set()).add(key)
-        out.append(Pattern(phrase_of(name), PatternKey(ENTITY, key, entity=entity.name)))
+        out.append(
+            Pattern(
+                phrase_of(name),
+                PatternKey(ENTITY, key, entity=entity.name),
+                guess=name in entity.guessed,
+            )
+        )
     for alias, canonical in entity.aliases.items():
         for key in sorted(keys[canonical] if canonical in keys else {entity.unheld[canonical]}):
             out.append(Pattern(phrase_of(alias), PatternKey(ENTITY, key, entity=entity.name)))
@@ -249,7 +263,7 @@ class PatternList:
     def fingerprint(self) -> str:
         """Changes when any pattern does: part of every item's scan fingerprint."""
         listed = sorted(
-            (p.phrase, p.key.kind, p.key.key, p.key.entity or "", p.key.one_word, p.score)
+            (p.phrase, p.key.kind, p.key.key, p.key.entity or "", p.key.one_word, p.score, p.guess)
             for p in self.patterns
         )
         return hashlib.sha256(repr(listed).encode()).hexdigest()
@@ -289,11 +303,11 @@ def build(
         patterns.extend(term_patterns(t))
     for table in tables:
         patterns.extend(schema_patterns(table))
-    # One pattern per phrase and key: the highest-scoring form of it.
+    # One pattern per phrase and key: a known name's before a guess, then the highest-scoring form.
     best: dict[tuple[str, PatternKey], Pattern] = {}
     for p in patterns:
         held = best.get((p.phrase, p.key))
-        if held is None or p.score > held.score:
+        if held is None or (not p.guess, p.score) > (not held.guess, held.score):
             best[(p.phrase, p.key)] = p
     return PatternList(
         tuple(best[k] for k in sorted(best, key=lambda k: (k[0], k[1].kind, k[1].key))),
