@@ -1,6 +1,26 @@
 # SQL
 
-Provisa reads PostgreSQL's SQL, over the names of your model. This page lists what it adds to PostgreSQL. The same statement gives the same answer whichever engine runs it, and the same rights apply however it is written.
+Provisa reads PostgreSQL's SQL, over the names of your model. This page covers the tools for writing it in the browser and the two clauses Provisa adds to PostgreSQL. The same statement gives the same answer whichever engine runs it, and the same rights apply however it is written.
+
+## Writing SQL in the browser
+
+The SQL page has an editor and a **Canvas**. The Canvas draws the same statement as tables and joins, so a change in one shows in the other. Drag tables onto it from the sidebar to start a query.
+
+### Find how tables connect
+
+You don't need to know the joins in advance. Shift-click two or more tables on the Canvas and choose **How do these connect?** Provisa lists the shortest ways to get from one to the other through approved relationships, and describes each in a sentence:
+
+> Each orders row matches one customers row.
+
+Point at a route to preview it. **Add these tables** puts it in the query, along with any tables it passes through. A table that joins to nothing else is marked **Not connected**, and you can ask the same question about it alone.
+
+Joins the Canvas adds keep rows that have no match. Turn on **Keep only matches** to drop them, or set the type of a single join by clicking it.
+
+### Ask Polly where you are working
+
+Select part of a statement and press Ctrl+' (⌘' on a Mac). A small box opens under the selection, where Polly can explain the SQL, fix it, optimize it or do what you type. The same box opens from an error message and from a result column's header.
+
+Your statement stays as it is until you choose **Replace selection** or **Insert below**. If you edited the text in the meantime, nothing is written and the box says why. **Continue in Polly** moves the exchange to her panel.
 
 ## PIVOT and UNPIVOT
 

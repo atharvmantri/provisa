@@ -415,7 +415,7 @@ Responses are resource objects with `type`/`id`/`attributes`. No table is refuse
 3. A column named `id`.
 4. The resource's position in the response.
 
-A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier—one of the first three—not when it is a position. A table identified only by position responds to list requests and includes but not to single-resource lookups.
+A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier, one of the first three. A table identified only by position responds to list requests and includes but not to single-resource lookups.
 
 For `include`, a resource reached by a many-to-one relationship is identified by the column that relationship points at. A resource reached by a one-to-many relationship is identified by its primary key when one is declared, otherwise by its position among its parent's included resources. Every child row stays its own resource.
 
@@ -486,7 +486,7 @@ A branch that runs out of iterations returns `query: null`, `result: null` and a
 
 #### The Ask your data page
 
-The **Ask your data** page under Explore submits its question here, within the domains and the role chosen in the question box. The send button or Cmd/Ctrl+Enter asks. The answer comes first: the SQL result, or the Cypher result when SQL has none. It is a chart when it has one category column and one numeric column, and a table otherwise. Below it, each language has a tab that says whether its query is generating, ready or not available. The first to be ready opens, unless you have chosen a language before.
+**Ask your data** is an [agent](define-agents.md) that comes with Provisa, on the Agents page. It works within the domains and the role chosen in the question box. Enter asks, and Shift+Enter adds a line. The answer opens with a summary and the rows, drawn as a chart where they suit one and as a table otherwise. Beside them the page says how the question was answered, and below it shows the query in each language. You can ask a follow-up at the foot of the page.
 
 #### NL Group-By with Dimension Details
 
@@ -1256,6 +1256,35 @@ Test an action (function or webhook) by name.
 
 ---
 
+### Agents
+
+[Agents](define-agents.md) have two sets of routes. The first is for anyone entitled to the agent:
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/admin/agents` | The agents you may use |
+| `GET` | `/admin/agents/{name}` | One of them |
+| `GET` | `/admin/agents/{name}/contract` | What a call takes and the results it returns |
+| `GET` | `/admin/agents/{name}/page` | The page's layout, and each setting with your value |
+| `PUT` | `/admin/agents/{name}/settings` | Save your own settings. One left out goes back to its default |
+| `POST` | `/admin/agents/{name}/widgets/{at}/rows` | The rows of the block at that place on the page, for the page values you send |
+
+The second needs `agent_rw` in the agent's domain:
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/admin/agent-definitions` | The full definitions in your domains |
+| `GET` | `/admin/agent-definitions/{name}` | One definition |
+| `PUT` | `/admin/agent-definitions/{name}` | Create or replace an agent |
+| `DELETE` | `/admin/agent-definitions/{name}` | Delete it. Refused while another agent uses it |
+| `POST` | `/admin/agent-definitions/{name}/page` | The page a definition would draw, without saving it |
+| `POST` | `/admin/agent-definitions/{name}/pin` | Add an answer from the conversation to the page |
+| `POST` | `/admin/agent-definitions/{name}/plan` | The steps of a conversation as a fixed plan, to read and save |
+| `GET` | `/admin/agent-widgets` | The blocks a page can hold, with their parameters |
+| `GET` | `/admin/agent-models` | The providers a step can name. Add `/{provider}` for its models |
+
+To talk to an agent over HTTP, see [the request and event format](embedded-agents.md#the-request-and-event-format).
+
 ### Roles
 
 All endpoints are under the `/admin/roles` prefix.
@@ -1752,7 +1781,7 @@ The export applies the same filters as the rest of the snapshot:
 - An approved term a curator deprecated since publishes with its `status`, `status_reason` and `retire_on`, for each catalog to map to its own deprecation marker.
 - An edge between two terms publishes only when both endpoint terms publish.
 
-Every vendor adapter publishes the term graph natively, into a glossary container that Provisa owns and creates idempotently, and never into an existing catalog glossary:
+Every vendor adapter publishes the term graph natively, into a glossary container that Provisa owns and creates idempotently. An existing catalog glossary is left alone:
 
 | Provider | Container | Terms | Relations | Deprecation |
 | --- | --- | --- | --- | --- |

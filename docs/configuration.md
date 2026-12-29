@@ -318,7 +318,7 @@ sources:
 
 #### Hive / Hive S3
 
-`host` and `port` point to the Hive Thrift metastore (default port 9083). For `hive`, set `mapping["storage"]` to choose the object store backend. A missing required key fails loudly, with no fallback.
+`host` and `port` point to the Hive Thrift metastore (default port 9083). For `hive`, set `mapping["storage"]` to choose the object store backend. A missing required key stops the load with an error.
 
 `hive_s3` is a distinct type that always declares S3 storage; no `mapping.storage` needed.
 
@@ -651,7 +651,7 @@ This prevents name collisions when different domains have tables with the same n
 
 ### Inflection
 
-Singular and plural forms throughout the naming authority—relationship fields, aliases, glossary terms—come from an English dictionary lookup. A word the dictionary knows takes its dictionary form (`person` to `people`, `loss` to `losses`). A word not in the dictionary takes a rule-based form.
+Singular and plural forms in names (relationship fields, aliases, glossary terms) come from an English dictionary lookup. A word the dictionary knows takes its dictionary form (`person` to `people`, `loss` to `losses`). A word not in the dictionary takes a rule-based form.
 
 Where a noun has more than one accepted plural, the regularly formed one wins (`schema` to `schemas`, `index` to `indexes`, `maximum` to `maximums`). Word frequency breaks ties only between irregular forms when no regular form is accepted. Where the zero plural and a regular plural are both accepted, the zero plural wins (`fish` stays `fish`, `salmon` stays `salmon`).
 
@@ -663,7 +663,7 @@ Regex rules applied to table names when generating GraphQL field names. Applied 
 
 ### Names table
 
-After every model build, Provisa materialises a `model_names` meta table: every model object's client-facing name on every surface — SQL, GraphQL, Cypher, proto and PostgreSQL constraint names — alongside any naming problems the convention produced (collisions, reserved words, truncations). Query it like any other meta table:
+After every model build, Provisa materialises a `model_names` meta table. It holds every model object's name in SQL, GraphQL, Cypher, proto and PostgreSQL constraints, alongside any naming problems the convention produced (collisions, reserved words, truncations). Query it like any other meta table:
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
@@ -725,7 +725,7 @@ tables:
 
 A column's `visible_to` is an allow-list: the roles named in it read the column, and so does every role built on one of them. An empty list admits no role. A column registered without a list starts with the role that registers it and your organization's default read roles.
 
-The default read roles are an organization setting. Viewer is the default, so every role built on Viewer reads a new column until you take Viewer out of its list. To change the setting, open **Admin → Domains → Settings → Default read roles** and pick roles of your organization; a role that does not exist is refused by name. The setting applies to columns registered after you save it. Columns already registered keep their lists.
+The default read roles are an organization setting. Viewer is the default, so every role built on Viewer reads a new column until you take Viewer out of its list. To change the setting, open **Admin → Domains → Settings → Default read roles** and pick roles of your organization; a role that does not exist is refused. The setting applies to columns registered after you save it. Columns already registered keep their lists.
 
 Write lists start empty. A table holds no write restriction by default, so no role can write it. A grant gives one role one operation (`insert`, `update` or `delete`) on the table. A table holds at most one grant per role and operation.
 
@@ -736,7 +736,7 @@ Write lists start empty. A table holds no write restriction by default, so no ro
 | `check` | What every row an `INSERT` writes, or an `UPDATE` leaves behind, must satisfy: a SQL predicate. A `delete` grant has none. |
 | `presets` | Columns the grant sets itself. The statement may not supply them, so a preset column is not also in `columns`. |
 
-Leave `rows` or `check` out and the grant takes the role's read row filter on the table, so a role writes the rows it reads unless the grant says otherwise. `"TRUE"` means every row. The older column `writable_by` and table `column_presets` keys are refused by name; the configuration fails to load until they are replaced by `write_grants`.
+Leave `rows` or `check` out and the grant takes the role's read row filter on the table, so a role writes the rows it reads unless the grant says otherwise. `"TRUE"` means every row. The older column `writable_by` and table `column_presets` keys are refused; the configuration fails to load until they are replaced by `write_grants`.
 
 Every write on every surface is admitted in this order: the role holds the `write` right; the role holds a grant for the operation on the table; every column the statement writes is in the grant; the grant's presets are added to the statement; the grant's `rows` predicate is ANDed into the `WHERE` of an `UPDATE` or `DELETE`; and the `check` is evaluated on the new rows before anything is sent to the source. A statement the check cannot decide is refused. The grant's columns also decide which mutation fields GraphQL offers a role: one field per operation it holds a grant for, taking exactly those columns.
 
@@ -1023,7 +1023,7 @@ A point answers the version of each key in force then. A range answers every ver
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
 ```
 
-Every version recorded after that time is left out, and the as-of then picks the version in force at its own time. With `as_recorded` alone, the read answers the version of each key in force as recorded then. It takes one time, not a range.
+Every version recorded after that time is left out, and the as-of then picks the version in force at its own time. With `as_recorded` alone, the read answers the version of each key in force as recorded then. It takes a single time.
 
 **Where the arguments go.** Each reference carries its own time, so one statement can read a view at two times through two references, and a reference with no arguments reads the current state. A time may also be a bound value, `(as_recorded => $1)`, with the value sent in the request's `params`. Only a relation that keeps its versions takes the arguments: a table or view with history, and an Iceberg or Delta table, which travels by its snapshots and so takes `as_recorded` alone (the snapshot current at that time). Any other relation, a malformed time, a range given to `as_recorded`, or `as_of` on an Iceberg or Delta table is refused with HTTP 400, naming the relation.
 
@@ -1107,7 +1107,7 @@ A view names its calendar with these keys. An entry under `tables:` takes them a
 | `allowed_lateness` | Seconds past a window's close the build waits for input committed late (default 0) |
 | `expected_events` | The inputs that must be fresh through the window's close. Omitted, every input the view reads; `[]`, none. |
 
-A view naming a calendar that no config or `createCalendar` declared is refused by name when the event loop starts: `unknown calendar 'ledger'; registered: [...]`.
+A view naming a calendar that no config or `createCalendar` declared is refused when the event loop starts: `unknown calendar 'ledger'; registered: [...]`.
 
 **Building one business day.** The `refreshMv` mutation's `window` argument, a date, builds the view sealed at that business day's close:
 
@@ -1239,7 +1239,7 @@ Three parties have a say in how fresh a result is and how much load a query puts
 - **The operator.** Protects the platform, Provisa itself, from backpressure. When an upstream cannot protect itself, the operator protects it too. The settings for this live on sources and tables: `load_protected`, `replicate`, source `federation_hints`, the large-result redirect threshold, the Kafka cluster sinks write to, and each table's registered watermark.
 - **The end user.** Trades speed against recency, one request at a time.
 
-The operator's settings are the floor. A request can move above it, toward older data or less load; opting into the response cache is the usual example. It can never go below it. A request hint that would is refused with an error that names the operator setting, never applied quietly and never dropped quietly.
+The operator's settings are the floor. A request can move above it, toward older data or less load; opting into the response cache is the usual example. It can never go below it. A request hint that would is refused with an error that names the operator setting.
 
 | Request input | What it may do | Refused when |
 | --- | --- | --- |
@@ -1907,7 +1907,7 @@ For Google Cloud sources, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of yo
 | `PROVISA_DATA_DIR` | `~/.provisa` | Data directory for the embedded DuckDB store |
 | `TRINO_HOST` | `localhost` | Trino coordinator host |
 | `TRINO_PORT` | `8080` | Trino coordinator HTTP port |
-| `PROVISA_ENGINE_FILES_GID` | `1000` | Group Trino reads its secret files as (a Kafka source's SASL settings, a code host's client key) when Provisa runs as neither root nor Trino's user, as a native app beside Trino's container does. Provisa's user must be a member of it, or the file is refused by name. |
+| `PROVISA_ENGINE_FILES_GID` | `1000` | Group Trino reads its secret files as (a Kafka source's SASL settings, a code host's client key) when Provisa runs as neither root nor Trino's user, as a native app beside Trino's container does. Provisa's user must be a member of it, or the file is refused. |
 | `PROVISA_PG_ENGINE_FILES_GID` | `999` | The same, for a Postgres engine's server reading a code host's client key |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | Path to GCP service-account key JSON (BigQuery engine/source) |
 | `GOOGLE_CLOUD_PROJECT` | — | Default GCP project (BigQuery; overridden by URL) |

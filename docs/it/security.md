@@ -718,9 +718,9 @@ Le sostituzioni per protocollo seguono la stessa denominazione delle impostazion
 
 ### Versioni TLS {: #tls-versions }
 
-Ogni listener che Provisa termina (l'API HTTP e la UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) accetta TLS 1.2 e TLS 1.3 e rifiuta TLS 1.0 e 1.1. Provisa non imposta alcuna versione di protocollo né elenco di cifrari propri. I listener HTTP, pgwire e Bolt usano i valori predefiniti server del modulo `ssl` di Python (minimo TLS 1.2). gRPC e Arrow Flight usano i valori predefiniti di gRPC (minimo TLS 1.2). Le versioni non sono configurabili.
+Ogni listener che Provisa termina (l'API HTTP e la UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) accetta TLS 1.2 e TLS 1.3 e rifiuta TLS 1.0 e 1.1. Provisa non imposta alcuna versione di protocollo né elenco di cifrari propri. I listener pgwire e Bolt usano i valori predefiniti server del modulo `ssl` di Python (minimo TLS 1.2). gRPC e Arrow Flight usano i valori predefiniti di gRPC (minimo TLS 1.2). Le versioni non sono configurabili.
 
-**Modifica prevista al listener HTTP.** Un listener HTTP compilato viene distribuito con Provisa ma è disattivato, quindi HTTPS si comporta come descritto sopra. Una release successiva lo attiva. Da allora, l'API HTTP e la UI rifiutano un client TLS 1.2 che offre solo suite di cifratura DHE o CBC. Un client TLS 1.2 avrà bisogno di una suite ECDHE con AES-GCM o ChaCha20-Poly1305. I client TLS 1.3 non sono interessati, e nemmeno gli altri listener.
+**Client TLS 1.2 del listener HTTP.** L'API HTTP e la UI sono servite da un listener compilato. Accetta un client TLS 1.2 che offre una suite ECDHE con AES-GCM o ChaCha20-Poly1305 e rifiuta un client che offre solo suite di cifratura DHE o CBC. I client TLS 1.3 non sono interessati, e nemmeno gli altri listener. Su Windows anche il listener HTTP usa i valori predefiniti di `ssl` di Python.
 
 ### Limitazione degli accessi {: #login-throttling }
 

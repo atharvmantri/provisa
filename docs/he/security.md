@@ -718,9 +718,9 @@ SCRAM צריך מאמת RFC 5802, שאי אפשר לגזור מגיבוב bcrypt
 
 ### גרסאות TLS {: #tls-versions }
 
-כל listener ש-Provisa מסיים (ה-API של HTTP וה-UI, pgwire, ‏Bolt, ‏MCP, ‏gRPC ו-Arrow Flight) מקבל TLS 1.2 ו-TLS 1.3 ודוחה TLS 1.0 ו-1.1. Provisa אינו קובע גרסת פרוטוקול או רשימת צפנים משלו. ה-listeners של HTTP, ‏pgwire ו-Bolt משתמשים בברירות המחדל של השרת במודול `ssl` של Python‏ (מינימום TLS 1.2). gRPC ו-Arrow Flight משתמשים בברירות המחדל של gRPC (מינימום TLS 1.2). הגרסאות אינן ניתנות להגדרה.
+כל listener ש-Provisa מסיים (ה-API של HTTP וה-UI, pgwire, ‏Bolt, ‏MCP, ‏gRPC ו-Arrow Flight) מקבל TLS 1.2 ו-TLS 1.3 ודוחה TLS 1.0 ו-1.1. Provisa אינו קובע גרסת פרוטוקול או רשימת צפנים משלו. ה-listeners של pgwire ו-Bolt משתמשים בברירות המחדל של השרת במודול `ssl` של Python‏ (מינימום TLS 1.2). gRPC ו-Arrow Flight משתמשים בברירות המחדל של gRPC (מינימום TLS 1.2). הגרסאות אינן ניתנות להגדרה.
 
-**שינוי מתוכנן ב-listener של HTTP.** listener מהודר של HTTP מגיע עם Provisa אבל כבוי, ולכן HTTPS מתנהג כפי שתואר למעלה. גרסה מאוחרת יותר תפעיל אותו. מאז, ה-API של HTTP וה-UI דוחים לקוח TLS 1.2 שמציע רק חבילות הצפנה DHE או CBC. לקוח TLS 1.2 יזדקק לחבילת ECDHE עם AES-GCM או ChaCha20-Poly1305. לקוחות TLS 1.3 אינם מושפעים, וגם לא שאר ה-listeners.
+**לקוחות TLS 1.2 של ה-listener של HTTP.** ה-API של HTTP וה-UI מוגשים על ידי listener מהודר. הוא מקבל לקוח TLS 1.2 שמציע חבילת ECDHE עם AES-GCM או ChaCha20-Poly1305, ודוחה לקוח שמציע רק חבילות הצפנה DHE או CBC. לקוחות TLS 1.3 אינם מושפעים, וגם לא שאר ה-listeners. ב-Windows גם ה-listener של HTTP משתמש בברירות המחדל של `ssl` ב-Python.
 
 ### הגבלת ניסיונות כניסה {: #login-throttling }
 

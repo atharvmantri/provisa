@@ -718,9 +718,9 @@ Les surcharges par protocole suivent le même nommage que les réglages TLS. Rie
 
 ### Versions de TLS {: #tls-versions }
 
-Chaque écouteur que Provisa termine (l'API HTTP et l'UI, pgwire, Bolt, MCP, gRPC et Arrow Flight) accepte TLS 1.2 et TLS 1.3, et refuse TLS 1.0 et 1.1. Provisa ne fixe elle-même ni version de protocole ni liste de chiffrements. Les écouteurs HTTP, pgwire et Bolt utilisent les valeurs par défaut serveur de `ssl` de Python (minimum TLS 1.2). gRPC et Arrow Flight utilisent les valeurs par défaut de gRPC (minimum TLS 1.2). Les versions ne sont pas configurables.
+Chaque écouteur que Provisa termine (l'API HTTP et l'UI, pgwire, Bolt, MCP, gRPC et Arrow Flight) accepte TLS 1.2 et TLS 1.3, et refuse TLS 1.0 et 1.1. Provisa ne fixe elle-même ni version de protocole ni liste de chiffrements. Les écouteurs pgwire et Bolt utilisent les valeurs par défaut serveur de `ssl` de Python (minimum TLS 1.2). gRPC et Arrow Flight utilisent les valeurs par défaut de gRPC (minimum TLS 1.2). Les versions ne sont pas configurables.
 
-**Changement prévu du listener HTTP.** Un listener HTTP compilé est livré avec Provisa mais désactivé, donc HTTPS se comporte comme décrit ci-dessus. Une version ultérieure l'active. À partir de là, l'API HTTP et l'UI refusent un client TLS 1.2 qui ne propose que des suites de chiffrement DHE ou CBC. Un client TLS 1.2 aura besoin d'une suite ECDHE avec AES-GCM ou ChaCha20-Poly1305. Les clients TLS 1.3 ne sont pas concernés, ni les autres listeners.
+**Clients TLS 1.2 de l'écouteur HTTP.** L'API HTTP et l'UI sont servies par un écouteur compilé. Il accepte un client TLS 1.2 qui propose une suite ECDHE avec AES-GCM ou ChaCha20-Poly1305, et refuse celui qui ne propose que des suites de chiffrement DHE ou CBC. Les clients TLS 1.3 ne sont pas concernés, ni les autres écouteurs. Sous Windows, l'écouteur HTTP utilise lui aussi les valeurs par défaut de `ssl` de Python.
 
 ### Limitation des connexions {: #login-throttling }
 
