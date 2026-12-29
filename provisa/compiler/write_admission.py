@@ -1126,42 +1126,64 @@ def _row_values(value: exp.Expression) -> list[exp.Expression] | None:
     return None
 
 
+def columns_set(
+    assignment: exp.Expression,
+) -> list[tuple[exp.Expression, exp.Expression]] | None:
+    """Each column a SET item writes with the value it is set to: ``a = 1``, or a list of columns
+    set to a row of as many values (``(a, b) = (1, 2)``, ``(a) = ROW(1)``). None where the item is
+    written as neither."""
+    if not isinstance(assignment, exp.EQ):
+        return None
+    target = assignment.this
+    if isinstance(target, exp.Column):
+        return [(target, assignment.expression)]
+    if isinstance(target, exp.Paren):
+        columns = [target.this]
+    elif isinstance(target, exp.Tuple):
+        columns = list(target.expressions)
+    else:
+        return None
+    values = _row_values(assignment.expression)
+    if (
+        values is None
+        or len(values) != len(columns)
+        or not all(isinstance(c, exp.Column) for c in columns)
+    ):
+        return None
+    return list(zip(columns, values, strict=True))
+
+
 def _spread_set_lists(assignments: list[exp.Expression], name: str) -> list[exp.Expression]:
     """REQ-2074: each SET item of ``assignments`` as one column set to one value: a column list
     set to a row -- ``SET (a, b) = (1, 2)``, ``SET (a) = ROW(1)`` -- is its columns, each set to
     its value, as PostgreSQL writes it, so every step after (the grant's columns, its check, the
     published names) reads each column set. A target that is not a column or a list of columns,
     and a list set to anything but a row of as many values, is refused by name (V006): what it
-    writes cannot be checked against the grant."""
+    writes cannot be checked against the grant. So is a qualified column (``SET a.b = 1``):
+    PostgreSQL reads it as the field ``b`` of the column ``a``, whatever the table goes by."""
     spread: list[exp.Expression] = []
     for assignment in assignments:
         if not isinstance(assignment, exp.EQ):
             spread.append(assignment)
             continue
-        target = assignment.this
-        if isinstance(target, exp.Column):
+        if isinstance(assignment.this, exp.Column):
             spread.append(assignment)
             continue
-        columns = (
-            [target.this]
-            if isinstance(target, exp.Paren)
-            else list(target.expressions)
-            if isinstance(target, exp.Tuple)
-            else None
-        )
-        values = _row_values(assignment.expression)
-        if (
-            columns is None
-            or not all(isinstance(c, exp.Column) for c in columns)
-            or values is None
-            or len(values) != len(columns)
-        ):
+        pairs = columns_set(assignment)
+        if pairs is None:
             raise WriteNotAdmitted(
                 f"[V006] a write to {name!r} sets {assignment.sql(dialect='postgres')}: a SET "
                 "item names a column, or a list of columns set to a row of as many values. Set "
                 "each column to its own value."
             )
-        spread.extend(exp.EQ(this=c.copy(), expression=v.copy()) for c, v in zip(columns, values))
+        spread.extend(exp.EQ(this=c.copy(), expression=v.copy()) for c, v in pairs)
+    for assignment in spread:
+        if isinstance(assignment, exp.EQ) and assignment.this.args.get("table") is not None:
+            written = assignment.this.sql(dialect="postgres")
+            raise WriteNotAdmitted(
+                f"[V006] a write to {name!r} sets {written}: a SET item names its column alone, "
+                "with no table before it"
+            )
     return spread
 
 

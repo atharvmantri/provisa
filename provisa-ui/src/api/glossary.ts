@@ -203,6 +203,8 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
   // make it one (Make an entity).
   entity: string | null;
   can_make_entity: boolean;
+  /** REQ-2282: the definition is the one generated for the names found in text it was made for. */
+  definition_generated: boolean;
   // REQ-2243 (amended 2026-12-19, MEASURED BY): the metrics that name the term, those the caller
   // may read. The link is the metric's own; the term holds no metric field.
   measured_by: { name: string; description: string | null }[];

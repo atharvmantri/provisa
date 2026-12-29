@@ -13,17 +13,20 @@ import { useTranslation } from "react-i18next";
 import { Alert, Button, Group, Stack, Table, Text } from "@mantine/core";
 import { PageLoading } from "../../components/PageLoading";
 import {
+  chooseTypeEntity,
   decideFoundNames,
   fetchFoundNames,
   type FoundName,
   type FoundNameDecision,
   type FoundNames,
+  type UndecidedType,
 } from "../../api/entityText";
 import type { HubRow } from "../../api/entityInstances";
 import { RowPicker } from "../../components/entities/RowPicker";
 import { DataMultiSelect, Select } from "../../components/Select";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { CountStrip } from "../../components/list/CountStrip";
 import { EmptyState } from "../../components/list/EmptyState";
 import { undoNarrowingAction } from "../../components/list/emptyStateAction";
@@ -35,6 +38,7 @@ import { ListRow } from "../../components/list/ListTable";
 import { PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { useListSelection } from "../../components/list/listSelection";
+import { readerLabel } from "../library/libraryParts";
 import { matchesQuery } from "../../lib/searchItems";
 import { notifySuccess } from "../../lib/notifySuccess";
 
@@ -43,15 +47,86 @@ const STATES = ["waiting", "added", "rejected"] as const;
 const stateOf = (n: FoundName): (typeof STATES)[number] =>
   n.approved || n.resolved_to.length > 0 ? "added" : n.rejected ? "rejected" : "waiting";
 
-/** A found name's identity: one normalized name of one text entity. */
+/** A found name's identity: one normalized name of one type. */
 const keyOf = (n: FoundName) => JSON.stringify([n.entity, n.norm_value]);
 
-/** The type a built-in text entity gathers (text_person: person). */
+/** The type a key names (text_person: person). */
 const typeOf = (n: FoundName) => n.entity.replace(/^text_/, "");
 
 const percentOf = (n: FoundName) => `${Math.round(n.confidence * 100)}%`;
 
 const DOCS = "ontology/#text-scanning";
+
+/** The choice of a separate term, beside the existing terms' ids. */
+const SEPARATE = "separate";
+
+/**
+ * REQ-2282 (amended 2026-12-27, NAME ALREADY TAKEN): a type whose names wait because a term of its
+ * name exists. A steward chooses once: that term's entity, or a separate term's.
+ */
+function TypeChoice({
+  type,
+  busy,
+  onChoose,
+}: {
+  type: UndecidedType;
+  busy: boolean;
+  onChoose: (termId: number | null) => void;
+}) {
+  const { t } = useTranslation();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const required = useRequiredFields({ chosen });
+  const save = () => {
+    if (!required.validate() || chosen === null) return;
+    onChoose(chosen === SEPARATE ? null : Number(chosen));
+  };
+  const label = t(`entityTextScan.type.${type.type}`);
+  return (
+    <PanelSection
+      title={t("entitiesPage.foundNames.choiceTitle", { type: label })}
+      data-testid={`found-names-choice-${type.type}`}
+    >
+      <Text fz="sm">{t("entitiesPage.foundNames.choiceWhy", { name: type.name })}</Text>
+      <FormLayout>
+        <FieldGroup row>
+          <FormField size="medium" help={t("entitiesPage.foundNames.choiceHelp")} docs={DOCS}>
+            <Select
+              {...required.field("chosen")}
+              label={t("entitiesPage.foundNames.choiceLabel")}
+              data={[
+                ...type.terms.map((term) => ({
+                  value: String(term.term_id),
+                  label: t(
+                    term.open
+                      ? "entitiesPage.foundNames.choiceExisting"
+                      : "entitiesPage.foundNames.choiceClosed",
+                    {
+                      name: term.name,
+                      domains: term.domains.map((d) => readerLabel(d, t)).join(", "),
+                    },
+                  ),
+                  disabled: !term.open,
+                })),
+                {
+                  value: SEPARATE,
+                  label: t("entitiesPage.foundNames.choiceSeparate", { name: type.separate }),
+                },
+              ]}
+              value={chosen}
+              onChange={setChosen}
+              data-testid={`found-names-choice-term-${type.type}`}
+            />
+          </FormField>
+        </FieldGroup>
+        <FormFooter
+          onSave={save}
+          saving={busy}
+          saveProps={{ "data-testid": `found-names-choice-save-${type.type}` }}
+        />
+      </FormLayout>
+    </PanelSection>
+  );
+}
 
 /**
  * What a steward fills in to give the names selected to entities, or to make them aliases of one
@@ -82,7 +157,12 @@ function DecisionForm({
     ...against.map(({ entity }) => ({ value: entity, label: entity })),
     ...(own === null
       ? []
-      : [{ value: own, label: t(`entityTextScan.type.${own.replace(/^text_/, "")}`) }]),
+      : [
+          {
+            value: own,
+            label: found.choices[own].own ?? t(`entityTextScan.type.${own.replace(/^text_/, "")}`),
+          },
+        ]),
   ];
   const [entities, setEntities] = useState<string[]>([]);
   const [entity, setEntity] = useState<string | null>(aliasEntities[0]?.value ?? null);
@@ -200,9 +280,16 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
 
   const items = useMemo(() => found?.values ?? [], [found]);
   const position = useMemo(() => new Map(items.map((n, i) => [keyOf(n), i])), [items]);
-  const expectedOf = (n: FoundName) =>
-    stateOf(n) === "waiting" ? (found?.choices[n.entity].expected ?? null) : null;
-  const typeName = (n: FoundName) => t(`entityTextScan.type.${typeOf(n)}`);
+  // No name of these types can be added before the choice of their entity.
+  const undecided = new Set(found?.undecided.map((u) => u.entity));
+  const expectedOf = (n: FoundName) => {
+    if (stateOf(n) !== "waiting") return null;
+    const expected = found?.choices[n.entity].expected ?? null;
+    return expected?.decision === "keep" && undecided.has(n.entity) ? null : expected;
+  };
+  /** The entity the names of its type are records of, or the type before it has one. */
+  const typeName = (n: FoundName) =>
+    found?.choices[n.entity].own ?? t(`entityTextScan.type.${typeOf(n)}`);
   /** What a name is now, or what is suggested for it. */
   const resolvedOf = (n: FoundName): string => {
     if (n.resolved_to.length > 0)
@@ -281,6 +368,20 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
     }
   };
 
+  const choose = async (type: UndecidedType, termId: number | null) => {
+    setBusy(true);
+    setProblem("");
+    try {
+      const { entity } = await chooseTypeEntity(type.entity, termId);
+      notifySuccess(t("entitiesPage.foundNames.chosen", { entity }));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  };
+
   /** The selected names of each type with the decision suggested for them; null: not all have one. */
   const suggestions = (): [FoundName[], FoundNameDecision][] | null => {
     const out = new Map<string, [FoundName[], FoundNameDecision]>();
@@ -314,6 +415,14 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
   return (
     <Stack gap="md" mt="md" className="page-aux" data-testid="found-names">
       {alert}
+      {found.undecided.map((type) => (
+        <TypeChoice
+          key={type.entity}
+          type={type}
+          busy={busy}
+          onChoose={(termId) => void choose(type, termId)}
+        />
+      ))}
       <PanelSection
         title={t("entitiesPage.foundNames.title")}
         help={{ text: t("entitiesPage.foundNames.help"), docs: "ontology/#text-scanning" }}
@@ -360,7 +469,7 @@ export function FoundNamesReview({ onSettings }: { onSettings: () => void }) {
                 <Button
                   size="xs"
                   variant="light"
-                  disabled={busy}
+                  disabled={busy || selected.some((n) => undecided.has(n.entity))}
                   data-testid="found-names-keep"
                   onClick={() => void decide([[selected, { decision: "keep" }]])}
                 >

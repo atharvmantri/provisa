@@ -110,6 +110,7 @@ const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 });
 
 // The city's neighborhood, a draft with no definition, is the term on screen; the enterprise's
