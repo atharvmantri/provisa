@@ -3471,7 +3471,8 @@ async def _set_table_withdrawn(
 
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
-    is written from it (Trino, Elasticsearch); None for another."""
+    is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
+    federation hints); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -3480,6 +3481,7 @@ def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reac
         "database": input.database,
         "username": input.username,
         "password_ref": password_ref,
+        "federation_hints": _federation_hints_from_input(input),
     }
     return reached_of(input.type, row)
 
