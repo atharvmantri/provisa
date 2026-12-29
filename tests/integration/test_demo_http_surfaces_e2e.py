@@ -24,13 +24,14 @@ graph into a Neo4j server.
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
 # Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
+# Requirements: REQ-348, REQ-751, REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
 
 from __future__ import annotations
 
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -119,27 +120,42 @@ LIMIT 25""",
 
 
 def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
-    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops, and
-    Inquiries -> Users -> Party (or its golden record) -> EmployeeDirectory -> Employees.
+    """Every path of one to five hops between an inquiry and an employee (REQ-751), by whichever
+    route: through a user's party (REQ-2475) in three, through a pet's breed and its assignments
+    (BREED_INFO, ASSIGNMENT_BREED, ASSIGNMENT_EMPLOYEE) in four, through a pet's vet in four, and
+    those reached by way of a companion, another inquiry or an adoption in five.
 
-    Through a party (REQ-2475): the inquiries of Casey, an employee, and of Bob, whom the employee
-    Robert is suggested for, add 13 to the 65 below: 2 seeded inquiries, 2 users, 3 parties, their
-    3 golden records, 2 directory rows and Robert's employee row, who has no assignment.
-
-    65 unique nodes since J750 removed the pets<->assignments breed_name relationships: an
-    inquiry's pet reaches the employees through animal_breeds (BREED_INFO, then ASSIGNMENT_BREED
-    and ASSIGNMENT_EMPLOYEE). Observed alike in CI (run 42187604573) and a local core-lane run; not
-    derived independently of the engine."""
+    The nodes are those on such a path in the demo's own rows, walked by hand over its SQLite files
+    and its GraphQL server's lists: each of the 30 inquiries, 13 users, 7 pets, 12 employees and 14
+    assignments, 6 breeds, one vet (Paulo Reyes, an employee too), and the 3 parties that hold an
+    employee and a user (Casey, Paulo, and Bob, whom the employee Robert is suggested for) with
+    their 3 golden records."""
     body = _cypher_ok(
         instance,
         "MATCH r = (n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees) RETURN r LIMIT 2500",
     )
-    nodes = {
-        f"{node['label']}:{node['id']}"
-        for row in body["rows"]
-        for node in (row.get("r") or {}).get("nodes", [])
-    }
-    assert len(nodes) == 78, sorted(nodes)
+    # Fewer than the limit: the answer is every path, not the first of them.
+    assert len(body["rows"]) < 2500
+    paths = [row["r"]["nodes"] for row in body["rows"]]
+    routes = {tuple(node["label"].split(":")[-1] for node in path) for path in paths}
+    assert {
+        ("Inquiries", "Users", "Party", "Employees"),
+        ("Inquiries", "Pets", "AnimalBreeds", "Assignments", "Employees"),
+        ("Inquiries", "Pets", "Vets", "Party", "Employees"),
+    } <= routes, routes
+    nodes = {(node["label"], node["id"]) for path in paths for node in path}
+    held = Counter(label.split(":")[-1] for label, _ in nodes)
+    assert held == {
+        "Inquiries": 30,
+        "Users": 13,
+        "Pets": 7,
+        "AnimalBreeds": 6,
+        "Assignments": 14,
+        "Employees": 12,
+        "Vets": 1,
+        "Party": 3,
+        "PartyGolden": 3,
+    }, (len(paths), held)
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):
