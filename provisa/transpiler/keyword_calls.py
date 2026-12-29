@@ -50,6 +50,21 @@ DUCKDB_MACROS_OF_KEYWORDS = {
     "ago": "get_current_timestamp",
 }
 
+#: What DuckDB reads its own macro through: its schemas, its catalog, and those in it.
+_DUCKDB_SCHEMAS = frozenset(
+    {("main",), ("pg_catalog",), ("system",), ("system", "main"), ("system", "pg_catalog")}
+)
+
+
+def _names(qualifier: exp.Expr) -> tuple[str, ...] | None:
+    """The names of ``shop`` or ``src.shop``, in lower case; None for what is no dotted name."""
+    if isinstance(qualifier, exp.Identifier):
+        return (qualifier.name.lower(),)
+    if isinstance(qualifier, exp.Dot):
+        start, last = _names(qualifier.this), _names(qualifier.expression)
+        return None if start is None or last is None else start + last
+    return None
+
 
 def _is_a_result(node: exp.Expr) -> bool:
     """Whether ``node`` is an unaliased result column, which an engine names by its text."""
@@ -74,7 +89,11 @@ DUCKDB_TRANSFORMS: dict[type[exp.Expr], Callable[[Any, Any], str]] = dict.fromke
 
 def duckdb_macro_sql(self: Any, node: exp.Anonymous | exp.Dot) -> str | None:
     """A call of one of :data:`DUCKDB_MACROS_OF_KEYWORDS` written as what its body means, its
-    schema with it (``pg_catalog.pg_conf_load_time()``); None for anything else."""
+    schema with it (``pg_catalog.pg_conf_load_time()``); None for anything else, a macro of that
+    name in a schema of the source's own (``shop.user()``) with it. ``a.ago()`` is read as the
+    method of a value: DuckDB reads a schema ``a`` first, which the statement does not tell."""
+    if node.arg_key == "expression" and isinstance(node.parent, exp.Dot):
+        return None  # its qualifier was read with it, as the Dot
     called = node.expression if isinstance(node, exp.Dot) else node
     if not isinstance(called, exp.Anonymous):
         return None
@@ -83,8 +102,11 @@ def duckdb_macro_sql(self: Any, node: exp.Anonymous | exp.Dot) -> str | None:
     if call is None:
         return None
     given = called.expressions
-    if name == "ago" and not given and isinstance(node, exp.Dot):
-        given = [node.this]  # DuckDB reads a.ago() as ago(a)
+    if isinstance(node, exp.Dot):
+        if name == "ago" and not given:
+            given = [node.this]  # DuckDB reads a.ago() as ago(a)
+        elif _names(node.this) not in _DUCKDB_SCHEMAS:
+            return None
     written: exp.Expr = exp.Anonymous(this=call, expressions=[a.copy() for a in given])
     if name == "ago" and len(given) == 1:
         (span,) = given

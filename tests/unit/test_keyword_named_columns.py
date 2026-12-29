@@ -53,6 +53,10 @@ _SAID = {
     "(CAST('1 day' AS interval)).ago()": datetime.datetime,
     "user()": str,
     "main.user()": str,
+    "MAIN.user()": str,
+    "system.user()": str,
+    "system.main.user()": str,
+    "system.pg_catalog.pg_conf_load_time()": datetime.datetime,
     '"user"()': str,
 }
 #: The columns: every word above, and the two PostgreSQL's names sqlglot reads as columns.
@@ -167,6 +171,36 @@ def test_every_duckdb_macro_that_says_a_keyword_is_written_out():
     assert {name for name, body in macros if words.search(body)} == set(DUCKDB_MACROS_OF_KEYWORDS)
 
 
+#: A source's own macros of those names, each a call of one and its answer for the row of id 1.
+_OWN = {
+    "user": ("CREATE MACRO shop.user() AS 'mine'", "shop.user()", "mine"),
+    "ago": ("CREATE MACRO shop.ago(x) AS x * 2", "shop.ago(id)", 2),
+    "pg_postmaster_start_time": (
+        "CREATE MACRO shop.pg_postmaster_start_time() AS 'began'",
+        "shop.pg_postmaster_start_time()",
+        "began",
+    ),
+    "pg_conf_load_time": (
+        "CREATE MACRO shop.pg_conf_load_time() AS 'loaded'",
+        "shop.pg_conf_load_time()",
+        "loaded",
+    ),
+}
+
+
+def test_every_macro_written_out_is_tried_as_a_sources_own():
+    assert set(_OWN) == set(DUCKDB_MACROS_OF_KEYWORDS)
+
+
+@pytest.mark.parametrize("create,call,answer", list(_OWN.values()), ids=list(_OWN))
+@pytest.mark.parametrize("catalog", ["", "memory.", '"memory".'])
+def test_a_sources_own_macro_is_its_own(con, create, call, answer, catalog):
+    con.execute("CREATE SCHEMA shop")
+    con.execute(create)
+    for written in _every_render(f"SELECT {catalog}{call} AS q FROM t"):
+        assert con.execute(written).fetchall() == [(answer,)], written
+
+
 # --- the engines beside DuckDB
 
 
@@ -254,13 +288,21 @@ def unregistered(embedded_postgres, pg, tmp_path, bind_org, monkeypatch):  # noq
     return _shop("duckdb", [], embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
 
 
-async def _outcome(shop, path: str, sql: str, role: str, stored: str, rule: str | None):
+async def _outcome(
+    shop,
+    path: str,
+    sql: str,
+    role: str,
+    stored: str,
+    rule: str | None,
+    macros: tuple[str, ...] = (),
+):
     """What ``sql`` answers, or the kind of its refusal, and the rows after it, over a table whose
-    keyword-named columns hold ``stored``."""
+    keyword-named columns hold ``stored``, in a file with ``macros`` of its own."""
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     with duckdb.connect(path) as con:
-        for statement in governed._CREATE:
+        for statement in (*governed._CREATE, *macros):
             con.execute(statement)
         for name in _COLUMNS:
             con.execute(f'ALTER TABLE shop.item ADD COLUMN "{name}" varchar')
@@ -314,3 +356,22 @@ async def test_a_row_rule_reads_the_keyword(shop, tmp_path, sql, said):
     rule = f"CAST({said} AS text) <> '11'"
     told, _ = await _outcome(shop, path, sql, "reader", "11", rule)
     assert told == [(1,), (2,), (3,)]
+
+
+@pytest.mark.parametrize("create,call,answer", list(_OWN.values()), ids=list(_OWN))
+async def test_a_select_calls_a_sources_own_macro(shop, tmp_path, create, call, answer):
+    path = str(tmp_path / "rows.duckdb")
+    sql = f"SELECT {call} AS q FROM shop.item WHERE id = 1"
+    told, _ = await _outcome(shop, path, sql, "reader", "11", None, (create,))
+    assert told == [(answer,)]
+
+
+@pytest.mark.parametrize("create,call,answer", list(_OWN.values()), ids=list(_OWN))
+@pytest.mark.parametrize(
+    "sql", ["SELECT id FROM shop.item", "UPDATE shop.item SET note = 'x' RETURNING id"]
+)
+async def test_a_row_rule_calls_a_sources_own_macro(shop, tmp_path, sql, create, call, answer):
+    path = str(tmp_path / "rows.duckdb")
+    rule = f"id = 1 AND CAST({call} AS text) = '{answer}'"
+    told, _ = await _outcome(shop, path, sql, "reader", "11", rule, (create,))
+    assert told == [(1,)]
