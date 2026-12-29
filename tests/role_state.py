@@ -76,6 +76,9 @@ class RoleState(SimpleNamespace):
         )
         # As the real state of a deployment granting no platform right (AppState.platform_roles).
         attrs.setdefault("platform_roles", {})
+        # As the real state of a single deployment (AppState.multitenancy); a test about a tenant
+        # org says True.
+        attrs.setdefault("multitenancy", False)
         # As the real state: a generation, its plan store and the sources' types (no source here).
         attrs.setdefault("schema_boot_id", "boot")
         attrs.setdefault("schema_version", 1)

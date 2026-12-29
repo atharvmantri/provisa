@@ -570,9 +570,11 @@ export function OrgsTab({ title }: { title: string }) {
           {/* REQ-1305: with several organizations a person joins one by invitation. */}
           {multitenancy ? (
             <Group>
-              <Button onClick={() => inviteInto(org.id)} data-testid="org-member-invite">
-                {t("orgsTab.addInviteTitle")}
-              </Button>
+              <CreateButton
+                label={t("orgsTab.addInvite")}
+                onClick={() => inviteInto(org.id)}
+                data-testid="org-member-invite"
+              />
             </Group>
           ) : (
             <FormLayout>
