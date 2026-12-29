@@ -431,6 +431,37 @@ async def test_an_import_names_the_views_and_the_right(org):
     assert (held, plain) == (None, None)
 
 
+async def test_an_import_of_a_view_applying_a_column_transform_is_asked_undeclared(org):
+    """It is landed, declared materialized or not (REQ-2131), as its registration takes it."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.core.schema_org import tracked_functions
+
+    config = parse_config_dict(_config(view_sql="SELECT label(status) AS l FROM sales.orders"))
+    async with org.acquire() as conn:
+        developer = _identity("developer")
+        assert await _right().config_refusal(conn, developer, appmod.state, config) is None
+        await conn.execute_core(
+            insert(tracked_functions).values(
+                name="label", domain_id="sales", impl_kind=COLUMN_TRANSFORM
+            )
+        )
+        refusal = await _right().config_refusal(conn, developer, appmod.state, config)
+    assert refusal is not None and "v_new (sales)" in refusal
+
+
+async def test_an_import_asks_for_each_of_two_views_of_one_name(org):
+    from provisa.core.config_loader import parse_config_dict
+
+    raw = _config(materialize=True, view_sql="SELECT id FROM finance.ledger")
+    raw["tables"].append({**raw["tables"][0], "schema": "views_2", "view_sql": SQL})
+    async with org.acquire() as conn:
+        refusal = await _right().config_refusal(
+            conn, _identity("sales_materializer"), appmod.state, parse_config_dict(raw)
+        )
+    assert refusal is not None and "v_new (finance, sales)" in refusal
+
+
 async def test_an_import_stating_a_view_as_it_stands_asks_nothing(org):
     from provisa.core.config_loader import parse_config_dict
 

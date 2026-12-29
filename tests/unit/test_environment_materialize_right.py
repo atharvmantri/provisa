@@ -32,11 +32,12 @@ import provisa.api.app as appmod
 from provisa.api.admin import environments_router as er
 from provisa.api.admin.env_rights import EnvRights
 from provisa.api.errors import ApiError
+from provisa.codesource.columns import COLUMN_TRANSFORM
 from provisa.core import env_approvals, env_files, env_repo
 from provisa.core.env_deploy import deploy_tree
 from provisa.core.env_project import project
 from provisa.core.models import DERIVED_SOURCE_ID
-from provisa.core.schema_org import domains, registered_tables, sources
+from provisa.core.schema_org import domains, registered_tables, sources, tracked_functions
 from tests.unit.test_library_tags_stay_with_their_environment import envs  # noqa: F401 -- fixture
 
 ORG = "default"
@@ -86,6 +87,16 @@ CHANGES: dict[str, tuple[list[dict], list[dict]]] = {
     "made materialized": ([_view(materialize=False)], [_view()]),
     "another query": ([_view()], [_view(OTHER_SQL)]),
 }
+
+
+def _entity_view(kind: str) -> dict[str, Any]:
+    """The registration of the entity ``party``'s view of ``kind``, materialized."""
+    from provisa.entities.served import VIEW_SCHEMA, entity_view
+
+    view = entity_view(kind, "party")
+    return _view(
+        name=view.table_name, alias=view.alias, domain_id=view.domain_id, schema_name=VIEW_SCHEMA
+    )
 
 
 def _answers(value: Any) -> Any:
@@ -189,7 +200,7 @@ async def moves(control_plane, envs, monkeypatch) -> _Moves:  # noqa: F811
         monkeypatch.setattr(env_repo, name, lambda *_a, _value=value: _value)
     for store in (prod, dev):
         async with store.acquire() as conn:
-            for domain in ("sales", "finance"):
+            for domain in ("sales", "finance", "entities"):
                 await conn.execute_core(insert(domains).values(id=domain))
             for source, kind in (("pg", "postgresql"), (DERIVED_SOURCE_ID, "derived")):
                 await conn.execute_core(insert(sources).values(id=source, type=kind))
@@ -269,6 +280,29 @@ async def test_a_view_brought_in_retired_is_asked_for_too(moves):
     await _refused(moves, "deploy", "manager", "v_new (sales)")
 
 
+async def test_a_golden_record_brought_in_materialized_is_asked_for(moves):
+    """It is a plain view (REQ-2281), unlike an entity's stored ones."""
+    golden = _entity_view("golden")
+    await moves.hold([{**golden, "materialize": False}], [golden])
+    await _refused(moves, "deploy", "manager", f"{golden['table_name']} (entities, sales)")
+
+
+async def test_a_view_applying_a_column_transform_is_asked_for_undeclared(moves):
+    """It is landed, declared materialized or not (REQ-2131), so its registration asks too."""
+    for store in (moves.prod, moves.dev):
+        async with store.acquire() as conn:
+            await conn.execute_core(
+                insert(tracked_functions).values(
+                    name="label", domain_id="sales", impl_kind=COLUMN_TRANSFORM
+                )
+            )
+    applying = _view("SELECT label(status) AS l FROM sales.orders", materialize=False)
+    await moves.hold([], [applying])
+    await _refused(moves, "deploy", "manager", "v_new (sales)")
+    await moves.hold([applying], [applying])
+    await moves.through("deploy", "manager")
+
+
 async def test_a_merge_scoped_around_the_view_asks_nothing(moves):
     await moves.hold([], [_view()])
     [path] = [p for p in await moves.model() if p.endswith("sales/domain.yaml")]
@@ -344,10 +378,10 @@ async def test_what_provisa_generates_asks_nothing(moves):
         domain_tables.table_name(kind, "sales"),
         schema_name=domain_tables.VIEW_SCHEMA,
     )
-    entity = _view(name="entity_hub__party", schema_name="entity_views")
-    await moves.hold([], [library, entity])
+    await moves.hold([], [library, _entity_view("hub"), _entity_view("values")])
     await moves.through("deploy", "manager")
-    assert _brought(await moves.model(), library["table_name"])["materialize"] is True
+    for view in (library, _entity_view("hub"), _entity_view("values")):
+        assert _brought(await moves.model(), view["table_name"])["materialize"] is True
 
 
 @pytest.mark.parametrize("door", ["merge", "pull", "deploy"])
