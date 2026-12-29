@@ -2198,7 +2198,7 @@
   "ru/dataProductOffers.json::dataProductOffers.bids": "Bids",
   "ru/dataProductOffers.json::dataProductOffers.breakingIn": "Breaking change in v{{version}}",
   "ru/dataProductOffers.json::dataProductOffers.consumerKind": "Requested for",
-  "ru/dataProductOffers.json::dataProductOffers.consumerKind_agent": "An agent",
+  "ru/dataProductOffers.json::dataProductOffers.consumerKind_agent": "An AI client",
   "ru/dataProductOffers.json::dataProductOffers.consumerKind_data_product": "Another data product",
   "ru/dataProductOffers.json::dataProductOffers.consumerKind_person": "A person",
   "ru/dataProductOffers.json::dataProductOffers.consumerKind_team": "A team",
