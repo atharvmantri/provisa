@@ -29,6 +29,7 @@ pub enum Stage {
     Sparql,
     Rest,
     JsonApi,
+    OData,
     Grpc,
     /// A GraphQL text parsed and validated, whatever its variables.
     GraphQlDocument,
@@ -54,6 +55,7 @@ impl Stage {
             "sparql" => Self::Sparql,
             "rest" => Self::Rest,
             "jsonapi" => Self::JsonApi,
+            "odata" => Self::OData,
             "grpc" => Self::Grpc,
             "graphql_document" => Self::GraphQlDocument,
             "generated-graphql" => Self::GeneratedGraphQl,
