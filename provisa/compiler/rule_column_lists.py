@@ -342,8 +342,6 @@ class _Reading:
     reads: list[tuple[exp.Column, exp.Expr]] = field(default_factory=list)
     #: Each term that reads an output, by the projection that gives it.
     outputs: list[tuple[exp.Column, exp.Expr]] = field(default_factory=list)
-    #: Each term of an ORDER BY that reads an output not to be written twice, by its projection.
-    ordered: list[tuple[exp.Column, exp.Expr]] = field(default_factory=list)
 
     def read_as(self, relation: exp.Expr) -> exp.Identifier:
         """What the rule reads ``relation`` by once its lists are gone."""
@@ -622,15 +620,12 @@ class _Reading:
         first = given[0]
         if first is None or any(p is None or not self._is_one(p, first) for p in given):
             _refuse(f"{_said(column)!r} names more than one output of its SELECT")
-        if _is_plain(first.unalias()) or _repeats(first.unalias(), clause):
-            self.outputs.append((column, first))
-        elif clause == "order":
-            self.ordered.append((column, first))
-        else:
+        if not _is_plain(first.unalias()) and not _repeats(first.unalias(), clause):
             _refuse(
-                f"{_said(column)!r} names an output that is no plain column. Name its expression "
-                "or its position instead"
+                f"{_said(column)!r} names an output that is no plain column. Write its expression "
+                "there instead"
             )
+        self.outputs.append((column, first))
         return True
 
     def _is_one(self, output: exp.Expr, other: exp.Expr) -> bool:
@@ -738,8 +733,6 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
     ]
     for select, projections in stars:
         select.set("expressions", projections)
-    for column, output in reading.ordered:
-        _order_by_place(column, output)
     for column, relation in starred:
         column.set("table", reading.read_as(relation))
     for column, relation in reading.reads:
@@ -753,23 +746,6 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
         one.table.set("alias", exp.TableAlias(this=one.alias.copy()))
     for column, relation in reading.reads:
         _refuse_shadowed(column, relation)
-
-
-def _order_by_place(column: exp.Column, output: exp.Expr) -> None:
-    """Write the ORDER BY term ``column``, which names ``output``, as that output's position, IN
-    PLACE: an expression an engine might not give the same value of twice is written once."""
-    select = output.parent
-    assert isinstance(select, exp.Select)
-    place = next(n for n, one in enumerate(select.expressions, 1) if one is output)
-    if any(one.is_star for one in select.expressions[:place]):
-        _refuse(
-            f"{_said(column)!r} names an output after a * whose columns are not counted. Give the "
-            "output before the *, or name the columns instead"
-        )
-    term: exp.Expr = column
-    while isinstance(term.parent, exp.Paren):
-        term = term.parent
-    term.replace(exp.Literal.number(place))
 
 
 def _columns_inside(rule: Rule) -> Iterator[exp.Column]:

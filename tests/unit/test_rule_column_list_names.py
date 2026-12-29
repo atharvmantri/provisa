@@ -203,26 +203,16 @@ _ROWS: list[tuple[str, list[int]]] = [
         f"id IN (SELECT i AS k FROM {_LISTED} WHERE z.k = 1 GROUP BY (k, n), i HAVING max(f) > 15)",
         [2],
     ),
-    # Ordered by an output that is an expression, whose name a column has too.
-    (
-        "id IN (WITH w(id, n) AS (SELECT id, upper(name) AS fare FROM s.zones ORDER BY fare LIMIT 2)"
-        " SELECT id FROM w)",
-        [1, 2],
-    ),
+    # Ordered by the expression an output is, not by its name (:data:`_ORDERED_BY_AN_EXPRESSION`).
     (
         "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 10) AS f FROM s.trips AS t(i, f)"
-        " ORDER BY f DESC LIMIT 2) AS q)",
+        " ORDER BY abs(t.f - 10) DESC LIMIT 2) AS q)",
         [2, 20],
     ),
     (
-        "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 10) AS f FROM s.trips AS t(i, f)"
-        " ORDER BY (f) LIMIT 2) AS q)",
-        [1, 3],
-    ),
-    (
-        "id IN (SELECT q.i FROM (SELECT *, abs(t.f - 10) AS fare FROM s.trips AS t(i, f)"
-        " ORDER BY fare LIMIT 2) AS q)",
-        [1, 3],
+        f"id IN (SELECT q.i FROM (SELECT DISTINCT ON (z.k) z.k, t.i, abs(t.f - 10) AS f FROM {_LISTED}"
+        " WHERE z.k = 1 ORDER BY z.k, abs(t.f - 10) DESC, t.i) AS q)",
+        [2],
     ),
     # Ordered by a name two outputs have, of one column.
     (
@@ -488,8 +478,28 @@ _LATERAL: list[tuple[str, list[int]]] = [
         [1, 2],
     ),
 ]
+#: Ordered by the name of an output that is an expression, which a column has too.
+_ORDERED_BY_AN_EXPRESSION = [
+    f"id IN (SELECT q.i FROM (SELECT DISTINCT ON (z.k) z.k, t.i, abs(t.f - 10) AS f FROM {_LISTED}"
+    " WHERE z.k = 1 ORDER BY z.k, f DESC, t.i) AS q)",
+    "id IN (SELECT q.i FROM (SELECT t.i, nullif(abs(t.f - 10), 0) AS f FROM s.trips AS t(i, f)"
+    " ORDER BY f DESC LIMIT 1) AS q)",
+    "id IN (WITH w(id, n) AS (SELECT id, upper(name) AS fare FROM s.zones ORDER BY fare LIMIT 2)"
+    " SELECT id FROM w)",
+    "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 10) AS f FROM s.trips AS t(i, f)"
+    " ORDER BY f DESC LIMIT 2) AS q)",
+    "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 10) AS f FROM s.trips AS t(i, f)"
+    " ORDER BY (f) LIMIT 2) AS q)",
+    "id IN (SELECT q.i FROM (SELECT *, abs(t.f - 10) AS fare FROM s.trips AS t(i, f)"
+    " ORDER BY fare LIMIT 2) AS q)",
+    "id IN (SELECT q.i FROM (SELECT *, abs(x.f) AS fare FROM (SELECT id, fare FROM s.trips) AS x(i, f)"
+    " ORDER BY fare LIMIT 2) AS q)",
+    "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 25) AS f FROM s.trips AS t(i, f)"
+    " ORDER BY f DESC LIMIT 1) AS q)",
+]
 #: Each names something not known to be one column.
 _REFUSED = [
+    *_ORDERED_BY_AN_EXPRESSION,
     # Read of a derived table with no name to qualify by.
     "id IN (SELECT id FROM (SELECT id, name FROM s.zones) WHERE EXISTS"
     " (SELECT 1 FROM s.zones AS y(k, n) WHERE y.k = 1 AND name = 'b'))",
@@ -569,9 +579,7 @@ _REFUSED = [
     " AS q(a, b))",
     "id IN (SELECT q.a FROM (SELECT t.*, t.i FROM s.trips AS t(i, f) ORDER BY i LIMIT 1)"
     " AS q(a, b, c))",
-    # An output after a * that is not written out, and one no DISTINCT ON or GROUP BY writes again.
-    "id IN (SELECT q.i FROM (SELECT *, abs(x.f) AS fare FROM (SELECT id, fare FROM s.trips) AS x(i, f)"
-    " ORDER BY fare LIMIT 2) AS q)",
+    # An output that is an expression no DISTINCT ON or GROUP BY writes again.
     "EXISTS (SELECT DISTINCT ON (u) upper(z.n) AS u FROM s.zones AS z(k, n) ORDER BY u)",
     "EXISTS (SELECT upper(z.n) AS u FROM s.zones AS z(k, n) GROUP BY u)",
     # An output whose name is not known, or one that groups by what it groups.
@@ -729,6 +737,7 @@ async def test_an_update_of_a_column_the_rule_reads_is_refused(monkeypatch, rule
         " WHERE t.i = trips.id AND f > 15)",
         "NOT EXISTS (SELECT 1 FROM s.trips AS t(id, fare) NATURAL JOIN (SELECT 20 AS fare) AS k"
         " WHERE t.id = trips.id)",
+        *_ORDERED_BY_AN_EXPRESSION,
     ],
 )
 @pytest.mark.parametrize(
@@ -839,7 +848,7 @@ async def test_a_write_by_a_row_in_a_distinct_on_reaches_no_row(monkeypatch, pos
     "rule",
     [
         "id IN (SELECT q.i FROM (SELECT t.i, abs(t.f - 25) AS f FROM s.trips AS t(i, f)"
-        " ORDER BY f DESC LIMIT 1) AS q)",
+        " ORDER BY abs(t.f - 25) DESC LIMIT 1) AS q)",
         "id IN (SELECT x.i FROM (SELECT f, t.f, i FROM s.trips AS t(i, f) ORDER BY f LIMIT 1)"
         " AS x(a, b, i))",
     ],
