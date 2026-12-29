@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -81,7 +81,7 @@ from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
-from provisa.gql.correlated_call import CorrelatedCallMixin
+from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
 from provisa.gql.group_by import GroupByMixin, _has_aggregate
 from provisa.gql.readings import (
     OptionalStep,
@@ -1203,6 +1203,45 @@ def _statement_exprs(ast: CypherAST) -> list[CypherExpr]:
     return exprs
 
 
+def _later_parts(ast: CypherAST) -> Iterator[CypherAST]:
+    """Each part of the UNION ``ast`` is but its first (the parser holds the third in the second)."""
+    for part, _ in ast.union_parts:
+        yield part
+        yield from _later_parts(part)
+
+
+def _scopes_of(ast: CypherAST, names: list[str]) -> list[tuple[CypherAST, list[str]]]:
+    """``ast``, and each CALL { } body in it that goes on from a node it holds under one of
+    ``names``, each with every name that node has there: one a WITH gives it (WITH n AS m), or one
+    a body returns it by (CALL { WITH n RETURN n AS m })."""
+
+    def renamed(items: list[ReturnItem], held: list[str]) -> list[str]:
+        return [
+            i.alias
+            for i in items
+            if i.alias and isinstance(i.expression, Variable) and i.expression.name in held
+        ]
+
+    names = list(names)
+    bodies: list[tuple[CypherAST, list[str]]] = []
+    for step in ast.steps:
+        given: list[str] = []
+        if isinstance(step, WithClause):
+            given = renamed(step.items, names)
+        elif isinstance(step, CallSubquery):
+            later = [union_imports(part) for part in _later_parts(step.body)]
+            for imported, body in [(step.imported_vars, step.body), *later]:
+                held = [name for name in names if name in imported]
+                if not held:
+                    continue
+                scopes = _scopes_of(body, held)
+                bodies += scopes
+                if body.return_clause is not None:
+                    given += renamed(body.return_clause.items, scopes[0][1])
+        names += [name for name in dict.fromkeys(given) if name not in names]
+    return [(ast, names), *bodies]
+
+
 def _held_whole(expr: Any, var: str) -> bool:
     """Whether ``expr`` (a WITH's or RETURN's item) is ``var`` bare, or a list or map literal
     holding it as one of its elements ([a, 1], {key: a}), at any depth."""
@@ -1384,9 +1423,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._walk_trails: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-348: the node unions that name each node's graph identity (translator_union)
         self._graph_id_unions: set[str] = set()
-        # REQ-2176: each union holding a graph session's nodes that names every label of its
-        # node (``__labels``), read by labels().
-        self._labels_unions: set[str] = set()
         # path_var → (step_nodes, step_edges) for flat-JOIN paths
         self._path_steps: dict[str, tuple[list, list]] = {}
         # vars from outer scope bound via CALL { WITH x ... } — skip as FROM source
@@ -3841,24 +3877,35 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _referenced_var_props(self, var: str) -> list[str]:
         """The property names referenced as ``var.prop`` in the statement, in order: in a
         statement embedded in it (EXISTS { ... }) too, which reads them from this one's row; and
-        those read of it under each name a WITH carries it on by (WITH n AS m ... m.prop)."""
-        exprs = _statement_exprs(self._ast)
-        names = [var]
-        for step in self._ast.pipeline:
-            if isinstance(step, WithClause):
-                names += [
-                    i.alias
-                    for i in step.items
-                    if i.alias
-                    and i.alias not in names
-                    and isinstance(i.expression, Variable)
-                    and i.expression.name in names
-                ]
-        read = [p for name in names for p in _properties_of(name, exprs)]
+        those read of it under each name it goes on by, there or in a CALL { } (_scopes_of)."""
+        scopes = _scopes_of(self._ast, [var])
+        names = scopes[0][1]
+        read = [
+            p
+            for ast, held in scopes
+            for name in held
+            for p in _properties_of(name, _statement_exprs(ast))
+        ]
         if self._call_of is not None:
             # A CALL { } body's variable, read by the statement the body stands in.
             read += [p for name in names for p in self._call_of[0]._referenced_var_props(name)]
         return list(dict.fromkeys(read))
+
+    def _labels_are_read(self, var: str) -> bool:
+        """Whether the labels of the node ``var`` are read (labels_read) under any name it goes on
+        by: in the statement, in a CALL { } of it, or in the statement a CALL { } body stands in."""
+        scopes = _scopes_of(self._ast, [var])
+        if any(labels_read(ast, name) for ast, names in scopes for name in names):
+            return True
+        return self._call_of is not None and any(
+            self._call_of[0]._labels_are_read(name) for name in scopes[0][1]
+        )
+
+    def _leave_union(self, var: str) -> None:
+        """Hold the node ``var`` no longer as a row of a union of labels: a relationship it is an
+        end of gives it as its one table's row, or as the value a read of relationships holds."""
+        for of_union in (self._domain_nodes, self._union_columns, self._union_arms):
+            of_union.pop(var, None)
 
     def _required_var_props(self, var: str) -> list[str]:
         """The properties of ``var`` a MATCH's WHERE filters its rows on (_required_properties):
@@ -3886,21 +3933,24 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if _properties_read(self._reads(), var):
             # keys(n), n[key]: read from the properties its value holds (expr_context).
             return True
-        items = [i for s in self._ast.pipeline if isinstance(s, WithClause) for i in s.items]
-        if self._ast.return_clause:
-            items.extend(self._ast.return_clause.items)
-        if any(_held_whole(i.expression, var) for i in items):
-            return True
-        # collect(n): a list of the nodes themselves (expr_context._agg_node).
-        return any(
-            isinstance(node, FunctionCall)
-            and node.name.lower() == "collect"
-            and len(node.args) == 1
-            and isinstance(node.args[0], Variable)
-            and node.args[0].name == var
-            for i in items
-            for node in walk(i.expression)
-        )
+        for ast, names in _scopes_of(self._ast, [var]):
+            items = [i for s in ast.pipeline if isinstance(s, WithClause) for i in s.items]
+            if ast.return_clause:
+                items.extend(ast.return_clause.items)
+            if any(_held_whole(i.expression, name) for i in items for name in names):
+                return True
+            # collect(n): a list of the nodes themselves (expr_context._agg_node).
+            if any(
+                isinstance(node, FunctionCall)
+                and node.name.lower() == "collect"
+                and len(node.args) == 1
+                and isinstance(node.args[0], Variable)
+                and node.args[0].name in names
+                for i in items
+                for node in walk(i.expression)
+            ):
+                return True
+        return False
 
     def _zero_hop_paths(self) -> dict[str, str]:
         """Each path of no hops the statement names (MATCH p = (a)), to its one node's variable."""

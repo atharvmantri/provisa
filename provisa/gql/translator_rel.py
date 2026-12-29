@@ -156,6 +156,8 @@ class _RelJoinMixin:  # mixin for _Translator
 
         def _build_first_node_from(self, first_node: _NodePattern) -> exp.Expression | None: ...
 
+        def _leave_union(self, var: str) -> None: ...
+
         def _build_standalone_node_join(
             self, fv: str | None, clause: _MatchClause
         ) -> dict | None: ...
@@ -417,7 +419,7 @@ class _RelJoinMixin:  # mixin for _Translator
         if src_nm and src_var:
             self._var_table[src_var] = (src_var, src_nm)
             if src_var in self._domain_nodes:
-                self._domain_nodes.pop(src_var)
+                self._leave_union(src_var)
                 current_from_expr = _node_table_expr(src_nm, src_var)
         return src_nm, current_from_expr
 
@@ -430,7 +432,7 @@ class _RelJoinMixin:  # mixin for _Translator
         tgt_nm = self._lm.nodes.get(label)
         if tgt_nm and tgt_var:
             self._var_table[tgt_var] = (tgt_var, tgt_nm)
-            self._domain_nodes.pop(tgt_var, None)
+            self._leave_union(tgt_var)
         return tgt_nm
 
     def _build_domain_target_join(
@@ -505,7 +507,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 first, last = last, first
             self._hold_union_path(path_var, (first, self._all_rels_rel_col, last))  # type: ignore[attr-defined]
         if src_var:
-            self._domain_nodes.pop(src_var, None)
+            self._leave_union(src_var)
             self._var_table[src_var] = (src_var, None)
             self._passthrough_vars.add(src_var)
             self._all_rels_node_vars.add(src_var)
@@ -513,7 +515,7 @@ class _RelJoinMixin:  # mixin for _Translator
             self._passthrough_vars.add(rel_var)
             self._all_rels_rel_vars.add(rel_var)
         if tgt_var:
-            self._domain_nodes.pop(tgt_var, None)
+            self._leave_union(tgt_var)
             self._var_table[tgt_var] = (tgt_var, None)
             self._passthrough_vars.add(tgt_var)
             self._all_rels_node_vars.add(tgt_var)

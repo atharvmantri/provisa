@@ -162,3 +162,24 @@ def test_a_body_filters_and_matches_on_from_the_node(s, pattern):
         "CALL { WITH n WITH n WHERE n.name = 'a' RETURN n.name AS v } RETURN v"
     )
     assert rows == [{"v": "a"}]
+
+
+@pytest.mark.parametrize("read", _READS)
+@pytest.mark.parametrize(
+    "pattern",
+    ["(n)-[*1..2]->(m)", "(n:Pet)-[*1..2]->(m)", "(m:Vet)<-[*1..2]-(n)", "(n)-[*0..1]->(m:Vet)"],
+)
+def test_an_end_of_a_session_walk_goes_on_into_a_body(monkeypatch, pattern, read):
+    s = _session(monkeypatch)
+    wanted = _values(s, f"MATCH {pattern} RETURN {read} AS v")
+    assert wanted
+    body = _BODIES[0].replace("{f}", read)
+    assert _values(s, f"MATCH {pattern} {body}") == wanted
+
+
+@pytest.mark.parametrize("read", _READS)
+def test_a_node_an_optional_match_found_or_not_goes_on_into_a_body(s, read):
+    pattern = "MATCH (o) OPTIONAL MATCH (o)<-[r]-(n)"
+    wanted = _values(s, f"{pattern} RETURN {read} AS v")
+    assert len(wanted) == 4  # the vet's two pets, and none of each pet
+    assert _values(s, f"{pattern} {_BODIES[0].replace('{f}', read)}") == wanted

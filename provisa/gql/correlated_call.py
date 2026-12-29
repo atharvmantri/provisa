@@ -128,7 +128,7 @@ def _paths(steps: list) -> list[PathPattern] | None:
     return paths if len(paths) == len(found) else None
 
 
-def _imports(part: CypherAST) -> tuple[list[str], CypherAST]:
+def union_imports(part: CypherAST) -> tuple[list[str], CypherAST]:
     """The variables a later part of a body's UNION imports, by the WITH of bare variables it
     opens with, and the part after that WITH."""
     first = part.pipeline[0] if part.pipeline else None
@@ -489,7 +489,7 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
         first is, in the statement the body stands in."""
         assert self._call_of is not None
         outer, carried = self._call_of
-        imported, rest = _imports(part)
+        imported, rest = union_imports(part)
         self._call_parts += 1
         name = f"{self._stage_prefix}u{self._call_parts}"
         reader = outer._body_reader(rest, imported, carried, name)
