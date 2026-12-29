@@ -510,7 +510,8 @@ def _clickhouse_kind(engine: Any) -> str:
     from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
     from provisa.federation.engine import configured_engine_url
 
-    return ClickHouseFederationRuntime.engine_kind_of(configured_engine_url())
+    with _engine_read():
+        return ClickHouseFederationRuntime.engine_kind_of(configured_engine_url())
 
 
 def _store_scheme(engine: Any) -> str:
@@ -518,24 +519,32 @@ def _store_scheme(engine: Any) -> str:
     its runtime's attached store once built, else the store it attaches (``materialize_store``)."""
     from sqlalchemy import make_url
 
-    try:
+    with _engine_read():
         built = engine.engine.backend._runtime
         dsn = built._store_dsn() if built is not None else engine.engine.materialize_store()
         return make_url(dsn).get_backend_name()
-    except Exception as exc:
-        if proving():
-            raise _StoreUnread(exc) from exc
-        raise
 
 
-class _StoreUnread(Exception):
-    """The engine's store read failed with ``error`` while a shape's values were read: told apart
-    from a statement not read with its values bound, and raised to the request as ``error``
-    (:meth:`ShapeRequest._lifts`)."""
+class _EngineUnread(Exception):
+    """A read of the engine's own settings (its store, its URL) failed with ``error`` while a
+    shape's values were read: told apart from a statement not read with its values bound, and
+    raised to the request as ``error`` (:meth:`ShapeRequest._lifts`)."""
 
     def __init__(self, error: Exception) -> None:
         super().__init__(str(error))
         self.error = error
+
+
+@contextmanager
+def _engine_read() -> Iterator[None]:
+    """A read of the engine's own settings, whose error is an :class:`_EngineUnread` while a
+    shape's values are read, and itself anywhere else."""
+    try:
+        yield
+    except Exception as exc:
+        if proving():
+            raise _EngineUnread(exc) from exc
+        raise
 
 
 class UntypedSource(LookupError):
@@ -999,8 +1008,8 @@ class ShapeRequest:
                 found = await analyse()
         except UntypedSource:
             raise  # REQ-1877: a broken guarantee fails the request, as it does on every surface
-        except _StoreUnread as unread:
-            raise unread.error  # REQ-1877: so does a store that cannot be read, by its own error
+        except _EngineUnread as unread:
+            raise unread.error  # REQ-1877: so does an engine store or URL not read, by its own error
         except Exception as exc:  # allow-ble: REQ-1877, a statement its reader refuses with its values bound is kept per text; it is planned on its own text next, where any error of its own is raised
             return self._per_text(f"it is not read with its values bound: {exc}")
         if not found:
