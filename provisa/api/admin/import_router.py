@@ -42,6 +42,7 @@ from provisa.api.admin._platform_guard import (
     is_anonymous,
     platform_rights,
     refuse_token_for_another_env,
+    request_identity,
 )
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
@@ -157,7 +158,9 @@ def _has_import_right(
 def _require_rights_of(request: Request, declared: list[str]) -> None:
     if any(PLATFORM_RIGHTS.intersection(SECTION_RIGHTS[s]) for s in declared):
         refuse_token_for_another_env(request)  # REQ-1503: as require_deployment_settings does
-    held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
+    held_platform = (
+        platform_rights(request_identity(request)) if not is_anonymous(request) else set()
+    )
     missing = sorted(
         {
             r
