@@ -1700,6 +1700,23 @@ query HoldOnFailingChecksSource {
   holdOnFailingChecksSource
 }
 
+# REQ-2516: whether the caller's save of a materialized view would wait as a request.
+query MaterializeViewBecomesRequest(
+  $domainId: String!
+  $viewSql: String
+  $viewMetrics: ViewMetricsInput
+  $reads: [String!]
+  $tableId: Int
+) {
+  materializeViewBecomesRequest(
+    domainId: $domainId
+    viewSql: $viewSql
+    viewMetrics: $viewMetrics
+    reads: $reads
+    tableId: $tableId
+  )
+}
+
 # REQ-204: whether an approval hook is in force, for the table and source forms' approval flag.
 query ApprovalHook {
   approvalHook {

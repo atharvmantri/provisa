@@ -635,7 +635,9 @@
       "trigger_agent_required": "Trigger {{trigger}}: een agenttrigger noemt de agent die hij start",
       "trigger_table_unread": "Trigger {{trigger}}: hij staat op {{table}}, die uw rol {{role}} niet leest. Een agenttrigger handelt als u, dus staat hij op een tabel die u leest",
       "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
-      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
+      "materialize_view_required": "Voor het materialiseren van de view {{view}} is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest: {{domains}}",
+      "metric_rewrites_materialized": "Het wijzigen van de metriek {{metric}} zou de query van de gematerialiseerde views {{views}} wijzigen; daarvoor is het recht 'materialize_view' nodig in elk domein waartoe ze behoren of waaruit ze lezen."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

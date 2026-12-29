@@ -859,6 +859,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `command_execution` | Run the commands the role is assigned, in the domains it lists. Alone, it reads no data. The read-only catalog commands of the meta domain need `catalog_read` instead. |
 | `no_aggregations` | Take aggregate queries away from the role. |
 | `create_view` | Create views. |
+| `materialize_view` | Create a materialized view, make a view materialized, or change a materialized view's query, in every domain the view is in or reads. A materialized view keeps only its own rules, so a holder may release data from the rules of the tables it reads. Without this right the save becomes a request, decided by someone who holds it. |
 | `approve_view` | Approve views. |
 | `create_relationship` | Define relationships between tables. |
 | `approve_relationship` | Approve relationships. |

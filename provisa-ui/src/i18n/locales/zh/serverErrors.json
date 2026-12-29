@@ -635,7 +635,9 @@
       "trigger_agent_required": "触发器 {{trigger}}：代理触发器须指明它启动的代理",
       "trigger_table_unread": "触发器 {{trigger}}：它设在 {{table}} 上，而你的角色 {{role}} 不读取该表。代理触发器以你的身份运行，因此须设在你读取的表上",
       "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
-      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}"
+      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
+      "materialize_view_required": "物化视图 {{view}} 需要在其所属或所读取的每个域中拥有 'materialize_view' 权限：{{domains}}",
+      "metric_rewrites_materialized": "更改指标 {{metric}} 会改变物化视图 {{views}} 的查询，这需要在它们所属或所读取的每个域中拥有 'materialize_view' 权限。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

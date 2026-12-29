@@ -403,7 +403,8 @@ async def require_table_save(info: Any, input_: Any) -> tuple[bool, Any]:  # REQ
     """The gate on ``update_table``: whether the caller saves as the table's editor, and the input
     to save.
 
-    A ``table_registration`` holder saves ``input_`` into ``input_.domain_id`` as before. A caller
+    A ``table_registration`` holder saves ``input_`` into ``input_.domain_id`` as before, and so does
+    a ``create_view`` holder a stored view (REQ-1327, amended 2026-11-14 item 1). A caller
     without it may save only a change to columns' hiding fields, and only while holding one of the
     governance rights -- which right each field needs, in which domain, is
     :func:`table_hiding_refusal`'s question -- and what is saved is :func:`steward_input`'s
@@ -418,6 +419,15 @@ async def require_table_save(info: Any, input_: Any) -> tuple[bool, Any]:  # REQ
     if has_capability(info, "table_registration"):
         require_capability(info, "table_registration", domain_id=input_.domain_id)
         return True, input_
+    if has_capability(info, "create_view"):
+        from provisa.api.admin.domain_guard import stored_view
+        from provisa.api.admin.schema_helpers import _get_pool
+
+        async with (await _get_pool()).acquire() as conn:
+            view = await stored_view(conn, input_)
+        if view:
+            require_capability(info, "create_view", domain_id=input_.domain_id)
+            return True, input_
     if not any(has_capability(info, right) for right in GOVERNANCE_RIGHTS):
         require_capability(info, "table_registration")
     saved, changes = await steward_input(input_)

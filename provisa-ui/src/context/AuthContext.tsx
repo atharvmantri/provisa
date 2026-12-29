@@ -83,6 +83,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "table_registration",
     "create_relationship",
     "create_view",
+    "materialize_view",
     "approve_view",
     "approve_relationship",
     "access_config",

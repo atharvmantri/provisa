@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "U hebt niet in elk domein waartoe dit behoort of waaruit het leest het recht om views te materialiseren (materialize_view). Opslaan stuurt een verzoek en er verandert niets totdat het is goedgekeurd.",
+    "asks": "Vraagt om",
+    "create": "Een gematerialiseerde view maken",
+    "materialize": "Een bestaande view materialiseren",
+    "query": "De query van een gematerialiseerde view wijzigen",
+    "domains": "Domeinen waar het recht nodig is"
+  }
+}

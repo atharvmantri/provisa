@@ -635,7 +635,9 @@
       "trigger_agent_required": "Gatilho {{trigger}}: um gatilho de agente indica o agente que ele inicia",
       "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê",
       "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
-      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}"
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
+      "materialize_view_required": "Materializar a view {{view}} exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê: {{domains}}",
+      "metric_rewrites_materialized": "Alterar a métrica {{metric}} mudaria a consulta das views materializadas {{views}}, o que exige o direito 'materialize_view' em cada domínio a que pertencem ou que leem."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",

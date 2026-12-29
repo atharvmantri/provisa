@@ -26,6 +26,9 @@ import { MultiSelect } from "../../components/MultiSelect";
 import { useMetrics } from "../../hooks/useAdminQueries";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { DERIVED_SOURCE_ID } from "../../types/admin";
+import { MaterializeRequestNotice } from "../../components/requests/MaterializeRequestNotice";
+import { REQUEST_QUEUED } from "../../hooks/useMaterializeBecomesRequest";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { serverMessage } from "../../i18n/serverMessage";
 import { buildTableUpdateInput } from "./helpers";
 import {
@@ -101,18 +104,19 @@ export function ViewDefinitionForm({
     return [...seen.entries()].map(([id, label]) => ({ id, label }));
   }, [selectedMetrics, selectedDims, metrics]);
 
+  const spec = {
+    metrics: selectedMetrics,
+    dimensions: selectedDims,
+    filters: filtersText
+      .split("\n")
+      .map((f) => f.trim())
+      .filter(Boolean),
+  };
+
   const handleSaveMetrics = async () => {
     setMsg("");
     setSaving(true);
     try {
-      const spec = {
-        metrics: selectedMetrics,
-        dimensions: selectedDims,
-        filters: filtersText
-          .split("\n")
-          .map((f) => f.trim())
-          .filter(Boolean),
-      };
       if (!editing) {
         onContinue({
           input: {
@@ -143,8 +147,10 @@ export function ViewDefinitionForm({
         viewSql: undefined,
         viewMetrics: spec,
       });
-      if (result.success) onSuccess();
-      else setMsg(serverMessage(result, result.message) || t("viewDefinitionForm.saveFailed"));
+      if (result.success) {
+        if (result.code === REQUEST_QUEUED) notifySuccess(serverMessage(result, result.message));
+        onSuccess();
+      } else setMsg(serverMessage(result, result.message) || t("viewDefinitionForm.saveFailed"));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -251,6 +257,14 @@ export function ViewDefinitionForm({
               data-testid="view-definition-filters"
             />
           </FormField>
+          {/* REQ-2516: the metrics a materialized view is made of are its query. */}
+          <MaterializeRequestNotice
+            view={
+              editing?.materialize && selectedMetrics.length > 0
+                ? { domainId: editing.domainId, viewMetrics: spec, tableId: editing.id }
+                : null
+            }
+          />
           {msg && (
             <FormField size="full">
               <Alert color="red" data-testid="view-definition-error">

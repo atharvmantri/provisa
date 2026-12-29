@@ -635,7 +635,9 @@
       "trigger_agent_required": "Trigger {{trigger}}: an agent trigger names the agent it starts",
       "trigger_table_unread": "Trigger {{trigger}}: it is on {{table}}, which your role {{role}} does not read. An agent trigger acts as you, so it is on a table you read",
       "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view.",
-      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",
+      "materialize_view_required": "Materializing the view {{view}} needs the right 'materialize_view' in every domain it is in or reads: {{domains}}",
+      "metric_rewrites_materialized": "Changing the metric {{metric}} would change the query of the materialized views {{views}}, which needs the right 'materialize_view' in every domain they are in or read."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

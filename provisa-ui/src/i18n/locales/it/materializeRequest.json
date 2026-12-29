@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "Non hai il diritto di materializzare viste (materialize_view) in ogni dominio a cui questo appartiene o da cui legge. Il salvataggio invia una richiesta e nulla cambia finché non viene approvata.",
+    "asks": "Chiede di",
+    "create": "Creare una vista materializzata",
+    "materialize": "Materializzare una vista esistente",
+    "query": "Modificare la query di una vista materializzata",
+    "domains": "Domini in cui serve il diritto"
+  }
+}

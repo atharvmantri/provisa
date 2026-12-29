@@ -113,10 +113,14 @@ _BODY = {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 9
 
 _ADOPTER = {
     "id": "adopter",
-    "capabilities": ["create_view"],
+    "capabilities": ["create_view", "materialize_view"],
     "own_domain_access": ["entities", "crm"],
     "domain_access": ["entities", "crm"],
 }
+
+
+#: Authors views, and may not materialize one (REQ-2516).
+_AUTHOR = {**_ADOPTER, "id": "author", "capabilities": ["create_view"]}
 
 
 class _Built:
@@ -146,7 +150,9 @@ async def adopting(plane, monkeypatch):  # noqa: F811
     """Entity party, its hub and values table served; a registration records what it is given."""
     term_id, _ids = plane
     await _create(term_id)
-    monkeypatch.setattr(appmod.state, "roles", {**ROLES, "adopter": _ADOPTER}, raising=False)
+    monkeypatch.setattr(
+        appmod.state, "roles", {**ROLES, "adopter": _ADOPTER, "author": _AUTHOR}, raising=False
+    )
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
     monkeypatch.setattr("provisa.core.request_context.active_env", lambda: "prod")
     # REQ-2281 (amended 2026-12-01): its hub and values views registered and built.
@@ -191,6 +197,7 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
         "domain_id": "crm",
         "table_name": "golden_party",
         "relationships": [],  # the registration here builds no schema
+        "request": None,
     }
     [(given, kw)] = adopting
     assert (given.source_id, given.domain_id, given.table_name) == (
@@ -212,6 +219,26 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
     made = kw["golden_record"]
     assert (made.entity, made.made_by) == ("party", "u-adopter")
     assert made.made_at is not None
+
+
+async def test_without_the_right_to_materialize_an_adoption_is_a_request(adopting, monkeypatch):
+    """REQ-2516: nothing is made; the request keeps the view and the record of who chose it."""
+    raised: list[tuple] = []
+
+    async def _raise(_conn, kind, payload, requester, **_kw):
+        raised.append((kind, payload, requester))
+        return 12
+
+    monkeypatch.setattr("provisa.api.admin.request_queue.raise_request", _raise)
+    listed = await router.golden_records(_request("author"), "party")
+    assert (listed["domains"], listed["request_domains"]) == (["crm"], ["crm"])
+    answer = await _adopt(_BODY, "author")
+    assert answer["request"]["code"] == "schema.creation_request_queued"
+    assert adopting == []
+    [(kind, payload, requester)] = raised
+    assert (kind, requester) == ("materialized_view", "u-author")
+    assert payload["_unauthored"] is False
+    assert payload["_golden_record"]["made_by"] == "u-author"
 
 
 async def test_adopting_needs_the_view_right_in_the_adopting_domain(adopting):
@@ -298,10 +325,17 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
         ],
         "hidden_count": 0,
         "domains": ["crm"],
+        "request_domains": [],
         "built": True,
     }
     hidden = await router.golden_records(_request("entity_reader"), "party")
-    assert hidden == {"views": [], "hidden_count": 1, "domains": [], "built": True}
+    assert hidden == {
+        "views": [],
+        "hidden_count": 1,
+        "domains": [],
+        "request_domains": [],
+        "built": True,
+    }
 
 
 @pytest.mark.parametrize("stands", [True, False])

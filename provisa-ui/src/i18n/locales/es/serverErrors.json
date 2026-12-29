@@ -635,7 +635,9 @@
       "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia",
       "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee",
       "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
-      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}"
+      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}",
+      "materialize_view_required": "Materializar la vista {{view}} requiere el derecho 'materialize_view' en cada dominio al que pertenece o que lee: {{domains}}",
+      "metric_rewrites_materialized": "Cambiar la métrica {{metric}} cambiaría la consulta de las vistas materializadas {{views}}, lo que requiere el derecho 'materialize_view' en cada dominio al que pertenecen o que leen."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

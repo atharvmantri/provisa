@@ -635,7 +635,9 @@
       "trigger_agent_required": "טריגר {{trigger}}: טריגר של סוכן מציין את הסוכן שהוא מפעיל",
       "trigger_table_unread": "טריגר {{trigger}}: הוא מוגדר על {{table}}, שהתפקיד שלך {{role}} אינו קורא. טריגר של סוכן פועל בשמך, ולכן הוא מוגדר על טבלה שאתה קורא",
       "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה.",
-      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}"
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}",
+      "materialize_view_required": "מימוש התצוגה {{view}} דורש את ההרשאה 'materialize_view' בכל דומיין שאליו היא שייכת או שממנו היא קוראת: {{domains}}",
+      "metric_rewrites_materialized": "שינוי המדד {{metric}} ישנה את השאילתה של התצוגות הממומשות {{views}}, ולכך נדרשת ההרשאה 'materialize_view' בכל דומיין שאליו הן שייכות או שממנו הן קוראות."
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

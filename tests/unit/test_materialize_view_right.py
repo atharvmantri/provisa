@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 992d9a0e-eb9e-4eec-b844-31cd1d71595a
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -100,7 +101,7 @@ def _as(role: str, user: str | None = None) -> Any:
         display_name=None,
     )
     request = types.SimpleNamespace(
-        state=types.SimpleNamespace(identity=identity, active_org_id="a", role=role)
+        headers={}, state=types.SimpleNamespace(identity=identity, active_org_id="a", role=role)
     )
     return types.SimpleNamespace(context={"request": request})
 
@@ -113,8 +114,8 @@ def _view(**kw: Any) -> TableInput:
             "schema_name": "views",
             "table_name": "v_orders",
             "columns": [
-                ColumnInput(name="id", data_type="integer", visible_to=["developer"]),
-                ColumnInput(name="status", data_type="varchar", visible_to=["developer"]),
+                ColumnInput(name="id", data_type="integer", visible_to=[]),
+                ColumnInput(name="status", data_type="varchar", visible_to=[]),
             ],
             "view_sql": SQL,
             **kw,
@@ -150,7 +151,7 @@ async def _requests(db: Any) -> list[dict]:
 async def _waiting(db: Any, what: str, where: list[str]) -> dict:
     """The one request, checked to ask for ``what`` of a holder of the right in ``where``."""
     [row] = await _requests(db)
-    assert (row["request_type"], row["required_capability"]) == (
+    assert (row["request_type"], row["capability"]) == (
         "materialized_view",
         "materialize_view",
     )
@@ -359,7 +360,7 @@ async def test_query_development_alone_requests_a_view_and_authors_none(org):
     assert result.code == QUEUED
     assert await _stored(org) is None
     [row] = await _requests(org)
-    assert (row["request_type"], row["required_capability"]) == ("view", "approve_view")
+    assert (row["request_type"], row["capability"]) == ("view", "approve_view")
 
 
 async def test_a_view_its_author_may_not_author_needs_both_rights_to_materialize(org):

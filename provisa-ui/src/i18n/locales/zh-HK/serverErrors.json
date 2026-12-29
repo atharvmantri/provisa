@@ -635,7 +635,9 @@
       "trigger_agent_required": "觸發器 {{trigger}}：代理觸發器須指明它啟動的代理",
       "trigger_table_unread": "觸發器 {{trigger}}：它設於 {{table}}，而你的角色 {{role}} 不會讀取該表。代理觸發器以你的身分行事，因此須設於你會讀取的表",
       "view_calls_agent": "未儲存：檢視 {{view}} 調用了代理 {{agent}}，而檢視不能調用代理。請在讀取該檢視的語句中詢問代理。",
-      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}"
+      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}",
+      "materialize_view_required": "具體化檢視 {{view}} 需要在其所屬或所讀取的每個網域中擁有 'materialize_view' 權限：{{domains}}",
+      "metric_rewrites_materialized": "更改指標 {{metric}} 會改變具體化檢視 {{views}} 的查詢，這需要在它們所屬或所讀取的每個網域中擁有 'materialize_view' 權限。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

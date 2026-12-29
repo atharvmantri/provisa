@@ -635,7 +635,9 @@
       "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します",
       "trigger_table_unread": "トリガー {{trigger}}: {{table}} に設定されていますが、あなたのロール {{role}} はこのテーブルを読み取りません。エージェントのトリガーはあなたとして動作するため、あなたが読み取るテーブルに設定します",
       "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。",
-      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}"
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}",
+      "materialize_view_required": "ビュー {{view}} をマテリアライズするには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です: {{domains}}",
+      "metric_rewrites_materialized": "メトリクス {{metric}} を変更すると、マテリアライズドビュー {{views}} のクエリが変わります。これには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
