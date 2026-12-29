@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import cte_in_scope, relation_named, relations_starred
-from provisa.core.ir_types import SUBTYPES
+from provisa.core.ir_types import SUBTYPES, subtype_named
 from provisa.core.pg_range import MULTIRANGE_TYPES
 from provisa.transpiler.json_member import marked_member
 from provisa.transpiler.native_subtype import (
@@ -205,13 +205,17 @@ def mark_subtype_operations_tree(
 @dataclass(frozen=True)
 class _Output:
     """One output column of a query or of a relation: its name, the subtype of the registered
-    column it is, None for any other value, and the select-list items that give it. ``open``: its
-    value takes the type of what stands beside it in a set operation (a NULL, a shape computed)."""
+    column it is, None for any other value, and the select-list items that give it."""
 
     name: exp.Identifier | None
     subtype: str | None
     given_by: tuple[exp.Expr, ...] = ()
-    open: bool = False
+
+    def is_of(self, subtype: str) -> bool:
+        """Whether the output is of ``subtype``, or of whatever stands beside it."""
+        if self.subtype is not None or not self.given_by:
+            return self.subtype == subtype
+        return all(_said_to_be(_value_of(item), subtype) for item in self.given_by)
 
 
 @dataclass(frozen=True)
@@ -225,17 +229,11 @@ class _Outputs:
         return next((o for o in self.each if o.name and o.name.name.lower() == name.lower()), None)
 
 
-#: What hands on one of its operands: read as the value it is read as.
-_CARRIERS = (
-    exp.Paren,
+#: What gives one of its operands as it is, so a value of a type where each of them is.
+_CHOOSERS = (
     exp.Coalesce,
     exp.Case,
-    exp.If,
     exp.Nullif,
-    exp.Greatest,
-    exp.Least,
-    exp.Max,
-    exp.Min,
     exp.AnyValue,
     exp.First,
     exp.Last,
@@ -248,6 +246,17 @@ _CARRIERS = (
     exp.RespectNulls,
     exp.Window,
     exp.Filter,
+)
+#: What gives a value made of its operands, each read as the whole is read: a chooser of values of
+#: two types too, whose one type is text.
+_CARRIERS = (
+    *_CHOOSERS,
+    exp.Paren,
+    exp.If,
+    exp.Greatest,
+    exp.Least,
+    exp.Max,
+    exp.Min,
     exp.ArrayAgg,
     exp.Array,
     exp.Distinct,
@@ -255,19 +264,17 @@ _CARRIERS = (
     exp.Tuple,
     exp.JSONKeyValue,
 )
-#: The operands of a carrier it does not hand on: what it tests, sorts or partitions by.
+#: The operands of a carrier it does not give: what it tests, sorts or partitions by.
 _NOT_CARRIED = {
     exp.Case: ("this",),
     exp.If: ("this",),
     exp.Window: ("partition_by", "order"),
     exp.Filter: ("expression",),
 }
+#: What compares a value with others.
+_COMPARED = (*COMPARISONS, exp.Between, exp.In)
 #: What reads a value as its type holds it, whatever the type.
 _NATIVE_READERS = (
-    *OPERATORS,
-    *COMPARISONS,
-    exp.Between,
-    exp.In,
     exp.Is,
     exp.Ordered,
     exp.Group,
@@ -276,7 +283,6 @@ _NATIVE_READERS = (
     exp.GroupingSets,
     exp.Any,
     exp.All,
-    exp.Exists,
 )
 #: The semantics whose types have functions and arithmetic of their own on every engine that has
 #: the type: only what reads text or writes JSON reads one as its text.
@@ -312,21 +318,19 @@ def _writes_json(node: exp.Expr) -> bool:
 
 def _value_of(item: exp.Expr) -> exp.Expr:
     """The value a select-list item gives, without its name and its parentheses."""
-    value = item.unalias()
-    while isinstance(value, exp.Paren):
-        value = value.this
-    return value
+    return _in_parentheses(item.unalias())
 
 
 def _call_name(node: exp.Func) -> str:
     return (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
 
 
-def _read_as_text(node: exp.Expr, subtype: str) -> bool:
+def _read_as_text(node: exp.Expr, subtype: str) -> bool | None:
     """Whether the expression around ``node``, a value of ``subtype``, reads it as its text: it
-    enters JSON, a text or a function of text, or is one of the values a select list computes
-    from. Not where the type itself is read (a comparison, a sort, a spatial call), nor where the
-    select list hands it on as it is."""
+    enters JSON, a text or a function of text, or stands beside text in one value. Not where the
+    type itself is read (a sort, a spatial call), nor where the select list hands it on as it is.
+    None where it is compared with others, which decide (:meth:`_ResultReads._compared_as_text`).
+    """
     carried = False
     while True:
         parent = node.parent
@@ -334,23 +338,25 @@ def _read_as_text(node: exp.Expr, subtype: str) -> bool:
             node = parent
             continue
         if parent is None or isinstance(parent, (exp.Select, exp.Alias)):
-            return carried and (_is_projection(node) or isinstance(parent, exp.Alias))
+            return carried
         if isinstance(parent, exp.Distinct) and isinstance(parent.parent, exp.Select):
-            return False
+            return carried
         if isinstance(parent, exp.Ordered) and _sorts_distinct_values(parent):
             node = parent
             continue
         if isinstance(parent, _CARRIERS):
             if node.arg_key in _NOT_CARRIED.get(type(parent), ()):
-                return False
+                return None if isinstance(parent, exp.Case) else carried
             carried = carried or not isinstance(parent, exp.Paren)
             node = parent
             continue
         break
-    if isinstance(parent, _NATIVE_READERS) or _is_marker(parent):
+    if _is_marker(parent) or isinstance(parent, (*OPERATORS, exp.Count)):
         return False
-    if isinstance(parent, exp.Count):
-        return False
+    if isinstance(parent, _NATIVE_READERS):
+        return carried
+    if isinstance(parent, _COMPARED):
+        return True if carried else None
     if isinstance(parent, exp.Cast):
         return parent.to.this in exp.DataType.TEXT_TYPES
     if isinstance(parent, _TEXT_READERS) or _writes_json(parent):
@@ -358,6 +364,56 @@ def _read_as_text(node: exp.Expr, subtype: str) -> bool:
     if SUBTYPES[subtype].semantics in _OWN_FUNCTIONS:
         return False
     return isinstance(parent, (exp.Func, exp.Binary, exp.Unary))
+
+
+def _chosen(value: exp.Expr) -> list[exp.Expr] | None:
+    """The operands one of which ``value`` gives; None for a value that chooses none."""
+    if isinstance(value, exp.Case):
+        given = [branch.args["true"] for branch in value.args["ifs"]]
+        default = value.args.get("default")
+        return given if default is None else [*given, default]
+    if not isinstance(value, _CHOOSERS):
+        return None
+    if isinstance(value, exp.Coalesce):
+        return [value.this, *value.expressions]
+    others = {exp.Nullif: "expression", exp.Lag: "default", exp.Lead: "default"}
+    other = value.args.get(others.get(type(value), ""))
+    return [value.this] if other is None else [value.this, other]
+
+
+def _chooser_of(node: exp.Expr) -> exp.Expr | None:
+    """The chooser ``node`` is one of the operands of, None where it stands in no other value."""
+    while isinstance(node.parent, exp.Paren):
+        node = node.parent
+    parent = node.parent
+    if isinstance(parent, exp.If) and isinstance(parent.parent, exp.Case):
+        parent = parent.parent
+    given = None if parent is None else _chosen(parent)
+    return parent if given is not None and any(value is node for value in given) else None
+
+
+def _in_parentheses(value: exp.Expr) -> exp.Expr:
+    while isinstance(value, exp.Paren):
+        value = value.this
+    return value
+
+
+def _said_to_be(value: exp.Expr, subtype: str) -> bool:
+    """Whether ``value``, no column, is of ``subtype`` beside a value that is: a NULL, a cast to
+    it, a shape a spatial call gives."""
+    if isinstance(value, exp.Cast):
+        return subtype_named(value.to.sql(dialect="postgres")) == subtype
+    if isinstance(value, exp.Null):
+        return True
+    return SUBTYPES[subtype].semantics == "spatial" and is_spatial_call(value)
+
+
+def columns_given(value: exp.Expr) -> list[exp.Column]:
+    """The columns one of which ``value`` gives: itself, or those its choosers choose of."""
+    value = _in_parentheses(value)
+    if isinstance(value, exp.Column):
+        return [value]
+    return [column for operand in _chosen(value) or [] for column in columns_given(operand)]
 
 
 def _is_marker(node: exp.Expr) -> bool:
@@ -392,7 +448,8 @@ class _ResultReads:
         self._columns = columns
         self.as_text = as_text
         self._known: dict[int, _Outputs] = {}
-        self.reads: dict[int, tuple[exp.Column, str, exp.Identifier | None]] = {}
+        self.reads: dict[int, tuple[exp.Expr, str, exp.Identifier | None]] = {}
+        self.named: list[tuple[exp.Column, exp.Identifier]] = []
         self.stars: list[tuple[exp.Expr, list[exp.Expr]]] = []
 
     # -- what a relation's column is ---------------------------------------------------------
@@ -425,9 +482,8 @@ class _ResultReads:
         united: list[_Output] = []
         for a, b in zip(left.each, right.each):
             subtype = a.subtype or b.subtype
-            if all(o.subtype == subtype or o.open for o in (a, b)):
-                both = (*a.given_by, *b.given_by)
-                united.append(_Output(a.name, subtype, both, a.open and b.open))
+            if subtype is None or (a.is_of(subtype) and b.is_of(subtype)):
+                united.append(_Output(a.name, subtype, (*a.given_by, *b.given_by)))
                 continue
             self._given_as_text(a)
             self._given_as_text(b)
@@ -453,8 +509,7 @@ class _ResultReads:
             named = name if isinstance(name, exp.Identifier) else None
             value = _value_of(item)
             subtype = None if id(item) in self.as_text else self._subtype(value)
-            typed = isinstance(value, (exp.Null, exp.Placeholder, exp.Parameter))
-            each.append(_Output(named, subtype, (item,), typed or is_spatial_call(value)))
+            each.append(_Output(named, subtype, (item,)))
         return _Outputs(each, whole)
 
     def _of_relation(self, relation: exp.Expr) -> _Outputs:
@@ -478,7 +533,18 @@ class _ResultReads:
         if _scalar(value):
             given = self._of_query(value).each
             return given[0].subtype if len(given) == 1 else None
-        return None
+        subtypes: set[str] = set()
+        others: list[exp.Expr] = []
+        for operand in map(_in_parentheses, _chosen(value) or []):
+            subtype = self._subtype(operand)
+            if subtype is None:
+                others.append(operand)
+            else:
+                subtypes.add(subtype)
+        if len(subtypes) != 1:
+            return None
+        subtype = subtypes.pop()
+        return subtype if all(_said_to_be(other, subtype) for other in others) else None
 
     def _resolved(self, column: exp.Column) -> tuple[str, exp.Expr | None] | None:
         """The subtype of the registered column ``column`` hands on, and the one relation it is
@@ -510,27 +576,84 @@ class _ResultReads:
     def of(self, query: exp.Expr) -> None:
         """The result columns of ``query``, and each expression of it that takes a column's text."""
         self._results(query)
-        for node in query.find_all(exp.Column, exp.Subquery):
+        for node in query.find_all(exp.Column, exp.Subquery, *_CHOOSERS):
             if node.find_ancestor(*_WRITES) is not None:
                 continue
             if isinstance(node, exp.Subquery) and not _scalar(node):
                 continue
             subtype = self._subtype(node)
-            if subtype is None or not _read_as_text(node, subtype):
+            if subtype is None or not self._handed_on(node):
                 continue
-            if isinstance(node, exp.Subquery) or self._handed_on(node):
+            chooser = _chooser_of(node)
+            if chooser is not None and self._subtype(chooser) is not None:
+                continue  # read as the value it is one of
+            as_text = _read_as_text(node, subtype)
+            if as_text or (as_text is None and self._compared_as_text(node, subtype)):
                 self._read(node)
+        for membership in query.find_all(exp.In):
+            self._membership(membership)
         for item in list(self.as_text.values()):
             self._read(_value_of(item))
 
-    def _handed_on(self, column: exp.Column) -> bool:
-        """Whether ``column`` is read of a derived table or a CTE, not of the table itself, whose
-        own column an expression reads as its source holds it."""
-        found = self._resolved(column)
+    def _handed_on(self, value: exp.Expr) -> bool:
+        """Whether ``value`` is of a derived table or a CTE, or a query's own, not of the table
+        itself, whose own column an expression reads as its source holds it."""
+        if isinstance(value, exp.Subquery):
+            return True
+        if not isinstance(value, exp.Column):
+            return any(self._handed_on(column) for column in columns_given(value))
+        found = self._resolved(value)
         if found is None:
             return False
         relation = found[1]
         return not isinstance(relation, exp.Table) or cte_in_scope(relation) is not None
+
+    def _compared_as_text(self, node: exp.Expr, subtype: str) -> bool:
+        """Whether ``node`` is compared with text (a string, a parameter, a text column), which no
+        engine but PostgreSQL takes for every type it holds: then its text is compared. A shape
+        is, with no text."""
+        if SUBTYPES[subtype].semantics == "spatial":
+            return False
+        while isinstance(node.parent, exp.Paren):
+            node = node.parent
+        comparison = node.parent
+        assert comparison is not None
+        others = [
+            value
+            for arg in comparison.args.values()
+            for value in (arg if isinstance(arg, list) else [arg])
+            if isinstance(value, exp.Expr) and value is not node
+        ]
+        if isinstance(comparison, exp.Case):
+            others = [branch.this for branch in comparison.args["ifs"]]
+        return not all(self._is_of(other, subtype) for other in others)
+
+    def _is_of(self, value: exp.Expr, subtype: str) -> bool:
+        """Whether ``value``, compared with one of ``subtype``, is of it."""
+        value = _in_parentheses(value)
+        if isinstance(value, (exp.Any, exp.All)):
+            return self._is_of(value.this, subtype)
+        if isinstance(value, exp.Array):
+            return all(self._is_of(element, subtype) for element in value.expressions)
+        if isinstance(value, exp.Subquery) or isinstance(value, exp.Query):
+            given = self._of_query(value).each
+            return len(given) == 1 and given[0].subtype == subtype
+        return self._subtype(value) == subtype or _said_to_be(value, subtype)
+
+    def _membership(self, membership: exp.In) -> None:
+        """The query of an ``IN`` gives its text where what is looked for in it is text."""
+        query = membership.args.get("query")
+        if query is None or membership.find_ancestor(*_WRITES) is not None:
+            return
+        given = self._of_query(query).each
+        sought = _in_parentheses(membership.this)
+        values = sought.expressions if isinstance(sought, exp.Tuple) else [sought]
+        for value, output in zip(values, given):
+            subtype = output.subtype
+            if subtype is None or SUBTYPES[subtype].semantics == "spatial":
+                continue
+            if isinstance(sought, exp.Tuple) or not self._is_of(value, subtype):
+                self._given_as_text(output)
 
     def _results(self, query: exp.Expr) -> None:
         while isinstance(query, exp.Subquery):
@@ -546,20 +669,33 @@ class _ResultReads:
                     self._read(_value_of(item))
 
     def _read(self, value: exp.Expr) -> None:
-        """``value``, a column or a scalar query, read as its text."""
+        """``value``, a column, a scalar query or a choice of them, read as its text."""
         if _scalar(value):
             self._results(value)
             return
-        if not isinstance(value, exp.Column) or id(value) in self.reads:
+        if id(value) in self.reads:
+            return
+        if not isinstance(value, exp.Column):
+            subtype = self._subtype(value)
+            if subtype is not None:
+                self.reads[id(value)] = (value, subtype, None)
+                self.named += [
+                    (column, name)
+                    for column in columns_given(value)
+                    if (name := self._qualifier(column)) is not None
+                ]
             return
         found = self._resolved(value)
-        if found is None:
-            return
-        subtype, relation = found
-        # Read of a derived table, it is named with it: what it reads through is judged of a
-        # qualified name (replica_address).
-        qualifier = None if relation is None or not self._handed_on(value) else _named_by(relation)
-        self.reads[id(value)] = (value, subtype, qualifier)
+        if found is not None:
+            self.reads[id(value)] = (value, found[0], self._qualifier(value))
+
+    def _qualifier(self, column: exp.Column) -> exp.Identifier | None:
+        """The name to qualify the bare ``column`` of a derived table or a CTE with: what it reads
+        through them is judged of a qualified name (replica_address)."""
+        found = self._resolved(column)
+        if column.args.get("table") is not None or found is None or found[1] is None:
+            return None
+        return _named_by(found[1]) if self._handed_on(column) else None
 
     def _star(self, select: exp.Select, star: exp.Expr) -> None:
         """A star of the statement's result, as the columns it stands for where one is subtyped.
@@ -601,43 +737,50 @@ class _ResultReads:
 
     def write(self) -> bool:
         """Each read marked, in place; whether there was one."""
-        sorts = [
-            sort
-            for column, subtype, qualifier in self.reads.values()
-            for sort in _sorted_results(column, subtype, qualifier)
-        ]
-        for column, subtype, qualifier in self.reads.values():
-            read = _marked_as_read(column, subtype, qualifier)
-            named = isinstance(column.parent, exp.Select) and _is_projection(column)
-            column.replace(exp.alias_(read, column.name, quoted=True) if named else read)
-        for key, read in sorts:
-            key.replace(read)
+        # The innermost first: a choice of columns may test another it does not give.
+        reads = sorted(self.reads.values(), key=lambda read: read[0].depth, reverse=True)
+        sorts = [_sorted_by_result(value) for value, _, _ in reads]
+        for column, name in self.named:
+            column.set("table", name.copy())
+        for (value, subtype, qualifier), keys in zip(reads, sorts):
+            copy = value.copy()
+            if qualifier is not None:
+                copy.set("table", qualifier.copy())
+            read = read_marker(copy, subtype)
+            named = isinstance(value, exp.Column) and _is_projection(value)
+            value.replace(exp.alias_(read, value.name, quoted=True) if named else read)
+            for key in keys:
+                key.replace(read.copy())
         for star, items in self.stars:
             star.replace(items)
-        return bool(self.reads or self.stars)
+        return bool(reads or self.stars)
 
 
-def _marked_as_read(column: exp.Column, subtype: str, of: exp.Identifier | None) -> exp.Expr:
-    copy = column.copy()
-    if of is not None and copy.args.get("table") is None:
-        copy.set("table", of.copy())
-    return read_marker(copy, subtype)
-
-
-def _sorted_results(
-    column: exp.Column, subtype: str, of: exp.Identifier | None
-) -> list[tuple[exp.Expr, exp.Expr]]:
-    """Each sort key of a SELECT DISTINCT that is its result ``column``, with the read it becomes:
-    the statement may sort only by what it gives."""
-    item = column.parent if isinstance(column.parent, exp.Alias) else column
+def _sorted_by_result(value: exp.Expr) -> list[exp.Expr]:
+    """Each sort key of a SELECT DISTINCT that is its result ``value``: the statement may sort only
+    by what it gives, so the key is read as the result is."""
+    item = value.parent if isinstance(value.parent, exp.Alias) else value
     select = item.parent
     if not isinstance(select, exp.Select) or not _is_projection(item):
         return []
     distinct, order = select.args.get("distinct"), select.args.get("order")
     if order is None or distinct is None or distinct.args.get("on") is not None:
         return []
-    keys = [o.this for o in order.expressions if o.this == column and column.table]
-    return [(key, _marked_as_read(column, subtype, of)) for key in keys]
+    given = {projection.alias_or_name.lower() for projection in select.expressions}
+    return [
+        key
+        for key in (ordered.this for ordered in order.expressions)
+        # A bare name is an output's before it is a column's.
+        if _same_value(key, value)
+        and not (isinstance(key, exp.Column) and not key.table and key.name.lower() in given)
+    ]
+
+
+def _same_value(key: exp.Expr, value: exp.Expr) -> bool:
+    if isinstance(key, exp.Column) and isinstance(value, exp.Column):
+        same = key.name.lower() == value.name.lower()
+        return same and (not key.table or not value.table or key.table == value.table)
+    return key == value
 
 
 def _named_by(relation: exp.Expr) -> exp.Identifier | None:
@@ -689,9 +832,9 @@ def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> boo
 
     The conversion is made once, at the statement's result columns: a derived table or a CTE hands
     the column on as its source holds it, so what the statement does with it there -- a spatial
-    filter, a comparison -- is done on the type and not on its text. An expression that takes the
-    text (a function of text, a JSON object) is given it where it stands. A write stores what it
-    reads, unconverted.
+    filter, a comparison with the type's own values -- is done on the type and not on its text. An
+    expression that takes the text (a function of text, a JSON object, a comparison with a string)
+    is given it where it stands. A write stores what it reads, unconverted.
 
     Money is no text: its read is its number, which loses nothing and which the statement's own
     arithmetic takes (transpiler.pg_money), so it is read where it is projected."""
@@ -833,6 +976,7 @@ def mark_subtype_comparisons_tree(  # REQ-2171, REQ-2398
 
 __all__ = [
     "SubtypeColumns",
+    "columns_given",
     "mark_subtype_comparisons_tree",
     "mark_subtype_operations_tree",
     "mark_subtype_reads_tree",

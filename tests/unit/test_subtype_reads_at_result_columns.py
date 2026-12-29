@@ -264,6 +264,81 @@ def test_a_carried_column_groups_sorts_and_filters_as_its_type():
         assert con.execute(_duckdb(sql)).fetchall() == [("12:00:00+00", 2)]
 
 
+#: Each read of ``s.places`` through its governed relation, run on DuckDB over a TIMETZ column, with
+#: its rows: the type's own where the type is read, its text where text stands beside it.
+_ANSWERED: dict[str, list[tuple]] = {
+    "SELECT coalesce(opened, 'x') AS o, count(*) AS n FROM s.places "
+    "GROUP BY coalesce(opened, 'x') ORDER BY coalesce(opened, 'x')": [
+        ("09:00:00+00", 1),
+        ("12:00:00+00", 2),
+        ("x", 1),
+    ],
+    "SELECT coalesce(opened, opened) AS o, count(*) AS n FROM s.places p "
+    "GROUP BY coalesce(p.opened, opened) ORDER BY 2 DESC, 1": [
+        ("12:00:00+00", 2),
+        ("09:00:00+00", 1),
+        (None, 1),
+    ],
+    "SELECT id, CASE WHEN opened = '12:00:00+00' THEN opened END AS o FROM s.places ORDER BY id": [
+        (1, "12:00:00+00"),
+        (2, None),
+        (3, None),
+        (4, "12:00:00+00"),
+    ],
+    "SELECT id FROM s.places WHERE coalesce(opened, 'none') = 'none'": [(3,)],
+    "SELECT id FROM s.places WHERE opened IN ('09:00:00+00', 'none')": [(2,)],
+    "SELECT id FROM s.places WHERE opened = ANY(ARRAY['09:00:00+00', 'none'])": [(2,)],
+    "SELECT p.id FROM s.places p JOIN s.marks m ON p.opened = m.note": [(2,)],
+    "SELECT id FROM s.marks WHERE note IN (SELECT opened FROM s.places)": [(1,)],
+    "SELECT id FROM s.places WHERE opened IN (SELECT note FROM s.marks)": [(2,)],
+    "SELECT q.id FROM s.places q WHERE q.opened IN (SELECT opened FROM s.places WHERE id = 2)": [
+        (2,)
+    ],
+    "SELECT id, CASE opened WHEN '09:00:00+00' THEN 'a' ELSE 'b' END AS c FROM s.places "
+    "ORDER BY id": [(1, "b"), (2, "a"), (3, "b"), (4, "b")],
+    "SELECT DISTINCT opened AS o FROM s.places WHERE id < 3 ORDER BY opened": [
+        ("09:00:00+00",),
+        ("12:00:00+00",),
+    ],
+    "SELECT max(opened) AS m, count(DISTINCT opened) AS n FROM s.places": [("12:00:00+00", 2)],
+    "SELECT id, lag(opened) OVER (ORDER BY id) AS o FROM s.places ORDER BY id LIMIT 2": [
+        (1, None),
+        (2, "12:00:00+00"),
+    ],
+}
+
+
+@pytest.mark.parametrize("sql", list(_ANSWERED))
+def test_a_carried_column_answers_beside_its_type_and_beside_text(sql: str):
+    with duckdb.connect() as con:
+        con.execute("CREATE SCHEMA s")
+        con.execute("CREATE TABLE s.places (id INTEGER, geom_a VARCHAR, opened TIMETZ)")
+        con.execute("CREATE TABLE s.marks (id INTEGER, geom_a VARCHAR, note VARCHAR)")
+        con.execute(
+            "INSERT INTO s.places VALUES (1, NULL, '12:00:00+00'), (2, NULL, '09:00:00+00'), "
+            "(3, NULL, NULL), (4, NULL, '12:00:00+00')"
+        )
+        con.execute("INSERT INTO s.marks VALUES (1, NULL, '09:00:00+00'), (2, NULL, 'none')")
+        assert con.execute(_duckdb(sql)).fetchall() == _ANSWERED[sql]
+
+
+def test_a_choice_of_the_column_is_the_column():
+    """A CASE that gives the column or NULL is of its type: a CTE hands it on unconverted."""
+    written = _duckdb(
+        "WITH p AS (SELECT id, CASE WHEN id > 0 THEN geom_a END AS g FROM s.places) "
+        "SELECT p.id, p.g FROM p WHERE ST_Intersects(p.g, ST_Point(1, 2))"
+    )
+    assert written.count("ST_ASTEXT") == 1
+    assert 'SELECT p.id, ST_ASTEXT(p.g) AS "g" FROM p' in written
+
+
+def test_a_column_compared_with_a_string_is_compared_as_text_where_the_type_takes_none():
+    """Trino compares no TIME WITH TIME ZONE with a varchar."""
+    marked = _marked("SELECT id FROM s.places WHERE opened = '12:00:00+00'", governed=True)
+    form = transpile(marked, "trino", generated=False).split(" WHERE ")[1]
+    assert "CAST(places.opened AS VARCHAR)" in form
+
+
 def _on_replicas(sql: str, *tables: str) -> str:
     routes = ReplicaRoutes(
         routes={
