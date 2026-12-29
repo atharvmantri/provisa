@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin._platform_guard import _require_right, is_unsecured_user
 from provisa.api.admin.column_rules_router import rebuild_if, term_ref_ruled
 from provisa.api.admin.entities_router import _is_steward as _is_entity_steward
 from provisa.api.admin.entities_router import _servable as _entity_model_servable
@@ -165,7 +165,7 @@ def _caller_id(request: Request) -> str | None:
     """The acting user id, or ``None`` when no authenticated identity resolved (dev / no-auth)."""
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _view_scope(request: Request, selected: "list[str] | None") -> frozenset[str] | None:
