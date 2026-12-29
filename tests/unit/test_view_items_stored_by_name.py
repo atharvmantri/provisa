@@ -27,7 +27,6 @@ from tests.unit.test_stored_view_reads_counted import (
     _ID_AND_A,
     _KEPT,
     _RULE,
-    _UNHELD,
     _WITH_OTHER,
     _history,
     _over_titles,
@@ -72,7 +71,7 @@ _SHAPES = {
     "plain": "SELECT {item}, 'x' AS \"{name}\", d.id AS id FROM s.dept d",
     "in a CTE": (
         "WITH c AS (SELECT {item}, 'x' AS \"{name}\", d.id AS id FROM s.dept d) "
-        'SELECT c."{name}", c.id FROM c'
+        'SELECT c."{name}", c."{name}_1", c.id FROM c'
     ),
     "in a derived table": (
         "SELECT * FROM (SELECT {item}, 'x' AS \"{name}\", d.id AS id FROM s.dept d) c"
@@ -80,36 +79,28 @@ _SHAPES = {
 }
 
 
-@_ON_DUCKDB
+@pytest.mark.parametrize("history", [False, True])
 @pytest.mark.parametrize("shape", _SHAPES)
-@pytest.mark.parametrize("item", _OF_TITLE)
-async def test_an_output_sharing_the_name_of_an_unaliased_item_is_masked_as_it_is(
+@pytest.mark.parametrize("item", [i for i in _OF_TITLE if _OF_TITLE[i] != "ascii"])
+async def test_an_output_the_author_named_keeps_its_name_and_value_beside_an_item_of_that_name(
     engine,  # noqa: F811
     monkeypatch,
     item,
     shape,
+    history,
 ):
+    """The item goes by the name with a number, and is masked by it."""
     name = _OF_TITLE[item]
     body = _SHAPES[shape].format(item=item, name=name)
-    view, run, stored = await _built(engine, monkeypatch, body, outputs=("id", name))
-    assert name in stored
-    said = f'SELECT v."{name}" FROM s.said v'
-    assert await view.read(run, stored, said) != [("x",), ("x",)]
-    assert await view.read(run, stored, said, masked=("title",)) == [("MASK",), ("MASK",)]
-
-
-@_ON_DUCKDB
-@pytest.mark.parametrize("item", _OF_TITLE)
-async def test_a_history_two_outputs_of_which_share_a_name_is_refused(
-    engine,  # noqa: F811
-    monkeypatch,
-    item,
-):
-    name = _OF_TITLE[item]
-    body = _SHAPES["plain"].format(item=item, name=name)
-    view, run, stored = await _built(engine, monkeypatch, body, outputs=("id", name), history=True)
-    with pytest.raises(PermissionError, match="one name to a store"):
-        await view.read(run, stored, f'SELECT v."{name}" FROM s.said v', masked=("title",))
+    view, run, stored = await _built(
+        engine, monkeypatch, body, outputs=("id", name, f"{name}_1"), history=history
+    )
+    assert sorted(stored) == sorted(["id", name, f"{name}_1"])
+    said = f'SELECT v."{name}", v."{name}_1" FROM s.said v'
+    clear = await view.read(run, stored, said)
+    assert [x for x, _ in clear] == ["x", "x"]
+    assert "MASK" not in {held for _, held in clear}
+    assert await view.read(run, stored, said, masked=("title",)) == [("x", "MASK"), ("x", "MASK")]
 
 
 @pytest.mark.parametrize("history", [False, True])
@@ -225,15 +216,16 @@ _BESIDE = "r.did AS id, r.score AS a FROM s.dept s JOIN titles('s.dept') r ON r.
 
 @_ON_DUCKDB
 @pytest.mark.parametrize("item", ["(s.id)", '(s.id::text) COLLATE "C"', "((s.id))::int"])
-async def test_a_call_whose_key_shares_an_item_s_name_is_refused_under_a_row_rule(
+async def test_a_call_whose_key_shares_an_item_s_name_is_filtered_by_the_key(
     engine,  # noqa: F811
     monkeypatch,
     item,
 ):
     view, run, stored = await _over_titles(engine, monkeypatch, f"SELECT {item}, {_BESIDE}")
-    assert len(await view.read(run, stored, _ID_AND_A)) == 2
-    with pytest.raises(PermissionError, match=_UNHELD):
-        await view.read(run, stored, _ID_AND_A, rule=_RULE)
+    assert stored[:3] == ["id_1", "id", "a"]
+    assert await view.read(run, stored, _ID_AND_A) == [(1, "raw-title"), (2, "two-title")]
+    # The rows of the call are filtered through its key; ``s.dept`` read beside it, by its own.
+    assert await view.read(run, stored, _ID_AND_A, rule=_RULE) == []
 
 
 @_ON_DUCKDB
@@ -258,7 +250,7 @@ async def test_a_call_beside_an_item_of_another_name_is_filtered(
 @pytest.mark.parametrize(
     "item", ["(o.region)", 'o.region COLLATE "C"', "o.region::text", "(SELECT o.region)"]
 )
-async def test_a_history_whose_rule_column_shares_an_item_s_name_is_refused(
+async def test_a_history_whose_rule_column_shares_an_item_s_name_is_filtered_by_the_column(
     engine,  # noqa: F811
     monkeypatch,
     item,
@@ -266,9 +258,8 @@ async def test_a_history_whose_rule_column_shares_an_item_s_name_is_refused(
     view, run, stored = await _history(
         engine, monkeypatch, f"SELECT d.id, {item}, d.region, d.title AS a {_WITH_OTHER}"
     )
-    assert "region_1" in stored
-    with pytest.raises(PermissionError, match="V003"):
-        await view.read(run, stored, _KEPT, rule=_RULE)
+    assert stored == ["id", "region_1", "region", "a"]
+    assert await view.read(run, stored, _KEPT, rule=_RULE) == [(1, "raw-region", "raw-title")]
 
 
 @pytest.mark.parametrize(
@@ -330,6 +321,24 @@ async def test_on_postgresql_a_function_not_known_is_one_column(
         (1, "MASK", "raw-region"),
         (2, "MASK", "two-region"),
     ]
+
+
+@_ON_POSTGRES
+async def test_on_postgresql_a_grouped_history_with_an_unnamed_total_is_refused_under_a_rule(
+    engine,  # noqa: F811
+    monkeypatch,
+):
+    """PostgreSQL names the total itself: the definition says no name of it."""
+    view = _OnPostgres(
+        monkeypatch, "no alias",
+        "SELECT d.id, d.region, count(*) FROM s.dept d GROUP BY d.id, d.region",
+        outputs=("id", "region", "count"), history=True,
+    )  # fmt: skip
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert stored == ["id", "region", "count"]
+    with pytest.raises(PermissionError, match=r"V003.*row rule"):
+        await view.read(run, stored, "SELECT v.count FROM s.said v", rule=_RULE)
 
 
 @pytest.mark.parametrize(

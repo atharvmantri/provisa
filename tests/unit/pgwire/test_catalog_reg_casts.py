@@ -378,15 +378,28 @@ def test_metabase_select_1_is_named_question_column():
         ("SELECT trim(x)", "btrim"),
         ("SELECT trim(LEADING 'a' FROM x)", "ltrim"),
         ("SELECT trim(TRAILING 'a' FROM x)", "rtrim"),
+        ("SELECT 'x'::char(2)", "bpchar"),
+        ("SELECT '{1}'::int[]", "int4"),
+        ("SELECT '{x}'::varchar(3)[]", "varchar"),
+        ("SELECT now()::date", "now"),
+        ("SELECT pg_catalog.now()", "now"),
+        ("SELECT current_timestamp::date", "current_timestamp"),
+        ("SELECT variance(x)", "variance"),
+        ("SELECT var_samp(x)", "var_samp"),
+        ("SELECT char_length(x)", "char_length"),
+        ("SELECT character_length(x)", "character_length"),
+        ("SELECT length(x)", "length"),
     ],
 )
 def test_an_unaliased_cast_is_named_by_postgresqls_rule(sql, name):
     import sqlglot
 
     from provisa.compiler.result_shape import _pg_column_name
+    from provisa.transpiler.function_macros import column_name
 
     (select,) = sqlglot.parse_one(sql, read="postgres").selects
     assert _pg_column_name(select) == name
+    assert column_name(select) == name  # the name a stored view's column is given
 
 
 async def test_metabase_select_1_reaches_the_engine_named_question_column():

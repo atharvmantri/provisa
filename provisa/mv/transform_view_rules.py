@@ -306,18 +306,29 @@ def with_rule_inputs(
     if not kept:
         return definition
     select = parsed_view(definition)
+    keep_rule_inputs(select, kept, written)
+    # Function names as written: a column transform is matched by its registered name.
+    return select.sql(dialect="postgres", normalize_functions=False)
+
+
+def keep_rule_inputs(
+    select: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    kept: Collection[tuple[str, int, str]],
+    written: Callable[[int, str], str],
+) -> None:
+    """:func:`with_rule_inputs` of a definition's tree, in place."""
+    if not kept:
+        return
     assert isinstance(select, exp.Select)  # kept only for a projection (rule_inputs)
     for alias, table_id, column in kept:
-        select = select.select(
+        select.append(
+            "expressions",
             exp.alias_(
                 exp.column(written(table_id, column), table=alias, quoted=True),
                 rule_input(alias, column),
                 quoted=True,
             ),
-            copy=False,
         )
-    # Function names as written: a column transform is matched by its registered name.
-    return select.sql(dialect="postgres", normalize_functions=False)
 
 
 # --- lineage --------------------------------------------------------------------------------------
@@ -350,8 +361,8 @@ def _key(name: str) -> str:
 
 def _said(node: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
     """The name the select item or column ``node`` goes by, as PostgreSQL folds an unquoted one:
-    the name its rows are stored under. A computed item goes by the alias it is built with
-    (``item_names.named_items``)."""
+    the name its rows are stored under. A computed item of a stored view goes by the alias it is
+    built with (``item_names.stored_names``)."""
     named = node.args.get("alias") or node
     while isinstance(named, (exp.Cast, exp.Paren, exp.Column, exp.Dot)):
         named = named.expression if isinstance(named, exp.Dot) else named.this
@@ -373,9 +384,7 @@ class _Output:
     one an engine may give it. ``any_name``: it stands for columns of names not known. ``shared``:
     the join its relation is read by makes one column of it and that of its name before it.
     ``only``: the names a view was read under by the one build that gives it this name, its own
-    (:data:`_OWN`) or its published ones (:data:`_PUBLISHED`); "" where every build does.
-    ``given``: the name is the one a build gives it (``item_names.named_items``), which is certain
-    of the view built and not of what rows stored before were built from."""
+    (:data:`_OWN`) or its published ones (:data:`_PUBLISHED`); "" where every build does."""
 
     name: str
     lineage: Lineage
@@ -383,7 +392,6 @@ class _Output:
     any_name: bool = False
     shared: bool = False
     only: str = ""
-    given: bool = False
 
 
 @dataclass(frozen=True)
@@ -538,7 +546,6 @@ class _Lineage:
         self.expands = expands
         self.chosen: set[tuple[int, str]] = set()  # what every WHERE and HAVING read tests
         self.read_views: dict[str, _Relation] = {}
-        self.engine_names = False  # whether a view's body is read, which an engine names itself
         self.computing = 0  # the recursive queries whose rows are being found
         self.within: _Within | None = None  # the queries inside the select item being read
         #: The named queries each query in parentheses reads, by its node.
@@ -554,7 +561,8 @@ class _Lineage:
     def of_definition(self, definition: str) -> _Relation:
         """The columns of ``definition``. A column or a star no case here read, wherever it stands,
         is of every column it could mean (:meth:`_may_mean`): a form not known tells more, never
-        less."""
+        less. An item of it that says no name, which one read from its stored rows has none of
+        (``item_names.stored_names``), has the name an engine is taken to give it."""
         tree = named_items(parsed_view(definition), self.transforms, self.expands)
         held, self.accounted = self.accounted, {}
         found = self.of_query(tree, {})
@@ -637,7 +645,7 @@ class _Lineage:
             told_no_name = _NOTHING  # what the items before that say no alias derive from
             for item in query.expressions:
                 found = self._item(item, query, scope, ctes)
-                if self.engine_names and name_given(item):
+                if name_given(item):
                     told_no_name |= found.everything
                 elif told_no_name:
                     found = _or_of(found, told_no_name)
@@ -793,9 +801,8 @@ class _Lineage:
         # Its body reads none of the queries being computed, and what it derives from is kept.
         computing, self.computing = self.computing, 0
         within, self.within = self.within, None
-        named, self.engine_names = self.engine_names, True
         body = self.of_definition(self.views[view])
-        self.computing, self.within, self.engine_names = computing, within, named
+        self.computing, self.within = computing, within
         table_id = view_table_id(view, self.table_map)
         if table_id is not None:
             registered = _by_column(list(self.columns_of(table_id).values()), body)
@@ -1206,9 +1213,8 @@ class _Lineage:
         lineage |= self._value(item, scope, ctes)
         if not gives_one_column(item, self.expands):
             return _open(lineage, _said(item) if isinstance(item, exp.Alias) else "")
-        given = name_given(item)
-        certain = isinstance(item, (exp.Alias, exp.Column)) and not given
-        return _Relation((_Output(_said(item), lineage, certain, given=given),))
+        certain = isinstance(item, (exp.Alias, exp.Column)) and not name_given(item)
+        return _Relation((_Output(_said(item), lineage, certain),))
 
     def _starred(
         self,
@@ -1391,7 +1397,7 @@ def _names_of_items(
             continue
         names = _transformed(item, lowered, expands)
         if names is None:
-            if not gives_one_column(item, expands):
+            if name_given(item) or not gives_one_column(item, expands):
                 return None
             names = [_said(item)]
         found.append((item, names))
@@ -1449,10 +1455,7 @@ def output_lineage(
         expands=expands,
     )  # fmt: skip
     found = lineage.of_definition(definition)
-    outputs = tuple(
-        replace(o, lineage=o.lineage | lineage.unread, certain=o.certain or o.given)
-        for o in found.outputs
-    )
+    outputs = tuple(replace(o, lineage=o.lineage | lineage.unread) for o in found.outputs)
     return replace(found, outputs=outputs)
 
 

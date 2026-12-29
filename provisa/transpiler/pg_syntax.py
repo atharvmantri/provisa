@@ -328,6 +328,22 @@ def _to_char(args: list[exp.Expr], dialect: Any) -> exp.Expr:
     return call
 
 
+#: The key of a call's meta that holds the name the statement calls it by, which PostgreSQL names
+#: its column by, where sqlglot reads calls of several names as one node.
+CALLED_AS = "pg_called_as"
+
+
+def _called_as(name: str) -> Any:
+    build = Postgres.Parser.FUNCTIONS[name]
+
+    def built(args: list[exp.Expr]) -> exp.Expr:
+        call = build(args)
+        call.meta[CALLED_AS] = name.lower()
+        return call
+
+    return built
+
+
 _TIME_TO_STR_SQL = Postgres.Generator.TRANSFORMS[exp.TimeToStr]
 
 
@@ -356,6 +372,8 @@ Postgres.Parser.FUNCTIONS["OVERLAPS"] = _overlaps
 Postgres.Parser.FUNCTIONS["TO_DATE"] = _formatted(exp.StrToDate)
 Postgres.Parser.FUNCTIONS["TO_TIMESTAMP"] = _to_timestamp
 Postgres.Parser.FUNCTIONS["TO_CHAR"] = _to_char
+for _name in ("NOW", "VAR_SAMP", "VARIANCE", "CHAR_LENGTH", "CHARACTER_LENGTH"):
+    Postgres.Parser.FUNCTIONS[_name] = _called_as(_name)
 Postgres.Parser.FUNCTION_PARSERS.pop("CONVERT", None)
 Postgres.Parser.FUNCTIONS["CONVERT"] = lambda args: exp.Anonymous(this="convert", expressions=args)
 Postgres.Parser.FUNCTION_PARSERS["JSON_OBJECT"] = _pg_json_object
