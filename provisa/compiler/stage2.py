@@ -283,11 +283,9 @@ class _Names:  # REQ-039, REQ-040
 def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
     from provisa.compiler.naming import apply_sql_name, unique_names
 
-    columns = gov_ctx.all_columns.get(tid, [])
-    computed = gov_ctx.computed_columns.get(tid, [])
     made_from = (
-        columns,
-        computed,
+        gov_ctx.all_columns.get(tid),
+        gov_ctx.computed_columns.get(tid),
         gov_ctx.computed_withheld,
         gov_ctx.visible_columns.get(tid),
         gov_ctx.published_name,
@@ -303,6 +301,8 @@ def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
             return gov_ctx.published_name[key]
         return gov_ctx.withheld_name.get(key, apply_sql_name(physical))
 
+    columns = gov_ctx.all_columns.get(tid, [])
+    computed = gov_ctx.computed_columns.get(tid, [])
     served: dict[str, str] = {}
     hidden: dict[str, str] = {}
     for physical, _dtype in columns:
@@ -381,14 +381,19 @@ class _WholeNames:  # REQ-039, REQ-2131
 def _whole_names(gov_ctx: GovernanceContext, tid: int) -> _WholeNames:
     from provisa.compiler.naming import apply_sql_name, unique_names
 
+    made_from = (
+        gov_ctx.all_columns.get(tid),
+        gov_ctx.computed_columns.get(tid),
+        gov_ctx.aliases.get(tid),
+        gov_ctx.columns_outside.get(tid),
+    )
+    held = gov_ctx.names_memo.whole.get(tid)
+    if held is not None and all(a is b for a, b in zip(held.made_from, made_from, strict=True)):
+        return held
     columns = gov_ctx.all_columns.get(tid, [])
     computed = gov_ctx.computed_columns.get(tid, [])
     aliases = gov_ctx.aliases.get(tid, {})
     outside = gov_ctx.columns_outside.get(tid, [])
-    made_from = (columns, computed, aliases, outside)
-    held = gov_ctx.names_memo.whole.get(tid)
-    if held is not None and all(a is b for a, b in zip(held.made_from, made_from, strict=True)):
-        return held
     names = [name for name, _expression in computed]
     exposed = unique_names(
         {

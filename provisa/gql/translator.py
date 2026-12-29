@@ -131,7 +131,7 @@ from provisa.gql.translator_types import (
     map_key_column,
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
-from provisa.gql.written_walk import WrittenWalk, reads_itself
+from provisa.gql.written_walk import WrittenWalk, reads_itself, with_walk
 from provisa.gql.translator_rel import _RelJoinMixin
 from provisa.gql.translator_union import (
     CarriedUnion,
@@ -2365,13 +2365,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
-                result = result.with_(walk_name, as_=walk_expr)
+                result = with_walk(result, walk_name, walk_expr)
             defined = made
             result = result.with_(cte_name, as_=cte_query)
             for typed_name, typed_query in typed.get(cte_name, []):
                 result = result.with_(typed_name, as_=typed_query)
         for cte_name, cte_expr in self._recursive_ctes[defined:]:
-            result = result.with_(cte_name, as_=cte_expr)
+            result = with_walk(result, cte_name, cte_expr)
         if any(reads_itself(name, walk) for name, walk in self._recursive_ctes):
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)

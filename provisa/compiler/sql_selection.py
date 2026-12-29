@@ -668,6 +668,39 @@ EMPTY_JSON_LIST = "CAST('[]' AS JSON)"
 #: (_key0, _key1, ...), and the field's JSON value.
 READ_KEY = "_key"
 READ_VALUE = "_value"
+#: The columns a Cypher walk's relations hold JSON objects in (gql.written_walk): the node a walk
+#: stands at, the one its last hop left, and that hop's relationship's properties. A JSON object
+#: that has one as a member holds it as the JSON it is.
+NODE_VALUE = "__node"
+NODE_VALUE_FROM = "__node_from"
+EDGE_PROPERTIES = "__rel_properties"
+JSON_VALUES = frozenset({NODE_VALUE, NODE_VALUE_FROM, EDGE_PROPERTIES})
+#: What the name of a walk's relation starts with, and the most ways through the model a walk over
+#: nodes of several types is written out for (gql.written_walk): past it, it is one recursion.
+WALK = "_traverse_"
+MOST_WAYS = 500
+#: The rows a walk's relation is written from, by the name it reads them under.
+WALKED_ROWS = "_at"
+
+
+def recursing_walk(tree: exp.Expr) -> bool:
+    """Whether ``tree`` holds a Cypher walk that is one recursion."""
+    return any(
+        cte.alias.startswith(WALK)
+        and any(read.name == cte.alias and not read.db for read in cte.find_all(exp.Table))
+        for cte in tree.find_all(exp.CTE)
+    )
+
+
+def is_walk_json(node: exp.Expr) -> bool:
+    """Whether ``node`` is a column of a walk's rows that holds a JSON object (JSON_VALUES), or a
+    choice between two of them: an end of a relationship its hop may take either way."""
+    if isinstance(node, exp.Case):
+        chosen = [i.args["true"] for i in node.args["ifs"]]
+        return all(is_walk_json(v) for v in (*chosen, node.args.get("default")) if v is not None)
+    return isinstance(node, exp.Column) and node.name in JSON_VALUES and node.table == WALKED_ROWS
+
+
 #: A row's place among its key's rows, in a read that keeps the head of each key's rows, and the
 #: derived table of those numbered rows.
 READ_ROW = "_row"

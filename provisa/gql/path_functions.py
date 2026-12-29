@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler import walk_checks
+from provisa.compiler.sql_selection import WALK
 from provisa.compiler.sql_types import fill_alias
 from provisa.core import settings_registry
 from provisa.gql.label_map import (
@@ -1591,11 +1592,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         """
         # Each walk of the statement is joined under its own alias: a statement of two walks
         # (an OPTIONAL MATCH walking on from the first walk's end) reads each one's rows apart.
-        walks = sum(1 for name, _ in self._recursive_ctes if name.startswith("_traverse_"))
+        walks = sum(1 for name, _ in self._recursive_ctes if name.startswith(WALK))
         walk = "_t" if walks == 0 else f"_t{walks + 1}"
         # Each walk under a name of its own: two walks from one start (a second pattern walking
         # from a node the first walked from) are two CTEs.
-        cte_name = f"_traverse_{src_var or src_type.lower()}"
+        cte_name = f"{WALK}{src_var or src_type.lower()}"
         if any(name == cte_name for name, _ in self._recursive_ctes):
             cte_name = f"{cte_name}{walk}"
         # A session's label is walked from, or to, as the types its nodes are of (REQ-2176), and
@@ -1817,7 +1818,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         ends = {tgt_type} if free_end is None else {t for t, _ in free_end.types}
         written = written_walk(
             self._lm,
-            f"_traverse_{walk}",
+            f"{WALK}{walk}",
             src_nm,
             ends,
             hops,

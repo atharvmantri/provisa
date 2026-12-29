@@ -13,15 +13,21 @@
 A walk whose statement gives its greatest number of hops needs no recursion: the walks of ``n`` hops
 that stand at a node of one type are one relation, each read from those of ``n - 1`` hops by one
 relationship. Every hop is then the relationship's own join, from the row of the node the walk
-stands at, so the relationship guard checks each where it is made. That row is read again by its
-table's registered primary key; of a table with none, whose row read again nothing knows as the
-same, the relation carries the columns a hop, a path or the statement reads of it. One
-recursion over nodes of several types names the node it stands at by its type and its key text
-together, which is no relationship's condition, and the guard refuses it.
+stands at, so the relationship guard checks each where it is made. The relation carries what a hop
+that goes on from it, or the statement, reads of that row. One recursion over nodes of several types
+names the node it stands at by its type and its key text together, which is no relationship's
+condition, and the guard refuses it.
+
+The statement grows with the relationships its hops take, and every step after this one reads all
+of it, so what the hops share is written once (REQ-603): each table they reach, a relation the hops
+read (``<name>_at_<type>``, ``<name>_by_<n>`` for a junction); each node's object, once for the
+relation of the walks that stand at its type, after the hops that reach it, so of the rows they
+reach alone; and each relationship's, beside it.
 
 The relations' columns: ``__s<i>`` the start's key, ``__k<i>`` the key of the node reached, each in
 the type its table holds it in; ``__trail`` the relationships taken; for a walk the statement names,
-``__nodes`` and ``__rels``, what it took. The relation the statement reads adds ``__hops``."""
+``__nodes`` and ``__rels``, what it took, and ``__node``, the node it stands at. The relation the
+statement reads adds ``__hops``."""
 
 # Requirements: REQ-348, REQ-603
 
@@ -32,20 +38,26 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.sql_selection import (
+    MOST_WAYS,
+    NODE_VALUE,
+    NODE_VALUE_FROM,
+    WALKED_ROWS,
+)
 from provisa.gql.translator_union import key_names
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
     from provisa.gql.path_functions import Trail, _WalkHops
 
-#: The most ways through the model a walk is written out for, each a sequence of relationships its
-#: hops may take: a relation is read by every one that goes on from it, so what the relationship
-#: guard traces, and an engine that reads a WITH in place plans, is each way. Past it the walk
-#: recurses, one relation whatever its hops, as a walk with no greatest number of hops does.
-MOST_WAYS = 500
-
 HOPS, NODES, RELS = "__hops", "__nodes", "__rels"
 _TRAIL = "__trail"
+#: Of a hop's row: whether it takes its relationship against its stored direction, and a member of
+#: that relationship's object.
+_BACK, _MEMBER = "__back", "__rel_"
+#: What the meta of a relation says that is a table's rows as they are, for an engine to read in
+#: place: held apart, a hop from one node would read the whole table (with_walk).
+IN_PLACE = "read_in_place"
 #: The column a walk's relation holds the nodes it took in: this module's, and a recursion's.
 WALKED_NODES = (NODES, "nodes")
 
@@ -68,6 +80,41 @@ def _of(relation: str, alias: str) -> Any:
     return exp.alias_(exp.Table(this=exp.Identifier(this=relation)), alias=alias, table=True)
 
 
+def _under(table: exp.Table, alias: str) -> Any:
+    """``table``, read under ``alias``."""
+    return exp.alias_(table, alias, table=True)
+
+
+def _member(name: str) -> str:
+    return f"{_MEMBER}{name}"
+
+
+def _read_once(shared: dict[str, Any], hops: list[Any]) -> list[tuple[str, Any]]:
+    """``shared``'s tables, each the relation ``hops`` read of it, by its name: the columns they name.
+    One read a single time is read where it is instead, in place."""
+    reads: dict[str, list[tuple[Any, exp.Table]]] = {n: [] for n in shared}
+    for hop in hops:
+        for table in hop.find_all(exp.Table):
+            if table.name in reads and not table.db:
+                reads[table.name].append((table.find_ancestor(exp.Select), table))
+    relations = []
+    for name, tables in reads.items():
+        if len(tables) == 1:
+            ((_, table),) = tables
+            table.replace(_under(shared[name], table.alias))
+            continue
+        columns = {
+            column.name
+            for select, table in tables
+            for column in select.find_all(exp.Column)
+            if column.table == table.alias
+        }
+        row = exp.select(*(_col(c, "_row") for c in sorted(columns))).from_(shared[name])
+        row.meta[IN_PLACE] = True
+        relations.append((name, row))
+    return relations
+
+
 def same_key(nm: "NodeMapping", alias: str, side: str, walk: str) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """That ``alias``, a row of ``nm``'s table, is the node the walk's ``side`` (``s`` its start,
     ``k`` the node reached) names."""
@@ -75,6 +122,13 @@ def same_key(nm: "NodeMapping", alias: str, side: str, walk: str) -> list[exp.Ex
         exp.EQ(this=_col(f"__{side}{i}", walk), expression=_col(name, alias))
         for i, name in enumerate(key_names(nm))
     ]
+
+
+def with_walk[Q: exp.Query](query: Q, name: str, walk: Any) -> Q:
+    """``query`` with ``walk``, a walk's relation, in its WITH as ``name``: one that is a table's
+    rows as they are, read where it is named (IN_PLACE)."""
+    in_place = False if walk.meta.get(IN_PLACE) else None
+    return query.with_(name, as_=walk, materialized=in_place)
 
 
 def reads_itself(name: str, walk: Any) -> bool:
@@ -203,15 +257,12 @@ def written_walk(
     no relation and no ``ends``."""
     from provisa.gql.path_functions import (
         _apply_hop,
-        _bar,
         _edge_key,
-        _hop_objects,
-        _trail_of,
         _trail_with,
         _untaken,
     )
     from provisa.gql.path_walk import _json_list, concat
-    from provisa.gql.select_builder import node_json, node_key_text
+    from provisa.gql.select_builder import node_json, node_key_text, path_edge_json
 
     # A start matched by a session's label is of one type here, whose own table the hops read; the
     # statement ties the walk to the rows it holds, by the same key under their own names.
@@ -241,76 +292,190 @@ def written_walk(
     def kept(select: exp.Select) -> exp.Select:
         return select if seed_filter is None else select.where(seed_filter.copy())
 
-    def objects(rel: "RelationshipMapping", cur: str) -> tuple[Any, Any]:
-        here, there = lm.nodes[rel.source_label], lm.nodes[rel.target_label]
-        against = id(rel) in hops.against_stored
-        return _hop_objects(rel, hops.type_of(rel), cur, here, there, against, one_shape)
+    #: The tables the hops read: the relation each is read as -> the table.
+    shared: dict[str, Any] = {}
 
-    def reads(at: str) -> list[str]:
-        """The columns a relation carries of its nodes of type ``at``: none where their row is read
-        again by its key."""
+    def at_node(at: str) -> Any:
+        """``at``'s table, as the hops read it."""
+        shared.setdefault(f"{name}_at_{numbered[at]}", _read(lm.nodes[at], "_row"))
+        return _of(f"{name}_at_{numbered[at]}", "_nxt")
+
+    def by_junction(table: Any) -> Any:
+        """A hop's junction, as the hops read it."""
+        row = _under(table, "_row")
+        read = next((n for n, held in shared.items() if held == row), None)
+        if read is None:
+            read = f"{name}_by_{len(shared)}"
+            shared[read] = row
+        return _of(read, table.alias)
+
+    def joined(select: exp.Select, rel: "RelationshipMapping", cur: str) -> exp.Select:
+        """``select`` with the hop ``rel`` from ``cur``. One from a type to itself reads the table
+        there itself: read as the relation the node it leaves was read from, the two would be one
+        row to the relationship guard, and their condition no pairing for it to check."""
+        there = lm.nodes[rel.target_label]
+        apart = rel.via is None and rel.source_label == rel.target_label
+        far = _read(there, "_nxt") if apart else at_node(rel.target_label)
+        select = _apply_hop(select, rel, cur, there, "_nxt", far)
+        if rel.via is not None:
+            by, to = select.args["joins"][-2:]
+            by.set("this", by_junction(by.this))
+            to.set("this", far)
+        return select
+
+    def members(rel: "RelationshipMapping", cur: str) -> tuple[dict[str, Any], bool]:
+        """A hop's relationship as its JSON object's members, as stored, and whether the hop takes
+        it the other way; its two nodes, which the relation of the hop holds, are named alone."""
+        near, far = exp.column("near"), exp.column("far")
+        made = path_edge_json(
+            hops.type_of(rel),
+            cur,
+            lm.nodes[rel.source_label],
+            "_nxt",
+            lm.nodes[rel.target_label],
+            id(rel) in hops.against_stored,
+            None if rel.via is None else ("_nxt__via", rel.via),
+            one_shape,
+            ends=(near, far),
+        ).expressions
+        held = {k.name: v for k, v in zip(made[::2], made[1::2], strict=True)}
+        return held, held["startNode"] == far
+
+    def onward(at: str) -> list[str]:
+        """The columns a relation carries of its nodes of type ``at``: those a hop from there
+        reads, and all the statement does where it reads the row from the walk."""
         nm = lm.nodes[at]
-        if known_by_its_key(nm):
-            return []
-        names = {*key_names(nm), *(nm.properties.values() if at in ends else ())}
+        names: set[str] = set()
+        if at in ends and not known_by_its_key(nm):
+            names.update(key_names(nm), nm.properties.values())
         for rel in (r for r in rels if r.source_label == at):
             there = lm.nodes[rel.target_label]
             hop = _apply_hop(exp.select(), rel, "_cur", there, "_nxt", _read(there, "_nxt"))
-            made = [hop] if trail is None else [hop, *objects(rel, "_cur")]
-            names.update(
-                c.name for part in made for c in part.find_all(exp.Column) if c.table == "_cur"
-            )
+            named = [hop, node_key_text("_cur", nm)]
+            names.update(c.name for e in named for c in e.find_all(exp.Column) if c.table == "_cur")
         return sorted(names)
 
-    carried = {at: reads(at) for at in met}
+    carried = {at: onward(at) for at in met}
 
-    def taking(rel: "RelationshipMapping", hop: int) -> exp.Select:
+    def row_of(at: str) -> list[str]:
+        """The columns a hop to ``at`` gives of its row: those carried, and its object's."""
+        if trail is None:
+            return carried[at]
+        read = {c.name for c in node_json("_nxt", lm.nodes[at]).find_all(exp.Column)}
+        return sorted(read | set(carried[at]))
+
+    starts = [f"__s{i}" for i in range(len(key_names(start)))]
+
+    def taking(rel: "RelationshipMapping", hop: int) -> tuple[exp.Select, dict[str, Any], bool]:
+        """The walks of ``hop`` hops whose last is ``rel``, with, for a walk the statement names,
+        that relationship's members and whether it is taken against its stored direction."""
         here, there = lm.nodes[rel.source_label], lm.nodes[rel.target_label]
-        cur = "_seed" if hop == 1 else "_cur"
-        # The walk so far: the row it stands at itself, where that is not read again.
-        walk = cur if carried[here.type_name] else "t"
         edge = _edge_key(
             hops.type_of(rel),
-            node_key_text(cur, here),
+            node_key_text("_cur", here),
             node_key_text("_nxt", there),
             id(rel) in hops.backward,
         )
-        if hop == 1:
-            select = exp.select(*keyed(start, cur, "s"), *keyed(there, "_nxt", "k"))
-            select = select.select(_as(_bar(edge), _TRAIL)).from_(_read(here, cur))
-        else:
-            before = [_col(f"__s{i}", walk) for i in range(len(key_names(start)))]
-            select = exp.select(*before, *keyed(there, "_nxt", "k"))
-            taken = concat(_col(_TRAIL, walk), edge.copy(), exp.Literal.string("|"))
-            select = select.select(_as(taken, _TRAIL)).from_(
-                _of(named(hop - 1, here.type_name), walk)
-            )
-            if walk != cur:
-                on = exp.and_(*same_key(here, cur, "k", walk))
-                select = select.join(_read(here, cur), on=on, join_type="INNER")
-        select = select.select(*(_col(n, "_nxt") for n in carried[there.type_name]))
-        select = _apply_hop(select, rel, cur, there, "_nxt", _read(there, "_nxt"))
-        # A walk takes no relationship twice (REQ-348).
-        select = kept(select) if hop == 1 else select.where(_untaken(_col(_TRAIL, walk), edge))
+        select = exp.select(*(_col(s, "_cur") for s in starts), *keyed(there, "_nxt", "k"))
+        taken = concat(_col(_TRAIL, "_cur"), edge.copy(), exp.Literal.string("|"))
+        select = select.select(
+            _as(taken, _TRAIL), *(_col(n, "_nxt") for n in row_of(rel.target_label))
+        )
+        select = joined(select.from_(_of(named(hop - 1, here.type_name), "_cur")), rel, "_cur")
+        if hop > 1:
+            # A walk takes no relationship twice (REQ-348).
+            select = select.where(_untaken(_col(_TRAIL, "_cur"), edge))
         if trail is None:
-            return select
-        node, edge_object = objects(rel, cur)
-        if hop == 1:
-            nodes = _trail_of([node_json(cur, here), node], trail)
-            taken_rels = _json_list([edge_object])
-        else:
-            nodes = _trail_with(_col(NODES, walk), node, trail)
-            taken_rels = _trail_with(_col(RELS, walk), edge_object, trail)
-        return select.select(_as(nodes, NODES), _as(taken_rels, RELS))
+            return select, {}, False
+        so_far = (_col(NODES, "_cur"), _col(RELS, "_cur"))
+        select = select.select(*so_far, _as(_col(NODE_VALUE, "_cur"), NODE_VALUE_FROM))
+        return select, *members(rel, "_cur")
+
+    def standing_at(at: str, whole: Any) -> exp.Select:
+        """``whole``, the rows walks reach at ``at``, each with the node's object."""
+        passed = [*starts, *(f"__k{i}" for i in range(len(key_names(lm.nodes[at])))), _TRAIL]
+        select = exp.select(*(_col(n, "_nxt") for n in [*passed, *carried[at]]))
+        select = select.select(_as(node_json("_nxt", lm.nodes[at]), NODE_VALUE))
+        return select.from_(exp.alias_(exp.Subquery(this=whole), "_nxt", table=True))
+
+    def reached(hop: int, at: str) -> Any:
+        """The relation of the walks of ``hop`` hops that stand at a node of type ``at``."""
+        ways = [
+            taking(r, hop)
+            for r in rels
+            if r.target_label == at and r.source_label in standing[hop - 1]
+        ]
+        if trail is None:
+            return together([select for select, _, _ in ways])
+        same = {
+            k: v
+            for k, v in ways[0][1].items()
+            if all(k in held and held[k] == v and not v.find(exp.Column) for _, held, _ in ways)
+        }
+        given = list(dict.fromkeys(k for _, held, _ in ways for k in held if k not in same))
+        given = [k for k in given if k not in ("startNode", "endNode")]
+        turns = {back for _, _, back in ways}
+        arms = []
+        for select, held, back in ways:
+            values = [_as(held[k] if k in held else exp.null(), _member(k)) for k in given]
+            if len(turns) > 1:
+                values.append(_as(exp.Boolean(this=back), _BACK))
+            arms.append(select.select(*values))
+        near, far = _col(NODE_VALUE_FROM, WALKED_ROWS), _col(NODE_VALUE, WALKED_ROWS)
+
+        def end(against: Any, along: Any) -> Any:
+            if len(turns) == 1:
+                return (against if next(iter(turns)) else along).copy()
+            return exp.Case(
+                ifs=[exp.If(this=_col(_BACK, WALKED_ROWS), true=against.copy())],
+                default=along.copy(),
+            )
+
+        def edge_of(names: tuple[str, ...]) -> exp.Anonymous:
+            value = {"startNode": end(far, near), "endNode": end(near, far)}
+            pairs = [
+                (
+                    exp.Literal.string(k),
+                    value.get(k) or same.get(k) or _col(_member(k), WALKED_ROWS),
+                )
+                for k in names
+            ]
+            return exp.Anonymous(
+                this="JSON_OBJECT", expressions=[e.copy() for p in pairs for e in p]
+            )
+
+        # One over a junction names it, beside its properties; one over a foreign key does not.
+        shapes = sorted({tuple(held) for _, held, _ in ways}, key=len)
+        edge: Any = edge_of(shapes[-1])
+        if len(shapes) > 1:
+            (more,) = set(shapes[-1]) - set(shapes[0])
+            unnamed = exp.Is(this=_col(_member(more), WALKED_ROWS), expression=exp.null())
+            edge = exp.Case(ifs=[exp.If(this=unnamed, true=edge_of(shapes[0]))], default=edge)
+        brought = [NODES, RELS, NODE_VALUE_FROM, *map(_member, given)]
+        brought += [_BACK] if len(turns) > 1 else []
+        at_it = standing_at(at, together(arms)).select(*(_col(n, "_nxt") for n in brought))
+        keys = [f"__k{i}" for i in range(len(key_names(lm.nodes[at])))]
+        select = exp.select(*(_col(n, WALKED_ROWS) for n in [*starts, *keys, _TRAIL, *carried[at]]))
+        return select.select(
+            _as(_trail_with(_col(NODES, WALKED_ROWS), far, trail), NODES),
+            _as(_trail_with(_col(RELS, WALKED_ROWS), edge, trail), RELS),
+            _col(NODE_VALUE, WALKED_ROWS),
+        ).from_(exp.alias_(exp.Subquery(this=at_it), WALKED_ROWS, table=True))
 
     def at_start() -> exp.Select:
         """The walks of no hop: each start where it is."""
         select = exp.select(*keyed(start, "_seed", "s"), *keyed(start, "_seed", "k"))
+        select = select.select(_as(exp.Literal.string("|"), _TRAIL))
+        select = select.select(*(_col(n, "_seed") for n in carried[start.type_name]))
         select = kept(select.from_(_read(start, "_seed")))
         if trail is None:
             return select
-        stays = _json_list([node_json("_seed", start)])
-        return select.select(_as(stays, NODES), _as(_json_list([]), RELS))
+        stays = node_json("_seed", start)
+        return select.select(
+            _as(_json_list([stays]), NODES),
+            _as(_json_list([]), RELS),
+            _as(stays.copy(), NODE_VALUE),
+        )
 
     def together(selects: list[Any]) -> Any:
         whole = selects[0]
@@ -319,25 +484,25 @@ def written_walk(
         return whole
 
     relations: list[tuple[str, Any]] = []
-    if least == 0 and start.type_name in ends:
+    if standing[0]:
         relations.append((named(0, start.type_name), at_start()))
     for hop in range(1, most + 1):
-        for at in sorted(standing[hop]):
-            ways = [
-                taking(r, hop)
-                for r in rels
-                if r.target_label == at and r.source_label in standing[hop - 1]
-            ]
-            relations.append((named(hop, at), together(ways)))
+        relations += [(named(hop, at), reached(hop, at)) for at in sorted(standing[hop])]
+    relations = [*_read_once(shared, [r for _, r in relations]), *relations]
     held = {n for n, _ in relations}
     reaching: dict[str, Any] = {}
+
+    def row_read(at: str) -> list[str]:
+        # The row of a node its table's registered key names is read from the table (beside).
+        return carried[at] if at in carried and not known_by_its_key(lm.nodes[at]) else []
+
     for at in sorted(ends):
         width = range(len(key_names(lm.nodes[at])) if at in lm.nodes else 0)
         whole = [
             exp.select(
                 *(_col(f"__s{i}", "t") for i in range(len(key_names(start)))),
                 *(_col(f"__k{i}", "t") for i in width),
-                *(_col(n, "t") for n in (carried[at] if at in carried else ())),
+                *(_col(n, "t") for n in row_read(at)),
                 _as(exp.Literal.number(hop), HOPS),
                 *([_col(NODES, "t"), _col(RELS, "t")] if trail is not None else []),
             ).from_(_of(named(hop, at), "t"))

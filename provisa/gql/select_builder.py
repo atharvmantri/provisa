@@ -200,16 +200,20 @@ def path_edge_json(
     is_reversed: bool = False,
     via: "tuple[str, JunctionMapping] | None" = None,
     with_id: bool = False,
+    ends: "tuple[exp.Expression, exp.Expression] | None" = None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A path's relationship as its JSON object: the relationship as stored, from ``src_alias``'s
     node to ``tgt_alias``'s, or the other way round where the path traversed it against its stored
     direction (``is_reversed``). ``with_id``: beside the ``id`` a hop of no one type names it by
-    (translator_union), which id(r) reads -- the one shape a distinct UNION's parts give it."""
+    (translator_union), which id(r) reads -- the one shape a distinct UNION's parts give it.
+    ``ends``: the two nodes' objects, ``src_alias``'s first, where the statement holds them."""
+    src_node, tgt_node = ends or (node_json(src_alias, src_nm), node_json(tgt_alias, tgt_nm))
     if is_reversed:
         # Traversed against its stored direction: the relationship as stored, its start
         # the node it leaves and its end the node it enters (Neo4j), and its identity
         # the same either way (as show-children names it).
         src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
+        src_node, tgt_node = tgt_node, src_node
     src_id_cast = node_key_text(src_alias, src_nm)
     tgt_id_cast = node_key_text(tgt_alias, tgt_nm)
     identity = exp.DPipe(
@@ -252,9 +256,9 @@ def path_edge_json(
             exp.Literal.string("end"),
             tgt_id_cast,
             exp.Literal.string("startNode"),
-            node_json(src_alias, src_nm),
+            src_node,
             exp.Literal.string("endNode"),
-            node_json(tgt_alias, tgt_nm),
+            tgt_node,
             # REQ-1586: a path step over a junction carries the junction's columns as the
             # step edge's properties, the same as a single-hop edge does.
             *junction_edge_fields(via),

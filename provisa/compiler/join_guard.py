@@ -540,6 +540,13 @@ class _Resolver:
         self.view_instances: set[int] = set()  # each marked view's own instance
         self.view_edges: set[frozenset[int]] = set()  # a view's instance and its SQL's instances
         self._layouts: dict[int, _Layout] = {}  # a scope -> its columns, read once (_Layout)
+        # What a scope's column was traced to, by the scope, its qualifier and its name. A
+        # relation many others read (a WITH's) is traced once, not once for each way to it.
+        self._resolved: dict[tuple[int, str, str], frozenset[_Base]] = {}
+        self._touched: dict[tuple[int, str, str], frozenset[int]] = {}
+        # How many traces came back to a column they were tracing already. One during which none
+        # did is the same wherever it is asked, and is held; one that did is its caller's alone.
+        self._returned = 0
 
     def _layout(self, scope: Scope) -> _Layout:
         layout = self._layouts.get(id(scope))
@@ -689,8 +696,18 @@ class _Resolver:
         no registered table, and a name nothing in reach holds."""
         marker = (id(scope), column.table, column.name)
         if marker in seen:
+            self._returned += 1
             return set()
-        seen = seen | {marker}
+        held = self._resolved.get(marker)
+        if held is not None:
+            return set(held)
+        returned = self._returned
+        found = self._resolve(scope, column, seen | {marker})
+        if self._returned == returned:
+            self._resolved[marker] = frozenset(found)
+        return found
+
+    def _resolve(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[_Base]:
         if column.table:
             # A CTE the statement names without reading it in this FROM still relates its rows
             # to the rows around the reference: it is resolved as the CTE it names.
@@ -721,8 +738,18 @@ class _Resolver:
         value a CTE or a derived table computes, each instance that value is computed from."""
         marker = (id(scope), column.table, column.name)
         if marker in seen:
+            self._returned += 1
             return set()
-        seen = seen | {marker}
+        held = self._touched.get(marker)
+        if held is not None:
+            return set(held)
+        returned = self._returned
+        found = self._touch(scope, column, seen | {marker})
+        if self._returned == returned:
+            self._touched[marker] = frozenset(found)
+        return found
+
+    def _touch(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[int]:
         plain = self.resolve(scope, column)
         if plain:
             return {b.instance for b in plain}

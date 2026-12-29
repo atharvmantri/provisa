@@ -677,12 +677,17 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
 def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
     """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
     object in it, is the JSON it is, not a string of it: Trino holds either as text, which
-    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404).
+    So is a node a graph walk's rows hold, in the relationship that names it."""
+    from provisa.compiler.sql_selection import is_walk_json
+
     for pair in tree.find_all(exp.JSONKeyValue):
         value = pair.expression
         read = value.this if isinstance(value, exp.Coalesce) else value
-        if isinstance(value, exp.JSONObject) or (
-            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        if (
+            isinstance(value, exp.JSONObject)
+            or (isinstance(read, exp.Column) and _is_json_text_aggregate(read))
+            or is_walk_json(value)
         ):
             pair.set("expression", exp.FormatJson(this=value))
     return tree
@@ -2848,6 +2853,22 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
+#: The dialects whose WITH takes PostgreSQL's NOT MATERIALIZED, and the products of one of them
+#: whose does not.
+_READS_IN_PLACE = frozenset({"postgres", "duckdb", "sqlite"})
+_HOLDS_EVERY_WITH = frozenset({"greenplum", "opengauss"})
+
+
+def _without_in_place(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` with no WITH query marked NOT MATERIALIZED, for an engine whose grammar has no such
+    words: how a query is computed, never what it answers."""
+    if "materialized" in said.lower():
+        for cte in tree.find_all(exp.CTE):
+            if cte.args.get("materialized") is False:
+                cte.set("materialized", None)
+    return tree
+
+
 def _lowered(
     tree: exp.Expr,
     said: str,
@@ -2924,6 +2945,8 @@ def _lowered(
     # too (materialize_exec.py's `build_table`, `quoted_name(..., quote=True)`) so both sides of
     # the seam agree on always-quoted.
     identify = identifies(target_dialect, quote_identifiers)
+    if target_dialect not in _READS_IN_PLACE or engine_kind in _HOLDS_EVERY_WITH:
+        tree = _without_in_place(said, tree)
     if target_dialect in ("trino", "athena") and isinstance(tree, (exp.Insert, exp.Update)):
         # REQ-1981: Trino's INSERT and UPDATE grammar has no target alias (``UPDATE t AS x SET``
         # is a syntax error, verified live on Athena); a DIRECT write reaches here with the

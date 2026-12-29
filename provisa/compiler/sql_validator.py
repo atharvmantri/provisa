@@ -70,6 +70,7 @@ from provisa.compiler.name_binding import NameNotBound, bind_written_columns
 from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, model_columns
 from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
+from provisa.compiler.sql_selection import MOST_WAYS, recursing_walk
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
@@ -1426,6 +1427,15 @@ def tables_outside_relationships(  # REQ-603
                 f"Invalid JOIN: no approved relationship of the type named connects {left} and "
                 f"{right}"
             )
+        elif pair.reason == NOT_EQUALITY and recursing_walk(tree):
+            said = (
+                f"A path of a variable number of relationships over nodes of several types is "
+                f"followed relationship by relationship where they can lead on from one another "
+                f"in at most {MOST_WAYS} ways; this one can in more, or has no greatest number. "
+                f"Give it fewer relationships, or name the types it may take"
+            )
+            if any(v.message == said for v in violations):
+                continue
         elif pair.reason == NOT_EQUALITY:
             said = (
                 f"Invalid JOIN: {left} and {right} are matched by something other than an "
@@ -1458,6 +1468,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
     resolves, and a nested SELECT's columns in the nested SELECT's scope."""
     violations = []
     scopes = _relation_names_by_scope(tree)
+    held = _RelationsHeld()
     for select in tree.find_all(exp.Select):
         am = _alias_map(select, gov_ctx)
         for expr in select.expressions:
@@ -1498,7 +1509,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                         )
                     )
                 continue
-            named = _qualified_relation(col, gov_ctx, field_named or {})
+            named = _qualified_relation(col, gov_ctx, field_named or {}, held)
             if named is None:
                 violations.append(
                     ValidationViolation(
@@ -1748,10 +1759,26 @@ def _nearest_scope(node: exp.Expr) -> exp.Expr | None:
     return node.find_ancestor(*_SCOPES)
 
 
+class _RelationsHeld:
+    """The relations each scope of one statement names (:func:`_scope_relations`), read once: each
+    column of a scope is resolved among them, and reading the whole SELECT again for every column of
+    a wide one took most of its validation."""
+
+    def __init__(self) -> None:
+        self._held: dict[int, list[exp.Expr]] = {}
+
+    def of(self, scope: exp.Expr) -> list[exp.Expr]:
+        held = self._held.get(id(scope))
+        if held is None:
+            held = self._held[id(scope)] = _scope_relations(scope)
+        return held
+
+
 def _qualified_relation(  # REQ-039, REQ-2226
     col: exp.Column,
     gov_ctx: GovernanceContext,
     field_named: Mapping[str, int],
+    held: _RelationsHeld,
 ) -> int | object | None:
     """The registered table a qualified column ``col`` reads, found by its qualifier in the
     column's own SELECT and then each enclosing one (a correlated reference reads an outer
@@ -1761,7 +1788,7 @@ def _qualified_relation(  # REQ-039, REQ-2226
     does not name it (REQ-2226)."""
     select = _nearest_scope(col)
     while select is not None:
-        items = [i for i in _scope_relations(select) if shown_to(i, col)]
+        items = [i for i in held.of(select) if shown_to(i, col)]
         for item in items:
             if item.alias_or_name != col.table:
                 continue

@@ -1,0 +1,165 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 65a3004b-01f9-43e6-b412-38f539768d19
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A walk written out hop by hop is written, checked and planned at a cost that grows with the
+relationships its hops take, not with the ways through them (REQ-603, REQ-348): a table the hops
+read, a node's object and a relation the guard traces are each there once."""
+
+# Requirements: REQ-345, REQ-348, REQ-603
+
+from __future__ import annotations
+
+import collections
+
+import pytest
+import sqlglot
+import sqlglot.expressions as exp
+
+from provisa.compiler import join_guard, sql_validator, stage2
+from provisa.compiler.sql_selection import MOST_WAYS
+from provisa.gql import written_walk
+from provisa.transpiler.transpile import transpile, transpile_to_trino
+from tests.unit.ephemeral_harness import Session
+from tests.unit.test_session_label_hops import _MODEL, _OWNS, _REPORTS_TO, violations
+
+pytestmark = pytest.mark.unit
+
+_NAMED = "MATCH p = (z:Person)-[*1..{}]-(g:Pet) RETURN p"
+
+
+@pytest.fixture
+def s(monkeypatch) -> Session:
+    return Session(monkeypatch, _MODEL, relationships=[_OWNS, _REPORTS_TO])
+
+
+def _calls(monkeypatch, owner, name: str) -> collections.Counter:
+    """How many times ``owner``'s ``name`` is called, by its first argument that is no resolver."""
+    calls: collections.Counter = collections.Counter()
+    made = getattr(owner, name)
+
+    def counted(*args, **kwargs):
+        calls[id(args[0])] += 1
+        return made(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, counted)
+    return calls
+
+
+def _ways_of(monkeypatch) -> list[int]:
+    ways: list[int] = []
+    counted = written_walk._ways
+    monkeypatch.setattr(
+        written_walk, "_ways", lambda *args: ways.append(counted(*args)) or ways[-1]
+    )
+    return ways
+
+
+def test_the_guard_traces_a_relation_once_whatever_the_ways_to_it(s, monkeypatch):
+    """Four hops more multiply the ways through the model; what the guard traces grows by the
+    relations of those hops alone."""
+    ways = _ways_of(monkeypatch)
+    traced = []
+    for most in (2, 4, 6):
+        with monkeypatch.context() as patch:
+            calls = _calls(patch, join_guard._Resolver, "_resolve")
+            assert violations(s, _NAMED.format(most)) == []
+            traced.append(sum(calls.values()))
+    two, four, six = ways
+    assert six > 4 * four > 16 * two / 4
+    assert six - four > 2 * (four - two)
+    assert traced[2] - traced[1] <= 1.5 * (traced[1] - traced[0])
+
+
+def test_the_validator_reads_what_a_scope_holds_once(s, monkeypatch):
+    calls = _calls(monkeypatch, sql_validator, "_scope_relations")
+    assert violations(s, _NAMED.format(4)) == []
+    assert calls
+    assert max(calls.values()) == 1
+
+
+def test_a_tables_names_are_made_once_for_a_request():
+    """A table with no computed column has its names held as one with some does."""
+    gov = stage2.GovernanceContext(
+        rls_rules={},
+        masking_rules={},
+        visible_columns={1: frozenset({"id"})},
+        table_map={"s.person": 1},
+        all_columns={1: [("id", "integer")]},
+        limit_ceiling=None,
+        sample_size=None,
+    )
+    assert stage2._names(gov, 1) is stage2._names(gov, 1)
+    assert stage2._whole_names(gov, 1) is stage2._whole_names(gov, 1)
+    before = stage2._names(gov, 1)
+    gov.all_columns[1] = [("id", "integer"), ("name", "varchar")]
+    assert stage2._names(gov, 1) is not before
+
+
+def test_a_node_is_written_once_for_the_walks_that_stand_at_its_type(s):
+    """Its object, in each relation of a hop, is written after the hops that reach it are put
+    together; the relationship to it and the path name what is held."""
+    tree = sqlglot.parse_one(s.sql(_NAMED.format(4)), read="postgres")
+    hops = [c for c in tree.find_all(exp.CTE) if c.this.find(exp.Union) is not None]
+    assert hops
+    for hop in hops:
+        labels = [
+            pair
+            for pair in hop.find_all(exp.JSONKeyValue)
+            if pair.this.name == "properties" and isinstance(pair.expression, exp.JSONObject)
+            if pair.expression.expressions
+        ]
+        assert len(labels) == 1, hop.sql("postgres")
+
+
+def test_a_table_the_hops_read_is_named_once(s):
+    """Every hop reads it by one relation, but for a hop from a type to itself, whose two rows the
+    guard tells apart; and an engine reads that relation where it is named."""
+    tree = sqlglot.parse_one(s.sql(_NAMED.format(5)), read="postgres")
+    pets = [t for t in tree.find_all(exp.Table) if t.name == "pet" and t.db]
+    shared = [c for c in tree.find_all(exp.CTE) if c.args.get("materialized") is False]
+    assert len(shared) == 2
+    assert sum(any(t is held for held in c.find_all(exp.Table)) for c in shared for t in pets) == 1
+    assert len(pets) <= 2  # and the statement's own read of the end
+
+
+@pytest.mark.parametrize("dialect", ["trino", "clickhouse", "bigquery"])
+def test_an_engine_with_no_such_words_is_not_sent_them(dialect):
+    said = "WITH a AS NOT MATERIALIZED (SELECT x FROM t) SELECT a.x, b.x FROM a JOIN a AS b ON true"
+    assert "MATERIALIZED" not in transpile(said, dialect, generated=True)
+    for kept in ("postgres", "duckdb"):
+        assert "AS NOT MATERIALIZED (" in transpile(said, kept, generated=True)
+    assert "MATERIALIZED" not in transpile(
+        said, "postgres", generated=True, engine_kind="greenplum"
+    )
+
+
+def test_a_node_a_walk_holds_is_the_json_it_is_in_its_relationship():
+    """Trino and ClickHouse hold a JSON object as text: as a member of another it is told to be
+    JSON, or it would be a string of it."""
+    said = (
+        'SELECT JSON_OBJECT(\'startNode\', CASE WHEN _at."__back" THEN _at."__node" ELSE '
+        '_at."__node_from" END, \'endNode\', _at."__node", \'id\', _at."__rel_id") AS e '
+        "FROM w AS _at"
+    )
+    trino = transpile_to_trino(said, generated=True)
+    assert trino.count("FORMAT JSON") == 2
+    assert '"__rel_id" FORMAT JSON' not in trino
+    clickhouse = transpile(said, "clickhouse", generated=True)
+    assert 'toJSONString(_at."__node' not in clickhouse
+    assert 'toJSONString(_at."__rel_id")' in clickhouse
+
+
+def test_a_walk_past_the_ways_written_out_is_refused_by_that_number(s):
+    """It is one recursion, which names the node it stands at by no relationship's condition: what
+    is said is the number of ways, and what to do."""
+    (refused,) = violations(s, "MATCH (z:Person)-[*1..500]-(g:Pet) RETURN z.name, g.name")
+    assert refused.code == "V002"
+    assert f"at most {MOST_WAYS} ways" in refused.message
+    assert "fewer relationships" in refused.message
