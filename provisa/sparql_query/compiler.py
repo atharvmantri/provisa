@@ -569,6 +569,18 @@ def _joins_by_required(group: _Group, alternatives: list[_Group]) -> None:
             )
 
 
+def _link_place(group: _Group, link: _Group) -> int:
+    """Where among ``group``'s OPTIONALs ``link``, one read as a link of several types, goes:
+    first, so its match is looked for once for each solution of the pattern, not again for each
+    row the OPTIONALs written before it make of that solution (a term with a hundred column
+    references had its links matched a hundred times). The rows are the same: it joins by what the
+    pattern's required part binds (:func:`_joins_by_required`). Last, as written, where its FILTERs
+    read a variable one of the others binds."""
+    read = {v for f in link.filters for v in _expr_vars(f)}
+    read |= {v for t in (*link.present, *link.absent) for v in _all_vars(t)}
+    return len(group.optionals) if read & (_scope_vars(group) - _certain_vars(group)) else 0
+
+
 def _unbound(alternative: _Group) -> _Group:
     """An OPTIONAL's alternative as the pattern a solution it did not extend has no match of: its
     BINDs bind nothing a NOT EXISTS keeps, so they are dropped, unless its FILTERs (an EXISTS or
@@ -837,8 +849,6 @@ def _alternatives(
                 for o in optional
                 if (opt := _extending(o, g, conditions, names, outer)) is not None
             ]
-            if any(isinstance(p, _LinkOf) for opt in placed for _, p, _ in opt.triples):
-                _joins_by_required(g, placed)  # as the UNION it was written as is
             if len(placed) > 1:
                 # An OPTIONAL holding a UNION (SPARQL 18.5, LeftJoin): each solution extended by
                 # each alternative it joins, and alone where it joins none of them.
@@ -846,6 +856,10 @@ def _alternatives(
                 extended.extend(_copied(g).joined(_copied(opt)) for opt in placed)
                 scope = _scope_vars(g) | outer
                 g.absent.extend(_localized(_unbound(opt), scope, names) for opt in placed)
+            elif any(isinstance(p, _LinkOf) for opt in placed for _, p, _ in opt.triples):
+                _joins_by_required(g, placed)  # as the UNION it was written as is
+                at = _link_place(g, placed[0])
+                g.optionals[at:at] = placed
             else:
                 g.optionals.extend(placed)
             alone.append(g)

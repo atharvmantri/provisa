@@ -575,6 +575,48 @@ def test_a_link_of_several_types_read_as_one_hop_answers_what_the_union_does(
     assert (parts == 1) == one_hop and union_parts > 1
 
 
+@pytest.mark.parametrize(
+    "link_filter, link_first",
+    [
+        ("", True),
+        # Its FILTER reads what the OPTIONAL before it binds: it stays after that one.
+        (" FILTER(?m != 3)", False),
+    ],
+)
+def test_a_link_of_several_types_is_matched_before_the_optionals_written_before_it(
+    con, monkeypatch, link_filter, link_first
+):
+    """The link is looked for once for each solution of the pattern, not again for each row an
+    OPTIONAL written before it makes of that solution: joined after the ten references of a term,
+    it took PostgreSQL 6 to 22 s where the links first take 0.1 s (run 52420906738). Same rows."""
+    lm = _model()
+    vocab = build_vocabulary(lm, BASE, _TYPES, Grounding())
+    sparql = (
+        f"{_PREFIXES}PREFIX terms: <https://data.example.com/vocab/ontology/_terms#>\n"
+        "SELECT ?a ?r ?b ?c WHERE { ?a a ontology:_terms . "
+        "OPTIONAL { ?c a ontology:_terms . ?c rel:KIND_OF ?a . ?c terms:id ?m } "
+        f"OPTIONAL {{ {{ {_KIND} UNION {_RELATED} }}{link_filter} }} }}"
+    )
+
+    def answer():
+        compiled = compile_sparql(sparql, vocab, lm)
+        assert compiled.ast is not None
+        matched = [
+            [n.variable for n in m.pattern.nodes] for m in compiled.ast.match_clauses if m.optional
+        ]
+        rows = [
+            tuple(_sparql_value(r[k]) for k in ("a", "r", "b", "c"))
+            for r in _rows(con, compiled.ast, lm)
+        ]
+        return matched, sorted(rows, key=repr)
+
+    matched, rows = answer()
+    assert ["b" in nodes for nodes in matched] == [link_first, not link_first], matched
+    monkeypatch.setattr("provisa.sparql_query.compiler._several_type_links", lambda *_a: None)
+    assert rows == answer()[1]
+    assert any(r[3] is not None for r in rows) and any(r[1] is not None for r in rows)
+
+
 def test_a_link_of_no_type_is_a_branch_per_type_between_its_ends():
     """``[r]`` from a term to a term is each type the vocabulary has from terms to terms -- the
     term links, not the hops to the meta elements -- each a branch of the OPTIONAL's UNION."""
