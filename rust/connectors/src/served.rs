@@ -13,6 +13,7 @@ use crate::druid;
 use crate::elasticsearch;
 use crate::graphql;
 use crate::grpc;
+use crate::neo4j;
 use crate::openapi::{self, Read};
 use crate::pinot;
 use crate::prometheus;
@@ -44,6 +45,8 @@ pub enum Source {
     Druid(druid::Source),
     /// REQ-2491: likewise, each page of points as the scroll answers it.
     Qdrant(qdrant::Source),
+    /// REQ-2491: each table read is its compiled statement, answered whole.
+    Neo4j(neo4j::Source),
 }
 
 /// The batches of a table read sent as they come (host.rs).
@@ -63,6 +66,7 @@ impl Source {
             Some("prometheus") => prometheus::Source::read(value).map(Self::Prometheus),
             Some("druid") => druid::Source::read(value).map(Self::Druid),
             Some("qdrant") => qdrant::Source::read(value).map(Self::Qdrant),
+            Some("neo4j") => neo4j::Source::read(value).map(Self::Neo4j),
             _ => {
                 Document::read(value).map(|document| Self::OpenApi(openapi::Source::new(document)))
             }
@@ -82,6 +86,7 @@ impl Source {
             Self::Druid(source) => source.is_table(name),
             Self::Pinot(source) => source.is_table(name),
             Self::Qdrant(source) => source.is_table(name),
+            Self::Neo4j(source) => source.is_table(name),
         }
     }
 
@@ -111,7 +116,7 @@ impl Source {
             ),
             Self::Pinot(source) => Some(source.pages(name, context, schema).await),
             Self::Qdrant(source) => Some(source.pages(name, context, schema, asked).await),
-            Self::OpenApi(_) | Self::Graphql(_) | Self::Prometheus(_) => None,
+            Self::OpenApi(_) | Self::Graphql(_) | Self::Prometheus(_) | Self::Neo4j(_) => None,
         }
     }
 
@@ -127,7 +132,8 @@ impl Source {
             | Self::Pinot(_)
             | Self::Qdrant(_)
             | Self::Grpc(_)
-            | Self::Prometheus(_) => false,
+            | Self::Prometheus(_)
+            | Self::Neo4j(_) => false,
         }
     }
 
@@ -164,6 +170,7 @@ impl Source {
             | Self::Qdrant(_)
             | Self::Grpc(_) => Err(Self::served_by_pages(name)),
             Self::Prometheus(source) => source.table(name, context, schema, asked).await,
+            Self::Neo4j(source) => source.table(name, context, schema, asked).await,
         }
     }
 
@@ -185,7 +192,8 @@ impl Source {
             | Self::Pinot(_)
             | Self::Qdrant(_)
             | Self::Grpc(_)
-            | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
+            | Self::Prometheus(_)
+            | Self::Neo4j(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -206,7 +214,8 @@ impl Source {
             | Self::Pinot(_)
             | Self::Qdrant(_)
             | Self::Grpc(_)
-            | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
+            | Self::Prometheus(_)
+            | Self::Neo4j(_) => Err(Self::served_by_pages(name)),
         }
     }
 
@@ -228,7 +237,8 @@ impl Source {
             | Self::Pinot(_)
             | Self::Qdrant(_)
             | Self::Grpc(_)
-            | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
+            | Self::Prometheus(_)
+            | Self::Neo4j(_) => Err(Self::served_by_pages(name)),
             Self::Graphql(source) => source.command_rows(name, given, schema, asked).await,
         }
     }
