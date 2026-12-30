@@ -44,7 +44,7 @@ _PEOPLE = [
     (13, "Jo", 88, 88),
     (14, "Kit", 88, 88),
 ]
-_CODES = model._relationship("codes", PEOPLE, "manager_id", PEOPLE, "salary")
+_CODES = model._relationship("codes", PEOPLE, "manager_id", PEOPLE, "salary", graphql_alias="codes")
 
 
 @pytest.fixture(scope="module")
