@@ -155,6 +155,19 @@ class TableOutsideSource(FileOutsideSourceGlob):
         )
 
 
+class EndlessLinks(FileOutsideSourceGlob):
+    """A source's folder whose links lead back into it so often that no listing of it would end
+    (REQ-788): the file adapter follows every link and lists it without end."""
+
+    def __init__(self, link: str) -> None:
+        self.params = {"link": link}
+        ValueError.__init__(
+            self,
+            f"the source's path has links to its own folders that lead round without end, {link!r} "
+            "among them; remove one",
+        )
+
+
 class FileGlobMatchesNothing(ValueError):
     """A table's ``file_glob`` matches no file of its source (REQ-788)."""
 
@@ -396,6 +409,50 @@ def inside_of(base: str) -> Callable[[str], bool]:
     return inside
 
 
+#: How many folders are listed through links that stay inside a source's folder. A few links to
+#: large folders are far below it; links that lead round pass it at once.
+_LINKED_FOLDERS = 10_000
+
+
+#: The most links one path may pass through: Linux's limit, which is above macOS's.
+_LINKS_IN_A_PATH = 40
+
+
+def _require_an_end(base: str) -> None:
+    """Raise :class:`EndlessLinks` when following every link that stays inside the local directory
+    ``base``, as :mod:`glob` and the file adapter do, lists more than ``_LINKED_FOLDERS``. Each
+    folder is read here once, however many links lead to it."""
+    import os
+
+    inside = inside_of(base)
+    held: dict[str, list[tuple[str, str, bool]]] = {}
+
+    def below(real: str) -> list[tuple[str, str, bool]]:
+        """The folders in ``real``: the name of each, the folder it is, and whether by a link."""
+        if real not in held:
+            try:
+                with os.scandir(real) as found:
+                    held[real] = [
+                        (e.name, os.path.realpath(e.path), e.is_symlink())
+                        for e in found
+                        if os.path.isdir(e.path) and (not e.is_symlink() or inside(e.path))
+                    ]
+            except PermissionError:
+                held[real] = []  # nothing below it is walked, here or by glob
+        return held[real]
+
+    listed = 0
+    folders = [("", os.path.realpath(base), 0)]
+    while folders:
+        at, real, links = folders.pop()
+        listed += links > 0
+        if listed > _LINKED_FOLDERS:
+            raise EndlessLinks("/".join(at.split("/")[:3]))
+        for name, leads_to, linked in below(real):
+            if links + linked <= _LINKS_IN_A_PATH:
+                folders.append((f"{at}/{name}" if at else name, leads_to, links + linked))
+
+
 def local_tree(base: str) -> Iterator[tuple[str, bool | None]]:
     """Each file under the local directory ``base``, by its path relative to it with ``/``
     separators, and False; and each link that leads out of ``base``, with True, which is neither
@@ -405,6 +462,7 @@ def local_tree(base: str) -> Iterator[tuple[str, bool | None]]:
     raises."""
     import os
 
+    _require_an_end(base)
     inside = inside_of(base)
     folders: list[tuple[str, tuple[str, ...]]] = [("", (os.path.realpath(base),))]
     while folders:
@@ -544,6 +602,8 @@ def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
     import glob as _glob
     import os
 
+    if "**" in pattern:
+        _require_an_end(base)
     inside = inside_of(base)
 
     def _inside(name: str) -> bool:
@@ -569,6 +629,8 @@ def _require_in_source_glob(base: str, source_path: str, file_glob: str, pattern
     source_glob = split_source_path(source_path)[1]
     if source_glob is None:
         return
+    if "**" in source_glob:
+        _require_an_end(base)
     allowed = {
         os.path.normpath(name)
         for name in _glob.glob(source_glob, root_dir=base, recursive=True, include_hidden=True)
@@ -663,6 +725,8 @@ def _glob_paths(base: str, pattern: str, storage_options: StorageOptions = None)
         proto = base.split("://", 1)[0]
         found = fs.glob(f"{root.rstrip('/')}/{pattern}", detail=True)
         return sorted(f"{proto}://{m}" for m, info in found.items() if info["type"] == "file")
+    if "**" in pattern:
+        _require_an_end(base or os.curdir)
     found = _glob.glob(os.path.join(base, pattern), recursive=True)
     return sorted(m for m in found if os.path.isfile(m))
 

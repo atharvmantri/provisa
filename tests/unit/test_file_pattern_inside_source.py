@@ -19,6 +19,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 from types import SimpleNamespace
 
 import fsspec
@@ -26,6 +27,7 @@ import pytest
 from fsspec.implementations.memory import MemoryFileSystem
 
 from provisa.file_source.files_glob import (
+    EndlessLinks,
     FileOutsideSourceGlob,
     FilePatternOutsideSource,
     TableOutsideSource,
@@ -438,7 +440,6 @@ def linked(folder):
     (folder / "ld").symlink_to(beside)
     (folder / "now.csv").symlink_to(folder / "a.csv")
     (folder / "again").symlink_to(folder / "sub")
-    (folder / "sub" / "round").symlink_to(folder)
     for name in ("lf_2.csv", "ld_own.csv", "books.csv"):
         (folder / name).write_text(_ROWS)
     return folder
@@ -474,7 +475,6 @@ def test_a_table_reached_through_a_link_out_is_refused_by_name(linked, path):
         "ld_own",
         "books",
         "never_there",
-        "sub__round__a",
     ):
         require_table_inside(source, name, None)
 
@@ -506,7 +506,7 @@ def _adapter_finds(folder, glob: str | None) -> set[str]:
         for at, _dirs, names in os.walk(folder)
         for name in names
     }
-    for link in ("ld", "again", "sub/round"):
+    for link in ("ld", "again"):
         found |= {f"{link}/{name}" for name in os.listdir(folder / link)}
     if glob is None:
         return found
@@ -552,6 +552,47 @@ def test_a_folder_with_no_link_out_is_given_whole(folder):
     given = adapter_glob(str(folder))
     assert given is not None
     assert set(given[1:-1].split(",")) == {"a.csv", "sub/**", "again/**", "*/"}
+
+
+@pytest.fixture
+def _in_seconds():
+    """A walk that does not end fails its test, and does not hold the run."""
+
+    def _late(*_a):
+        raise TimeoutError("the walk did not end")
+
+    before = signal.signal(signal.SIGALRM, _late)
+    signal.alarm(20)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
+
+
+@pytest.mark.usefixtures("_in_seconds")
+@pytest.mark.parametrize("each_to_each", [False, True])
+def test_links_that_lead_round_without_end_are_refused_and_not_walked(folder, each_to_each):
+    from provisa.file_source.crawler import crawl_directory
+
+    if each_to_each:
+        for one in range(8):
+            (folder / f"f{one}").mkdir()
+            for other in range(8):
+                (folder / f"f{one}" / f"l{other}").symlink_to(folder / f"f{other}")
+    else:
+        (folder / "again").symlink_to(folder / "sub")
+        (folder / "sub" / "round").symlink_to(folder)
+    for walk in (
+        lambda: matched_files(str(folder), "**/*.csv"),
+        lambda: matched_files(f"{folder}/**/*.csv", "a.csv"),
+        lambda: require_inside(str(folder), "**"),
+        lambda: require_inside(f"{folder}/**/*.csv", "a.csv"),
+        lambda: require_table_inside(str(folder), "a", None),
+        lambda: adapter_glob(str(folder)),
+        lambda: crawl_directory(str(folder)),
+    ):
+        with pytest.raises(EndlessLinks, match="without end"):
+            walk()
+    assert matched_files(str(folder), "a.csv") == [f"{folder}/a.csv"]
 
 
 def test_a_crawl_into_a_folder_with_a_link_out_is_refused(linked):

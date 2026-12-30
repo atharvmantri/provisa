@@ -763,6 +763,7 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     from provisa.core.secrets import resolve_secrets
     from provisa.federation.served_tables import serve_glob_tables
     from provisa.file_source.crawl import InvalidCrawl
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
     from provisa.file_source.parquet_brotli import ParquetRefused
 
     if not serve_glob_tables(source.id, specs):
@@ -778,8 +779,8 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
             # REQ-1914: the stamp the build read the store after, which its rows are of.
             made_at=state._active_runtime().sources_at,
         )
-    except (ParquetRefused, InvalidCrawl) as refused:
-        # CVE-2026-111497: one source's file or crawl does not stop the build. The source is left with no
+    except (ParquetRefused, InvalidCrawl, FileOutsideSourceGlob) as refused:
+        # CVE-2026-111497: one source's file, link or crawl does not stop the build. The source is left with no
         # catalog, said on it as at a save, and a statement on it is refused by the same name.
         log.error("source %r is not attached: %s", source.id, refused)
         record_unattached(state, source.id, str(refused))

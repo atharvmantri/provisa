@@ -97,7 +97,7 @@ async def table_outside_source_glob_refusal(conn: Any, model: Any) -> MutationRe
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
     from provisa.file_source.files_glob import (
-        TableOutsideSource,
+        FileOutsideSourceGlob,
         require_table_inside,
         split_source_path,
     )
@@ -108,7 +108,7 @@ async def table_outside_source_glob_refusal(conn: Any, model: Any) -> MutationRe
     path = org_files.resolve_path(resolve_secrets(source["path"]))
     try:
         require_table_inside(path, model.table_name, None)
-    except TableOutsideSource as exc:
+    except FileOutsideSourceGlob as exc:
         return MutationResult(
             success=False, message=str(exc), code=exc.code, params=dict(exc.params)
         )
