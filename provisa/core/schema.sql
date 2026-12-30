@@ -923,6 +923,9 @@ CREATE TABLE IF NOT EXISTS tags (
     -- REQ-2208 (A TAG IS OFFERED BY DOMAIN): the domains whose objects the tag is offered on, as
     -- a source's allowed_domains; empty = every domain.
     allowed_domains JSONB NOT NULL DEFAULT '[]',
+    -- REQ-1375: whether a column derived from one carrying the tag is given it: never, when it
+    -- holds the source column's values unchanged, or whenever it is computed from it.
+    copy_to_derived TEXT NOT NULL DEFAULT 'never' CHECK (copy_to_derived IN ('never', 'same_values', 'any_use')),
     -- REQ-2248: deleting it retires it -- the row, its name and its file are kept, out of
     -- service, with why (status_reason), who (status_by) and when (status_at), as a term's.
     retired       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -939,6 +942,8 @@ ALTER TABLE tags ADD COLUMN IF NOT EXISTS sensitive BOOLEAN NOT NULL DEFAULT FAL
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS requires_citation BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS required BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS allowed_domains JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE tags ADD COLUMN IF NOT EXISTS copy_to_derived TEXT NOT NULL DEFAULT 'never'
+    CHECK (copy_to_derived IN ('never', 'same_values', 'any_use'));
 
 -- REQ-1384: a row filter on a tag refers to the tag. No ON DELETE action: a tag that carries a
 -- filter is refused deletion (repositories.integrity), never taken with its filter.

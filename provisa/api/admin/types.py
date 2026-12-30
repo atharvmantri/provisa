@@ -350,6 +350,8 @@ class TagType:  # REQ-1373, REQ-1375
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): the domains whose objects it is offered on; none
     # names every domain, as a source's allowed_domains does.
     allowed_domains: list[str] = strawberry.field(default_factory=list)
+    # REQ-1375: whether a derived column is given it: never | same_values | any_use.
+    copy_to_derived: str = "never"
     # REQ-2208: the sections that define the tag, and whether one of them changed or is gone.
     citations: list[LibraryCitationType] = strawberry.field(default_factory=list)
     needs_review: bool = False
@@ -1543,7 +1545,9 @@ class TagInput:  # REQ-1373
     reason_policy: str = "optional"  # hidden | optional | required
     expires_policy: str = "optional"
     param_policy: str = "none"  # REQ-1467: none | required
-    sensitive: bool = False  # REQ-1943: the Sensitive data option
+    # REQ-1943: the Sensitive data option. Left out (None), a saved tag keeps what it has; a new
+    # one is not sensitive.
+    sensitive: bool | None = None
     # REQ-2208: each assignment must cite a library document or section (a gap, never refused).
     requires_citation: bool = False
     # REQ-2208 (THE TAGS REPORT): required on every object of the kinds applies_to lists; the tags
@@ -1552,6 +1556,9 @@ class TagInput:  # REQ-1373
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): the domains whose objects the tag is offered on, none
     # meaning every domain. Left out (None), a saved tag keeps the list it has; a new one names none.
     allowed_domains: list[str] | None = None
+    # REQ-1375: whether a column derived from one carrying the tag is given it: never | same_values
+    # | any_use. Left out (None), a saved tag keeps what it has; a new one is never copied.
+    copy_to_derived: str | None = None
 
 
 @strawberry.input

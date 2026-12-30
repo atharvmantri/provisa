@@ -1451,6 +1451,7 @@ class Query:  # REQ-021, REQ-042
                 requires_citation=bool(r["requires_citation"]),  # REQ-2208
                 required=bool(r["required"]),  # REQ-2208 (THE TAGS REPORT)
                 allowed_domains=list(r["allowed_domains"] or []),  # REQ-2208
+                copy_to_derived=r["copy_to_derived"],  # REQ-1375
                 citations=[citation_type(c) for c in cited.get(r["id"], [])],
                 needs_review=any(c.needs_review for c in cited.get(r["id"], [])),
             )

@@ -647,7 +647,8 @@
       "view_sql_from_entities": "视图 '{{view}}' 的 SQL 由组织的实体生成：请更改实体，或创建您自己的视图来读取它",
       "view_sql_from_library": "视图 '{{view}}' 的 SQL 由参考资料库生成：请更改其中的文档，或创建您自己的视图来读取它",
       "view_sql_from_metrics": "视图 '{{view}}' 的 SQL 由其指标生成：请更改这些指标，或更改组成它的指标和维度，或创建您自己的视图来读取它",
-      "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图"
+      "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图",
+      "tag_bad_copy_rule": "“复制到派生列”不能为 {{rule}}"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

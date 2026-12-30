@@ -53,6 +53,7 @@ import type {
   TagFieldPolicy,
   TagObjectType,
   TagOutsideAssignment,
+  TagCopyRule,
   TagParamPolicy,
 } from "../../types/admin";
 import { baseTagId } from "../../types/admin";
@@ -115,6 +116,9 @@ const POLICIES: TagFieldPolicy[] = ["hidden", "optional", "required"];
 // `entity` alongside `entity:customer` would need a reading, and the only reading available is a
 // guessed entity type.
 const PARAM_POLICIES: TagParamPolicy[] = ["none", "required"];
+
+// REQ-1375: only a tag that goes on columns can be copied to a derived one.
+const COPY_RULES: TagCopyRule[] = ["never", "same_values", "any_use"];
 
 // REQ-1374: one org-level tag registry, viewed one scope at a time. The scope tabs filter the
 // single list; a multi-scope tag appears under each scope its appliesTo names.
@@ -229,6 +233,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
   const [formReasonPolicy, setFormReasonPolicy] = useState<TagFieldPolicy>("optional");
   const [formExpiresPolicy, setFormExpiresPolicy] = useState<TagFieldPolicy>("optional");
   const [formParamPolicy, setFormParamPolicy] = useState<TagParamPolicy>("none");
+  const [formCopyRule, setFormCopyRule] = useState<TagCopyRule>("never");
   const [formRequiresCitation, setFormRequiresCitation] = useState(false);
   const [formRequired, setFormRequired] = useState(false);
   // REQ-2208: the domains whose objects the tag is offered on, as a source's; none = every domain.
@@ -267,6 +272,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy("optional");
     setFormExpiresPolicy("optional");
     setFormParamPolicy("none");
+    setFormCopyRule("never");
     setFormRequiresCitation(false);
     setFormRequired(false);
     setFormDomains([]);
@@ -314,6 +320,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy(tag.reasonPolicy);
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
+    setFormCopyRule(tag.copyToDerived);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -329,6 +336,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy(tag.reasonPolicy);
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
+    setFormCopyRule(tag.copyToDerived);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -385,6 +393,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         sectionPage,
       })),
       formDomains,
+      formScopes.includes("column") ? formCopyRule : "never",
     );
     if (result.success) {
       notifications.show({ color: "green", message: t("tagsTab.saved", { id }) });
@@ -526,6 +535,22 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
           data-testid="tags-param-policy"
         />
       </FormField>
+      {formScopes.includes("column") && (
+        <FormField
+          docs="admin/#copying-a-tag-to-derived-columns"
+          help={t("tagsTab.copyToDerivedDesc")}
+          size="medium"
+        >
+          <Select
+            label={t("tagsTab.copyToDerivedLabel")}
+            data={COPY_RULES.map((r) => ({ label: t(`tagsTab.copyToDerived_${r}`), value: r }))}
+            value={formCopyRule}
+            allowDeselect={false}
+            onChange={(v) => setFormCopyRule(v as TagCopyRule)}
+            data-testid="tags-copy-to-derived"
+          />
+        </FormField>
+      )}
       <FormChecks>
         <FormField
           docs="admin/#tags-library-sections-and-objects"
@@ -696,6 +721,14 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
                 label: t("tagsTab.paramPolicyLabel"),
                 value: t(`tagsTab.paramPolicy_${tag.paramPolicy}`),
               },
+              ...(tag.appliesTo.includes("column")
+                ? [
+                    {
+                      label: t("tagsTab.copyToDerivedLabel"),
+                      value: t(`tagsTab.copyToDerived_${tag.copyToDerived}`),
+                    },
+                  ]
+                : []),
               {
                 label: t("tagCitations.requiresCitationLabel"),
                 value: tag.requiresCitation ? t("detailFields.yes") : t("detailFields.no"),

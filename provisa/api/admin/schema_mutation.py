@@ -1072,6 +1072,7 @@ async def _save_tag(
     from provisa.core.models import (
         DERIVED_TAG_IDS,
         SYSTEM_TAG_IDS,
+        TAG_COPY_RULES,
         TAG_FIELD_POLICIES,
         TAG_OBJECT_TYPES,
         TAG_PARAM_POLICIES,
@@ -1147,6 +1148,15 @@ async def _save_tag(
             code="schema.tag_bad_param_policy",
             params={"tag": input.id, "policy": input.param_policy},
         )
+    if (
+        input.copy_to_derived is not None and input.copy_to_derived not in TAG_COPY_RULES
+    ):  # REQ-1375
+        return MutationResult(
+            success=False,
+            message=f"Copy to derived columns must be one of {list(TAG_COPY_RULES)}",
+            code="schema.tag_bad_copy_rule",
+            params={"tag": input.id, "rule": input.copy_to_derived},
+        )
     model = TagModel(
         id=input.id,
         description=input.description,
@@ -1154,7 +1164,6 @@ async def _save_tag(
         reason_policy=input.reason_policy,
         expires_policy=input.expires_policy,
         param_policy=input.param_policy,
-        sensitive=input.sensitive,
         requires_citation=input.requires_citation,  # REQ-2208
         required=input.required,  # REQ-2208 (THE TAGS REPORT)
     )
@@ -1185,7 +1194,15 @@ async def _save_tag(
                 params={"tag": input.id},
             )
         was_sensitive = bool(existing is not None and existing["sensitive"])
-        if input.sensitive != was_sensitive:
+        model.sensitive = was_sensitive if input.sensitive is None else input.sensitive
+        held_copy = "never" if existing is None else existing["copy_to_derived"]
+        model.copy_to_derived = (
+            held_copy if input.copy_to_derived is None else input.copy_to_derived
+        )
+        if model.sensitive != was_sensitive or (
+            # REQ-1375: which derived columns a sensitive tag reaches, as its option does.
+            model.sensitive and model.copy_to_derived != held_copy
+        ):
             # REQ-1943: setting or clearing the Sensitive data option reveals or hides every
             # column carrying the tag -- in every domain, so the right must reach them all
             # (REQ-1944).

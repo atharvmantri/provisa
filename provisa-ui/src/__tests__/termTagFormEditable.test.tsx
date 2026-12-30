@@ -30,6 +30,7 @@ const TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  copyToDerived: "never",
   paramValues: [],
   requiresCitation: true,
   required: false,

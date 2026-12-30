@@ -647,7 +647,8 @@
       "view_sql_from_entities": "Le SQL de la vue '{{view}}' est généré à partir des entités de l'organisation : modifiez l'entité ou créez votre propre vue qui la lit",
       "view_sql_from_library": "Le SQL de la vue '{{view}}' est généré à partir de la bibliothèque de référence : modifiez ses documents ou créez votre propre vue qui la lit",
       "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
-      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter"
+      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter",
+      "tag_bad_copy_rule": "Copier vers les colonnes dérivées ne peut pas être {{rule}}"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

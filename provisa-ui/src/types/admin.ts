@@ -204,6 +204,9 @@ export type TagFieldPolicy = "hidden" | "optional" | "required";
 // that reading is a guessed entity type.
 export type TagParamPolicy = "none" | "required";
 
+// REQ-1375: whether a column derived from one carrying the tag is given it.
+export type TagCopyRule = "never" | "same_values" | "any_use";
+
 // REQ-1467: one permitted parameter value. The list is closed and maintainer-owned: an open
 // one would accept a misspelt entity type, and the type nothing queries then reads as absence.
 export interface TagParamValue {
@@ -232,6 +235,7 @@ export interface Tag {
   required: boolean;
   // The domains whose objects the tag is offered on, and required on; none means every domain.
   allowedDomains: string[];
+  copyToDerived: TagCopyRule;
   // The library sections that define the tag, and whether one of them changed or is gone.
   citations: LibraryCitation[];
   needsReview: boolean;

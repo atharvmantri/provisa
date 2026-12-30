@@ -113,6 +113,7 @@ const SYSTEM_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  copyToDerived: "never",
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -129,6 +130,7 @@ const USER_TAG: Tag = {
   reasonPolicy: "required",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  copyToDerived: "never",
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -146,6 +148,7 @@ const DERIVED_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  copyToDerived: "never",
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -163,6 +166,7 @@ const ENTITY_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "required",
+  copyToDerived: "never",
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -182,6 +186,7 @@ const COMMAND_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  copyToDerived: "never",
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -368,6 +373,7 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        "never",
       ),
     );
   });
@@ -664,6 +670,7 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        "never",
       ),
     );
   });
@@ -766,8 +773,21 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        "never",
       ),
     );
+  });
+
+  it("sets whether a tag on columns is copied to derived ones, and offers it on no other", async () => {
+    render(<TagsTab title="Tags" />);
+    fireEvent.click(screen.getByTestId("tags-create-button"));
+    fireEvent.change(idInput(), { target: { value: "confidential" } });
+    expect(screen.queryByTestId("tags-copy-to-derived")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: t("tagsTab.scope_column") }));
+    await pickPolicy("tags-copy-to-derived", t("tagsTab.copyToDerived_any_use"));
+    fireEvent.click(screen.getByTestId("tags-save"));
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
+    expect(upsertSpy.mock.calls[0][10]).toBe("any_use");
   });
 
   it("duplicates a tag into the create form under a new id", async () => {

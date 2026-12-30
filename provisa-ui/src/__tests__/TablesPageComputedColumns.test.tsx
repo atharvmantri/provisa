@@ -198,6 +198,7 @@ const TAGS = [
     reasonPolicy: "optional",
     expiresPolicy: "optional",
     paramPolicy: "none",
+    copyToDerived: "never",
     paramValues: [],
     requiresCitation: false,
     required: false,

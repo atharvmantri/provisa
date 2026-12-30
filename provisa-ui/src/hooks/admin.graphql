@@ -258,6 +258,7 @@ query TagsQuery {
     requiresCitation
     required
     allowedDomains
+    copyToDerived
     needsReview
     citations {
       documentId

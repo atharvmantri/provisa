@@ -113,6 +113,8 @@ export function useSaveTag() {
     citations?: CitationPlace[],
     // The domains whose objects the tag is offered on (none: every domain); left out, they stay.
     allowedDomains?: string[],
+    // REQ-1375: whether a derived column is given the tag; left out, it stays.
+    copyToDerived?: string,
   ) => ({
     citations: citations === undefined ? null : citations.map(citationInput),
     input: {
@@ -125,6 +127,7 @@ export function useSaveTag() {
       requiresCitation,
       required,
       allowedDomains: allowedDomains ?? null,
+      copyToDerived: copyToDerived ?? null,
     },
   });
   return {

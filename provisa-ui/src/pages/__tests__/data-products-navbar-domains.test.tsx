@@ -198,6 +198,7 @@ const TAGS: Tag[] = [
     reasonPolicy: "hidden",
     expiresPolicy: "hidden",
     paramPolicy: "none",
+    copyToDerived: "never",
     requiresCitation: false,
     required: false,
     allowedDomains: [],
