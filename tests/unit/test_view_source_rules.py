@@ -979,7 +979,8 @@ async def test_an_older_golden_record_loaded_while_its_entity_is_out_is_not_open
     await org.load(out)
     await _refused_to_both()
     await _party_in_service(org, out, True)
-    await org.load(raw)
+    await _refused_to_both()
+    await org.load(out)
     await _masked_for_reader_alone()
 
 
@@ -1002,21 +1003,21 @@ async def test_a_column_added_to_a_golden_record_while_its_entity_is_out_is_not_
     await _party_in_service(org, raw, False)
     await _open_to_both()
 
-    async def change(declared: bool) -> dict[str, Any]:
-        wider = _party_read_as("g.hub_key", "g.display_name", "g.display_name AS contact")
-        made = _with_party(wider, declared=declared)
-        await (org.load(made) if how == "load" else org.save(made, "golden_party"))
-        return made
+    wider = _party_read_as("g.hub_key", "g.display_name", "g.display_name AS contact")
+    out = _with_party(wider, declared=False)
 
-    out = await change(declared=False)
+    async def change() -> None:
+        await (org.load(out) if how == "load" else org.save(out, "golden_party"))
+
+    await change()
     await _refused_to_both("contact")
     await _party_in_service(org, out, True)
     await _refused_to_both("contact")
     # A view made over that column meanwhile is given the rules of what it comes from.
     over = _over_party("names", "SELECT contact FROM sales.golden_party", "contact")
-    await org.save(_with_party(*out["tables"][1:], over), "names")
+    await org.save(_with_party(wider, over, declared=False), "names")
     await _masked_for_reader_alone("contact", "names")
-    await change(declared=True)
+    await change()
     await _masked_for_reader_alone("contact")
     await _open_to_both()
 
