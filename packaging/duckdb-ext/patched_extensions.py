@@ -397,10 +397,10 @@ def install(
         con.execute(f"SET extension_directory = '{extension_directory.as_posix()}'")
         for statement in install_statements(name):
             con.execute(statement)
-        (loaded,) = con.execute(
-            "SELECT loaded FROM duckdb_extensions() WHERE extension_name = ?", [name]
-        ).fetchall()[0]
-        if not loaded:
+        # DuckDB 2.0.1 lists its own build of the name too, not loaded and first.
+        if not con.execute(
+            "SELECT 1 FROM duckdb_extensions() WHERE extension_name = ? AND loaded", [name]
+        ).fetchall():
             raise RuntimeError(f"{name} installed from {REPOSITORY} but did not load")
     finally:
         con.close()
