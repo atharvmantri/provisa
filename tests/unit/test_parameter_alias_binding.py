@@ -18,9 +18,13 @@ value; SQL, GraphQL, Cypher and SPARQL all resolve the name through the one map 
 context holds (``CompilationContext.parameter_names``). A negation through the alias is refused as
 through the column. A value the parameter's type does not take is refused, naming the parameter,
 before the source is called.
+
+In Cypher the plain name is the only one (REQ-2518, THE NAME IS ONE THING): ``_nf_`` is not
+known there, and a name that is both a parameter and a result column (course_by_employee's
+``employeeId``) gives the parameter its value in a condition and reads the column.
 """
 
-# Requirements: REQ-1986
+# Requirements: REQ-1986, REQ-2518, REQ-2100
 
 from __future__ import annotations
 
@@ -43,23 +47,26 @@ from provisa.core.parameter_binding import (
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import CypherTranslateError
 
 ROLE = {"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]}
-PET, OWNER = 2, 3
+PET, OWNER, COURSE, ORDERS = 2, 3, 4, 5
 
 
 def _columns(*names: str) -> list[dict]:
     return [{"column_name": n, "visible_to": ["admin"]} for n in names]
 
 
-def _parameter(column: str, alias: str) -> dict:
+def _parameter(
+    column: str, alias: str | None, kind: str = "path_param", required: bool = True
+) -> dict:
     return {
         "column_name": column,
         "alias": alias,
         "visible_to": ["admin"],
         "data_type": "integer",
-        "native_filter_type": "path_param",
-        "native_filter_required": True,
+        "native_filter_type": kind,
+        "native_filter_required": required,
     }
 
 
@@ -83,6 +90,19 @@ TABLES = [
     _table(
         OWNER, "get_owner_by_id", [_parameter("_nf_owner_id", "owner_id"), *_columns("id", "name")]
     ),
+    _table(
+        COURSE,
+        "course_by_employee",
+        [_parameter("_nf_employee_id", None), *_columns("id", "name", "employee_id")],
+    ),
+    _table(
+        ORDERS,
+        "orders_by_customer",
+        [
+            _parameter("_nf_customer_id", None, "partition_key", False),
+            *_columns("id", "name", "customer_id"),
+        ],
+    ),
 ]
 
 
@@ -90,12 +110,18 @@ def _meta(*names: tuple[str, str]) -> list[ColumnMetadata]:
     return [ColumnMetadata(column_name=n, data_type=t, is_nullable=True) for n, t in names]
 
 
-def _input() -> SchemaInput:
+def _input(tables: list[dict] = TABLES) -> SchemaInput:
     real = _meta(("id", "integer"), ("name", "varchar"), ("status", "varchar"))
     return SchemaInput(
-        tables=TABLES,
+        tables=tables,
         relationships=[],
-        column_types={1: real, PET: real, OWNER: real},
+        column_types={
+            1: real,
+            PET: real,
+            OWNER: real,
+            COURSE: [*real, *_meta(("employee_id", "integer"))],
+            ORDERS: [*real, *_meta(("customer_id", "integer"))],
+        },
         naming_rules=[],
         role=ROLE,
         domains=[{"id": "pet-store", "description": "Pet store"}],
@@ -230,13 +256,15 @@ def _label(graph: CypherLabelMap, table: str) -> str:
     "table, prop, args",
     [
         ("get_pet_by_id", "petId", {"petId": 3}),
-        ("get_pet_by_id", "_nf_pet_id", {"petId": 3}),
+        ("get_pet_by_id", "_nf_pet_id", {}),
         ("get_pet_by_id", "pet_id", {"petId": 3}),
         ("get_owner_by_id", "owner_id", {"owner_id": 3}),
-        ("get_owner_by_id", "_nf_owner_id", {"owner_id": 3}),
+        ("get_owner_by_id", "ownerId", {"owner_id": 3}),
+        ("get_owner_by_id", "_nf_owner_id", {}),
     ],
 )
 def test_cypher_binds_a_parameter_under_any_of_its_names(compiled, graph, table, prop, args):
+    """Any but the ``_nf_`` ones, which Cypher does not know (REQ-2518)."""
     _, ctx = compiled
     cypher = f"MATCH (b:{_label(graph, table)}) WHERE b.{prop} = 3 RETURN b.name AS name"
     tree, _, _ = cypher_to_sql(parse_cypher(cypher), graph, {})
@@ -252,6 +280,202 @@ def test_cypher_a_negation_through_the_alias_is_refused(compiled, graph):
     tree, _, _ = cypher_to_sql(parse_cypher(cypher), graph, {})
     with pytest.raises(ParameterByEqualityOnly):
         bind_parameters(tree.sql(dialect="postgres"), [], ctx.native_filter_columns[PET]).bound({})
+
+
+# --- Cypher: one name, both the parameter and a result column (REQ-2518) --------------------------
+
+
+def _translated(graph: CypherLabelMap, table: str, rest: str, given: dict | None = None):
+    cypher = f"MATCH (n:{_label(graph, table)}) {rest}"
+    tree, names, _ = cypher_to_sql(parse_cypher(cypher), graph, given or {})
+    return tree.sql(dialect="postgres"), [(given or {})[n] for n in names]
+
+
+def _course(compiled, graph, condition: str, given: dict | None = None):
+    _, ctx = compiled
+    rest = f"WHERE {condition} RETURN n.name AS name"
+    sql, values = _translated(graph, "course_by_employee", rest, given)
+    return bind_parameters(sql, values, ctx.native_filter_columns[COURSE]).bound({})
+
+
+@pytest.mark.parametrize("name", ["employeeId", "employee_id"])
+@pytest.mark.parametrize("value, given", [("3", None), ("$employeeId", {"employeeId": 3})])
+def test_cypher_the_shared_name_binds_the_parameter_and_keeps_the_condition(
+    compiled, graph, name, value, given
+):
+    bound = _course(compiled, graph, f"n.{name} = {value}", given)
+    assert bound.nf_args == {"employee_id": 3}
+    # The rows returned meet the condition as written; a code source reads it so (REQ-2100).
+    column = "3" if given is None else "$1"
+    assert bound.sql.endswith(f"WHERE n.employee_id = {column}")
+
+
+def test_cypher_the_shared_name_binds_from_a_pattern_map(compiled, graph):
+    _, ctx = compiled
+    label = _label(graph, "course_by_employee")
+    tree, _, _ = cypher_to_sql(
+        parse_cypher(f"MATCH (n:{label} {{employeeId: 3}}) RETURN n.name AS name"), graph, {}
+    )
+    sql = tree.sql(dialect="postgres")
+    bound = bind_parameters(sql, [], ctx.native_filter_columns[COURSE]).bound({})
+    assert bound.nf_args == {"employee_id": 3}
+    assert "n.employee_id = 3" in bound.sql
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "n.employeeId = 3 OR n.employeeId = 4",
+        "n.employeeId IN [3, 4]",
+        "(n.employeeId = 3 OR n.employeeId = 4) AND n.name = 'a'",
+    ],
+)
+def test_cypher_two_values_of_the_shared_name_read_both(compiled, graph, condition):
+    bound = _course(compiled, graph, condition)
+    assert sorted(a["employee_id"] for _t, a in bound.reads.values()) == [3, 4]
+    assert "n.employee_id" in bound.sql
+
+
+@pytest.mark.parametrize(
+    "condition, form",
+    [
+        ("n.employeeId <> 3", "<>"),
+        ("n.employeeId > 3", ">"),
+        ("NOT n.employeeId = 3", "NOT (=)"),
+        ("n.employeeId IS NULL", "IS NULL"),
+        ("n.employeeId = 3 AND n.employeeId < 9", "<"),
+    ],
+)
+def test_cypher_another_comparator_on_the_shared_name_is_refused(compiled, graph, condition, form):
+    with pytest.raises(ParameterByEqualityOnly) as refused:
+        _course(compiled, graph, condition)
+    assert refused.value.params == {"parameter": "_nf_employee_id", "form": form}
+
+
+def test_cypher_a_wrongly_typed_value_of_the_shared_name_is_refused_as_its_type(compiled, graph):
+    with pytest.raises(ParameterWrongType):
+        _course(compiled, graph, "n.employeeId = $employeeId", {"employeeId": "abc"})
+    with pytest.raises((ParameterWrongType, CypherTranslateError)) as refused:
+        _course(compiled, graph, "n.employeeId = 'abc'")
+    assert "integer" in str(refused.value)
+    assert "requires" not in str(refused.value)
+
+
+def test_cypher_returning_the_shared_name_reads_the_column(compiled, graph):
+    sql, _ = _translated(
+        graph, "course_by_employee", "RETURN n.employeeId AS e, n.employeeId = 3 AS same"
+    )
+    assert "_nf_" not in sql
+    assert "n.employee_id AS e" in sql
+
+
+def test_cypher_a_carried_node_reads_the_column(graph):
+    """The rows a WITH carries were read already: a condition on them gives no call its value."""
+    sql, _ = _translated(
+        graph,
+        "course_by_employee",
+        "WHERE n.employeeId = 3 WITH n WHERE n.employeeId > 2 RETURN n.name AS name",
+    )
+    assert sql.count("_nf_employee_id") == 1
+
+
+def test_cypher_does_not_know_the_stored_name(compiled, graph):
+    bound = _course(compiled, graph, "n._nf_employee_id = 3")
+    assert bound.nf_args == {}
+    assert "_nf_" not in bound.sql
+
+
+def test_cypher_a_column_the_role_may_not_see_is_not_read_by_the_condition():
+    tables = [dict(t, columns=[dict(c) for c in t["columns"]]) for t in TABLES]
+    (hidden,) = [
+        c
+        for t in tables
+        if t["id"] == COURSE
+        for c in t["columns"]
+        if c["column_name"] == "employee_id"
+    ]
+    hidden["visible_to"] = ["steward"]
+    ctx = build_context(_input(tables))
+    graph = CypherLabelMap.from_schema(ctx, domain_access=["*"], all_tables=tables)
+    sql, _ = _translated(
+        graph, "course_by_employee", "WHERE n.employeeId = 3 RETURN n.name AS name"
+    )
+    bound = bind_parameters(sql, [], ctx.native_filter_columns[COURSE]).bound({})
+    assert bound.nf_args == {"employee_id": 3}
+    assert "employee_id" not in bound.sql  # nothing says a column of that name is there
+    with pytest.raises(ParameterByEqualityOnly):
+        sql, _ = _translated(graph, "course_by_employee", "WHERE n.employeeId > 3 RETURN n.name")
+        bind_parameters(sql, [], ctx.native_filter_columns[COURSE]).bound({})
+
+
+@pytest.mark.parametrize(
+    "condition, args",
+    [
+        ("n.customerId = 3", {"customer_id": 3}),
+        ("n.customerId > 3", {}),
+        ("n.customerId <> 3", {}),
+        ("NOT n.customerId = 3", {}),
+        ("n.customerId = 3 OR n.name = 'a'", {}),
+    ],
+)
+def test_cypher_a_real_columns_parameter_keeps_its_comparators(compiled, graph, condition, args):
+    _, ctx = compiled
+    sql, _ = _translated(graph, "orders_by_customer", f"WHERE {condition} RETURN n.name AS name")
+    types = ctx.native_filter_columns[ORDERS]
+    bound = bind_parameters(sql, [], types, real={"_nf_customer_id": "customer_id"}).bound({})
+    assert bound.nf_args == args
+    assert "n.customer_id" in bound.sql
+
+
+def test_cypher_written_from_sql_names_a_parameter_plainly(compiled, graph):
+    from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
+
+    _, ctx = compiled
+    for table, column, name in (
+        ("get_pet_by_id", "_nf_petId", "petId"),
+        ("course_by_employee", "_nf_employee_id", "employeeId"),
+    ):
+        sql = f'SELECT t.name FROM "pet-store".{table} AS t WHERE t."{column}" = 3'
+        written = semantic_sql_to_cypher(sql, graph, ctx)
+        assert written is not None
+        assert "_nf_" not in written
+        assert f".{name} = 3" in written
+
+
+# --- The other fronts read the shared name as before (REQ-2518) -----------------------------------
+
+
+def test_sql_the_shared_name_is_the_column(compiled):
+    _, ctx = compiled
+    sql = 'SELECT name FROM course_by_employee WHERE employee_id > 3 AND "_nf_employee_id" = 4'
+    tree = sqlglot.parse_one(sql, read="postgres")
+    name_parameters_by_column(tree, ctx)
+    types = ctx.native_filter_columns[COURSE]
+    bound = bind_parameters(tree.sql(dialect="postgres"), [], types).bound({})
+    assert bound.nf_args == {"employee_id": 4}
+    assert "employee_id > 3" in bound.sql
+
+
+def test_graphql_the_shared_name_is_the_argument_and_the_column_filters_apart(compiled):
+    schema, ctx = compiled
+    field = _field(schema, "course_by_employee")
+    query = f'{{ {field}(employee_id: "3", where: {{employeeId: {{gt: 1}}}}) {{ name }} }}'
+    (one,) = compile_query(parse_query(schema, query, ctx=ctx), ctx)
+    assert one.api_args == {"employee_id": "3"}
+
+
+def test_sparql_the_shared_name_is_the_column(graph, vocab):
+    from provisa.sparql_query.compiler import compile_sparql
+    from provisa.sparql_query.vocabulary import column_iri
+
+    nm = next(n for n in graph.nodes.values() if n.table_name.endswith("course_by_employee"))
+    column = column_iri(vocab.base, "pet-store", nm.model_name, "employeeId")
+    title = column_iri(vocab.base, "pet-store", nm.model_name, "name")
+    text = f"SELECT ?n WHERE {{ ?c <{column}> ?e . ?c <{title}> ?n FILTER(?e > 3) }}"
+    sparql = compile_sparql(text, vocab, graph)
+    assert sparql.ast is not None
+    tree, _, _ = cypher_to_sql(sparql.ast, graph, {})
+    assert "_nf_" not in tree.sql(dialect="postgres")
 
 
 # --- SPARQL -------------------------------------------------------------------------------------
