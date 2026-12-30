@@ -42,7 +42,7 @@ CREATE TABLE public.trips (
 INSERT INTO public.trips
     SELECT n, n, NULL, NULL, DATE '2024-01-01', 1.5, n, true, 'z' || n
     FROM generate_series(1, 1200) AS n;
-CREATE TABLE IF NOT EXISTS public.orders (id integer PRIMARY KEY, region text);
+DELETE FROM public.orders;
 INSERT INTO public.orders VALUES (1, 'east'), (2, 'west'), (3, 'north')
 """
 
