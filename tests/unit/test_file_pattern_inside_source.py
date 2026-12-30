@@ -208,12 +208,31 @@ def _source(folder, pattern: str) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize("pattern", ["../beside/*.csv", "/data/*.csv", "linked/*.csv"])
-def test_the_file_adapter_is_given_no_pattern_outside_the_source(folder, pattern):
-    from provisa.federation.pgwire_replica import _files_operand
+def test_the_file_adapter_is_given_no_pattern_outside_the_source(folder, pattern, caplog):
+    """The source's other tables are served, and a read of this one is refused by name."""
+    from provisa.federation import served_tables
+    from provisa.federation.pgwire_replica import _files_operand, ensure_endpoint
 
     (folder / "linked").symlink_to(folder.parent / "beside")
-    with pytest.raises(FilePatternOutsideSource):
-        _files_operand(_source(folder, pattern))
+    source = _source(folder, pattern)
+    own = {"name": "own", "file_glob": "a.csv", "source_file_column": None}
+    source.file_glob_tables.append(own)
+    assert [t["name"] for t in _files_operand(source)["tables"]] == ["own"]
+    assert repr(pattern) in caplog.text
+    served_tables.serve_glob_tables("drop", source.file_glob_tables)
+    try:
+        source.table_name = "t"
+        with pytest.raises(FilePatternOutsideSource):
+            ensure_endpoint(source)
+    finally:
+        served_tables.serve_glob_tables("drop", [])
+
+
+def test_a_refused_pattern_leaves_a_statement_of_other_tables_alone():
+    """An engine's attach records it as this table not being queryable."""
+    from provisa.federation.native_backend import NativeEngineBackend
+
+    assert issubclass(FilePatternOutsideSource, NativeEngineBackend._attach_errors)
 
 
 def test_the_file_adapter_is_given_the_resolved_pattern(folder):
@@ -228,8 +247,7 @@ def test_a_drive_table_is_given_no_pattern_outside_the_source():
 
     source = _source("onedrive://ann@example.com/Reports", "../Other/*.csv")
     source.database, source.username, source.password = "tid", "cid", "sec"
-    with pytest.raises(FilePatternOutsideSource):
-        _files_operand(source)
+    assert "tables" not in _files_operand(source)
 
 
 def test_the_probe_refuses_rather_than_answering_no_token(folder):

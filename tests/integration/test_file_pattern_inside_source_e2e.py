@@ -186,8 +186,8 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
     for name in ("live", "copied", "kept"):
         assert saved[name]["success"], saved
         # The PostgreSQL engine attaches the file adapter's server through postgres_fdw, whose
-        # ANALYZE asks it for pg_relation_size, which it does not answer: no files source is read
-        # there yet, whatever its pattern.
+        # ANALYZE asks it for pg_relation_size, which it does not answer: a files table's first
+        # attach there fails, whatever its pattern, so what is read is asserted on DuckDB.
         if srv._engine == "duckdb":
             _wait_ids(srv, name, [1, 2])
 
@@ -210,3 +210,13 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
             ids, text = _ids(srv, name)
             assert ids is None, (name, text)
         time.sleep(3)
+    if srv._engine == "duckdb":
+        # The source's other table is read as before, and the pattern put right is too.
+        _wait_ids(srv, "kept", [1, 2])
+        _, refused_read = _ids(srv, "live")
+        assert "is not inside the source's path" in refused_read, refused_read
+    saved = _save(srv, {"live": ("a_*.csv", {}), "copied": ("a_1.csv", copy)})
+    assert all(o["success"] for o in saved.values()), saved
+    if srv._engine == "duckdb":
+        _wait_ids(srv, "live", [1, 2])
+        _wait_ids(srv, "copied", [1])
