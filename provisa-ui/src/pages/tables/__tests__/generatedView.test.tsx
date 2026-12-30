@@ -23,7 +23,7 @@ import { definitionEdited } from "../generatedView";
 
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({
-    capabilities: ["admin", "chat", "query_development", "steward", "table_registration"],
+    capabilities: ["glossary_read", "query_development", "table_registration"],
   }),
 }));
 
