@@ -34,7 +34,7 @@ resolved here; they are resolved per request by the pipeline.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -72,7 +72,7 @@ from provisa.compiler.rls import (
     unanswered,
     unnameable,
 )
-from provisa.compiler.stage2 import NamedTable, field_name_forms, rule_table_names
+from provisa.compiler.stage2 import NamedTable, columns_held, field_name_forms, rule_table_names
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 from provisa.security.domain_tree import descendants
 
@@ -108,6 +108,8 @@ class _Table:
     # name (lower case) to its stored column, the API inputs, and each computed column's
     # expression over the stored columns.
     stored: tuple[str, ...] = ()
+    # The columns a column alias list names by place (stage2.columns_held, as the apply reads it).
+    held: tuple[str, ...] = ()
     published: dict[str, str] = field(default_factory=dict)
     parameters: tuple[str, ...] = ()
     computed: dict[str, str] = field(default_factory=dict)
@@ -128,12 +130,14 @@ class RuleNaming:  # REQ-1366, REQ-471, REQ-194
     rules, whether its domains prefix a name and each domain's alias prefix (the build inputs,
     ``state.role_build_inputs``), and each source's convention (a Hasura preset on a source names
     every table of it). A rule's table is named at save by exactly the field names it is served
-    under at run time."""
+    under at run time. And ``columns_outside_relation``, (table id, column): the registered
+    columns its tables' relations do not hold, which its queries read no place of (REQ-263)."""
 
     naming_rules: list[dict]
     domain_prefix: bool
     domain_aliases: Mapping[str, str]
     source_conventions: Mapping[str, str | None]
+    columns_outside_relation: Container[tuple[int, str]]
 
     @classmethod
     def of(cls, inputs: Mapping[str, Any], sources: Mapping[str, Mapping[str, Any]]) -> RuleNaming:
@@ -148,13 +152,18 @@ class RuleNaming:  # REQ-1366, REQ-471, REQ-194
             source_conventions={
                 sid: row.get("gql_naming_convention") for sid, row in sources.items()
             },
+            columns_outside_relation=inputs["columns_outside_relation"],
         )
 
 
 #: An action's rule reads only its own relation (REQ-1366): it names no registered table, so no
 #: table's field name is ever made under it.
 _NO_REGISTRY = RuleNaming(
-    naming_rules=[], domain_prefix=False, domain_aliases={}, source_conventions={}
+    naming_rules=[],
+    domain_prefix=False,
+    domain_aliases={},
+    source_conventions={},
+    columns_outside_relation=frozenset(),
 )
 
 
@@ -269,7 +278,18 @@ class _Registry:
     ) -> _Registry:
         named = [_named(row, source_catalogs, naming) for row in registry]
         table_map, domain_names = rule_table_names(named, registry)
-        return cls(table_map, domain_names, {row["id"]: _table_from_row(row) for row in registry})
+        outside = naming.columns_outside_relation
+        tables = {
+            row["id"]: replace(
+                _table_from_row(row),
+                held=tuple(
+                    c["column_name"]
+                    for c in columns_held(row["id"], row.get("columns") or [], outside)
+                ),
+            )
+            for row in registry
+        }
+        return cls(table_map, domain_names, tables)
 
     def named(self, ref: exp.Table) -> tuple[set[int], tuple[str, str] | None]:
         return rule_table_named(ref, self.table_map, self.domain_names)
@@ -576,6 +596,10 @@ def _refused_where_applied(
         table = registry.resolve(ref)
         return None if table is None else set(table.stored)
 
+    def in_order(ref: exp.Table) -> tuple[str, ...] | None:
+        table = registry.resolve(ref)
+        return None if table is None else table.held
+
     def answers_of(ref: exp.Table) -> AnyCaseNames | None:
         table = registry.resolve(ref)
         return None if table is None else answering_names(table.stored, table.published)
@@ -593,6 +617,7 @@ def _refused_where_applied(
                 model_only_names(target.computed, target.parameters, target.published),
                 answers_of,
                 target.columns,
+                in_order,
             )
         except RuleNameUnanswered as refused:
             return str(refused)
