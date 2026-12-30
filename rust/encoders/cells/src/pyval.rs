@@ -60,6 +60,8 @@ pub enum Tz {
     Naive,
     /// `datetime.timezone(timedelta(seconds=...))`: a fixed offset, and `UTC`.
     Py(i32),
+    /// `zoneinfo.ZoneInfo("UTC")`, which JSON writes as `datetime.timezone.utc`, and Bolt by its name.
+    ZoneUtc,
     /// `zoneinfo.ZoneInfo(key)`: an IANA zone.
     Named(&'static str),
 }
@@ -157,7 +159,8 @@ impl<'a> P<'a> {
 const DATE_INF: i32 = i32::MAX;
 const TS_INF: i64 = i64::MAX;
 const TD_MAX_DAYS: i128 = 999_999_999;
-const DAY_US: i64 = 86_400_000_000;
+/// Microseconds in a day.
+pub const DAY_US: i64 = 86_400_000_000;
 /// Seconds from 1970 of 0001-01-01T00:00 and of 10000-01-01T00:00.
 const YEAR_1: i64 = -62_135_596_800;
 const YEAR_10000: i64 = 253_402_300_800;
@@ -750,6 +753,22 @@ fn list_of(c: &Reader, from: usize, to: usize) -> Res<P<'_>> {
 fn dec_of(c: i128, scale: i32) -> P<'static> {
     let mut b = itoa::Buffer::new();
     P::Dec(Dec { neg: c < 0, coef: Cow::Owned(b.format(c.unsigned_abs()).to_string()), exp: -scale })
+}
+
+/// Microseconds into its day of a time.
+pub fn clock_us(h: u8, m: u8, s: u8, us: u32) -> i64 {
+    ((h as i64 * 60 + m as i64) * 60 + s as i64) * 1_000_000 + us as i64
+}
+
+/// Days from 1970-01-01 of a proleptic Gregorian date.
+pub fn days(y: i64, m: u8, d: u8) -> i64 {
+    let (y, m, d) = (y - if m <= 2 { 1 } else { 0 }, m as i64, d as i64);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]
