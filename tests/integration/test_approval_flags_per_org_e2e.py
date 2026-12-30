@@ -231,7 +231,8 @@ class _Deployment:
     def _apply_to_acme(self, config: dict[str, Any]) -> None:
         """By carol, its org_admin: the model alone, and its sources' password as itself, since an
         org's member names no variable of the server's environment (REQ-1557)."""
-        model = {section: config[section] for section in ("sources", "domains", "naming", "tables")}
+        sections = ("sources", "domains", "naming", "tables", "roles")
+        model = {section: config[section] for section in sections}
         for source in model["sources"]:
             source["password"] = source_login.password()
         status, text = self.http(
