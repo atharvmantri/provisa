@@ -231,10 +231,11 @@ class TestCreateExtensions:
         outcome = create_extensions(_T(), "u", "d", ["parquet_fdw", "pg_analytics", "pg_duckdb"])
         assert outcome == {"parquet_fdw": None, "pg_analytics": None, "pg_duckdb": None}
         assert statements == [
-            'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"',
+            'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"; ALTER EXTENSION "parquet_fdw" UPDATE',
             'CREATE SCHEMA IF NOT EXISTS "analytics"; '
-            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "analytics" CASCADE',
-            'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"',
+            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "analytics" CASCADE; '
+            'ALTER EXTENSION "pg_analytics" UPDATE',
+            'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"; ALTER EXTENSION "pg_duckdb" UPDATE',
         ]
 
     def test_no_own_schema_takes_the_reserved_pg_prefix(self):
