@@ -68,7 +68,7 @@ def _table() -> dict[str, Any]:
         "table": "items",
         "columns": [
             column("id", "integer", is_primary_key=True),
-            column("sort_key", "varchar"),
+            column("code", "varchar"),
             column("region", "varchar"),
             column(
                 "email",
@@ -129,7 +129,7 @@ def _fill(boot: WorkerBoot, rows: int) -> None:
     with engine.connect() as conn:
         conn.execute(
             sa.text(
-                "CREATE TABLE public.items (id integer PRIMARY KEY, sort_key varchar, "
+                "CREATE TABLE public.items (id integer PRIMARY KEY, code varchar, "
                 "region varchar, email varchar, pad varchar)"
             )
         )
@@ -273,7 +273,7 @@ def export(pg: tuple[str, int], rows: int, *, copied: bool, limit: int, read: Re
         boot.start()
         boot.wait_all_ready(timeout=300)
         label = _label(boot)
-        fields = "n.id AS id, n.sort_key AS k, n.email AS email, n.pad AS pad"
+        fields = "n.id AS id, n.code AS k, n.email AS email, n.pad AS pad"
         # The model, the plan and (copied) the copy are there before anything is measured.
         read(boot, f"MATCH (n:{label}) WHERE n.id < 5 RETURN {fields}", lambda _b: None)
         spilled_before = _spilled_by_postgres(boot)
