@@ -200,6 +200,7 @@ def test_a_query_is_exported_whole_in_one_transaction(server, neo4j):
     status, said = _export(server, neo4j, _query("MATCH (n:Trips) RETURN n"))
     assert (status, said) == (200, {"imported": 1200, "errors": [], "kept_as_text": []})
     assert neo4j.paths == [
+        ("POST", "/db/neo4j/tx/commit"),  # the index each node is looked up by
         ("POST", "/db/neo4j/tx"),
         *[("POST", "/db/neo4j/tx/7")] * 3,
         ("POST", "/db/neo4j/tx/7/commit"),
@@ -226,6 +227,22 @@ def test_a_path_and_a_parameter(server, neo4j):
     asked = _query("MATCH p = (t:Trips)-[]->(:Orders) WHERE t.id = $id RETURN p", id=2)
     status, said = _export(server, neo4j, asked)
     assert (status, said["imported"]) == (200, 3), said
+
+
+@pytest.mark.parametrize(
+    "query", ["MATCH (n:Orders) RETURN n;", "// all\nMATCH (n:Orders) RETURN n"]
+)
+def test_a_query_is_read_as_the_page_wrote_it(server, neo4j, query):
+    status, said = _export(server, neo4j, _query(query))
+    assert status == 200, said
+    assert said["imported"] == 3
+
+
+def test_several_statements_export_nothing(server, neo4j):
+    asked = _query("MATCH (n:Orders) RETURN n; MATCH (n:Trips) RETURN n")
+    status, said = _export(server, neo4j, asked)
+    assert status == 400, said
+    assert neo4j.calls == []
 
 
 def test_the_script_holds_the_statements_the_server_is_sent(server, neo4j):

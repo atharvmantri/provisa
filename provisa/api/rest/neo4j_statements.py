@@ -346,9 +346,14 @@ def _matched(variable: str, table: str, ident: int | str) -> str:
 
 
 def statements(
-    nodes: Iterable[ExportedNode], edges: Iterable[ExportedEdge], types: ModelTypes
+    nodes: Iterable[ExportedNode],
+    edges: Iterable[ExportedEdge],
+    types: ModelTypes,
+    *,
+    many: bool = False,
 ) -> Statements:
-    """What writes ``nodes`` and ``edges`` to Neo4j."""
+    """What writes ``nodes`` and ``edges`` to Neo4j. ``many``: there may be more nodes than are
+    drawn, so each one's own lookup is by an index too, as a relationship's ends are."""
     kept: dict[KeptAsText, None] = {}
 
     def set_clause(
@@ -362,9 +367,12 @@ def statements(
             written.append(f"{quoted(name)}: {lit.text}")
         return f" SET {variable} += {{{', '.join(written)}}}" if written else ""
 
+    looked_up: set[str] = set()
     node_statements = []
     for n in nodes:  # REQ-714
         table, domain = _table_and_domain(n.tableLabel, n.label)
+        if many:
+            looked_up.add(table)
         labels = [name for name in dict.fromkeys((table, domain)) if name]
         named = "".join(f":{_name(name)}" for name in labels)
         given = "".join(f":{_name(name)}" for name in n.labels if name not in labels)
@@ -375,7 +383,6 @@ def statements(
         )
 
     edge_statements = []
-    looked_up: set[str] = set()
     for e in edges:  # REQ-716
         source, _ = _table_and_domain(e.startNodeLabel, e.startLabel)
         target, _ = _table_and_domain(e.endNodeLabel, e.endLabel)

@@ -384,7 +384,7 @@ async def neo4j_export_script(  # REQ-713
         graph = await gather(request, body, domains)
         if isinstance(graph, Response):
             return graph
-        written = statements(graph.nodes, graph.edges, graph.types)
+        written = statements(graph.nodes, graph.edges, graph.types, many=True)
     # Read whole by now: a refusal is answered before the first statement is written.
     return StreamingResponse(_script_answer(written), media_type="application/json")
 
@@ -406,7 +406,7 @@ async def neo4j_export(  # REQ-713
         graph = await gather(request, body, domains)
         if isinstance(graph, Response):
             return graph
-        return await send_whole(body, statements(graph.nodes, graph.edges, graph.types))
+        return await send_whole(body, statements(graph.nodes, graph.edges, graph.types, many=True))
 
 
 class _Neo4jRefused(Exception):
@@ -511,7 +511,7 @@ async def send_to_neo4j(body: Neo4jExportRequest, types: ModelTypes) -> JSONResp
             errors += _errors(_taken(await client.post("tx/commit", written.data)))
     except _Neo4jRefused as refused:
         return refused.response
-    return _import_answer(len(written.data) - len(errors), errors, _kept_as_text(written))
+    return _import_answer(len(written.data), errors, _kept_as_text(written))
 
 
 async def send_whole(server: Neo4jServer, written: Statements) -> JSONResponse:  # REQ-713
@@ -523,7 +523,8 @@ async def send_whole(server: Neo4jServer, written: Statements) -> JSONResponse: 
             await _write_whole(client, written.data)
     except _Neo4jRefused as refused:
         return refused.response
-    return _import_answer(len(written.data), unindexed, _kept_as_text(written))
+    # Every statement of the graph was imported: an index that could not be made is said beside it.
+    return _import_answer(len(written.data) + len(unindexed), unindexed, _kept_as_text(written))
 
 
 #: The transaction a server says it began, in the address it commits it at. Its number alone is
@@ -571,15 +572,16 @@ async def _undone(client: _Neo4jClient, transaction: str) -> None:
 
 
 def _import_answer(
-    imported: int, errors: list[str], kept_as_text: list[dict[str, str]]
+    statements: int, errors: list[str], kept_as_text: list[dict[str, str]]
 ) -> JSONResponse:
-    """How many statements were imported, and why each other one was not: told as a client is told
-    an error's text, in this 200 (REQ-2087); and what was written as text."""
+    """How many of ``statements`` were imported, and why each other one was not: told
+    as a client is told an error's text, in this 200 (REQ-2087); and what was written as
+    text."""
     from provisa.api.engine_error_names import client_value
 
     return JSONResponse(
         content={
-            "imported": imported,
+            "imported": statements - len(errors),
             "errors": client_value(errors),
             "kept_as_text": kept_as_text,
         }

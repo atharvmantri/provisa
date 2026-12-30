@@ -240,9 +240,13 @@ async def gather(
 
 async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
     from provisa.api.rest.registered_call import is_call
-    from provisa.cypher.parser import writes_in
+    from provisa.cypher.parser import split_cypher_statements, writes_in
 
-    if writes_in(asked.query):
+    # The one statement, less what ends or surrounds it, as the graph page's own run of it is
+    # split. Several are refused as /data/cypher refuses them: by the text as it was sent.
+    split = split_cypher_statements(asked.query)
+    query = split[0] if len(split) == 1 else asked.query
+    if writes_in(query):
         # Asked before anything runs: an export does not make a statement's changes again.
         raise ApiError(
             400,
@@ -250,10 +254,10 @@ async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
             "This statement changes data, and an export only reads. Export a query that reads "
             "what it wrote.",
         )
-    if is_call(asked.query, asked.params):
+    if is_call(query, asked.params):
         raise _no_graph()
     elements = _Elements()
-    await _take_answer(reader, asked.query, asked.params, elements.take)
+    await _take_answer(reader, query, asked.params, elements.take)
     return elements
 
 
