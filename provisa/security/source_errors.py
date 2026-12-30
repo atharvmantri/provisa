@@ -164,10 +164,10 @@ _REASONS = tuple(
         (r"no pg_hba\.conf entry", "no pg_hba.conf entry allows the connection"),
         (r"role \"[^\"\n]*\" does not exist", "the role does not exist"),
         (r"the database system is starting up", "the server is starting up"),
-        (r"connection refused", "connection refused"),
-        (r"connection reset", "connection reset"),
         (r"authentication failed|login failed|access denied", "authentication failed"),
         (r"too many (?:clients|connections)|connection slots are", "too many connections"),
+        (r"connection refused", "connection refused"),
+        (r"connection reset", "connection reset"),
         (
             r"could not translate host name|name or service not known|nodename nor servname"
             r"|name resolution",

@@ -355,6 +355,13 @@ def test_sparks_names_are_told_in_the_statements_order(order):
 # -- what an administrator is told of a connection ------------------------------------------------
 
 
+_NO_SERVER = (
+    'connection to server at "localhost" (::1), port 5432 failed: Connection refused\n'
+    "\tIs the server running on that host and accepting TCP/IP connections?\n"
+    'connection to server at "localhost" (127.0.0.1), port 5432 failed: '
+)
+
+
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
@@ -372,6 +379,13 @@ def test_sparks_names_are_told_in_the_statements_order(order):
             "connection failed: FATAL:  the database system is starting up",
             "the server is starting up",
         ),
+        # libpq writes every address it tried: what a server answered is told, not that another
+        # address had none.
+        (
+            f'{_NO_SERVER}FATAL:  password authentication failed for user "u"',
+            "authentication failed",
+        ),
+        (f"{_NO_SERVER}FATAL:  sorry, too many clients already", "too many connections"),
     ],
 )
 def test_an_administrator_is_told_why_a_connection_failed(text, reason):
