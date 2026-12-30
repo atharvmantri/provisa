@@ -251,13 +251,13 @@ def main(out: Path) -> int:
             con.execute(f"INSTALL {name} FROM {repo}")
             con.execute(f"LOAD {name}" + (f" FROM {repo}" if named else ""))
             row = con.execute(
-                "SELECT extension_name, loaded FROM duckdb_extensions() "
-                "WHERE extension_name = ? OR list_contains(aliases, ?)",
+                "SELECT extension_name FROM duckdb_extensions() "
+                "WHERE loaded AND (extension_name = ? OR list_contains(aliases, ?))",
                 [name, name],
             ).fetchone()
             if row:
                 real_name = row[0]
-            ok = bool(row and row[1])
+            ok = row is not None
         except Exception as e:  # noqa: BLE001
             ok = False
             if required:

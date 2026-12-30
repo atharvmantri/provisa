@@ -25,6 +25,7 @@ import sys
 import tarfile
 from pathlib import Path
 
+import duckdb
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -291,6 +292,38 @@ def test_an_anchor_keeps_the_key_of_the_build_staged_for_another_duckdb(tmp_path
         patched.restore_anchor(anchor, repositories)
     held = json.loads((repositories / patched.ANCHOR).read_text())
     assert held == {"name": "provisa", "url": "u", "public_keys": ["second", "first"]}
+
+
+def test_an_extension_duckdb_knows_under_the_same_name_is_seen_to_load(tmp_path):
+    """DuckDB 2.0.1 lists its own build of a name beside the ``provisa`` one, not installed and
+    first: the build that LOAD loaded is the one asked about."""
+    from provisa.federation import duckdb_extensions
+
+    patched = _patched()
+    raw_version, platform = duckdb_extensions.running_version_platform()
+    named = duckdb_extensions.extension_directory()
+    root = Path(named) if named else Path.home() / ".duckdb" / "extensions"
+    con = duckdb.connect()
+    listed = {
+        name for (name,) in con.execute("SELECT extension_name FROM duckdb_extensions()").fetchall()
+    }
+    con.close()
+    staged = [
+        p
+        for p in (root / raw_version / platform).glob("*.duckdb_extension")
+        if p.name.removesuffix(".duckdb_extension") in listed
+    ]
+    assert staged, f"no extension of DuckDB's own is staged in {root / raw_version / platform}"
+    own = min(staged, key=lambda p: p.stat().st_size)
+    build = tmp_path / own.name
+    build.write_bytes(own.read_bytes())
+    anchor = tmp_path / patched.ANCHOR
+    anchor.write_text(json.dumps(patched.sign_builds([build], "https://example.test")))
+    name = own.name.removesuffix(".duckdb_extension")
+    installed, info = patched.install(
+        name, build, anchor, tmp_path / "extensions", tmp_path / "repositories"
+    )
+    assert installed.is_file() and info.is_file()
 
 
 def _stager():
