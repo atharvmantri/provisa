@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
-# Canary: e9dc23b5-8d04-4204-89f5-05ac9d15547c
+# Canary: ca234ef2-2946-4f35-8c65-2d8e7d3949c6
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -263,6 +263,13 @@ async def copy_source_rules(
                     await table_repo.update_column_values(conn, table_id, name, changed)
     if not due:
         return
+    if declared is not None:
+        # REQ-2281: a file declares its entities with the views over them, and their hub and
+        # values tables hold what such a view reads. They are registered here as the build that
+        # follows the load registers them, so the rules are traced through them.
+        from provisa.entities.views import sync as sync_entity_views
+
+        await sync_entity_views(conn)
     own_rules = {t for t in now.ruled_alone if t in due or now.recorded(t)}
     copier = await _Copier.of(conn, due, own_rules)
     with one_reading(conn):  # every column of an entity's asks what feeds it
@@ -750,16 +757,20 @@ class _Copier:
     async def _golden_origins(self, table_id: int) -> dict[str, _Origin] | None:
         """The origins of an adopted golden record's columns (REQ-2281), each a value of its
         entity: its definition folds the values table, which holds every value of it in one
-        column. None for any other view, and for one whose definition is no longer the record's."""
+        column. None for any other view, for one whose definition is no longer the record's, and
+        for one whose entity is not in service, which has no table that holds its values."""
         from provisa.compiler.view_expand import parsed_view
         from provisa.entities import golden
         from provisa.entities.groundings import entity_sources
         from provisa.entities.served import HUB, VALUES, golden_table, view_of
+        from provisa.entities.store import list_entities
 
         row = self.rows[table_id]
         if row["golden_record"] is None:
             return None
         entity = row["golden_record"]["entity"]
+        if entity not in {e["name"] for e in await list_entities(self.conn)}:
+            return None
         names = self.columns[table_id]
         record = [
             c
