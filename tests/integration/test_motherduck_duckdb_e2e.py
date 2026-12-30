@@ -27,6 +27,7 @@ import pyarrow as pa
 import pytest
 
 from provisa.core.models import SourceType
+from tests.bound_statements import duck
 from tests.integration.motherduck_account import (
     endpoint_host,
     scratch_database,
@@ -147,7 +148,7 @@ def _motherduck(table: str, schema: str):
 def test_the_duckdb_engine_reads_a_motherduck_table_in_place(runtime):
     source = _motherduck("movies", "kaggle")
     runtime.attach_source(source)
-    rows = list(runtime.run_sync(f"SELECT count(*) FROM {runtime._phys_name(source)}").rows)
+    rows = list(runtime.run_sync(duck(f"SELECT count(*) FROM {runtime._phys_name(source)}")).rows)
     assert rows[0][0] > 0
 
 
@@ -161,7 +162,7 @@ def test_a_join_of_a_local_file_and_motherduck_is_one_statement_on_the_engine(ru
         f"SELECT r.name, count(*) FROM {runtime._phys_name(local)} r "
         f"CROSS JOIN (SELECT 1 FROM {runtime._phys_name(md)} LIMIT 3) m GROUP BY r.name ORDER BY 1"
     )
-    rows = list(runtime.run_sync(sql).rows)
+    rows = list(runtime.run_sync(duck(sql)).rows)
     assert rows == [("north", 3), ("south", 3)]
     plan = "\n".join(str(r[1]) for r in runtime._con.execute(f"EXPLAIN {sql}").fetchall())
     # MotherDuck plans the one statement: its operators carry where each part runs.

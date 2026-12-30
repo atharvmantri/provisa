@@ -23,6 +23,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests.bound_statements import duck
 from tests.integration.motherduck_account import scratch_database, token
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_warehouse]
@@ -65,11 +66,12 @@ def test_a_replica_lands_in_the_motherduck_store_and_is_read_there_in_place(scra
             "none",
             None,
         )
-        sql = 'SELECT id, region FROM mat_store."replicas"."orders" ORDER BY id'
-        rows = list(runtime.run_sync(sql).rows)
+        read = duck('SELECT id, region FROM mat_store."replicas"."orders" ORDER BY id')
+        rows = list(runtime.run_sync(read).rows)
         assert rows == [(1, "north"), (2, "south")]
         # In place: the statement names the store, no per-statement copy of it is made.
-        assert runtime._refresh_store_relations(sql) == sql  # noqa: SLF001
+        text, _, _ = runtime._prepared(read, deadline_s=None)  # noqa: SLF001
+        assert 'mat_store."replicas"."orders"' in text
     finally:
         runtime.close()
     # And it is MotherDuck's: another connection to the account reads what the engine landed.
