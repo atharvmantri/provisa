@@ -2887,7 +2887,7 @@ def _found_among(
     gov_ctx: GovernanceContext,
 ) -> tuple[_Relation, str, exp.Expr] | bool:  # pyright: ignore[reportPrivateImportUsage]
     """The column of ``items`` that ``col`` reads. True: one no governed relation holds. False:
-    none of them has it."""
+    none of them has it, or only in a letter case PostgreSQL does not read it in."""
     quoted = bool(col.this.quoted) if isinstance(col.this, exp.Identifier) else False
     qualifier = _folded(col.args.get("table"))
     exact: list[tuple[_Relation, str, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
@@ -2909,7 +2909,9 @@ def _found_among(
     for item in items:
         relation = _relation(item)
         if relation is None:
-            supplied = supplied or bool(_has_column(item, col.name))
+            supplied = supplied or (
+                bool(_has_column(item, col.name)) and _has_as_spelled(item, col) is not False
+            )
             continue
         out = relation.exposed(col.name, quoted, gov_ctx)
         if out is not None:
@@ -3293,6 +3295,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         return
     name = col.name.lower()
     scope = first
+    shown = {id(s.select): [id(i) for i in (*s.seen, *s.beside)] for s in _scopes(col)}
     while scope is not None:
         items = _items_shown(scope, col)
         if qualifier:
@@ -3307,7 +3310,11 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
                     )
                 return
         else:
-            if any(_may_supply(i, name) for i in items if _relation(i) is None):
+            # What a group in parentheses may supply, its own items do.
+            others = [i for i in items if _relation(i) is None and not _is_group(i)]
+            if id(scope) in shown:  # none joined after the condition ``col`` stands in
+                others = [i for i in others if id(i) in shown[id(scope)] or _stands_in(col, i)]
+            if any(_may_supply(i, name) for i in others):
                 return
             relations = [r for i in items if (r := _relation(i)) is not None]
             if any(_hides(r, col, gov_ctx) for r in relations):

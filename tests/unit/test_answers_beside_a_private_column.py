@@ -258,6 +258,23 @@ async def test_a_table_called_as_its_own_column_in_another_letter_case(engine, m
     assert await _read(engine, "SELECT a.id" + _FROM.replace("{c}", '"PAY"') + where) == [(7,)]
 
 
+_JOINED_LATER = (
+    "(SELECT 1 AS o) w JOIN (SELECT 1 AS o1) w1 ON (SELECT CAST({read} AS text)) LIKE '%aaa%' "
+    "{side} JOIN (SELECT 1 AS o, 'y' AS {name}) w2 ON true"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side", ["", "LEFT", "FULL"])
+@pytest.mark.parametrize("join", ["{j}", "(SELECT 1 AS p) z, ({j})"])
+@pytest.mark.parametrize("table, read", [('"C"', "c"), ("c", '"C"')])
+async def test_a_condition_reads_no_item_joined_after_it(engine, masked, table, read, join, side):  # noqa: F811
+    """Nor does it leave the name to an engine that finds the table in another letter case."""
+    given = join.format(j=_JOINED_LATER.format(read=read, side=side, name="c"))
+    with pytest.raises(PermissionError, match="V003"):
+        await _read(engine, f"SELECT (SELECT 1 FROM {given}) AS x{_FROM.replace('{c}', table)}")
+
+
 # --- a view's body, by the name of a column hidden from its reader -----------------------------------
 
 _LATER = "(SELECT 'y' AS title) y1 JOIN (SELECT 'y' AS title) y2 USING (title)"
@@ -278,6 +295,19 @@ _ON_BOTH = {
     "a renamed unnest": (
         "SELECT title FROM (SELECT unnest(ARRAY['own']) AS title, 2 AS p) z(q)",
         None,
+    ),
+    "a column of another letter case": (
+        "SELECT max(title) FROM (SELECT 'own' AS \"TITLE\") z",
+        None,
+    ),
+    "a listed column of another letter case": (
+        "SELECT max(title) FROM (VALUES ('own')) z(\"TITLE\")",
+        None,
+    ),
+    "an order by a column of another letter case": (
+        "SELECT v.n FROM (VALUES (1), (2)) v(n), (VALUES ('own')) z(\"TITLE\") "
+        "ORDER BY (SELECT length(title)) * v.n LIMIT 1",
+        1,
     ),
     "a series": ("SELECT max(title) FROM generate_series(1, 2) AS title", 2),
     "a numbered series": (
@@ -398,3 +428,16 @@ def test_a_column_hidden_from_the_reader_is_not_shown_of_a_nested_join(engine):
 def test_a_function_beside_the_table_of_the_hidden_column(engine, select, items, function):
     """The name may be the hidden column's, which has no value here."""
     assert _viewed(engine, select.format(i=items.format(f=function))) == [(None,)]
+
+
+def test_a_table_called_as_its_hidden_column(engine):
+    """Its name is the column's, whatever nearer item has one of another letter case."""
+    query = "SELECT max(CAST(title AS text)) FROM (SELECT 'own' AS \"TITLE\") z"
+    assert _viewed(engine, f"SELECT ({query}) AS a FROM s.dept title") == [(None,)]
+
+
+@pytest.mark.parametrize("side", ["", "LEFT", "FULL"])
+def test_a_view_s_condition_reads_no_item_joined_after_it(engine, side):
+    given = _JOINED_LATER.format(read='"TITLE"', side=side, name="title")
+    with pytest.raises(PermissionError, match="V003"):
+        _viewed(engine, f"SELECT (SELECT 1 FROM (SELECT 1 AS p) z, ({given})) AS a FROM s.dept x")
