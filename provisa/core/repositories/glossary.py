@@ -128,6 +128,19 @@ def _business(row: Any) -> str:
     return table_business_name(row.alias, row.table_name, view=row.view_sql is not None)
 
 
+def _class_name(row: Any) -> str:
+    """The name a registered-table row's Class is proposed from, the row selected with its
+    class_name beside what :func:`_business` reads: the name the table had before its alias was
+    first edited, or its business name where it never was. A SQL alias is no Class (REQ-2141), so
+    editing one gives the table none, changes none and takes none away."""
+    return _business(row) if row.class_name is None else row.class_name
+
+
+def _concept(row: Any) -> str:
+    """The concept that names a registered-table row's Class (:func:`_class_name`)."""
+    return table_concept(_class_name(row))
+
+
 async def _touch(conn: "Connection", *term_ids: int) -> None:
     """REQ-2259: a write that changes a term without updating its row -- its declared domains, an
     edge at either end -- records the time on each term it changed."""
@@ -451,6 +464,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     table = (
         await conn.execute_core(
             select(
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -473,7 +487,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     ).fetchall()
     if any(r.is_primary_key for r in rows):
         return None
-    context = _business(table)
+    context = _class_name(table)
     business = {r.column_name: r.alias or r.column_name for r in rows}
     declared = {r.column_name for r in rows if r.is_alternate_key}
     # REQ-1093: stored as UniqueConstraint.model_dump() -- {name, columns}.
@@ -663,6 +677,7 @@ async def _undeclared_references(
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -674,7 +689,7 @@ async def _undeclared_references(
     by_concept: dict[str, list[tuple[str, int]]] = {}
     concepts = set(wanted.values())
     for t in tables:
-        concept = table_concept(_business(t))
+        concept = _concept(t)
         if concept not in concepts:
             continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
@@ -836,6 +851,7 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
     row = (
         await conn.execute_core(
             select(
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -844,7 +860,7 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
     ).fetchone()
     if row is None:
         raise ValueError(f"table {table_id} is not registered")
-    return table_concept(_business(row))
+    return _concept(row)
 
 
 async def _table_domain(conn: "Connection", table_id: int) -> str:
@@ -996,6 +1012,7 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -1005,9 +1022,7 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
             )
         )
     ).fetchall()
-    return {
-        r.id for r in rows if table_concept(_business(r)) == concept and await table_key(conn, r.id)
-    }
+    return {r.id for r in rows if _concept(r) == concept and await table_key(conn, r.id)}
 
 
 async def _derive_class(conn: "Connection", table_id: int, concept: str, domain: str) -> int | None:
@@ -1353,7 +1368,7 @@ async def _sync_refs(
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await table_key(conn, table_id):
-            await _derive_class(conn, table_id, table_concept(table_context), domain)
+            await _derive_class(conn, table_id, await _concept_of(conn, table_id), domain)
     facts = await _key_facts(conn, table_id)
     targets = {**await _class_targets(conn, table_id, facts=facts), **lineage}
     soft = facts.soft
@@ -4438,6 +4453,7 @@ async def role_conflicts(conn: "Connection") -> dict:
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.view_sql,
                 *_TABLE_ADDRESS,
@@ -4455,7 +4471,7 @@ async def role_conflicts(conn: "Connection") -> dict:
     }
     tables = []
     for t in ungrounded:
-        concept = table_concept(_business(t))
+        concept = _concept(t)
         term_id = by_name.get(concept)
         if term_id is None:
             continue

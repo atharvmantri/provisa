@@ -87,6 +87,7 @@ def rebuilt(model, monkeypatch):
     state = appmod.state
     runtime_engine = SimpleNamespace(
         materialize_store_target=lambda org: ("store", "views"),
+        dialect="duckdb",
         engine=SimpleNamespace(catalog_qualified=True),  # REQ-1730: it names catalogs
     )
     monkeypatch.setattr(state, "mv_registry", MVRegistry(), raising=False)

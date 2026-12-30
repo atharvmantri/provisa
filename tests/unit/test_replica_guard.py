@@ -122,7 +122,13 @@ def test_the_duckdb_store_refuses_a_view_at_the_replicas_name():
 
 @pytest.mark.parametrize(
     "write",
-    ["persist", "apply_cdc", "upsert_arrow", "ensure_row_cache_table", "tombstone_row_cache"],
+    [
+        "persist",
+        "apply_cdc",
+        "replace_joined_rows",
+        "ensure_row_cache_table",
+        "tombstone_row_cache",
+    ],
 )
 def test_every_duckdb_store_writer_refuses_a_view_at_the_replicas_name(write):
     import duckdb
@@ -144,12 +150,16 @@ def test_every_duckdb_store_writer_refuses_a_view_at_the_replicas_name(write):
         "apply_cdc": lambda: sc.apply_cdc_duckdb_native(
             con, **target, columns=columns, pk_columns=["id"], events=[]
         ),
-        "upsert_arrow": lambda: sc.upsert_arrow_duckdb_native(
+        "replace_joined_rows": lambda: sc.replace_joined_rows_duckdb_native(
             con,
             **target,
             columns=columns,
             pk_columns=["id"],
+            by="id",
+            values=[9],
             data=pa.table({"id": [9], "amount": [0.0]}),
+            recorded=[],
+            fetched_at=None,
         ),
         "ensure_row_cache_table": lambda: sc.ensure_row_cache_table_duckdb_native(
             con, **target, columns=columns
