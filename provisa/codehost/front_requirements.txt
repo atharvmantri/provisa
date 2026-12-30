@@ -233,6 +233,6 @@ pyarrow==26.0.1 \
 pycparser==3.11 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' \
     --hash=sha256:51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80 \
     --hash=sha256:d875f09c3507d00e1aba0eecc6dcadc1352f30fff09dc6bff2f1c2935e97c2bc
-sqlglot==30.23.0 \
-    --hash=sha256:34b5b62fa4cbf042ee6b9e829236577b2f8db4538dd20007de2aa5383c92e845 \
-    --hash=sha256:b5a645722cb4c6b649e9131b94830d9df9a557e87be63713179d848320f2baa1
+sqlglot==30.29.0 \
+    --hash=sha256:16e47cc30c48bbf66bd24a680cb6edc2203d4ed4644acf84dd377109ecbe70fc \
+    --hash=sha256:67bef76a4cbd29607b8859c65c213f39c086246c35c96cb96140ca7f8e7515d1
