@@ -24,7 +24,7 @@ does not write -- a model relationship, several MERGE clauses of model nodes, or
 CREATE / ON MATCH SET of model nodes -- is the governed path's (provisa.cypher.merge_writer).
 """
 
-# Requirements: REQ-2176, REQ-883
+# Requirements: REQ-2176, REQ-883, REQ-665
 
 from __future__ import annotations
 
@@ -35,10 +35,18 @@ from typing import Any
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern, store
-from provisa.ephemeral.classify import classify_create, resolve
+from provisa.ephemeral.classify import End, classify_create, matched_end, of_model, resolve
 from provisa.ephemeral.labels import add_labels, refuse_classes
 from provisa.ephemeral.pattern import CreatePattern
-from provisa.ephemeral.write import Created, Read, RowIds, Write, write_rows
+from provisa.ephemeral.write import (
+    Created,
+    Read,
+    RowIds,
+    Write,
+    refuse_unwritable,
+    settled,
+    write_rows,
+)
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -283,7 +291,7 @@ async def merge_bound(
     from provisa.ephemeral.write import _identity
 
     graph = store.graph(session)
-    if _governed(statement, label_map, graph):
+    if await governed(statement, params, label_map, graph, read):
         return None
     keep = keep or ()
     m = merge_of(statement, keep)
@@ -462,10 +470,14 @@ async def _set_properties(
         )
 
 
-def _governed(statement: str, label_map: Any, graph: store.Graph) -> bool:
+async def governed(
+    statement: str, params: dict[str, Any], label_map: Any, graph: store.Graph, read: Read
+) -> bool:
     """Whether the statement's MERGE is the governed path's (REQ-2176, amended 2026-10-28): its
     patterns all model data, and a model relationship, more than one MERGE clause, or a property
-    ON CREATE / ON MATCH SET -- what the session layer does not write of model data."""
+    ON CREATE / ON MATCH SET -- what the session layer does not write of model data. One of a
+    model type between tables the model has it not between is the session's (REQ-665, amended
+    2026-12-29), and a statement with it beside model data is done a MERGE at a time."""
     from provisa.cypher.parser import parse_cypher_statement, has_write_clause
     from provisa.gql.ir import MergeClause
 
@@ -478,32 +490,54 @@ def _governed(statement: str, label_map: Any, graph: store.Graph) -> bool:
     at = ast.pipeline.index(merges[0])
     p = pattern.paths_pattern([m.pattern for m in merges], undirected=True)
     kind = classify_create(p, pattern.bound_by(ast.pipeline[:at]), label_map, graph)
-    if any(kind.rels_governed):
+    kind = await settled(p, kind, statement[: merges[0].start], params, label_map, graph, read)
+    if kind.governed and p.rels:
         return True
+    # Its model relationships are done a MERGE at a time: one no junction stores is refused now,
+    # before the MERGEs ahead of it write.
+    made = {p.nodes[c.index].variable: c.labels.models[0] for c in kind.created if c.governed}
+    bound = pattern.bound_by(ast.pipeline[:at])
+
+    def table(end: int) -> str | None:
+        node = p.nodes[end]
+        if node.variable in bound:
+            return matched_end(bound[node.variable], label_map, graph).label
+        if node.variable is not None:
+            return made[node.variable]
+        return next(c.labels.models[0] for c in kind.created if c.index == end)
+
+    refuse_unwritable(
+        {
+            (rel.rel_type, table(rel.source), table(rel.target))
+            for rel, is_governed in zip(p.rels, kind.rels_governed, strict=True)
+            if is_governed
+        },
+        label_map,
+    )
     sets_property = any(not i.labels for m in merges for i in m.on_create + m.on_match)
     return kind.governed and (len(merges) > 1 or sets_property)
 
 
 def _matchable(m: MergeOf, kind: Any, label_map: Any, graph: store.Graph) -> bool:
     """Whether anything can match the pattern: every label it names is the model's or carried in
-    the session, and every relationship type written in the session or the model's -- the
-    session's alone where an end is a node of its own, which no model relationship has."""
-    from provisa.ephemeral.classify import _model_type, of_session
+    the session, and every relationship type written in the session or the model's between two
+    nodes as its ends are matched (classify.of_model)."""
 
-    def own(i: int) -> bool:
+    def end(i: int) -> End:
         node = m.pattern.nodes[i]
         assert node.variable is not None  # merge_of names every one
         labels = {n.variable: tuple(n.labels) for n in reversed(m.pattern.nodes)} | m.bound
-        return of_session(labels[node.variable], label_map, graph)
+        return matched_end(labels[node.variable], label_map, graph)
+
+    def models(rel: pattern.RelSpec) -> bool:
+        source, target = end(rel.source), end(rel.target)
+        either = rel.undirected and of_model(label_map, rel.rel_type, target, source) is not False
+        return either or of_model(label_map, rel.rel_type, source, target) is not False
 
     for c in kind.created:
         if any(label not in graph.labels for label in c.labels.free):
             return False
-    return all(
-        rel.rel_type in graph.types
-        or (_model_type(label_map, rel.rel_type) and not (own(rel.source) or own(rel.target)))
-        for rel in m.pattern.rels
-    )
+    return all(rel.rel_type in graph.types or models(rel) for rel in m.pattern.rels)
 
 
 def _resolved(
