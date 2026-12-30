@@ -521,6 +521,7 @@ def _chosen(
         return set(source) | set(target), []
     # A table named by the target's own path for it is the one the source holds at another.
     moves = renames(source, target)
+    renamed = set(moves.values())
     named = {p if p in source else moves.get(p, p) for p in selection}
     for path in sorted(named):
         if path not in source and path not in target:
@@ -539,8 +540,10 @@ def _chosen(
         path = queue.pop()
         for needed in sorted(requirements(path, source[path], source)):
             # What the target already holds is not carried for the selection's sake: the selection
-            # said which objects to bring, and the target's own version of the rest stays.
-            if needed in target or needed in chosen or needed not in source:
+            # said which objects to bring, and the target's own version of the rest stays. A table it
+            # holds at another path is not held at this one, whatever is: its rename is carried.
+            held = needed in target and needed not in renamed
+            if held or needed in chosen or needed not in source:
                 continue
             chosen.add(needed)
             pulled_in.append(needed)

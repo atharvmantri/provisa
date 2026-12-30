@@ -31,6 +31,8 @@ from __future__ import annotations
 from collections.abc import Collection, Iterator, Mapping
 from typing import Any
 
+from cryptography.exceptions import InvalidTag
+
 from provisa.agents import contract as agent_layout
 from provisa.core.env_deploy import _domain_of, table_of
 from provisa.core.repositories.integrity import Said, TableNames, tables_in_sql
@@ -164,7 +166,7 @@ def _named_as_before(
             continue
         try:
             read = _read(merged[path], path)
-        except ValueError:
+        except (ValueError, InvalidTag):  # InvalidTag: a row filter another key encrypted
             problems.append(
                 f"{path!r} holds SQL that cannot be read, so whether it names a table this load "
                 "renames is unknown"

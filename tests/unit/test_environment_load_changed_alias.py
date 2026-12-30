@@ -29,10 +29,10 @@ from sqlalchemy import insert, select, update
 
 from provisa.api.admin import environments_router as er
 from provisa.api.errors import ApiError
-from provisa.core import env_files
+from provisa.core import env_approvals, env_files
 from provisa.core.env_conflicts import against_base
 from provisa.core.env_deploy import DeployError, deploy_tree, plan_deploy
-from provisa.core.env_merge import merged_tree, plan_merge
+from provisa.core.env_merge import merge_model, merged_tree, plan_merge
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import (
     data_product_tables,
@@ -255,8 +255,9 @@ async def test_what_only_prod_has_follows_a_merged_rename(moves):  # noqa: F811
     await _set(moves.dev, "orders", alias="Sales Order")
     await _load(moves, "merge")
 
+    # The edge is in ledger's file, which dev has without it, so the merge retires it (REQ-2248).
     [edge] = await _rows(moves.prod, relationships)
-    assert (edge["target_table_id"], edge["retired"]) == (ids["orders"], False)
+    assert (edge["target_table_id"], edge["retired"]) == (ids["orders"], True)
     [member] = await _rows(moves.prod, data_product_tables)
     assert member["table_id"] == ids["orders"]
     [placed] = await _rows(moves.prod, erd_layout_tables)
@@ -285,11 +286,10 @@ async def test_what_is_on_the_table_keeps_its_ids(moves):  # noqa: F811
 # -- what cannot follow refuses the load -------------------------------------------------------
 
 
-@pytest.mark.parametrize("door", ["merge", "approve"])
-async def test_a_view_only_prod_has_that_reads_the_old_name_refuses(moves, door):  # noqa: F811
+async def test_a_view_only_prod_has_that_reads_the_old_name_refuses(moves):  # noqa: F811
     await _set(moves.prod, "orders", alias="booked")
     await _view(moves.prod, "v_mine", "SELECT id FROM sales.booked")
-    await _refused(moves, door, "sales/tables/v_mine.yaml", "'booked'", "'orders'")
+    await _refused(moves, "merge", "sales/tables/v_mine.yaml", "'booked'", "pg.public.orders")
 
 
 @pytest.mark.parametrize("door", ["merge", "pull", "deploy", "undo", "redo"])
@@ -359,6 +359,21 @@ async def test_a_name_another_table_holds_refuses(moves, door):  # noqa: F811
     await _refused(moves, door, "sales/tables/booked.yaml", "pg.public.returns", "pg.public.orders")
 
 
+async def test_a_request_whose_load_is_refused_since_is_stale(moves):  # noqa: F811
+    """It is still listed, and approving it says why it cannot land."""
+    await _set(moves.prod, "orders", alias="booked")
+    asked = await env_approvals.request_merge(
+        moves.platform, moves.prod, ORG, source_env="dev", target_env="prod", requested_by="dev"
+    )
+    assert await env_approvals.effective_state(moves.prod, ORG, asked) == env_approvals.REQUESTED
+    await _view(moves.prod, "v_mine", "SELECT id FROM sales.booked")
+    assert await env_approvals.effective_state(moves.prod, ORG, asked) == env_approvals.STALE
+    request: Any = _request("materializer")
+    with pytest.raises(ApiError, match="v_mine") as refused:
+        await er.decide_merge_request(request, ORG, asked["id"], er.DecideBody(approve=True))
+    assert refused.value.code == "environments.tree_does_not_hold"
+
+
 async def test_a_plan_refuses_what_the_load_refuses(moves):  # noqa: F811
     await _set(moves.prod, "orders", alias="booked")
     await _view(moves.prod, "v_mine", "SELECT id FROM sales.booked")
@@ -401,6 +416,58 @@ async def test_a_merge_of_the_table_alone_renames_it(moves, named):  # noqa: F81
     await er.merge_into_environment(request, ORG, "prod", body)
     after = (await _registered(moves.prod))["orders"]
     assert (after["alias"], after["retired"]) == ("sold", False)
+
+
+async def _edge_to_orders(store: Any) -> None:
+    held = await _registered(store)
+    await _add(
+        store,
+        relationships,
+        id="ledger_orders",
+        source_table_id=held["ledger"]["id"],
+        target_table_id=held["orders"]["id"],
+        source_column="order_id",
+        target_column="id",
+        cardinality="many-to-one",
+        relation_kind="related",
+        alias="order",
+    )
+
+
+async def test_a_selection_that_refers_to_the_renamed_table_carries_the_rename(moves):  # noqa: F811
+    held = (await _registered(moves.prod))["orders"]["id"]
+    await _set(moves.dev, "orders", alias="sold")
+    await _edge_to_orders(moves.dev)
+    report = await merge_model(
+        moves.prod, ORG, "dev", None, selection=["finance/tables/ledger.yaml"]
+    )
+    assert report.pulled_in == ["sales/tables/sold.yaml"]
+    after = (await _registered(moves.prod))["orders"]
+    assert (after["id"], after["alias"]) == (held, "sold")
+    [edge] = await _rows(moves.prod, relationships)
+    assert edge["target_table_id"] == held
+
+
+async def test_a_selection_is_not_joined_to_another_table_at_the_path(moves):  # noqa: F811
+    """What the selection refers to has, in the target, the path of another table."""
+    await _set(moves.dev, "orders", alias="sold")
+    await _edge_to_orders(moves.dev)
+    await _table(moves.prod, "returns", alias="sold")
+    before = await moves.model()
+    with pytest.raises(DeployError, match="pg.public.returns"):
+        await merge_model(moves.prod, ORG, "dev", None, selection=["finance/tables/ledger.yaml"])
+    assert await moves.model() == before
+
+
+async def test_a_row_rule_in_postgresql_does_not_refuse_a_rename(moves):  # noqa: F811
+    """A rule is read as its save reads it."""
+    text = "region ~* '^e' AND owner = current_setting('provisa.user')::text"
+    await _add(
+        moves.prod, rls_rules, domain_id="finance", role_id="developer", filter_expr=_filter(text)
+    )
+    await _set(moves.dev, "orders", alias="sold")
+    await _load(moves, "merge")
+    assert (await _registered(moves.prod))["orders"]["alias"] == "sold"
 
 
 @pytest.mark.parametrize("change", [{"alias": "sold"}, {"domain_id": "finance"}])
