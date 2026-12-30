@@ -22,7 +22,7 @@ from tests.shipped_launch import HEALTHCHECK, REPO, worker_healthcheck_s
 
 #: uvicorn told to run several workers: by its option, or by the variable it reads. In
 #: backticks it is a comment naming the option.
-_STARTS = re.compile(r"""(?<!`)--workers["',]*\s+["']?(?:\$|[2-9])|"UVICORN_WORKERS":""")
+_STARTS = re.compile(r"""(?<!`)--workers["',]*[=\s]\s*["']?(?:\$|[2-9]|1\d)|"UVICORN_WORKERS":""")
 _LIMIT = re.compile(
     r"""(?:--timeout-worker-healthcheck|"UVICORN_TIMEOUT_WORKER_HEALTHCHECK":)["',]*\s+"?(\d+)"""
 )

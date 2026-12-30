@@ -45,8 +45,11 @@ services:
         # seconds, and every other connection of that worker is lost. A worker answers from a
         # Python thread, so not while one call holds the interpreter: a full garbage collection
         # held it for 5.2 s with a graph of 3,000,000 relationships in memory, more than uvicorn's
-        # default of 5 s. A worker that is stuck is replaced after this long. The other launches of
-        # several workers state the same value (tests/unit/test_worker_healthcheck_limit.py).
+        # default of 5 s. That pause grows with what the worker holds and with the machine's load:
+        # 120 leaves room for twenty times as much. It is no larger because a stuck worker is
+        # replaced only after this long, and the supervisor checks no other worker meanwhile. The
+        # other launches of several workers state the same value
+        # (tests/unit/test_worker_healthcheck_limit.py).
         "--timeout-worker-healthcheck",
         "120",
       ]
