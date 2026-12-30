@@ -128,6 +128,20 @@ class FileOutsideSourceGlob(ValueError):
         )
 
 
+class FilePatternOutsideSource(FileOutsideSourceGlob):
+    """A table's ``file_glob`` is not inside its source's own path (REQ-788). ``link`` is the
+    symbolic link of the source's folder it passes through, when that is why."""
+
+    def __init__(self, file_glob: str, link: str | None = None) -> None:
+        self.params = {"glob": file_glob}
+        why = f": {link!r} is a link that leads out of it" if link is not None else ""
+        ValueError.__init__(
+            self,
+            f"file pattern {file_glob!r} is not inside the source's path{why}; a table of the "
+            "source reads only files under that path",
+        )
+
+
 class SourceGlobMatchesNothing(ValueError):
     """A files source's path is a glob that matches no file (REQ-788)."""
 
@@ -189,6 +203,146 @@ def remote_fs(url: str, storage_options: StorageOptions) -> tuple[Any, str]:
     return fsspec.core.url_to_fs(transport_url(url), **(storage_options or {}))
 
 
+def inside_pattern(file_glob: str) -> str:
+    """``file_glob`` as a relative pattern with its ``.`` and ``..`` resolved: the one form it is
+    evaluated in, here and by the file adapter. A pattern that names a place of its own (from a
+    root, a drive or a scheme) or climbs out of the directory it is evaluated under raises
+    :class:`FilePatternOutsideSource`. It is read every way a reader may take it: percent-encoded
+    or decoded, with ``\\`` a separator."""
+    import posixpath
+    import re
+    from urllib.parse import unquote
+
+    form = file_glob
+    while True:
+        parts = [
+            ".." if part.rstrip(" ") == ".." else part
+            for part in form.replace("\\", "/").split("/")
+        ]
+        resolved = posixpath.normpath("/".join(parts))
+        if (
+            "::" in form
+            or "://" in form
+            or resolved.startswith("/")
+            or resolved.split("/", 1)[0] == ".."
+            or re.match("[A-Za-z]:", resolved)
+        ):
+            raise FilePatternOutsideSource(file_glob)
+        decoded = unquote(form)
+        if decoded == form:
+            return posixpath.normpath(file_glob)
+        form = decoded
+
+
+def pattern_base(source_path: str, storage_options: StorageOptions = None) -> str:
+    """The directory a table's ``file_glob`` is evaluated under: the directory before the source's
+    glob, the directory of the one file ``source_path`` names, else ``source_path`` itself."""
+    import os
+
+    if not source_path:
+        raise ValueError("the source names no path, so a file pattern has no files to match")
+    base, source_glob = split_source_path(source_path)
+    if source_glob is not None:
+        return base
+    if _is_uri(source_path):
+        if source_path.endswith("/"):
+            return source_path[:-1]
+        fs, path = remote_fs(source_path, storage_options)
+        return source_path.rsplit("/", 1)[0] if fs.isfile(path) else source_path
+    return os.path.dirname(source_path) if os.path.isfile(source_path) else source_path
+
+
+def _fixed_part(pattern: str) -> list[str]:
+    """The leading segments of ``pattern`` that hold no glob character."""
+    import glob as _glob
+    from itertools import takewhile
+
+    return list(takewhile(lambda part: not _glob.has_magic(part), pattern.split("/")))
+
+
+def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
+    """Every file ``pattern`` matches under the local directory ``base``, and the directory it
+    starts from, is inside ``base`` once its symbolic links are followed. The directory is
+    checked on its own and names starting with a dot are matched too: the file adapter lists the
+    directory whatever :mod:`glob` matches in it, and its ``*`` takes a leading dot."""
+    import glob as _glob
+    import os
+
+    root = os.path.normcase(os.path.realpath(base))
+    found = _glob.glob(pattern, root_dir=base, recursive=True, include_hidden=True)
+    for name in (os.path.join("", *_fixed_part(pattern)), *found):
+        path = os.path.join(base, name)
+        real = os.path.normcase(os.path.realpath(path))
+        if real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
+            raise FilePatternOutsideSource(file_glob, link=os.path.relpath(path, base))
+
+
+#: The transports whose folders may hold symbolic links, which their server follows.
+_LINK_TRANSPORTS = frozenset({"sftp", "ssh", "smb", "ftp"})
+
+
+def _require_remote_inside(
+    fs: Any, root: str, file_glob: str, pattern: str, files: Sequence[str]
+) -> None:
+    """Every path matched on a remote filesystem is one under ``root``, reached through no
+    symbolic link where the transport has them (``_LINK_TRANSPORTS``)."""
+    under = root.rstrip("/") + "/"
+    for path in files:
+        if not path.startswith(under):
+            raise FilePatternOutsideSource(file_glob)
+        try:
+            inside_pattern(path[len(under) :])
+        except FilePatternOutsideSource:
+            raise FilePatternOutsideSource(file_glob) from None
+    protocols = {fs.protocol} if isinstance(fs.protocol, str) else set(fs.protocol)
+    if not protocols & _LINK_TRANSPORTS:
+        return
+    listed: dict[str, dict[str, str]] = {}
+    for path in ("/".join([under[:-1], *_fixed_part(pattern)]), *files):
+        parts = path[len(under) :].split("/") if len(path) > len(under) else []
+        for depth, part in enumerate(parts):
+            parent = under + "/".join(parts[:depth])
+            if parent not in listed:
+                listed[parent] = {
+                    e["name"].rstrip("/").rsplit("/", 1)[-1]: e["type"]
+                    for e in fs.ls(parent.rstrip("/") or "/", detail=True)
+                }
+            kind = listed[parent].get(part)
+            if kind is None:
+                break  # nothing of that name: there is nothing below it to reach
+            if kind not in ("file", "directory"):
+                raise FilePatternOutsideSource(file_glob, link="/".join(parts[: depth + 1]))
+
+
+def _files_inside(base: str, file_glob: str, storage_options: StorageOptions) -> list[str]:
+    """The files ``file_glob`` matches under ``base``, each shown to be inside it."""
+    from fsspec.implementations.local import LocalFileSystem
+
+    pattern = inside_pattern(file_glob)
+    files = _glob_paths(base, pattern, storage_options)
+    if not _is_uri(base):
+        _require_no_link_out(base, file_glob, pattern)
+        return files
+    fs, root = remote_fs(base, storage_options)
+    if isinstance(fs, LocalFileSystem):
+        _require_no_link_out(root, file_glob, pattern)
+    else:
+        paths = [f.split("://", 1)[1] for f in files]
+        _require_remote_inside(fs, root, file_glob, pattern, paths)
+    return files
+
+
+def require_inside(source_path: str, file_glob: str) -> None:
+    """Raise :class:`FilePatternOutsideSource` when ``file_glob`` is not inside ``source_path``: by
+    its text for any source, and by its symbolic links for a local folder. No remote is listed."""
+    pattern = inside_pattern(file_glob)
+    if not _is_uri(source_path):
+        _require_no_link_out(pattern_base(source_path), file_glob, pattern)
+    elif source_path.startswith("file://"):
+        base = pattern_base(source_path)
+        _require_no_link_out(remote_fs(base, None)[1], file_glob, pattern)
+
+
 def _glob_paths(base: str, pattern: str, storage_options: StorageOptions = None) -> list[str]:
     """The files ``pattern`` matches under ``base``, sorted: :mod:`glob` for a local path,
     fsspec's own globbing for a URI. A directory is not a file of the match."""
@@ -226,22 +380,17 @@ def matched_files(
     source_path: str, file_glob: str, storage_options: StorageOptions = None
 ) -> list[str]:
     """The files a table's ``file_glob`` matches, sorted. ``file_glob`` is evaluated under the
-    source's directory: the directory of ``source_path`` when it names a file, the directory
-    before the glob when it is itself a glob, else ``source_path`` itself when it is a directory.
-    A local path uses :mod:`glob`; an fsspec URI (``s3://`` …) uses fsspec's own globbing.
+    source's directory (:func:`pattern_base`) and every file it matches is inside it: a pattern
+    that leaves it, by its own text (:func:`inside_pattern`) or through a symbolic link, is
+    refused by name (:class:`FilePatternOutsideSource`). A local path uses :mod:`glob`; an fsspec
+    URI (``s3://`` …) uses fsspec's own globbing.
 
     Under a globbed source a matched file the source's glob does not match is refused by name
     (:class:`FileOutsideSourceGlob`): the source's glob decides its files. An empty match is
     the caller's to act on and is not raised here."""
-    import os
-
-    base, source_glob = split_source_path(source_path)
-    if source_glob is None:
-        if _is_uri(source_path):
-            base = source_path[:-1] if source_path.endswith("/") else source_path.rsplit("/", 1)[0]
-        elif not os.path.isdir(source_path):
-            base = os.path.dirname(source_path)
-    files = _glob_paths(base, file_glob, storage_options)
+    base = pattern_base(source_path, storage_options)
+    files = _files_inside(base, file_glob, storage_options)
+    source_glob = split_source_path(source_path)[1]
     if source_glob is not None:
         allowed = set(_glob_paths(base, source_glob, storage_options))
         outside = next((f for f in files if f not in allowed), None)
@@ -394,15 +543,14 @@ def stat_matched_files(
 _COMPRESSED = (".gz", ".bz2", ".xz", ".zst")
 
 
-def relative_to_base(source_path: str, path: str) -> str:
-    """``path`` (one of :func:`matched_files`' results) relative to the directory a table's
-    ``file_glob`` is evaluated under, with ``/`` separators: what the glob itself names."""
+def relative_to_base(base: str, path: str) -> str:
+    """``path`` (one of :func:`matched_files`' results) relative to ``base``, the directory a
+    table's ``file_glob`` is evaluated under (:func:`pattern_base`), with ``/`` separators: what
+    the glob itself names."""
     import os
 
-    if "://" in source_path and not source_path.startswith("file://"):
-        base = source_path if source_path.endswith("/") else source_path.rsplit("/", 1)[0] + "/"
-        return path[len(base) :] if path.startswith(base) else path.rsplit("/", 1)[-1]
-    base = source_path if os.path.isdir(source_path) else os.path.dirname(source_path)
+    if _is_uri(base):
+        return path[len(base.rstrip("/")) + 1 :]
     return os.path.relpath(path, base).replace(os.sep, "/")
 
 

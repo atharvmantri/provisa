@@ -673,6 +673,7 @@ async def serve_registered_tables(state) -> None:
     # in the configuration file's tables.
     glob_specs = file_glob_specs([*config.tables, *state.tables])
     for source in _files_sources(state):
+        await _unbuild_outside_source(state, source, glob_specs.get(source.id, []))
         await _serve_glob_tables(state, source, glob_specs.get(source.id, []))
     for source in config.sources:
         if source.type.value not in SERVES_REGISTERED_TABLES:
@@ -706,6 +707,42 @@ def _files_sources(state) -> list:
         if sid not in configured and row["type"] == "files"
     ]
     return [*configured.values(), *created]
+
+
+async def _unbuild_outside_source(state, source, specs: list[dict]) -> None:
+    """REQ-788: a replica of a glob table whose pattern is not inside its source's path is no copy
+    of the table. A read of the table is refused by name where its server is started, but one
+    served from a replica never gets there, and a refresh that fails leaves the copy before it
+    answering (REQ-860). Its record is marked as holding no replica, so a read asks for a build,
+    which is refused, and a pattern put right is built anew."""
+    import asyncio
+
+    from provisa.core.secrets import resolve_secrets
+    from provisa.federation import replica_state
+    from provisa.file_source.files_glob import FilePatternOutsideSource, require_inside
+
+    if not specs:
+        return
+    path = resolve_secrets(source.path or "")
+    if not path:  # a source of mapping.storage_type names no path and takes no file pattern
+        return
+    refused: dict[str, FilePatternOutsideSource] = {}
+    for spec in specs:
+        try:
+            await asyncio.to_thread(require_inside, path, spec["file_glob"])
+        except FilePatternOutsideSource as exc:
+            refused[spec["name"]] = exc
+    if not refused or state.tenant_db is None:  # no tenant plane yet: nothing has been built
+        return
+    async with state.tenant_db.acquire() as conn:
+        for record in await replica_state.read_all(conn):
+            source_id, _schema, table_name = record.key[:3]
+            if source_id != source.id or table_name not in refused or not record.exists:
+                continue
+            await replica_state.unbuild(conn, record.key)
+            logging.getLogger(__name__).error(
+                "the replica of %s is not read: %s", ".".join(record.key), refused[table_name]
+            )
 
 
 async def _serve_glob_tables(state, source, specs: list[dict]) -> None:

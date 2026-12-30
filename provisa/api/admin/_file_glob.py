@@ -36,6 +36,7 @@ async def table_file_glob_refusal(conn: Any, model: Any) -> MutationResult | Non
     glob = getattr(model, "file_glob", None)
     if not glob:
         return None
+    from provisa.core import org_files
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
     from provisa.file_source.files_glob import (
@@ -60,7 +61,8 @@ async def table_file_glob_refusal(conn: Any, model: Any) -> MutationResult | Non
         from provisa.file_source.cloud_drive import drive_storage_options
 
         options = drive_storage_options(source)  # REQ-2280: a onedrive:// or gdrive:// sign-in
-        files = matched_files(resolve_secrets(source["path"] or ""), glob, options)
+        path = org_files.resolve_path(resolve_secrets(source["path"] or ""))
+        files = matched_files(path, glob, options)
         validate_glob_table(
             glob, files, lambda path: columns_of_file(path, storage_options=options)
         )
@@ -155,12 +157,15 @@ def file_glob_preview(
         columns_of_file,
         derive_glob,
         file_keys,
+        pattern_base,
         relative_to_base,
         table_key,
     )
 
+    base = pattern_base(source_path, storage_options)
+
     def rel(paths: list[str]) -> dict[str, str]:
-        return {relative_to_base(source_path, p): p for p in paths}
+        return {relative_to_base(base, p): p for p in paths}
 
     table_of: dict[str, str] = {}
     unmatched: list[str] = []
@@ -224,6 +229,7 @@ async def source_files_path(conn: Any, source_id: str) -> tuple[str, StorageOpti
     """A files source's path, its secrets resolved, and the storage options it is listed and
     read with (a onedrive:// or gdrive:// sign-in, REQ-2280); refused by name for any other
     source."""
+    from provisa.core import org_files
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
     from provisa.file_source.cloud_drive import drive_storage_options
@@ -233,4 +239,5 @@ async def source_files_path(conn: Any, source_id: str) -> tuple[str, StorageOpti
         raise ValueError(
             f"source {source_id!r}: files are combined into one table only on a files source"
         )
-    return resolve_secrets(source["path"] or ""), drive_storage_options(source)
+    path = org_files.resolve_path(resolve_secrets(source["path"] or ""))
+    return path, drive_storage_options(source)
