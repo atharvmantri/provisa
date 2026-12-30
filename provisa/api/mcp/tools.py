@@ -1124,7 +1124,9 @@ async def upsert_metric(  # REQ-1856
         async with _metrics_compiled(request, conn, saved={name}) as compiled:
             await metric_repo.upsert(conn, model.model_copy(update={"public": public}))
             await compiled.require(conn, saved={name})  # REQ-2438: refused, nothing is stored
-            regenerated = await regenerate_metric_views(conn, name)
+            regenerated = await regenerate_metric_views(
+                conn, name, identity=getattr(request.state, "identity", None)
+            )
     from provisa.api.admin.schema_helpers import _rebuild_schemas
 
     await _rebuild_schemas()
@@ -1166,8 +1168,16 @@ async def run_sql(
     redirect: bool = False,
     redirect_format: str | None = None,
     params: list | None = None,
+    live: bool = False,
+    answered: Callable[[Any, Any], None] | None = None,
 ) -> dict:
     """Route SQL through _govern_and_route under ``role`` and execute it.
+
+    ``answered``: told each statement's plan and result once it has run (``execute_sql_batch``):
+    the count of the rows a write changed is on its result (REQ-2471).
+
+    ``live`` (REQ-2471): read from the source itself, as a write is routed, never from a copy
+    (``core.read_live``): a read that cannot be is refused (``ReadNotLive``).
 
     ``params``: the values of the statement's ``$N`` placeholders, bound apart from the text
     (``execute_sql_batch``); a channel post's resolved parameters (REQ-2411).
@@ -1199,9 +1209,28 @@ async def run_sql(
         role=role,
     )
     # raises PermissionError / ValueError
-    result = await execute_sql_batch(
-        sql, role, state, deliver=delivery, buffered=True, params=params
-    )
+    if live:
+        from provisa.core.read_live import reading_live, refuse_a_copy
+
+        def told(plan: Any, result: Any) -> None:
+            refuse_a_copy(plan, result)
+            assert answered is not None
+            answered(plan, result)
+
+        with reading_live():
+            result = await execute_sql_batch(
+                sql,
+                role,
+                state,
+                deliver=delivery,
+                buffered=True,
+                params=params,
+                answered=refuse_a_copy if answered is None else told,
+            )
+    else:
+        result = await execute_sql_batch(
+            sql, role, state, deliver=delivery, buffered=True, params=params, answered=answered
+        )
     if result.redirect is not None:
         return {
             "columns": [],
@@ -1621,6 +1650,9 @@ async def _queue_mcp_proposal(
     payload["_proposed_via"] = "mcp"
     payload["_proposed_role"] = role
 
+    from provisa.api.admin.materialize_right import request_type_of
+
+    request_type = request_type_of(request_type, payload)  # REQ-2516: a view's is its own type
     pool = state.model_db
     assert pool is not None
     async with pool.acquire() as conn:
@@ -1714,6 +1746,13 @@ async def propose_source(
     )
 
 
+def _registering_right(table_input: Any) -> str:
+    """The right registering ``table_input`` asks: a view's is authoring views (REQ-1327)."""
+    from provisa.api.admin.materialize_right import is_view
+
+    return "create_view" if is_view(table_input) else "table_registration"
+
+
 async def propose_table(
     state: Any,
     role: str,
@@ -1724,7 +1763,7 @@ async def propose_table(
     requested_by: str | None = None,
 ) -> dict:  # REQ-1792, REQ-1799
     """Queue a table to register from an already-registered source, for a human to approve —
-    UNLESS `role` already carries `table_registration` and `request` is available, in which case
+    UNLESS `role` already carries `table_registration` (a view: `create_view`) and `request` is available, in which case
     this returns a `confirm_required` result instead of queuing (REQ-1799) — see propose_source.
 
     `table` is a TableInput-shaped dict (required: source_id, domain_id, schema_name, table_name,
@@ -1743,16 +1782,15 @@ async def propose_table(
 
     refuse_object(f"Table {table_input.table_name!r}", {table_input.domain_id})  # REQ-2465
 
-    if request is not None and _role_has_capability(
-        state, role, "table_registration", request=request
-    ):
+    right = _registering_right(table_input)
+    if request is not None and _role_has_capability(state, role, right, request=request):
         return {
             "status": "confirm_required",
-            "capability": "table_registration",
+            "capability": right,
             "table": table,
             "reason": reason,
-            "message": (
-                "Your role already holds table_registration. Ask the user whether to register "
+            "message": client_text(
+                f"Your role already holds {right}. Ask the user whether to register "
                 "this table now instead of queuing it for someone else to approve; if they say "
                 "yes, call register_table_now with this same table and reason."
             ),
@@ -1808,8 +1846,6 @@ async def register_table_now(
     after propose_table told the model to ask the user for confirmation first (REQ-1799); see
     create_source_now for the trust model and why the same GraphQL resolver is reused verbatim."""
     require_role(role, state)
-    if not _role_has_capability(state, role, "table_registration", request=request):
-        raise PermissionError(f"role {role!r} does not hold table_registration")
     from provisa.api.admin.schema_common import _rebuild_table_input
     from provisa.api.admin.schema_mutation import Mutation
 
@@ -1817,6 +1853,9 @@ async def register_table_now(
         table_input = _rebuild_table_input(dict(table))
     except TypeError as exc:
         raise ValueError(f"malformed table proposal: {exc}") from exc
+    right = _registering_right(table_input)
+    if not _role_has_capability(state, role, right, request=request):
+        raise PermissionError(f"role {role!r} does not hold {right}")
     if not reason or not reason.strip():
         raise ValueError("reason is required — say why this is being created")
 

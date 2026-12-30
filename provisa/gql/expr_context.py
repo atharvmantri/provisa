@@ -1168,6 +1168,29 @@ class TranslatorExprContext:
         held = self.property_type(exp.column(expr.obj.name), expr.name)
         return held is not None and held.lower() == "json"
 
+    def is_session_json(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a graph session's property held as JSON (REQ-2176), or a variable a
+        WITH binds to one: never a map, which a session stores none of, so what has parts there
+        is a point."""
+        from provisa.gql.expr_ast import Paren, Property
+        from provisa.gql.label_map import is_session_node
+        from provisa.gql.translator_union import union_labels
+
+        while isinstance(expr, Paren):
+            expr = expr.inner
+        if isinstance(expr, Variable):
+            return expr.name in self._t._session_json_vars and expr.name not in self._over
+        if not (isinstance(expr, Property) and isinstance(expr.obj, Variable)):
+            return False
+        if not self.is_json_property(expr):
+            return False
+        domain = self._t._domain_nodes.get(expr.obj.name)
+        if domain is not None:
+            labels = [self._t._lm.nodes[n] for n in union_labels(self._t._lm, domain)]
+            return all(is_session_node(nm) for nm in labels if expr.name in nm.properties)
+        nm = self._t._var_table.get(expr.obj.name, (None, None))[1]
+        return isinstance(nm, NodeMapping) and is_session_node(nm)
+
     def element_list_kind(self, expr: CypherExpr) -> str | None:
         return self._t._element_list_kind(expr)
 
@@ -1519,6 +1542,13 @@ class TranslatorExprContext:
         if args and isinstance(args[0], exp.Null):
             return exp.Null()  # nodes(null), length(null): null (openCypher)
         var = self._arg_var(args[0]) if args else None
+        if var is not None:
+            # A variable held under another name (a node a WITH carries as its rows) is lowered
+            # to that name, and says which variable it is.
+            var = args[0].meta.get(VARIABLE_OF, var)
+        elif args and args[0].meta.get(VARIABLE_OF) in self._t._union_columns:
+            # A node of a union of labels' rows, held as a WITH's columns: no one column is it.
+            var = args[0].meta[VARIABLE_OF]
         result = None
         if var is not None:
             result = self._graph_scalar_fn(name, var)
@@ -1537,8 +1567,7 @@ class TranslatorExprContext:
         ):
             # Of a node or relationship held as its JSON in a WITH's or an UNWIND's rows: the
             # properties it says.
-            held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
-            return held if name == "properties" else self._set_keys(held)
+            return self._properties_part(name, element)
         if result is None and name == "keys" and len(args) == 1:
             if element is not None and self._holds_json_map(element.name):
                 return _anon("JSON_KEYS", _anon("TO_JSON", args[0]))
@@ -1562,6 +1591,22 @@ class TranslatorExprContext:
         if result is None:
             raise NotImplementedError(f"graph function {name!r} unresolved for {var!r}")
         return result
+
+    def _properties_part(self, name: str, element: exp.Expression) -> exp.Expression:
+        """properties() or keys() of ``element``, a node or relationship held as its JSON."""
+        held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
+        return held if name == "properties" else self._set_keys(held)
+
+    def resolve_item_function(
+        self, name: str, item: exp.Expression, kind: str
+    ) -> exp.Expression | None:
+        if kind not in ("node", "rel"):
+            return None
+        if name in ("keys", "properties"):
+            return self._properties_part(name, item)
+        if name == ("labels" if kind == "node" else "type"):
+            return self._element_fn(name, item, known=True)
+        return None
 
     def resolve_node_id(
         self, name: str, var: str | None, lowered: exp.Expression
@@ -1638,8 +1683,10 @@ class TranslatorExprContext:
                 alias = t._var_table[var][0]
                 return model_labels(t._lm, nm, node_identity(alias, nm))
             # A node matched with no label: the label of the table its row is from.
-            if var in t._domain_nodes:
-                return exp.Array(value_constructor=False, expressions=[_col("__label", var)])
+            if var in t._domain_nodes or var in t._union_columns:
+                # Its union's row, or the WITH's carrying it.
+                held_in = t._var_table.get(var, (var, None))[0]
+                return exp.Array(value_constructor=False, expressions=[_col("__label", held_in)])
             if var in t._all_rels_node_vars:
                 # An end of a read of every relationship: the label its JSON names, none where it
                 # names none (a session node with no label).
@@ -1662,7 +1709,7 @@ class TranslatorExprContext:
                 )
             return None
         if name == "keys":
-            if nm is None and var in t._domain_nodes:
+            if nm is None and (var in t._domain_nodes or var in t._union_columns):
                 return self._union_keys(var)
             if nm is None and var in t._all_rels_node_vars:
                 # An end of a read of every relationship: those its value holds set.
@@ -1791,7 +1838,9 @@ class TranslatorExprContext:
         return _anon("JSON_EXTRACT", _col(NODE_COLUMN, alias), exp.Literal.string("$.properties"))
 
     def resolve_element_properties(self, name: str) -> exp.Expression | None:
-        if name in self._t._domain_nodes and self._t._var_table.get(name, (name, None))[1] is None:
+        t = self._t
+        of_union = name in t._domain_nodes or name in t._union_columns
+        if of_union and t._var_table.get(name, (name, None))[1] is None:
             return self._union_properties(name)
         if name in self._t._all_rels_rel_vars:
             # A relationship of a read of every relationship: its own properties, held beside
@@ -1994,7 +2043,7 @@ class TranslatorExprContext:
         alias, nm = info
         if nm is not None:
             return _col(LABELS_COLUMN, alias) if is_session_node(nm) else None
-        if var in self._t._labels_unions:
+        if LABELS_COLUMN in self._t._union_columns.get(var, ()):
             # Its union's row, or the WITH's carrying it.
             return _col(LABELS_COLUMN, alias)
         return None
@@ -2068,7 +2117,7 @@ class TranslatorExprContext:
                 row_label = _anon(
                     "JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label")
                 )
-            elif domain is not None and var is not None:
+            elif var is not None and (domain is not None or var in self._t._union_columns):
                 # Its union's row, or the WITH's carrying it.
                 row_label = _col("__label", info[0] if info else var)
             else:

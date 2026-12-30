@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from provisa.api.mcp.prompt_guide import CUT, about
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, about
 
 FIELDS = "visible fields"
 
@@ -88,9 +88,7 @@ PAGES: dict[str, PollyPage] = {
         "in /tables?table=<id>&profile=latest&profileView=terrain; review=constraints or "
         "review=classifications (with table: the review of its latest run's proposed constraints "
         "or suggested classifications); suggestions=<table id> (the product suggestions naming "
-        "that table)"
-        + about("registerTable", "registerEntity")
-        + ". + Model (tables-model-toggle) "
+        "that table)" + about(TABLE_EDITOR) + ". + Model (tables-model-toggle) "
         "opens the entity/fact form; "
         "its drop down (tables-model-menu) offers tables-model-entity-fact, tables-model-star "
         "and tables-model-vault, the Star Schema and Data Vault wizards, stepped with wizard-next "
@@ -157,7 +155,7 @@ PAGES: dict[str, PollyPage] = {
     "/notebook": PollyPage("Notebook tab", "state.cells, added unrun for the user to press Run"),
     "/science": PollyPage("redirects to /python"),
     "/explore": PollyPage(
-        "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
+        "the MCP explorer: a separate chat, not yours, in which an assistant answers with the governed "
         "MCP tools under the active role; the tool calls of its last answer are listed as badges, "
         "and a run_sql call's badge shows its statement and its explain"
         + about(EXPLORE)
@@ -165,7 +163,7 @@ PAGES: dict[str, PollyPage] = {
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
         "state.code" + CUT,
-        "state.mcpQuestion, a question for its agent, put in its input unsent: the user presses "
+        "state.mcpQuestion, a question for its assistant, put in its input unsent: the user presses "
         "Send, so tell them it waits there; state.mcpConnect true opens its Connect Claude "
         "Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "
@@ -204,7 +202,7 @@ PAGES: dict[str, PollyPage] = {
     "/commands": PollyPage(
         "commands. A system command (provisa.<name>, marked System) has a definition no one "
         "edits"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; a holder of table_registration changes the roles it is granted to with its "
         "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
         "and Use default roles returns it to the roles it ships granted to"
@@ -216,7 +214,7 @@ PAGES: dict[str, PollyPage] = {
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
         '({"password": "${secret:NAME}"}), and a secret field given in settings is '
-        "refused" + about("registerTable") + ". So are table edits: "
+        "refused" + about(TABLE_EDITOR) + ". So are table edits: "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
@@ -253,7 +251,7 @@ PAGES: dict[str, PollyPage] = {
         + CUT
         + ". A term "
         "that is an entity has term-open-entity, which opens its panel on /context/entities"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; "
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
@@ -376,6 +374,9 @@ PAGES: dict[str, PollyPage] = {
         "entity-record-sources, each source row matched to it entity-record-source-<row> with its "
         "system, table, key, values and what matched it (the match rule and score, the alias "
         "entity-record-alias or the MDM crosswalk row entity-record-reference); "
+        "entity-record-mentions, for a record named in scanned text, each mention the reader may "
+        "read with its table, column, text and score, and entity-record-text-handling to how such "
+        "names are handled (a record named in text alone has no source records and no lineage); "
         "entity-record-lineage, the graph from those rows through the hub to each golden record, "
         "each golden column opening its column lineage; entity-record-related, the records of "
         "other entities it is connected to, drawn as the instance graph described below; and "
@@ -384,14 +385,16 @@ PAGES: dict[str, PollyPage] = {
         "entity-record-problem says why a record cannot be shown. "
         "Overview (entity-tab-overview) "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
-        "survivorship, closed, owner), then Defined in (entity-defined): the library sections "
+        "survivorship, closed, owner; entity-definition-generated marks a definition generated with "
+        "the term until it is edited), then Defined in (entity-defined): the library sections "
         "that define the entity's term, read from its Defined tags, as entity-defined-<name> with "
         "each section entity-defined-<name>-<key>, entity-defined-<name>-empty when none does and "
         "entity-defined-<name>-error when they cannot be read. Sources (entity-tab-sources): "
         "entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
         "alias, authoritative key), attribute, or left out, and entity-hidden-groundings counting those in "
-        "domains the reader cannot read; entity-attributes, the attributes derived from the term "
+        "domains the reader cannot read; entity-text-source, shown when names found in scanned text "
+        "are records of the entity, with entity-text-handling to how they are handled; entity-attributes, the attributes derived from the term "
         "(the attribute columns of its Classes, none for a Property or a Concept), each "
         "entity-attribute-<attribute> with its survivorship rule and columns; entity-canonical, "
         "the canonical setting as the ordered list "
@@ -414,7 +417,7 @@ PAGES: dict[str, PollyPage] = {
         "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
         "entity-edge-relationship-<id> linking to the relationship that states it (none: "
         "entity-edges-empty)"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + ". A steward of the entity has entity-refresh-<name> and "
         "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
@@ -494,17 +497,20 @@ PAGES: dict[str, PollyPage] = {
         "becomes a row of; found-names-alias opens found-names-alias-form, whose "
         "found-names-alias-entity picks an entity or the names' own type and "
         "found-names-alias-row or found-names-alias-name the name they stand for "
-        "(found-names-apply saves either); found-names-keep makes each a row of its text entity; "
+        "(found-names-apply saves either); found-names-keep makes each a row of its type's entity; "
         "each is linked by the next scan. found-names-reject keeps each "
-        "from being added. found-names-hidden counts the names found in text the reader cannot "
+        "from being added. Where a term already has a type's name, the type's names wait and "
+        "found-names-choice-<type> asks a steward once which entity they are records of: "
+        "found-names-choice-term-<type> picks an existing term whose entity is not closed, or a new "
+        "separate term, and found-names-choice-save-<type> saves it. found-names-hidden counts the names found in text the reader cannot "
         "read, found-names-readonly says the stewards decide them, and found-names-problem shows "
         "a refusal. "
         "The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
         "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
-        "detects in prose is a built-in text entity of its own (person, organization, place, "
-        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
-        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "detects in prose (person, organization, place, product, group, event, work_of_art, law, "
+        "language), whose first name added makes a glossary term and entity of the type, one row "
+        "text-scan-type-<type> with "
         "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
         "place and product add by default) and the table-based entities it also resolves "
         "against, in order, text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "

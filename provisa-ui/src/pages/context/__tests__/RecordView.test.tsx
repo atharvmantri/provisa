@@ -88,6 +88,8 @@ const VIEW = {
 };
 
 const BOB: EntityRecord = {
+  mentions: [],
+  text_type: null,
   entity: "customer",
   hub_key: "k1",
   display_name: "Bob Martinez",
@@ -128,6 +130,7 @@ const BOB: EntityRecord = {
     name_withheld: false,
     views: [VIEW],
     hidden_count: 0,
+    request_domains: [],
     domains: [],
   },
   sources: [
@@ -393,6 +396,38 @@ describe("the golden record", () => {
     expect(screen.getByTestId("entity-record-unnamed")).toHaveTextContent(
       "a source you cannot read",
     );
+  });
+});
+
+// REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY)
+describe("the mentions of a record in text", () => {
+  const NOTE = { ...place("crm", 5, "visits", "note"), text: "Bob M. called", score: 0.91234 };
+
+  it("lists each with its table, column, text and score, and links to the type's handling", async () => {
+    await opened({ ...BOB, sources: [], text_type: "person", mentions: [NOTE] });
+    expect(linesOf("entity-record-mentions-table")).toEqual([
+      ["crm.visits", "note", "Bob M. called", "0.912"],
+    ]);
+    expect(screen.getByTestId("entity-record-text-handling")).toHaveAttribute(
+      "href",
+      "/context/entities?tab=settings",
+    );
+    // Its names were found in text alone: it has no source record.
+    expect(screen.queryByTestId("entity-record-sources")).toBeNull();
+    expect(screen.queryByTestId("entity-record-lineage")).toBeNull();
+  });
+
+  it("says a reader can read no text naming it", async () => {
+    await opened({ ...BOB, sources: [], text_type: "person" });
+    expect(screen.getByTestId("entity-record-mentions")).toHaveTextContent(
+      "No text you can read names this record.",
+    );
+  });
+
+  it("is not drawn for a record no text names", async () => {
+    await opened();
+    expect(screen.queryByTestId("entity-record-mentions")).toBeNull();
+    expect(screen.getByTestId("entity-record-sources")).toBeInTheDocument();
   });
 });
 

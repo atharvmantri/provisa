@@ -33,6 +33,8 @@ const PARTY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
@@ -79,7 +81,10 @@ for (const width of [1280, 1900]) {
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party/golden",
-      (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [], built: true } }),
+      (route) =>
+        route.fulfill({
+          json: { views: [], hidden_count: 0, domains: [], request_domains: [], built: true },
+        }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party",

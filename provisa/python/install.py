@@ -28,7 +28,9 @@ requirement. Every install has a virtual environment of its own (``<install>/.ve
 from the interpreter Provisa runs on, so the code sees none of that interpreter's packages; a
 lockfile is installed into it with no build of any package. The index addresses
 and credentials reach uv in the install's own environment only, never in a file; the install runs
-with a HOME of its own and none of the process's environment but its PATH. An index's certificate
+with a HOME of its own and none of the process's environment but its PATH. It runs in the
+code-source sandbox (:func:`provisa.codesource.install.confined_runner`), where no file outside the
+hashed copy and the toolchain is read. An index's certificate
 authority (REQ-2088) is trusted by the fetches through it and, through SSL_CERT_FILE naming a file
 in the install's own temporary directory, by uv.
 """
@@ -60,9 +62,9 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
-    run_command,
 )
 from provisa.core.package_registries import PYPI, Resolved
 from provisa.core.url_redaction import shown_address  # REQ-1575
@@ -221,8 +223,8 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     url = chosen["url"]
     if not url.startswith("https://"):
         url = base + url  # a relative link, beside the listing
-    same_host = index is not None and urlsplit(url).netloc == urlsplit(base).netloc
-    data = get(http, url, _auth_header(index.credential) if same_host and index else {}, ca_bundle)
+    signed = {} if index is None else _auth_header(index.credential)
+    data = get_answered(http, base, url, signed, ca_bundle)
     if hashlib.sha256(data).hexdigest() != expected:
         raise BundleRefused(
             "integrity_mismatch",
@@ -425,12 +427,18 @@ def install_commands(uv: Path, python: Path, root: Path, lock: Path) -> list[lis
     return [make, sync]
 
 
+def tools(uv: Path, python: Path) -> list[Path]:
+    """What uv's install reads of this server: uv itself, and the directory ``python`` (the
+    interpreter Provisa runs on) is installed under."""
+    return [Path(os.path.realpath(uv)), Path(os.path.realpath(python)).parent.parent]
+
+
 def _install(
     root: Path,
     uv: Path,
     python: Path,
     registries: Sequence[Resolved],
-    run: Runner,
+    run: Runner | None,
     scratch_in: Path,
 ) -> None:
     lock = lockfile(root)
@@ -464,6 +472,9 @@ def _install(
             if lock is None
             else install_commands(uv, python, root, lock)
         )
+        run = run or shared.confined_runner(
+            tools=tools(uv, python), registries=registries, write=[root, home]
+        )
         for argv in commands:
             run(argv, root, env)
 
@@ -479,11 +490,11 @@ def ensure_installed(
     bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
-    run: Runner = run_command,
+    run: Runner | None = None,
 ) -> Installed:
     """The source's code, installed and cached by content hash
     (:func:`provisa.codesource.install.ensure_installed`), with ``lockfile`` -- given beside the
-    code -- put into it first."""
+    code -- put into it first. ``run`` replaces the sandboxed run of uv (a test's)."""
     return shared.ensure_installed(
         source_id=source_id,
         runtime="python",

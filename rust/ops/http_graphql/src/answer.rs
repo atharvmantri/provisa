@@ -76,17 +76,17 @@ impl Inputs for Variables<'_, '_> {
 impl Adapter {
     /// Answers `request`, head and body, when its plan is kept: an answer of few rows whole, to be
     /// sent, and one of many as they are read, all but its end sent to `client` here. `dialled` is
-    /// the address the client at `from` reached.
+    /// the address the client at `from` reached, over `scheme`.
     pub async fn answer<C: Client>(
         &self,
         request: &[u8],
-        (from, dialled): (SocketAddr, SocketAddr),
+        (from, dialled, scheme): (SocketAddr, SocketAddr, &str),
         close: bool,
         client: &mut C,
     ) -> Outcome {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return self.pass(Why::Unpublished) };
-        let Some(ask) = Ask::read(request) else { return self.pass(Why::Unread) };
+        let Some(ask) = Ask::read(request).map(|ask| ask.over(scheme)) else { return self.pass(Why::Unread) };
         let answers = front.answers(&ask);
         let stopping = pin!(self.stopping.notified());
         let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
@@ -99,16 +99,14 @@ impl Adapter {
                 org,
                 line: front.access_log.then(|| LogLine {
                     client: from,
-                    method: if ask.body.sparql.is_some_and(|asked| asked.target.is_some()) { "GET" } else { "POST" },
-                    target: match ask.body.sparql.and_then(|asked| asked.target) {
-                        Some(query) => format!("{}?{query}", ask.surface.path()).into(),
-                        None => ask.surface.path().into(),
-                    },
+                    method: if ask.got { "GET" } else { "POST" },
+                    target: ask.target.into(),
                     status: 200,
                 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.headers.host.map(Into::into), ask.headers.agent.map(Into::into));
-                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
+                    let string = ask.target.split_once('?').map(|(_, string)| string.into());
+                    (tracer, Seen { client: from, dialled, host, agent, string, at, took: Duration::ZERO, reads, rows, cached })
                 }),
                 started,
             }),
@@ -486,12 +484,12 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
-    use ops_bind::{Bind, Binder, Coerce, Slot, Style, Template, Written};
+    use ops_bind::{Bind, Binder, Bound, Coerce, Slot, Style, Template, Written};
     use ops_pgexec::Cancelled;
     use ops_plans::{Destination, Epochs, ModelVersion, Room};
     use tokio::sync::mpsc;
 
-    use crate::core::{Cancel, Hold, Part, Recorder, Run, Started, Statements, Teller, Untold};
+    use crate::core::{Cancel, Hold, Part, Recorder, Run, Started, Statements, Teller, Texts, Untold};
     use crate::front::{Answers, Field, Org, Written as Pieces};
     use crate::rate::Rates;
 
@@ -540,14 +538,14 @@ mod tests {
     }
 
     impl Statements for Rows {
-        fn start(&self, _values: Vec<Value>, until: Instant) -> Option<Started> {
+        fn ready(self: Arc<Self>, _bound: Bound) -> Option<Ready> {
             let (give, parts) = mpsc::channel(2);
             let mut first = b"[".to_vec();
             first.resize(70_000, b' ');
             give.try_send(Part::Text(first, 2)).unwrap();
             let (warnings, joined) = (Vec::new(), Vec::new());
             give.try_send(Part::Done { text: b"1,2]".to_vec(), read: 2, rows: 2, warnings, joined }).unwrap();
-            Some(Started { parts, run: Box::new(Ended), taken_by: until })
+            Some(Box::new(move |asking| Some(Started { parts, run: Box::new(Ended), taken_by: asking.until }.reading())))
         }
 
         fn closed(&self) -> bool {
@@ -591,7 +589,7 @@ mod tests {
         let field = Field {
             open: (*b"\"a\":").into(),
             template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
-            run: Run::Python { statements: Arc::new(Rows), list: true },
+            run: Run { statements: Arc::new(Rows), encoder: Arc::new(Texts { list: true }) },
             cut_at: None,
             replicas: Vec::new(),
             recorder: recorder(),
@@ -631,7 +629,7 @@ mod tests {
 
         let mut client = Closing(audit.clone(), Vec::new());
         let at: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        let Outcome::Answer(answer) = adapter.answer(request.as_bytes(), (at, at), false, &mut client).await else {
+        let Outcome::Answer(answer) = adapter.answer(request.as_bytes(), (at, at, "http"), false, &mut client).await else {
             panic!("the adapter answered");
         };
         assert!(!client.1.is_empty(), "part of the answer was sent first");

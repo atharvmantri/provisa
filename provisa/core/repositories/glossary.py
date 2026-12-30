@@ -128,6 +128,19 @@ def _business(row: Any) -> str:
     return table_business_name(row.alias, row.table_name, view=row.view_sql is not None)
 
 
+def _class_name(row: Any) -> str:
+    """The name a registered-table row's Class is proposed from, the row selected with its
+    class_name beside what :func:`_business` reads: the name the table had before its alias was
+    first edited, or its business name where it never was. A SQL alias is no Class (REQ-2141), so
+    editing one gives the table none, changes none and takes none away."""
+    return _business(row) if row.class_name is None else row.class_name
+
+
+def _concept(row: Any) -> str:
+    """The concept that names a registered-table row's Class (:func:`_class_name`)."""
+    return table_concept(_class_name(row))
+
+
 async def _touch(conn: "Connection", *term_ids: int) -> None:
     """REQ-2259: a write that changes a term without updating its row -- its declared domains, an
     edge at either end -- records the time on each term it changed."""
@@ -451,6 +464,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     table = (
         await conn.execute_core(
             select(
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -473,7 +487,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     ).fetchall()
     if any(r.is_primary_key for r in rows):
         return None
-    context = _business(table)
+    context = _class_name(table)
     business = {r.column_name: r.alias or r.column_name for r in rows}
     declared = {r.column_name for r in rows if r.is_alternate_key}
     # REQ-1093: stored as UniqueConstraint.model_dump() -- {name, columns}.
@@ -663,6 +677,7 @@ async def _undeclared_references(
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -674,7 +689,7 @@ async def _undeclared_references(
     by_concept: dict[str, list[tuple[str, int]]] = {}
     concepts = set(wanted.values())
     for t in tables:
-        concept = table_concept(_business(t))
+        concept = _concept(t)
         if concept not in concepts:
             continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
@@ -836,6 +851,7 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
     row = (
         await conn.execute_core(
             select(
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -844,7 +860,7 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
     ).fetchone()
     if row is None:
         raise ValueError(f"table {table_id} is not registered")
-    return table_concept(_business(row))
+    return _concept(row)
 
 
 async def _table_domain(conn: "Connection", table_id: int) -> str:
@@ -996,6 +1012,7 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -1005,9 +1022,7 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
             )
         )
     ).fetchall()
-    return {
-        r.id for r in rows if table_concept(_business(r)) == concept and await table_key(conn, r.id)
-    }
+    return {r.id for r in rows if _concept(r) == concept and await table_key(conn, r.id)}
 
 
 async def _derive_class(conn: "Connection", table_id: int, concept: str, domain: str) -> int | None:
@@ -1353,7 +1368,7 @@ async def _sync_refs(
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await table_key(conn, table_id):
-            await _derive_class(conn, table_id, table_concept(table_context), domain)
+            await _derive_class(conn, table_id, await _concept_of(conn, table_id), domain)
     facts = await _key_facts(conn, table_id)
     targets = {**await _class_targets(conn, table_id, facts=facts), **lineage}
     soft = facts.soft
@@ -1638,6 +1653,7 @@ class _TermGraph:
         terms: dict[int, dict],
         edges: list[tuple[int, int, str]],
         metric_grounds: "dict[int, list[str]] | None" = None,
+        found_in_text: "frozenset[int]" = frozenset(),
     ):
         self.terms = terms
         self.edges = edges
@@ -1645,6 +1661,9 @@ class _TermGraph:
         # term, by name. They root the term for its grounding only, never its ``rooted`` flag:
         # the term is still a Concept (REQ-2141), and settling its refs is unchanged.
         self.metric_grounds = metric_grounds or {}
+        # REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): the terms whose entity holds names
+        # found in text, a source like any other. They root the term as a metric does.
+        self.found_in_text = found_in_text
 
     def remove(self, term_id: int) -> None:
         self.terms.pop(term_id, None)
@@ -1761,7 +1780,18 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
         terms,
         [(r.from_term_id, r.to_term_id, r.rel_type) for r in edge_rows],
         await metric_groundings_of(conn),
+        await _found_in_text(conn),
     )
+
+
+async def _found_in_text(conn: "Connection") -> frozenset[int]:
+    """The terms whose entity in service holds the names found in text of a type (REQ-2282)."""
+    from provisa.core.schema_org import entities
+
+    stmt = select(entities.c.term_id).where(
+        entities.c.text_type.is_not(None) & entities.c.retired.is_(False)
+    )
+    return frozenset(r.term_id for r in (await conn.execute_core(stmt)).fetchall())
 
 
 async def metric_groundings_of(conn: "Connection") -> dict[int, list[str]]:
@@ -1832,9 +1862,10 @@ async def _metric_table_refs(conn: "Connection") -> list[dict]:
 
 def _rooted(graph: _TermGraph) -> set[int]:
     """The terms holding data for grounding (REQ-1387): those holding a column, a value or a
-    table, and those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM)."""
+    table, those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM), and those whose
+    entity holds names found in text (REQ-2281, amended 2026-12-27, ONE KIND OF ENTITY)."""
     return {tid for tid, node in graph.terms.items() if node["rooted"]} | {
-        tid for tid in graph.metric_grounds if tid in graph.terms
+        tid for tid in (*graph.metric_grounds, *graph.found_in_text) if tid in graph.terms
     }
 
 
@@ -2849,16 +2880,20 @@ async def _mark_retired(
     from provisa.core.schema_org import entities
 
     in_service = (entities.c.term_id == term_id) & entities.c.retired.is_(False)
-    entity = (await conn.execute_core(select(entities.c.name).where(in_service))).fetchone()
+    entity = (
+        await conn.execute_core(select(entities.c.name, entities.c.text_type).where(in_service))
+    ).fetchone()
     if entity is not None:
         await conn.execute_core(
             update(entities)
             .where(in_service)
             .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
         )
-        from provisa.entities.store import resolve_no_longer_against
+        from provisa.entities.store import ignore_text_type, resolve_no_longer_against
 
         await resolve_no_longer_against(conn, entity.name, by=by)
+        if entity.text_type is not None:  # REQ-2282 (amended 2026-12-27, RETIRING)
+            await ignore_text_type(conn, entity.text_type, by=by)
     if successor is not None:
         await add_edge(conn, successor, term_id, "REPLACES")
     model_change.name(  # REQ-1524
@@ -2921,7 +2956,12 @@ async def retire_due(conn: "Connection", today: "date") -> list[int]:
     (REQ-2146). Returns the ids retired."""
     due = (
         await conn.execute_core(
-            select(glossary_terms.c.id, glossary_terms.c.name)
+            select(
+                glossary_terms.c.id,
+                glossary_terms.c.name,
+                glossary_terms.c.status_reason,
+                glossary_terms.c.status_by,
+            )
             .where(glossary_terms.c.deprecation_asserted & ~glossary_terms.c.retired)
             .where(glossary_terms.c.retire_on <= today)
         )
@@ -2935,17 +2975,7 @@ async def retire_due(conn: "Connection", today: "date") -> list[int]:
                 r.name,
             )
             continue
-        await conn.execute_core(
-            update(glossary_terms)
-            .where(glossary_terms.c.id == r.id)
-            .values(
-                retired=True,
-                approved=False,
-                deprecation_asserted=False,
-                status_at=func.now(),
-                changed_at=_now(),
-            )
-        )
+        await _mark_retired(conn, r.id, reason=r.status_reason, successor=None, by=r.status_by)
         retired.append(r.id)
     return retired
 
@@ -4423,6 +4453,7 @@ async def role_conflicts(conn: "Connection") -> dict:
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.view_sql,
                 *_TABLE_ADDRESS,
@@ -4440,7 +4471,7 @@ async def role_conflicts(conn: "Connection") -> dict:
     }
     tables = []
     for t in ungrounded:
-        concept = table_concept(_business(t))
+        concept = _concept(t)
         term_id = by_name.get(concept)
         if term_id is None:
             continue

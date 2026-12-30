@@ -22,12 +22,19 @@ import { useTranslation } from "react-i18next";
 import type { AgentValue, WidgetRows, WidgetSource } from "../../api/agents";
 import type { AgentResultValue } from "../../hooks/useMcpChat";
 import { RelativeTime } from "../RelativeTime";
-import { isNumber } from "../../pages/nl/answer";
+import { isNumber } from "../../pages/sql/sortGroup";
 import { ResultTable } from "../../pages/nl/ResultTable";
 import type { BlockProps } from "../../pages/agents/AgentBlocks";
 import { readable } from "../../pages/agents/agentPage";
 import { TypedValueInput } from "../../pages/agents/TypedValueInput";
-import { chartKept, boundValues, filtersOf, sourceOf, type PageFilter } from "./pageValues";
+import {
+  chartKept,
+  tableKept,
+  boundValues,
+  filtersOf,
+  sourceOf,
+  type PageFilter,
+} from "./pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "./RowsChart";
 import "./agentWidgets.css";
 
@@ -91,8 +98,11 @@ function OwnRowsCard({
   block,
   of,
   children,
-}: BlockProps & { children: (result: RowsResult) => ReactNode }) {
+}: BlockProps & {
+  children: (result: RowsResult, controls: HTMLElement | null) => ReactNode;
+}) {
   const { t } = useTranslation();
+  const [controls, setControls] = useState<HTMLElement | null>(null);
   const source = sourceOf(block)!;
   const { rows, refused } = useOwnRows({ block, of });
   const title = titleOf(block, source);
@@ -113,7 +123,7 @@ function OwnRowsCard({
       </Alert>
     );
   else if (rows === null) body = <Loader size="sm" data-testid={`${testId}-loading`} />;
-  else body = children(asResult(rows));
+  else body = children(asResult(rows), controls);
   return (
     <Paper
       component="section"
@@ -135,6 +145,7 @@ function OwnRowsCard({
             {t("agents.dataFrom")} <RelativeTime value={rows.at} />
           </Text>
         )}
+        <div ref={setControls} style={{ display: "contents" }} />
       </div>
       {body}
     </Paper>
@@ -144,9 +155,10 @@ function OwnRowsCard({
 export function OwnChart(props: BlockProps) {
   return (
     <OwnRowsCard {...props}>
-      {(r) => (
+      {(r, controls) => (
         <RowsChart
           result={r}
+          controls={controls}
           tableSwitch={props.block.parameters.table_switch === true}
           {...chartKept(props.of, props.block)}
         />
@@ -160,7 +172,11 @@ export function OwnTable(props: BlockProps) {
     <OwnRowsCard {...props}>
       {(r) => (
         <>
-          <ResultTable result={{ columns: r.columns, rows: r.value }} />
+          <ResultTable
+            result={{ columns: r.columns, rows: r.value }}
+            madeBy={r.made_by}
+            {...tableKept(props.of, props.block)}
+          />
           <PartOfRows result={r} />
         </>
       )}
@@ -256,6 +272,7 @@ function FilterField({
         options={filter.options}
         value={draft}
         required={bound}
+        saves={false}
         onChange={(next) => {
           setDraft(next);
           if (picked) commit(next);

@@ -161,6 +161,7 @@
     "grounding_grounded": "आधारित",
     "grounding_grounded_pending": "आधारित, ड्राफ़्ट के माध्यम से",
     "section_source": "स्रोत",
+    "section_sourceOf": "{{entity}} के स्रोत",
     "section_reference": "इस एंटिटी को संदर्भित करता है",
     "section_referenceMany": "किसी एंटिटी को संदर्भित करता है",
     "section_other": "अन्य",

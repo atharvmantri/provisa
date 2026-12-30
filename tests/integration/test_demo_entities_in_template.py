@@ -308,7 +308,7 @@ _PARTY_ROWS = " UNION ALL ".join(
     f"FROM {domain}.{domain}_entity_links AS l JOIN entities.party AS h ON h.hub_key = l.hub_key"
     for domain in ("pet_store", "shelter")
 )
-_STAFF = "MATCH (e:Shelter:EmployeeDirectory)-[r:IS_PARTY]->(p:Entities:Party)"
+_STAFF = "MATCH (e:Shelter:Employees)-[r:IS_PARTY]->(p:Entities:Party)"
 #: The rows that are the party's, not those a similar name only suggests.
 _RESOLVED = "WHERE r.rung <> 'probabilistic' AND s.rung <> 'probabilistic'"
 #: The questions the demo answers, each with who it finds.
@@ -328,8 +328,7 @@ _QUESTIONS = {
 
 
 def test_one_person_of_several_roles_is_one_party(default_demo):
-    """REQ-2475, on the running demo: its employees are read from its GraphQL server through the
-    view, its customers and vets from two SQLite files, and rows of one email are one party."""
+    """REQ-2475, on the running demo: its employees are read from its GraphQL server, its customers and vets from two SQLite files, and rows of one email are one party."""
 
     def asked(path: str, body: dict) -> httpx.Response:
         return httpx.post(
@@ -343,7 +342,7 @@ def test_one_person_of_several_roles_is_one_party(default_demo):
     while True:
         answered = asked("/data/sql", {"sql": _PARTY_ROWS})
         rows = answered.json()["data"]["sql"] if answered.status_code == 200 else []
-        if {"users", "vets", "employee_directory"} <= {r["held"] for r in rows}:
+        if {"users", "vets", "employees"} <= {r["held"] for r in rows}:
             break
         assert time.monotonic() - started < _AT_START_S, (
             answered.text,
@@ -351,11 +350,11 @@ def test_one_person_of_several_roles_is_one_party(default_demo):
         )
         time.sleep(2)
     for name, tables in (
-        ("Casey Okonkwo", {"users", "employee_directory"}),
+        ("Casey Okonkwo", {"users", "employees"}),
         ("Amara Osei", {"users", "vets"}),
-        ("Paulo Reyes", {"users", "vets", "employee_directory"}),
+        ("Paulo Reyes", {"users", "vets", "employees"}),
         ("Bob Martinez", {"users"}),
-        ("Robert Martinez", {"employee_directory"}),
+        ("Robert Martinez", {"employees"}),
     ):
         mine = [r for r in rows if r["shown"] == name and r["how"] != "fuzzy"]
         assert {r["held"] for r in mine} == tables, (name, mine)

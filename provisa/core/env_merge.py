@@ -51,6 +51,7 @@ from provisa.core.env_conflicts import Conflict
 from provisa.core.env_copy import TableDelta, _copy_settings
 from provisa.core.env_deploy import (
     AgentChangeRight,
+    MaterializeRight,
     PROJECTED,
     DeployDelta,
     _domain_id_of,
@@ -162,9 +163,11 @@ async def merge_model(
     removals: bool = False,
     selection: list[str] | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> MergeReport:
     """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all.
-    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465)."""
+    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465), and
+    ``view_right`` for the views it materializes there (REQ-2516)."""
     async with db.acquire() as conn, conn.transaction():
         return await _merge(
             conn,
@@ -175,6 +178,7 @@ async def merge_model(
             selection,
             apply=True,
             agent_right=agent_right,
+            view_right=view_right,
         )
 
 
@@ -188,6 +192,7 @@ async def _merge(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> MergeReport:
     src_schema = org_schema(org_id, source_env)
     dst_schema = org_schema(org_id, target_env)
@@ -223,6 +228,7 @@ async def _merge(
         _base(org_id, source_env, target_env),
         apply=apply,
         agent_right=agent_right,
+        view_right=view_right,
     )
     # The settings are the model's too, and a scoped merge carries the objects it named alone.
     settings = (

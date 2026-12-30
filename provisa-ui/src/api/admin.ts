@@ -2466,7 +2466,8 @@ export async function fetchApprovedJoins(): Promise<ApprovedJoin[]> {
 export type SqlJoinType = "inner" | "left" | "right" | "full";
 
 export interface SqlCanvasModel {
-  tables: { alias: string; tableId: number }[];
+  /** Tables of one ``group`` are joined to each other; ``unjoined``: no join ties it to the rest. */
+  tables: { alias: string; tableId: number; group: number; unjoined: boolean }[];
   joins: {
     fromAlias: string;
     fromColumn: string;
@@ -2478,7 +2479,12 @@ export interface SqlCanvasModel {
     joined: string;
     type: SqlJoinType | null;
   }[];
+  /** Each type the statement's joins have, once. */
+  joinTypes: SqlJoinType[];
   columns: { alias: string; column: string }[];
+  /** Each select item that is no plain column and reads one table alone, on that table's card:
+   * its name in the result (null when it has none), the columns it reads and its SQL. */
+  expressions: { alias: string; name: string | null; reads: string; sql: string }[];
   /** The aliases the select list reads with a star: no column of theirs is ticked. */
   star: string[];
   metric: { name: string; dimensions: string[] } | null;
@@ -2491,15 +2497,32 @@ export interface SqlCanvasModel {
 
 /** REQ-2429: one Canvas edit of the statement. */
 export type SqlCanvasEdit =
-  | { op: "addTable"; tableId: number }
+  | { op: "addTable"; tableId: number; type: SqlJoinType }
   | { op: "removeTable"; alias: string }
   | { op: "toggleColumn"; alias: string; column: string }
+  | { op: "removeExpression"; alias: string; sql: string }
   | {
-      op: "addJoin" | "removeJoin";
+      op: "removeJoin";
       fromAlias: string;
       fromColumn: string;
       toAlias: string;
       toColumn: string;
+    }
+  | {
+      op: "addJoin";
+      fromAlias: string;
+      fromColumn: string;
+      toAlias: string;
+      toColumn: string;
+      type: SqlJoinType;
+    }
+  // REQ-2506: every join's type at once; a route's new tables and joins.
+  | { op: "setJoinTypes"; type: SqlJoinType }
+  | {
+      op: "addRoute";
+      tables: { tableId: number; alias: string | null }[];
+      steps: Pick<TableRouteStep, "from" | "to" | "fromColumns" | "toColumns">[];
+      type: SqlJoinType;
     }
   | { op: "setJoinType"; alias: string; type: SqlJoinType }
   // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
@@ -2531,6 +2554,50 @@ export async function editSqlCanvas(
   });
   if (!resp.ok) throw new Error(await refusal(resp, "editSqlCanvas"));
   return (await resp.json()) as { sql: string; canvas: SqlCanvasModel };
+}
+
+/** One join of a route, between two of its tables by place. */
+export interface TableRouteStep {
+  from: number;
+  to: number;
+  fromColumns: string[];
+  toColumns: string[];
+  condition: string;
+  cardinality: "many-to-one" | "one-to-many" | "one-to-one";
+  relationships: string[];
+}
+
+/** REQ-1955: a way tables connect. ``asked`` is a table's place among the asked, null in between. */
+export interface TableRoute {
+  tables: { tableId: number; name: string; alias: string; asked: number | null }[];
+  steps: TableRouteStep[];
+}
+
+export interface TableRoutes {
+  routes: TableRoute[];
+  /** A bound cut the answer short: there may be routes it does not list. */
+  cut: boolean;
+  /** The most in-between tables a route is looked for with. */
+  maxBetween: number;
+}
+
+/** REQ-1955: how registered tables connect, fewest in-between tables first
+ * (GET /data/table-routes). Read from the model: no query runs. */
+export async function fetchTableRoutes(
+  ask: { tables: number[]; domains: string[] | null; joined: number[][] },
+  signal?: AbortSignal,
+): Promise<TableRoutes> {
+  const query = new URLSearchParams(ask.tables.map((id) => ["tables", String(id)]));
+  // No domain at all is said by one empty name: left out, every domain is meant.
+  if (ask.domains !== null)
+    (ask.domains.length === 0 ? [""] : ask.domains).forEach((d) => query.append("domains", d));
+  ask.joined.forEach((places) => query.append("joined", places.join(",")));
+  const resp = await fetch(`${API_BASE_RAW}/data/table-routes?${query.toString()}`, {
+    signal,
+    headers: { Accept: "application/json" },
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "fetchTableRoutes"));
+  return (await resp.json()) as TableRoutes;
 }
 
 /** The statements of a batch, as /data/sql splits it (a `;` in a string, a comment or a
@@ -2927,9 +2994,12 @@ export interface ScheduledTask {
   /** change | error | quarantine. */
   onEvent: string | null;
   webhookUrl: string | null;
-  kind: "webhook" | "sql" | "command";
+  kind: "webhook" | "sql" | "command" | "agent";
   sql: string | null;
   command: string | null;
+  /** The agent it starts, and the person it acts for (REQ-2471). */
+  agent: string | null;
+  person: string | null;
   role: string | null;
   enabled: boolean;
   lastRunAt: string | null;

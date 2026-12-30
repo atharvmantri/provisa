@@ -229,10 +229,14 @@
       "no_answer_in_time": "Il modello non ha risposto entro {{seconds}} secondi.",
       "empty_answer": "Il modello non ha restituito alcun testo."
     },
+    "config": {
+      "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
+    },
     "environments": {
       "in_use": "{{env}} è ancora riferito da {{count}} elemento/i. Rimuovi o modifica ciascuno, poi elimina di nuovo.",
       "owner_not_member": "{{user}} ha creato l'ambiente {{env}} ma non è membro di {{org}}; agire al suo interno come proprietario richiede l'appartenenza.",
-      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}} e non può agire su {{env}}."
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}} e non può agire su {{env}}.",
+      "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
@@ -337,7 +341,8 @@
       "org_id_sandbox_prefix": "Gli id di organizzazione che iniziano con {{prefix}} sono riservati alle sandbox demo.",
       "no_suspension": "Nessuna sospensione di questo tipo in questa organizzazione",
       "suspension_target": "Indica esattamente una sospensione da revocare: un token o una persona",
-      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}}; una modifica all'organizzazione ne richiede uno emesso per prod."
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}}; una modifica all'organizzazione ne richiede uno emesso per prod.",
+      "member_by_invitation": "Qui è possibile scegliere solo un membro della propria organizzazione. Invitare prima la persona a unirsi."
     },
     "platform": {
       "control_plane_role_required": "È richiesto un amministratore della piattaforma.",
@@ -611,7 +616,6 @@
       "domain_stewards_saved": "Steward del dominio '{{domain}}' salvati",
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
-      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "table_not_in_graphql": "{{table}} non è esposta nello schema GraphQL compilato di alcun ruolo",
       "table_not_in_cypher": "{{table}} non è esposta nello schema del grafo Cypher compilato",
       "relationship_column_not_registered": "La relazione '{{relationship}}' si unisce su una colonna non registrata nella tabella '{{table}}': {{columns}}. Registra prima la colonna nella tabella.",
@@ -633,7 +637,17 @@
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
       "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
-      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
+      "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia",
+      "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi",
+      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
+      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}",
+      "materialize_view_required": "Materializzare la vista {{view}} richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge: {{domains}}",
+      "metric_rewrites_materialized": "Modificare la metrica {{metric}} cambierebbe la query delle viste materializzate {{views}}, il che richiede il diritto 'materialize_view' in ogni dominio a cui appartengono o da cui leggono.",
+      "view_sql_from_entity": "L'SQL della vista '{{view}}' è generato dall'entità '{{entity}}': modifica l'entità o crea una tua vista che la legga",
+      "view_sql_from_entities": "L'SQL della vista '{{view}}' è generato dalle entità dell'organizzazione: modifica l'entità o crea una tua vista che la legga",
+      "view_sql_from_library": "L'SQL della vista '{{view}}' è generato dalla biblioteca di riferimento: modifica i suoi documenti o crea una tua vista che la legga",
+      "view_sql_from_metrics": "L'SQL della vista '{{view}}' è generato dalle sue metriche: modificale, cambia le metriche e le dimensioni che la compongono o crea una tua vista che la legga",
+      "golden_record_materialized": "La vista '{{view}}' contiene i golden record dell'entità '{{entity}}', quindi resta materializzata; rimuovi la vista per smettere di adottarli"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -724,7 +738,8 @@
       "no_fields_to_update": "Nessun campo da aggiornare",
       "self_role_change": "Un utente non può modificare il proprio ruolo. Chiedere a un altro amministratore.",
       "user_not_found": "Utente non trovato",
-      "username_taken": "L'utente '{{username}}' esiste già"
+      "username_taken": "L'utente '{{username}}' esiste già",
+      "account_beyond_org": "Questo account appartiene anche a un'altra organizzazione o possiede un diritto di piattaforma. Solo la persona stessa o un amministratore della piattaforma può modificarlo; puoi rimuoverlo dalla tua organizzazione."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -899,7 +914,7 @@
         "tag_wrong_kind": "Questo termine porta etichette ({{tags}}) che solo una proprietà passa alle sue colonne; è un {{role}}.",
         "retirement_blocked": "Questo termine doveva essere ritirato il {{retire_on}} ma ha ancora dati. Ritiratelo con un successore che li prenda.",
         "no_data": "Questo concetto in bozza non è collegato ad alcun termine che contenga dati.",
-        "approved_not_grounded": "Questo termine è approvato ma non raggiunge alcun dato, quindi nessun agente lo vede.",
+        "approved_not_grounded": "Questo termine è approvato ma non raggiunge alcun dato, quindi l'IA non lo vede.",
         "path_pending": "Ancorato · percorso in attesa di approvazione: raggiunge i dati solo tramite termini non ancora approvati.",
         "path_pending_approve": "Ancorato · percorso in attesa di approvazione: approvare {{approve}} lo ancora.",
         "antonym_value": "Il suo antonimo {{antonym}} è collegato a {{column}} = '{{antonym_value}}'. La colonna contiene esattamente {{values}} e nessun null su {{rows}} righe, quindi questo termine potrebbe essere {{column}} = '{{value}}'.",
@@ -1024,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} è fuori dal progetto caricato; un progetto legge solo i propri file.",
       "filter_value_refused": "{{value}} non può essere un valore in un filtro di autorizzazione: un valore è una stringa, un numero, true, false, null, un elenco di questi o una variabile di sessione.",
-      "filter_operator_refused": "{{operator}} non è un operatore con cui si possa convertire un filtro di autorizzazione."
+      "filter_operator_refused": "{{operator}} non è un operatore con cui si possa convertire un filtro di autorizzazione.",
+      "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
     },
     "relationship": {
       "name_taken": "Il nome '{{name}}' è già usato dalla relazione '{{held_by}}'. Assegnare un altro nome a questa.",
@@ -1154,7 +1170,10 @@
       "library_grounding_only": "Il termine {{term}} è ancorato solo a tabelle di libreria ({{tables}}): non contengono suoi record, quindi non può essere un'entità. Ancoralo prima a una tabella che contiene i suoi record.",
       "mdm_mapping_missing_column": "{{table}} non può essere una mappatura MDM: manca la colonna {{missing}}. La tabella canonica di crosswalk MDM ha le colonne {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} non può essere una mappatura MDM: per leggerla occorre indicare {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno."
+      "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno.",
+      "unknown_text_type": "{{type}} non è un tipo di nome trovato nel testo.",
+      "text_type_keyed": "L'entità {{entity}} ha una chiave: solo la sua fonte autorevole vi aggiunge righe.",
+      "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",
@@ -1197,11 +1216,15 @@
     "agents": {
       "database_unavailable": "Il control plane non è raggiungibile",
       "not_found": "Nessun agente di nome {{name}}",
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
       "invalid": "L'agente non è valido: {{reason}}",
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
-      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
+      "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
+      "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
+      "question_names_no_change": "Questa domanda non chiede alcuna modifica",
+      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui",
       "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
       "name_taken": "Non salvato: {{reason}}",
       "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",
@@ -1214,7 +1237,8 @@
       "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
       "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
       "widget_refused": "I dati di questo widget sono stati negati: {{reason}}",
-      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}"
+      "plan_not_fixed": "Il piano non può essere fissato: {{reason}}",
+      "command_outside_domains": "Non salvato: il comando {{command}} è nel dominio {{domain}}, che non è uno dei domini dell'agente. Aggiungi {{domain}} in Altri domini oppure rimuovi il comando."
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",
@@ -1243,7 +1267,12 @@
       "entity_closed": "L'entità {{entity}} è chiusa: solo le sue fonti autorevoli vi aggiungono righe.",
       "name_never_matches": "{{name}} non può mai corrispondere all'entità {{entity}}: lo impediscono le sue regole sui nomi o i nomi esclusi.",
       "alias_of_no_row": "{{name}} non è una riga a sé di {{entity}}, quindi nessun nome può esserne un alias.",
-      "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe."
+      "alias_of_other_type": "Solo un nome di {{entity}} può essere un alias di una delle sue righe.",
+      "type_ignored": "I nomi di tipo {{type}} vengono ignorati. Impostate prima il tipo su Aggiungi o Revisione.",
+      "type_undecided": "Esiste già un termine chiamato {{type}}. Scegliete prima l'entità per questo tipo.",
+      "term_not_offered": "Nessun termine in servizio che potete scegliere si chiama {{type}}.",
+      "separate_taken": "Esiste già un termine chiamato {{name}}.",
+      "bad_choice": "Scegliete un termine esistente, o uno separato, per un tipo di nome trovato nel testo."
     }
   }
 }

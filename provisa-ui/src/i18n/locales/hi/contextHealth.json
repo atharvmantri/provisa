@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "शब्द",
-    "termsAgentVisible": "एजेंटों को दिखाई देने वाले",
+    "termsAgentVisible": "AI को दिखाई देने वाले",
     "termsFromData": "स्वीकृत, डेटा तक पहुँचने वाले",
     "termsNoData": "स्वीकृत, किसी डेटा तक नहीं पहुँचने वाले",
     "termsDrafts": "समीक्षा में ड्राफ़्ट",

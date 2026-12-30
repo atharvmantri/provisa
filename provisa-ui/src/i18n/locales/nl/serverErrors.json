@@ -229,10 +229,14 @@
       "no_answer_in_time": "Het model gaf binnen {{seconds}} seconden geen antwoord.",
       "empty_answer": "Het model gaf geen tekst terug."
     },
+    "config": {
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
+    },
     "environments": {
       "in_use": "Naar {{env}} wordt nog verwezen door {{count}} item(s). Verwijder of wijzig elk daarvan en verwijder daarna opnieuw.",
       "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist.",
-      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}} en kan niet op {{env}} handelen."
+      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}} en kan niet op {{env}} handelen.",
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "De omgeving start op. Hij is over ongeveer vijf minuten klaar.",
@@ -337,7 +341,8 @@
       "org_id_sandbox_prefix": "Organisatie-id's die met {{prefix}} beginnen, zijn gereserveerd voor demo-sandboxes.",
       "no_suspension": "Geen zodanige opschorting in deze organisatie",
       "suspension_target": "Noem precies één op te heffen opschorting: een token of een persoon",
-      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}}; een wijziging aan de organisatie vraagt er een die voor prod is uitgegeven."
+      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}}; een wijziging aan de organisatie vraagt er een die voor prod is uitgegeven.",
+      "member_by_invitation": "Hier kan alleen een lid van uw organisatie worden gekozen. Nodig de persoon eerst uit om lid te worden."
     },
     "platform": {
       "control_plane_role_required": "Een platformbeheerder is vereist.",
@@ -611,7 +616,6 @@
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
       "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
-      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
@@ -633,7 +637,17 @@
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
       "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
-      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
+      "trigger_agent_required": "Trigger {{trigger}}: een agenttrigger noemt de agent die hij start",
+      "trigger_table_unread": "Trigger {{trigger}}: hij staat op {{table}}, die uw rol {{role}} niet leest. Een agenttrigger handelt als u, dus staat hij op een tabel die u leest",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
+      "materialize_view_required": "Voor het materialiseren van de view {{view}} is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest: {{domains}}",
+      "metric_rewrites_materialized": "Het wijzigen van de metriek {{metric}} zou de query van de gematerialiseerde views {{views}} wijzigen; daarvoor is het recht 'materialize_view' nodig in elk domein waartoe ze behoren of waaruit ze lezen.",
+      "view_sql_from_entity": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteit '{{entity}}': wijzig de entiteit of maak een eigen view die deze leest",
+      "view_sql_from_entities": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteiten van de organisatie: wijzig de entiteit of maak een eigen view die deze leest",
+      "view_sql_from_library": "De SQL van view '{{view}}' wordt gegenereerd uit de referentiebibliotheek: wijzig de documenten daarvan of maak een eigen view die deze leest",
+      "view_sql_from_metrics": "De SQL van view '{{view}}' wordt gegenereerd uit de metrieken: wijzig die, of kies andere metrieken en dimensies, of maak een eigen view die deze leest",
+      "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -724,7 +738,8 @@
       "no_fields_to_update": "Geen velden om bij te werken",
       "self_role_change": "Een gebruiker kan de eigen rol niet wijzigen. Vraag een andere beheerder.",
       "user_not_found": "Gebruiker niet gevonden",
-      "username_taken": "Gebruiker '{{username}}' bestaat al"
+      "username_taken": "Gebruiker '{{username}}' bestaat al",
+      "account_beyond_org": "Dit account hoort ook bij een andere organisatie of heeft een platformrecht. Alleen de persoon zelf of een platformbeheerder kan het wijzigen; u kunt het uit uw organisatie verwijderen."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -899,7 +914,7 @@
         "tag_wrong_kind": "Deze term draagt tags ({{tags}}) die alleen een eigenschap aan haar kolommen doorgeeft; het is een {{role}}.",
         "retirement_blocked": "Deze term zou op {{retire_on}} buiten gebruik gaan, maar heeft nog gegevens. Stel hem buiten gebruik met een opvolger die ze overneemt.",
         "no_data": "Dit ontwerpconcept is met geen enkele term verbonden die data bevat.",
-        "approved_not_grounded": "Deze term is goedgekeurd maar bereikt geen data, dus geen agent ziet hem.",
+        "approved_not_grounded": "Deze term is goedgekeurd maar bereikt geen data, dus AI ziet hem niet.",
         "path_pending": "Verankerd · pad wacht op goedkeuring: hij bereikt data alleen via termen die nog niet zijn goedgekeurd.",
         "path_pending_approve": "Verankerd · pad wacht op goedkeuring: goedkeuring van {{approve}} verankert hem.",
         "antonym_value": "Het antoniem {{antonym}} is gekoppeld aan {{column}} = '{{antonym_value}}'. De kolom bevat over {{rows}} rijen precies {{values}} en geen null, dus deze term kan {{column}} = '{{value}}' zijn.",
@@ -1024,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} ligt buiten het geüploade project; een project leest alleen zijn eigen bestanden.",
       "filter_value_refused": "{{value}} kan geen waarde in een machtigingsfilter zijn: een waarde is een tekenreeks, een getal, true, false, null, een lijst daarvan of een sessievariabele.",
-      "filter_operator_refused": "{{operator}} is geen operator waarmee een machtigingsfilter kan worden omgezet."
+      "filter_operator_refused": "{{operator}} is geen operator waarmee een machtigingsfilter kan worden omgezet.",
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     },
     "relationship": {
       "name_taken": "De naam '{{name}}' is al in gebruik door relatie '{{held_by}}'. Geef deze een andere naam.",
@@ -1154,7 +1170,10 @@
       "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat.",
       "mdm_mapping_missing_column": "{{table}} kan geen MDM-koppeling zijn: de kolom {{missing}} ontbreekt. De canonieke MDM-crosswalktabel heeft de kolommen {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} kan geen MDM-koppeling zijn: om te lezen moet {{parameters}} worden opgegeven.",
-      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering."
+      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering.",
+      "unknown_text_type": "{{type}} is geen type naam dat in tekst wordt gevonden.",
+      "text_type_keyed": "Entiteit {{entity}} heeft een sleutel: alleen de gezaghebbende bron voegt er rijen aan toe.",
+      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
@@ -1197,11 +1216,15 @@
     "agents": {
       "database_unavailable": "Het control plane is niet bereikbaar",
       "not_found": "Geen agent met de naam {{name}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
+      "no_question": "Hier wacht geen vraag van dien aard op u",
+      "question_names_no_change": "Deze vraag vraagt om geen wijziging",
+      "question_withheld": "Waar deze vraag over gaat wordt niet aan uw rol getoond, dus kan hij hier niet worden uitgevoerd",
       "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
       "name_taken": "Niet opgeslagen: {{reason}}",
       "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
@@ -1214,7 +1237,8 @@
       "no_source": "Blok {{at}} van de pagina van {{name}} leest geen rijen uit een eigen bron",
       "value_refused": "Een paginawaarde is geweigerd: {{reason}}",
       "widget_refused": "De gegevens van deze widget zijn geweigerd: {{reason}}",
-      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}"
+      "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}",
+      "command_outside_domains": "Niet opgeslagen: het commando {{command}} ligt in het domein {{domain}}, dat geen domein van de agent is. Voeg {{domain}} toe onder Andere domeinen of verwijder het commando."
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",
@@ -1243,7 +1267,12 @@
       "entity_closed": "Entiteit {{entity}} is gesloten: alleen de gezaghebbende bronnen voegen er rijen aan toe.",
       "name_never_matches": "{{name}} kan nooit overeenkomen met entiteit {{entity}}: de naamregels of uitgesloten namen verhinderen dat.",
       "alias_of_no_row": "{{name}} is geen eigen rij van {{entity}}, dus geen enkele naam kan er een alias van zijn.",
-      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn."
+      "alias_of_other_type": "Alleen een naam van {{entity}} kan een alias van een van de rijen zijn.",
+      "type_ignored": "Namen van type {{type}} worden genegeerd. Zet het type eerst op Toevoegen of Beoordelen.",
+      "type_undecided": "Er bestaat al een term met de naam {{type}}. Kies eerst de entiteit voor dit type.",
+      "term_not_offered": "Geen actieve term die u kunt kiezen heet {{type}}.",
+      "separate_taken": "Er bestaat al een term met de naam {{name}}.",
+      "bad_choice": "Kies een bestaande term, of een aparte, voor een type naam dat in tekst is gevonden."
     }
   }
 }

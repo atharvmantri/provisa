@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from provisa._encoders import http_graphql
 from provisa.api import kept_reads
 from provisa.api.http_graphql import SPARQL_MEDIA, begun, serving_for
-from provisa.api.http_sql import ObservedStatement, Read, cut_at, template_of
+from provisa.api.http_sql import ObservedStatement, Read, counted_as_asked, cut_at, template_of
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind
 
 if TYPE_CHECKING:
@@ -86,15 +86,7 @@ class ObservedSparql(ObservedStatement):
         self.media = SPARQL_MEDIA[at]
 
     def counted_as(self, plan: Any) -> str:
-        """As ``request_facts`` names the transport of a SPARQL request's statement."""
-        from provisa.otel_compat import request_transport
-
-        transport = request_transport()
-        if transport is not None:
-            return transport
-        if plan.audit is None:
-            raise kept_reads.Pythons("its statement is counted under no transport")
-        return plan.audit.surface
+        return counted_as_asked(plan)
 
     async def keep(self, raw_request: Request, state: Any, query: str, response: Any) -> None:
         """Keep the read just answered with ``response``, when another request of it is decided
@@ -178,7 +170,7 @@ class ObservedSparql(ObservedStatement):
         assert self.written_as is not None  # read() named it
         kept = http_graphql.Field.of_sparql(
             template_of(statement, slots),
-            plan.handles(state).get(plan.source_id).lender,
+            kept_reads.rows_run_of(plan, state),
             self.compiled.form,
             self.written_as,
             self.read_over.vocab.base,

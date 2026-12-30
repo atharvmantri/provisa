@@ -144,6 +144,7 @@ from provisa.api.admin.types import (
     TagType,
     OwnerFieldType,
     UserSummaryType,
+    ViewMetricsInput,
 )
 
 from provisa.api.admin.schema_helpers import (
@@ -975,7 +976,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
-        from provisa.api.admin import access_requests, improvement_requests
+        from provisa.api.admin import access_requests, improvement_requests, materialize_right
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -998,6 +999,14 @@ class Query:  # REQ-021, REQ-042
                 elif improvement_requests.is_improvement(r):  # REQ-2467
                     if await improvement_requests.may_decide(
                         cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif materialize_right.is_materialize(r):  # REQ-2516
+                    if (
+                        await materialize_right.decision_refusal(
+                            cast("Connection", conn), state, identity, r
+                        )
+                        is None
                     ):
                         decidable.add(r["id"])
                 elif r["request_type"] != rule.REQUEST_TYPE:
@@ -1027,11 +1036,43 @@ class Query:  # REQ-021, REQ-042
         ]
 
     @strawberry.field
+    async def materialize_view_becomes_request(  # REQ-2516
+        self,
+        info: StrawberryInfo,
+        domain_id: str,
+        view_sql: str | None = None,
+        view_metrics: ViewMetricsInput | None = None,
+        reads: list[str] | None = None,
+        table_id: int | None = None,
+    ) -> bool:
+        """Whether the caller's save of this materialized view would wait as a request, which the
+        view, entity, fact and code resolver forms say before it is made. ``reads``: the tables a
+        form that writes the view's SQL itself reads. ``table_id``: the view being changed."""
+        from provisa.api.admin.capabilities import _identity_from_info, require_right_in_domains
+        from provisa.api.admin.materialize_right import MAY_OPEN_A_VIEW_FORM, becomes_request
+        from provisa.api.app import state
+
+        # Those who open one of the forms: a code resolver's is create_relationship's.
+        require_right_in_domains(info, MAY_OPEN_A_VIEW_FORM, ())
+        async with (await _get_pool()).acquire() as conn:
+            return await becomes_request(
+                cast("Connection", conn),
+                _identity_from_info(info),
+                state,
+                domain_id=domain_id,
+                view_sql=view_sql,
+                view_metrics=view_metrics,
+                reads=reads or [],
+                table_id=table_id,
+            )
+
+    @strawberry.field
     def hold_on_failing_checks_source(self, info: StrawberryInfo) -> str:  # REQ-2133
         """The built-in preflight a materialized view's Hold on failing checks option applies, as a
         steward may copy it into the view's own preflight. Read on the view's edit form, gated as
-        that form's other reads are."""
-        require_capability(info, "table_registration")
+        that form's other reads are: by table registration, or by authoring views (REQ-1327)."""
+        if not has_capability(info, "create_view"):
+            require_capability(info, "table_registration")
         from provisa.mv.hold_checks import SOURCE
 
         return SOURCE
@@ -1535,11 +1576,15 @@ class Query:  # REQ-021, REQ-042
         through its source) is left out; ``include_withdrawn`` lists it, marked withdrawn, to a
         caller who may preview it (table registration reaching its domain)."""
         with _stage(_tracer, "admin.schema_introspect"):
-            from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+            from provisa.api.admin.capabilities import (
+                _identity_from_info,
+                _resolved_capabilities,
+                no_rights_asked,
+            )
             from provisa.api.app import state as _state
 
             identity = _identity_from_info(info)
-            if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+            if no_rights_asked(info):
                 user_can_deploy = True  # dev mode — no auth, allow all
             else:
                 caps = _resolved_capabilities(identity, _state)
@@ -2899,6 +2944,8 @@ class Query:  # REQ-021, REQ-042
                     kind=row["kind"],  # REQ-1003
                     sql=row["sql"],
                     command=row["command"],
+                    agent=row["agent"],
+                    person=row["person"],
                     role=row["role"],
                     enabled=row["enabled"],
                     last_run_at=run["ran_at"].isoformat() if run is not None else None,

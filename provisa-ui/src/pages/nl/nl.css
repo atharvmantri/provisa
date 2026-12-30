@@ -80,3 +80,11 @@
   max-height: 28rem;
   overflow: auto;
 }
+/* An answer's table: its header is one line, as tall as the commands that float over it. */
+.nl-table thead th {
+  height: var(--hover-bar-line);
+  vertical-align: middle;
+}
+.nl-table .sql-results-table .th-label {
+  padding-block: 0;
+}

@@ -15,6 +15,7 @@ const _INTERNAL_NODE_PROPS = new Set([
   "degIn",
   "degOut",
   "degTotal",
+  "componentNo",
   "scl1",
   "scl2",
   "scl3",

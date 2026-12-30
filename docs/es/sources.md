@@ -386,7 +386,9 @@ Una carpeta compartida sin cifrado debe montarse con bloqueos que lleguen a todo
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Cualquier origen `files` también puede declarar un `crawl` en su mapping, con los mismos ajustes que se listan en [Wikipedia](#wikipedia): el origen lee entonces primero páginas web y deja cada tabla de datos HTML y cada archivo de datos enlazado en su directorio como una tabla.
+Cualquier origen `files` también puede declarar un `crawl` en su mapping, con los mismos ajustes que se listan en [Wikipedia](#wikipedia): el origen lee entonces primero páginas web y deja cada tabla de datos HTML y cada archivo CSV, TSV, Excel, JSON, DOCX o PPTX enlazado en su directorio como una tabla. Un rastreo no deja archivos Parquet. Descargue el archivo y regístrelo como un origen `parquet`.
+
+Un origen `files` no lee un archivo Parquet con una columna comprimida con Brotli, y tampoco lo hacen los orígenes `files` y `parquet` del motor Trino. El origen se rechaza indicando el archivo y la columna, y también se rechaza aquel cuyos archivos Parquet Provisa no puede abrir para comprobarlos. Escriba el archivo con zstd o snappy, o regístrelo como un origen `parquet` en el motor DuckDB.
 
 #### Libros de Excel {: #excel-workbooks }
 
@@ -618,7 +620,7 @@ Después registre las tablas que quiera en la pantalla normal Register Table. Ca
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia rastrea las páginas que usted indica. Cada tabla de datos de una página, y cada archivo CSV, TSV, Excel, JSON o Parquet enlazado, se convierte en una tabla del origen. Como Kaggle, se registra como un origen `files` con un `crawl` en su mapping. Agregarlo no registra nada: un steward registra las tablas deseadas mediante la pantalla normal de Register Table.
+Wikipedia rastrea las páginas que usted indica. Cada tabla de datos de una página, y cada archivo CSV, TSV, Excel o JSON enlazado, se convierte en una tabla del origen. Como Kaggle, se registra como un origen `files` con un `crawl` en su mapping. Agregarlo no registra nada: un steward registra las tablas deseadas mediante la pantalla normal de Register Table.
 
 **Campos de configuración.**
 
@@ -663,7 +665,7 @@ Solo las tablas que los editores marcan como tablas de datos (`table.wikitable`)
 | `generate_tables_from_html` | sin definir | Si las tablas HTML se convierten en tablas |
 | `html_table_min_rows` | `2` | Mínimo de filas de una tabla |
 | `html_table_max_rows` | sin definir | Máximo de filas de una tabla |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Tipos de archivo enlazados que se convierten en tablas |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Tipos de archivo enlazados que se convierten en tablas |
 | `html_cache_ttl` | `1 days` | Cuánto tiempo se conserva un rastreo |
 | `max_html_size` | sin definir | Página más grande que se lee, por ejemplo `10MB` |
 | `max_data_file_size` | sin definir | Archivo de datos más grande que se lee, por ejemplo `100MB` |
@@ -1887,7 +1889,7 @@ Las consultas Cypher deben usar accesos a propiedades en la cláusula `RETURN` (
 
 Declare un origen `neo4j` y sus tablas en YAML. Cada tabla requiere un `query_template` (el Cypher que produce sus filas) y columnas tipadas. La clave `query_template` no es válida bajo ningún otro tipo de origen.
 
-Un origen requiere `host`, `port` y `database`. Las filas se obtienen enviando un POST con `{"statements": [{"statement": <cypher>}]}` a `/db/<database>/tx/commit` (la API de transacciones HTTP de Neo4j). Una respuesta con una lista `errors` no vacía se trata como una consulta fallida, no como un resultado vacío.
+Un origen requiere `host`, `port` y `database`. Establezca `federation_hints: {use_https: "true"}` para acceder a él por HTTPS; si se omite, las solicitudes y las credenciales que llevan viajan por http sin cifrar. Las filas se obtienen enviando un POST con `{"statements": [{"statement": <cypher>}]}` a `/db/<database>/tx/commit` (la API de transacciones HTTP de Neo4j). Una respuesta con una lista `errors` no vacía se trata como una consulta fallida, no como un resultado vacío.
 
 Cada columna requiere `data_type`. El cargador convierte los tipos de configuración al tipo de columna de la API usado en el momento de la consulta:
 

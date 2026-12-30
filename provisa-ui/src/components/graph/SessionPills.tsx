@@ -147,6 +147,7 @@ export function SessionPills({
                   })}
                 >
                   <button
+                    data-changes="false"
                     type="button"
                     className="graph-label-pill graph-label-pill--session"
                     style={{ borderColor: labelColor(l.label) }}
@@ -165,6 +166,7 @@ export function SessionPills({
               <div key={`t:${r.type}`} className="graph-label-item">
                 <Tip text={t("graphSidebar.sessionTypeTip", { count: r.relationships })}>
                   <button
+                    data-changes="false"
                     type="button"
                     className="graph-rel-badge graph-rel-badge--session"
                     onClick={() => onRelClick(r.type)}
@@ -178,7 +180,13 @@ export function SessionPills({
             ))}
           </div>
           <Group gap="xs" className="graph-session-actions">
-            <Button size="xs" variant="default" onClick={clear} data-testid="graph-session-clear">
+            <Button
+              data-changes="true"
+              size="xs"
+              variant="default"
+              onClick={clear}
+              data-testid="graph-session-clear"
+            >
               {t("graphSidebar.sessionClear")}
             </Button>
             {session.statements > 0 && (

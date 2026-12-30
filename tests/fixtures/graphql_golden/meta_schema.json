@@ -1788,6 +1788,20 @@
        }
       },
       {
+       "name": "objectDomainId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "objectId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "objectKey",
        "type": {
         "kind": "SCALAR",
@@ -1803,6 +1817,34 @@
       },
       {
        "name": "productId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAllDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAnyDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readRoles",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readTermDomains",
        "type": {
         "kind": "SCALAR",
         "name": "String"
@@ -6320,6 +6362,20 @@
        }
       },
       {
+       "name": "objectDomainId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "objectId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "objectKey",
        "type": {
         "kind": "SCALAR",
@@ -6328,6 +6384,34 @@
       },
       {
        "name": "objectType",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAllDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAnyDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readRoles",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readTermDomains",
        "type": {
         "kind": "SCALAR",
         "name": "String"

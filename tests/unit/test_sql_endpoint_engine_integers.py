@@ -66,3 +66,13 @@ def test_a_result_with_no_types_is_left_as_read():
 def test_the_listed_type_of_an_engine_integer_is_the_engines():
     types = asyncio.run(_column_types(_result(["HUGEINT"], [Decimal("2400")])))
     assert types == ["HUGEINT"]
+
+
+def test_a_json_column_the_engine_hands_over_as_text_is_its_json():
+    # DuckDB's JSON (a replica's array) is its text; the answer writes the JSON it holds (REQ-1965).
+    rows = asyncio.run(_typed_rows(_result(["JSON"], ['["POINT(1.5 2)", null]'])))
+    assert rows == [[["POINT(1.5 2)", None]]]
+
+
+def test_a_json_value_a_driver_parsed_is_left_as_read():
+    assert asyncio.run(_typed_rows(_result(["jsonb"], [["a", None]]))) == [[["a", None]]]

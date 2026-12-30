@@ -28,7 +28,7 @@ from provisa.core.schema_org import entities, org_settings
 from provisa.entities import store
 from provisa.entities.build import FOUND_SOURCE
 from provisa.entities.model import EntityRefused
-from provisa.entities.plans import builtin_plans, load_plans
+from provisa.entities.plans import load_plans
 from provisa.entities.text import decisions, found
 from provisa.entities.text.matcher import MODEL
 from provisa.entities.text.ner import ADD, REVIEW, SETTINGS_KEY, Proposal
@@ -52,7 +52,7 @@ async def party(plane, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
     await _set(ADD, "party")
-    held: dict[str, tuple] = {"party": ((), ())}
+    held: dict[str, tuple] = {"party": ((), ()), "person": ((), ())}
 
     async def hub_rows(_state, name):
         return held[name]
@@ -99,9 +99,9 @@ async def _node(row: dict) -> exp.Table:
     return exp.table_(row["table_name"])
 
 
-async def _party_found() -> tuple:
+async def _party_found(name: str = "party") -> tuple:
     async with appmod.state.model_db.acquire() as conn:
-        [plan] = [p for p in await load_plans(conn, _node) if p.entity.name == "party"]
+        [plan] = [p for p in await load_plans(conn, _node) if p.entity.name == name]
     return plan.found
 
 
@@ -165,7 +165,7 @@ async def test_names_added_before_the_type_had_an_entity_follow_its_setting(part
         # A steward kept one: it stays a person.
         await found.decide_value(conn, _PERSON, "grace hopper", approve=True, by="s")
         changed = await decisions.follow(conn, await _entity_text.load_settings(conn))
-        assert changed == {_PERSON, "party"}
+        assert changed == {"person", "party"}
         assert await decisions.follow(conn, await _entity_text.load_settings(conn)) == set()
     assert await _names() == {
         "ada lovelace": (False, None, [{"entity": "party"}]),
@@ -184,7 +184,7 @@ async def test_a_waiting_name_no_steward_decided_follows_a_type_set_to_add(party
     await _found(party, "Ada Lovelace")
     assert await _follow() == set()  # it waits, with party suggested
     await _set(ADD, "party")
-    assert await _follow() == {_PERSON, "party"}
+    assert await _follow() == {"party"}
     assert await _names() == {"ada lovelace": (False, None, [{"entity": "party"}])}
 
 
@@ -193,7 +193,7 @@ async def test_a_waiting_name_is_its_types_row_once_no_entity_could_take_it(part
     await _set(REVIEW, "party")
     await _found(party, "Ada Lovelace")
     await _set(ADD)
-    assert await _follow() == {_PERSON}
+    assert await _follow() == {"person"}
     assert await _names() == {"ada lovelace": (True, None, [])}
 
 
@@ -204,11 +204,10 @@ async def test_a_name_added_to_its_type_waits_where_a_review_type_expects_anothe
     await _set(REVIEW)
     assert await _follow() == set()  # its type is what is expected of it
     await _set(REVIEW, "party")
-    assert await _follow() == {_PERSON}
+    assert await _follow() == {"person"}
     assert await _names() == {"ada lovelace": (False, None, [])}
-    async with appmod.state.model_db.acquire() as conn:
-        # Its hub is built again without it.
-        assert [(p.entity.name, p.found) for p in await builtin_plans(conn)] == [(_PERSON, ())]
+    # Its hub is built again without it.
+    assert await _party_found("person") == ()
 
 
 @pytest.mark.asyncio
@@ -236,14 +235,11 @@ async def test_a_steward_adds_a_waiting_name_and_can_take_it_back(party):
     assert await _found(party, "Ada Lovelace") == []
     async with appmod.state.model_db.acquire() as conn:
         settings = await _entity_text.load_settings(conn)
-        assert await decisions.add_to(conn, settings, [_ADA], ["party"], by="s") == {
-            _PERSON,
-            "party",
-        }
+        assert await decisions.add_to(conn, settings, [_ADA], ["party"], by="s") == {"party"}
     assert len(await _party_found()) == 1
     async with appmod.state.model_db.acquire() as conn:
         changed = await decisions.settle_as_type(conn, [_ADA], keep=False, by="s")
-    assert changed == {_PERSON, "party"} and await _party_found() == ()
+    assert changed == {"party"} and await _party_found() == ()
 
 
 @pytest.mark.asyncio
@@ -289,8 +285,8 @@ async def test_names_of_one_type_collapse_and_later_scans_follow(party):
         with pytest.raises(EntityRefused) as refused:
             await alias("dr ada lovelace", "ada lovelace")
         assert refused.value.code == "entity_text.alias_of_no_row"
-        [plan] = await builtin_plans(conn)
-    assert plan.entity.aliases == {
+        person = await store.entity_for_build(conn, "person")
+    assert person.aliases == {
         "a lovelace": "dr ada lovelace",
         "ada lovelace": "dr ada lovelace",
     }

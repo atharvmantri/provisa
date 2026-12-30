@@ -36,6 +36,7 @@ from provisa.core.modeling_tags import (
     tags_by_object,
     with_derived_tags,
 )
+from provisa.core import request_deadline
 from provisa.core.parameters import describe_limits
 
 log = logging.getLogger(__name__)
@@ -107,7 +108,10 @@ def build_catalog_tables(
 
     loop = asyncio.new_event_loop()
     try:
-        return loop.run_until_complete(_build_catalog_tables_async(state, role_id))
+        # do_get reads the catalog inside its request's deadline, which ends a wait of the loop too.
+        return request_deadline.run_until_complete(
+            loop, loop.create_task(_build_catalog_tables_async(state, role_id))
+        )
     finally:
         loop.close()
 

@@ -211,6 +211,7 @@ export function EncryptionTab() {
                   </Text>
                 ) : (
                   <Button
+                    data-changes="true"
                     variant="default"
                     onClick={generate}
                     loading={generating}

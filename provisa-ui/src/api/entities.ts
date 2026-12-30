@@ -230,6 +230,10 @@ export interface EntitySummary {
   hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
+  /** REQ-2282: the type of name found in text (person, ...) whose names are records of it. */
+  text_type: string | null;
+  /** The definition is the one generated for that type, which no steward has edited. */
+  definition_generated: boolean;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];
   /** Only the canonical sources mint hub rows. */
@@ -479,6 +483,8 @@ export interface GoldenRecords {
   views: GoldenRecordView[];
   hidden_count: number;
   domains: string[];
+  /** Those of `domains` where adopting them becomes a request (REQ-2516). */
+  request_domains: string[];
   /** The entity has records to adopt: its stored ones, whatever this server has refreshed. */
   built: boolean;
 }
@@ -496,6 +502,8 @@ export const adoptGoldenRecords = (
       domain_id: string;
       table_name: string;
       relationships: GoldenRelationship[];
+      /** What was asked for in its place, where the caller may not make it: nothing is made. */
+      request: { code: string; message: string; params: Record<string, unknown> } | null;
     }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 

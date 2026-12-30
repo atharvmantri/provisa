@@ -102,17 +102,17 @@ mod here {
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue};
     use ops_bind::python::{given_back, PyTemplate};
-    use ops_bind::Value;
+    use ops_bind::{Bound as BoundStatement, Value};
     use ops_freshness::python::{PyRule, PyTable};
     use ops_freshness::{Copied, Read as FactsRead, Verdict};
     use ops_pgexec::lender::{Grant, Place, Refused};
     use ops_pgexec::python::{Owner, PyLender};
-    use ops_pgexec::{After, Cancelled, Failure, Lent, RawResult};
+    use ops_pgexec::{After, Cancelled, Failure, Lent};
     use ops_plans::python::PyEpochs;
     use ops_plans::{Destination, Kept, Room};
     use ops_redis::python::PyStore;
     use ops_sqliteexec::python::PyFile;
-    use ops_sqliteexec::Cell;
+    use ops_sqliteexec::{Cell, File};
     use ops_token::python::{PyPrincipals, PyWatch};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
@@ -122,15 +122,19 @@ mod here {
     use super::{PyRates, PySessions};
     use crate::core::Stopped;
     use crate::{
-        json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field,
-        FieldStats, FileRead, Front, Hold, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
-        Started, Statement, Statements, StatsPiece, Teller, Thrown, Tracer, Untold, Unwritten, Why, Writing,
+        json, Adapter, Answers, Ask, Cached, Cancel, Connection, Connections, Encoded, Encoder, Fault, Field, FieldStats, FileStatements,
+        Front, Hold, Judges, Org, Part, Pending, PgStatements, Piece, Rate, Reads, Ready, Recorder, Replica, Rows, Run, Said, Secured, Seen,
+        Served, Started, Statement, Statements, StatsPiece, Teller, Texts, Thrown, Tracer, Untold, Unwritten, Why, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
     const PLAN_BYTES: usize = 8 * 1024;
     /// What a kept read the response cache answers costs beside its text: its records.
     const CACHED_BYTES: usize = 2 * 1024;
+    /// Cells of a SQLite file past so many, or of so many bytes of text, are written off the event
+    /// loop, as PostgreSQL's are (`json_encoder::kept`).
+    const LONG_CELLS: usize = 20_000;
+    const LONG_BYTES: usize = 128 * 1024;
     /// The most served requests whose spans and metrics are still to be written. Past it requests
     /// are Python's until some are.
     const MOST_TRACES: usize = 65_536;
@@ -452,6 +456,16 @@ mod here {
     }
 
     impl Statements for Lined {
+        fn ready(self: Arc<Self>, bound: BoundStatement) -> Option<Ready> {
+            Some(Box::new(move |asking| Some(self.start(bound.values, asking.until)?.reading())))
+        }
+
+        fn closed(&self) -> bool {
+            self.line.closed()
+        }
+    }
+
+    impl Lined {
         fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started> {
             let (parts, given) = mpsc::channel(1);
             let begun = Arc::new(Mutex::new(Begun { left: false, taken: false, deadline: None }));
@@ -471,10 +485,6 @@ mod here {
             line.any.notify_one();
             let asked = Asked { begun, line: line.clone(), wait_s };
             Some(Started { parts: given, run: Box::new(asked), taken_by })
-        }
-
-        fn closed(&self) -> bool {
-            self.line.closed()
         }
     }
 
@@ -675,6 +685,8 @@ mod here {
 
     struct Writer {
         rows: KeptWriter,
+        /// The cells of a SQLite file it was given, and the bytes of their text.
+        given: (usize, usize),
         to_one: Arc<HashMap<String, Arc<str>>>,
     }
 
@@ -700,19 +712,43 @@ mod here {
         }
     }
 
-    /// REQ-2444: a SQLite file's cells, each written as the value Python's sqlite3 gives for it.
-    impl CellEncoder for Written {
-        fn rows_at_a_time(&self) -> usize {
-            self.field.rows_at_a_time() as usize
+    /// How many cells `columns` hold, and the bytes of their text.
+    fn weight(columns: &[Vec<Cell>]) -> (usize, usize) {
+        let bytes = |cell: &Cell| match cell {
+            Cell::Text(text) => text.len(),
+            Cell::Blob(bytes) => bytes.len(),
+            Cell::Null | Cell::Int(_) | Cell::Float(_) => 0,
+        };
+        (columns.iter().map(Vec::len).sum(), columns.iter().flatten().map(bytes).sum())
+    }
+
+    fn is_heavy((cells, bytes): (usize, usize)) -> bool {
+        cells > LONG_CELLS || bytes > LONG_BYTES
+    }
+
+    impl Encoder for Written {
+        fn rows_at_a_time(&self) -> i32 {
+            self.field.rows_at_a_time()
         }
 
-        fn open(&self) -> Box<dyn CellWriting> {
-            Box::new(Writer { rows: self.field.clone().open(None), to_one: self.to_one.clone() })
+        fn open(&self, zone: Option<&str>) -> Box<dyn Writing> {
+            Box::new(Writer { rows: self.field.clone().open(zone), given: (0, 0), to_one: self.to_one.clone() })
+        }
+
+        fn is_list(&self) -> bool {
+            self.field.is_list()
         }
     }
 
-    impl CellWriting for Writer {
-        fn push(&mut self, columns: Vec<Vec<Cell>>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+    impl Writing for Writer {
+        fn push(&mut self, rows: Rows, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            let columns = match rows {
+                Rows::Pg(rows) => return Ok(self.rows.push(&rows, out)?),
+                Rows::Cells(columns) => columns,
+            };
+            let (cells, bytes) = weight(&columns);
+            self.given = (self.given.0 + cells, self.given.1 + bytes);
+            // REQ-2444: each written as the value Python's sqlite3 gives for it.
             let value = |cell| match cell {
                 Cell::Null => Plain::None,
                 Cell::Int(n) => Plain::Int(n.into()),
@@ -727,45 +763,16 @@ mod here {
         fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
             self.said(out)
         }
-    }
 
-    impl Encoder for Written {
-        fn rows_at_a_time(&self) -> i32 {
-            self.field.rows_at_a_time()
-        }
-
-        fn open(&self, zone: Option<&str>) -> Box<dyn Writing> {
-            Box::new(Writer { rows: self.field.clone().open(zone), to_one: self.to_one.clone() })
-        }
-
-        fn cut_short(&self, written: bool) -> &'static [u8] {
-            match (self.field.is_list(), written) {
-                (true, true) => b"]",
-                (true, false) => b"[]",
-                (false, _) => b"null",
+        fn is_long(&self, rows: &Rows) -> bool {
+            match rows {
+                Rows::Pg(rows) => self.rows.is_long(rows),
+                Rows::Cells(columns) => is_heavy(weight(columns)),
             }
         }
 
-        fn is_list(&self) -> bool {
-            self.field.is_list()
-        }
-    }
-
-    impl Writing for Writer {
-        fn push(&mut self, rows: &Arc<RawResult>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
-            Ok(self.rows.push(rows, out)?)
-        }
-
-        fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
-            self.said(out)
-        }
-
-        fn is_long(&self, rows: &RawResult) -> bool {
-            self.rows.is_long(rows)
-        }
-
-        fn count(&self, rows: &RawResult) -> u64 {
-            self.rows.count(rows)
+        fn ends_long(&self) -> bool {
+            self.rows.ends_long() || is_heavy(self.given)
         }
     }
 
@@ -858,11 +865,66 @@ mod here {
         Duration::try_from_secs_f64(value).map_err(|e| PyValueError::new_err(format!("{name}: {e}")))
     }
 
-    /// What runs a root field's statement.
+    /// What gives a kept statement's rows, whatever front asks: Python chooses it once, for every
+    /// front (kept_reads.run_of).
+    enum Gives {
+        /// PostgreSQL connections the adapter drives itself.
+        Lent(Py<PyLender>),
+        /// REQ-2444: a SQLite source's file.
+        File(Arc<File>),
+    }
+
+    #[pyclass(name = "Run", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyRun(Gives);
+
+    #[pymethods]
+    impl PyRun {
+        /// On a connection `lender` lends: a source's, or the engine's.
+        #[staticmethod]
+        fn lent(lender: Py<PyLender>) -> Self {
+            Self(Gives::Lent(lender))
+        }
+
+        /// From a SQLite `file`, its statement written with `$1`, `$2` ... for its values.
+        #[staticmethod]
+        fn of_file(file: &PyFile) -> Self {
+            Self(Gives::File(file.0.clone()))
+        }
+    }
+
+    impl PyRun {
+        /// A field's statements run by it, its rows written by `encoder`.
+        fn writes(&self, py: Python<'_>, encoder: Written) -> Runner {
+            let encoder = Arc::new(encoder);
+            match &self.0 {
+                Gives::Lent(lender) => Runner::Lent(lender.clone_ref(py), encoder),
+                Gives::File(file) => Runner::Whole(Arc::new(FileStatements::new(file.clone())), encoder),
+            }
+        }
+
+        /// How the encoder reads its columns: `read`, of libpq's; a file's cells say what they are.
+        fn columns(&self, read: Option<Vec<(u32, Kind)>>) -> PyResult<Vec<(u32, Kind)>> {
+            match (&self.0, read) {
+                (Gives::Lent(_), Some(read)) => Ok(read),
+                (Gives::Lent(_), None) => Err(PyValueError::new_err("how its columns are read from libpq is not said")),
+                (Gives::File(_), _) => Ok(Vec::new()),
+            }
+        }
+
+        /// A graph's and a SPARQL answer's cells are read from libpq alone.
+        fn from_libpq(&self) -> PyResult<()> {
+            match &self.0 {
+                Gives::Lent(_) => Ok(()),
+                Gives::File(_) => Err(PyValueError::new_err("the encoder reads such an answer from libpq alone")),
+            }
+        }
+    }
+
+    /// What runs a root field's statement, and what writes its rows.
     enum Runner {
-        Pg { lender: Py<PyLender>, encoder: Arc<dyn Encoder> },
-        Python { line: Arc<Runs>, reader: Arc<Py<PyAny>>, list: bool },
-        File { read: Arc<FileRead>, list: bool },
+        /// Run through the adapter that keeps it, which gives the connections back.
+        Lent(Py<PyLender>, Arc<dyn Encoder>),
+        Whole(Arc<dyn Statements>, Arc<dyn Encoder>),
     }
 
     /// The replica facts of the org environment a read was kept in.
@@ -935,14 +997,15 @@ mod here {
     #[pymethods]
     impl PyField {
         #[new]
-        #[pyo3(signature = (open, template, lender, columns, read, *, kind, limit, alias, to_one, cut_at, replicas, record, stats))]
+        #[pyo3(signature = (open, template, run, columns, read, *, kind, limit, alias, to_one, cut_at, replicas, record, stats))]
         #[allow(clippy::too_many_arguments)]
         fn new(
+            py: Python<'_>,
             open: Vec<u8>,
             template: Py<PyTemplate>,
-            lender: Py<PyLender>,
+            run: &PyRun,
             columns: &Bound<'_, PyAny>,
-            read: Vec<(u32, Kind)>,
+            read: Option<Vec<(u32, Kind)>>,
             kind: &str,
             limit: Option<usize>,
             alias: Option<String>,
@@ -952,23 +1015,25 @@ mod here {
             record: Option<Py<PyAny>>,
             stats: Option<(StatsParts, StatsParts)>,
         ) -> PyResult<Self> {
-            let field = Arc::new(KeptField::new(columns, kind, limit, alias, read)?);
+            let field = Arc::new(KeptField::new(columns, kind, limit, alias, run.columns(read)?)?);
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
-            let encoder = Arc::new(Written { field, to_one });
+            let runs = run.writes(py, Written { field, to_one });
             let (replicas, stats) = (self::replicas(replicas), field_stats(stats)?);
-            Ok(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats })
+            Ok(Self { open, template, runs, cut_at, replicas, record, stats })
         }
 
-        /// The rows of a SQL statement, each column by its name and whether its values are written as
-        /// integers, as the data route's response writes them (`KeptField::of_statement`).
+        /// The rows of a SQL statement, each column by its name, whether its values are written as
+        /// integers, and whether as the JSON their text holds, as the data route's response writes them
+        /// (`KeptField::of_statement`).
         #[staticmethod]
-        #[pyo3(signature = (open, template, lender, columns, read, *, exact, cut_at, replicas, record))]
+        #[pyo3(signature = (open, template, run, columns, read, *, exact, cut_at, replicas, record))]
         #[allow(clippy::too_many_arguments)]
         fn of_statement(
+            py: Python<'_>,
             open: Vec<u8>,
             template: Py<PyTemplate>,
-            lender: Py<PyLender>,
-            columns: Vec<(String, bool)>,
+            run: &PyRun,
+            columns: Vec<(String, bool, bool)>,
             read: Vec<(u32, Kind)>,
             exact: bool,
             cut_at: Option<u64>,
@@ -976,20 +1041,21 @@ mod here {
             record: Option<Py<PyAny>>,
         ) -> Self {
             let field = Arc::new(KeptField::of_statement(columns, exact, read));
-            let encoder = Arc::new(Written { field, to_one: Arc::default() });
+            let runs = run.writes(py, Written { field, to_one: Arc::default() });
             let replicas = self::replicas(replicas);
-            Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats: None }
+            Self { open, template, runs, cut_at, replicas, record, stats: None }
         }
 
         /// The rows of a Cypher statement, each column by its name and what it holds
         /// (`json_encoder::graph::Holds`); None when one is of a type only Python writes.
         #[staticmethod]
-        #[pyo3(signature = (open, template, lender, columns, read, *, exact, numbers, cut_at, list_limit, replicas, record))]
+        #[pyo3(signature = (open, template, run, columns, read, *, exact, numbers, cut_at, list_limit, replicas, record))]
         #[allow(clippy::too_many_arguments)]
         fn of_cypher(
+            py: Python<'_>,
             open: Vec<u8>,
             template: Py<PyTemplate>,
-            lender: Py<PyLender>,
+            run: &PyRun,
             columns: Vec<(String, String)>,
             read: Vec<(u32, Kind)>,
             exact: bool,
@@ -999,15 +1065,16 @@ mod here {
             replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Option<Self>> {
+            run.from_libpq()?;
             let held = |(name, holds): (String, String)| match Holds::named(&holds) {
                 Some(holds) => Ok((name, holds)),
                 None => Err(PyValueError::new_err(format!("a column holds no {holds:?}"))),
             };
             let columns = columns.into_iter().map(held).collect::<PyResult<Vec<_>>>()?;
             let Some(field) = KeptField::of_graph(columns, exact, read, numbers.0.clone(), list_limit) else { return Ok(None) };
-            let encoder = Arc::new(Written { field: Arc::new(field), to_one: Arc::default() });
+            let runs = run.writes(py, Written { field: Arc::new(field), to_one: Arc::default() });
             let replicas = self::replicas(replicas);
-            Ok(Some(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats: None }))
+            Ok(Some(Self { open, template, runs, cut_at, replicas, record, stats: None }))
         }
 
         /// The answer of a SPARQL `form` (`"SELECT"` or `"ASK"`) written as `format` (rdflib's name
@@ -1015,11 +1082,12 @@ mod here {
         /// subject's IRI (`json_encoder::sparql`). None when a column of a term is of a type JSON
         /// does not come in.
         #[staticmethod]
-        #[pyo3(signature = (template, lender, form, format, base, variables, columns, read, *, cut_at, replicas, record))]
+        #[pyo3(signature = (template, run, form, format, base, variables, columns, read, *, cut_at, replicas, record))]
         #[allow(clippy::too_many_arguments)]
         fn of_sparql(
+            py: Python<'_>,
             template: Py<PyTemplate>,
-            lender: Py<PyLender>,
+            run: &PyRun,
             form: &str,
             format: &str,
             base: String,
@@ -1030,43 +1098,62 @@ mod here {
             replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Option<Self>> {
+            run.from_libpq()?;
             let form = Form::named(form).ok_or_else(|| PyValueError::new_err(format!("no SPARQL form {form:?}")))?;
             let format = Format::named(format).ok_or_else(|| PyValueError::new_err(format!("no format {format:?}")))?;
             let Some(results) = Results::new(form, format, base, variables, &columns) else { return Ok(None) };
             let Some(field) = KeptField::of_sparql(results, read) else { return Ok(None) };
-            let encoder = Arc::new(Written { field: Arc::new(field), to_one: Arc::default() });
+            let runs = run.writes(py, Written { field: Arc::new(field), to_one: Arc::default() });
             let replicas = self::replicas(replicas);
-            let runs = Runner::Pg { lender, encoder };
             Ok(Some(Self { open: Vec::new(), template, runs, cut_at, replicas, record, stats: None }))
         }
 
-        /// A root field read from a SQLite `file` (REQ-2444) with `sql`, whose values are `$1`,
-        /// `$2` ... as `template` holds them; the rest as the constructor's.
+        /// The answer of a REST read of a table, all but its last brace: its rows, or an aggregate
+        /// under the column named `alias` (`KeptField::of_rest`). `columns` and `to_one` as the
+        /// constructor's.
         #[staticmethod]
-        #[pyo3(signature = (open, template, file, sql, columns, *, kind, limit, alias, to_one, cut_at, replicas, record, stats))]
+        #[pyo3(signature = (template, run, columns, read, *, alias, to_one, cut_at, list_limit, replicas, record))]
         #[allow(clippy::too_many_arguments)]
-        fn of_file(
-            open: Vec<u8>,
+        fn of_rest(
+            py: Python<'_>,
             template: Py<PyTemplate>,
-            file: &PyFile,
-            sql: &str,
+            run: &PyRun,
             columns: &Bound<'_, PyAny>,
-            kind: &str,
-            limit: Option<usize>,
+            read: Vec<(u32, Kind)>,
             alias: Option<String>,
             to_one: HashMap<String, String>,
             cut_at: Option<u64>,
+            list_limit: Option<usize>,
             replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
-            stats: Option<(StatsParts, StatsParts)>,
         ) -> PyResult<Self> {
-            let field = Arc::new(KeptField::new(columns, kind, limit, alias, Vec::new())?);
-            let list = field.is_list();
+            let field = Arc::new(KeptField::of_rest(columns, alias, read)?.with_lists_of(list_limit));
             let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
-            let encoder = Arc::new(Written { field, to_one });
-            let read = Arc::new(FileRead::new(file.0.clone(), sql.into(), encoder));
-            let (replicas, stats) = (self::replicas(replicas), field_stats(stats)?);
-            Ok(Self { open, template, runs: Runner::File { read, list }, cut_at, replicas, record, stats })
+            let replicas = self::replicas(replicas);
+            let (open, runs) = (b"{\"data\":".to_vec(), run.writes(py, Written { field, to_one }));
+            Ok(Self { open, template, runs, cut_at, replicas, record, stats: None })
+        }
+
+        /// The whole answer of a JSON:API or OData read (`json_encoder::Document`). `to_one` as the
+        /// constructor's.
+        #[staticmethod]
+        #[pyo3(signature = (template, run, document, read, *, to_one, cut_at, list_limit, record))]
+        #[allow(clippy::too_many_arguments)]
+        fn of_document(
+            py: Python<'_>,
+            template: Py<PyTemplate>,
+            run: &PyRun,
+            document: &json_encoder::Document,
+            read: Vec<(u32, Kind)>,
+            to_one: HashMap<String, String>,
+            cut_at: Option<u64>,
+            list_limit: Option<usize>,
+            record: Option<Py<PyAny>>,
+        ) -> Self {
+            let field = Arc::new(KeptField::of_document(document, read).with_lists_of(list_limit));
+            let to_one = Arc::new(to_one.into_iter().map(|(path, warning)| (path, warning.into())).collect());
+            let runs = run.writes(py, Written { field, to_one });
+            Self { open: Vec::new(), template, runs, cut_at, replicas: self::replicas(Vec::new()), record, stats: None }
         }
 
         /// A root field whose statement the source's Python driver runs, taken from `line`
@@ -1085,7 +1172,8 @@ mod here {
             record: Option<Py<PyAny>>,
             stats: Option<(StatsParts, StatsParts)>,
         ) -> PyResult<Self> {
-            let runs = Runner::Python { line: line.0.clone(), reader: Arc::new(reader), list };
+            let lined = Lined { line: line.0.clone(), reader: Arc::new(reader) };
+            let runs = Runner::Whole(Arc::new(lined), Arc::new(Texts { list }));
             let stats = field_stats(stats)?;
             Ok(Self { open, template, runs, cut_at, replicas: self::replicas(replicas), record, stats })
         }
@@ -1149,21 +1237,23 @@ mod here {
         }
 
         /// Whether the request of `headers` and `body` has a plan here that can be served.
-        #[pyo3(signature = (path, headers, body, role))]
-        fn holds(&self, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
+        #[pyo3(signature = (scheme, path, headers, body, role))]
+        fn holds(&self, scheme: &str, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
             Ask::of(path, &headers, body)
+                .map(|ask| ask.over(scheme))
                 .is_some_and(|ask| self.0.holds(&ask, role.or(ask.headers.roles).unwrap_or_default()))
         }
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (a
         /// stored view's window opens, REQ-2066); None: never.
-        #[pyo3(signature = (adapter, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, tables, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, scheme, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, tables, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
             py: Python<'_>,
             adapter: &PyAdapter,
+            scheme: &str,
             path: &str,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -1184,28 +1274,24 @@ mod here {
             trace: Option<Py<PyAny>>,
         ) -> PyResult<bool> {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = Ask::of(path, &headers, body) else {
+            let Some(ask) = Ask::of(path, &headers, body).map(|ask| ask.over(scheme)) else {
                 return Ok(false);
             };
-            let bytes = PLAN_BYTES * fields.len() + body.len();
+            let bytes = PLAN_BYTES * fields.len() + path.len() + body.len();
             let mut fields = fields
                 .iter()
                 .map(|field| {
                     let field = field.get();
                     let run = match &field.runs {
-                        Runner::Pg { lender, encoder } => Run::Pg {
-                            connections: Arc::new(Lends {
+                        Runner::Lent(lender, encoder) => {
+                            let lends = Lends {
                                 lender: lender.clone_ref(py),
                                 returned: adapter.1.clone(),
                                 cancels: adapter.3.clone(),
-                            }),
-                            encoder: encoder.clone(),
-                        },
-                        Runner::Python { line, reader, list } => Run::Python {
-                            statements: Arc::new(Lined { line: line.clone(), reader: reader.clone() }),
-                            list: *list,
-                        },
-                        Runner::File { read, list } => Run::Python { statements: read.clone(), list: *list },
+                            };
+                            Run { statements: Arc::new(PgStatements::new(Arc::new(lends))), encoder: encoder.clone() }
+                        }
+                        Runner::Whole(statements, encoder) => Run { statements: statements.clone(), encoder: encoder.clone() },
                     };
                     Ok(Field {
                         open: field.open.clone().into(),
@@ -1222,7 +1308,7 @@ mod here {
                 None => Reads::Fields(fields),
                 Some((tail, constants, says_warnings, close)) => {
                     let (Some(read), true) = (fields.pop(), fields.is_empty()) else {
-                        return Err(PyValueError::new_err("a SQL, Cypher or SPARQL read is one statement's"));
+                        return Err(PyValueError::new_err("a read of any front but GraphQL's is one statement's"));
                     };
                     let constants = constants.into_iter().map(|(name, text)| (name.into(), text.into())).collect();
                     let (tail, close) = (tail.into(), close.into());
@@ -1254,12 +1340,13 @@ mod here {
 
         /// Keeps a read the response cache answers: from `answers`, under the key `entry`. `names`
         /// and `records` are its root fields'; `stats`: whether its role may be shown the query stats.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, names, records, *, stats, epochs, tables, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, scheme, path, headers, body, role, answers, entry, names, records, *, stats, epochs, tables, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_cached(
             &self,
             py: Python<'_>,
             adapter: &PyAdapter,
+            scheme: &str,
             path: &str,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -1287,17 +1374,18 @@ mod here {
             });
             let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
             let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: None };
-            Ok(self.keep_answer((path, headers, body, role), epochs, tables, role_limit_ms, served))
+            Ok(self.keep_answer((scheme, path, headers, body, role), epochs, tables, role_limit_ms, served))
         }
 
         /// Keeps a SQL or Cypher read the response cache answers: from `answers`, encoded as `field`
         /// beside the entry `entry`, its parts written between the texts `around`.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, tables, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, scheme, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, tables, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_encoded(
             &self,
             py: Python<'_>,
             adapter: &PyAdapter,
+            scheme: &str,
             path: &str,
             headers: Vec<(String, String)>,
             body: &[u8],
@@ -1325,7 +1413,7 @@ mod here {
             });
             let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
             let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: sessions(session) };
-            Ok(self.keep_answer((path, headers, body, role), epochs, tables, role_limit_ms, served))
+            Ok(self.keep_answer((scheme, path, headers, body, role), epochs, tables, role_limit_ms, served))
         }
 
         /// How many reads are kept.
@@ -1334,22 +1422,22 @@ mod here {
         }
     }
 
-    /// A request as Python was sent it: its path, headers and body, and its principal's role.
-    type Sent<'a> = (&'a str, Vec<(String, String)>, &'a [u8], Option<&'a str>);
+    /// A request as Python was sent it: its scheme, path, headers and body, and its principal's role.
+    type Sent<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a [u8], Option<&'a str>);
 
     impl PyOrg {
         /// Keeps a read `served` answers from the response cache, for requests of the same text and
         /// values: its key there holds them all.
         fn keep_answer(
             &self,
-            (path, headers, body, role): Sent<'_>,
+            (scheme, path, headers, body, role): Sent<'_>,
             epochs: &PyEpochs,
             tables: Vec<i64>,
             role_limit_ms: Option<u64>,
             served: Served,
         ) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = Ask::of(path, &headers, body) else {
+            let Some(ask) = Ask::of(path, &headers, body).map(|ask| ask.over(scheme)) else {
                 return false;
             };
             let plan = Kept {
@@ -1360,14 +1448,14 @@ mod here {
                 tables: tables.into(),
                 role_limit_ms,
                 served,
-                bytes: CACHED_BYTES + body.len(),
+                bytes: CACHED_BYTES + path.len() + body.len(),
             };
             let role = role.or(ask.headers.roles).unwrap_or_default();
             self.0.keep(&ask, role, Vec::new(), plan)
         }
     }
 
-    /// What follows a SQL, Cypher or SPARQL read's rows, the role's own values of the session
+    /// What follows the rows of a read of any front but GraphQL's, the role's own values of the session
     /// variables it reads, whether its document says its warnings, and its end.
     type StatementParts = (Vec<u8>, Vec<(String, String)>, bool, Vec<u8>);
 
@@ -1421,7 +1509,7 @@ mod here {
         home: Arc<str>,
         secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
-        answers: [Answers; 7],
+        answers: [Answers; 10],
         batch_rows: u64,
         dated: bool,
         access_log: bool,
@@ -1431,7 +1519,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, batch_rows, dated, access_log, rates))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, rest, jsonapi, odata, batch_rows, dated, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -1442,6 +1530,9 @@ mod here {
             sql: &PyAnswers,
             cypher: &PyAnswers,
             sparql: [PyRef<'_, PyAnswers>; 4],
+            rest: &PyAnswers,
+            jsonapi: &PyAnswers,
+            odata: &PyAnswers,
             batch_rows: u64,
             dated: bool,
             access_log: bool,
@@ -1463,6 +1554,9 @@ mod here {
                     xml.0.clone(),
                     csv.0.clone(),
                     tsv.0.clone(),
+                    rest.0.clone(),
+                    jsonapi.0.clone(),
+                    odata.0.clone(),
                 ],
                 batch_rows,
                 dated,
@@ -1472,13 +1566,14 @@ mod here {
         }
     }
 
-    /// A template, the client's and the server's addresses, the Host and User-Agent sent, when it
-    /// began in nanoseconds since 1970, how many it took, how many each root field's read did, the
+    /// A template, the client's and the server's addresses, the Host, the User-Agent and a `GET`'s
+    /// query string as sent, when it began in nanoseconds since 1970, how many it took, how many each root field's read did, the
     /// rows answered, and for an answer of the response cache how many finding and writing it did.
     type TraceParts = (
         Py<PyAny>,
         (String, u16),
         (String, u16),
+        Option<String>,
         Option<String>,
         Option<String>,
         u64,
@@ -1646,6 +1741,7 @@ mod here {
                         address(seen.dialled),
                         seen.host.map(Into::into),
                         seen.agent.map(Into::into),
+                        seen.string.map(Into::into),
                         began,
                         seen.took.as_nanos() as u64,
                         seen.reads.iter().map(|d| d.as_nanos() as u64).collect(),
@@ -1682,6 +1778,17 @@ mod here {
     pub fn written(query: &str) -> Vec<(usize, usize)> {
         let chars = |to: usize| query[..to].chars().count();
         crate::written::written(query).into_iter().map(|at| (chars(at.start), chars(at.end))).collect()
+    }
+
+    /// The filter of the REST read `target` asks for, and where each value in it that a kept read
+    /// may bind stands, named by its number (rest.rs): the start and the end of its text, in
+    /// characters. None when the adapter reads no such request.
+    #[pyfunction]
+    pub fn rest_filter(target: &str) -> Option<(String, Vec<(usize, usize)>)> {
+        let (filter, written) = crate::rest::filter(target)?;
+        let chars = |to: usize| filter[..to].chars().count();
+        let written = written.into_iter().map(|at| (chars(at.start), chars(at.end))).collect();
+        Some((filter, written))
     }
 
     #[cfg(test)]
@@ -1877,6 +1984,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
     {
         m.add_class::<here::PyField>()?;
         m.add_class::<here::PyLine>()?;
+        m.add_class::<here::PyRun>()?;
         m.add_class::<here::PyNumbers>()?;
         m.add_class::<here::PyJob>()?;
         m.add_class::<here::PyOpening>()?;
@@ -1885,6 +1993,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
         m.add_class::<here::PyAnswers>()?;
         m.add_function(wrap_pyfunction!(here::bindable, &m)?)?;
         m.add_function(wrap_pyfunction!(here::written, &m)?)?;
+        m.add_function(wrap_pyfunction!(here::rest_filter, &m)?)?;
     }
     Ok(m)
 }
