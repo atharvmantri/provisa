@@ -1113,8 +1113,9 @@ def _row_kinds(rows: Any) -> list | None:  # noqa: ANN401 — a PlanRows
 
 
 # Bytes a streamed list's entry is joined up to: few enough entries that a kept list is read back in
-# a few steps, small enough that the copies in flight stay within a landing's memory (REQ-2399).
-_LIST_ENTRY_BYTES = 1 << 19
+# a few steps, small enough that what an answer holds stays within its memory (REQ-2399): about four
+# entries are in flight (joined, sent, being written) beside the room held in the process.
+_LIST_ENTRY_BYTES = 384 * 1024
 
 
 def _part_entry(chunk: bytes) -> bytes:
