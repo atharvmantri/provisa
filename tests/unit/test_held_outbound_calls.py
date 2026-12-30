@@ -256,17 +256,18 @@ async def test_metadata_export_call_refused_for_a_held_org(held_org, wire):
 
 
 async def test_neo4j_export_refused_for_a_held_org(held_org, wire):
-    from provisa.api.rest.graph_tools_router import Neo4jExportRequest, neo4j_export
+    from provisa.api.rest.graph_tools_router import Neo4jExportRequest, send_to_neo4j
+    from provisa.api.rest.neo4j_statements import ExportedNode, ModelTypes
 
     body = Neo4jExportRequest(
         url=f"http://{_PRIVATE}:7474",
         username="neo4j",
         password="pw",
-        nodes=[{"label": "Person", "id": 1}],
+        nodes=[ExportedNode(label="Person", id=1)],
         edges=[],
     )
     with pytest.raises(PrivateDestinationRefused):
-        await neo4j_export(body)
+        await send_to_neo4j(body, ModelTypes())
     assert wire == []
 
 

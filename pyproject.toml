@@ -129,7 +129,7 @@ dependencies = [
     # chdb (embedded ClickHouse) ships no Windows wheels. The native Windows tier
     # (REQ-979) runs the DuckDB engine, not chdb, so gate it off win32 — the WSL2
     # container tier provides full ClickHouse compute on Windows.
-    "chdb; sys_platform != 'win32'",
+    "chdb>=4.5.1; sys_platform != 'win32'",  # CVE-2026-111497: the first with a fixed Brotli decoder
     "snowflake-connector-python[pandas]",  # REQ-988: Snowflake engine driver (Arrow-native)
     "adbc-driver-snowflake",  # REQ-988: Arrow-native ADBC transport for the Snowflake direct driver
     "snowflake-sqlalchemy",  # REQ-988: SQLAlchemy dialect for the Snowflake SQLAlchemy fallback path
