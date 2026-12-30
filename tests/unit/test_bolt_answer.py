@@ -155,6 +155,8 @@ def server(postgres, rides, engine):
         rides_table = {
             **_table("rides", "rides", {"id": "integer", "zone": "varchar", "at": "timestamp"}),
             "schema": "rides",
+            # Held hot, its rows are inlined in the statement PostgreSQL answers.
+            "hot": False,
         }
     with _launched(
         postgres,
