@@ -373,7 +373,8 @@ def _check_plan(plan: Any, result: Any, state: Any, *, engines: bool = False) ->
     if not on_engine and kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
         raise kept_reads.Pythons("its source's Python driver runs its statement")
     # A buffered read of the PostgreSQL engine says nothing of libpq: _engine_field asks.
-    asks = on_engine and state.federation_engine.kept_line() is None
+    engine = state.federation_engine if on_engine else None
+    asks = engine is not None and engine.keeps_reads and engine.kept_line() is None
     kept_reads.check_route(plan, result.libpq_columns, state, asks=asks)
 
 
@@ -624,6 +625,7 @@ async def _engine_field(
     """The statement as the adapter has the engine run it: on a connection its read pool lends,
     or by its own driver. ``ran``: :func:`_on_engine`'s, before :meth:`ObservedStatement.slots`."""
     if state.federation_engine.kept_line() is None:
+        _check_constants(statement.tree, slots)
         columns = await asyncio.to_thread(kept_reads.lent_columns, plan, ran.tree, state)
         return _field(plan, columns, state, statement, slots, written, record)
     if any(slot[0] == "session" for slot in slots):
@@ -641,6 +643,25 @@ async def _engine_field(
         cut_at=cut_at(plan),
         record=kept_reads.owed(record),
     )
+
+
+def _check_constants(tree: exp.Expr, slots: list[tuple[Any, ...]]) -> None:
+    """``Pythons`` unless each value the read keeps means in a lent read what it means in Python's.
+    Python's buffered read of the PostgreSQL engine writes a value into the statement's text, where
+    ``1.5`` is a numeric and ``7`` an integer; a lent one binds it, as a double and a smallint, so
+    what is computed of it may be of another type. Text, a null and a boolean are of one type either
+    way, and a row count is a bigint wherever it comes from. (A value each request gives is only
+    compared with a column: :func:`_operands`.)"""
+    counted = {
+        node.name
+        for node in tree.find_all(exp.Parameter)
+        if not isinstance(node.parent, exp.Limit | exp.Offset)
+    }
+    for at, slot in enumerate(slots, 1):
+        if slot[0] != "constant" or slot[1] is None or isinstance(slot[1], str | bool):
+            continue
+        if type(slot[1]) is not int or str(at) in counted:
+            raise kept_reads.Pythons(f"it computes with a value of its own, ${at}")
 
 
 def _names(written: Written) -> list[str]:

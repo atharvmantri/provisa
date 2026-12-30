@@ -25,6 +25,7 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -87,8 +88,8 @@ INSERT INTO public.trips VALUES
      NULL, 'null', 1);
 CREATE TABLE public.zones (id integer PRIMARY KEY, name text);
 INSERT INTO public.zones VALUES (1, 'north'), (2, 'south');
-CREATE TABLE public.many (id integer PRIMARY KEY, label text, "of" integer);
-INSERT INTO public.many SELECT i, 'label ' || i, 1 FROM generate_series(1, {_ROWS}) i;
+CREATE TABLE public.many (id integer PRIMARY KEY, label text);
+INSERT INTO public.many SELECT i, 'label ' || i FROM generate_series(1, {_ROWS}) i;
 CREATE TABLE public.live_trips AS SELECT id, note, fare, zone_id FROM public.trips;
 CREATE TABLE public.live_zones AS SELECT * FROM public.zones;
 """
@@ -193,7 +194,7 @@ def _launched(postgres: Any, engine: str) -> Iterator[WorkerBoot]:
                 _table(
                     "fares-pg",
                     "many",
-                    {"id": "integer", "label": "varchar", "of": "integer"},
+                    {"id": "integer", "label": "varchar"},
                     copied=True,
                 ),
                 _table("places-pg", "zones", _ZONES, copied=True),
@@ -413,6 +414,99 @@ def test_each_kind_of_value_is_written_as_python_writes_it(on, kind):
     print(f"{on.engine}: {kind}: kept: {_state(on.boot)['served'] > served}: {pythons.body!r}")
 
 
+#: A bound value where the statement does more than compare a column with it, and its values.
+_GIVEN: dict[str, tuple[str, list[Any]]] = {
+    "a fraction times a decimal": ("SELECT id, fare * $1 AS v FROM sales.trips ORDER BY id", [1.5]),
+    "a fraction plus a decimal": ("SELECT id, fare + $1 AS v FROM sales.trips ORDER BY id", [0.1]),
+    "a fraction selected": ("SELECT id, $1 AS v FROM sales.trips ORDER BY id", [1.5]),
+    "a decimal over a fraction": ("SELECT id FROM sales.trips WHERE fare > $1 ORDER BY id", [0.1]),
+    "a decimal that is a fraction": ("SELECT id FROM sales.trips WHERE fare = $1", [10.5]),
+    "a sum over a fraction": (
+        "SELECT id FROM sales.trips WHERE fare + $1 >= 10.6 ORDER BY id",
+        [0.1],
+    ),
+    "an integer selected": ("SELECT id, $1 AS v FROM sales.trips ORDER BY id", [7]),
+    "an integer divided": ("SELECT id, id / $1 AS v FROM sales.trips ORDER BY id", [2]),
+    "two integers multiplied": (
+        "SELECT id, $1 * $2 AS v FROM sales.trips ORDER BY id",
+        [20_000, 20_001],
+    ),
+    "an integer past 32 bits": (
+        "SELECT id, id + $1 AS v FROM sales.trips ORDER BY id",
+        [3_000_000_000],
+    ),
+    "a boolean selected": ("SELECT id, $1 AS v FROM sales.trips ORDER BY id", [True]),
+    "a boolean compared": ("SELECT id FROM sales.trips WHERE shared = $1 ORDER BY id", [True]),
+    "a null selected": ("SELECT id, $1 AS v FROM sales.trips ORDER BY id", [None]),
+    "a null compared": ("SELECT id FROM sales.trips WHERE note = $1 ORDER BY id", [None]),
+    "text selected": ("SELECT id, $1 AS v FROM sales.trips ORDER BY id", ["a 'b' %s"]),
+    "text joined on": ("SELECT id, note || $1 AS v FROM sales.trips ORDER BY id", ["!"]),
+    "a list": ("SELECT id FROM sales.trips WHERE id = ANY($1) ORDER BY id", [[1, 4]]),
+    "a row count": ("SELECT id FROM sales.trips ORDER BY id LIMIT $1", [2]),
+    "a row count and an offset": (
+        "SELECT id FROM sales.trips ORDER BY id LIMIT $1 OFFSET $2",
+        [2, 1],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _GIVEN)
+def test_a_value_means_what_it_means_to_python(on, name):
+    """Kept or not, no later answer differs from Python's own: its buffered read of the PostgreSQL
+    engine writes a value into the statement, where a kept one binds it."""
+    sql, params = _GIVEN[name]
+    pythons = _ask(on.boot, sql, params, **_PYTHONS)
+    for _ in range(5):
+        assert _ask(on.boot, sql, params) == pythons
+
+
+@pytest.mark.parametrize(
+    "sql, value, kept",
+    [
+        ("SELECT a FROM t LIMIT $1", 5, True),
+        ("SELECT a FROM t LIMIT 1 OFFSET $1", 5, True),
+        ("SELECT a FROM t WHERE a = $1 LIMIT $1", 5, False),
+        ("SELECT a + $1 FROM t", 5, False),
+        ("SELECT a FROM t WHERE a > $1", 1.5, False),
+        ("SELECT a FROM t WHERE a = ANY($1)", [1], False),
+        ("SELECT $1 FROM t", "text", True),
+        ("SELECT $1 FROM t", None, True),
+        ("SELECT $1 FROM t", True, True),
+    ],
+)
+def test_a_value_a_lent_read_may_give_another_type_is_pythons(sql, value, kept):
+    tree = sqlglot.parse_one(sql, read="postgres")
+    http_sql._check_constants(tree, [("variable", "$1", [], "Int")])
+    if kept:
+        http_sql._check_constants(tree, [("constant", value)])
+        return
+    with pytest.raises(kept_reads.Pythons, match=r"a value of its own, \$1"):
+        http_sql._check_constants(tree, [("constant", value)])
+
+
+def test_an_engine_that_cannot_say_how_columns_are_read_fails_no_request(monkeypatch):
+    """The request is answered before the engine is asked: the read is not kept, and no more."""
+    monkeypatch.setattr(
+        "provisa.federation.execution_auth.plan_authorization", lambda plan: _Auth()
+    )
+
+    def fails(statement: Any, *, authorization: Any) -> Any:
+        raise TimeoutError("no connection in time")
+
+    engine = SimpleNamespace(
+        bound=lambda tree, values: tree, lends=lambda statement: True, execute_engine_lent=fails
+    )
+    plan = stand_in_plan(route=Route.ENGINE, exec_params=[])
+    tree = sqlglot.parse_one("SELECT 1 AS a", read="postgres")
+    with pytest.raises(kept_reads.Pythons, match="no connection in time"):
+        kept_reads.lent_columns(plan, tree, SimpleNamespace(federation_engine=engine))
+
+
+@dataclass(frozen=True)
+class _Auth:
+    stamp: str = ""
+
+
 def test_an_aggregate_with_its_rows_is_pythons(on):
     """As on every source: it is no streamed read."""
     query = "{ trips_aggregate(order_by: {id: asc}) { aggregate { count } nodes { id fare } } }"
@@ -512,29 +606,26 @@ def test_the_engines_failure_is_answered_as_python_answers_it(on, postgres):
     assert _ask(on.boot, sql).status == 200
 
 
-#: Each of ``n`` rows joined with every one of the table, and one row answered.
-_JOINED = (
-    "SELECT count(*) AS n, max(a.label || b.label) AS last FROM sales.many a "
-    'JOIN sales.many b ON a."of" = b."of" WHERE a.id <= $1'
-)
+#: Half a millisecond or so of work for each of ``$1`` rows, and one row answered.
+_SLOW = "SELECT max(md5(repeat(label, 40000))) AS last FROM sales.many WHERE id <= $1"
 
 
 def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(on):
     _query_log(on.boot, True)
     _set(on.boot, limits__request_timeout=2)
     try:
-        _stays_kept(on.boot, _JOINED, [1])
+        _stays_kept(on.boot, _SLOW, [1])
         on.records.settled()
         start = time.monotonic()
-        late = _ask(on.boot, _JOINED, [_ROWS])
+        late = _ask(on.boot, _SLOW, [_ROWS])
         assert 1.5 < time.monotonic() - start < 10
         kept = on.records.rest()
         on.records.settled()
-        pythons = _ask(on.boot, _JOINED, [_ROWS], **_PYTHONS)
+        pythons = _ask(on.boot, _SLOW, [_ROWS], **_PYTHONS)
         assert late.status == 504
         assert late == pythons
         assert [r["status_code"] for r in kept] == [r["status_code"] for r in on.records.rest()]
-        _until(lambda: _ask(on.boot, _JOINED, [1]).status == 200)
+        _until(lambda: _ask(on.boot, _SLOW, [1]).status == 200)
     finally:
         _set(on.boot, limits__request_timeout=None)
 
@@ -607,7 +698,7 @@ def test_an_engine_read_is_kept_for_sql_and_no_other_statement_front(monkeypatch
     )
     state = SimpleNamespace(
         source_types={"code": next(iter(CODE_SOURCES))},
-        federation_engine=SimpleNamespace(kept_line=lambda: None),
+        federation_engine=SimpleNamespace(kept_line=lambda: None, keeps_reads=True),
     )
     with pytest.raises(kept_reads.Pythons, match="its route is"):
         http_sql._check_plan(plan, None, state)

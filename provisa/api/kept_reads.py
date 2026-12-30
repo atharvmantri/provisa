@@ -312,15 +312,22 @@ def lent_columns(plan: Any, tree: Any, state: Any) -> list[tuple[int, Any]]:
         raise Pythons("one of its columns is a nested list's rows")
     named = exp.TableAlias(this=exp.to_identifier("_kept"))
     none = exp.select("*").from_(exp.Subquery(this=tree.copy(), alias=named)).limit(0)
-    statement = engine.bound(none, plan.exec_params or [])
-    if not engine.lends(statement):
-        raise Pythons("the engine lends its reads no connection")
     authorization = dataclasses.replace(plan_authorization(plan), stamp=_mint_stamp())
-    stream = engine.execute_engine_lent(statement, authorization=authorization)
     try:
-        columns = stream.libpq_columns
-    finally:
-        now(stream.close())
+        statement = engine.bound(none, plan.exec_params or [])
+        if not engine.lends(statement):
+            raise Pythons("the engine lends its reads no connection")
+        stream = engine.execute_engine_lent(statement, authorization=authorization)
+        try:
+            columns = stream.libpq_columns
+        finally:
+            now(stream.close())
+    except Pythons:
+        raise
+    except Exception as failed:
+        # REQ-2404: the request is answered already, and asking fails nothing of it. An engine that
+        # does not say how the columns are read has the read stay Python's, which is why and logged.
+        raise Pythons(f"the engine did not say how its columns are read: {failed}") from failed
     if columns is None:
         raise Pythons("the encoder does not read one of its columns from libpq")
     return columns

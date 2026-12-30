@@ -404,7 +404,8 @@ def _stated_bound(statement: BoundStatement) -> int | None:
 
 def _of_one_row(statement: BoundStatement) -> bool:
     """Whether ``statement`` aggregates the whole of what it reads: an aggregate of its own in what
-    it selects, and no GROUP BY, which PostgreSQL answers with one row at most."""
+    it selects, and no GROUP BY, which PostgreSQL answers with one row at most. (A function there
+    that returns a set may make more of it, which the lent read takes a batch at a time.)"""
     tree = statement.lowered
     if not isinstance(tree, exp.Select) or tree.args.get("group") is not None:
         return False
