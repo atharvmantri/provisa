@@ -128,7 +128,17 @@ def server(postgres):  # noqa: F811
                 "target_column": "id",
                 "cardinality": "many-to-one",
                 "graphql_alias": "ordered",
-            }
+            },
+            # Each trip to every one of its day, which is every trip: 1,440,000 pairs.
+            {
+                "id": "trip-day",
+                "source_table_id": "trips",
+                "target_table_id": "trips",
+                "source_column": "day",
+                "target_column": "day",
+                "cardinality": "one-to-many",
+                "graphql_alias": "sameDay",
+            },
         ],
     ) as boot:
         yield boot
@@ -236,7 +246,7 @@ def test_the_script_holds_the_statements_the_server_is_sent(server, neo4j):
         ("MATCH (n:Trips) WHERE n.zone = 'none' RETURN n", 400, "cypher.export_empty"),
         ("CREATE (n:Kept {name: 'x'}) RETURN n", 400, "cypher.export_writes"),
         (
-            "MATCH (a:Trips), (b:Trips) WHERE a.id <> b.id RETURN a, b",
+            "MATCH (a:Trips)-[]->(b:Trips) RETURN a, b",
             413,
             "cypher.export_over_limit",
         ),
@@ -367,17 +377,20 @@ def test_the_session_is_exported_with_the_model_nodes_it_touches(server, neo4j, 
     assert sum(":`ABOUT`" in r and "2" in r for r in related) == 1
 
 
-def test_a_node_read_by_a_session_label_and_by_its_own_is_one_node(server, neo4j, session):
+def test_a_node_read_by_a_session_label_is_the_node_its_own_label_names(server, neo4j, session):
     _cypher(server, "MATCH (t:Trips) WHERE t.id = 1 SET t:Flagged")
-    asked = _query(
-        "MATCH (f:Flagged) MATCH (f2:Trips)-[r]->(:Orders) WHERE f2.id = f.id RETURN f, r"
-    )
-    status, said = _export(server, neo4j, asked)
-    assert status == 200, said
-    assert said["imported"] == 3
-    (related,) = _related(neo4j)
-    assert ":`Flagged`" not in related
-    assert sum(":`Flagged`" in given for _, given in _merged(neo4j).values()) == 1
+    written = {}
+    for label in ("Trips", "Flagged"):
+        neo4j.calls.clear()
+        asked = _query(f"MATCH (t:{label})-[r]->(:Orders) WHERE t.id = 1 RETURN t, r")
+        status, said = _export(server, neo4j, asked)
+        assert status == 200, said
+        written[label] = {i: named for i, (named, _) in _merged(neo4j).items()}
+        assert len(written[label]) == 2
+        assert sum(":`Flagged`" in given for _, given in _merged(neo4j).values()) == 1
+        (related,) = _related(neo4j)
+        assert ":`Flagged`" not in related
+    assert written["Flagged"] == written["Trips"]
 
 
 def test_a_query_is_read_as_its_session_sees_it(server, neo4j, session):
