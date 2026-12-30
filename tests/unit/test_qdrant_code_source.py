@@ -249,10 +249,10 @@ def test_a_part_is_read_through_the_code_only_where_every_condition_is_sent_exac
 # -- the save (REQ-2491): written from its tables, as a Cosmos DB source's is ----------------------
 
 
-def test_qdrant_and_cosmosdb_code_is_written_from_their_tables_never_at_a_save():
+def test_qdrant_cosmosdb_and_neo4j_code_is_written_from_their_tables_never_at_a_save():
     from provisa.codesource import builtin
 
-    assert builtin.TABLE_WRITTEN_TYPES == {"cosmosdb", "qdrant"}
+    assert builtin.TABLE_WRITTEN_TYPES == {"cosmosdb", "qdrant", "neo4j"}
     for source_type in builtin.TABLE_WRITTEN_TYPES:
         assert source_type in builtin.BUILTIN_TYPES
         assert not builtin.written_at_save(source_type)
