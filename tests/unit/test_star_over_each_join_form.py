@@ -87,7 +87,7 @@ def model(monkeypatch):
     """``ev``, its ``ssn`` (or ``name``) hidden and its ``pay`` masked; ``zones``; and ``said``, a
     view of the body a test gives it."""
 
-    def served(body: str, rule: str | None = None, name: str = "ssn"):
+    def served(body: str, rule: str | None = None, name: str = "ssn", kind: str = "varchar"):
         state = _state(["*"])
         state.contexts["analyst"].tables = {
             name: _meta(tid, name, name)
@@ -97,7 +97,7 @@ def model(monkeypatch):
             _table(
                 _EV,
                 "ev",
-                [_col("id"), _col(name, "varchar", "owner"), _col("pay", "varchar")],
+                [_col("id"), _col(name, kind, "owner"), _col("pay", "varchar")],
             ),
             _table(_ZONES, "zones", [_col("id"), _col("kind", "varchar")]),
             _table(
@@ -278,11 +278,12 @@ async def test_a_whole_row_past_the_join_is_its_served_columns(model, read):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("statement", ["SELECT * FROM s.said v", None], ids=["view", "own"])
 @pytest.mark.parametrize("star", ["ev.ev.*", "EV.ev.*", "ev.ev.*, z.id", "ev.pay.*"])
+@pytest.mark.parametrize("on", ["ON ev.id = z.id", "USING (id)"])
 @pytest.mark.parametrize("join", ["SEMI", "LEFT SEMI", "RIGHT SEMI", "LEFT ANTI", "RIGHT ANTI"])
-async def test_the_fields_of_a_column_past_the_join_are_refused(model, join, star, statement):
-    """``ev`` is hidden, and has its relation's name."""
-    body = f"SELECT {star} FROM s.zones z {join} JOIN s.ev ev ON ev.id = z.id"
-    model(body, name="ev")
+async def test_the_fields_of_a_column_past_the_join_are_refused(model, join, on, star, statement):
+    """``ev`` is a hidden struct, and has its relation's name."""
+    body = f"SELECT {star} FROM s.zones z {join} JOIN s.ev ev {on}"
+    model(body, name="ev", kind="json")
     with pytest.raises(PermissionError, match="V003"):
         await _pipeline.govern_statement(statement or body, "analyst")
 
