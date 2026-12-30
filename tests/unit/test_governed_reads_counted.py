@@ -38,12 +38,14 @@ from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.federation.clickhouse_http_scan import ClickHouseRelation
 from provisa.pgwire import _pipeline
+from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile
 from tests.sql_text import apply_governance, clickhouse_rewrite
 from tests.unit.test_cte_shadows_table import _col, _meta, _routed, _table
 from tests.unit.test_governed_sql_engine_internals import _state
 
 _EV, _ZONES, _SAID = 1, 2, 3
+_MASK = MaskingRule(mask_type=MaskType.constant, value="***")
 _VIEW = "SELECT q.k AS a FROM (SELECT meta.* FROM s.ev) q"
 
 
@@ -149,12 +151,16 @@ def _over_http(text: str) -> str:
     return re.sub(r"read_parquet\('([^']+)'\)", read, rewritten, flags=re.I)
 
 
-_STATEMENTS = [
-    ("SELECT meta.* FROM s.ev e", [("a", 7), ("b", 8)]),
-    ("SELECT meta.*, e.id FROM s.ev e JOIN s.zones z ON z.id = e.id", [("a", 7, 1), ("b", 8, 2)]),
+#: ClickHouse names the columns of ``meta.*`` its own way, so a query around one cannot name them
+#: there as PostgreSQL does: these are run on DuckDB alone.
+_NAMED_AROUND = [
     ("SELECT q.k FROM (SELECT meta.* FROM s.ev) q", [("a",), ("b",)]),
     ("WITH q AS (SELECT meta.* FROM s.ev e) SELECT q.n FROM q", [(7,), (8,)]),
     ("SELECT v.a FROM s.said v", [("a",), ("b",)]),
+]
+_STATEMENTS = [
+    ("SELECT meta.* FROM s.ev e", [("a", 7), ("b", 8)]),
+    ("SELECT meta.*, e.id FROM s.ev e JOIN s.zones z ON z.id = e.id", [("a", 7, 1), ("b", 8, 2)]),
     ("SELECT e.meta.k FROM s.ev e", [("a",), ("b",)]),
     ("SELECT meta.k FROM s.ev e", [("a",), ("b",)]),
     ("SELECT e.id FROM s.ev e WHERE e.meta.k = 'b'", [(2,)]),
@@ -169,7 +175,7 @@ _STATEMENTS = [
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("sql", "rows"), _STATEMENTS)
+@pytest.mark.parametrize(("sql", "rows"), _STATEMENTS + _NAMED_AROUND)
 async def test_duckdb_answers_a_field_of_a_column(monkeypatch, sql, rows):
     monkeypatch.setattr(app_mod, "state", _served(None), raising=False)
     text = await _for_duckdb(sql)
@@ -313,13 +319,17 @@ def test_a_field_is_read_before_the_relation_takes_its_tables_place():
 def test_a_level_below_keeps_the_column_a_rule_reads_a_field_of():
     gov = _gov()
     gov.kept = {_EV: (("s", "ev_log"), ["id"])}
+    gov.rls_rules = {_EV: "(meta).k = 'a' OR id < 0"}
     gov.member_reads = {
         _EV: MemberReads(
             flags=("(meta).k = 'a'", "id < 0"),  # pyright: ignore[reportArgumentType]
-            columns={name: ((0, None, kind),) * 2 for name, kind in gov.all_columns[_EV]},
+            columns={
+                **{name: ((0, None, kind),) * 2 for name, kind in gov.all_columns[_EV]},
+                "note": ((0, None, "varchar"), (1, _MASK, "varchar")),
+            },
         )
     }
-    text = apply_governance("SELECT e.id FROM s.ev e", gov)
+    text = apply_governance("SELECT e.id, e.note FROM s.ev e", gov)
     with duckdb.connect() as con:
         _tables(con, "s")
         con.execute(
@@ -327,4 +337,4 @@ def test_a_level_below_keeps_the_column_a_rule_reads_a_field_of():
             "FROM s.ev WHERE id = 2"
         )
         rows = con.execute(sqlglot.transpile(text, read="postgres", write="duckdb")[0]).fetchall()
-    assert rows == [(1,)]
+    assert rows == [(1, "x")]
