@@ -87,12 +87,19 @@ def _stored(db: Database) -> str | None:
     return None if value is None else json.loads(value)
 
 
-def about_to_read_config(db: Database) -> None:
-    """Remember the last announcement, before the config file is read: one made since then is
-    another."""
+def about_to_read_config(db: Database) -> str | None:
+    """The last announcement, taken before the config file is read: one made since then is another.
+    For :func:`config_read`, once the sign-in of that file is bound."""
+    return _stored(db)
+
+
+def config_read(db: Database, turn: str | None) -> None:
+    """This worker's sign-in is the config file's as of the announcement ``turn``. Said only once
+    it is bound: until then, and after a read or build that failed before, the worker still knows
+    no more than it did."""
     global _seen
     with _taking_up:
-        _seen = _Seen(db, _stored(db))
+        _seen = _Seen(db, turn)
 
 
 def _seen_of(db: Database) -> _Seen:

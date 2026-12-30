@@ -49,17 +49,22 @@ def main(url: str) -> None:
         name="org-model",
         search_path="org_default",
     )
-    builds: dict[str, Any] = {"fail": False, "applied": []}
+    builds: dict[str, Any] = {"fail": False, "fails to read": False, "applied": []}
 
     async def _build(path: str | None = None, *, apply: bool = True) -> None:
         try:
             from provisa.auth import sign_in_turned_on
         except ImportError:  # the product before it had one
-            pass
-        else:
-            sign_in_turned_on.about_to_read_config(state.admin_db)
+            sign_in_turned_on = None  # type: ignore[assignment]
+        turned_on = None
+        if sign_in_turned_on is not None:
+            turned_on = sign_in_turned_on.about_to_read_config(state.admin_db)
+        if builds["fails to read"]:
+            _fail_build()
         raw = read_config_with_includes(config_path())
         wiring.bind_auth_config(state, raw.get("auth"))
+        if sign_in_turned_on is not None:
+            sign_in_turned_on.config_read(state.admin_db, turned_on)
         builds["applied"].append(apply)
         if builds["fail"]:
             _fail_build()
@@ -132,7 +137,18 @@ def main(url: str) -> None:
         asyncio.run(_take_up_sign_in())
         return {"signs_in": state.auth_config is not None, "builds_applied": builds["applied"]}
 
+    def _build_that_reads_nothing() -> dict[str, Any]:
+        builds["fails to read"] = True
+        try:
+            asyncio.run(_build())
+        except RuntimeError as exc:
+            return {"failed": str(exc)}
+        finally:
+            builds["fails to read"] = False
+        return {}
+
     commands = {
+        "build-that-reads-nothing": _build_that_reads_nothing,
         "ask": _ask,
         "surfaces": _surfaces,
         "setup": lambda: _setup(False),

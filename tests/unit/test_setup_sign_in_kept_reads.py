@@ -22,12 +22,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from provisa._encoders.token import BOUND_S
 from provisa.auth import sign_in_turned_on
 from provisa.core.database import Database, create_engine_from_url
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _TRIPS,
     _ask,
+    _signed_in,
     _launched,
     _state,
     _stays_kept,
@@ -47,7 +49,8 @@ def server(postgres):  # noqa: F811
 
 def test_a_kept_read_asks_for_a_sign_in_once_setup_answered(server):
     query, variables = _TRIPS
-    _stays_kept(server, query, variables)
+    # Unsecured, a read is kept past the age of the oldest reading it is served on.
+    _stays_kept(server, query, variables, for_s=BOUND_S + 2)
     assert _ask(server, query, variables).status == 200
 
     # What setup on another worker does: the shared file, the announcement, the wait.
@@ -68,3 +71,7 @@ def test_a_kept_read_asks_for_a_sign_in_once_setup_answered(server):
     served = _state(server)["served"]
     assert _ask(server, query, variables).status == 401
     assert _state(server)["served"] == served
+
+    # And this worker signs people in, by the configuration setup wrote.
+    who = _signed_in(server, "newcomer", "analyst")
+    assert _ask(server, query, variables, **who).status == 200

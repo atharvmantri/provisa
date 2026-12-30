@@ -113,6 +113,14 @@ def test_a_worker_nobody_asks_has_it_on_at_its_config_check(start):
     assert other.do("ask")["status"] == 401
 
 
+def test_a_build_that_read_no_config_does_not_leave_it_open(start):
+    sets_up, other = start(), start()
+    assert other.do("ask") == _OPEN
+    assert sets_up.do("setup") == {"status": 200}
+    assert other.do("build-that-reads-nothing") == {"failed": "the build failed"}
+    assert other.do("ask")["status"] == 401
+
+
 def test_a_worker_that_cannot_confirm_refuses(start):
     worker = start()
     assert worker.do("ask") == _OPEN
