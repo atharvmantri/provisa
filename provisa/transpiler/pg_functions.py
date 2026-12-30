@@ -33,6 +33,7 @@ from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
 
+from provisa.pgcatalog_core.pg_text import pg_tokens
 from provisa.transpiler import dialects, function_macros, pg_syntax, pg_xml, sqlglot_ext
 from provisa.transpiler.form_templates import decimal, fill, raised
 from provisa.transpiler.pg_forms_types import REFUSED
@@ -1383,7 +1384,7 @@ def _held_anywhere(pg_sql: str) -> bool:
     if _HELD_NAMED.search(pg_sql) is not None:  # REQ-913: walk-test, decides only the walk
         return True  # a name readable writes again, however written (quoted, qualified)
     try:
-        tokens = _HexKept().tokenize(pg_sql)
+        tokens = pg_tokens(pg_sql)
     except TokenError:
         return True  # readable's parse raises it as it did
     for at, token in enumerate(tokens):
