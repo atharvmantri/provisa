@@ -289,6 +289,33 @@ def _duckdb_inet_key(address: exp.Expr) -> exp.Expr:
     return exp.Case(ifs=[exp.If(this=held, true=key)])
 
 
+def _elements(node: exp.Expr) -> exp.Expr | None:
+    """The array a comparison takes any or all of (``= ANY(ARRAY[..])``); None for any other
+    operand, a query's rows among them."""
+    if isinstance(node, (exp.Any, exp.All)):
+        array = _unwrapped(node.this)
+    elif isinstance(node, exp.Anonymous) and str(node.this).upper() in ("ALL", "SOME"):
+        array = _unwrapped(node.expressions[0])
+    else:
+        return None
+    return None if isinstance(array, exp.Query) else array
+
+
+def _address_among(node: exp.Expr, form: str, dialect: str) -> exp.Expr | None:
+    """A comparison of an address with any or all of an array's elements, each given the type; None
+    where DuckDB has none: its order of two addresses is not PostgreSQL's (:func:`_duckdb_inet_key`)."""
+    if dialect == "duckdb" and not isinstance(node, (exp.EQ, exp.NEQ)):
+        return None
+    for operand in (node.this, node.expression):
+        array = _elements(operand)
+        if array is None:
+            operand.replace(native_form(_value(operand), form))
+        else:
+            listed = exp.DataType.build(f"{form}[]", dialect="postgres")
+            array.replace(exp.Cast(this=array.copy(), to=listed))
+    return node
+
+
 def _duckdb_address_between(node: exp.Between, form: str) -> exp.Expr:
     """BETWEEN as neither before nor after: DuckDB has none of a tuple, and reads one in ``a >= b
     AND a <= c`` too."""
@@ -328,6 +355,9 @@ def _native(node: exp.Expr, subtype: str, dialect: str, form: str) -> exp.Expr |
     """``node`` with the native type given where it decides the answer; None when the dialect's
     native type has no form of this operation."""
     semantics = SUBTYPES[subtype].semantics
+    if semantics == "address" and isinstance(node, COMPARISONS):
+        if any(_elements(operand) is not None for _key, operand in _operands(node)):
+            return _address_among(node, form, dialect)
     if isinstance(node, (exp.Ordered, exp.Between, exp.In, *COMPARISONS)):
         if semantics == "address" and dialect == "duckdb":
             if isinstance(node, exp.Between):

@@ -190,16 +190,59 @@ async def test_an_address_handed_on_and_not_compared_is_no_refusal(monkeypatch, 
     assert "ip" in source._written(physical, dialect)
 
 
+_SOUGHT = (
+    "id {test} (SELECT x.a FROM (SELECT id AS a, ip AS b FROM s.trips) AS x WHERE x.b {sought})"
+)
+_ELEMENTS = [("NOT IN", "= ANY(ARRAY['10.0.0.1/32'])"), ("IN", "<> ALL(ARRAY['10.0.0.1/32'])")]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dialect", ["duckdb", "clickhouse"])
-@pytest.mark.parametrize(
-    "sought", ["IN (SELECT ip FROM s.trips WHERE id = 1)", "= ANY(ARRAY['9.0.0.1'])"]
-)
-async def test_a_renamed_address_is_sought_among_addresses(monkeypatch, dialect, sought):
-    """Two canonical texts are equal where the addresses are."""
-    rule = f"id IN (SELECT x.a FROM (SELECT id AS a, ip AS b FROM s.trips) AS x WHERE x.b {sought})"
+async def test_a_renamed_address_is_sought_among_addresses(monkeypatch, dialect):
+    """Two canonical texts of one type are equal where the addresses are."""
+    rule = _SOUGHT.format(test="IN", sought="IN (SELECT ip FROM s.trips WHERE id = 1)")
     physical = await rules._physical(monkeypatch, rule, rules._ADDRESS, rules._ADDRESS_FACTS)
     if dialect == "duckdb":
         assert rules._duckdb(physical, _ADDRESS_DUCKDB) == [1]
     else:
         assert rules._clickhouse(physical, _ADDRESS_CLICKHOUSE) == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize(("test", "sought"), _ELEMENTS)
+async def test_an_address_is_sought_among_written_ones(monkeypatch, direct, test, sought):
+    rule = f"ip {sought}" if direct else _SOUGHT.format(test=test, sought=sought)
+    physical = await rules._physical(monkeypatch, rule, rules._ADDRESS, rules._ADDRESS_FACTS)
+    kept = [2] if direct and "ANY" in sought else [1]
+    assert rules._duckdb(physical, _ADDRESS_DUCKDB) == kept
+    assert "ARRAY['10.0.0.1/32'] AS INET[]" in source._written(physical, "postgres")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dialect", ["trino", "snowflake", "clickhouse"])
+@pytest.mark.parametrize(("test", "sought"), _ELEMENTS)
+async def test_a_renamed_address_is_not_sought_as_text(monkeypatch, dialect, test, sought):
+    rule = _SOUGHT.format(test=test, sought=sought)
+    physical = await rules._physical(monkeypatch, rule, rules._ADDRESS, rules._ADDRESS_FACTS)
+    with pytest.raises(SubtypeOperationRefused):
+        source._written(physical, dialect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("order", "ids"),
+    [
+        ("ip DESC", [3, 2, 1]),
+        ("ip", [1, 2, 3]),
+        ("ip DESC NULLS LAST", [2, 1, 3]),
+        ("ip NULLS FIRST", [3, 1, 2]),
+    ],
+)
+async def test_no_address_sorts_where_postgresql_sorts_it(monkeypatch, order, ids):
+    sql = f"SELECT id FROM s.trips ORDER BY {order}"
+    physical = await rules._physical(
+        monkeypatch, "id > 0", rules._ADDRESS, rules._ADDRESS_FACTS, sql
+    )
+    ddl = _ADDRESS_DUCKDB + "INSERT INTO s.trips VALUES (3, NULL);"
+    assert rules._duckdb(physical, ddl) == ids

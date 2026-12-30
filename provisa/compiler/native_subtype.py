@@ -104,22 +104,24 @@ class _Handed:
         if isinstance(col.find_ancestor(exp.Select, exp.SetOperation), exp.SetOperation):
             return None  # its ORDER BY takes the name of an output alone
         found = self._reads.resolved(col)
-        return None if found is None else found[0]
+        if found is None or self._sought_among_its_own(col, found[0]):
+            return None
+        return found[0]
 
-
-def _sought_among_values(col: exp.Column) -> bool:
-    """Whether ``col`` is looked for, as one of them or none, among the rows of a query or the
-    elements of an array: two addresses are equal where their canonical texts are, and the values
-    are given as they are held (:class:`_Handed`)."""
-    node: exp.Expr = col
-    while isinstance(node.parent, exp.Paren):
-        node = node.parent
-    parent = node.parent
-    if isinstance(parent, exp.In):
-        return parent.args.get("query") is not None
-    if not isinstance(parent, (exp.EQ, exp.NEQ)):
-        return False
-    return any(isinstance(side, (exp.Any, exp.All)) for side in (parent.this, parent.expression))
+    def _sought_among_its_own(self, col: exp.Column, subtype: str) -> bool:
+        """Whether ``col`` is looked for, as one of them or none, among values of ``subtype`` that
+        are held as it is: two of one type are equal where their canonical texts are."""
+        node: exp.Expr = col
+        while isinstance(node.parent, exp.Paren):
+            node = node.parent
+        parent = node.parent
+        if isinstance(parent, exp.In):
+            query = parent.args.get("query")
+            return query is not None and self._reads.is_of(query, subtype)
+        if not isinstance(parent, (exp.EQ, exp.NEQ)):
+            return False
+        other = parent.expression if parent.this is node else parent.this
+        return isinstance(other, (exp.Any, exp.All)) and self._reads.is_of(other, subtype)
 
 
 def _touches(col: exp.Column, subtype: str) -> bool:
@@ -234,7 +236,7 @@ def mark_subtype_operations_tree(
             continue
         tables = scopes.setdefault(id(scope), _scope_tables(scope))
         subtype = _resolve(col, tables, subtype_columns)
-        if subtype is None and not _sought_among_values(col):
+        if subtype is None:
             subtype = handed.subtype(col)
         if subtype is None or not _touches(col, subtype):
             continue
@@ -668,15 +670,15 @@ class _ResultReads:
         ]
         if isinstance(comparison, exp.Case):
             others = [branch.this for branch in comparison.args["ifs"]]
-        return not all(self._is_of(other, subtype) for other in others)
+        return not all(self.is_of(other, subtype) for other in others)
 
-    def _is_of(self, value: exp.Expr, subtype: str) -> bool:
+    def is_of(self, value: exp.Expr, subtype: str) -> bool:
         """Whether ``value``, compared with one of ``subtype``, is of it."""
         value = _in_parentheses(value)
         if isinstance(value, (exp.Any, exp.All)):
-            return self._is_of(value.this, subtype)
+            return self.is_of(value.this, subtype)
         if isinstance(value, exp.Array):
-            return all(self._is_of(element, subtype) for element in value.expressions)
+            return all(self.is_of(element, subtype) for element in value.expressions)
         if isinstance(value, exp.Subquery) or isinstance(value, exp.Query):
             given = self._of_query(value).each
             return len(given) == 1 and given[0].subtype == subtype
@@ -694,7 +696,7 @@ class _ResultReads:
             subtype = output.subtype
             if subtype is None or SUBTYPES[subtype].semantics == "spatial":
                 continue
-            if isinstance(sought, exp.Tuple) or not self._is_of(value, subtype):
+            if isinstance(sought, exp.Tuple) or not self.is_of(value, subtype):
                 self._given_as_text(output)
 
     def _results(self, query: exp.Expr) -> None:
