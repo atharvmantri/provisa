@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.sql_selection import (
+    EDGE_PROPERTIES,
     MOST_WAYS,
     NODE_VALUE,
     NODE_VALUE_FROM,
@@ -105,16 +106,41 @@ def _read_once(shared: dict[str, Any], hops: list[Any]) -> list[tuple[str, Any]]
             ((_, table),) = tables
             table.replace(_under(shared[name], table.alias))
             continue
+        made = _objects_once(tables)
         columns = {
             column.name
             for select, table in tables
             for column in select.find_all(exp.Column)
-            if column.table == table.alias
+            if column.table == table.alias and column.name not in made
         }
-        row = exp.select(*(_col(c, "_row") for c in sorted(columns))).from_(shared[name])
+        row = exp.select(*(_col(c, "_row") for c in sorted(columns)))
+        row = row.select(*(_as(value, n) for n, value in made.items())).from_(shared[name])
         row.meta[HELD] = False
         relations.append((name, row))
     return relations
+
+
+def _objects_once(reads: list[tuple[Any, exp.Table]]) -> dict[str, Any]:
+    """The objects of a junction's properties the hops of ``reads`` make of the one relation they
+    each read, by the column it gives each as, which they then read: a junction has one or two, and
+    a walk many hops over it."""
+    made: dict[str, Any] = {}
+    for select, table in reads:
+        for item in select.selects:
+            if item.alias != EDGE_PROPERTIES:
+                continue
+            value = item.this.copy()
+            read = list(value.find_all(exp.Column))
+            if not read or any(column.table != table.alias for column in read):
+                continue
+            for column in read:
+                column.set("table", exp.Identifier(this="_row"))
+            name = next((n for n, held in made.items() if held == value), None)
+            if name is None:
+                name = f"{EDGE_PROPERTIES}{len(made) or ''}"
+                made[name] = value
+            item.this.replace(_col(name, table.alias))
+    return made
 
 
 def _seeded_in_place(relations: list[tuple[str, Any]]) -> list[tuple[str, Any]]:

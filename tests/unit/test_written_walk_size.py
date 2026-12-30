@@ -25,11 +25,33 @@ import sqlglot.expressions as exp
 from provisa.compiler import join_guard, sql_validator, stage2
 from provisa.compiler.sql_selection import MOST_WAYS, NODE_VALUE
 from provisa.gql import written_walk
-from provisa.transpiler.transpile import transpile, transpile_to_trino
+from provisa.gql.label_map import JunctionMapping, RelationshipMapping
+from provisa.transpiler.transpile import transpile, transpile_to_duckdb, transpile_to_trino
 from tests.unit.ephemeral_harness import Session
 from tests.unit.test_session_label_hops import _MODEL, _OWNS, _REPORTS_TO, violations
 
 pytestmark = pytest.mark.unit
+
+_INT = (("integer", "integer"),)
+_KEEPS = RelationshipMapping(
+    "KEEPS",
+    "Person",
+    "Pet",
+    "id",
+    "id",
+    "keeps",
+    via=JunctionMapping(
+        "memory",
+        "s",
+        "keeps",
+        "Keeps",
+        ("person",),
+        ("pet",),
+        _INT,
+        _INT,
+        attributes={"since": "since"},
+    ),
+)
 
 _NAMED = "MATCH p = (z:Person)-[*1..{}]-(g:Pet) RETURN p"
 
@@ -149,12 +171,13 @@ def test_a_hop_others_go_on_from_is_held(s):
     tree = sqlglot.parse_one(s.sql(_NAMED.format(4)), read="postgres")
     walks = {c.alias: c for c in tree.find_all(exp.CTE) if c.alias.startswith("_traverse_")}
     hops = {n: c for n, c in walks.items() if c.args.get("materialized") is not False}
+    *_, end = hops  # what the statement reads: the hops that may be the last, put together
     gone_on_from = {
-        t.name for c in hops.values() for t in c.find_all(exp.Table) if t.name in hops
-    } - {n for n, c in hops.items() if n.endswith("_n")}
+        t.name for n, c in hops.items() if n != end for t in c.find_all(exp.Table) if t.name in hops
+    }
     held = {n for n, c in hops.items() if c.args.get("materialized")}
-    assert held
-    assert held <= gone_on_from
+    assert held == gone_on_from
+    assert len(held) > 2
 
 
 def test_what_a_query_gives_is_read_once_for_the_references_to_it(monkeypatch):
@@ -199,6 +222,32 @@ def test_a_node_a_walk_holds_is_the_json_it_is_in_its_relationship():
     clickhouse = transpile(said, "clickhouse", generated=True)
     assert 'toJSONString(_at."__node' not in clickhouse
     assert 'toJSONString(_at."__rel_id")' in clickhouse
+
+
+def test_a_junctions_properties_are_written_once_for_the_hops_over_it(monkeypatch):
+    """Each hop over it reads the object the junction's one relation holds, not its columns."""
+    model = {
+        "Person": ({"id": "integer", "name": "text"}, "(1, 'Ann'), (2, 'Bo')"),
+        "Pet": ({"id": "integer", "name": "text"}, "(1, 'Rex'), (2, 'Mia')"),
+    }
+    session = Session(monkeypatch, model, relationships=[_KEEPS])
+    session.duck.execute("CREATE TABLE s.keeps (person integer, pet integer, since text)")
+    session.duck.execute("INSERT INTO s.keeps VALUES (1, 1, 'May'), (2, 1, 'June')")
+    said = "MATCH p = (z:Person)-[*1..3]-(g:Pet) RETURN p"
+    tree = sqlglot.parse_one(session.sql(said), read="postgres")
+    objects = [pair for pair in tree.find_all(exp.JSONKeyValue) if pair.this.name == "since"]
+    assert len(objects) == 1
+
+
+def test_a_walks_own_columns_are_named_once_in_an_object_on_duckdb():
+    """What they hold is an object or a key's text, never a timestamp to write as PostgreSQL's."""
+    said = (
+        "SELECT JSON_OBJECT('start', _at.\"__rel_start\", 'startNode', _at.\"__node_from\", "
+        "'at', _at.\"seen\") AS e FROM w AS _at"
+    )
+    written = transpile_to_duckdb(said, generated=True)
+    assert written.count("__rel_start") == written.count("__node_from") == 1
+    assert written.count("seen") > 1
 
 
 def test_a_walk_past_the_ways_written_out_is_refused_by_that_number(s):

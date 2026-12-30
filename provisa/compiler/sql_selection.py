@@ -675,6 +675,8 @@ NODE_VALUE = "__node"
 NODE_VALUE_FROM = "__node_from"
 EDGE_PROPERTIES = "__rel_properties"
 JSON_VALUES = frozenset({NODE_VALUE, NODE_VALUE_FROM, EDGE_PROPERTIES})
+#: The columns of a walk's rows that hold the keys of its last relationship's two nodes, as text.
+EDGE_ENDS = frozenset({"__rel_start", "__rel_end"})
 #: What the name of a walk's relation starts with, and the most ways through the model a walk over
 #: nodes of several types is written out for (gql.written_walk): past it, it is one recursion.
 WALK = "_traverse_"
@@ -701,6 +703,11 @@ def is_walk_json(node: exp.Expr) -> bool:
         chosen = [i.args["true"] for i in node.args["ifs"]]
         return all(is_walk_json(v) for v in (*chosen, node.args.get("default")) if v is not None)
     return isinstance(node, exp.Column) and node.name in JSON_VALUES and node.table == WALKED_ROWS
+
+
+def is_walk_key(node: exp.Expr) -> bool:
+    """Whether ``node`` is a column of a walk's rows that holds a node's key as text (EDGE_ENDS)."""
+    return isinstance(node, exp.Column) and node.name in EDGE_ENDS and node.table == WALKED_ROWS
 
 
 #: A row's place among its key's rows, in a read that keeps the head of each key's rows, and the
