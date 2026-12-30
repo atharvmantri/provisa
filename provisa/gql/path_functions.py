@@ -12,7 +12,7 @@
 
 Separated from translator.py to keep that file under 1000 lines.
 Mixed into _Translator; relies on _lm, _var_table, _choose,
-_recursive_ctes, _shortestpath_hops_col, _shortestpath_is_all.
+_recursive_ctes.
 """
 
 from __future__ import annotations
@@ -304,6 +304,12 @@ def _graph_id(alias: str) -> exp.Column:
     return exp.Column(
         this=exp.Identifier(this=GRAPH_ID, quoted=True), table=exp.Identifier(this=alias)
     )
+
+
+def _far_alias(nm: NodeMapping, start: str) -> str:
+    """The alias a walk's unnamed far end is read under beside its start, ``start``: its table's
+    name, or one of its own where the start is an unnamed node of that table too."""
+    return nm.table_name if nm.table_name != start else f"{nm.table_name}__far"
 
 
 def _free_id(var: str) -> exp.Column:
@@ -613,8 +619,6 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     _lm: CypherLabelMap
     _var_table: dict
     _recursive_ctes: list  # list[(cte_name, exp.Expression)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    _shortestpath_is_all: bool
     _one_shape: bool
     _path_vars: dict  # path_var → (src_var, tgt_var, is_recursive)
     _cut_checks: list  # list[exp.Expression]: true when a walk was cut at the depth limit
@@ -711,7 +715,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             variable_length, is_undirected, src_type, tgt_type, allowed_rels
         )
 
-        if clause.variable and src_var and tgt_var:
+        if clause.variable and (needs_recursive or (src_var and tgt_var)):
             self._path_vars[clause.variable] = (src_var, tgt_var, needs_recursive)
 
         # #310: an undirected walk takes each relationship either way. A link from a constant
@@ -999,6 +1003,25 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             expression=exp.Column(
                 this=exp.Identifier(this="cur_id"), table=exp.Identifier(this=walk)
             ),
+        )
+
+    def _back_at_start(self, start: str, walk: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Whether the walk's row reached the node it started from, one of the type or the
+        session's label ``start``."""
+
+        def of_walk(name: str) -> exp.Column:
+            return exp.Column(this=exp.Identifier(this=name), table=exp.Identifier(this=walk))
+
+        if start in self._lm.read_as:
+            # The start is told by its graph identity: compared as the node reached is.
+            return self._reached_part(start, "_start", walk).transform(
+                lambda n: (
+                    of_walk("src_id") if isinstance(n, exp.Column) and n.table == "_start" else n
+                )
+            )
+        same_type = exp.EQ(this=of_walk("cur_type"), expression=exp.Literal.string(start))
+        return exp.And(
+            this=same_type, expression=exp.EQ(this=of_walk("cur_id"), expression=of_walk("src_id"))
         )
 
     def _reached_part(self, label: str, alias: str, walk: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1525,7 +1548,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         self._recursive_ctes.append((cte_name, cte_expr))
 
         src_alias = src_var or src_nm.table_name
-        tgt_alias = tgt_var or tgt_nm.table_name
+        tgt_alias = tgt_var or _far_alias(tgt_nm, src_alias)
 
         from_expr = exp.alias_(
             exp.Table(
@@ -1662,13 +1685,32 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 ),
             )
 
-        # Signal translate() to add ORDER BY hops [LIMIT 1] — suppressed for allPaths()
         if not suppress_hops_order:
-            self._shortestpath_hops_col = exp.Column(
-                this=exp.Identifier(this="hops"),
-                table=exp.Identifier(this=walk),
+            from provisa.gql.shortest_per_pair import nearest
+
+            assert isinstance(clause.pattern, PathFunction)
+            ends = {src_var: [(from_expr, traverse_join_on)]} if src_var else {}
+            if tgt_var and tgt_join is not None:
+                ends[tgt_var] = [(from_expr, traverse_join_on), (tgt_join["table"], tgt_join["on"])]
+            nearest_rows = nearest(
+                self,
+                clause,
+                _extract_path_nodes(clause.pattern, ValueError)[2],
+                cte_name,
+                walk,
+                every=is_all,
+                columns=(
+                    *("src_id", "cur_type", "cur_id", "hops"),
+                    *(("nodes", "rels") if trail is not None else ()),
+                ),
+                pair=("src_id", "cur_type", "cur_id"),
+                least=min_hops,
+                loop=None
+                if src_var is not None and src_var == tgt_var
+                else self._back_at_start(src_type, walk),
+                ends={} if free_end is not None and free_end.bound else ends,
             )
-        self._shortestpath_is_all = is_all
+            joins[0]["table"] = exp.alias_(nearest_rows, walk, table=True)
         return cast(exp.Expression, from_expr), joins  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _one_recursive_term(

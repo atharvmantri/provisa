@@ -17,6 +17,7 @@ import dataclasses
 import json
 import random
 from collections import Counter, defaultdict
+from collections.abc import Callable
 
 import duckdb
 
@@ -163,6 +164,42 @@ class Graph:
             if found:
                 return found
             paths = longer
+        return Counter()
+
+    def shortest_kept(
+        self,
+        start: int,
+        end: int,
+        types: tuple[str, ...],
+        direction: str,
+        max_hops: int,
+        keeps: Callable[[Path], bool],
+    ) -> Counter[Path]:
+        """The shortest of the paths from ``start`` to ``end`` that ``keeps`` holds of: a path may
+        pass a node twice to meet it, and takes no relationship twice."""
+        if start == end:
+            return Counter()
+        steps: dict[tuple[str, int], list[tuple[int, str, tuple[str, int]]]] = defaultdict(list)
+        for n, (kind, a, b) in enumerate(self.relationships()):
+            if types and kind not in types:
+                continue
+            if direction in ("right", "none"):
+                steps[a].append((n, kind, b))
+            if direction in ("left", "none") and not (direction == "none" and a == b):
+                steps[b].append((n, kind, a))
+        walks: list[tuple[Path, frozenset[int]]] = [
+            (((("Person", start),), ()), frozenset()),
+        ]
+        for _ in range(max_hops):
+            walks = [
+                (((*nodes, to), (*kinds, kind)), taken | {n})
+                for (nodes, kinds), taken in walks
+                for n, kind, to in steps[nodes[-1]]
+                if n not in taken
+            ]
+            found = Counter(p for p, _ in walks if p[0][-1] == ("Person", end) and keeps(p))
+            if found:
+                return found
         return Counter()
 
     def tables(self) -> duckdb.DuckDBPyConnection:

@@ -1663,9 +1663,8 @@ class TranslatorExprContext:
             if var in t._path_vars and var in t._walk_trails:
                 # A path of a session's pattern of several hops: its relationships, counted.
                 return _anon("cardinality", t._walk_trails[var][1].copy())
-            # A recursive walk counts its hops (#309); shortestPath reads the same column.
-            recursive = var in t._path_vars and t._path_vars[var][2]
-            if t._shortestpath_hops_col is not None or recursive:
+            # A recursive walk counts its hops (#309).
+            if var in t._path_vars and t._path_vars[var][2]:
                 return _col("hops", "_t")
             steps = t._path_steps.get(var)
             hops = 1 if steps is None else len(steps[1])

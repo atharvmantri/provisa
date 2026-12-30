@@ -293,7 +293,7 @@ def shortest_by_length(
     None where the recursive walk answers it instead: a condition on the path or its
     relationships, which a longer path may meet and the shortest not; neither end narrowed; one
     node named as both ends; or a search of more joins than ``_MOST_HOPS``."""
-    from provisa.gql.path_functions import _reversed
+    from provisa.gql.path_functions import _far_alias, _reversed
 
     t = translator
     (src_var, src_nm), (tgt_var, tgt_nm) = ends
@@ -430,7 +430,8 @@ def shortest_by_length(
         query.meta[PLAIN_CTE] = True
         t._recursive_ctes.append((cte, query))
 
-    src_alias, tgt_alias = src_var or src_nm.table_name, tgt_var or tgt_nm.table_name
+    src_alias = src_var or src_nm.table_name
+    tgt_alias = tgt_var or _far_alias(tgt_nm, src_alias)
     join_type = "LEFT" if clause.optional else "INNER"
     met_at = _eq(_col("src_id", walk), _key(src_nm, src_alias))
     to_end = _eq(_key(tgt_nm, tgt_alias), _col("cur_id", walk))
