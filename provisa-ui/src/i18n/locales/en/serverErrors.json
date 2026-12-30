@@ -636,7 +636,12 @@
       "trigger_agent_required": "Trigger {{trigger}}: an agent trigger names the agent it starts",
       "trigger_table_unread": "Trigger {{trigger}}: it is on {{table}}, which your role {{role}} does not read. An agent trigger acts as you, so it is on a table you read",
       "view_calls_agent": "Not saved: the view {{view}} calls the agent {{agent}}, and a view calls no agent. Ask the agent in the statement that reads the view.",
-      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",
+      "view_sql_from_entity": "The SQL of view '{{view}}' is generated from the entity '{{entity}}': change the entity, or make a view of your own that reads it",
+      "view_sql_from_entities": "The SQL of view '{{view}}' is generated from the org's entities: change the entity, or make a view of your own that reads it",
+      "view_sql_from_library": "The SQL of view '{{view}}' is generated from the reference library: change its documents, or make a view of your own that reads it",
+      "view_sql_from_metrics": "The SQL of view '{{view}}' is generated from its metrics: change them, or which of them and which dimensions it is composed of, or make a view of your own that reads it",
+      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

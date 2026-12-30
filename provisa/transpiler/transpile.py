@@ -2937,6 +2937,9 @@ def _lowered(
     # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
     # ClickHouse, typed_null_columns): the steps below change the tree in place.
     before = hash(tree)
+    # REQ-2204: first, while each call still holds the name it is called by.
+    tree = keyword_calls.named_as_called(said, tree, target_dialect, _is_a_value)
+    said, before = _said_now(tree, said, before)
     if generated:
         tree = each_step_read_once(said, tree, target_dialect)
     # REQ-2320: an operation of a natively array column, as any other array's from here.

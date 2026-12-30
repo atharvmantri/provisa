@@ -636,7 +636,12 @@
       "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia",
       "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee",
       "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
-      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}"
+      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}",
+      "view_sql_from_entity": "El SQL de la vista '{{view}}' se genera a partir de la entidad '{{entity}}': cambie la entidad o cree una vista propia que la lea",
+      "view_sql_from_entities": "El SQL de la vista '{{view}}' se genera a partir de las entidades de la organización: cambie la entidad o cree una vista propia que la lea",
+      "view_sql_from_library": "El SQL de la vista '{{view}}' se genera a partir de la biblioteca de referencia: cambie sus documentos o cree una vista propia que la lea",
+      "view_sql_from_metrics": "El SQL de la vista '{{view}}' se genera a partir de sus métricas: cámbielas, cambie qué métricas y dimensiones la componen o cree una vista propia que la lea",
+      "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

@@ -636,7 +636,12 @@
       "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia",
       "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi",
       "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
-      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
+      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}",
+      "view_sql_from_entity": "L'SQL della vista '{{view}}' è generato dall'entità '{{entity}}': modifica l'entità o crea una tua vista che la legga",
+      "view_sql_from_entities": "L'SQL della vista '{{view}}' è generato dalle entità dell'organizzazione: modifica l'entità o crea una tua vista che la legga",
+      "view_sql_from_library": "L'SQL della vista '{{view}}' è generato dalla biblioteca di riferimento: modifica i suoi documenti o crea una tua vista che la legga",
+      "view_sql_from_metrics": "L'SQL della vista '{{view}}' è generato dalle sue metriche: modificale, cambia le metriche e le dimensioni che la compongono o crea una tua vista che la legga",
+      "golden_record_materialized": "La vista '{{view}}' contiene i golden record dell'entità '{{entity}}', quindi resta materializzata; rimuovi la vista per smettere di adottarli"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
