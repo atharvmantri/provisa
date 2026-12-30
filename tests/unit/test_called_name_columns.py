@@ -28,7 +28,7 @@ import sqlglot
 
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.called_names import CALLS, SHAPES, expected, statement
-from tests.unit.test_write_reads_governed import _shop, pg  # noqa: F401
+from tests.unit.test_write_reads_governed import pg, shop  # noqa: F401
 
 
 @pytest.fixture
@@ -150,16 +150,7 @@ def test_a_name_inside_another_call_names_no_result():
 # --- through the pipeline, as a client that takes its names from the engine's result is answered
 
 
-@pytest.mark.parametrize("kind", ["postgresql", "duckdb"])
-async def test_a_client_reads_the_column_by_the_name_of_the_call(
-    kind,
-    embedded_postgres,
-    pg,  # noqa: F811
-    tmp_path,
-    bind_org,
-    monkeypatch,
-):
-    shop = _shop(kind, [], embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
+async def test_a_client_reads_the_column_by_the_name_of_the_call(shop):  # noqa: F811
     told = {}
     asked = {
         "now()": "now",
@@ -176,8 +167,11 @@ async def test_a_client_reads_the_column_by_the_name_of_the_call(
             f"SELECT * FROM (SELECT {call} FROM shop.item) AS s",
             f"SELECT {call} FROM shop.item ORDER BY {name}",
         ):
+            # A role served every column: one served some is refused a sort by the name of any
+            # unaliased call (V003, stage2._names_an_output), whatever the engine is sent.
+            role = "masked" if "ORDER BY" in sql else "reader"
             try:
-                names, _ = await shop.run(sql)
+                names, _ = await shop.run(sql, role)
             except Exception as refused:  # noqa: BLE001 -- told below, beside every other
                 names = f"{type(refused).__name__}: {str(refused)[:120]}"
             if names != [name]:
