@@ -109,6 +109,19 @@ export interface GroundingRoleChoice {
   separator?: string | null;
 }
 
+/** REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE): the choice to keep a column's value and
+ * match it with nothing, which takes neither a key space nor a separator. */
+export interface AttributeChoice {
+  role: "attribute";
+  key_space: null;
+  separator: null;
+}
+
+/** What Make an entity sends for one column: a role confirmed, or Attribute. */
+export type GroundingDecision = { table_id: number; column_name: string } & (
+  GroundingRoleChoice | AttributeChoice
+);
+
 /** A grounding of a term (or a narrower term), as Make an entity and the entity panel list it. */
 export interface TermGrounding {
   term_id: number;
@@ -147,6 +160,9 @@ export interface TermGrounding {
   /** Why it is not a source: no role decided yet, a foreign key, or (REQ-2281 amended 2026-12-08)
    * withdrawn -- a person set it Not a source, so it is never an attribute and feeds no build. */
   not_a_source: "role_unconfirmed" | "foreign_key" | "withdrawn" | null;
+  /** REQ-2281 (amended 2026-12-27): the entity's Classes hold the column as an attribute: it is one
+   * unless a person decided otherwise, and Attribute is offered for it. */
+  attribute: boolean;
   /** REQ-2281 (amended 2026-12-02): a foreign key references its entity through its relationship
    * and takes no role; null for every other grounding. */
   references: GroundingReference | null;
@@ -214,6 +230,10 @@ export interface EntitySummary {
   hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
+  /** REQ-2282: the type of name found in text (person, ...) whose names are records of it. */
+  text_type: string | null;
+  /** The definition is the one generated for that type, which no steward has edited. */
+  definition_generated: boolean;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];
   /** Only the canonical sources mint hub rows. */
@@ -282,10 +302,12 @@ export type EntityAliasListInput =
 /** REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE; Context Health): a row of a table marked
  * as an MDM mapping that is not applied, and why. */
 export interface CrosswalkRefusal {
-  entity: string;
+  /** The entity the row names, as written; null where it names none. */
+  entity: string | null;
   domain_id: string;
   table_name: string;
   reason:
+    | "unknown_entity"
     | "no_master_id"
     | "unknown_table"
     | "unknown_columns"
@@ -461,6 +483,10 @@ export interface GoldenRecords {
   views: GoldenRecordView[];
   hidden_count: number;
   domains: string[];
+  /** Those of `domains` where adopting them becomes a request (REQ-2516). */
+  request_domains: string[];
+  /** The entity has records to adopt: its stored ones, whatever this server has refreshed. */
+  built: boolean;
 }
 
 export const fetchGoldenRecords = (name: string) =>
@@ -476,6 +502,8 @@ export const adoptGoldenRecords = (
       domain_id: string;
       table_name: string;
       relationships: GoldenRelationship[];
+      /** What was asked for in its place, where the caller may not make it: nothing is made. */
+      request: { code: string; message: string; params: Record<string, unknown> } | null;
     }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 
@@ -491,7 +519,7 @@ export const fetchEntityReferences = (name: string) =>
 export const createEntity = (body: {
   term_id: number;
   kind: EntityKind;
-  sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
+  sources: GroundingDecision[];
   /** REQ-2281 (amended 2026-12-08): the groundings set Not a source, recorded as withdrawn. */
   not_sources?: { table_id: number; column_name: string }[];
   /** REQ-2281: the rules of each identifier kind the requirement states none for. */
@@ -531,7 +559,7 @@ export const updateEntity = (
 export const confirmGroundingRole = (
   tableId: number,
   column: string,
-  choice: GroundingRoleChoice,
+  choice: GroundingRoleChoice | AttributeChoice,
 ) =>
   changesTables(
     call<{ entities?: string[]; requested?: number }>(

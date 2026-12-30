@@ -534,9 +534,8 @@ async def delete_glossary_term(
 async def add_glossary_term_edge(
     state: Any, role: str, request: Any, term_id: int, to_term_id: int, rel_type: str
 ) -> dict:  # REQ-1835
-    """Connect two ontology terms with a typed relationship (e.g. 'broader', 'narrower',
-    'synonym' — check existing edges via list_glossary_terms/get_term for the vocabulary this
-    org already uses). This is also how a draft (not-yet-grounded) term is finalized without
+    """Connect two ontology terms with a typed relationship, one of
+    :data:`provisa.core.glossary.TERM_EDGE_TYPES`. This is also how a draft (not-yet-grounded) term is finalized without
     waiting for a column to land on it: connect it to an already-live term and it becomes live
     through that edge."""
     require_role(role, state)
@@ -1125,7 +1124,9 @@ async def upsert_metric(  # REQ-1856
         async with _metrics_compiled(request, conn, saved={name}) as compiled:
             await metric_repo.upsert(conn, model.model_copy(update={"public": public}))
             await compiled.require(conn, saved={name})  # REQ-2438: refused, nothing is stored
-            regenerated = await regenerate_metric_views(conn, name)
+            regenerated = await regenerate_metric_views(
+                conn, name, identity=getattr(request.state, "identity", None)
+            )
     from provisa.api.admin.schema_helpers import _rebuild_schemas
 
     await _rebuild_schemas()
@@ -1167,8 +1168,16 @@ async def run_sql(
     redirect: bool = False,
     redirect_format: str | None = None,
     params: list | None = None,
+    live: bool = False,
+    answered: Callable[[Any, Any], None] | None = None,
 ) -> dict:
     """Route SQL through _govern_and_route under ``role`` and execute it.
+
+    ``answered``: told each statement's plan and result once it has run (``execute_sql_batch``):
+    the count of the rows a write changed is on its result (REQ-2471).
+
+    ``live`` (REQ-2471): read from the source itself, as a write is routed, never from a copy
+    (``core.read_live``): a read that cannot be is refused (``ReadNotLive``).
 
     ``params``: the values of the statement's ``$N`` placeholders, bound apart from the text
     (``execute_sql_batch``); a channel post's resolved parameters (REQ-2411).
@@ -1200,9 +1209,28 @@ async def run_sql(
         role=role,
     )
     # raises PermissionError / ValueError
-    result = await execute_sql_batch(
-        sql, role, state, deliver=delivery, buffered=True, params=params
-    )
+    if live:
+        from provisa.core.read_live import reading_live, refuse_a_copy
+
+        def told(plan: Any, result: Any) -> None:
+            refuse_a_copy(plan, result)
+            assert answered is not None
+            answered(plan, result)
+
+        with reading_live():
+            result = await execute_sql_batch(
+                sql,
+                role,
+                state,
+                deliver=delivery,
+                buffered=True,
+                params=params,
+                answered=refuse_a_copy if answered is None else told,
+            )
+    else:
+        result = await execute_sql_batch(
+            sql, role, state, deliver=delivery, buffered=True, params=params, answered=answered
+        )
     if result.redirect is not None:
         return {
             "columns": [],
@@ -1344,11 +1372,6 @@ def render_graph(
     own Cytoscape stylesheet and layouts (force, hierarchy, or the ERD's elk) on the page's
     background for the theme. Drawn by Node (provisa-ui/graph-render), one process per call,
     within mcp.render_timeout_s."""
-    import shutil
-    import subprocess
-
-    from provisa.core import settings_registry
-
     if layout not in GRAPH_LAYOUTS:
         raise ValueError(f"layout must be one of {list(GRAPH_LAYOUTS)}, not {layout!r}")
     if theme not in GRAPH_THEMES:
@@ -1374,12 +1397,42 @@ def render_graph(
             if e["data"].get(end) not in ids:
                 raise ValueError(f"edge {e['data']['id']!r} {end} names no node in elements")
 
+    return _drawn_by_node(
+        "render_graph",
+        {
+            "elements": {"nodes": nodes, "edges": edges},
+            "layout": layout,
+            "theme": theme,
+            "width": int(width),
+            "height": int(height),
+        },
+    )
+
+
+def render_chart(rows: list[dict], category: str, measure: str) -> bytes:
+    """``rows`` drawn as the UI's chart draws them (REQ-2478), as a PNG: a bar of ``measure`` for
+    each row, named by its ``category``, by the renderer of :func:`render_graph`."""
+    drawn = [{"category": r[category], "measure": r[measure]} for r in rows]
+    for value in (r["measure"] for r in drawn):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise ValueError(f"a chart draws numbers, and the column {measure!r} holds {value!r}")
+    chart = {"rows": drawn, "category": category, "measure": measure}
+    return _drawn_by_node("the chart", {"chart": chart})
+
+
+def _drawn_by_node(what: str, request: dict) -> bytes:
+    """The PNG the renderer draws for ``request``. ``what`` names the drawing in its errors."""
+    import shutil
+    import subprocess
+
+    from provisa.core import settings_registry
+
     node = shutil.which("node")
     if node is None:
-        raise RuntimeError("render_graph draws with Node, and `node` is not on this host's PATH")
+        raise RuntimeError(f"{what} draws with Node, and `node` is not on this host's PATH")
     if not GRAPH_RENDERER.is_file():
         raise RuntimeError(
-            f"render_graph's renderer is not built: {GRAPH_RENDERER} is missing "
+            f"{what}'s renderer is not built: {GRAPH_RENDERER} is missing "
             "(npm ci && npm run build in provisa-ui/graph-render)"
         )
     timeout = settings_registry.value("mcp.render_timeout_s")
@@ -1389,13 +1442,6 @@ def render_graph(
     # 2026-11-26). Elsewhere the variable is unset and node inherits this environment unchanged.
     nix_ld_path = os.environ.get("NIX_LD_LIBRARY_PATH")
     env = None if nix_ld_path is None else {**os.environ, "LD_LIBRARY_PATH": nix_ld_path}
-    request = {
-        "elements": {"nodes": nodes, "edges": edges},
-        "layout": layout,
-        "theme": theme,
-        "width": int(width),
-        "height": int(height),
-    }
     try:
         done = subprocess.run(  # noqa: S603 -- the host's node, our own bundled script
             [node, str(GRAPH_RENDERER)],
@@ -1406,11 +1452,9 @@ def render_graph(
             env=env,
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
-            f"render_graph took longer than mcp.render_timeout_s ({timeout} s)"
-        ) from exc
+        raise RuntimeError(f"{what} took longer than mcp.render_timeout_s ({timeout} s)") from exc
     if done.returncode != 0:
-        raise RuntimeError(f"render_graph failed: {done.stderr.decode(errors='replace').strip()}")
+        raise RuntimeError(f"{what} failed: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout
 
 
@@ -1606,6 +1650,9 @@ async def _queue_mcp_proposal(
     payload["_proposed_via"] = "mcp"
     payload["_proposed_role"] = role
 
+    from provisa.api.admin.materialize_right import request_type_of
+
+    request_type = request_type_of(request_type, payload)  # REQ-2516: a view's is its own type
     pool = state.model_db
     assert pool is not None
     async with pool.acquire() as conn:
@@ -1699,6 +1746,13 @@ async def propose_source(
     )
 
 
+def _registering_right(table_input: Any) -> str:
+    """The right registering ``table_input`` asks: a view's is authoring views (REQ-1327)."""
+    from provisa.api.admin.materialize_right import is_view
+
+    return "create_view" if is_view(table_input) else "table_registration"
+
+
 async def propose_table(
     state: Any,
     role: str,
@@ -1709,7 +1763,7 @@ async def propose_table(
     requested_by: str | None = None,
 ) -> dict:  # REQ-1792, REQ-1799
     """Queue a table to register from an already-registered source, for a human to approve —
-    UNLESS `role` already carries `table_registration` and `request` is available, in which case
+    UNLESS `role` already carries `table_registration` (a view: `create_view`) and `request` is available, in which case
     this returns a `confirm_required` result instead of queuing (REQ-1799) — see propose_source.
 
     `table` is a TableInput-shaped dict (required: source_id, domain_id, schema_name, table_name,
@@ -1728,16 +1782,15 @@ async def propose_table(
 
     refuse_object(f"Table {table_input.table_name!r}", {table_input.domain_id})  # REQ-2465
 
-    if request is not None and _role_has_capability(
-        state, role, "table_registration", request=request
-    ):
+    right = _registering_right(table_input)
+    if request is not None and _role_has_capability(state, role, right, request=request):
         return {
             "status": "confirm_required",
-            "capability": "table_registration",
+            "capability": right,
             "table": table,
             "reason": reason,
-            "message": (
-                "Your role already holds table_registration. Ask the user whether to register "
+            "message": client_text(
+                f"Your role already holds {right}. Ask the user whether to register "
                 "this table now instead of queuing it for someone else to approve; if they say "
                 "yes, call register_table_now with this same table and reason."
             ),
@@ -1793,8 +1846,6 @@ async def register_table_now(
     after propose_table told the model to ask the user for confirmation first (REQ-1799); see
     create_source_now for the trust model and why the same GraphQL resolver is reused verbatim."""
     require_role(role, state)
-    if not _role_has_capability(state, role, "table_registration", request=request):
-        raise PermissionError(f"role {role!r} does not hold table_registration")
     from provisa.api.admin.schema_common import _rebuild_table_input
     from provisa.api.admin.schema_mutation import Mutation
 
@@ -1802,6 +1853,9 @@ async def register_table_now(
         table_input = _rebuild_table_input(dict(table))
     except TypeError as exc:
         raise ValueError(f"malformed table proposal: {exc}") from exc
+    right = _registering_right(table_input)
+    if not _role_has_capability(state, role, right, request=request):
+        raise PermissionError(f"role {role!r} does not hold {right}")
     if not reason or not reason.strip():
         raise ValueError("reason is required — say why this is being created")
 

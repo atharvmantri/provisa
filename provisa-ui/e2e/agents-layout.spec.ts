@@ -27,6 +27,15 @@ async function noWiderThanTheWindow(page: Page): Promise<void> {
   expect.soft(overflow, "page wider than the window").toBeLessThanOrEqual(0);
 }
 
+// A picture as an agent's image result holds one (REQ-2478): four bars on white.
+const PICTURE = {
+  media_type: "image/svg+xml",
+  content: Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" fill="#4f46e5">' +
+      '<path fill="#fff" d="M0 0h800v200H0z"/>' +
+      '<path d="M20 20h150v28H20zM20 64h300v28H20zM20 108h450v28H20zM20 152h600v28H20z"/></svg>',
+  ).toString("base64"),
+};
 const madeBy = {
   tool: "run_sql",
   statement: "SELECT region, amount FROM sales",
@@ -50,6 +59,7 @@ const version = (shows: string, changed: string, scale: number) => ({
         })),
         made_by: madeBy,
       },
+      picture: { type: "image", value: { ...PICTURE, caption: "amount by region" } },
       summary: { type: "text", value: "The **west** sold the most, the north the least." },
     },
     now: { scale },
@@ -92,6 +102,11 @@ for (const width of [1280, 1900]) {
           results: [
             { name: "sales", type: "rows", description: "Sales by region" },
             { name: "summary", type: "text", description: "What stands out" },
+            {
+              name: "picture",
+              type: "image",
+              source: { chart: { result: "sales", category: "region", measure: "amount" } },
+            },
           ],
         },
         settings: [{ name: "currency", type: "text", default: "USD", setter: "person" }],
@@ -106,14 +121,16 @@ for (const width of [1280, 1900]) {
           { widget: "text", parameters: { result: "summary" } },
           { widget: "chart", width: "half", parameters: { result: "sales" } },
           { widget: "table", width: "half", parameters: { result: "sales" } },
+          { widget: "image", width: "half", parameters: { result: "picture" } },
           { widget: "queries" },
         ],
+        hints: { idempotent: true, reachesOutside: false },
       },
     });
     expect(saved.status(), await saved.text()).toBe(200);
 
     let turn = 0;
-    await page.route("**/admin/mcp/chat/status", (route) =>
+    await page.route("**/admin/mcp/chat/status*", (route) =>
       route.fulfill({ json: { configured: true, reason: "" } }),
     );
     await page.route("**/admin/mcp/chat", (route) => {
@@ -135,20 +152,37 @@ for (const width of [1280, 1900]) {
 
     await page.getByTestId("agent-question").fill("How did May go?");
     await page.getByTestId("agent-ask").click();
-    await expect(page.getByTestId("agent-showing")).toContainText("Sales by region, May");
+    // Its layout has an answer heading, which says what the results now show.
+    await expect(page.getByTestId("agent-answer-shows")).toContainText("Sales by region, May");
+    await expect(page.getByRole("img", { name: "amount by region" })).toBeVisible();
     await shot("agent-results");
     await page.getByTestId("agent-question").fill("Take the returns off");
     await page.getByTestId("agent-ask").click();
-    await expect(page.getByTestId("agent-showing")).toContainText("returns taken off");
+    await expect(page.getByTestId("agent-answer-shows")).toContainText("returns taken off");
     await shot("agent-changed");
     await page.getByTestId("agent-view").getByText(/^Chat/).click();
     await expect(page.getByTestId("agent-update")).toHaveCount(2);
     await shot("agent-chat");
 
+    // The shipped agent is there to be read, with its page drawn, and copied (REQ-2465).
+    await page.goto(`/commands?command=${encodeURIComponent("agent:ask_your_data")}`);
+    await expect(page.getByTestId("agent-shipped")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("agent-edit")).toHaveCount(0);
+    await shot("shipped-read");
+    for (const section of ["steps", "instructions", "page"]) {
+      await page.getByTestId(`agent-section-${section}`).click();
+      if (section === "page") {
+        await expect(
+          page.getByTestId("agent-live-view").getByTestId("agent-question-box"),
+        ).toBeVisible();
+      }
+      await shot(`shipped-read-${section}`);
+    }
+
     await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
     await expect(page.getByTestId("agent-read")).toBeVisible({ timeout: 60_000 });
     await shot("agent-read");
-    for (const section of ["instructions", "contract", "page"]) {
+    for (const section of ["steps", "instructions", "contract", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
       if (section === "page") {
         await expect(
@@ -159,7 +193,7 @@ for (const width of [1280, 1900]) {
     }
     await page.goto("/agents");
     await page.getByTestId(`agent-${NAME}-edit`).click();
-    for (const section of ["command", "instructions", "contract", "page"]) {
+    for (const section of ["command", "steps", "instructions", "contract", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
       if (section === "page") {
         await expect(page.getByTestId("agent-layout-block-0")).toBeVisible();
@@ -173,7 +207,58 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-section-command").click();
     await page.getByTestId("agent-purpose").fill("Answers questions about sales");
     await page.getByTestId("agent-save").click();
-    await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales");
+    // REQ-2478: an agent's purpose is the description it is called by as a command, so saving it
+    // rebuilds the model before the save answers.
+    await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales", {
+      timeout: 60_000,
+    });
+    // REQ-2479: a model step names its provider and model, and a fixed plan shows each of its steps.
+    await page.route("**/admin/agent-models", (route) =>
+      route.fulfill({ json: { providers: ["anthropic", "openai"] } }),
+    );
+    await page.route("**/admin/agent-models/openai", (route) =>
+      route.fulfill({ json: { provider: "openai", models: ["gpt-5.4", "gpt-5.4-mini"] } }),
+    );
+    await page.getByTestId("agent-edit").click();
+    await page.getByTestId("agent-section-steps").click();
+    await page.getByTestId("agent-step-0-provider").click();
+    await page.getByRole("option", { name: "openai" }).click();
+    await page.getByTestId("agent-step-0-model").fill("gpt-5.4-mini");
+    await page.keyboard.press("Escape");
+    await shot("agent-step-model");
+    await page.getByTestId("agent-save").click();
+    await expect(page.getByTestId("agent-step-0")).toContainText("openai · gpt-5.4-mini", {
+      timeout: 60_000, // the save rebuilds the model first, as above
+    });
+    await shot("agent-step-model-read");
+    const definition = `${BACKEND_URL}/admin/agent-definitions/${NAME}`;
+    const {
+      name: _name,
+      uri: _uri,
+      mcpAddress: _mcpAddress,
+      ...body
+    } = await (await request.get(definition, { headers })).json();
+    const plan = [
+      {
+        name: "sales",
+        does: "query",
+        sql: "SELECT region, amount FROM sales WHERE month > current_date - $1",
+        params: [{ ask: "months" }],
+        gives: "sales",
+      },
+      {
+        name: "summary",
+        does: "text",
+        text: "Over ${months} months the west sold {{sales[region=west].amount}}.",
+        gives: "summary",
+      },
+    ];
+    const fixed = await request.put(definition, { headers, data: { ...body, plan } });
+    expect(fixed.status(), await fixed.text()).toBe(200);
+    await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
+    await page.getByTestId("agent-section-steps").click();
+    await expect(page.getByTestId("agent-step-1")).toBeVisible({ timeout: 60_000 });
+    await shot("agent-steps-fixed");
     const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
     });

@@ -17,6 +17,14 @@ import type { AgentBlock } from "../../../api/agents";
 import { removeStored } from "../../../lib/browserStorage";
 import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 
+// In-memory idb-keyval, where a conversation is kept.
+const idb = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("idb-keyval", () => ({
+  get: vi.fn(async (k: string) => idb.get(k)),
+  set: vi.fn(async (k: string, v: unknown) => void idb.set(k, v)),
+  del: vi.fn(async (k: string) => void idb.delete(k)),
+  keys: vi.fn(async () => [...idb.keys()]),
+}));
 const auth = vi.hoisted(() => ({ capabilities: ["chat"] as string[] }));
 vi.mock("../../../context/AuthContext", async (original) => ({
   ...(await original<typeof import("../../../context/AuthContext")>()),
@@ -36,6 +44,7 @@ vi.mock("../../../context/AuthContext", async (original) => ({
 }));
 
 import { AgentPage } from "../../AgentPage";
+import { pageKey, viewKey } from "../agentPage";
 
 const OFFER = {
   name: "sales_desk",
@@ -47,6 +56,8 @@ const OFFER = {
   suggestedQuestions: ["How did May go?"],
   chatPage: true,
   uri: "provisa://acme/sales/agents/sales_desk",
+  mcpAddress: "https://acme/mcp/agents/sales_desk",
+  shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown> = {}): AgentBlock => ({
   widget,
@@ -66,6 +77,7 @@ const SETTING = {
   default: 10,
   options: [],
   setter: "person",
+  fixed: false,
   value: 10,
 };
 
@@ -83,8 +95,7 @@ let turns: Turn[];
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code });
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json(status);
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
+  if (url.endsWith("/admin/mcp/chat/status?agent=sales_desk")) return json(status);
   if (url.endsWith("/admin/agent-definitions")) return json({ agents: definitions });
   if (url.endsWith("/admin/agents/sales_desk"))
     return refusal === null
@@ -111,6 +122,7 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
     saved.push(JSON.parse(init!.body as string));
     return json({ ...page, settings: [{ ...SETTING, value: 25 }] });
   }
+  if (url.endsWith("/sales_desk/approval")) return json({ approval: null, actions: [] });
   if (url.endsWith("/admin/mcp/chat"))
     return new Promise((resolve, reject) => {
       init!.signal?.addEventListener("abort", () =>
@@ -141,6 +153,7 @@ const version = (amount: number, changed: string, summary = "Steady.") => ({
         columns: ["region", "amount"],
         value: [{ region: "east", amount }],
         made_by: {
+          call: "c1",
           tool: "run_sql",
           statement: "SELECT 1",
           command: null,
@@ -157,7 +170,9 @@ const text = (words: string) => ({ type: "text", text: words });
 const DONE = { type: "done" };
 
 beforeEach(() => {
-  removeStored("agents.view.sales_desk");
+  removeStored(viewKey("sales_desk"));
+  removeStored(pageKey("sales_desk"));
+  idb.clear();
   auth.capabilities = ["chat"];
   page = { settings: [SETTING], page: "own", views: ["results", "chat"], layout: LAYOUT };
   status = { configured: true, reason: "" };
@@ -202,6 +217,15 @@ describe("an agent's page", () => {
     expect(screen.getByRole("button", { name: "How did May go?" })).toBeInTheDocument();
     expect(result("sales")).toHaveTextContent("Nothing yet");
     expect(screen.queryByTestId("agent-edit")).toBeNull();
+  });
+
+  it("shows its MCP address with a copy button", async () => {
+    open();
+    const address = await screen.findByTestId("agent-address");
+    expect(address).toHaveTextContent("https://acme/mcp/agents/sales_desk");
+    expect(
+      within(address).getByRole("button", { name: "Copy the MCP address" }),
+    ).toBeInTheDocument();
   });
 
   it("asks as the agent, with the further values, and shows what comes back", async () => {
@@ -307,6 +331,28 @@ describe("an agent's page", () => {
     });
     await waitFor(() => expect(turns).toHaveLength(2));
     expect(turns[1].body).toMatchObject({ agent: "sales_desk", showing: { amount: 30 } });
+  });
+
+  it("opens on the results it was left showing, with what was being written", async () => {
+    const first = open();
+    (await ask("May")).answer(version(30, "New"), DONE);
+    await waitFor(() => expect(result("sales")).toHaveTextContent("30"));
+    (await ask("With returns")).answer(version(12, "Returns are taken off"), DONE);
+    await waitFor(() => expect(result("sales")).toHaveTextContent("12"));
+    seen("Chat");
+    const updates = await screen.findAllByTestId("agent-update");
+    fireEvent.click(within(updates[0]).getByTestId("agent-open-results"));
+    fireEvent.change(screen.getByTestId("agent-question"), { target: { value: "Only the" } });
+    fireEvent.change(screen.getByTestId("agent-value-region"), { target: { value: "east" } });
+    first.unmount();
+    open();
+    expect(await screen.findByTestId("agent-question")).toHaveValue("Only the");
+    expect(screen.getByTestId("agent-value-region")).toHaveValue("east");
+    expect(result("sales")).toHaveTextContent("30");
+    expect(screen.getByTestId("agent-showing")).toHaveTextContent("Earlier results");
+    // What it says it shows is what the next message starts from.
+    const next = await ask("Only the east");
+    expect(next.body.showing).toEqual({ amount: 30 });
   });
 
   it("opens in the view last used", async () => {

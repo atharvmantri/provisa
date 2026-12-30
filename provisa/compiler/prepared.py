@@ -63,7 +63,10 @@ WHAT IS ACTUALLY CACHED, and why each piece is safe:
     are the caller's WHERE/LIMIT/ORDER clauses (verified by reading `expand_metric_query`: it
     `.copy()`s `tree`'s `limit`/`order` nodes directly, and rebuilds WHERE from a `.copy()` of the
     caller's own condition tree with only column table-qualifiers stripped, never literals
-    touched). A later call of the SAME shape has the SAME WHERE/LIMIT/ORDER structure by
+    touched). (REQ-2462) The one other thing in that WHERE is a metric's own condition, added
+    from the metric's definition (`compiler.metric_where`) under a trusted mark: its literals are
+    the schema's, the same for every call of the shape, and are never spliced. A later call of
+    the SAME shape has the SAME WHERE/LIMIT/ORDER structure by
     definition (shape-identical means literal-blanked-identical) with only literal values
     differing, in the SAME left-to-right occurrence order — confirmed by direct test: expanding a
     metric query and diffing its WHERE/LIMIT literal nodes against the pre-expansion tree's,
@@ -125,6 +128,7 @@ from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import refuse_definition
 from provisa.compiler.governed_relation import reserved_names_written
+from provisa.compiler.metric_where import in_metric_condition
 from provisa.compiler.served_statements import refuse_unserved
 
 # Bounded so a pathological caller issuing endless distinct one-off SQL shapes cannot grow this
@@ -151,7 +155,8 @@ _cache: dict[str, tuple[tuple[str, int], _CacheMode, Any]] = {}  # Any: template
 # The clauses `expand_metric_query` passes through from the caller's own tree essentially
 # unchanged (a `.copy()`, or a rebuild-from-`.copy()` for WHERE) — the ONLY places a metric-expanded
 # output can carry a call-specific literal. Never the SELECT list: that's built purely from
-# schema-configured metric/dimension definitions (see module docstring).
+# schema-configured metric/dimension definitions (see module docstring), as is the metric's own
+# condition a WHERE may also carry (REQ-2462, skipped by `_clause_literals`).
 _TEMPLATE_LITERAL_ARGS = ("where", "limit", "order")
 
 
@@ -186,17 +191,26 @@ def _shape_digest_from_tree(tree: Any) -> str:
     kinds: list[str] = []
 
     def blank(node: Any) -> Any:
-        if isinstance(node, exp.Literal):
+        # A PIVOT's values name the columns it makes, and a kept template takes only its WHERE,
+        # LIMIT and ORDER literals from the statement it answers: they are part of the shape.
+        if isinstance(node, exp.Literal) and not node.find_ancestor(exp.Pivot):
             kinds.append("text" if node.is_string else "number")
             return exp.Placeholder()
         return node
 
     # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
     # place and written without the generator's copy, then dropped.
-    blanked = tree.copy().transform(blank, copy=False).sql(dialect="postgres", copy=False)
+    blanked = tree.copy().transform(blank, copy=False)
     # REQ-1660: a number answered as a value is routed otherwise than text, so each literal's kind
     # is part of the shape; its value is not.
-    return hashlib.sha256("\x00".join([blanked, *kinds]).encode()).hexdigest()
+    return hashlib.sha256("\x00".join([shape_text(blanked), *kinds]).encode()).hexdigest()
+
+
+def shape_text(tree: Any) -> str:
+    """What a shape digest hashes of ``tree``: its text in the semantic dialect, and its structure.
+    A writer leaves out what its dialect has no form of; the structure holds every node, so two
+    statements told apart only by such a form are two shapes. ``tree`` is not copied."""
+    return f"{tree.sql(dialect='postgres', copy=False)}\x00{tree!r}"
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:
@@ -204,10 +218,12 @@ def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> 
 
 
 def _clause_literals(node: Any) -> list[exp.Literal]:
-    """Literal nodes within one WHERE/LIMIT/ORDER clause, in document order."""
+    """Literal nodes within one WHERE/LIMIT/ORDER clause, in document order: the caller's own,
+    never those of a metric's condition added to the WHERE (REQ-2462), which the metric's
+    definition gives, not the caller."""
     if node is None:
         return []
-    return list(node.find_all(exp.Literal))
+    return [lit for lit in node.find_all(exp.Literal) if not in_metric_condition(lit)]
 
 
 def _template_literals(tree: Any) -> list[exp.Literal]:

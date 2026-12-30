@@ -276,6 +276,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   },
 
   // ── Forms ─────────────────────────────────────────────────────────────────────────────────────
+  "pages/agents/AgentApproval.tsx::agents.approvalTitle": {
+    kind: "form",
+    what: "what an agent may do by itself for the person, with what it did and asks of them",
+  },
   "components/CheckoutModal.tsx::billingTab.checkoutTitle": {
     kind: "form",
     what: "the payment of a plan change",
@@ -347,6 +351,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   "components/relationships/JoinThroughAction.tsx::joinThrough.title": {
     kind: "form",
     what: "the relationship joined through a middle table",
+  },
+  "components/relationships/MdmMapping.tsx::mdmMapping.title": {
+    kind: "form",
+    what: "the suggested view into the canonical MDM crosswalk table, edited before it is created",
   },
   "components/relationships/ProposalEditDialog.tsx::proposalEdit.title": {
     kind: "form",

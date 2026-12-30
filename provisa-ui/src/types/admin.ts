@@ -477,6 +477,11 @@ export interface UniqueConstraint {
 export interface ComputedColumn {
   name: string;
   expression: string;
+  /** The type of its value, as the server derives it from the saved expression; null where the
+   * expression does not tell it, and for one not saved yet. */
+  dataType: string | null;
+  /** REQ-2145: the term it carries pii through; null when it carries none, or is tagged itself. */
+  piiTerm: string | null;
 }
 
 export interface LiveOutputConfig {
@@ -618,12 +623,19 @@ export interface RegisteredTable {
   // REQ-2426: why the view's SQL is not shown (it reads data outside the caller's access); null
   // when it is shown or the table is no view. A save then leaves viewSql out, keeping it as stored.
   viewSqlWithheld?: string | null;
+  // REQ-2281: what writes the view's SQL, which is changed there and nowhere else; null or absent
+  // for a view of one's own and for a table.
+  generatedFrom?: {
+    kind: "entity" | "entities" | "library" | "metrics";
+    entity: string | null;
+  } | null;
   dqContract: string | null; // REQ-1443: the checker contract this results table lands the scans of
   profilerSourceId?: string | null; // REQ-1934: the Data Profiler source this table is a member of
   queryTemplate?: string | null; // REQ-1670: the Cypher a neo4j table runs (neo4j tables only)
   fileGlob?: string | null; // REQ-788: one logical table over a glob of files (files sources only)
   arguments?: Record<string, unknown> | null; // REQ-2061: an API's arguments fixed for every read
   landingFilter?: string | null; // REQ-2062: the predicate its replica's rows pass
+  freshnessGate?: boolean | null; // REQ-860: null = inherit source
   readWait?: number | null; // REQ-2224: seconds a read waits with nothing landed; 0 answers no rows
   sourceFileColumn?: string | null; // REQ-788: optional column carrying each row's file path
   importSet?: string | null; // REQ-1954: a ServiceNow table's import set; null: inserts go direct
@@ -692,6 +704,7 @@ export const LISTED_TABLE_FIELDS = [
   "sourceWithdrawn",
   "viewSql",
   "viewSqlWithheld",
+  "generatedFrom",
   "materialize",
   "productIds",
   "dqContract",
@@ -734,6 +747,7 @@ export type ListedColumn = Pick<TableColumn, (typeof LISTED_COLUMN_FIELDS)[numbe
 /** A table as TableListQuery reads it: what the pages that pick, name or count tables use. */
 export interface ListedTable extends TableRow {
   columns: ListedColumn[];
+  computedColumns: ComputedColumn[]; // REQ-2378
 }
 
 // REQ-1318: declarative metric-composed view definition. Mutually exclusive with

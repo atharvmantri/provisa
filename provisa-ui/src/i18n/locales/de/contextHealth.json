@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Begriffe",
-    "termsAgentVisible": "Für Agents sichtbar",
+    "termsAgentVisible": "Für KI sichtbar",
     "termsFromData": "Freigegeben, mit Daten",
     "termsNoData": "Freigegeben, ohne Daten",
     "termsDrafts": "Entwürfe in Prüfung",
@@ -93,7 +93,9 @@
     "crosswalkTitle": "Nicht angewendete MDM-Crosswalk-Zeilen",
     "crosswalkCount": "Nicht angewendete Zeilen",
     "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "Keine Entität in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "Nennt keine Entität im Betrieb (Master-ID {{master}})",
       "no_master_id": "Keine Master-ID",
       "unknown_table": "Keine solche Tabelle speist die Entität (Master-ID {{master}})",
       "unknown_columns": "Keine solchen Spalten in der Tabelle (Master-ID {{master}})",

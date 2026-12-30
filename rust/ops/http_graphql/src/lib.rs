@@ -4,7 +4,8 @@
 // GraphQL over HTTP (answer.rs) is the first, SQL over HTTP (sql.rs) the second, and Cypher over
 // HTTP the third: SQL's, with a document and an encoder of its own (json_encoder's graph.rs).
 //
-// It answers a `POST` to `/data/graphql`, `/data/sql` or `/data/cypher` whose plan is kept, on the listener's thread, without the GIL:
+// It answers a `POST` to `/data/graphql`, `/data/sql` or `/data/cypher`, a SPARQL query (sparql.rs) or a `GET` of a
+// REST table (rest.rs), a JSON:API resource or an OData entity set (whole.rs) whose plan is kept, on the listener's thread, without the GIL:
 // the principal (ops_token), the plan (ops_plans), each root field's values (ops_bind), its
 // statement (ops_pgexec), its rows as JSON (json_encoder) and its audit records (ops_audit). A read
 // that opted into the response cache is answered by the answer kept there (ops_redis). It
@@ -26,7 +27,13 @@ mod http;
 #[cfg(unix)]
 mod json;
 #[cfg(unix)]
+mod rest;
+#[cfg(unix)]
+mod whole;
+#[cfg(unix)]
 mod sending;
+#[cfg(unix)]
+mod sparql;
 #[cfg(unix)]
 mod sql;
 #[cfg(unix)]
@@ -42,8 +49,9 @@ pub mod sessions;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
-    param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
-    Teller, Thrown, Untold, Unwritten, Why, Writing,
+    param, Answering, Call, Cancel, Client, Connection, Connections, Encoder, Fault, FileStatements, Hold, Judges, Part, Pending,
+    PgStatements, Ready, Recorder, Replica, RowEncoder, RowLimit, RowWriting, Rows, Run, Said, Short, Started, Statements, Stop,
+    Stopped, Taken, Teller, Texts, Thrown, Untold, Unwritten, Why, Writing,
 };
 #[cfg(unix)]
 pub use front::{

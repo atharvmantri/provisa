@@ -86,7 +86,6 @@ const NEEDS_NO_PAGER: Record<string, string> = {
   "components/sql-modeling/ResultsPanel.tsx": "a query's rows, paged by the results grid itself",
   "components/telemetry/TraceDetailsModal.tsx": "one row per field of a span",
   "pages/commands/CommandBindings.tsx": "one row per binding language",
-  "pages/nl/ResultTable.tsx": "the first and last few rows of an answer, never all of them",
   "pages/security/RoleCapabilities.tsx": "one row per right the product defines",
   "pages/sources/LogFields.tsx": "a preview of 20 rows",
   "pages/sql/AnalyzePanes.tsx": "the operators of one query plan, read as a tree",
@@ -98,7 +97,6 @@ const NEEDS_NO_PAGER: Record<string, string> = {
  *  takes it off this list; nothing is added to it. */
 const NOT_YET_PAGED: Record<string, string> = {
   "components/PersonalAccessTokens.tsx": "a person's access tokens",
-  "components/TableMappingBuilder.tsx": "the columns mapped from a document source",
   "components/UserProfileModal.tsx": "a person's roles and organizations",
   "components/admin/ColumnRules.tsx": "a tag's column rules",
   "components/admin/CommandColumnTags.tsx": "every command's output columns",

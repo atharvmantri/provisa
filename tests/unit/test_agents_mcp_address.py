@@ -78,6 +78,7 @@ async def desk(org, monkeypatch):  # noqa: F811
     }
     state.admin_db = None
     state.multitenancy = False
+    state.auth_middleware_active = False
     state.org_registry = OrgRegistry()
     state.user_attributes = {}
     state.settings_overrides = {"derived_roles": []}
@@ -187,6 +188,20 @@ async def test_the_servers_own_rules_come_whole_and_first_then_the_agents(desk, 
     assert "removes or changes none of them" in added
     assert added.index("removes or changes none") < added.index("Answer in euros.")
     assert "sales_desk" in added and "finance, sales" in added
+
+
+async def test_an_address_in_an_environment_that_is_not_prod_names_it(desk, monkeypatch):
+    from provisa.api import env_routing
+
+    async def _env(_state: Any, _org: str, identity: AuthIdentity) -> str:
+        return "dev" if identity.user_id == "devon" else "prod"
+
+    monkeypatch.setattr(env_routing, "serve_session_env", _env)
+    async with _serving(desk.state, require_token=True) as mcp:
+        async with mcp.connect(DESK, "devon") as draft, mcp.connect(DESK, "alice") as approved:
+            pass
+    assert "served from the environment dev, not from prod" in draft.told
+    assert "served from the environment" not in approved.told
 
 
 async def test_only_the_commands_the_person_may_use_are_named(desk):
@@ -323,7 +338,8 @@ def _commands_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
         if tool == "list_commands":
             return catalog_commands.list_commands(state, role)
         assert tool == "generate_explore_queries"
-        return await search_commands.generate_explore_queries_command(arguments, state, role)
+        given = {"with_rows": False} | arguments
+        return await search_commands.generate_explore_queries_command(given, state, role)
 
     monkeypatch.setattr(tool_commands, "call", _call)
     monkeypatch.setattr(catalog_commands, "commands_from_rows", lambda rows: rows)
@@ -374,7 +390,7 @@ async def test_no_command_of_another_domain_is_listed_or_run(desk, monkeypatch):
     async def _ran(fn: dict, *_a: Any) -> list[dict]:
         return [{"ran": fn["name"]}]
 
-    async def _answered(rows: list[dict], *_a: Any) -> tuple[list[dict], None]:
+    async def _answered(rows: list[dict], *_a: Any, capped: bool = True) -> tuple[list[dict], None]:
         return rows, None
 
     _commands_in_process(monkeypatch)

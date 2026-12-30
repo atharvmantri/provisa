@@ -107,30 +107,37 @@ async def caller_request(state: Any, role: str) -> Any:
     the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and what
     owning the environment the call is bound to confers (REQ-1528, env_routing) -- narrowed, for a
     personal access token, to what its scopes reach (REQ-1263, amended 2026-12-15): the identity
-    carries the credential the surface authenticated, its kind and its scopes."""
+    carries the credential the surface authenticated: its kind, its scopes, the environment it was
+    issued for (REQ-1503) and the roles its owner holds by their sign-in. Several roles acting
+    together are carried as the roles they are (REQ-2060): a claim is one role."""
     from provisa.api.env_routing import bind_owner_capabilities
     from provisa.auth.models import AuthIdentity
     from provisa.core.request_context import active_env, require_current_org
+    from provisa.security.rights import members_of
 
     user_id, role = _caller(state, role)
     org_id = require_current_org()
     signed_in = _signed_in(user_id)
+    acting = members_of(role)
     identity = AuthIdentity(
         user_id=user_id,
         email=None,
         display_name=None,
-        roles=[role],
+        roles=list(acting),
         active_org_id=org_id,
-        acting_roles=[role],
+        acting_roles=list(acting),
         raw_claims={} if signed_in is None else dict(signed_in.raw_claims),
         credential=None if signed_in is None else signed_in.credential,
         credential_id=None if signed_in is None else signed_in.credential_id,
+        credential_env=None if signed_in is None else signed_in.credential_env,
+        owner_roles=None if signed_in is None else signed_in.owner_roles,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
-    # No headers: a command call carries no Idempotency-Key, so a decision applies as it always
-    # did (REQ-2216).
+    # The one header names the role, as a page's does: a change to another environment than the
+    # one serving the call asks what that role holds there (admin/env_rights). A command call
+    # carries no Idempotency-Key, so a decision applies as it always did (REQ-2216).
     return SimpleNamespace(
-        headers={},
+        headers={"x-provisa-role": ",".join(acting)},
         state=SimpleNamespace(identity=identity, active_org_id=org_id, role=role),
     )
 
@@ -214,11 +221,18 @@ async def refresh_view(
 
 
 async def refresh_mv_command(args: dict, state: Any, role: str) -> list[dict]:
-    """The built-in ``provisa.refresh_mv(mv_id)``: the view refreshed as the caller, who needs the
-    table editor's right (table_registration), as the admin refresh asks."""
-    from provisa.api.admin.capabilities import require_capability_request
+    """The built-in ``provisa.refresh_mv(mv_id)``: the view refreshed as the caller, who needs what
+    the admin refresh asks: the table editor's right (table_registration), or the right to author
+    views in the view's own domain (REQ-2516)."""
+    from provisa.api.admin.materialize_right import refresh_refusal
+    from provisa.api.errors import ApiError
 
-    require_capability_request(await caller_request(state, role), "table_registration")
+    request = await caller_request(state, role)
+    refusal = await refresh_refusal(
+        getattr(request.state, "identity", None), state, str(args["mv_id"])
+    )
+    if refusal is not None:
+        raise ApiError(403, "auth.missing_capability", refusal)
     done = await refresh_view(state, str(args["mv_id"]))
     return [{"success": done["success"], "message": client_text(done["message"])}]
 

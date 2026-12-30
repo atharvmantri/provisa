@@ -178,7 +178,7 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
     except (ReadRefused, ApiError) as exc:
         return _refused(exc)
     statement = entry_statement(
-        put.tree, [body.parameters.get(name) for name in put.ordered_params]
+        put.tree, bind_params(list(put.ordered_params), body.parameters), cypher=True
     )
 
     # REQ-544: the statement's `// @provisa cache` opt-in, the request's x-provisa-cache headers

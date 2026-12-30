@@ -13,48 +13,49 @@
 httpx follows a redirect with the request's own headers and drops ``Authorization`` alone when the
 host changes, so a key in a header of another name (``X-Api-Key``) would reach whatever host the
 first one names. A client that follows redirects with a source's credential is built with
-:func:`credential_hooks`.
+:func:`credential_hooks`. Which addresses carry the credential is the rule a next page is asked
+for by (:func:`provisa.security.next_address.headers_for`).
 """
 
 # Requirements: REQ-2457
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+
+from provisa.security.next_address import headers_for
 
 if TYPE_CHECKING:
     import httpx
 
-#: The headers a request says no secret in, which a redirect to another host keeps.
-_NO_SECRET = frozenset({"accept", "accept-encoding", "content-type", "user-agent"})
 
+def _left_behind(url: str, headers: Mapping[str, str], request: "httpx.Request") -> None:
+    import httpx
 
-def _left_behind(url: str, headers: Iterable[str], request: "httpx.Request") -> None:
-    first = urlsplit(url)
+    own = httpx.URL(url)
+    if own.scheme == "http" and own.port is None and request.url.scheme == "https":
+        # The same host asking for TLS: its headers go on, as httpx keeps Authorization there.
+        own = own.copy_with(scheme="https")
     # The Host header, not the address: a sandbox org's request goes to its host's checked address.
-    host = urlsplit(f"//{request.headers['host']}").hostname
-    downgraded = first.scheme == "https" and request.url.scheme != "https"
-    if host == first.hostname and not downgraded:
-        return
+    address = f"{request.url.scheme}://{request.headers['host']}"
+    kept = headers_for(str(own), address, headers)
     for name in headers:
-        if name.lower() not in _NO_SECRET:
+        if name not in kept:
             request.headers.pop(name, None)
 
 
 def credential_hooks(
     url: str, headers: Mapping[str, str], checks: Mapping[str, list[Any]], *, sync: bool
 ) -> dict[str, list[Any]]:
-    """The event hooks of a client that asks ``url`` with ``headers``: a request to another host,
-    or to the same one no longer over TLS, goes without them. ``checks``: the client's other hooks
-    (``sandbox_egress.http_event_hooks``), run after, on the address as named."""
-    names = tuple(headers)
+    """The event hooks of a client that asks ``url`` with ``headers``: a request to another server
+    (scheme, host or port, but for http raised to https) goes without them. ``checks``: the client's
+    other hooks (``sandbox_egress.http_event_hooks``), run after, on the address as named."""
 
     def strip(request: "httpx.Request") -> None:
-        _left_behind(url, names, request)
+        _left_behind(url, headers, request)
 
     async def astrip(request: "httpx.Request") -> None:
-        _left_behind(url, names, request)
+        _left_behind(url, headers, request)
 
     return {**checks, "request": [strip if sync else astrip, *checks.get("request", [])]}

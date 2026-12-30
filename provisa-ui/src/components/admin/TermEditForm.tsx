@@ -217,12 +217,17 @@ export function TermEditForm({
     const out: (Option & { from: ColumnTerm | null })[] = [];
     for (const tb of tables) {
       if (tb.withdrawn) continue;
-      for (const c of tb.columns ?? []) {
-        const key = columnKey(tb.id, c.columnName);
+      const columns = [
+        ...(tb.columns ?? []).map((c) => ({ column: c.columnName, shown: modelColumnName(c) })),
+        // REQ-2378: a computed column is claimed as any column is.
+        ...tb.computedColumns.map((c) => ({ column: c.name, shown: c.name })),
+      ];
+      for (const { column, shown } of columns) {
+        const key = columnKey(tb.id, column);
         if (own.has(key)) continue;
         out.push({
           value: key,
-          label: `${tableNameOf(tb)}.${modelColumnName(c)}`,
+          label: `${tableNameOf(tb)}.${shown}`,
           from: owners?.get(key) ?? null,
         });
       }

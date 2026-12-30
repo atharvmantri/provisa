@@ -352,6 +352,7 @@ export function StewardshipSummary({
               onCancel={() => setApprovable(null)}
               action={
                 <Button
+                  data-changes="true"
                   color="teal"
                   leftSection={<CheckCheck size={14} />}
                   disabled={picked.length === 0}

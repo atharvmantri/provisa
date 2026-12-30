@@ -30,6 +30,7 @@ from provisa.core.read_refusal import ReadRefused
 from provisa.core.schema_org import mv_build_state
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
+from tests.hot_rows import ProcessMarks
 from tests.unit.test_stored_view_readers import (  # noqa: F401 -- the fixture
     STORED,
     _Model,
@@ -153,6 +154,38 @@ async def test_a_redefined_view_is_refused_until_it_is_built_again(
 
 @languages
 @kinds
+@pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted"])
+async def test_rows_stored_before_their_columns_were_named_are_refused(
+    readers, record, monkeypatch, language, kind, restarted
+) -> None:
+    """REQ-2131: the names given to the columns a definition leaves unnamed are of its version, so
+    a mask is never read over the names other rows were stored under."""
+    from provisa.mv import view_read
+
+    sql = "SELECT id, name AS customer_name, md5(id::text)::text, md5(name) FROM sales.people"
+    mv = _store_alone(readers, monkeypatch, "sales.customer", sql, kind)
+    with pytest.MonkeyPatch.context() as before:
+        before.setattr(view_read, "names_stored", lambda *_a, **_k: None)
+        _model_built(readers)
+        assert await _read(readers, language, "analyst", "customer") == _names(STORED)
+        stored = mv.definition.version
+
+    if restarted:  # a process just started knows its rows by their record alone
+        mv.built = mv.settled = mv.through = None
+        mv.status, mv.recorded = MVStatus.STALE, stored
+    _model_built(readers)
+    assert mv.definition.version != stored
+    for role in ("analyst", "masked", "ruled"):
+        with pytest.raises(ReadRefused, match="'customer' is being rebuilt"):
+            await _read(readers, language, role, "customer")
+
+    readers.state.mv_registry.mark_refreshed(mv.id, 2, mv.definition)
+    assert await _read(readers, language, "analyst", "customer") == _names(STORED)
+    assert set(await _read(readers, language, "masked", "customer")) == {("XXX",)}
+
+
+@languages
+@kinds
 async def test_a_view_only_due_a_refresh_is_answered(
     readers,
     record,
@@ -229,6 +262,7 @@ async def recorded(org, model, monkeypatch):
         return None
 
     monkeypatch.setattr("provisa.mv.view_indexes.plan_view_indexes", no_indexes)
+    monkeypatch.setattr("provisa.cache.hot_tables.shared_marks", ProcessMarks)
     monkeypatch.setattr(org.state, "tenant_db", model, raising=False)
     monkeypatch.setattr(org.state, "model_db", model, raising=False)
     # The engine the model registers its views on, run on the test's DuckDB.

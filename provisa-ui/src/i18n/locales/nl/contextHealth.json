@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Termen",
-    "termsAgentVisible": "Zichtbaar voor agents",
+    "termsAgentVisible": "Zichtbaar voor AI",
     "termsFromData": "Goedgekeurd, met data",
     "termsNoData": "Goedgekeurd, zonder data",
     "termsDrafts": "Concepten in beoordeling",
@@ -93,7 +93,9 @@
     "crosswalkTitle": "Niet-toegepaste MDM-crosswalkrijen",
     "crosswalkCount": "Niet-toegepaste rijen",
     "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "Geen entiteit in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "Noemt geen entiteit die in gebruik is (master-ID {{master}})",
       "no_master_id": "Geen master-ID",
       "unknown_table": "Geen tabel met die naam voedt de entiteit (master-ID {{master}})",
       "unknown_columns": "De tabel heeft die kolommen niet (master-ID {{master}})",

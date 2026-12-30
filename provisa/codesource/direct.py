@@ -37,7 +37,7 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import RegistryDriver
-from provisa.executor.result import QueryResult
+from provisa.executor.result import ArrowResult, QueryResult
 
 if TYPE_CHECKING:
     from provisa.codesource.worker import CodeFailed
@@ -134,8 +134,15 @@ class CodeDriver(RegistryDriver):  # REQ-2100
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
         tree, values = statement.read_tree(self.bind_style)
         answer = await read(state, self._source_id, with_values(tree, values or []), self._versions)
-        columns = [c.to_pylist() for c in answer.columns]
-        return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
+        # REQ-2194: the answer's Arrow, its rows built only for a reader that takes rows.
+        return ArrowResult(answer, to_rows=code_rows)
+
+
+def code_rows(data: Any) -> list[tuple]:  # a pyarrow Table or RecordBatch
+    """The rows of a code source's answer, each value as the IR holds it (``column_values``)."""
+    from provisa.core.ir_arrow import column_values
+
+    return list(zip(*(column_values(c) for c in data.columns)))
 
 
 def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound values
@@ -255,19 +262,19 @@ class _Read:
         from provisa.codesource.table import (
             CodeTableRefused,
             call_arguments,
-            export_of,
             landed_context,
+            table_export,
         )
         from provisa.codesource.worker import ABSENT
 
         name = table["table_name"]
-        function = export_of(table)
-        export = next(
-            (e for e in prepared.manifest.exports if e.name == function and e.kind == "table"),
-            None,
-        )
+        export = table_export(prepared.manifest, table)
         if export is None:
-            raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
+            raise CodeTableRefused(
+                name,
+                f"its source's code has no @table function {name!r} of schema "
+                f"{table['schema_name']!r}",
+            )
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
         given = residual.nf_given(tree, name)

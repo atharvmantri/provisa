@@ -41,6 +41,7 @@ from sqlalchemy import insert, select
 from provisa.agents import contract as parts
 from provisa.agents.contract import QUERY_LANGUAGES, WIDGETS, AgentContract, value_refusal
 from provisa.api.admin import agents_admin
+from provisa.api.admin.env_rights import bound_rights
 from provisa.api.errors import ApiError
 from provisa.auth.models import public_visitor_id
 from provisa.core.env_deploy import deploy_tree
@@ -55,6 +56,13 @@ from tests.unit import test_apply_writes_org_naming as apply_tests
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
 from tests.unit.test_agents_definition import _held, _request, _save, org  # noqa: F401
 from tests.unit.test_apply_writes_org_naming import db, runtime  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _chooses_strict(monkeypatch):
+    """A role that may choose it; one held to it is test_agents_ask_your_data.py's (REQ-603)."""
+    monkeypatch.setattr("provisa.nl.runner.nl_may_bypass", lambda *_: True)
+
 
 SETTINGS: list[dict[str, Any]] = [
     {"name": "within", "type": "domains", "setter": "person"},
@@ -401,8 +409,20 @@ def test_a_form_that_is_none_and_a_value_that_is_no_figure_are_refused(reference
 def test_a_refused_text_is_told_how_to_write_a_figure():
     with pytest.raises(parts.AnswerRefused) as refused:
         _made("It sold 40.")
-    for told in ("{{result.estimate}}", "{{result.estimate|millions}}", *parts.FORMS):
+    for told in ("{{sales.0.column}}", "{{sales[column=value].column|millions}}", *parts.FORMS):
         assert told in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("reference", "told"),
+    [
+        ("sales.0.count", "its columns are region, total"),
+        ("result.0.total", "those are sales, outlook"),
+    ],
+)
+def test_a_reference_to_nothing_is_told_what_there_is(reference, told):
+    with pytest.raises(parts.AnswerRefused, match=told):
+        _made(f"It sold {{{{{reference}}}}}.")
 
 
 @pytest.mark.parametrize(
@@ -480,11 +500,18 @@ def test_the_widget_list_is_whole():
     by_name = {w.name: w for w in WIDGETS}
     assert set(parts.RESULT_KINDS) == set(get_args(parts.ResultType))
     for type_, kind in parts.RESULT_KINDS.items():
-        assert [p.result_type for p in by_name[kind.widget].parameters if p.required] == [type_]
+        # A widget draws its result, or (a data widget, REQ-2465) a source of its own instead.
+        widget = by_name[kind.widget]
+        drawn = [p for p in widget.parameters if p.required or p.name in widget.drawn_from]
+        assert [p.result_type for p in drawn if p.type == "result"] == [type_]
+    # What names a part of the agent or of its page, and a filter's typed default, has no default
+    # of a type of value.
+    named = ("setting", "result", "source", "value", "filters", "list", "typed")
     for widget in WIDGETS:
+        assert set(widget.drawn_from) <= {p.name for p in widget.parameters}
         for p in widget.parameters:
-            typed = p.type not in ("setting", "result")
-            assert p.required or (typed and value_refusal(p.type, p.default, p.options) is None)
+            typed = p.type not in named
+            assert p.required or not typed or value_refusal(p.type, p.default, p.options) is None
             assert (p.type == "result") == (p.result_type is not None)
 
 
@@ -536,8 +563,14 @@ async def test_an_agent_saved_before_it_had_these_parts_still_reads(org):  # noq
 
 
 async def test_a_plain_page_is_drawn_from_the_contract_and_is_itself_a_layout(org):  # noqa: F811
-    await _save("sales_steward", **{**PARTS, "layout": []})
-    page = await _page()
+    """What the form starts a layout with. Saved without one, the agent has no page (REQ-2478)."""
+    parts = {**PARTS, "layout": []}
+    await _save("sales_steward", **parts)
+    with pytest.raises(ApiError) as none:
+        await _page()
+    assert (none.value.status_code, none.value.code) == (404, "agents.no_page")
+    body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **parts)
+    page = (await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body))["page"]
     assert page["page"] == "plain"
     assert [(b["widget"], b["parameters"].get("setting")) for b in page["layout"][:3]] == [
         ("setting", "within"),
@@ -559,7 +592,8 @@ async def test_the_page_beside_the_form_is_the_page_once_saved_and_nothing_is_ke
         body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **{**PARTS, **changed})
         return await agents_admin.preview_page(_request(role), "sales_desk", body)
 
-    for changed in ({}, {"layout": []}, {"views": ["chat"]}):
+    # Saved with no layout it has no page: the test above reads the one its form starts from.
+    for changed in ({}, {"views": ["chat"]}):
         seen = await _seen(**changed)
         if not changed:
             assert await _held(org) is None  # asked before anything is saved
@@ -797,7 +831,7 @@ async def test_a_deploy_carries_it_and_leaves_each_persons_values(control_plane,
         assert await project(conn, definition.SCHEMA) == tree
     target = control_plane.org()  # the same store: a deploy clears its agents and writes them again
     definition._serve_roles(monkeypatch)
-    right = agents_admin.agent_change_right(_request("sales_steward"))
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
     for strict in (False, True):  # deployed, then deployed again with the agent changed
         tree["agents/sales_desk.yaml"]["settings"][1]["default"] = strict
         await deploy_tree(
@@ -821,7 +855,7 @@ async def test_a_deploy_of_parts_that_do_not_hold_together_is_refused(control_pl
         tree = await project(conn, definition.SCHEMA)
     tree["agents/sales_desk.yaml"]["layout"][3]["parameters"]["result"] = "profit"
     definition._serve_roles(monkeypatch)
-    right = agents_admin.agent_change_right(_request("sales_steward"))
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
     with pytest.raises(DeployError, match="names the result 'profit'"):
         await deploy_tree(control_plane.org(), "default", None, tree, ref="test", agent_right=right)
 

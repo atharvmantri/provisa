@@ -694,6 +694,7 @@ export function RelationshipsPage() {
         saving={rs.saving ? "new" : saving}
         problem={saveProblem}
         changingResolver={rs.changing}
+        rewritesMatches={rs.rewritesMatches}
         onSave={() => (form.targetType === "resolver" ? rs.save() : handleAdd())}
         onCancel={() => {
           setForm(EMPTY_FORM);
@@ -819,7 +820,7 @@ export function RelationshipsPage() {
               description={t("pageCommands.clearRejections")}
               docs="admin/#relationship-discovery"
             >
-              <Button variant="default" onClick={handleClearRejections}>
+              <Button data-changes="true" variant="default" onClick={handleClearRejections}>
                 {t("relationshipsPage.clearRejections")}
               </Button>
             </PageCommand>

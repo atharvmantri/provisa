@@ -142,6 +142,7 @@ def state():
         tracked_functions=functions,
         tracked_webhooks={},
         undefined_commands={},
+        model_db=None,  # no control plane is bound: no command's usage is kept (REQ-2478)
         ruled_columns={},  # REQ-2278: no column rule keyed on a tag or a classification
         meta_roles={},
         role_chains={},
@@ -1062,8 +1063,10 @@ class TestDataChanges:
         standard = yaml.safe_load(
             resources.files("provisa.core").joinpath("standard_roles.yaml").read_text()
         )
-        # refresh_mv is Polly's alone: the admin refresh's right (schema_mutation.refresh_mv)
-        rights = {**RIGHTS_OF, "refresh_mv": frozenset({"table_registration"})}
+        # refresh_mv is Polly's alone: the admin refresh's rights (schema_mutation.refresh_mv), a
+        # view's author among them (REQ-2516)
+        refresh = frozenset({"table_registration", "create_view"})
+        rights = {**RIGHTS_OF, "refresh_mv": refresh}
         shipped = {f["name"]: f for f in declared()}
         for tool in _DATA_CHANGES:
             needs = rights[tool]
@@ -1335,6 +1338,16 @@ _COMMANDS = [
         "void": False,
         "arguments": [{"name": "schema", "type": "text", "default": ""}],
         "description": "Schemas.",
+        "type": "function",
+        "hints": {"deterministic": None, "idempotent": True},
+    }
+]
+# REQ-2478: told by the tool with what is declared of it and known of it, and nothing that is not.
+_COMMANDS_TOLD = [
+    {
+        **{k: v for k, v in _COMMANDS[0].items() if k != "hints"},
+        "idempotent": True,
+        "uses_model": False,
     }
 ]
 _ROLE = {
@@ -1430,7 +1443,7 @@ _CATALOG_READS = [
         "SELECT * FROM provisa.list_commands()",
         {},
         ("list_commands", "analyst"),
-        ("commands_from_rows", _COMMANDS),
+        ("commands_from_rows", _COMMANDS_TOLD),
     ),
     (
         "describe_role",

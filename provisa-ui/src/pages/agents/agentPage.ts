@@ -11,12 +11,26 @@
 // REQ-2465: what the page of an agent works out for itself: the view last used, the domain values
 // its question box adds to a question, what an update changed, and the steps behind it.
 
-import type { AgentAskValue, AgentPageLayout, AgentValue, AgentView } from "../../api/agents";
+import type { TFunction } from "i18next";
+import type {
+  AgentAskValue,
+  AgentOffer,
+  AgentPageLayout,
+  AgentValue,
+  AgentView,
+} from "../../api/agents";
+import type { ChartChoice, PageValues } from "../../components/agent-widgets/pageValues";
 import type { ChatMsg, ChatPlan, ResultsVersion } from "../../hooks/useMcpChat";
 import { commandId, detailHref } from "../../components/list/useDetailParam";
-import { getStored, setStored } from "../../lib/browserStorage";
+import { getStored, getStoredJson, setStored, viewer } from "../../lib/browserStorage";
+import { readBulk, removeBulk, writeBulk } from "../../lib/bulkStorage";
 
-const viewKey = (agent: string) => `agents.view.${agent}`;
+/** Where the view last used is kept, the page as it was left and the conversation, each for its
+ *  viewer: answers hold the rows that person may read. The tour shows an answer of its own and puts
+ *  all three back. */
+export const viewKey = (agent: string) => `agents.view.${viewer()}.${agent}`;
+export const pageKey = (agent: string) => `agents.page.${viewer()}.${agent}`;
+export const conversationKey = (agent: string) => `agents.conversation.${viewer()}.${agent}`;
 
 /** The view the page opens in: the one last used where the agent still offers it, else its first. */
 export function openingView(agent: string, { views }: AgentPageLayout): AgentView {
@@ -26,6 +40,68 @@ export function openingView(agent: string, { views }: AgentPageLayout): AgentVie
 
 export function rememberView(agent: string, view: AgentView): void {
   setStored(viewKey(agent), view);
+}
+
+/** A question being written, with the further values it takes. */
+export interface Typed {
+  question: string;
+  values: Record<string, AgentValue>;
+}
+
+/** The page of an agent as its viewer left it, beside the conversation. */
+export interface PageKept {
+  /** Which of the conversation's versions the results showed; null, the page as it opens. */
+  shown: number | null;
+  values: PageValues;
+  domains: string[] | null;
+  typed: Typed;
+  /** What is written in the chat's own prompt box. */
+  draft: string;
+  /** How each chart is looked at, by its place in the layout. */
+  charts: Record<string, ChartChoice>;
+}
+
+export const keptPage = (agent: string) => getStoredJson<PageKept>(pageKey(agent));
+
+export function keepPage(agent: string, page: PageKept): void {
+  setStored(pageKey(agent), JSON.stringify(page));
+}
+
+/** The version the page opens on: the one it was left on, else the latest. */
+export function openingVersion(begun: ChatMsg[], kept: PageKept | null): ResultsVersion | null {
+  const versions = versionsOf(begun);
+  if (kept === null) return versions.at(-1) ?? null;
+  return kept.shown === null ? null : (versions[kept.shown] ?? null);
+}
+
+/** The domains the page was left with that the agent still offers; null, every one. */
+export function openingDomains(offered: string[], kept: PageKept | null): string[] | null {
+  const chosen = kept?.domains ?? null;
+  if (chosen === null) return null;
+  const still = chosen.filter((d) => offered.includes(d));
+  return still.length === 0 && chosen.length > 0 ? null : still;
+}
+
+/** The question the page was left with; its further values are those the agent still takes. */
+export function openingTyped(ask: AgentAskValue[], kept: PageKept | null): Typed {
+  const held = kept?.typed;
+  return {
+    question: held?.question ?? "",
+    values: Object.fromEntries(
+      ask.map((v) => [v.name, held && v.name in held.values ? held.values[v.name] : v.default]),
+    ),
+  };
+}
+
+/** The conversation with `agent` as this browser last held it: a person who opens a query and comes
+ *  back finds their answer. */
+export async function keptConversation(agent: string): Promise<ChatMsg[]> {
+  return (await readBulk<ChatMsg[]>(conversationKey(agent))) ?? [];
+}
+
+export function keepConversation(agent: string, messages: ChatMsg[]): void {
+  const key = conversationKey(agent);
+  void (messages.length === 0 ? removeBulk(key) : writeBulk(key, messages));
 }
 
 /** The results of `next` that are not as they were in `before`; none where nothing was before. */
@@ -95,14 +171,6 @@ export function questionWith(
   return [question.trim(), ...lines].join("\n");
 }
 
-/** The address MCP clients reach the agent at; null where the MCP server is off. */
-export function mcpAddressOf(
-  server: { enabled: boolean; url?: string | null },
-  agent: string,
-): string | null {
-  return server.enabled && server.url ? `${server.url}/agents/${agent}` : null;
-}
-
 /** The way to an agent's form: on the Commands page, open to be edited (REQ-2478). */
 export const editAgent = (name: string) => ({
   to: detailHref("commands", commandId("agent", name)),
@@ -111,3 +179,14 @@ export const editAgent = (name: string) => ({
 
 /** The way to the form of an agent that is not made yet. */
 export const NEW_AGENT = { to: "/commands", state: { newAgent: true } };
+
+/** The way to the form of an agent that starts as a copy of `name`. */
+export const copyAgent = (name: string) => ({ to: "/commands", state: { copyAgent: name } });
+
+/** An agent's title and purpose: the shipped one's in the reader's language, any other's as its
+ *  owners wrote them. */
+export function titled(t: TFunction, offer: AgentOffer): { title: string; purpose: string | null } {
+  return offer.shipped
+    ? { title: t("nlPage.title"), purpose: t("nlPage.subtitle") }
+    : { title: readable(offer.name), purpose: offer.purpose };
+}

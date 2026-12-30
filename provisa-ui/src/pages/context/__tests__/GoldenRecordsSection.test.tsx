@@ -36,7 +36,13 @@ const entity = (built: string | null) =>
     scan: { state: "built", refreshed_at: built, built_at: built, domains: [], error: null },
   }) as unknown as EntityDetail;
 const BUILT = entity("2026-12-12T09:00:00+00:00");
-const NONE: GoldenRecords = { views: [], hidden_count: 0, domains: ["crm"] };
+const NONE: GoldenRecords = {
+  views: [],
+  hidden_count: 0,
+  domains: ["crm"],
+  request_domains: [],
+  built: true,
+};
 const ADOPTED: GoldenRecords = {
   views: [
     {
@@ -64,6 +70,8 @@ const ADOPTED: GoldenRecords = {
   ],
   hidden_count: 2,
   domains: ["crm"],
+  request_domains: [],
+  built: true,
 };
 
 describe("GoldenRecordsSection", () => {
@@ -90,7 +98,7 @@ describe("GoldenRecordsSection", () => {
 
   it("adopts the records in the chosen domain and lists the view made", async () => {
     api.fetchGoldenRecords.mockResolvedValueOnce(NONE).mockResolvedValue(ADOPTED);
-    api.adoptGoldenRecords.mockResolvedValue({});
+    api.adoptGoldenRecords.mockResolvedValue({ request: null });
     render(<GoldenRecordsSection entity={BUILT} />);
     await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
     // The name starts as the entity's, so what the table holds is what it is called.
@@ -112,6 +120,25 @@ describe("GoldenRecordsSection", () => {
     expect(await screen.findByTestId("entity-golden-7")).toBeInTheDocument();
   });
 
+  it("says before the save that adopting becomes a request, and after it that one was sent", async () => {
+    // REQ-2516: the domain is one where the caller may not materialize the records.
+    api.fetchGoldenRecords.mockResolvedValue({ ...NONE, request_domains: ["crm"] });
+    api.adoptGoldenRecords.mockResolvedValue({
+      request: {
+        code: "schema.creation_request_queued",
+        message: "",
+        params: { id: 12, capability: "materialize_view" },
+      },
+    });
+    render(<GoldenRecordsSection entity={BUILT} />);
+    await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
+    expect(await screen.findByTestId("materialize-request-notice")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("golden-save"));
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenLastCalledWith(expect.stringContaining("#12")),
+    );
+  });
+
   it("suggests a name the server takes for an entity named in words", async () => {
     api.fetchGoldenRecords.mockResolvedValue(NONE);
     render(<GoldenRecordsSection entity={{ ...BUILT, name: "Pet Owner" }} />);
@@ -131,8 +158,15 @@ describe("GoldenRecordsSection", () => {
     expect(screen.getByTestId("golden-form")).toBeInTheDocument();
   });
 
-  it("offers nothing before the entity is built, or to a caller with no domain to adopt in", async () => {
+  it("offers the records of an entity this server has not refreshed since it started", async () => {
     api.fetchGoldenRecords.mockResolvedValue(NONE);
+    render(<GoldenRecordsSection entity={entity(null)} />);
+    expect(await screen.findByTestId("entity-golden-adopt")).toBeInTheDocument();
+    expect(screen.getByTestId("entity-golden-empty")).not.toHaveTextContent(/refresh/i);
+  });
+
+  it("offers nothing before the entity is built, or to a caller with no domain to adopt in", async () => {
+    api.fetchGoldenRecords.mockResolvedValue({ ...NONE, built: false });
     const first = render(<GoldenRecordsSection entity={entity(null)} />);
     expect(await screen.findByTestId("entity-golden-empty")).toHaveTextContent(/refresh/i);
     expect(screen.queryByTestId("entity-golden-adopt")).toBeNull();

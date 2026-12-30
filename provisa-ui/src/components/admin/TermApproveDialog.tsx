@@ -41,6 +41,7 @@ export function TermApproveDialog({
           onCancel={onClose}
           action={
             <Button
+              data-changes="true"
               color="teal"
               leftSection={<BadgeCheck size={14} />}
               onClick={onApprove}

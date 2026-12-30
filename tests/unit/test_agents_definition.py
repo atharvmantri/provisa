@@ -32,10 +32,12 @@ from typing import Any
 import pytest
 import yaml
 from pydantic import ValidationError
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 
 import provisa.api.app as appmod
+from provisa.agents import ask_your_data
 from provisa.api.admin import agents_admin, environments_router, schema_mutation
+from provisa.api.admin.env_rights import bound_rights
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import TagAssignmentInput
 from provisa.api.demo_sandbox import visitor_user_id
@@ -53,6 +55,7 @@ from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.integrity import ObjectRef
 from provisa.core.schema_org import agents, domains, roles, tag_assignments, tags, tracked_webhooks
 from provisa.entitlements import runtime as runtime_of_entitlements
+from provisa.entitlements import store as entitlement_store
 from provisa.security.rights import PUBLIC_ROLE
 from tests.unit import test_apply_writes_org_naming as apply_tests
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
@@ -195,6 +198,8 @@ async def test_only_its_name_domain_and_roles_are_required(org):
         "purpose": None,
         "update_when": None,
         "views": [],
+        "hints": {},  # none declared (REQ-2478)
+        "sites": [],
         # An agent that reasons is a plan of one step done by the model (REQ-2479).
         "plan": [{"name": "answer", "does": "model"}],
     }
@@ -263,28 +268,58 @@ async def test_a_definition_that_was_read_can_be_sent_back(org):
     await _save("sales_steward")
     stored = await _held(org)
     read = await agents_admin.get_definition(_request("sales_steward"), "sales_desk")
-    body = agents_admin.AgentBody(**{k: v for k, v in read.items() if k not in ("name", "uri")})
+    body = agents_admin.AgentBody(
+        **{k: v for k, v in read.items() if k not in ("name", "uri", "mcpAddress")}
+    )
     await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body)
     await agents_admin.save_definition(_request("sales_steward"), "sales_desk", body)
     assert await _held(org) == stored
 
 
+async def test_a_steward_of_one_domain_reads_the_shipped_agent_and_its_page(org):
+    """Its definition and the page it draws, to copy; saving it is refused (REQ-2465)."""
+    listed = (await agents_admin.list_definitions(_request("sales_steward")))["agents"]
+    read = next(a for a in listed if a["shipped"])
+    assert read["instructions"] and read["layout"]
+    sent = {
+        k: v for k, v in read.items() if k not in ("name", "uri", "mcpAddress", "known", "shipped")
+    }
+    body = agents_admin.AgentBody(**sent)
+    drawn = await agents_admin.preview_page(_request("sales_steward"), read["name"], body)
+    assert [b["widget"] for b in drawn["page"]["layout"]] == [b["widget"] for b in read["layout"]]
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.save_definition(_request("sales_steward"), read["name"], body)
+    assert refused.value.status_code == 403
+    with pytest.raises(ApiError) as undrawn:
+        await agents_admin.preview_page(_request("seller"), read["name"], body)
+    assert undrawn.value.status_code == 403
+
+
 async def test_moving_one_asks_the_right_in_both_domains(org):
+    # Its sales command stays behind: an agent features no command outside its domains (REQ-2465).
+    moved = {"domain_id": "finance", "other_domains": [], "commands": ["of_finance"]}
     await _save("sales_steward")
     for role_id in ("sales_steward", "finance_steward"):
         with pytest.raises(ApiError) as refused:
-            await _save(role_id, domain_id="finance", other_domains=[])
+            await _save(role_id, **moved)
         assert refused.value.status_code == 403
-    await _save("steward", domain_id="finance", other_domains=[])
+    await _save("steward", **moved)
     held = await _held(org)
     assert held is not None and held["domain_id"] == "finance"
+
+
+def _as_absent(refused: Any, name: str) -> None:
+    """Refused as an agent that does not exist is: by its name alone."""
+    assert (refused.value.status_code, refused.value.code) == (404, "agents.not_found")
+    assert refused.value.params == {"name": name}
+    assert refused.value.detail == f"No agent named {name!r}"
 
 
 async def test_deleting_one_asks_the_right_in_its_domain(org):
     await _save("sales_steward")
     with pytest.raises(ApiError) as refused:
         await agents_admin.delete_definition(_request("finance_steward"), "sales_desk")
-    assert refused.value.status_code == 403
+    _as_absent(refused, "sales_desk")
     assert await _held(org) is not None
     await agents_admin.delete_definition(_request("sales_steward"), "sales_desk")
     assert await _held(org) is None
@@ -293,21 +328,34 @@ async def test_deleting_one_asks_the_right_in_its_domain(org):
 async def test_definitions_are_read_by_the_stewards_of_their_domain(org):
     await _save("sales_steward")
     for role_id, names in (("sales_steward", ["sales_desk"]), ("finance_steward", [])):
-        listed = await agents_admin.list_definitions(_request(role_id))
-        assert [a["name"] for a in listed["agents"]] == names
-    for role_id in ("finance_steward", "seller"):
-        with pytest.raises(ApiError) as refused:
-            await agents_admin.get_definition(_request(role_id), "sales_desk")
-        assert refused.value.status_code == 403
+        listed = (await agents_admin.list_definitions(_request(role_id)))["agents"]
+        # The one Provisa ships is an example to each of them.
+        assert [(a["name"], a["shipped"]) for a in listed] == [
+            (ask_your_data.NAME, True),
+            *((name, False) for name in names),
+        ]
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.get_definition(_request("seller"), "sales_desk")
+    assert refused.value.status_code == 403
+    for name in ("sales_desk", "no_such"):
+        with pytest.raises(ApiError) as absent:
+            await agents_admin.get_definition(_request("finance_steward"), name)
+        _as_absent(absent, name)
 
 
 # --- who is offered it, and what ------------------------------------------------------------------
 
 
+async def _own(request: Any) -> list[dict]:
+    """The organization's agents offered; the one Provisa ships is test_agents_ask_your_data.py's."""
+    offers = (await agents_admin.list_agents(request))["agents"]
+    return [a for a in offers if not a["shipped"]]
+
+
 async def test_a_role_not_granted_it_does_not_see_it_and_is_refused_its_address(org):
     await _save("sales_steward")
     for role_id in ("outsider", "sales_steward"):
-        assert await agents_admin.list_agents(_request(role_id)) == {"agents": []}
+        assert await _own(_request(role_id)) == []
         with pytest.raises(ApiError) as ungranted:
             await agents_admin.get_agent(_request(role_id), "sales_desk")
         with pytest.raises(ApiError) as absent:
@@ -328,7 +376,7 @@ async def test_a_public_visitor_is_refused_though_its_role_is_granted_it(org):
             await asked
         assert (refused.value.status_code, refused.value.code) == (401, "auth.required")
     # The same role held by a person who signed in.
-    [offer] = (await agents_admin.list_agents(_request(PUBLIC_ROLE)))["agents"]
+    [offer] = await _own(_request(PUBLIC_ROLE))
     assert offer["name"] == "sales_desk"
 
 
@@ -337,10 +385,10 @@ async def test_a_public_visitor_is_refused_though_its_role_is_granted_it(org):
 )
 async def test_a_sandbox_visitor_and_a_deployment_with_no_sign_in_are_offered_theirs(org, user_id):
     await _save("sales_steward")
-    [offer] = (await agents_admin.list_agents(_request("seller", user_id)))["agents"]
+    [offer] = await _own(_request("seller", user_id))
     assert offer["name"] == "sales_desk"
     assert await agents_admin.get_agent(_request("seller", user_id), "sales_desk") == offer
-    assert await agents_admin.list_agents(_request("outsider", user_id)) == {"agents": []}
+    assert await _own(_request("outsider", user_id)) == []
 
 
 async def test_a_granted_role_is_offered_only_what_it_may_itself_use(org):
@@ -353,12 +401,12 @@ async def test_a_granted_role_is_offered_only_what_it_may_itself_use(org):
     assert offer["suggestedQuestions"] == ["What sold best?"]
     assert offer["chatPage"] is True
     assert not {"instructions", "skills", "roles"} & offer.keys()
-    assert (await agents_admin.list_agents(_request("seller")))["agents"] == [offer]
+    assert await _own(_request("seller")) == [offer]
 
 
 async def test_a_role_that_inherits_from_a_granted_one_is_offered_it(org):
     await _save("sales_steward")
-    [offer] = (await agents_admin.list_agents(_request("junior")))["agents"]
+    [offer] = await _own(_request("junior"))
     assert offer["name"] == "sales_desk"
 
 
@@ -540,7 +588,7 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
         promoted = await project(conn, SCHEMA)
     target = control_plane.org()
     _serve_roles(monkeypatch)
-    right = agents_admin.agent_change_right(_request("sales_steward"))
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
     for tree, agent, tagged in (
         (before, None, []),
         (promoted, held, ["agent:sales_desk"]),
@@ -551,6 +599,34 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
             assert await agent_repo.get(conn, "sales_desk") == agent
             keys = await conn.execute_core(select(tag_assignments.c.object_key))
             assert [k for (k,) in keys.fetchall()] == tagged
+
+
+async def test_a_deploy_that_removes_one_takes_it_out_of_peoples_lists(control_plane, monkeypatch):
+    _serve_roles(monkeypatch)
+    target = control_plane.org()
+    absent = await _load_model(target, monkeypatch, agents=[])
+    held = await _load_model(target, monkeypatch)
+    listed = ["sales.sales_desk", "sales.other"]
+    async with target.acquire() as conn:
+        await entitlement_store.set_list(
+            conn, "ada", "seller", "agents", listed, set_by="ops", reason="r"
+        )
+        await conn.execute_core(
+            update(roles)
+            .where(roles.c.id == "seller")
+            .values(default_entitlements={"agents": listed, "domains": ["sales"]})
+        )
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
+    for tree, kept in ((held, tuple(listed)), (absent, ("sales.other",)), (held, ("sales.other",))):
+        await deploy_tree(
+            target, "default", None, copy.deepcopy(tree), ref="test", agent_right=right
+        )
+        async with target.acquire() as conn:
+            assert await entitlement_store.held_list(conn, "ada", "seller", "agents") == kept
+            given = await conn.execute_core(
+                select(roles.c.default_entitlements).where(roles.c.id == "seller")
+            )
+            assert given.scalar_one() == {"agents": list(kept), "domains": ["sales"]}
 
 
 async def _load_model(store, monkeypatch, **changed: Any) -> dict[str, dict[str, Any]]:
@@ -595,7 +671,11 @@ async def test_a_load_that_changes_one_asks_agent_rw_in_its_domain(control_plane
     assert held[path]["instructions"] == desk["instructions"]
 
     async def _deploy(tree: dict, role_id: str | None) -> None:
-        right = None if role_id is None else agents_admin.agent_change_right(_request(role_id))
+        right = (
+            None
+            if role_id is None
+            else agents_admin.agent_change_right(bound_rights(_request(role_id)))
+        )
         await deploy_tree(
             store, "default", None, copy.deepcopy(tree), ref="test", agent_right=right
         )
@@ -630,7 +710,7 @@ async def test_a_merge_that_changes_one_asks_agent_rw_in_its_domain(envs, monkey
     await _load_model(dev, monkeypatch)
 
     async def _merge(role_id: str, source: str | None, target: str | None) -> None:
-        right = agents_admin.agent_change_right(_request(role_id))
+        right = agents_admin.agent_change_right(bound_rights(_request(role_id)))
         await merge_model(prod, "default", source, target, removals=True, agent_right=right)
 
     # Into prod it creates the agent; from prod, emptied again, it removes dev's.
@@ -673,7 +753,7 @@ async def test_approving_a_merge_that_changes_one_asks_the_approver(
             asked["id"],
             approve=True,
             decided_by="reviewer",
-            agent_right=agents_admin.agent_change_right(_request(role_id)),
+            agent_right=agents_admin.agent_change_right(bound_rights(_request(role_id))),
         )
 
     with pytest.raises(ApiError) as refused:
@@ -714,6 +794,8 @@ async def test_every_door_of_a_load_hands_over_its_callers_right(monkeypatch, do
 
     for name, value in (
         ("_guard", "u1"),
+        ("_guard_decision", "u1"),
+        ("get_env", None),
         ("_guard_within", "u1"),
         ("_confined", None),
         ("_known", row),
@@ -797,8 +879,18 @@ async def test_a_configuration_that_changes_one_asks_agent_rw_in_its_domain(org)
         await agents_admin.require_agents_importable(conn, _request("sales_steward"), config)
     await _save("sales_steward", commands=[])
     async with org.acquire() as conn:
-        # Stated as it stands, it changes nothing.
+        # The agent stands as it is stated, and its tag does not.
+        for role_id in ("table_editor", "finance_steward"):
+            with pytest.raises(ApiError) as refused:
+                await agents_admin.require_agents_importable(conn, _request(role_id), config)
+            assert refused.value.status_code == 403
+        await conn.execute_core(insert(tags).values(id="reviewed", applies_to=["agent"]))
+        await tag_repo.assign(conn, config.tag_assignments[0])
+        # Stated as they stand, they change nothing.
         await agents_admin.require_agents_importable(conn, _request("table_editor"), config)
+        config.tag_assignments[0].reason = "Read by its owners."
+        with pytest.raises(ApiError):
+            await agents_admin.require_agents_importable(conn, _request("table_editor"), config)
 
 
 def _acts_as(serving, monkeypatch, role_id: str) -> None:
@@ -834,6 +926,32 @@ async def test_applying_one_without_the_right_is_refused_and_saves_nothing(
     await door(yaml.dump(_config()), monkeypatch, tmp_path)
     async with db.acquire() as conn:
         assert [a["name"] for a in await agent_repo.list_all(conn)] == ["sales_desk"]
+
+
+@pytest.mark.parametrize("door", [apply_tests._put, apply_tests._import], ids=["put", "import"])
+async def test_a_file_of_its_tags_alone_asks_the_right_in_its_domain(
+    runtime,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    door,
+):
+    async def _tagged() -> list[str]:
+        async with db.acquire() as conn:
+            keys = await conn.execute_core(select(tag_assignments.c.object_key))
+            return [k for (k,) in keys.fetchall()]
+
+    _acts_as(runtime, monkeypatch, "steward")
+    await door(yaml.dump({**_config(), "tag_assignments": []}), monkeypatch, tmp_path)
+    tagging = yaml.dump({**_config(), "agents": []})
+    _acts_as(runtime, monkeypatch, "finance_steward")
+    with pytest.raises(ApiError) as refused:
+        await door(tagging, monkeypatch, tmp_path)
+    assert refused.value.status_code == 403
+    assert await _tagged() == []
+    _acts_as(runtime, monkeypatch, "sales_steward")
+    await door(tagging, monkeypatch, tmp_path)
+    assert await _tagged() == ["agent:sales_desk"]
 
 
 async def test_an_upload_whose_agent_is_not_one_is_answered_and_writes_nothing(
@@ -880,3 +998,65 @@ async def test_an_import_shows_its_text_before_it_is_saved(
         assert "sales" not in {
             r[0] for r in (await conn.execute_core(select(domains.c.id))).fetchall()
         }
+
+
+# --- fixing the plan (REQ-2479) -------------------------------------------------------------------
+
+
+def _answered(sql: str, text: str) -> list[dict[str, Any]]:
+    """A run of sales_desk that answered: one statement, then the results it gave."""
+    returned = '{"rows": [{"region": "north", "total": 1}], "total_rows": 1, "truncated": false}'
+    update = {"shows": "s", "changed": "c", "results": {"sales": 1, "summary": text}}
+    return [
+        {"role": "user", "content": "How is the north?"},
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "run_sql", "input": {"sql": sql}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": f"Step 1\n{returned}"}
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "u", "name": "update_results", "input": update}],
+        },
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "u", "content": "ok"}]},
+    ]
+
+
+async def test_fixing_the_plan_shows_the_steps_of_a_run_and_keeps_nothing(org):
+    contract = {
+        "ask": [{"name": "region", "type": "text", "required": True}],
+        "results": [{"name": "sales", "type": "rows"}, {"name": "summary", "type": "text"}],
+    }
+    await _save("sales_steward", contract=contract)
+    body = agents_admin.FixPlanBody(
+        messages=_answered("SELECT total FROM orders WHERE region = 'north'", "In north."),
+        asked={"region": "north"},
+    )
+    shown = await agents_admin.fix_plan(_request("sales_steward"), "sales_desk", body)
+    assert shown["plan"] == [
+        {
+            "name": "sales",
+            "does": "query",
+            "sql": "SELECT total FROM orders WHERE region = $1",
+            "params": [{"ask": "region"}],
+            "limit": None,
+            "offset": None,
+            "gives": "sales",
+        },
+        {"name": "summary", "does": "text", "text": "In ${region}.", "gives": "summary"},
+    ]
+    assert shown["notes"] == []
+    held = await _held(org)
+    assert held is not None and held["plan"] == [{"name": "answer", "does": "model"}]
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.fix_plan(_request("finance_steward"), "sales_desk", body)
+    _as_absent(refused, "sales_desk")
+    gave_none = agents_admin.FixPlanBody(messages=body.messages[:3], asked={"region": "north"})
+    with pytest.raises(ApiError) as unfixed:
+        await agents_admin.fix_plan(_request("sales_steward"), "sales_desk", gave_none)
+    assert (unfixed.value.status_code, unfixed.value.code) == (422, "agents.plan_not_fixed")

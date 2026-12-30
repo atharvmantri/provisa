@@ -555,7 +555,7 @@ Delete a data product. Requires `data_product_rw`.
 
 #### `createTag(input: TagInput!) → MutationResult`
 
-Create a tag definition. An id that exists is refused (`schema.tag_id_taken`). System tags and derived tags cannot be redefined. `appliesTo` must be a non-empty subset of `["source", "table", "column", "relationship", "command"]`.
+Create a tag definition. An id that exists is refused (`schema.tag_id_taken`). System tags and derived tags cannot be redefined. `appliesTo` must be a non-empty subset of `["source", "domain", "table", "column", "relationship", "command", "command_column", "product", "term", "rls_rule", "role", "metric", "agent", "document", "section"]`.
 
 #### `updateTag(input: TagInput!) → MutationResult`
 

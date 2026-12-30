@@ -18,7 +18,7 @@ import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import type { EntityTables } from "../api/entities";
 import { buildEntityElements, entityNodeId } from "../components/erd/erd-entities";
-import { placeIsolatedGrid, separateBoxes } from "../components/provisa-graph/arrange";
+import { clearLines, placeIsolatedGrid, separateBoxes } from "../components/provisa-graph/arrange";
 import type { CyInstance } from "../components/graph/cytoscape-types";
 import { entityTable, rel } from "../test-utils/erdEntityFixture";
 import { layOutErd } from "../test-utils/layOutErd";
@@ -26,7 +26,11 @@ import type { Domain, ListedColumn, ListedTable, Relationship } from "../types/a
 
 interface DemoConfig {
   domains: { id: string; description: string }[];
-  glossary_terms: { name: string; entity?: object }[];
+  glossary_terms: {
+    name: string;
+    entity?: object;
+    edges?: { to: string; rel_type: string }[];
+  }[];
   tables: {
     table: string;
     alias?: string;
@@ -64,6 +68,12 @@ const idOf = (name: string): number => {
 // As the ERD opens: parameterized tables are left out (REQ-2174).
 const plain = DEMO.tables.filter((t) => !t.columns?.some((c) => c.native_filter_type));
 const ENTITY_TERMS = DEMO.glossary_terms.filter((t) => t.entity !== undefined);
+/** Whether the term is `entity` or a kind of it: a customer, a vet and an employee are each a party. */
+const isKindOf = (term: string | undefined, entity: string): boolean =>
+  term === entity ||
+  (DEMO.glossary_terms.find((t) => t.name === term)?.edges ?? []).some(
+    (e) => e.rel_type === "KIND_OF" && isKindOf(e.to, entity),
+  );
 const hubOf = (entity: string) => 1000 + ENTITY_TERMS.findIndex((t) => t.name === entity);
 
 const TABLES: ListedTable[] = [
@@ -104,8 +114,10 @@ const ENTITIES: EntityTables = {
     name: t.name,
     definition: null,
     hub_table_id: hubOf(t.name),
-    // As the server answers: the tables the entity's term is the class of.
-    tables: plain.filter((p) => p.class_term === t.name).map((p) => idOf(p.alias ?? p.table)),
+    // As the server answers: the tables whose class is the entity's term or a kind of it.
+    tables: plain
+      .filter((p) => isKindOf(p.class_term, t.name))
+      .map((p) => idOf(p.alias ?? p.table)),
     references: [],
   })),
 };
@@ -262,7 +274,7 @@ describe("the standard demo's Entities view, laid out automatically", () => {
     });
 
   // The packing of domains, which knows no line, ran the lines of pet and shelter behind PET-STORE.
-  for (const [state, expanded] of [...STATES, ["vet expanded", ["vet"]]] as typeof STATES)
+  for (const [state, expanded] of [...STATES, ["party expanded", ["party"]]] as typeof STATES)
     it(`runs no line behind a box it does not join (pet-store and shelter, ${state})`, async () => {
       for (const columnDetail of ["none", "key", "all"] as const)
         for (const aspectRatio of PANES) {
@@ -275,6 +287,7 @@ describe("the standard demo's Entities view, laid out automatically", () => {
   // Here a row is a few pixels short of room for its middle box, which has to stay in the row.
   for (const [state, expanded, collapsed, columnDetail] of [
     ["shelter collapsed", [], "shelter", "all"],
+    ["party expanded, shelter collapsed", ["party"], "shelter", "all"],
     ["pet expanded, pet-store collapsed", ["pet"], "pet-store", "none"],
   ] as const)
     it(`runs no line behind a box it does not join (pet-store and shelter, ${state})`, async () => {
@@ -337,5 +350,53 @@ describe("boxes moved apart to a clear space", () => {
   it("parts boxes standing in one place", () => {
     const [a, b] = separateBoxes([box(0, 0), box(0, 0)], 60);
     expect(Math.abs(a.y - b.y)).toBe(100);
+  });
+});
+
+describe("lines cleared from behind boxes", () => {
+  const box = (x1: number, y1: number, w = 100, h = 40): BB => ({ x1, x2: x1 + w, y1, y2: y1 + h });
+  const middle = (b: BB) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+  const line = (boxes: BB[], from: number, to: number) => ({
+    from,
+    to,
+    a: middle(boxes[from]),
+    b: middle(boxes[to]),
+  });
+  const still = { x: 0, y: 0 };
+
+  it("moves no box while no line runs behind one", () => {
+    const boxes = [box(0, 0), box(300, 0), box(150, 200)];
+    const lines = [line(boxes, 0, 1), line(boxes, 0, 2), line(boxes, 1, 2)];
+    expect(clearLines(boxes, lines, 60)).toEqual([still, still, still]);
+  });
+
+  it("moves a box the little it takes when a line cuts its corner", () => {
+    // The line at y = 20 passes 5 inside the top of the middle box.
+    const boxes = [box(0, 0), box(200, 15), box(400, 0)];
+    const moves = clearLines(boxes, [line(boxes, 0, 2)], 60);
+    expect(moves[0]).toEqual(still);
+    expect(moves[2]).toEqual(still);
+    expect(moves[1].x).toBe(0);
+    expect(moves[1].y).toBeCloseTo(17);
+  });
+
+  it("keeps the boxes the gap apart", () => {
+    // The way out of the line is taken by the box below, which gives way in turn.
+    const boxes = [box(0, 0), box(200, 15), box(400, 0), box(200, 115)];
+    const moves = clearLines(boxes, [line(boxes, 0, 2)], 60);
+    const at = boxes.map((b, i) => box(b.x1 + moves[i].x, b.y1 + moves[i].y));
+    separateBoxes(at, 60).forEach((m) => expect(Math.abs(m.x) + Math.abs(m.y)).toBeLessThan(1e-3));
+    const y = (i: number) => (at[i].y1 + at[i].y2) / 2;
+    const lineAtMiddle = (y(0) + y(2)) / 2;
+    expect(at[1].y1 >= lineAtMiddle || at[1].y2 <= lineAtMiddle).toBe(true);
+  });
+
+  it("ends where the lines cannot all be drawn clear", () => {
+    // Every box joined to every other: more than a plane holds uncrossed.
+    const boxes = Array.from({ length: 12 }, (_, i) => box((i % 4) * 160, Math.floor(i / 4) * 100));
+    const lines = boxes.flatMap((_, i) =>
+      boxes.slice(i + 1).map((__, j) => line(boxes, i, i + 1 + j)),
+    );
+    expect(clearLines(boxes, lines, 60)).toHaveLength(12);
   });
 });

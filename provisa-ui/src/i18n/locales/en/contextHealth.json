@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Terms",
-    "termsAgentVisible": "Visible to agents",
+    "termsAgentVisible": "Visible to AI",
     "termsFromData": "Approved, reaching data",
     "termsNoData": "Approved, reaching no data",
     "termsDrafts": "Drafts in review",
@@ -93,7 +93,9 @@
     "crosswalkTitle": "MDM crosswalk rows not applied",
     "crosswalkCount": "Rows not applied",
     "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "No entity in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "Names no entity in service (master id {{master}})",
       "no_master_id": "No master id",
       "unknown_table": "No such table feeds the entity (master id {{master}})",
       "unknown_columns": "No such columns in the table (master id {{master}})",

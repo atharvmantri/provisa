@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Termini",
-    "termsAgentVisible": "Visibili agli agenti",
+    "termsAgentVisible": "Visibili all'IA",
     "termsFromData": "Approvati, con dati",
     "termsNoData": "Approvati, senza dati",
     "termsDrafts": "Bozze in revisione",
@@ -98,7 +98,9 @@
     "crosswalkTitle": "Righe del crosswalk MDM non applicate",
     "crosswalkCount": "Righe non applicate",
     "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "Nessuna entità in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "Non nomina alcuna entità in servizio (ID master {{master}})",
       "no_master_id": "Nessun ID master",
       "unknown_table": "Nessuna tabella con quel nome alimenta l'entità (ID master {{master}})",
       "unknown_columns": "La tabella non ha quelle colonne (ID master {{master}})",

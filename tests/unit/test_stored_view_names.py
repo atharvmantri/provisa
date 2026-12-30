@@ -719,7 +719,7 @@ async def test_a_column_named_anew_is_read_by_the_name_it_had(engine, monkeypatc
 _NOT_KNOWN = [
     "SELECT id, a FROM (SELECT * RENAME (title AS a) FROM s.dept) z",
     "SELECT id, a FROM (SELECT * EXCLUDE (region) FROM s.dept) AS z(id, a)",
-    "SELECT id, v AS a FROM s.dept UNPIVOT (v FOR k IN (title))",
+    "SELECT id, v AS a FROM s.dept UNPIVOT (v FOR k IN (title)) AS u",
     "SELECT id, list_aggregate([title], 'string_agg', '') AS a FROM s.dept",
     "SELECT id, title AS b, b || '' AS a FROM s.dept",
 ]
@@ -733,8 +733,11 @@ async def test_a_form_not_known_is_masked_as_all_it_may_hold(engine, monkeypatch
     await _derives_from_title(engine, monkeypatch, "no alias", definition, outputs=outputs)
 
 
-class _NewForm(exp.Expression):
-    """An expression no release of the parser gives."""
+def _new_form(**args: exp.Expr) -> exp.Expression:
+    """An expression no release of the parser gives: sqlglot's bare base class, which the parser
+    never builds. Not a subclass of it here: sqlglot's compiled build refuses an interpreted
+    subclass of a compiled class (REQ-2242)."""
+    return exp.Expression(**args)
 
 
 def _lineage(definition, views=None, of=output_lineage, **how):
@@ -808,13 +811,13 @@ def test_a_group_in_parentheses_gives_the_columns_of_all_it_holds(definition, de
 def test_a_join_wherever_an_expression_holds_one_is_read_whole(monkeypatch, relation):
     group = parsed_view(f"SELECT * FROM {relation}").args["from_"].this
     for held in (group, group.this):
-        tree = exp.select(exp.alias_(_NewForm(this=held.copy()), "a")).from_("s.other")
+        tree = exp.select(exp.alias_(_new_form(this=held.copy()), "a")).from_("s.other")
         monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition, t=tree: t)
         assert _lineage("").of("a") >= _ALL_OF_DEPT
 
 
 def test_an_expression_of_a_new_class_derives_from_everything_in_sight(monkeypatch):
-    tree = exp.select("id", exp.alias_(_NewForm(), "a")).from_("s.dept")
+    tree = exp.select("id", exp.alias_(_new_form(), "a")).from_("s.dept")
     monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition: tree)
     assert _lineage("").of("a") == _ALL_OF_DEPT
 
@@ -951,7 +954,7 @@ def test_a_star_beside_a_column_gives_the_columns_of_every_table_joined(monkeypa
         monkeypatch.setattr(stage2, name, does)
     gov = SimpleNamespace(table_map={"s.dept": 1, "s.other": 2, "s.wider": 3})
     definition = f"SELECT *, d.title AS label FROM s.dept d JOIN {joined}"
-    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}) == held
+    assert transform_view_rules.stored_beside(definition, 1, "title", gov, {}, {}, {}) == held
 
 
 @pytest.mark.parametrize(
@@ -1559,9 +1562,6 @@ _BY_TITLE = {
         "(SELECT 1 FROM (SELECT x.title COLLATE \"C\" FROM s.dept x) p WHERE p.title LIKE '%title%')",
         "SELECT p.id, 'x' AS a FROM (SELECT id, title AS title FROM s.dept) p WHERE EXISTS "
         "(SELECT 1 FROM (SELECT ((x.title)) FROM s.dept x) p WHERE p.title LIKE '%title%')",
-        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
-        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
-        "WHERE p.row_number::text LIKE '%title%') q",
         "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE o.note IN "
         "(SELECT p.t FROM (SELECT title AS t FROM s.dept) p)",
         "SELECT p.id, count(*) AS a FROM (SELECT id, title AS t FROM s.dept) p "
@@ -1574,10 +1574,6 @@ _BY_TITLE = {
         "(SELECT DISTINCT d.title FROM s.dept d OFFSET 1)",
     ],
     "duckdb": [
-        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
-        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
-        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
-        "WHERE alias.x_title LIKE 'raw%') q",
         "SELECT d.title AS note, d.id, 'x' AS a FROM s.dept d WHERE note LIKE '%title%'",
     ],
 }
@@ -1603,6 +1599,43 @@ async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
     await view.read(run, stored, masked=("region",))
     with pytest.raises(PermissionError, match="V005"):
         await view.read(run, stored, masked=("title",))
+
+
+@pytest.mark.asyncio
+async def test_a_view_whose_rows_an_item_named_as_a_masked_column_chooses_is_served(
+    engine, monkeypatch
+):
+    """The inner ``p`` has the column: its item is stored under the name (REQ-2131), so no engine
+    reads the masked one of the outer ``p`` for it."""
+    definition = (
+        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
+        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
+        "WHERE p.row_number::text = '1') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert await view.read(run, stored) == [("x",), ("x",)]
+    assert await view.read(run, stored, masked=("title",)) == [("x",), ("x",)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+async def test_a_view_that_picks_columns_by_a_pattern_is_refused_masked_or_not(engine, monkeypatch):
+    definition = (
+        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
+        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
+        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
+        "WHERE alias.x_title LIKE 'raw%') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    named = r"^\[V006\] COLUMNS\(\.\.\) is not PostgreSQL"
+    with pytest.raises(PermissionError, match=named):
+        await view.build(run)
+    for masked in ((), ("region",), ("title",)):
+        with pytest.raises(PermissionError, match=named):
+            await view.read(run, ["id", "a"], masked=masked)
 
 
 @pytest.mark.parametrize(

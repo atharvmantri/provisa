@@ -51,6 +51,7 @@ import { TableEmbeddingLines } from "../../components/embedding/TableEmbeddingLi
 import { IdentityRead, LoadRead, QualityRead, QueryRead } from "./TableSectionsRead";
 import { dataProductField } from "./tableSectionFields";
 import { KeepsHistoryNote } from "./KeepsHistoryNote";
+import { definitionEdited } from "./generatedView";
 import { ComputedColumnRows } from "./ComputedColumnRows";
 
 /** How many cells a row of each column tab spans: the column's name and the tab's attributes. */
@@ -218,15 +219,15 @@ export function TableReadView({
             <SqlExplorerButton
               sql={table.viewSql}
               viewTable={table}
-              tip={t("tableReadView.editSqlTitle")}
+              tip={table.generatedFrom ? undefined : t("tableReadView.editSqlTitle")}
               data-testid="table-read-view-edit-sql"
             >
-              {viewsOnly
+              {viewsOnly && !table.generatedFrom
                 ? t("tableReadView.editSqlButton")
                 : t("tableReadView.openInExplorerButton")}
             </SqlExplorerButton>
           )}
-          {table.viewSql && onEditDefinition && registrar && (
+          {table.viewSql && onEditDefinition && registrar && definitionEdited(table) && (
             <Tip text={t("tableReadView.editDefinitionTitle")}>
               <Button
                 data-testid="table-read-view-edit-definition"
@@ -242,6 +243,7 @@ export function TableReadView({
           {table.canDeployToDb && registrar && (
             <Tip text={t("tableReadView.deployToDbTitle")}>
               <Button
+                data-changes="true"
                 data-testid="table-read-view-deploy"
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -283,6 +285,7 @@ export function TableReadView({
           {registrar && (
             <Tip text={t("tableReadView.profileTitle")}>
               <ActionIcon
+                data-changes="true"
                 aria-label={
                   tableProfiles[table.id] === "loading"
                     ? t("tableReadView.profilingButton")
@@ -325,6 +328,7 @@ export function TableReadView({
           {onInvalidateCache && (
             <Tip text={t("tablesPage.invalidateCache")} named>
               <ActionIcon
+                data-changes="true"
                 aria-label={t("tablesPage.invalidateCache")}
                 data-testid="table-read-view-invalidate-cache"
                 loading={invalidating}
@@ -908,6 +912,8 @@ export function TableReadView({
                         computed={table.computedColumns}
                         shown={columnPage.rows.filter((c) => typeof c === "number")}
                         width={COLUMN_TAB_WIDTH[tab]}
+                        typed={tab === "type"}
+                        tagged={{ tableId: table.id, readOnly: platformTable }}
                       />
                     </Table.Tbody>
                   </Table>

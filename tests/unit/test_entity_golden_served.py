@@ -77,7 +77,7 @@ async def test_every_entity_serves_its_golden_record_as_a_plain_view(control_pla
         assert not await views.sync(conn)
     assert (row["domain_id"], row["schema_name"]) == ("entities", served.VIEW_SCHEMA)
     names = [c["column_name"] for c in row["columns"]]
-    assert names[:3] == ["hub_key", "display_name", "aliases"]
+    assert names[:4] == ["hub_key", "display_name", "aliases", "sources"]
     assert {"email", "phone"} <= set(names)
     assert [c["column_name"] for c in row["columns"] if c["is_primary_key"]] == ["hub_key"]
     # Nothing is stored: it is read as any person's plain view is, never from a build's table.
@@ -191,12 +191,19 @@ _ORIGINAL = withheld._tables
         (
             "whole",
             [
-                ("h1", "Acme", "acme; acme inc", "L1", "Oslo"),
-                ("h2", "Zenith", "zenith", "L2", "Rome"),
+                ("h1", "Acme", "acme; acme inc", "accounts, customers", "L1", "Oslo"),
+                ("h2", "Zenith", "zenith", "accounts, customers", "L2", "Rome"),
             ],
         ),
-        ("crm", [("h1", "Acme", "acme", "L1", None), ("h2", None, None, None, "Rome")]),
-        ("none", [("h1", None, None, None, None), ("h2", None, None, None, None)]),
+        # A table is named only to a role that reads the column its row was linked by.
+        (
+            "crm",
+            [
+                ("h1", "Acme", "acme", "customers", "L1", None),
+                ("h2", None, None, "customers", None, "Rome"),
+            ],
+        ),
+        ("none", [("h1", *[None] * 5), ("h2", *[None] * 5)]),
     ],
 )
 def test_a_role_reads_through_it_what_it_reads_of_the_hub_and_values(monkeypatch, role, rows):
@@ -227,7 +234,11 @@ def test_a_role_reads_through_it_what_it_reads_of_the_hub_and_values(monkeypatch
         "('h1', 'attribute', 'city', 'Oslo', 'accounts.name'), "
         "('h2', 'name', NULL, 'zenith', 'accounts.name'), "
         "('h2', 'identifier', 'lei', 'L2', 'accounts.name'), "
-        "('h2', 'attribute', 'city', 'Rome', 'customers.name')"
+        "('h2', 'attribute', 'city', 'Rome', 'customers.name'), "
+        "('h1', 'source', NULL, 'customers', 'customers.name'), "
+        "('h1', 'source', NULL, 'accounts', 'accounts.name'), "
+        "('h2', 'source', NULL, 'customers', 'customers.name'), "
+        "('h2', 'source', NULL, 'accounts', 'accounts.name')"
     )
     read = db.execute(sqlglot.transpile(governed, read="postgres", write="duckdb")[0]).fetchall()
     assert sorted(read) == rows
@@ -310,6 +321,16 @@ def test_each_source_table_and_the_hub_reach_the_golden_record_and_back():
     )
     assert from_hub["cypher_type"] == "HAS_PARTY_GOLDEN"
     assert rels[(103, 101)]["cypher_type"] == "PARTY_GOLDEN_OF"
+
+
+def test_the_golden_record_reaches_its_hub_under_a_field_no_identifier_column_takes():
+    """An identifier kind named as its entity (an LEI entity's ``lei``) is a golden record column
+    of that name, so the relationship from the golden record to the hub is named for its own type,
+    never for the hub: the schema build refuses a relationship that would hide a column."""
+    rels = _related(103)
+    assert rels[(103, 101)]["graphql_field"] == "partyGoldenOf"
+    adopted = _related(500, [GoldenView("party", 500, "sales", "gold", "gold")])
+    assert adopted[(500, 101)]["graphql_field"] == "goldOf"
 
 
 @pytest.mark.parametrize(

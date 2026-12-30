@@ -31,7 +31,7 @@ def _block(**kw):
     # relies on to serialize `resp.content` for the awaiting_client_tools event (REQ-1795), and
     # to drop ParsedTextBlock's SDK-internal `parsed_output` field (REQ-1838/1839's regression fix)
     # via `exclude=getattr(b, "__api_exclude__", None)`.
-    def _dump(exclude=None):
+    def _dump(exclude=None, exclude_unset=False):  # every field given here is one that was set
         d = dict(kw)
         for field in exclude or ():
             d.pop(field, None)
@@ -168,7 +168,10 @@ def _state():
     return grant_system_commands(
         RoleState(
             contexts={"analyst": ctx},
-            config=SimpleNamespace(roles=[SimpleNamespace(id="analyst", domain_access=["sales"])]),
+            config=SimpleNamespace(
+                roles=[SimpleNamespace(id="analyst", domain_access=["sales"])],
+                nl=SimpleNamespace(rate_limit=None),
+            ),
         ),
         "analyst",
     )
@@ -1302,7 +1305,7 @@ class TestTextBesideAToolCallIsNotShown:
         events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
         assert [e["text"] for e in events if e["type"] == "text"] == [_ANSWER]
         resent = holder["client"].messages.calls[1]["messages"][-2]["content"]
-        assert resent[0].text == _NARRATION
+        assert resent[0]["text"] == _NARRATION
 
     async def test_anthropic_beside_a_client_tool(self, monkeypatch):
         resp = SimpleNamespace(

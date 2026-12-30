@@ -12,7 +12,8 @@
 the list as each one ends. The words are the model's own, given through one tool, ``show_plan``,
 which runs nothing: each call streams to the browser as a ``plan`` event of its own and is never
 among the tools the chat panel's strip names. A call carries the whole list, so a step added or
-dropped is a list that differs, and no plan is held on the server between requests.
+dropped is a list that differs, and no plan is held on the server between requests. A reply that
+works on without restating an open plan is asked for it beside its results (:func:`progress_asked`).
 
 Parts of a request that do not need each other run at once, and there the server says how each
 stands (REQ-2470): the model speaks only between its replies, so it cannot tell when one ended. A
@@ -68,11 +69,13 @@ SPEC: dict[str, Any] = {
 SYSTEM_SECTION = (
     "YOUR PLAN: when a request needs several steps the user would name themselves (register a "
     "table, relate it, chart the result), call show_plan before you begin, in the same reply as "
-    "the first step's tool call; never wait for approval. As each step ends, call it again with "
-    "that step done or failed and the next one running, in the same reply as the next step's tool "
-    "call. Keep a step's words the same from call to call; add or drop steps when the work "
+    "the first step's tool call; never wait for approval. The user sees only what you state: "
+    "running is every step the calls beside it work on, several at once when you work on several. "
+    "Whenever a step ends or another begins, call it again, in the same reply as the next tool "
+    "calls. Keep a step's words the same from call to call; add or drop steps when the work "
     "changes. Close the plan in your last reply: show_plan with every step done or failed, beside "
-    "your full answer as text. A simple question gets no plan, however many lookups it takes.\n"
+    "your full answer as text. A simple question gets no plan, however many lookups it takes, "
+    "except a result reshaped on screen from a sample (RESHAPING A RESULT ON SCREEN).\n"
     "PARTS AT ONCE: when the user asks for two or more things that do not need each other's "
     "results, and one statement answers each, joined or grouped as it may be (show pets, vets and "
     "users; compare sales, returns and complaints), they are parts, each on its own: never joined or folded into one statement. Ask for all of them in ONE reply, "
@@ -173,6 +176,65 @@ def take(call_id: str, args: dict) -> tuple[dict | None, dict]:
         "content": told,
         "is_error": refused,
     }
+
+
+def _blocks(message: Any) -> list[Any]:
+    content = message["content"] if isinstance(message, dict) else message.content
+    return content if isinstance(content, list) else []
+
+
+def _of(block: Any, name: str) -> Any:
+    return block.get(name) if isinstance(block, dict) else getattr(block, name, None)
+
+
+def _asking(result: dict, steps: list[dict]) -> dict:
+    """``result``, a tool result, asking under what it holds for the plan ``steps`` restated."""
+    running = [s["text"] for s in steps if s["status"] == "running"]
+    seen = f"these steps running: {'; '.join(running)}" if running else "no step running"
+    note = (
+        f"[Your plan was not restated beside these calls: the user still sees {seen}. If a step has "
+        f"ended or another is worked on, call {SHOW_PLAN} beside your next calls.]"
+    )
+    held = result.get("content") or ""
+    asked = (
+        f"{held}\n\n{note}" if isinstance(held, str) else [*held, {"type": "text", "text": note}]
+    )
+    return {**result, "content": asked}
+
+
+def progress_asked(convo: list[Any]) -> list[Any]:
+    """``convo`` as the model is sent it: the results of each reply that worked on under an open
+    plan without restating it ask for it, so the list keeps up with the work. Made anew from the
+    conversation for each call and never stored: the same conversation always reads the same, which
+    the prompt cache and the model's own thinking need of what was sent before."""
+    out: list[Any] = []
+    steps: list[dict] | None = None  # the open plan's; None when there is none
+    restated = False
+    for message in convo:
+        blocks = _blocks(message)
+        role = message["role"] if isinstance(message, dict) else message.role
+        if role == "assistant":
+            stated = [
+                event
+                for b in blocks
+                if _of(b, "type") == "tool_use" and _of(b, "name") == SHOW_PLAN
+                if (event := take("", _of(b, "input"))[0]) is not None
+            ]
+            restated = bool(stated)
+            if stated:
+                last = stated[-1]["steps"]
+                steps = last if any(s["status"] not in _ENDED for s in last) else None
+            out.append(message)
+            continue
+        results = [i for i, b in enumerate(blocks) if _of(b, "type") == "tool_result"]
+        if not results:
+            steps = None  # the person's next message: another turn
+        elif steps is not None and not restated:
+            at = results[-1]
+            asked = [*blocks[:at], _asking(blocks[at], steps), *blocks[at + 1 :]]
+            message = {**message, "content": asked}
+        out.append(message)
+    return out
 
 
 def closing(calls: list[tuple[str, dict]]) -> dict | None:

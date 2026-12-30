@@ -279,15 +279,22 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         for s in extensions["jobs"]["wheel"]["steps"]
         if s.get("uses", "").startswith("actions/upload-artifact")
     ]
-    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them.
-    assert uploads == ["provisa-duckdb-ext-wheels-sha256", "provisa-duckdb-ext-wheels"]
+    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them; and the
+    # reports, which a release publishing its dry run attaches from it.
+    assert uploads == [
+        "provisa-duckdb-ext-sbom",
+        "provisa-duckdb-ext-wheels-sha256",
+        "provisa-duckdb-ext-wheels",
+    ]
 
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())[
         "jobs"
     ]
     leg = jobs["duckdb-extensions"]
     assert leg["uses"] == "./.github/workflows/build-duckdb-extensions.yml"
-    assert leg["with"] == {"publish": False}  # "Release: cut" dispatches the attaching run
+    # Attaches only on a release that builds on its tag; one publishing its dry run attaches that
+    # run's files (attach-from-run, attach-extensions), and no extension build runs on the tag.
+    assert leg["with"] == {"publish": "${{ inputs.publish }}"}
     for job in ("pull-images-core", "pull-images-core-amd64"):
         body = jobs[job]
         assert "duckdb-extensions" in body["needs"], job
@@ -1084,6 +1091,10 @@ _RELEASE_ATTACH = "attach-from-run"
 #: What the packages leg does only on a release, for a dry run's packages: the reports and source
 #: distributions on the draft and the JDBC driver's attestation (test_release_integrity.py).
 _RELEASE_RECORDS = "attach-records"
+#: REQ-1989: the extension packages' files the dry runs built (the prebuilt leg's DuckDB extensions,
+#: build-pg-extensions.yml's dry run), on the draft before attach-from-run checks it
+#: (test_release_extensions_from_dry_run.py).
+_RELEASE_EXTENSIONS = "attach-extensions"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1094,6 +1105,7 @@ _RELEASE_OWN = (
     _RELEASE_LEG_INPUTS,
     _RELEASE_ATTACH,
     _RELEASE_RECORDS,
+    _RELEASE_EXTENSIONS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1340,6 +1352,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs.pop(_RELEASE_LEG_INPUTS)
     jobs.pop(_RELEASE_ATTACH)
     jobs.pop(_RELEASE_RECORDS)
+    jobs.pop(_RELEASE_EXTENSIONS)
     assert full_set["if"] == (
         _RELEASE_PUBLISH.removesuffix(" }}")
         + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
@@ -1421,7 +1434,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
         | gates
         | set(pypi)
         | set(_RELEASE_IMAGE_PUSHES)
-        | {_RELEASE_SOURCE, _RELEASE_ATTACH, _RELEASE_RECORDS}
+        | {_RELEASE_SOURCE, _RELEASE_EXTENSIONS, _RELEASE_ATTACH, _RELEASE_RECORDS}
     )
     # The undraft and the leg's image pushes: never on a release whose full set is not green.
     assert jobs["publish"]["if"] == (
@@ -1470,6 +1483,8 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         **{leg: f"${{{{ steps.source.outputs.{leg} }}}}" for leg in _RELEASE_ATTACHED_LEGS},
         # Whether those packages come from a dry run, which attached and signed nothing.
         "packages_dry_run": "${{ steps.source.outputs.packages_dry_run }}",
+        # build-pg-extensions.yml's run, whose files attach-extensions puts on the draft.
+        "pg_ext": "${{ steps.source.outputs.pg_ext }}",
     }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
@@ -1626,6 +1641,7 @@ _RELEASE_ATTACH_ARTIFACTS = {
         "sdk-python-dist",
         "provisa-pyspark-dist",
         "sdk-typescript-dist",
+        "agent-react-dist",
         "vscode-extension-vsix",
         "jdbc-jar",
         "provisa-wheel-*-dist",
@@ -1810,14 +1826,17 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     workflow = yaml.safe_load(_RELEASE.read_text())
     jobs = workflow["jobs"]
     caller = jobs[_RELEASE_ATTACH]
+    # After the extension packages' files are on the draft (attach-extensions), which its check
+    # counts (REQ-1989: a bumped pg-ext version never goes out with the previous release's wheels).
     assert caller["if"] == (
         _RELEASE_PUBLISH_JOB
         + " && inputs.publish_from_run != ''"
         + _RELEASE_GATE_GREEN
         + _RELEASE_SOURCE_GREEN
+        + f" && needs.{_RELEASE_EXTENSIONS}.result == 'success'"
         + " }}"
     )
-    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE, _RELEASE_EXTENSIONS}
     assert caller["permissions"] == {"contents": "write", "actions": "read", "packages": "write"}
     assert caller["secrets"] == {"GHCR": "${{ secrets.GHCR }}"}
     assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
@@ -1941,7 +1960,13 @@ def _fake_gh(tmp: Path) -> Path:
     return bin_dir
 
 
-def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, artifacts: str):
+def _run_attach(
+    tmp: Path,
+    required: list[str],
+    runs: dict[str, str] | str,
+    artifacts: str,
+    pg_ext_version: str = "0.3.0",
+):
     step = _attach_step()
     if isinstance(runs, dict):
         runs = "\n".join(f"{leg}={run}" for leg, run in runs.items())
@@ -1957,6 +1982,7 @@ def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, arti
             "RUNS": runs,
             "ARTIFACTS": artifacts,
             "REQUIRED": "\n".join(required),
+            "PG_EXT_VERSION": pg_ext_version,
         },
         capture_output=True,
         text=True,
@@ -2131,7 +2157,8 @@ def test_the_attach_step_fails_when_no_published_release_holds_the_missing_file(
         "linux linux-dist\n",
     )
     assert result.returncode != 0
-    assert "lacks provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl" in result.stdout
+    # Named at the tag's pg-ext version, the only one it takes (REQ-1989).
+    assert "lacks provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl" in result.stdout
     assert "release download" not in (tmp_path / "log").read_text()
 
 
@@ -2490,6 +2517,95 @@ def test_a_leg_is_passed_its_secrets_by_name():
         declared = set((leg[True]["workflow_call"].get("secrets") or {}))
         assert read == declared, f"{name} reads {read ^ declared} without declaring it"
         assert set(orchestrator[job].get("secrets") or {}) == declared, job
+
+
+def _sampler_keep(tmp_path, uploader: str, **env: str):
+    """sampler-keep.cjs with its minute made 50 ms, run for a second beside a stand-in uploader."""
+    script = (REPO / "scripts" / "ci" / "lanes" / "sampler-keep.cjs").read_text()
+    minute = "const INTERVAL_MS = 60_000;"
+    assert script.count(minute) == 1
+    keep = tmp_path / "sampler-keep.cjs"
+    keep.write_text(
+        script.replace(minute, "const INTERVAL_MS = 5_000;").replace("}, INTERVAL_MS);", "}, 50);")
+    )
+    dist = tmp_path / "_actions/actions/upload-artifact/v4/dist/upload/index.js"
+    dist.parent.mkdir(parents=True)
+    dist.write_text(uploader)
+    (tmp_path / "provisa").mkdir()
+    node = shutil.which("node")
+    assert node, "node is on every CI runner and dev machine"
+    running = subprocess.Popen(  # noqa: S603 -- the repository's own script
+        [node, str(keep), str(tmp_path / "sampler"), "sampler-live-x"],
+        env={"PATH": os.environ["PATH"], "RUNNER_WORKSPACE": str(tmp_path / "provisa"), **env},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        return running.communicate(timeout=2)[0], running.returncode
+    except subprocess.TimeoutExpired:
+        running.kill()
+        return running.communicate()[0], None
+
+
+_ARTIFACT_TOKEN = {"ACTIONS_RUNTIME_TOKEN": "t", "ACTIONS_RESULTS_URL": "http://results"}
+
+
+def test_the_samples_leave_the_runner_while_the_lane_runs(tmp_path):
+    """Run 52308773230 lost its machine 84 minutes in: no artifact, and no log either, since GitHub
+    has a job's log only once the runner uploads it. The samples go up every minute, under two names
+    in turn, because an upload deletes the artifact it replaces before it writes."""
+    asked = tmp_path / "asked"
+    out, code = _sampler_keep(
+        tmp_path,
+        "const e = process.env;"
+        f"require('fs').appendFileSync({json.dumps(str(asked))}, [e.INPUT_NAME, e.INPUT_PATH,"
+        " e.INPUT_OVERWRITE, 'GITHUB_OUTPUT' in e].join(' ') + '\\n');",
+        GITHUB_OUTPUT="/gone",
+        **_ARTIFACT_TOKEN,
+    )
+    assert code is None, out  # it uploads until killed
+    lines = asked.read_text().splitlines()
+    assert len(lines) >= 3, out
+    for i, line in enumerate(lines):
+        assert line == f"sampler-live-x-{i % 2} {tmp_path / 'sampler'} true false"
+    assert "sampler-live-x-0: uploaded" in out
+
+
+def test_an_upload_of_the_samples_that_fails_is_said_and_the_next_one_still_runs(tmp_path):
+    out, code = _sampler_keep(
+        tmp_path, "console.error('storage refused'); process.exit(3);", **_ARTIFACT_TOKEN
+    )
+    assert code is None, out
+    assert "sampler-live-x-0: NOT uploaded (3)" in out and "storage refused" in out
+    assert "sampler-live-x-1: NOT uploaded (3)" in out
+
+
+def test_the_samples_uploader_refuses_to_start_without_the_artifact_token(tmp_path):
+    out, code = _sampler_keep(tmp_path, "")
+    assert code == 1 and "no artifact token in the environment" in out
+
+
+def test_the_lane_starts_the_samples_uploader_from_an_action_before_the_lane_runs():
+    """Only an action is given the artifact token, and it is exported to no later step."""
+    steps = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"]
+    (job,) = steps.values()
+    names = [s.get("name") for s in job["steps"]]
+    keep = job["steps"][names.index("Keep the samples off the runner")]
+    assert names.index("Sample the runner") < names.index(keep["name"]) < names.index("Prepare")
+    assert keep["if"] == "inputs.sampler"
+    assert keep["uses"].startswith("actions/github-script@")
+    assert "scripts/ci/lanes/sampler-keep.cjs" in keep["with"]["script"]
+    assert "exportVariable" not in keep["with"]["script"]
+    # The uploader it runs is the one the job's own upload steps bring to the runner.
+    assert "actions/upload-artifact@v4" in {s.get("uses") for s in job["steps"]}
+
+
+def test_a_sample_names_the_containers_the_swap_and_the_free_disk():
+    script = (REPO / "scripts" / "ci" / "lanes" / "sampler.sh").read_text()
+    loop = script[script.index("while true; do") :]
+    assert "swap:" in loop and "df -m /" in loop and "containers 2>&1" in loop
+    assert "timeout 10 docker stats --no-stream" in script
 
 
 def test_the_sampler_shows_process_names_and_arguments_and_no_credential():
@@ -6400,3 +6516,39 @@ def test_a_fixed_lane_with_no_recorded_time_is_named(lane_runner, monkeypatch, t
     durations.write_text(json.dumps(recorded))
     monkeypatch.setattr(lane_runner, "DURATIONS", durations)
     assert "neo4j: no recorded time in seconds.json" in lane_runner.overfull()
+
+
+def _gha_layer_caches(text: str) -> list[str]:
+    """The lines of a workflow or action that put image layers in the Actions cache (a buildx
+    cache-from or cache-to of type=gha, in a `with:` value or a `run:` script). A YAML comment is
+    skipped: it may name what it refuses."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#") and re.search(r"\btype=gha\b", line.split(" #")[0])
+    ]
+
+
+def test_the_guard_finds_a_gha_layer_cache_and_skips_a_comment():
+    assert _gha_layer_caches("    cache-to: type=gha,scope=x,mode=max\n") == [
+        "cache-to: type=gha,scope=x,mode=max"
+    ]
+    assert _gha_layer_caches("  run: docker buildx build --cache-from type=gha .\n") == [
+        "run: docker buildx build --cache-from type=gha ."
+    ]
+    assert _gha_layer_caches("    # no type=gha layer cache here\n") == []
+    assert _gha_layer_caches("    cache-to: type=registry,ref=r  # not type=gha\n") == []
+
+
+def test_no_workflow_or_action_keeps_image_layers_in_the_actions_cache():
+    """REQ-1989: no Docker image layers in the Actions cache, on any branch. The cluster lane's
+    type=gha cache (mode=max) was 4.49 GB of a 10 GB store that stood at 10.39 GB on 2026-12-24,
+    so other entries were evicted; and it never hit, a dispatched branch reading only its own
+    ref's entries and main's (release 522 run 51885713219 and nightly run 51940760688: no layer
+    CACHED, 689 s and 736 s spent writing the cache)."""
+    found = [
+        f"{path.relative_to(REPO)}: {line}"
+        for path in [*WORKFLOWS, *ACTIONS]
+        for line in _gha_layer_caches(path.read_text())
+    ]
+    assert found == []

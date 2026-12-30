@@ -557,7 +557,7 @@ GROUP BY region, month;
 定义文本（`description`、`ai_context`）会出现在 GraphQL 内省文档中，因此具有架构感知能力的
 工具及代码生成会自动获取该内容。
 
-### MCP（AI 代理） {: #mcp-ai-agents }
+### MCP（AI 客户端） {: #mcp-ai-agents }
 
 有两个工具向 MCP 客户端公开指标：
 
@@ -566,7 +566,7 @@ GROUP BY region, month;
 - **`query_metric`** —— 接受一个指标名称及一个维度列表，并调用编译器的语义 SQL 路径，返回
   聚合结果。
 
-代理在构建查询之前调用 `list_metrics`，即可按名称选择受治理指标，而非手动编写聚合 SQL。
+AI 客户端在构建查询之前调用 `list_metrics`，即可按名称选择受治理指标，而非手动编写聚合 SQL。
 `ai_context` 字段正是放置引导正确选择之定义文本的位置。
 
 ### Arrow Flight {: #arrow-flight }

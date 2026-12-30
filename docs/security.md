@@ -79,7 +79,7 @@ You can't filter on a masked column. `WHERE` and `HAVING` refuse it when the que
 
 ### Relationship governance (V002)
 
-A SQL join has to follow a relationship that has been registered and approved, and any other join is refused. Each relationship carries a reason and a description that tell people and agents why the path exists. Treat this as governance policy rather than a security boundary. Layers 2 to 5 hold whatever the joins look like, so getting around the guard exposes nothing the role couldn't read with two separate queries. Attempts to get around it are logged.
+A SQL join has to follow a relationship that has been registered and approved, and any other join is refused. Each relationship carries a reason and a description that tell people and AI why the path exists. Treat this as governance policy rather than a security boundary. Layers 2 to 5 hold whatever the joins look like, so getting around the guard exposes nothing the role couldn't read with two separate queries. Attempts to get around it are logged.
 
 There are two ways past V002. The first is a capability: a role holding `ignore_relationships` can join relations the catalog doesn't cover. Of the seeded roles only `modeler` has it, because its job is to work the model out, and `analyst` doesn't.
 
@@ -200,9 +200,9 @@ Rights and data follow only the roles the request acts as. Holding a role is not
 
 Named derived roles enter as qualifiers. A qualifier has no rights, domain access, masks or row filters of its own, so it is no member of the meta-role's rights. As a member with no masks it would unmask every column, and as one reading no table it would end every OR of row filters. It enters only the role lists. A column restriction or mask entry naming `region__eu` reaches a request that names that qualifier alongside a granted role.
 
-An MCP agent never acts beyond the roles it was given. A remote agent names only roles its token's principal holds. A local stdio agent names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused by name. A local agent acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
+An MCP client never acts beyond the roles it was given. A remote client names only roles its token's principal holds. A local stdio client names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused by name. A local client acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
 
-An agent asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the agent may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells an agent why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
+An MCP client asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the client may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells a client why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
 
 ### What `+` means
 
@@ -464,6 +464,8 @@ Both levels cover reads, writes, each statement of a request that holds several,
 
 Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 6 seconds before they are refused, and later ones are refused at once. Provisa asks a store that is down once a second whether it takes records again, and the warning clears when it does. Each organization's store is judged apart, so one that is stuck refuses its own organization's statements only. Outcomes, denials and gap entries are apart in the same way: each organization's log has its own queue and its own background writer. A call to a store that never answers is ended after 30 seconds, with its connection, and tried again. If it was ended as it committed, Provisa first asks the store whether the commit was made, so no record is saved twice. Until the store has ended that commit, nothing further is written to that log.
 
+A record also names its environment's stage, which the control plane holds. A log that a region keeps in a store of its own therefore needs the control plane too. While the control plane is away, its records wait, and are dropped and counted, as when the store itself is down.
+
 Saved means committed in the database that holds the org's audit log. A committed record is as durable as that database is set up to be: a PostgreSQL server with `synchronous_commit` off, or a replica promoted before it had the commit, can lose it.
 
 At Guaranteed the log holds a statement in two rows that share an id: its start in `query_audit_start`, and its outcome in `query_audit_log`. Neither row is ever changed, so the log stays append-only. The ops tables `query_audit_log` and `queries` join them for you. Their `outcome` column says `recorded`, or `unknown` for a statement whose outcome is not in the log: it is still running, or its process ended first. Gap entries are in the ops table `query_audit_gap`.
@@ -478,9 +480,9 @@ Denials, and the engine SQL an administrator runs, are never dropped at either l
 
 A server that stops in order while an audit store is down keeps two things in the `audit-gaps` folder of its data folder: the count of missing records, and the denials it could not save. A denial is kept as the row the log would hold. Its text is redacted, and encrypted with the same key as the log's. A deployment with no encryption provider keeps the text unencrypted there, as its log does. The files can be read only by the account the server runs as.
 
-The files are written as soon as the server is told to stop, before any step that needs a database, and again as the records change. They are complete even if a database is down or hangs, or if an open request or subscription holds the stop up until the server is killed.
+The files are written as soon as the server is told to stop, before any step that needs a database, and every half second after that while the records change. That holds even if a database is down or hangs, or if an open request or subscription holds the stop up. If the server is killed while it waits, records made since the last write are lost.
 
-While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full.
+While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full. Open requests and subscriptions have 10 seconds to finish, or 5 seconds in a hosted sandbox. Those still open then are cut off, so the server can save its records and end before Kubernetes kills it.
 
 A denial is counted as missing until its text is encrypted. If the organization's key service does not answer, the denial stays in the count. Other organizations' records are kept all the same, and the stop still ends.
 
@@ -489,10 +491,15 @@ Any server that uses the same folder picks the files up, when it starts and ever
 `/health` and the admin overview show a warning when kept records need attention. The server's log gives the reason:
 
 - The folder cannot be read, or nothing can be written there because it is read-only or full. Provisa tries this when it starts and every few seconds after that.
+- A lock file (`.lock`) can't be opened, for example because another account made it. The other files are entered all the same.
 - A file is damaged, or its writing was cut off. It is renamed to end in `.damaged`. The warning stays until you move the file away.
 - A file belongs to an organization that this server does not serve. It is entered when the organization is next used.
 
-If a person's account was removed after a file was kept, their denials are entered under the same `deleted-user-` token as the rest of their records.
+If a person's account was removed after a denial was made, the denial is entered under the same `deleted-user-` token as the rest of their records. Both times are taken from the control database's clock, so a server whose clock is off changes nothing. If the time of a denial by that clock isn't known, it gets the token. When the file is entered, any other record of theirs that the stopped server saved after the removal gets the token too.
+
+A removal also reaches files that still wait: servers that use the folder replace the person's id in them, usually within a minute or two. It does not reach a file in a folder that no running server uses, one kept by a newer version than the servers run, or one renamed to end in `.damaged`; such a file holds the id until a server enters it or you delete it.
+
+A record that is still in a server's memory when the account is removed is saved under the token. One that was being saved at that moment gets the token a few seconds later.
 
 A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept. So can a server whose last commit the store never confirmed. A denial is entered once even then: before a commit is asked for the file names its transaction, and nothing in the file is entered until the store has ended it. A server killed while it writes the file for the first time leaves a file that is cut off, and what it would have counted is not known.
 
@@ -566,9 +573,9 @@ A federated source keeps its own logs, which Provisa does not write and cannot r
 
 ## Statistics over MCP
 
-The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an agent defines through the governed pipeline as the agent's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
+The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an MCP client defines through the governed pipeline as the client's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
 
-Access control is what limits what an agent can learn. To keep identities out of an agent's reach, name its role only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
+Access control is what limits what AI can learn. To keep identities out of its reach, name the role it acts as only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
 
 ## Sensitive-column coverage
 

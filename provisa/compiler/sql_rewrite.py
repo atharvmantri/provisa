@@ -42,12 +42,15 @@ from provisa.compiler.governed_relation import (
     ReadThrough,
     read_name,
     read_through,
+    reads_now,
 )
+from provisa.compiler.join_groups import groups_flattened
 from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import RelationNames
@@ -56,8 +59,8 @@ if TYPE_CHECKING:
 def split_sql_statements(sql: str) -> list[str]:
     """Split a batch into statements on TOP-LEVEL semicolons ONLY, statement-aware.
 
-    Uses sqlglot's tokenizer so a ``;`` inside a string literal, quoted identifier, comment, or a
-    dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
+    Uses PostgreSQL's tokenizer (pg_text) so a ``;`` inside a string literal, quoted identifier,
+    comment, or a dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
     malformed fragments). Original statement text is preserved (sliced between top-level semicolon
     tokens, not re-rendered), so COPY/CTAS regex matching and governance see EXACTLY what executes —
     closing the parser-differential where the batch was tokenized one way for governance and another
@@ -78,7 +81,7 @@ def _split_kept(sql: str) -> tuple[str, ...]:
 
 
 def _split(sql: str) -> tuple[str, ...]:
-    tokens = sqlglot.tokenize(sql, read="postgres")
+    tokens = pg_tokens(sql)
     stmts: list[str] = []
     start = 0
     held = False  # the segment since the last ';' holds a token: comments are not tokens
@@ -111,6 +114,7 @@ _NUMERIC_TYPES = {
     "bigint",
     "real",
     "double",
+    "double precision",  # REQ-2378: a computed column's type, as PostgreSQL names it
     "decimal",
     "numeric",
 }
@@ -596,6 +600,11 @@ def physical_relations(ctx: CompilationContext) -> dict[int, tuple[str, str, str
     return physical
 
 
+def _registered_places(ctx: CompilationContext) -> frozenset[tuple[str, str, str]]:  # REQ-1366
+    """The catalog-physical name of every registered table, served to the role or not."""
+    return frozenset((held.catalog, held.schema, held.physical) for held in ctx.registry)
+
+
 def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # REQ-1366
     """Whether ``physical``'s schema-only name ``(None, schema, table)`` is a key either lowering's
     rename (:func:`_semantic_to_physical`, :func:`_semantic_to_catalog_physical`) addresses as
@@ -626,12 +635,17 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         ctx, "table_lookups", _table_lookups
     )
     ranked, ranked_physical = context_derived(ctx, "ranked_names", _ranked_names)
+    # REQ-1366: a view a rule reads through is its lowered definition, which names a table by where
+    # it is; one the role is not served is that table still, never one of the role's that shares
+    # its schema and name.
+    placed = context_derived(ctx, "registered_places", _registered_places)
 
     from provisa.compiler import temp_tables
     from provisa.compiler.naming import registered_name, relation_key
 
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
+    groups_flattened(tree)  # the steps after this read a SELECT's relations off its FROM and joins
     quoted_aliases: set[str] = set()
 
     def _rewrite(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -677,7 +691,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
                 by_catalog_name.get((catalog.lower(), db.lower(), name.lower()))
                 if catalog
                 else None
-            ) or by_schema_name.get((db.lower(), name.lower()))
+            )
+            if canonical is None and not (reads_now(node) and (catalog, db, name) in placed):
+                canonical = by_schema_name.get((db.lower(), name.lower()))
             if canonical:
                 catalog_q, schema_q, table_q = canonical
             else:
@@ -733,13 +749,12 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # REQ-1934: a TABLESAMPLE on the ref is part of what it reads; rebuilt without it, a
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
+            # TRUNCATE ONLY t: without it PostgreSQL empties the tables that inherit from t too.
+            only=node.args.get("only") if truncated else None,
+            # The JOINs the parser hangs on the ref: those of a join group it is the first item
+            # of, of ``a JOIN b JOIN c ON .. ON ..`` (``c`` on ``b``), of an UPDATE's FROM.
+            joins=node.args.get("joins"),
         )
-        if isinstance(node.parent, exp.Join):
-            # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
-            # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
-            # refused, stage2.parenthesised_join_tables) are not carried: ClickHouse reads a name
-            # of the group as the row's, and serves rows the rule excludes.
-            new_tbl.set("joins", node.args.get("joins"))
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl

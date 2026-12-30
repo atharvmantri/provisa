@@ -106,6 +106,7 @@ export function ApplyImportDialog({
           onCancel={onClose}
           action={
             <Button
+              data-changes="true"
               leftSection={<Upload size={14} />}
               onClick={() => void run()}
               loading={busy}

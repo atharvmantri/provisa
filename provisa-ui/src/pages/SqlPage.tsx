@@ -9,13 +9,16 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
+import { useEditorInsert } from "../lib/editorInsert";
 import { useBringDomains, useOutsideNames, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { useModelNames } from "../api/modelNames";
 import { sqlNames, type SqlRelation } from "../lib/queryNames/sql";
 import { outsideDomainsMarks } from "../components/explore/outsideDomainsMarks";
+import { closePendingCompletionOnBlur } from "../components/closePendingCompletionOnBlur";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
@@ -54,10 +57,16 @@ import { ExploreMain, ExploreShell, ExploreStack } from "../components/explore/E
 import { JoinCanvas } from "./sql/JoinCanvas";
 import { SqlEditorPanel } from "./sql/SqlEditorPanel";
 import { ResultsPanel } from "./sql/ResultsPanel";
-import { joinStatements, toStatementResult, type StatementResult } from "./sql/statementResults";
+import {
+  joinStatements,
+  sampleTaken,
+  toStatementResult,
+  type StatementResult,
+} from "./sql/statementResults";
 import { ViewModal } from "./sql/ViewModal";
 import type { Registration } from "./tables/draftTable";
 import { domainToSqlName } from "../naming";
+import { useViewDomains } from "../lib/viewDomains";
 import { timesOffered, withTimeTravel } from "./sql/timeTravelArgs";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 
@@ -71,6 +80,7 @@ const NO_STATEMENTS: StatementResult[] = [];
 export function SqlPage() {
   const { t } = useTranslation();
   const { checkedDomains, ensureDomainChecked } = useDomainFilter();
+  const viewDomains = useViewDomains();
   const navigate = useNavigate();
   const canCreateView = useCapability("create_view");
   const canRequestView = useCapability("query_development");
@@ -212,6 +222,8 @@ export function SqlPage() {
   const resultRedirect = activeTab.resultRedirect ?? null;
   const resultColumnTypes = activeTab.resultColumnTypes ?? NO_COLUMN_TYPES;
   const resultPartial = activeTab.resultPartial ?? false;
+  // REQ-2430: absent, as resultPartial is, on a tab that has not run.
+  const resultSample = activeTab.resultSample ?? null;
   const statements = activeTab.statements ?? NO_STATEMENTS;
   const statementIndex = activeTab.statementIndex ?? 0;
   const updateTab = useCallback((id: string, patch: Partial<SqlTab>) => {
@@ -280,6 +292,7 @@ export function SqlPage() {
             resultRows: r.rows,
             resultError: r.error,
             resultPartial: r.partial ?? false,
+            resultSample: r.sample ?? null,
             statements: r.statements,
             statementIndex: r.statementIndex,
           };
@@ -375,6 +388,7 @@ export function SqlPage() {
   const sqlExtensions = useMemo(
     () => [
       sqlLanguage,
+      closePendingCompletionOnBlur,
       outsideDomainsMarks(outside, (n) =>
         t("queryDomains.outside", { names: n.text, domain: n.domains.join(", ") }),
       ),
@@ -503,6 +517,8 @@ export function SqlPage() {
     });
     view.focus();
   }, []);
+  // REQ-2433: a query from Polly's answer is put in at this editor's cursor, and not run.
+  useEditorInsert("/sql", insertAtCursor);
 
   const toggleDomain = (d: string) =>
     setExpandedDomains((prev) => {
@@ -602,7 +618,14 @@ export function SqlPage() {
     if (payload.sql == null) return;
     const merged = mergeActive();
     // Handed SQL is machine-written: it arrives formatted, in a fresh tab.
-    const pretty = prettifySql(payload.sql);
+    let pretty = payload.sql;
+    try {
+      pretty = prettifySql(payload.sql);
+    } catch {
+      // By design, not a fallback (REQ-2433): SQL that does not parse (a statement from Polly's
+      // answer with a placeholder in it) cannot be formatted, so it opens exactly as written and
+      // the editor shows where it does not parse, as Prettify does.
+    }
     const tab = emptyTab(newTabId(), nextTabTitle(merged), pretty);
     setTabs([...merged, tab]);
     setActiveTabId(tab.id);
@@ -810,6 +833,7 @@ export function SqlPage() {
         resultError: r.error,
         resultRedirect: r.redirect,
         resultPartial: r.partial,
+        resultSample: r.sample,
       });
       if (tabId === activeTabIdRef.current) resetGrid();
       resultQueries.current.set(tabId, query);
@@ -820,6 +844,7 @@ export function SqlPage() {
           rows: r.rows,
           error: r.error,
           partial: r.partial,
+          sample: r.sample,
           statements: list,
           statementIndex: index,
         }),
@@ -836,6 +861,7 @@ export function SqlPage() {
       return;
     }
     setNoQueryTab(null);
+    void noteQueryRun();
     const aliased = autoAliasConflicts(sqlText);
     if (aliased !== sqlText) setSqlText(aliased);
     // The run's results go to the tab that started it, whichever is active when they arrive.
@@ -848,12 +874,14 @@ export function SqlPage() {
     updateTab(tabId, { resultError: "", resultRedirect: null });
     const t0 = performance.now();
     let run: Awaited<ReturnType<typeof runSqlEach>>;
+    // REQ-2430: the sample each statement is sent with, by its place in the batch.
+    let samples: ReturnType<typeof sampleTaken>[] = [];
     try {
       // Each statement is sampled on its own, so the batch is split as the server splits it; the
       // server answers one result per statement (runSqlEach answers a failure as its error).
-      const sent = (await splitSql(aliased, controller.signal)).map((s) =>
-        wrapSampledSql(s, sampleMode, sampleSize),
-      );
+      const split = await splitSql(aliased, controller.signal);
+      samples = split.map((s) => sampleTaken(s, sampleMode, sampleSize));
+      const sent = split.map((s) => wrapSampledSql(s, sampleMode, sampleSize));
       run = await runSqlEach(
         joinStatements(sent),
         role,
@@ -876,7 +904,8 @@ export function SqlPage() {
     const durationMs = Math.round(performance.now() - t0);
     updateTab(tabId, { execMs: durationMs });
     setQueryStats(run.provisa_stats ?? null);
-    const results = run.answers.map(toStatementResult);
+    // The server answers one result per statement sent, in order.
+    const results = run.answers.map((a, i) => toStatementResult(a, samples[i]));
     if (results.length > 0) showStatement(tabId, results, 0, aliased);
     else {
       // Refused as a whole, or a batch of no statements (comments alone).
@@ -888,6 +917,7 @@ export function SqlPage() {
         resultColumnTypes: NO_COLUMN_TYPES,
         resultRows: [],
         resultPartial: false,
+        resultSample: null,
       });
       if (tabId === activeTabIdRef.current) resetGrid();
       resultQueries.current.set(tabId, aliased);
@@ -1009,6 +1039,7 @@ export function SqlPage() {
             {sqlReferencesMetrics && (
               <>
                 <Button
+                  data-changes="false"
                   size="compact-xs"
                   variant="default"
                   onClick={handleShowExpansion}
@@ -1017,6 +1048,7 @@ export function SqlPage() {
                   {t("sqlPage.showExpansion")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="compact-xs"
                   color="orange"
                   variant="light"
@@ -1075,12 +1107,13 @@ export function SqlPage() {
           }}
         >
           <JoinCanvas
+            key={activeTabId}
             tables={tables}
             metrics={metrics}
-            onGenerateSql={(generatedSql) => {
-              setSqlText(generatedSql);
-              setTopTab("sql");
-            }}
+            sql={sqlText}
+            onSqlChange={setSqlText}
+            domains={viewDomains}
+            active={topTab === "canvas"}
           />
         </div>
 
@@ -1164,11 +1197,13 @@ export function SqlPage() {
                 running={running}
                 stopped={stopped}
                 resultError={resultError}
+                editorViewRef={editorViewRef}
                 noQuery={noQueryTab === activeTabId}
                 resultRedirect={resultRedirect}
                 resultRows={resultRows}
                 resultColumns={resultColumns}
                 rowsPartial={resultPartial}
+                rowsSample={resultSample}
                 answered={execMs !== null}
                 statements={statements}
                 statementIndex={statementIndex}

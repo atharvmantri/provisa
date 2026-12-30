@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Collection
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from provisa._encoders import http_graphql, sqliteexec
@@ -406,6 +407,49 @@ def opened_file(driver: Any, sql: str, values: Collection[object]) -> sqliteexec
     return opened.file
 
 
+@dataclass(frozen=True)
+class OnLine:
+    """A kept statement run by Python's threads: by a source's Python driver, or by the engine's
+    own. Its rows are Python's, and so is their writing (:class:`Reader`), which only the GraphQL
+    front has."""
+
+    #: What its line is made for (:meth:`Lines.line`): the source's driver, or the engine's
+    #: ``kept_line``.
+    driver: Any
+    name: str
+
+
+def run_of(plan: Any, state: Any) -> http_graphql.Run | OnLine:
+    """What runs ``plan``'s kept statement, whichever front writes its rows: one choice, for every
+    front (REQ-2404; docs/arch/bolt-adapter-design.md, section 3). :func:`check_route` says first
+    whether a front keeps the plan at all."""
+    if plan.route == Route.ENGINE:
+        engine = state.federation_engine
+        line = engine.kept_line()
+        if line is not None:
+            return OnLine(line, line.pool_name)
+        return http_graphql.Run.lent(engine.lent_pool().lender)
+    driver = plan.handles(state).get(plan.source_id)  # REQ-1914
+    if run_by_python(driver):
+        return OnLine(driver, plan.source_id)
+    if read_from_file(driver):
+        # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
+        values = tuple(plan.exec_params or [])
+        sql, _ = plan.direct.numbered(len(values)).compiled.bind(values)
+        return http_graphql.Run.of_file(opened_file(driver, sql, values))
+    # A PostgreSQL connection the adapter drives itself, lent by the source's own pool.
+    return http_graphql.Run.lent(driver.lender)
+
+
+def rows_run_of(plan: Any, state: Any) -> http_graphql.Run:
+    """:func:`run_of`, for a front that writes the rows the adapter is given and no others: a read
+    whose rows are Python's is not kept for it."""
+    run = run_of(plan, state)
+    if isinstance(run, OnLine):
+        raise Pythons("its source's Python driver runs its statement")
+    return run
+
+
 def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Job
     """A run no thread of its line took in ``wait_s``, as long as its source's pool has a borrower
     wait for a connection: its request raises what the pool raises at such a borrower
@@ -514,9 +558,15 @@ def run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
 
 class Line:
     """One source's line, or an engine's (``EngineRuntime.kept_line``), and the threads of Python's
-    that run its statements: as many as its pool holds connections."""
+    that run its statements: as many as its pool holds connections.
+
+    It is opened by the request that keeps the source's first read, and its threads are started by
+    background work that request detaches: they outlive it and run none of its work (REQ-1882). A
+    run put on the line before they start waits to be taken, as one does while they are busy."""
 
     def __init__(self, adapter: http_graphql.Adapter, driver: Any, source_id: str) -> None:
+        from provisa.core.connection_loop import spawn_background
+
         self.driver = driver
         self.source_id = source_id
         # A run waits to be taken as long as the pool has a borrower wait for a connection.
@@ -525,6 +575,9 @@ class Line:
             threading.Thread(target=self._serve, name=f"http-graphql-{source_id}-{n}", daemon=True)
             for n in range(driver.pool_max)
         ]
+        spawn_background(self._start(), name=f"http-graphql-{source_id}-start")
+
+    async def _start(self) -> None:
         for thread in self.threads:
             thread.start()
 

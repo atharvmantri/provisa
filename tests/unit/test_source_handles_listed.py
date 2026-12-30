@@ -89,6 +89,8 @@ _AS_IT_STANDS = {
     ("discovery/catalog_cache.py", "fetch_schema_columns", "the catalog index"),
     ("discovery/run.py", "perform", "relationship discovery"),
     ("discovery/text_sample.py", "read_sample", "registration samples a text column"),
+    ("discovery/text_sample.py", "count_texts", "registration counts texts"),
+    ("discovery/text_sample.py", "row_statistic", "registration reads a row statistic"),
 }
 
 #: Each place a registry entry is taken for one statement or call that dials what it says.
@@ -101,6 +103,7 @@ _ENTRY_FOR = {
     ("codesource/writes.py", "_prepared", _GIVEN),
     ("cosmosdb/table.py", "read", _GOVERNING),
     ("elasticsearch/native_table.py", "read", _GOVERNING),
+    ("federation/bundled_duckdb.py", "refuse_brotli_on_engine", _GOVERNING),
     ("mongodb/pipeline_command.py", "run_command", _GOVERNING),
     ("mongodb/pipeline_table.py", "read", _GOVERNING),
     ("qdrant/table.py", "read", _GOVERNING),
@@ -125,6 +128,7 @@ _REGISTRY_READ = {
     ("api/admin/_query_api_registration.py", "preview_pipeline"): _ADMIN,
     ("api/admin/_query_api_registration.py", "preview_qdrant_search"): _ADMIN,
     ("api/admin/_table_settings.py", "landing_time_refusal"): _ADMIN,
+    ("api/admin/_embedding_estimate.py", "embedding_estimate"): _ADMIN,
     ("api/admin/_text_proposal.py", "text_proposal"): _ADMIN,
     ("api/admin/introspect.py", "unattached_source"): _ADMIN,
     ("api/admin/schema_mutation_ops.py", "reprovision_source_after_registration"): _ADMIN,
@@ -149,6 +153,7 @@ _REGISTRY_READ = {
     ("federation/query_residency.py", "ensure_resident"): _SAYS,
     ("federation/query_residency.py", "ensure_rows_resident"): _REFUSED_BEFORE_KEPT,
     ("federation/query_residency.py", "pushdown_row_materialize"): _REFUSED_BEFORE_KEPT,
+    ("federation/row_materialize_cdc.py", "handle_row_materialize_cdc"): _SAYS,
     ("federation/registry_view.py", "read_registry"): _SAYS,
     ("federation/registry_view.py", "registered_source"): "gives one entry, for a version",
     ("federation/replica_builds.py", "_model_row"): _SAYS,
@@ -166,6 +171,7 @@ _REGISTRY_READ = {
     ("pgwire/_pipeline.py", "_engine_physical"): _SAYS,
     ("pgwire/_pipeline.py", "_read_document_paths"): _SAYS,
     ("pgwire/_pipeline.py", "propagate_literal_predicates"): _SAYS,
+    ("powerbi/discovery.py", "models"): _ADMIN,
     ("qdrant/introspect.py", "_source"): _ADMIN,
     ("scheduler/table_triggers.py", "source_changed"): _SAYS,
 }
@@ -329,6 +335,7 @@ _REMOTE_READ = {
     ("api/admin/schema_helpers.py", "_ensure_openapi_spec"): _HOLDS,
     ("api/admin/schema_helpers.py", "_openapi_operations"): _OFFERS,
     ("api/admin/schema_mutation.py", "_delete_source_row"): _HOLDS,
+    ("api/admin/schema_mutation_ops.py", "register_table"): _OFFERS,
     ("api/admin/schema_query.py", "_introspect_available_columns"): _OFFERS,
     ("api/admin/schema_query.py", "_remote_source_columns"): _OFFERS,
     ("api/app.py", "_rebuild_schemas_impl"): _OFFERS,
@@ -354,6 +361,7 @@ _REMOTE_READ = {
     ("api_source/openapi_endpoint.py", "held_key_fetches"): _OFFERS,
     ("api_source/openapi_endpoint.py", "hold_key_fetches"): _OFFERS,
     ("api_source/openapi_endpoint.py", "spec_key_fetches"): _OFFERS,
+    ("core/config_loader.py", "_rule_naming"): _OFFERS,
     ("events/app_wiring.py", "build_adapter_loaders"): _OFFERS,
     ("events/source_loader.py", "_load"): _HANDS,
     ("events/source_loader.py", "_request"): _HANDS,

@@ -14,7 +14,7 @@
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation, useSearchParams } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ErdDiagramState, LayoutArrangement } from "../api/erdLayouts";
 import { render } from "../test-utils/render";
 import {
@@ -420,6 +420,54 @@ describe("one ERD shown in many places", () => {
     expect(has(["e:customer", ...SOURCES])).toEqual([]);
   });
 
+  // REQ-2459: every table has a line to meta's list of tables, which is nothing of an entity's.
+  describe("the system domains on the Entities page", () => {
+    const REGISTERED = 900;
+    beforeEach(() => {
+      const [of] = ENTITY_TABLES.tables;
+      const listing = { ...of, id: REGISTERED, tableName: "registered_tables", domainId: "meta" };
+      answers.tables = { tables: [...ENTITY_TABLES.tables, listing], loading: false };
+      const [rel] = entityRelationships;
+      const hasTable = {
+        ...rel,
+        id: 9001,
+        sourceTableId: IDS.inquiries,
+        targetTableId: REGISTERED,
+        viaTableId: null,
+      };
+      const customers = { ...hasTable, id: 9002, sourceTableId: IDS.customers };
+      RELS.relationships = [...entityRelationships, hasTable, customers];
+      DOMAINS.domains = [...entityDomains, { ...entityDomains[0], id: "meta" }];
+    });
+    afterEach(() => {
+      RELS.relationships = entityRelationships;
+      DOMAINS.domains = entityDomains;
+    });
+    const META = ["d:meta", `t:${REGISTERED}`];
+
+    it("are not drawn for an entity, nor once all are shown", async () => {
+      open("/context/entities?view=erd&entities=customer");
+      await shows("e:customer");
+      expect(has(t("inquiries"))).toEqual(t("inquiries"));
+      expect(has(META)).toEqual([]);
+      fireEvent.click(screen.getByTestId("erd-show-all"));
+      await shows("e:pet");
+      expect(has(META)).toEqual([]);
+    });
+
+    it("are drawn where the link names one", async () => {
+      open("/context/entities?view=erd&entities=customer&objects=meta.registered_tables");
+      await shows("e:customer");
+      await shows(META[1]);
+    });
+
+    it("are drawn while the reader has one ticked", async () => {
+      FILTER.checkedDomains = new Set(["crm", "billing", "web", "store", "meta"]);
+      open("/context/entities?view=erd");
+      await shows(META[1]);
+    });
+  });
+
   it("filters by an entity's name or a table's, the box kept whole", async () => {
     open("/context/entities?view=erd&erdFilter=visitors");
     await shows("e:customer");
@@ -435,6 +483,26 @@ describe("one ERD shown in many places", () => {
     expect(await screen.findByTestId("erd-entities-problem")).toHaveTextContent(reader.problem);
     choose("Tables");
     await shows(SOURCES[0]);
+  });
+
+  // The pointer over what a click opens: an expanded entity is a group, and opens its panel.
+  it("shows the pointer over an expanded entity, and not over a domain", async () => {
+    open("/context/entities?view=erd&expanded=customer");
+    await shows("e:customer");
+    const container = (cy() as unknown as { container(): HTMLElement }).container();
+    const over = (id: string) =>
+      act(() =>
+        (cy().getElementById(id) as unknown as { emit(e: unknown): void }).emit({
+          type: "mouseover",
+          renderedPosition: { x: 10, y: 10 },
+        }),
+      );
+    over("e:customer");
+    expect(container.style.cursor).toBe("pointer");
+    const domain = nodes().find((id) => id.startsWith("d:"));
+    expect(domain).toBeDefined();
+    over(domain as string);
+    expect(container.style.cursor).toBe("");
   });
 
   it("tells Polly the view on and the entities expanded", async () => {

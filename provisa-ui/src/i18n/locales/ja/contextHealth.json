@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "用語",
-    "termsAgentVisible": "エージェントに見える",
+    "termsAgentVisible": "AI に見える",
     "termsFromData": "承認済み、データに到達",
     "termsNoData": "承認済み、データに未到達",
     "termsDrafts": "レビュー中の下書き",
@@ -93,7 +93,9 @@
     "crosswalkTitle": "適用されなかった MDM クロスウォーク行",
     "crosswalkCount": "適用されなかった行",
     "crosswalkRow": "{{domain}} の {{entity}}: {{table}}、{{record}}",
+    "crosswalkRowNoEntity": "{{domain}} のエンティティなし: {{table}}、{{record}}",
     "crosswalkReason": {
+      "unknown_entity": "稼働中のどのエンティティも指していません (マスター ID {{master}})",
       "no_master_id": "マスター ID がありません",
       "unknown_table": "エンティティに供給する該当テーブルがありません (マスター ID {{master}})",
       "unknown_columns": "テーブルに該当する列がありません (マスター ID {{master}})",

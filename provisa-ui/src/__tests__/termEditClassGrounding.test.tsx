@@ -69,6 +69,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "events",
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "event_id", isPrimaryKey: true }, { columnName: "churn_flag" }],
       },
       {
@@ -76,6 +77,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "alerts",
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "event_ref" }, { columnName: "note" }],
       },
       {
@@ -83,6 +85,10 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "pets",
         draft: false,
+        computedColumns: [
+          { name: "full_name", expression: "maker || name", dataType: null, piiTerm: null },
+          { name: "label", expression: "upper(name)", dataType: null, piiTerm: null },
+        ],
         columns: [
           { columnName: "id", isPrimaryKey: true },
           { columnName: "serial", isAlternateKey: true },
@@ -102,6 +108,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "visits",
         draft: false,
+        computedColumns: [],
         columns: [
           { columnName: "id", isPrimaryKey: true },
           { columnName: "pet_name" },
@@ -115,6 +122,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "dim_pet",
         draft: false,
+        computedColumns: [],
         viewSql: "SELECT id, name FROM pets",
         columns: [{ columnName: "id", isProjectedKey: true }, { columnName: "name" }],
       },
@@ -125,6 +133,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         tableName: "get_inventory",
         alias: "inventory",
         draft: false,
+        computedColumns: [],
         columns: [
           { columnName: "inv_id", isPrimaryKey: true },
           { columnName: "qty", alias: "quantity" },
@@ -136,6 +145,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId,
         tableName: `${domainId}_docs`,
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "doc_id", isPrimaryKey: true }, { columnName: "title" }],
       })),
     ],
@@ -210,6 +220,7 @@ const term = (refs: GlossaryTermDetail["refs"]): GlossaryTermDetail => ({
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
   table_relationships: [],
   edges_rejected: [],
   edges_out: [],
@@ -634,6 +645,33 @@ describe("Grounded in tables (REQ-2141)", () => {
       );
     });
 
+    it("offers a tagged computed column to claim, and no untagged one (REQ-2378)", async () => {
+      api.tagAssignments = [identifierTag(13, "full_name")];
+      move.mockClear();
+      renderForm(term([ref(13, "pets", "id")]), others);
+      await screen.findByTestId("glossary-claim-identifiers");
+      const listbox = await openSelect("glossary-claim-identifiers");
+      const options = [...listbox.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+      expect(options).toEqual([`sales.pets.full_name${t("glossaryTab.identifierColumn")}`]);
+      fireEvent.click(within(listbox).getByText("sales.pets.full_name"));
+      fireEvent.click(screen.getByTestId("glossary-edit-save"));
+      await waitFor(() =>
+        expect(move).toHaveBeenCalledWith({
+          table_id: 13,
+          column_name: "full_name",
+          to_term_id: 1,
+        }),
+      );
+    });
+
+    it("offers an untagged computed column to a property term (REQ-2378)", async () => {
+      api.termTables = [];
+      renderForm(term([]), others);
+      await screen.findByTestId("glossary-claim-columns");
+      const listbox = await openSelect("glossary-claim-columns");
+      expect(within(listbox).getByText("sales.pets.label")).toBeInTheDocument();
+    });
+
     it("offers no identifier to claim on a term that is no class", async () => {
       api.termTables = [];
       renderForm(term([]), others);
@@ -666,9 +704,7 @@ describe("a Save refused over a relationship on another page", () => {
       );
     await page(3);
     fireEvent.click(screen.getByTestId("glossary-edge-out-rel-220"));
-    fireEvent.click(
-      within(await screen.findByRole("listbox")).getByText("Kind of"),
-    );
+    fireEvent.click(within(await screen.findByRole("listbox")).getByText("Kind of"));
     await page(1);
     expect(screen.queryByTestId("glossary-edge-out-220-KIND_OF")).toBeNull();
     fireEvent.click(screen.getByTestId("glossary-edit-save"));

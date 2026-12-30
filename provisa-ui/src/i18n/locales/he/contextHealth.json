@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "מונחים",
-    "termsAgentVisible": "גלויים לסוכנים",
+    "termsAgentVisible": "גלויים ל-AI",
     "termsFromData": "מאושרים, מגיעים לנתונים",
     "termsNoData": "מאושרים, אינם מגיעים לנתונים",
     "termsDrafts": "טיוטות בבדיקה",
@@ -98,7 +98,9 @@
     "crosswalkTitle": "שורות crosswalk של MDM שלא הוחלו",
     "crosswalkCount": "שורות שלא הוחלו",
     "crosswalkRow": "{{entity}} ב-{{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "אין ישות ב-{{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "לא נקראת בשם של אף ישות בשירות (מזהה מאסטר {{master}})",
       "no_master_id": "אין מזהה מאסטר",
       "unknown_table": "אין טבלה בשם זה שמזינה את הישות (מזהה מאסטר {{master}})",
       "unknown_columns": "אין בטבלה עמודות כאלה (מזהה מאסטר {{master}})",

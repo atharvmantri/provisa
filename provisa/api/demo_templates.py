@@ -368,7 +368,7 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     entity views are left out of its event loop (app_wiring._views_built_here), and a sandbox
     opened before they stood refused every read of one as no registered table. Its declared
     entities' views and every edge view are refreshed through the materialized view machinery,
-    then each other entity view that does not stand yet (a built-in text entity's, a link
+    then each other entity view that does not stand yet (a link
     view of a domain only its documents reach) is built once.
     Returns the entities not built, each with why; empty when every one is or the demo declares
     none."""

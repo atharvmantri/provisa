@@ -27,6 +27,7 @@ import { SchemaRegistryAuthFields } from "./SchemaRegistryAuthFields";
 import { CloudDriveFields } from "./CloudDriveFields";
 import {
   API_AUTH_TYPES,
+  BACKEND_TYPE,
   BRAND_CARRIER,
   FILE_TRANSPORTS,
   FILES_PATH_PLACEHOLDER,
@@ -180,7 +181,8 @@ export function SourceFormFieldsExtended({
   onKaggleSourceCreated,
 }: SourceFormFieldsProps) {
   // A kind whose tables land cannot be created without its Cache TTL (sourceKind).
-  const landsWithTtl = useCacheTtlRequired(form.type);
+  // Asked of the type the picker's entry registers as (REQ-2492).
+  const landsWithTtl = useCacheTtlRequired(BACKEND_TYPE[form.type]);
   const { t } = useTranslation();
   const namingConventions = useNamingConventions();
   const regionChoices = useRegionChoices();

@@ -499,6 +499,20 @@ ended_sandboxes = Table(
     Column("ended_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# REQ-2006: one row for each visit to a live demo, counted by demo, by the link that brought it and by
+# whether a query was run (provisa/api/demo_visits.py). It says nothing of who the visitor was, and has
+# no foreign key: it outlives the sandbox, whose org is deleted when the visit is over.
+demo_visits = Table(
+    "demo_visits",
+    metadata,
+    Column("org_id", Text, primary_key=True),
+    Column("demo", Text, nullable=False),
+    Column("came_from", Text, nullable=False),
+    Column("opened_at", DateTime(timezone=True), nullable=False),
+    # When the visit's first query was run; null when none was.
+    Column("queried_at", DateTime(timezone=True)),
+)
+
 # REQ-2006: when each sandbox tier on the sandbox VM was last in use, by the region it serves (the
 # ordinary tier's is the default region). The VM is one for every tier on it and each tier stops it
 # when idle, but a tier's use is in its own process (an open under way, a template built ahead, the
@@ -1187,6 +1201,7 @@ REGISTRY_TABLES = [
     minted_call_tokens,
     demo_sandboxes,
     ended_sandboxes,
+    demo_visits,
     sandbox_tier_use,
     demo_template_readiness,
     scram_credentials,

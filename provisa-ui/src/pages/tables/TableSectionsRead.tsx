@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { freshnessGuaranteeText, offersFreshnessGuarantee } from "./freshnessGuarantee";
 import { ttlText } from "../../components/form/cacheTtl";
 import { Alert, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -39,6 +40,7 @@ import {
   snapshotFields,
 } from "./loadReadFields";
 import { viewMetricsFields } from "./queryReadFields";
+import { generatedFromFields } from "./generatedView";
 import { QueryItLinks } from "../../components/QueryIt";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { tableAggregateLinks, tableQueryLinks } from "../../components/relationships/tableQueries";
@@ -299,6 +301,14 @@ export function LoadRead({ table, source }: { table: RegisteredTable; source?: S
             label: t("landingScope.readWaitLabel"),
             value: readWaitText(t, table.readWait ?? null),
           },
+          ...(!liveOnly && offersFreshnessGuarantee(table, source)
+            ? [
+                {
+                  label: t("sourceFormFieldsExtended.freshnessGate"),
+                  value: freshnessGuaranteeText(t, table.freshnessGate ?? null, source),
+                },
+              ]
+            : []),
           {
             label: t("landingScope.readFilter"),
             value: table.landingFilter ? <code>{table.landingFilter}</code> : null,
@@ -424,6 +434,7 @@ export function QueryRead({
             },
           ]
         : []),
+    ...generatedFromFields(t, table),
     ...viewMetricsFields(t, table),
   ];
   return (

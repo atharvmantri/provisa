@@ -12,31 +12,26 @@
 // (a confirmation, a choice, a file), the prompts waiting and the one being typed. Polly's panel and
 // the page of every agent (REQ-2465) hold one each; ChatConversation and ChatRequests draw it.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { gql } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
 import { forgetTables } from "../apolloClient";
 import { useAuth } from "../context/AuthContext";
-import type {
-  ChoiceAnswer,
-  ClientToolResult,
-  ConfirmRequest,
-  CredentialsAnswer,
-  CredentialsForm,
-  PresentChoiceRequest,
-} from "../mcp/clientTools";
+import { useQueue } from "../../packages/agent-react/src/index";
+import type { ClientToolResult, CredentialsAnswer, CredentialsForm } from "../mcp/clientTools";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 import { refreshMvCommand } from "../mcp/refreshMvCommand";
-import { useMcpChat, type ChatAgent } from "./useMcpChat";
+import { lastAskedIndex, useMcpChat, type ChatAgent, type ChatMsg } from "./useMcpChat";
 import { usePromptHistory } from "./usePromptHistory";
 
 /** Every chat a page draws with ChatConversation. */
 export type ChatSession = ReturnType<typeof useChatSession>;
 
-/** `agent`: the agent the chat is with; none, it is Polly's. */
-export function useChatSession(agent?: ChatAgent) {
+/** `agent`: the agent the chat is with; none, it is Polly's. `begun`: the conversation it goes on
+ *  from. `typed`: what its prompt box opens with. */
+export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[], typed = "") {
   const { t } = useTranslation();
   const { role, selectedRoles } = useAuth();
   // REQ-1812: local-dev/demo (unsecured) auth reconstructs request.state.assignments purely from
@@ -50,68 +45,12 @@ export function useChatSession(agent?: ChatAgent) {
   const roleId = selectedRoles.map((r) => r.id).join(",") || (role?.id ?? "");
   const navigate = useNavigate();
   const location = useLocation();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(typed);
+  // REQ-2434: the answer whose follow-up chips the reader hid (its last message), kept with the
+  // session so the row stays hidden through closing and opening the panel, until the next answer.
+  const [followUpsHiddenFor, setFollowUpsHiddenFor] = useState<ChatMsg | null>(null);
   // REQ-1795: the prompts sent, stepped through with Up and Down.
   const promptHistory = usePromptHistory(draft, setDraft);
-
-  // A single pending confirmation at a time — refresh_mv (and future confirm-gated tools) await
-  // this Promise before the client tool executor returns its result.
-  const pendingResolveRef = useRef<((ok: boolean) => void) | null>(null);
-  const [confirmState, setConfirmState] = useState<ConfirmRequest | null>(null);
-  const confirm = (opts: ConfirmRequest): Promise<boolean> =>
-    new Promise((resolve) => {
-      pendingResolveRef.current = resolve;
-      // REQ-2114: a change Polly makes through the admin API is shown in the conversation, and the
-      // user's answer is recorded there, so the transcript says what was done and who agreed.
-      if (opts.detail !== undefined) {
-        pushMessage({
-          role: "assistant",
-          text: `${opts.message}\n\n\`\`\`\n${opts.detail}\n\`\`\``,
-        });
-      }
-      setConfirmState(opts);
-    });
-  const resolveConfirm = (ok: boolean) => {
-    if (confirmState?.detail !== undefined) {
-      pushMessage({ role: "user", text: ok ? t("chatPanel.confirmed") : t("chatPanel.cancelled") });
-    }
-    setConfirmState(null);
-    pendingResolveRef.current?.(ok);
-    pendingResolveRef.current = null;
-  };
-
-  // REQ-1810: present_choice's widget — a single pending question at a time, same await-a-Promise
-  // shape as `confirm` above, generalized to carry the answer's actual value (not just ok/cancel).
-  // Each question has an id of its own, so that its widget starts afresh (ChatChoice).
-  const pendingChoiceResolveRef = useRef<((answer: ChoiceAnswer) => void) | null>(null);
-  const [choiceState, setChoiceState] = useState<(PresentChoiceRequest & { id: number }) | null>(
-    null,
-  );
-  const choiceSeq = useRef(0);
-  const presentChoice = (req: PresentChoiceRequest): Promise<ChoiceAnswer> =>
-    new Promise((resolve) => {
-      pendingChoiceResolveRef.current = resolve;
-      choiceSeq.current += 1;
-      setChoiceState({ ...req, id: choiceSeq.current });
-      // REQ-1818: the question itself is tool INPUT, never part of the model's own streamed text
-      // — without this the transcript shows the answer with no question it was answering. Recorded
-      // as the assistant's own message so the chat window stays a complete record of the exchange.
-      pushMessage({ role: "assistant", text: req.question });
-    });
-  // REQ-1813: record what was picked as an ordinary chat message, so the choice has a visible,
-  // scrollable trace in the conversation instead of vanishing once the widget closes.
-  const describeChoice = (answer: ChoiceAnswer): string => {
-    if (answer === null) return t("chatPanel.choiceClosed");
-    if (typeof answer === "boolean") return answer ? "Yes" : "No";
-    if (Array.isArray(answer)) return answer.length > 0 ? answer.join(", ") : "(none selected)";
-    return answer;
-  };
-  const resolveChoice = (answer: ChoiceAnswer) => {
-    setChoiceState(null);
-    pushMessage({ role: "user", text: describeChoice(answer) });
-    pendingChoiceResolveRef.current?.(answer);
-    pendingChoiceResolveRef.current = null;
-  };
 
   // REQ-1795: the ONLY place clientTools.ts's `refresh_mv` dispatch makes its change. REQ-1008:
   // it runs the system command provisa.refresh_mv as the acting role, as every surface does.
@@ -199,103 +138,92 @@ export function useChatSession(agent?: ChatAgent) {
   // A change sent through admin_request refreshes what it changed, as runAdminMutation's does.
   const changed = (path: string) => adminRequestSent(path, readAgain);
 
+  // REQ-2436: the inline asks that change nothing on the screen until the reader chooses (one from
+  // an editor or an error). A turn asked from one may not navigate: that tool fills editors and
+  // presses buttons on the page it opens. Her answer is offered in the box instead.
+  const heldAsks = useRef(new Set<number>());
+  const refuse = (name: string, ask: number | undefined): string | null =>
+    ask !== undefined && heldAsks.current.has(ask) && name === "navigate"
+      ? "navigate is not available for this question: the reader asked from the editor, and " +
+        "nothing on the screen changes until they choose. Answer in text, with any changed " +
+        "statement in one fenced code block."
+      : null;
+
   const chat = useMcpChat(
     roleId,
     {
       navigate,
-      confirm,
       runMutation,
-      presentChoice,
       runAdminMutation,
       chooseFile,
       changed,
       requestCredentials,
+      refuse,
     },
     // The route with its query: a page's open object is in it (the Ontology page's ?term=<id>).
     `${location.pathname}${location.search}`,
     onServerToolResult,
     agent,
+    begun,
   );
-  const { busy, send, cancel, pushMessage } = chat;
+  const { busy, send, messages, pushMessage } = chat;
+  const queued = useQueue(chat, promptHistory.record);
+  const { stop, stops, queue, editing, setEditing, saveEdit, sendQueued, unqueue, enqueue } =
+    queued;
 
-  // REQ-1815: stopping is told once the turn has ended, so that the prompt box can take focus for
-  // the next thing to say.
-  const stoppedRef = useRef(false);
-  const [stops, setStops] = useState(0);
-  const stop = () => {
-    stoppedRef.current = true;
-    cancel();
+  // REQ-2433, EDIT AND RESEND: the person's last question, put back in the prompt box; sending it
+  // replaces that exchange. It holds only while that is still their last question and the box is
+  // not emptied (endEdit): a turn since, or Clear, ends it.
+  const lastAsked = lastAskedIndex(messages);
+  const [replacing, setReplacing] = useState<ChatMsg | null>(null);
+  const replacement = replacing !== null && messages[lastAsked] === replacing ? replacing : null;
+  /** REQ-2433, EDIT AND RESEND: put the person's last question back in the prompt box. */
+  const editLast = () => {
+    if (busy || lastAsked === -1) return;
+    setDraft(messages[lastAsked].text);
+    setReplacing(messages[lastAsked]);
+  };
+  /** REQ-2433, RETRY: ask the person's last question again. */
+  const retry = () => {
+    if (busy || lastAsked === -1) return;
+    const last = messages[lastAsked];
+    void send(last.text, { ask: last.ask });
   };
 
-  // REQ-1795 (amended 2026-12-17, STOP AND QUEUED PROMPTS): prompts sent while Polly answers, in
-  // order. Each can be edited or removed until it is sent; Stop leaves them in place.
-  const [queue, setQueue] = useState<{ id: number; text: string }[]>([]);
-  const queueSeq = useRef(0);
-  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
-  const enqueue = (text: string) => setQueue((q) => [...q, { id: ++queueSeq.current, text }]);
-  const unqueue = (id: number) => setQueue((q) => q.filter((item) => item.id !== id));
-  const saveEdit = () => {
-    if (editing === null) return;
-    const text = editing.text.trim();
-    // Emptied, the prompt is removed: there is nothing left to send.
-    setQueue((q) =>
-      text
-        ? q.map((item) => (item.id === editing.id ? { ...item, text } : item))
-        : q.filter((item) => item.id !== editing.id),
-    );
-    setEditing(null);
-  };
-  const sendQueued = (id: number) => {
-    const item = queue.find((q) => q.id === id);
-    if (item === undefined || busy) return;
-    unqueue(id);
-    void send(item.text);
-  };
-  // What the effect below reads when her answer ends: this render's queue and `send`, whose
-  // history already holds the answer that just ended.
-  const drainRef = useRef({ queue, editing, send });
-  useEffect(() => {
-    drainRef.current = { queue, editing, send };
-  });
-  const wasBusyRef = useRef(busy);
-  useEffect(() => {
-    const ended = wasBusyRef.current && !busy;
-    wasBusyRef.current = busy;
-    if (!ended) return;
-    if (stoppedRef.current) {
-      // Stopped: the queue stays as it is (each prompt in it can still be sent, edited or
-      // removed), and the prompt box takes focus for the next thing to say.
-      stoppedRef.current = false;
-
-      setStops((n) => n + 1);
-      return;
-    }
-    // Her answer ended: the first queued prompt not being edited goes next.
-    const { queue: waiting, editing: inEdit, send: sendNow } = drainRef.current;
-    const next = waiting.find((item) => item.id !== inEdit?.id);
-    if (next === undefined) return;
-    setQueue((q) => q.filter((item) => item.id !== next.id));
-    void sendNow(next.text);
-  }, [busy]);
-
-  /** Say `raw` in the chat, or queue it: REQ-1795 (amended 2026-12-17, STOP AND QUEUED PROMPTS),
-   *  while an answer is made a prompt waits and is sent when that answer ends. */
+  /** Say `raw` in the chat, or queue it (useQueue). REQ-2433: text put back by Edit and resend
+   *  replaces that question's exchange when it is sent at once. */
   const say = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+    setReplacing(null);
+    if (busy || replacement === null) {
+      queued.say(text);
+      return;
+    }
     promptHistory.record(text);
-    if (busy) enqueue(text);
-    else void send(text);
+    void send(text, { replacing: replacement });
+  };
+
+  /** REQ-2436: ask from an inline box, as `say` does, the question tagged with the box's `ask`.
+   *  `holdScreen`: the ask changes nothing on the screen until the reader chooses. */
+  const askInline = (raw: string, ask: number, holdScreen: boolean) => {
+    const text = raw.trim();
+    if (!text) return;
+    if (holdScreen) heldAsks.current.add(ask);
+    if (busy) enqueue(text, ask);
+    else void send(text, { ask });
   };
 
   return {
     ...chat,
     draft,
     setDraft,
+    followUpsHiddenFor,
+    setFollowUpsHiddenFor,
     promptHistory,
     say,
+    askInline,
     stop,
-    /** How many turns the person has stopped, each counted when it ended. */
     stops,
     queue,
     editing,
@@ -303,13 +231,17 @@ export function useChatSession(agent?: ChatAgent) {
     saveEdit,
     sendQueued,
     unqueue,
-    confirmState,
-    resolveConfirm,
-    choiceState,
-    resolveChoice,
     filePrompt,
     resolveFile,
     credentials,
     resolveCredentials,
+    /** The index of the person's last question; -1 when there is none. */
+    lastAsked,
+    /** The question the prompt box's text will replace when sent (Edit and resend); null if none. */
+    replacing: replacement,
+    editLast,
+    /** The prompt box was emptied: its text no longer replaces the question put back in it. */
+    endEdit: () => setReplacing(null),
+    retry,
   };
 }

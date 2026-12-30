@@ -260,7 +260,12 @@ function PlanCards({ orgId, onChanged }: { orgId: string; onChanged: () => void 
               onCancel={() => setTarget(null)}
               cancelProps={{ disabled: changing }}
               action={
-                <Button onClick={confirm} loading={changing} data-testid="billing-plan-confirm">
+                <Button
+                  data-changes="true"
+                  onClick={confirm}
+                  loading={changing}
+                  data-testid="billing-plan-confirm"
+                >
                   {t("billingTab.changePlan")}
                 </Button>
               }
@@ -420,7 +425,12 @@ export function BillingTab() {
               </Alert>
             )}
             <Group>
-              <Button onClick={begin} loading={busy} data-testid="billing-start-trial">
+              <Button
+                data-changes="true"
+                onClick={begin}
+                loading={busy}
+                data-testid="billing-start-trial"
+              >
                 {t("billingTab.startTrial")}
               </Button>
             </Group>
@@ -472,6 +482,7 @@ export function BillingTab() {
             {trialRunning && !sub?.cancel_at_period_end && (
               <Group mt="sm">
                 <Button
+                  data-changes="true"
                   variant="default"
                   onClick={stopTrial}
                   loading={busy}

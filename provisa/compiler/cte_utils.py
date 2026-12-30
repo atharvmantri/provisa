@@ -225,8 +225,9 @@ def physical_tables(tree: exp.Expr) -> list[exp.Table]:
 
 def relations_of(statement: exp.Expr) -> list[exp.Expr]:
     """The relations ``statement`` itself reads or writes: its FROM and JOIN items, those inside a
-    parenthesised group among them (:func:`_members`), and a write's target. None of those a query
-    nested in it reads. The UPDATE or INSERT of a MERGE's WHEN names no relation: the MERGE does."""
+    parenthesised group among them (:func:`relations_given`), and a write's target. None of those
+    a query nested in it reads. The UPDATE or INSERT of a MERGE's WHEN names no relation: the
+    MERGE does."""
     items: list[exp.Expr] = []
     if isinstance(statement.parent, exp.When):
         return items
@@ -237,10 +238,13 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
         return items
     from_ = statement.args.get("from_")
     if from_ is not None:
-        items += _members(from_.this)
+        items += relations_given(from_.this)
+    # A DELETE's USING is a list; a MERGE's, its one source; sqlglot sets a DELETE with none False.
     using = statement.args.get("using")
-    for item in using if isinstance(using, list) else [using] if using is not None else []:
-        items += _members(item)
+    for item in (
+        using if isinstance(using, list) else [using] if isinstance(using, exp.Expr) else []
+    ):
+        items += relations_given(item)
     return items + _joined(statement.args.get("joins"))
 
 
@@ -276,12 +280,14 @@ def relations_starred(select: exp.Select) -> list[exp.Expr]:
 
 
 def _joined(joins: list[exp.Join] | None) -> list[exp.Expr]:
-    return [member for join in joins or [] for member in _members(join.this)]
+    return [member for join in joins or [] for member in relations_given(join.this)]
 
 
-def _members(item: exp.Expr) -> list[exp.Expr]:
+def relations_given(item: exp.Expr) -> list[exp.Expr]:
     """The relations the FROM item ``item`` gives its statement: its own, and those of the JOINs
-    written on it (``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``)."""
+    written on it (``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``). A group in parentheses
+    led by a derived table, ``((SELECT ..) AS x JOIN b ON ..)``, gives ``x`` and ``b`` as the same
+    join written bare does. Whether a name may read each is :func:`shown_to`'s to say."""
     return _own(item) + _joined(item.args.get("joins"))
 
 
@@ -291,7 +297,7 @@ def _own(item: exp.Expr) -> list[exp.Expr]:
     group with one is the relation itself."""
     if isinstance(item, exp.Subquery) and not item.args.get("alias"):
         if isinstance(item.this, exp.Subquery) or not isinstance(item.this, exp.Query):
-            return _members(item.this)
+            return relations_given(item.this)
     return [item]
 
 
@@ -308,7 +314,7 @@ def _in_scope(node: exp.Expr, below: exp.Expr, within: exp.Expr) -> list[exp.Exp
     if isinstance(below, exp.Join) and below.parent is node:
         at = next(i for i, join in enumerate(joins) if join is below)
         from_ = node.args.get("from_") if isinstance(node, exp.Select) else None
-        before = _own(node) if from_ is None else _members(from_.this)
+        before = _own(node) if from_ is None else relations_given(from_.this)
         return before + _joined(joins[: at if within is below.this else at + 1])
     return [] if isinstance(below, exp.From) else relations_of(node)
 
@@ -365,6 +371,77 @@ def _table_behind(relation: exp.Expr | None, name: str) -> exp.Table | None:
                 return table_read(read)
             sole = relations_starred(relation.this)
             return _table_behind(sole[0], read.name) if len(sole) == 1 else None
+    return None
+
+
+def tables_read(column: exp.Column) -> list[exp.Table]:
+    """The tables whose column the qualified ``column`` hands on, through each derived table and
+    CTE that passes it under a name or by a ``*``, one for each branch of a set operation. Empty
+    where it reads none, or a branch whose column is none's."""
+    return _tables_behind(relation_named(column), column.name, frozenset()) or []
+
+
+def _tables_behind(
+    relation: exp.Expr | None, name: str, within: frozenset[int]
+) -> list[exp.Table] | None:
+    """The tables ``relation``'s column ``name`` is of; None where one it reads is not known.
+    ``within``: the CTEs being read, so a recursive one is read once."""
+    cte = cte_in_scope(relation) if isinstance(relation, exp.Table) else None
+    if isinstance(relation, exp.Table) and cte is None:
+        return [relation]
+    given = relation if cte is None else cte
+    if not isinstance(given, (exp.Subquery, exp.CTE)) or not isinstance(given.this, exp.Query):
+        return None
+    if cte is not None:
+        if id(cte) in within:
+            return []
+        within |= {id(cte)}
+    place: int | None = None
+    for named in (relation, cte):  # ``c(a, b)``: a name of the list is the output in its place
+        alias = None if named is None else named.args.get("alias")
+        listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
+        if listed and place is None:
+            place = next((i for i, c in enumerate(listed) if c.name.lower() == name.lower()), None)
+    return _tables_of_output(given.this, name, place, within)
+
+
+def _tables_of_output(
+    query: exp.Expr, name: str, place: int | None, within: frozenset[int]
+) -> list[exp.Table] | None:
+    """The tables the output ``name`` of ``query``, or the one at ``place``, is of."""
+    while isinstance(query, exp.Subquery):
+        query = query.this
+    if isinstance(query, exp.SetOperation):
+        first = _first_select(query)
+        if place is None and first is not None and not first.is_star:
+            names = [p.alias_or_name.lower() for p in first.expressions]
+            place = names.index(name.lower()) if name.lower() in names else None
+        branches = [
+            _tables_of_output(b, name, place, within) for b in (query.this, query.expression)
+        ]
+        known = [tables for tables in branches if tables is not None]
+        return sum(known, []) if len(known) == len(branches) else None
+    if not isinstance(query, exp.Select):
+        return None
+    items = query.expressions
+    if place is not None and not query.is_star:
+        items = items[place : place + 1]
+        name = items[0].alias_or_name if items else name
+    for item in items:
+        if not item.is_star and item.alias_or_name.lower() == name.lower():
+            read = item.find(exp.Column)
+            if read is None:
+                return [] if isinstance(item.unalias().unnest(), exp.Null) else None
+            if read.args.get("table") is not None:
+                return _tables_behind(relation_named(read), read.name, within)
+            sole = relations_starred(query)
+            return _tables_behind(sole[0], read.name, within) if len(sole) == 1 else None
+    for item in items:
+        if item.is_star:
+            named = relation_named(item) if isinstance(item, exp.Column) else None
+            stood_for = [named] if isinstance(item, exp.Column) else relations_starred(query)
+            if len(stood_for) == 1:
+                return _tables_behind(stood_for[0], name, within)
     return None
 
 
@@ -425,8 +502,8 @@ def _gives(
     body = relation.this
     if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
         if isinstance(relation, exp.Subquery) and is_a_group(body):
-            members = [member for member in _members(body) if shown_to(member, relation)]
-            return _any_gives(members, name, columns_of, read, any_case)
+            shown = [member for member in relations_given(body) if shown_to(member, relation)]
+            return _any_gives(shown, name, columns_of, read, any_case)
         if isinstance(body, exp.Query):
             return _query_gives(body, name, columns_of, read, any_case)
     return None

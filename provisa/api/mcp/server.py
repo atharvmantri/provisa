@@ -36,9 +36,10 @@ import os
 from contextvars import ContextVar
 from typing import Any, Literal
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.agents import mcp_address
 from provisa.api import catalog_commands, data_change_commands, search_commands
-from provisa.api.mcp import entity_tools, sessions, tool_commands, tools
+from provisa.api.mcp import edge_types, entity_tools, sessions, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.env_routing import EnvironmentRefused
 from provisa.api.org_resolve import OrgResolutionError
@@ -53,6 +54,7 @@ from provisa.core.request_context import (
     set_serving,
 )
 from provisa.core.request_thread import run_on_request_thread
+from provisa.core.url_redaction import shown_address
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
@@ -393,7 +395,7 @@ def _call_principal(state: Any) -> tuple[str, list[str]]:
 def _call_actor() -> str | None:
     """The member a tool call was made by: the identity it runs as (REQ-1524)."""
     user_id = getattr(_request_identity.get() or _local_identity.get(), "user_id", None)
-    return None if user_id in (None, "anonymous") else user_id
+    return None if is_unsecured_user(user_id) else user_id
 
 
 async def _within_request(make_coro: Any, label: str) -> Any:
@@ -431,6 +433,8 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
     docstring for why a real Request isn't available here."""
     from types import SimpleNamespace
 
+    from provisa.security.rights import members_of
+
     identity = _request_identity.get()
     org_id = _request_org_id.get()
     if identity is None:
@@ -455,10 +459,11 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
         )
     # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
     # is that role's (REQ-2152, catalog_scope).
-    # No headers: a tool call carries no Idempotency-Key, so a decision applies as it always
-    # did (REQ-2216).
+    # The one header names the role, as a page's does: a change to another environment than the
+    # one serving the call asks what that role holds there (admin/env_rights). A tool call carries
+    # no Idempotency-Key, so a decision applies as it always did (REQ-2216).
     return SimpleNamespace(
-        headers={},
+        headers={"x-provisa-role": ",".join(members_of(resolved_role))},
         state=SimpleNamespace(identity=identity, active_org_id=org_id, role=resolved_role),
     )
 
@@ -1111,7 +1116,7 @@ def build_mcp_server(state: Any):
         """Generate ready-to-run sql, graphql, cypher, grpc, jsonapi and openapi queries from a
         natural-language question, as for aggregation, a business-term filter or several tables.
         domains: only these domain ids; omitted, every one the role reaches."""
-        # The pipeline the NL Explore page runs, as the system command
+        # The pipeline Ask your data runs, as the system command
         # provisa.generate_explore_queries.
         return search_commands.explore_from_rows(
             await tool_commands.call(
@@ -1259,9 +1264,9 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def add_glossary_term_edge(
-        term_id: int, to_term_id: int, rel_type: str, role: str | None = None
+        term_id: int, to_term_id: int, rel_type: edge_types.EdgeType, role: str | None = None
     ) -> dict:
-        """Add a relationship edge between two glossary terms."""
+        """Add a relationship edge from term_id to to_term_id."""
         resolved = _role(role)
         return await tools.add_glossary_term_edge(
             state, resolved, _capability_request(resolved), term_id, to_term_id, rel_type
@@ -1269,7 +1274,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def remove_glossary_term_edge(
-        term_id: int, to_term_id: int, rel_type: str, role: str | None = None
+        term_id: int, to_term_id: int, rel_type: edge_types.EdgeTypeName, role: str | None = None
     ) -> dict:
         """Remove a relationship edge between two glossary terms."""
         resolved = _role(role)
@@ -1642,26 +1647,40 @@ def build_mcp_server(state: Any):
 
     mcp.list_tools = usable_tools  # pyright: ignore[reportAttributeAccessIssue]
 
-    async def _offer() -> tuple[set[str], list]:
-        """REQ-2246: what this session's principal is offered -- the rights its roles carry, and
-        the tools of the commands the session's role sees -- read on a request thread as the
-        call's principal, as a tool call reads them."""
+    async def _offer() -> tuple[set[str], list, dict[str, dict]]:
+        """REQ-2246: what this session's principal is offered -- the rights its roles carry, the
+        tools of the commands the session's role sees, and the templates of those that have one
+        (REQ-2466) -- read on a request thread as the call's principal, as a tool call reads
+        them."""
 
-        async def _read() -> tuple[set[str], list]:
-            from provisa.api.mcp import command_tools
+        async def _read() -> tuple[set[str], list, dict[str, dict]]:
+            from provisa.api.mcp import command_tools, result_templates
 
-            return principal_rights(state), command_tools.tools_for(state, _role(None))
+            role = _role(None)
+            return (
+                principal_rights(state),
+                command_tools.tools_for(state, role),
+                result_templates.visible(state, role),
+            )
 
         return await run_on_request_thread(lambda: _as_principal(state, _read))
 
     async def _call_command(name: str, arguments: dict[str, Any]) -> Any:
         """REQ-2246: a call of a command's tool, run as the session's role, governed as any tool
-        call is."""
-        from provisa.api.mcp import command_tools
+        call is. One with a template answers its rows as a table and as data (REQ-2466)."""
+        from provisa.api.mcp import command_tools, result_templates
 
-        return await _governed(
-            name, lambda: command_tools.call(state, _role(None), name, arguments)
-        )
+        templated = False
+
+        async def _run() -> dict[str, Any]:
+            nonlocal templated
+            role = _role(None)
+            ran = await command_tools.call(state, role, name, arguments)
+            templated = name in result_templates.visible(state, role)
+            return ran
+
+        result = await _governed(name, _run)
+        return result_templates.answer(result) if templated else result
 
     async def _rights() -> set[str]:
         return await run_on_request_thread(_principal_rights_now)
@@ -1736,6 +1755,10 @@ def with_channel_notices(answer: Any, lines: list[str]) -> Any:
     return [*answer, said]
 
 
+#: The MCP specification's error for a resource that is not there.
+_RESOURCE_NOT_FOUND = -32002
+
+
 def _install_tool_groups(
     mcp: Any,
     state: Any,
@@ -1749,8 +1772,10 @@ def _install_tool_groups(
     and answer each session's tools/list and tools/call.
 
     ``mcp.list_tools()`` stays the whole registry. tools/list answers a session the built-in tools
-    its principal's rights allow (``offer``: the rights, and the tools of the commands its role
-    sees) within its mode and the groups it added, and, in full mode, each command's tool.
+    its principal's rights allow (``offer``: the rights, the tools of the commands its role sees and
+    their templates) within its mode and the groups it added, and, in full mode, each command's
+    tool; a command with a template is listed in either mode, linked to it, and its template is a
+    resource (REQ-2466).
     tools/call runs a
     built-in tool the principal's rights allow (``rights``) as before, listed in the mode or not,
     and a command's tool through ``call_command``; any other name is refused by name. Every
@@ -1765,12 +1790,13 @@ def _install_tool_groups(
     from mcp.server.fastmcp.exceptions import ToolError
     from mcp.server.fastmcp.utilities.func_metadata import _convert_to_content
     from mcp.server.lowlevel import NotificationOptions
+    from mcp.server.lowlevel.helper_types import ReadResourceContents
     from mcp.shared.exceptions import McpError
 
-    from provisa.api.mcp import tool_groups
+    from provisa.api.mcp import command_tools, result_templates, tool_groups
 
     async def _offered_builtins() -> tuple[set[str], list]:
-        held, commands = await offer()
+        held, commands, _templates = await offer()
         every = await mcp.list_tools()
         return {t.name for t in every if tool_groups.offered(t.name, held)}, commands
 
@@ -1799,7 +1825,7 @@ def _install_tool_groups(
         mode = _session_mode(ctx)
         added = sessions.current().tool_groups
         every = await mcp.list_tools()
-        held, commands = await offer()
+        held, commands, templates = await offer()
         builtins = [
             t
             for t in every
@@ -1807,11 +1833,32 @@ def _install_tool_groups(
         ]
         # REQ-2246 (amended 2026-11-16): command tools are listed in full mode only; a sip
         # session reaches commands through list_commands and run_sql, and a call of a command's
-        # tool runs as in full mode, as an unlisted built-in the principal may use does.
-        listed_commands = commands if mode == tool_groups.FULL else []
+        # tool runs as in full mode, as an unlisted built-in the principal may use does. One with
+        # a template is listed in both (REQ-2466): a client shows the template of a tool it lists.
+        listed_commands = [
+            result_templates.linked(c) if c.name in templates else c
+            for c in commands
+            if mode == tool_groups.FULL or c.name in templates
+        ]
         skills = _skill_tool()
         of_agent = [] if skills is None else [skills]
         return types.ListToolsResult(tools=[*builtins, *of_agent, *listed_commands])
+
+    async def _resources() -> list[Any]:
+        _held, _commands, templates = await offer()
+        return result_templates.resources(templates)
+
+    async def _read_resource(uri: Any) -> list[ReadResourceContents]:
+        _held, _commands, templates = await offer()
+        page = result_templates.read(str(uri), templates)
+        if page is None:
+            # One the role does not see is as one that is not there.
+            raise McpError(
+                types.ErrorData(
+                    code=_RESOURCE_NOT_FOUND, message=f"Unknown resource: {shown_address(str(uri))}"
+                )
+            )
+        return [ReadResourceContents(content=page, mime_type=result_templates.MIME_TYPE)]
 
     def _skill_tool() -> Any | None:
         served = mcp_address.current()
@@ -1828,7 +1875,12 @@ def _install_tool_groups(
             return await mcp.call_tool(name, arguments)
         if _is_skill_tool(name):
             return list(_convert_to_content(await read_skill(arguments)))
-        return list(_convert_to_content(await call_command(name, arguments)))
+        ran = await call_command(name, arguments)
+        # A command with a template answers its content and its data (REQ-2466).
+        if isinstance(ran, tuple):
+            return ran
+        # A command that returned an image answers it as MCP's own image (REQ-2478).
+        return command_tools.as_image(ran["rows"]) or list(_convert_to_content(ran))
 
     async def _called(name: str, arguments: dict[str, Any]) -> Any:
         # REQ-2411: every tool result carries the channel notices its person is owed, read after
@@ -1837,6 +1889,8 @@ def _install_tool_groups(
 
     low = mcp._mcp_server
     low.list_tools()(_listed)
+    low.list_resources()(_resources)
+    low.read_resource()(_read_resource)
     # As FastMCP registers its own: each built-in tool validates its arguments by its own model.
     low.call_tool(validate_input=False)(_called)
     answer_call = low.request_handlers[types.CallToolRequest]
@@ -1847,7 +1901,7 @@ def _install_tool_groups(
         handler turns every exception into a tool result, so the name is checked before it."""
         name = request.params.name
         if mcp._tool_manager.get_tool(name) is None and not _is_skill_tool(name):
-            _held, commands = await offer()
+            _held, commands, _templates = await offer()
             if name not in {c.name for c in commands}:
                 raise McpError(
                     types.ErrorData(code=types.INVALID_PARAMS, message=f"Unknown tool: {name}")

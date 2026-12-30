@@ -134,11 +134,7 @@ def _state(*, ready=True):
         replica_address=_replica_address,
     )
     config = SimpleNamespace(
-        sources=[
-            SimpleNamespace(
-                id="api", type=SimpleNamespace(value="grpc_remote"), change_signal="ttl"
-            )
-        ],
+        sources=[SimpleNamespace(id="api", type=SimpleNamespace(value="rss"), change_signal="ttl")],
         tables=[
             SimpleNamespace(
                 source_id="api",
@@ -160,6 +156,7 @@ def _state(*, ready=True):
             "landing_filter": None,
             "log": None,
             "read_wait": None,
+            "freshness_gate": None,
             "columns": [_rcol("id", "bigint", pk=True)],
             "dq_contract": None,
             "query_template": None,
@@ -274,7 +271,7 @@ async def test_a_demo_templates_texts_are_not_scanned_on_a_schedule(org_id, scan
 async def test_registers_source_node_and_runtime_jobs():
     sched = _Sched()
     n = await wire_event_loop(sched, state=_state(), log=_LOG)
-    assert n == 1  # the one MATERIALIZED source table (grpc_remote) → a source node
+    assert n == 1  # the one MATERIALIZED source table (rss) → a source node
     # the org the boot serves names its jobs (REQ-1266: it is bound, like every other org)
     assert "events:tick:org_default" in sched.jobs and "events:reaper:org_default" in sched.jobs
 
@@ -336,6 +333,7 @@ def _state_with_mv(*, column_types, probed: list | None = None):
                 "landing_filter": None,
                 "log": None,
                 "read_wait": None,
+                "freshness_gate": None,
                 "alias": None,
             }
         ],
@@ -391,6 +389,7 @@ async def test_registered_checker_table_carries_its_contract_to_the_loop(monkeyp
                 "landing_filter": None,
                 "log": None,
                 "read_wait": None,
+                "freshness_gate": None,
                 "columns": [_rcol("scan_id", "varchar", pk=True)],
                 "dq_contract": contract,
                 "query_template": None,

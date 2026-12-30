@@ -13,7 +13,7 @@
 // this tab carries the human curation — rename, definitions, ref moves,
 // experts, abstract terms and their typed edges.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Badge, Button, Group, Loader, Menu, Table } from "@mantine/core";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -460,6 +460,13 @@ export function GlossaryTab() {
     return () => window.removeEventListener("provisa:glossary-changed", handler);
   }, [refreshList, selectedId, loadDetail]);
 
+  // The term is read when it opens, not again when another part of the address changes (which
+  // gives setSelectedId a new identity): reading it again shows a loader in the panel's place, and
+  // an open dialog of the panel's (Make an entity) closes with what was typed in it (REQ-2277).
+  const dropSelected = useRef(setSelectedId);
+  useLayoutEffect(() => {
+    dropSelected.current = setSelectedId;
+  });
   useEffect(() => {
     if (selectedId === null) return;
     // Deferred for the same set-state-in-effect rule as the list refresh above.
@@ -468,12 +475,12 @@ export function GlossaryTab() {
         void loadDetail(selectedId).catch((e: unknown) => {
           // A remembered term since deleted is dropped: the panel falls back to the summary.
           if (!(e instanceof GlossaryTermGone)) throw e;
-          setSelectedId(null);
+          dropSelected.current(null);
         }),
       0,
     );
     return () => window.clearTimeout(timer);
-  }, [selectedId, loadDetail, setSelectedId]);
+  }, [selectedId, loadDetail]);
 
   // REQ-1592: the org's members are the people a term can be attributed to. Loaded once for the
   // whole surface rather than per term — the roster does not change while the page is open — and
@@ -743,12 +750,14 @@ export function GlossaryTab() {
                     {t("findTerms.menuItem")}
                   </Menu.Item>
                   <Menu.Item
+                    data-changes="true"
                     onClick={() => void bulk.generateRelationships()}
                     data-testid="glossary-bulk-relationships-btn"
                   >
                     {t("glossaryTab.bulkGenerateRelationships")}
                   </Menu.Item>
                   <Menu.Item
+                    data-changes="true"
                     onClick={() => void bulk.generateDefinitions()}
                     data-testid="glossary-bulk-definitions-btn"
                   >

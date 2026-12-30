@@ -98,6 +98,15 @@ NOT_SEARCHED: dict[tuple[str, str], str] = {
         "a projected graph's nodes and relationships, compressed; data a query returned, never "
         "resolved as a reference, and gone when the graph session ends"
     ),
+    # REQ-2446: state, as graph_projections is.
+    ("graph_session_statements", "statement"): (
+        "a Cypher statement that built a graph session, encrypted at rest; a record of what ran, "
+        "never resolved, and gone when the graph session ends"
+    ),
+    ("graph_session_statements", "params"): (
+        "the values that statement was run with, encrypted at rest; never resolved, and gone when "
+        "the graph session ends"
+    ),
     # --- the platform plane ---
     ("secrets_store", "value"): "the vault's own envelope: the secrets themselves",
     ("org_code_bundles", "archive"): (

@@ -52,6 +52,8 @@ pub struct Seen {
     pub dialled: SocketAddr,
     pub host: Option<Box<str>>,
     pub agent: Option<Box<str>>,
+    /// A `GET`'s query string, as this request sent it.
+    pub string: Option<Box<str>>,
     pub at: SystemTime,
     pub took: Duration,
     /// How long each root field's read took.
@@ -118,6 +120,8 @@ pub struct Statement {
     /// The role's own value of each session variable the statement reads, for a caller whose
     /// session holds none of that name.
     pub constants: Vec<(Box<str>, Box<str>)>,
+    /// The document's end: its last brace, or nothing where its rows' encoder writes it all.
+    pub close: Box<[u8]>,
 }
 
 /// What answers a kept read.
@@ -190,6 +194,10 @@ impl Named for Ask<'_> {
             Surface::GraphQl => Stage::GraphQl,
             Surface::Sql => Stage::Sql,
             Surface::Cypher => Stage::Cypher,
+            Surface::Sparql => Stage::Sparql,
+            Surface::Rest => Stage::Rest,
+            Surface::JsonApi => Stage::JsonApi,
+            Surface::OData => Stage::OData,
         }
     }
 
@@ -209,6 +217,9 @@ impl Named for Ask<'_> {
         }
         if let Some((paged, given)) = self.body.sql {
             digester.part(b'p', &[paged.into(), given.into()]);
+        }
+        if let Some(asked) = &self.body.sparql {
+            digester.part(b'r', &asked.parts());
         }
         digester.finish()
     }
@@ -280,8 +291,9 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    /// Each surface's, in the order of `Surface::ALL`.
-    pub answers: [Answers; 3],
+    /// Each surface's: GraphQL's, SQL's, Cypher's, SPARQL's one for each form of its answer, in the
+    /// order of `sparql::Format`, REST's, JSON:API's and OData's.
+    pub answers: [Answers; 10],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
@@ -293,11 +305,17 @@ pub struct Front {
 }
 
 impl Front {
-    pub fn answers(&self, surface: Surface) -> &Answers {
-        match surface {
+    /// How `ask` is answered. A SPARQL read is kept only of a request whose SELECT and ASK are
+    /// answered in one form, or of a SELECT (provisa/api/http_sparql.py): the SELECT's is its own.
+    pub fn answers(&self, ask: &Ask<'_>) -> &Answers {
+        match ask.surface {
             Surface::GraphQl => &self.answers[0],
             Surface::Sql => &self.answers[1],
             Surface::Cypher => &self.answers[2],
+            Surface::Sparql => &self.answers[3 + ask.body.sparql.map_or(0, |asked| asked.select.index())],
+            Surface::Rest => &self.answers[7],
+            Surface::JsonApi => &self.answers[8],
+            Surface::OData => &self.answers[9],
         }
     }
 }
@@ -306,7 +324,9 @@ impl Front {
 #[derive(Debug, PartialEq, Eq)]
 pub struct LogLine {
     pub client: SocketAddr,
-    pub path: &'static str,
+    pub method: &'static str,
+    /// As it was sent, its query string with it.
+    pub target: Box<str>,
     pub status: u16,
 }
 
@@ -477,6 +497,7 @@ mod tests {
             epochs: Arc::new(epochs()),
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
             role_limit_ms: None,
             served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None, sessions: None },
             bytes: 0,
@@ -489,11 +510,11 @@ mod tests {
 
     fn with<T>(query: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
         let sent = body(query);
-        then(&Ask::of(Surface::GraphQl, &[], sent.as_bytes()).unwrap())
+        then(&Ask::of("/data/graphql", &[], sent.as_bytes()).unwrap())
     }
 
     fn asked<T>(sent: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
-        then(&Ask::of(Surface::Sql, &[("content-type", "application/json")], sent.as_bytes()).unwrap())
+        then(&Ask::of("/data/sql", &[("content-type", "application/json")], sent.as_bytes()).unwrap())
     }
 
     #[test]
@@ -546,7 +567,7 @@ mod tests {
     struct Idle;
 
     impl crate::core::Statements for Idle {
-        fn start(&self, _values: Vec<ops_bind::Value>, _until: std::time::Instant) -> Option<crate::core::Started> {
+        fn ready(self: Arc<Self>, _bound: ops_bind::Bound) -> Option<crate::core::Ready> {
             None
         }
 
@@ -570,7 +591,7 @@ mod tests {
         let field = Field {
             open: (*b"\"a\":").into(),
             template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
-            run: Run::Python { statements: Arc::new(Idle), list: true },
+            run: Run { statements: Arc::new(Idle), encoder: Arc::new(crate::core::Texts { list: true }) },
             cut_at: None,
             replicas: vec![replica],
             recorder: None,
@@ -602,6 +623,20 @@ mod tests {
             by_id("5").replace("id }", "zone }"),
         ] {
             assert!(with(&other, |ask| org.find(ask, "r")).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_table_s_reads_that_differ_only_in_a_bound_filter_value_share_one_plan() {
+        let org = org();
+        let sent = |value: &str, limit: u8| {
+            format!(r#"/data/rest/s/o?filter=[{{"field":"id","comparator":"gt","value":{value}}}]&limit={limit}"#)
+        };
+        let find = |target: &str| org.find(&Ask::of(target, &[], b"").unwrap(), "r").is_some();
+        assert!(org.keep(&Ask::of(&sent("5", 1), &[], b"").unwrap(), "r", vec!["0".into()], plan()));
+        assert!(find(&sent("7", 1)));
+        for other in [sent("\"7\"", 1), sent("7.5", 1), sent("7", 2), sent("7", 1).replace("gt", "lt"), "/data/rest/s/o".into()] {
+            assert!(!find(&other), "{other}");
         }
     }
 

@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Термины",
-    "termsAgentVisible": "Видимые агентам",
+    "termsAgentVisible": "Видимые ИИ",
     "termsFromData": "Утверждённые, с данными",
     "termsNoData": "Утверждённые, без данных",
     "termsDrafts": "Черновики на рассмотрении",
@@ -103,7 +103,9 @@
     "crosswalkTitle": "Неприменённые строки crosswalk MDM",
     "crosswalkCount": "Неприменённые строки",
     "crosswalkRow": "{{entity}} в {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "Нет сущности в {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
+      "unknown_entity": "Не называет ни одной действующей сущности (мастер-ID {{master}})",
       "no_master_id": "Нет мастер-ID",
       "unknown_table": "Таблица с таким именем не питает сущность (мастер-ID {{master}})",
       "unknown_columns": "В таблице нет таких столбцов (мастер-ID {{master}})",

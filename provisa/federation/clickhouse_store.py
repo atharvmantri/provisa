@@ -274,12 +274,21 @@ def table_like_ddl(parts: Parts, like: Parts) -> str:
 
 def replace_partition_ddl(parts: Parts, value: str, source: Parts) -> str:
     """``ALTER TABLE "database"."table" REPLACE PARTITION 'value' FROM "database"."source"``: the
-    partition's rows become ``source``'s in one step, none when it holds none."""
+    partition's rows become ``source``'s in one step. ClickHouse from 26.11 refuses it when
+    ``source`` holds none: that is :func:`drop_partition_ddl`."""
     replaced = exp.ReplacePartition(
         expression=exp.Partition(expressions=[exp.Literal.string(value)]),
         source=table_node(*source),
     )
     return _ch(exp.Alter(this=table_node(*parts), kind="TABLE", actions=[replaced]))
+
+
+def drop_partition_ddl(parts: Parts, value: str) -> str:
+    """``ALTER TABLE "database"."table" DROP PARTITION 'value'``: its rows removed in one step."""
+    dropped = exp.DropPartition(
+        expressions=[exp.Partition(expressions=[exp.Literal.string(value)])]
+    )
+    return _ch(exp.Alter(this=table_node(*parts), kind="TABLE", actions=[dropped]))
 
 
 def exchange_tables_ddl(parts: Parts, other: Parts) -> str:
@@ -290,22 +299,36 @@ def exchange_tables_ddl(parts: Parts, other: Parts) -> str:
 
 def updated_rows(update: exp.Expr, columns: list[str], into: Parts) -> exp.Expr:
     """``INSERT INTO into (columns) SELECT ... FROM table``: every row of the table ``update``
-    (an ``UPDATE table SET name = value, ... [WHERE held]``) names, as it leaves it -- each column
-    it sets its new value where ``held`` is true, every other value as it is."""
+    (an ``UPDATE table SET name = value, ... [FROM other] [WHERE held]``) names, as it leaves it --
+    each column it sets its new value where ``held`` is true, every other value as it is. A joined
+    update's ``other`` is joined to the table on ``held`` and kept beside each row it matches; the
+    table's own columns are then named by the table, as ``other`` may hold columns of the same
+    names."""
     values = {item.this.name: item.expression for item in update.expressions}
     unknown = sorted(set(values) - set(columns))
     if unknown:
         raise ValueError(f"table {update.this.name!r} has no column {unknown[0]!r} to set")
     where = update.args.get("where")
+    joined = update.args.get("from_")
+    if joined is not None and where is None:
+        raise ValueError(f"the joined update of table {update.this.name!r} has no join condition")
+    table = update.this
+
+    def own(name: str) -> exp.Column:
+        if joined is None:
+            return exp.column(name, quoted=True)
+        return exp.column(name, table=table.name, db=table.db or None, quoted=True)
 
     def left(name: str) -> exp.Expr:
-        kept = exp.column(name, quoted=True)
+        kept = own(name)
         if name not in values:
             return kept
         value = values[name].copy()
         return value if where is None else exp.Case().when(where.this.copy(), value).else_(kept)
 
-    rows = exp.select(*(left(name) for name in columns)).from_(update.this.copy())
+    rows = exp.select(*(left(name) for name in columns)).from_(table.copy())
+    if joined is not None and where is not None:
+        rows = rows.join(joined.this.copy(), on=where.this.copy(), join_type="LEFT")
     return exp.Insert(this=schema_node(table_node(*into), columns), expression=rows)
 
 

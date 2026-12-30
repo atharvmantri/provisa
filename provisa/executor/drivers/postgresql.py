@@ -44,8 +44,8 @@ import struct
 import threading
 import time
 import weakref
-from collections.abc import Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -1383,6 +1383,22 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         with self._borrow() as held, held.in_session_zone(exec_sql):
             return self._result(held, held.run(exec_sql, args), _shapes_of(statement))
 
+    @contextmanager
+    def _one_transaction(self) -> Generator[Callable[[BoundStatement], QueryResult]]:
+        with self._borrow() as held, held.transaction():
+
+            def run(statement: BoundStatement) -> QueryResult:
+                exec_sql, args = _exec_args(statement)
+                held.tell_zone(exec_sql)
+                return self._result(held, held.run(exec_sql, args), _shapes_of(statement))
+
+            yield run
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        return self._one_transaction()
+
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute_in_one_transaction(
         self, statements: list[tuple[str, dict[str, Any]]], *, read_only: bool = False
@@ -1457,7 +1473,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             column_types=self._column_types(held, oids, shapes),
             rowcount=affected,
         )
-        raw = None if shapes else _raw_rows(held.conn, res)
+        raw = _raw_rows(held.conn, res, shapes)
         if raw is not None:
             result.libpq_columns = list(zip(oids, raw.kinds, strict=True))
         return result

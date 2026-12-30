@@ -27,6 +27,10 @@ deploy is the CREATION (REQ-1539) -- the projected ``roles`` are a description o
 not an instruction about who may act here, and a deploy that applied them would carry a private
 control plane's self-granted rights into whatever loaded the branch.
 
+A TABLE UNDER ANOTHER ALIAS IS RENAMED. A registered table is one source, schema and table name, and
+its path follows its alias and its domain; one the tree holds at another path than the environment
+does keeps its row and what is on it (:mod:`provisa.core.env_identity`).
+
 IDENTITY IS THE PATH, and root entities keep the surrogate they already have. A registered table
 whose file is unchanged must not be deleted and re-inserted under a new serial: rows outside this
 module's scope reference it, and a deploy is a statement about the model rather than an instruction to
@@ -34,11 +38,12 @@ renumber it. Children -- a table's columns, a term's edges -- are replaced withi
 because the file is the whole statement of what they are.
 """
 
-# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281
+# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281,
+# REQ-2516
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -61,7 +66,7 @@ from provisa.core.env_classes import (
 )
 from provisa.core.env_copy import _insert_rows, _resync_sequences, _scoped
 from provisa.core.env_files import SUFFIX, _unsegment
-from provisa.core.env_project import COMMANDS_DIR, KIND_DIRS, NAMING_PATH, project
+from provisa.core.env_project import AGENT_TRIGGER, COMMANDS_DIR, KIND_DIRS, NAMING_PATH, project
 from provisa.core.environments import org_schema
 from provisa.core.schema_org import metadata as org_metadata
 
@@ -91,6 +96,11 @@ def _rights_in_two_rules(rules: list[dict[str, Any]]) -> list[str]:  # REQ-2188
 #: REQ-2465: asks the person a load is made by for the right to define the agent it names, in the
 #: domains it is changed in, and raises the refusal of one who does not hold it.
 AgentChangeRight = Callable[[str, frozenset[str]], None]
+
+#: REQ-2516: asks the person a load is made by for the right to materialize the views it brings in
+#: materialized or gives another query, each by its name with the domains the right is asked in, and
+#: raises the refusal of one who does not hold it.
+MaterializeRight = Callable[[Mapping[str, set[str]]], None]
 
 
 class DeployError(Exception):
@@ -254,6 +264,7 @@ async def deploy_tree(
     seed: bool = False,
     base_sha: str | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     """Make ``tree`` the model of ``env``. One transaction: it holds whole or not at all.
 
@@ -262,11 +273,21 @@ async def deploy_tree(
     this connection inside this transaction, BEFORE the apply, because afterwards the environment
     holds the incoming model and there is nothing left to notice.
 
-    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`).
+    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`), and
+    ``view_right`` for the views it materializes (:func:`_ask_for_views`).
     """
     async with db.acquire() as conn, conn.transaction():
         return await _load(
-            conn, org_id, env, tree, ref, seed, base_sha, apply=True, agent_right=agent_right
+            conn,
+            org_id,
+            env,
+            tree,
+            ref,
+            seed,
+            base_sha,
+            apply=True,
+            agent_right=agent_right,
+            view_right=view_right,
         )
 
 
@@ -281,14 +302,18 @@ async def _load(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
     incoming = {p: b for p, b in tree.items() if in_scope(p, scope)}
     current = {p: b for p, b in (await project(conn, schema)).items() if in_scope(p, scope)}
+    from provisa.core.env_identity import readdressed, renames  # it imports this module
+
     # REQ-1557: a tree a fetch or a caller brought is text a member may have written, and this
     # load writes the model as a whole, which the write seam does not hold to a person.
-    _refuse_brought(org_id, ref, incoming, current)
+    held = readdressed(current, renames(incoming, current), incoming)
+    _refuse_brought(org_id, ref, incoming, held)
     return await land(
         conn,
         org_id,
@@ -300,7 +325,29 @@ async def _load(
         base_sha,
         apply=apply,
         agent_right=agent_right,
+        view_right=view_right,
     )
+
+
+async def _ask_for_views(
+    conn: "Connection",
+    held: Mapping[tuple[str, str, str], Mapping[str, Any]],
+    view_right: MaterializeRight | None,
+) -> None:  # REQ-2516
+    """Ask for the right to materialize each view this load brought in materialized or gave another
+    query. A load that did and was handed nobody's right is a defect of its caller; either way a
+    refusal takes back what the load wrote, in whose transaction it is asked."""
+    from provisa.api.admin.materialize_right import views_loaded
+
+    where = await views_loaded(conn, held)
+    if not where:
+        return
+    if view_right is None:
+        raise RuntimeError(
+            f"a load that materializes {', '.join(sorted(where))} was not handed its caller's "
+            "right to materialize views"
+        )
+    view_right(where)
 
 
 def _ask_for_agents(
@@ -361,6 +408,7 @@ async def land(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
     report what it does to ``current``, and -- when ``apply`` -- make it the environment's model.
@@ -370,9 +418,12 @@ async def land(
     apply carries, and ``current`` is this environment's own projection read on this connection.
     """
     from provisa.core.env_conflicts import against_base
+    from provisa.core.env_identity import readdressed, renames  # it imports this module
 
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
+    # Asked first: it refuses a load that renames a table to where it cannot be (DeployError).
+    whole = _retiring_what_it_lacks(incoming, current, ref)
 
     # REQ-1556: which of this environment's own work the incoming tree carries away. Asked against
     # the commit the two lines last shared, because ``current`` alone cannot say whether an object
@@ -380,15 +431,20 @@ async def land(
     # fast-forward pull, where nothing diverged, the second is a local edit no commit ever holds.
     conflicts = against_base(org_id, base_sha, incoming, current) if base_sha else []
 
-    delta = _diff(current, incoming)
-    incoming = _retiring_what_it_lacks(incoming, current, ref)
+    delta = _diff(current, incoming, renames(incoming, current))
+    incoming = whole
+    moves = renames(incoming, current)
+    current = readdressed(current, moves, incoming)
     rows = _decompose(
-        incoming, await _existing_ids(conn, schema), await _roles_after(conn, schema, incoming)
+        incoming,
+        _moved_ids(await _existing_ids(conn, schema), moves),
+        await _roles_after(conn, schema, incoming),
     )
     if "roles" not in scope:
         # REQ-2208: a load that leaves the environment's roles as they are (REQ-1539) leaves the
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
         rows["tag_assignments"].extend(await _role_tags_here(conn, schema))
+    await _refuse_taken_by_agent_triggers(conn, schema, rows["scheduled_triggers"])
     if not apply:
         if agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
             _ask_for_agents(incoming, current, agent_right)
@@ -404,7 +460,9 @@ async def land(
     # REQ-2438: the metrics are compiled as the environment's next build compiles them, over its
     # own rows once written; one the load brings or breaks refuses it whole.
     from provisa.api.admin._metric_compile import MetricCheck
+    from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
+    from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
     try:
@@ -413,10 +471,20 @@ async def land(
         async with conn.transaction():
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
+                views = await views_held(conn)
+                await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
             await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
+                # REQ-2219: a removed agent leaves the lists that name it. A load that writes the
+                # roles writes their own lists as the tree states them; one that leaves the
+                # environment's roles as they are (REQ-1539) takes the agent out of theirs.
+                for path in (p for p in delta.removed if table_of(p) == "agents"):
+                    await drop_agent(conn, _name_of(path)[0], set_by=model_change.actor())
+                    if "roles" not in scope:
+                        await drop_agent_from_role_defaults(conn, _name_of(path)[0])
                 await compiled.require(conn, saved=brought)
+                await _ask_for_views(conn, views, view_right)
     except MetricNotCompiled as refused:
         raise DeployError(
             [
@@ -425,6 +493,35 @@ async def land(
             ]
         ) from refused
     return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
+
+
+async def _remove_parts_of_agents(
+    conn: "Connection", incoming: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]]
+) -> None:
+    """Remove what goes with each agent this load removes, as deleting it does: what people
+    approved for it and set of it are for that agent, not the next of its name (REQ-2471)."""
+    from provisa.core.repositories.integrity import ObjectRef, remove_parts
+
+    for path in sorted(current.keys() - incoming.keys()):
+        if table_of(path) == "agents":
+            await remove_parts(conn, ObjectRef("agent", _name_of(path)[0]))
+
+
+async def _refuse_taken_by_agent_triggers(
+    conn: "Connection", schema: str, triggers: list[dict[str, Any]]
+) -> None:
+    """:class:`DeployError` naming each of ``triggers`` whose id an agent trigger of this
+    environment has: a load leaves that one as it is (REQ-2471), so both cannot be held."""
+    t = _scoped(org.scheduled_triggers, schema)
+    held = await conn.execute_core(select(t.c.id).where(t.c.kind == AGENT_TRIGGER))
+    taken = {r[0] for r in held.fetchall()} & {row["id"] for row in triggers}
+    if taken:
+        raise DeployError(
+            [
+                f"the trigger id {i!r} is an agent trigger's of this environment"
+                for i in sorted(taken)
+            ]
+        )
 
 
 def _retiring_what_it_lacks(
@@ -452,14 +549,23 @@ def _retiring_what_it_lacks(
     )
 
 
-def _diff(current: dict[str, dict], incoming: dict[str, dict]) -> DeployDelta:
+def _diff(
+    current: dict[str, dict], incoming: dict[str, dict], moves: Mapping[str, str]
+) -> DeployDelta:
+    """What the load does, by path. A table it renames (``moves``) is changed, at its new path, and
+    so is each file that referred to it by the old one: nothing is removed."""
     delta = DeployDelta()
+    renamed = set(moves.values())
+    current = {
+        **{p: b for p, b in current.items() if p not in moves},
+        **{new: current[old] for old, new in moves.items()},
+    }
     for path in sorted(set(current) | set(incoming)):
         if path not in current:
             delta.added.append(path)
         elif path not in incoming:
             delta.removed.append(path)
-        elif current[path] != incoming[path]:
+        elif path in renamed or current[path] != incoming[path]:
             delta.changed.append(path)
         else:
             delta.unchanged += 1
@@ -586,6 +692,24 @@ async def _existing_ids(conn: "Connection", schema: str) -> dict[str, dict[str, 
     }
 
 
+def _moved_ids(
+    existing: dict[str, dict[str, int]], moves: Mapping[str, str]
+) -> dict[str, dict[str, int]]:
+    """``existing`` with each table a load renames, and the row rules on it, addressed where the
+    load holds it: they keep their surrogates."""
+
+    def rule(key: str) -> str:
+        owner, *rest = key.split("|")  # a path holds no "|": its segments are quoted
+        kind, _, path = owner.partition(":")
+        return "|".join((f"{kind}:{moves.get(path, path)}" if kind == "table" else owner, *rest))
+
+    return {
+        **existing,
+        "registered_tables": {moves.get(p, p): i for p, i in existing["registered_tables"].items()},
+        "rls_rules": {rule(k): i for k, i in existing["rls_rules"].items()},
+    }
+
+
 async def _role_tags_here(conn: "Connection", schema: str) -> list[dict[str, Any]]:  # REQ-2208
     """The tags on this environment's roles, as rows to write back, less their serials."""
     table = _scoped(org.tag_assignments, schema)
@@ -634,6 +758,19 @@ async def _roles_after(
     return frozenset(row[0] for row in result.fetchall())
 
 
+def _registered_twice(tree: dict[str, dict[str, Any]], table_paths: list[str]) -> list[str]:
+    """Each table two files of the tree register: what a text merge of two renames leaves."""
+    from provisa.core.env_identity import registration  # it imports this module
+
+    first: dict[tuple[str, str, str], str] = {}
+    problems: list[str] = []
+    for path in table_paths:
+        held = registration(path, tree[path])
+        if held is not None and first.setdefault(held, path) != path:
+            problems.append(f"{first[held]!r} and {path!r} both register {'.'.join(held)!r}")
+    return problems
+
+
 def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, and the inverse of
     # a projection is only readable when its kinds are read in the same order the projection wrote
     # them; splitting it into per-kind helpers would hide that correspondence without removing a
@@ -662,6 +799,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     table_paths = sorted(p for p in tree if table_of(p) == "registered_tables")
     term_paths = sorted(p for p in tree if table_of(p) == "glossary_terms")
     table_id = {p: ids.of("registered_tables", p) for p in table_paths}
+    problems.extend(_registered_twice(tree, table_paths))
     term_id = {p: ids.of("glossary_terms", _name_of(p)[0]) for p in term_paths}
 
     known_sources = {_name_of(p)[0] for p in tree if table_of(p) == "sources"}
@@ -734,8 +872,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 _rule_owner(None, domain, None, None),
                 domain_id=domain,
             )
-            rows["tag_assignments"].extend(  # REQ-2208: tags on the domain's row rules
-                _tags(nested["tags"], path, problems, rule_ids=domain_rules, rules_only=True)
+            rows["tag_assignments"].extend(  # its own tags, and (REQ-2208) its row rules'
+                _tags(nested["tags"], path, problems, domain_id=domain, rule_ids=domain_rules)
             )
 
         elif table == "registered_tables":
@@ -1017,8 +1155,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions -- a flat kind keyed by its
-            # path.
+            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # by its path.
             key = "name" if table == "metrics" else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags
@@ -1037,6 +1175,14 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 # REQ-2243: the term the metric names, by its path.
                 named_term = entry.pop("term", None)
                 entry["term_id"] = None if named_term is None else resolve_term(named_term, path)
+            elif table == "scheduled_triggers" and (
+                entry.get("kind") == AGENT_TRIGGER or entry.get("agent") or entry.get("person")
+            ):
+                # REQ-2471: as scheduled_trigger.refuse_acting_for_another refuses it.
+                problems.append(
+                    f"{path!r} is a trigger that acts for a person, and only that person saves "
+                    "one, in the environment it runs in"
+                )
             rows[table].append(entry)
 
     # REQ-1363: the domain files state a tree. A parent that is no domain of this tree, or a
@@ -1047,6 +1193,10 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     if not_a_tree is not None:
         problems.append(not_a_tree)
     problems.extend(_rights_in_two_rules(rows["rls_rules"]))  # REQ-2188
+    from provisa.core.repositories.agent import AgentCircle, circle_of
+
+    uses = {a["name"]: a["commands"] for a in rows["agents"] if a}  # REQ-2478
+    problems.extend(str(AgentCircle(c)) for n in sorted(uses) if (c := circle_of(uses, n)))
     if problems:
         raise DeployError(problems)
     return rows
@@ -1127,14 +1277,16 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
     role_id: str | None = None,
     metric_name: str | None = None,
     agent_name: str | None = None,
+    domain_id: str | None = None,
     rule_ids: dict[str, int] | None = None,
     rules_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Nested tag entries back into ``tag_assignments`` rows.
 
     REQ-2208: ``#rule:<role>:<rights>`` names one of the file's row rules (``rule_ids``, by that
-    fragment); ``rules_only`` is a file whose only taggable parts are its row rules (a domain's, a
-    tag's).
+    fragment); ``rules_only`` is a file whose only taggable parts are its row rules (a tag's).
+    REQ-1375 (amended 2026-12-08): a domain's file carries the domain's own tags beside its row
+    rules'.
 
     ``on`` is REQ-1385's fragment and says which PART of the entity carries the tag; its absence
     says the entity itself does. ``object_key`` is recomputed rather than read, because the stored
@@ -1165,12 +1317,27 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
                 f"it a tag may be on are its row rules (#rule:)"
             )
             continue
+        if domain_id is not None and fragment is not None:
+            problems.append(
+                f"{path!r} carries a tag on {fragment!r}, but the only parts of a domain a "
+                f"fragment can name are its row rules (#rule:); a domain tag is on the domain itself"
+            )
+            continue
         whole = (role_id, metric_name, agent_name)
         if any(w is not None for w in whole) and fragment is not None:
             problems.append(
                 f"{path!r} carries a tag on {fragment!r}, but a role, a metric or an agent has no "
                 f"parts a fragment can name; its tag is on it itself"
             )
+            continue
+        if domain_id is not None:  # REQ-1375 (amended 2026-12-08)
+            body |= {
+                "object_type": "domain",
+                "domain_id": domain_id,
+                "object_key": f"domain:{domain_id}",
+            }
+            body.setdefault("base_tag_id", body["tag_id"])
+            out.append(body)
             continue
         if agent_name is not None:  # REQ-2465
             body |= {
@@ -1335,7 +1502,11 @@ async def _apply(
     for table in reversed(ordered):
         if table.name in IDENTITY_ONLY:
             continue
-        await conn.execute_core(delete(_scoped(table, schema)))
+        scoped = _scoped(table, schema)
+        clear = delete(scoped)
+        if table is org.scheduled_triggers:  # REQ-2471: the tree holds no agent trigger
+            clear = clear.where(scoped.c.kind != AGENT_TRIGGER)
+        await conn.execute_core(clear)
     for table in ordered:
         scoped = _scoped(table, schema)
         writable = _writable_columns(table)

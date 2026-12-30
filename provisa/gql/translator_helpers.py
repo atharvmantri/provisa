@@ -121,17 +121,21 @@ def oriented_rel(
 
 
 def _properties_of(var: str, exprs: "list[CypherExpr]") -> list[str]:
-    """The properties ``exprs`` read of ``var`` (``var.prop``), each once, in the order written."""
-    from provisa.gql.expr_ast import Property, Variable, walk
+    """The properties ``exprs`` read of ``var`` (``var.prop``, ``var {.prop}``, or
+    ``properties(var).prop``, which is read as it), each once, in the order written."""
+    from provisa.gql.expr_ast import FunctionCall, MapProjection, Property, Variable, walk
 
     seen: dict[str, None] = {}
     for expr in exprs:
         for node in walk(expr):
-            if (
-                isinstance(node, Property)
-                and isinstance(node.obj, Variable)
-                and node.obj.name == var
-            ):
+            if isinstance(node, MapProjection) and node.var == var:
+                seen.update(dict.fromkeys(node.properties))
+            if not isinstance(node, Property):
+                continue
+            obj = node.obj
+            if isinstance(obj, FunctionCall) and obj.name.lower() == "properties" and obj.args:
+                obj = obj.args[0]
+            if isinstance(obj, Variable) and obj.name == var:
                 seen.setdefault(node.name, None)
     return list(seen)
 
@@ -321,6 +325,13 @@ def edge_properties_column(rel_col: str) -> str:  # REQ-603
     return f"{rel_col}__properties"
 
 
+def edge_type_column(rel_col: str) -> str:  # REQ-603
+    """The all-relationships union's column holding one edge's type alone, beside its JSON, which
+    type(r) reads: the JSON carries an id built from both endpoints' keys, and a condition on it
+    would match the two tables by their keys as well as by the relationship."""
+    return f"{rel_col}__type"
+
+
 def via_alias_for(rm: "RelationshipMapping", seed: "str | None") -> str:  # REQ-1586
     """Deterministic SQL alias for a junction-backed relationship's junction table.
 
@@ -383,6 +394,19 @@ def is_bound(alias: str, column: str) -> "exp.Expression":  # pyright: ignore[re
     """Whether an outer join found a row under ``alias``: its ``column``, null in no row of the
     table, is not null."""
     return exp.not_(exp.Is(this=via_column(alias, column), expression=exp.null()))
+
+
+def where_matched(matched: "exp.Expression", value: "exp.Expression") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``value`` where an OPTIONAL MATCH's hop between held nodes ``matched``, else null; null alone
+    for a hop that never does."""
+    if never_matches(matched):
+        return exp.Null()
+    return exp.Case(ifs=[exp.If(this=matched.copy(), true=value)], default=exp.Null())
+
+
+def never_matches(matched: "exp.Expression") -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``matched`` is the condition of a hop no relationship joins the ends of."""
+    return isinstance(matched, exp.Boolean) and matched.this is False
 
 
 def _and_all(conds: list[exp.Expression]) -> exp.Expression:  # REQ-1586
@@ -722,13 +746,16 @@ def _optional_step_holds_earlier(joins: "list[dict]", step_vars: "set[str]") -> 
     the match) takes the condition of the join before it, as its ``held``, which
     _optional_step_matches_whole writes in its ON. The other half of matching whole: that function
     holds what comes after a join. Read before the match's WHERE is folded in
-    (_fold_where_into_optional_joins), which may name an earlier join and hold on its nulls."""
+    (_fold_where_into_optional_joins), which may name an earlier join and hold on its nulls, as may
+    that a hop takes another relationship: the join's ``own`` condition is the one without it
+    (translator_every_rel._match_joined_once)."""
     out = list(joins)
     earlier: set[str | None] = set()
     before: dict | None = None
     for i in _step_span(joins, step_vars):
         join = out[i]
-        if before is not None and not earlier & {c.table for c in join["on"].find_all(exp.Column)}:
+        own = join.get("own", join["on"])
+        if before is not None and not earlier & {c.table for c in own.find_all(exp.Column)}:
             join = out[i] = {**join, "held": before.get("bound", _on_held(before)).copy()}
         earlier.add(_join_alias(join["table"]))
         before = join
@@ -1094,6 +1121,10 @@ def _json_valued(
     if isinstance(e, exp.Anonymous) and e.name.upper() in ("MAX", "MIN") and e.expressions:
         return "value" if _json_valued(e.expressions[0], json_columns) == "value" else None
     called = str(e.this).upper() if isinstance(e, exp.Anonymous) else None
+    if called == "JSON_ITEMS":
+        return "list"  # a list of maps the client gives, or a property held as JSON
+    if called == "JSON_PARSE":
+        return "value"  # a map the client gives (expr_context.resolve_parameter)
     if called == AS_NODES.upper():
         return "list"  # nodes, each its JSON object (REQ-2448)
     if isinstance(e, exp.Array):
@@ -1112,14 +1143,15 @@ def _json_valued(
         held = row.this if isinstance(row, exp.Alias) else row
         is_json = isinstance(held, exp.Anonymous) and str(held.this).upper() == "TO_JSON"
         return "list" if is_json else None
-    if called in ("ARRAY_APPEND", "SLICE") and e.expressions:
+    if called in ("ARRAY_APPEND", "SLICE", "FILTER") and e.expressions:
         return "list" if _json_valued(e.expressions[0]) == "list" else None
     if called == "ARRAY_PREPEND" and len(e.expressions) == 2:
         return "list" if _json_valued(e.expressions[1]) == "list" else None
     if called == "ELEMENT_AT" and e.expressions:
         return "value" if _json_valued(e.expressions[0]) == "list" else None
     if called == "TRANSFORM" and e.expressions:
-        # reverse() of a list: its items read back in turn (expr_visitor._reversed_list).
+        # reverse() of a list: its items read back in turn (expr_visitor._reversed_list); or
+        # [x IN list | x], its items as they are.
         return _json_valued(e.expressions[0]) if _reads_items(e) else None
     if isinstance(e, (exp.Add, exp.DPipe)):
         sides = {_json_valued(e.this), _json_valued(e.expression)}
@@ -1134,11 +1166,13 @@ def _json_valued(
 
 
 def _reads_items(e: exp.Expression) -> bool:
-    """Whether a TRANSFORM over indexes reads a list's items (reverse()): its lambda is an
-    ELEMENT_AT of a list of JSON-encoded values."""
+    """Whether a TRANSFORM answers a list's items: over its indexes (reverse()), its lambda an
+    ELEMENT_AT of a list of JSON-encoded values; or over the items, its lambda the item."""
     if len(e.expressions) != 2 or not isinstance(e.expressions[1], exp.Lambda):
         return False
     body = e.expressions[1].this
+    if isinstance(body, exp.Column) and not body.table:
+        return [body.name] == [v.name for v in e.expressions[1].expressions]
     return (
         isinstance(body, exp.Anonymous)
         and str(body.this).upper() == "ELEMENT_AT"

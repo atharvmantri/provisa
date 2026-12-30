@@ -29,14 +29,19 @@ import {
   type FilterSpec,
 } from "./columnFilter";
 import { getStoredJson, setStored } from "../../lib/browserStorage";
-
-/** A group header row (collapsible) or a data row, in render order. */
-export type GridItem =
-  | { type: "group"; level: number; col: string; value: string; count: number; key: string }
-  | { type: "row"; row: Record<string, unknown> };
+import {
+  groupedItems,
+  nextSorts,
+  sortedRows,
+  toggledIn,
+  toggledKey,
+  type GridItem,
+  type GridSort,
+} from "./sortGroup";
+import { ReshapeCounter, type ReshapeAct } from "../../context/pollyHints";
 
 export interface ResultsGridState {
-  sorts: { col: string; dir: "asc" | "desc" }[];
+  sorts: GridSort[];
   filters: Record<string, string>;
   setFilters: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   /** REQ-1937: filters chosen from a column's filter menu, one per column. A column carries either
@@ -76,21 +81,22 @@ export interface ResultsGridState {
   totalPages: number;
   colWidths: Record<string, number>;
   autoWidths: Record<string, number>;
-  copiedResults: boolean;
   profile: ColumnProfile[];
   handleSort: (col: string) => void;
   handleResizeStart: (col: string, e: React.MouseEvent) => void;
-  handleCopyResults: () => void;
   handleDownloadProfile: () => void;
   resetGrid: () => void;
   /** Server-paged mode: rows are ONE page fetched upstream; the hook does no
       client filter/sort/slice, and the pager advances on hasMore. */
   serverPaged: boolean;
   hasMore: boolean;
+  /** REQ-2432: the grid drawing the rows says whether they are a sample or partial, for the Polly
+      hint the reader's first filter on such a result offers. */
+  setRowsPartial: (partial: boolean) => void;
 }
 
 interface PersistedGridChoices {
-  sorts?: { col: string; dir: "asc" | "desc" }[];
+  sorts?: GridSort[];
   /** REQ-1937: the one stored shape of column filters. An older `filters` value is not read. */
   columnFilters?: { text: Record<string, string>; specs: Record<string, FilterSpec> };
   groupBy?: string[];
@@ -116,9 +122,7 @@ export function useResultsGrid(
       from its values. */
   columnTypes?: Record<string, string | null | undefined>,
 ): ResultsGridState {
-  const [sorts, setSorts] = useState<{ col: string; dir: "asc" | "desc" }[]>(
-    () => loadChoices(storageKey).sorts ?? [],
-  );
+  const [sorts, setSorts] = useState<GridSort[]>(() => loadChoices(storageKey).sorts ?? []);
   const [filters, setFilters] = useState<Record<string, string>>(
     () => loadChoices(storageKey).columnFilters?.text ?? {},
   );
@@ -136,7 +140,6 @@ export function useResultsGrid(
   const [pageSize, setPageSizeState] = useState<number>(
     () => loadChoices(storageKey).pageSize ?? PAGE_SIZE,
   );
-  const [copiedResults, setCopiedResults] = useState(false);
   const resizingRef = useRef<{ col: string; startX: number; startW: number } | null>(null);
 
   useEffect(() => {
@@ -157,6 +160,43 @@ export function useResultsGrid(
     () => (resultColumns.length > 0 ? resultColumns : Object.keys(resultRows[0] ?? {})),
     [resultRows, resultColumns],
   );
+
+  // REQ-2432: the reader's own filters and sorts on ONE result count toward a Polly hint. A result
+  // is known by its columns, its row count and its first and last rows: callers rebuild the rows
+  // array on each render (the profile tables), so its identity is not the result's. A server-paged
+  // grid refetches its rows on every filter and sort, so there it is the table the grid shows.
+  const isServerPaged = server != null;
+  const resultKey = useMemo(() => {
+    if (isServerPaged) return storageKey ?? baseColumns.join("\u0000");
+    const rowText = (row: Record<string, unknown> | undefined) =>
+      row ? baseColumns.map((c) => String(row[c])).join("\u0001") : "";
+    return [
+      baseColumns.join("\u0000"),
+      resultRows.length,
+      rowText(resultRows[0]),
+      rowText(resultRows[resultRows.length - 1]),
+    ].join("\u0002");
+  }, [isServerPaged, storageKey, baseColumns, resultRows]);
+  const resultKeyRef = useRef(resultKey);
+  const rowsPartialRef = useRef(false);
+  const sortsRef = useRef(sorts);
+  const counterRef = useRef<{ key: string; counter: ReshapeCounter } | null>(null);
+  useEffect(() => {
+    resultKeyRef.current = resultKey;
+    sortsRef.current = sorts;
+  });
+  const setRowsPartial = useCallback((partial: boolean) => {
+    rowsPartialRef.current = partial;
+  }, []);
+  const readerActed = useCallback((act: ReshapeAct) => {
+    const key = resultKeyRef.current;
+    let held = counterRef.current;
+    if (held === null || held.key !== key) {
+      held = { key, counter: new ReshapeCounter() };
+      counterRef.current = held;
+    }
+    held.counter.act(act, rowsPartialRef.current);
+  }, []);
 
   // Grouping never changes the column set — group values become collapsible
   // row headers within the table, not aggregates.
@@ -193,54 +233,13 @@ export function useResultsGrid(
     for (const { col, kind, spec } of activeFilters) {
       rows = rows.filter((r) => matchesFilter(kind, spec, r[col]));
     }
-    if (sorts.length > 0) {
-      rows.sort((a, b) => {
-        for (const { col, dir } of sorts) {
-          const av = a[col],
-            bv = b[col];
-          let cmp: number;
-          if (av == null && bv == null) continue;
-          if (av == null) {
-            cmp = 1;
-          } else if (bv == null) {
-            cmp = -1;
-          } else if (typeof av === "number" && typeof bv === "number") {
-            cmp = av - bv;
-          } else {
-            cmp = String(av).localeCompare(String(bv));
-          }
-          if (cmp !== 0) return dir === "asc" ? cmp : -cmp;
-        }
-        return 0;
-      });
-    }
-    return rows;
+    return sorts.length > 0 ? sortedRows(rows, sorts) : rows;
   }, [resultRows, activeFilters, sorts, serverPaged]);
 
-  // Flattened group tree in render order: a header item per group value at each
-  // level, its rows (or sub-groups) nested beneath, collapsed subtrees omitted.
-  const items = useMemo((): GridItem[] => {
-    if (groupBy.length === 0) return displayRows.map((row) => ({ type: "row", row }));
-    const build = (rows: Record<string, unknown>[], level: number, prefix: string): GridItem[] => {
-      if (level === groupBy.length) return rows.map((row) => ({ type: "row", row }));
-      const col = groupBy[level];
-      const buckets = new Map<string, Record<string, unknown>[]>();
-      for (const r of rows) {
-        const val = r[col] == null ? "null" : String(r[col]);
-        const bucket = buckets.get(val);
-        if (bucket) bucket.push(r);
-        else buckets.set(val, [r]);
-      }
-      const out: GridItem[] = [];
-      for (const [value, bucketRows] of buckets) {
-        const key = `${prefix}\u0000${value}`;
-        out.push({ type: "group", level, col, value, count: bucketRows.length, key });
-        if (!collapsedGroups.has(key)) out.push(...build(bucketRows, level + 1, key));
-      }
-      return out;
-    };
-    return build(displayRows, 0, "");
-  }, [displayRows, groupBy, collapsedGroups]);
+  const items = useMemo(
+    () => groupedItems(displayRows, groupBy, collapsedGroups),
+    [displayRows, groupBy, collapsedGroups],
+  );
 
   const autoWidths = useMemo(() => {
     const widths: Record<string, number> = {};
@@ -288,61 +287,64 @@ export function useResultsGrid(
     setPage(0);
   }, []);
 
-  const setFilterSpec = useCallback((col: string, spec: FilterSpec | null) => {
-    setFilterSpecs((prev) => {
-      const next = { ...prev };
-      if (spec) next[col] = spec;
-      else delete next[col];
-      return next;
-    });
-    setFilters((prev) => {
-      if (!(col in prev)) return prev;
-      const next = { ...prev };
-      delete next[col];
-      return next;
-    });
-    setPage(0);
-  }, []);
+  const setFilterSpec = useCallback(
+    (col: string, spec: FilterSpec | null) => {
+      if (spec) readerActed({ kind: "filter", column: col });
+      setFilterSpecs((prev) => {
+        const next = { ...prev };
+        if (spec) next[col] = spec;
+        else delete next[col];
+        return next;
+      });
+      setFilters((prev) => {
+        if (!(col in prev)) return prev;
+        const next = { ...prev };
+        delete next[col];
+        return next;
+      });
+      setPage(0);
+    },
+    [readerActed],
+  );
 
-  const setFilterText = useCallback((col: string, text: string) => {
-    setFilters((prev) => ({ ...prev, [col]: text }));
-    setFilterSpecs((prev) => {
-      if (!(col in prev)) return prev;
-      const next = { ...prev };
-      delete next[col];
-      return next;
-    });
-    setPage(0);
-  }, []);
+  const setFilterText = useCallback(
+    (col: string, text: string) => {
+      if (text !== "") readerActed({ kind: "filter", column: col });
+      setFilters((prev) => ({ ...prev, [col]: text }));
+      setFilterSpecs((prev) => {
+        if (!(col in prev)) return prev;
+        const next = { ...prev };
+        delete next[col];
+        return next;
+      });
+      setPage(0);
+    },
+    [readerActed],
+  );
 
   const valuesOf = useCallback((col: string) => distinctValues(resultRows, col), [resultRows]);
 
   const toggleGroupBy = useCallback((col: string) => {
-    setGroupBy((prev) => (prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col]));
+    setGroupBy((prev) => toggledIn(prev, col));
     setCollapsedGroups(new Set());
     setPage(0);
   }, []);
 
   const toggleGroupCollapsed = useCallback((key: string) => {
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setCollapsedGroups((prev) => toggledKey(prev, key));
     setPage(0);
   }, []);
 
-  const handleSort = useCallback((col: string) => {
-    setPage(0);
-    setSorts((prev) => {
-      const idx = prev.findIndex((s) => s.col === col);
-      if (idx === -1) return [...prev, { col, dir: "asc" }];
-      if (prev[idx].dir === "asc")
-        return prev.map((s, i) => (i === idx ? { ...s, dir: "desc" } : s));
-      return prev.filter((_, i) => i !== idx);
-    });
-  }, []);
+  const handleSort = useCallback(
+    (col: string) => {
+      // The click that takes a column's sort away (after descending) sets nothing.
+      const current = sortsRef.current.find((s) => s.col === col);
+      if (current?.dir !== "desc") readerActed({ kind: "sort", column: col });
+      setPage(0);
+      setSorts((prev) => nextSorts(prev, col));
+    },
+    [readerActed],
+  );
 
   const handleResizeStart = useCallback((col: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -364,16 +366,6 @@ export function useResultsGrid(
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
   }, []);
-
-  const handleCopyResults = useCallback(() => {
-    const lines = [displayColumns.map(columnLabel).join("\t")];
-    for (const row of displayRows)
-      lines.push(displayColumns.map((c) => (row[c] == null ? "" : String(row[c]))).join("\t"));
-    navigator.clipboard.writeText(lines.join("\n")).then(() => {
-      setCopiedResults(true);
-      setTimeout(() => setCopiedResults(false), 1500);
-    });
-  }, [displayRows, displayColumns]);
 
   const profile = useMemo((): ColumnProfile[] => {
     if (resultRows.length === 0) return [];
@@ -462,14 +454,13 @@ export function useResultsGrid(
     totalPages,
     colWidths,
     autoWidths,
-    copiedResults,
     profile,
     handleSort,
     handleResizeStart,
-    handleCopyResults,
     handleDownloadProfile,
     resetGrid,
     serverPaged,
     hasMore: serverHasMore,
+    setRowsPartial,
   };
 }

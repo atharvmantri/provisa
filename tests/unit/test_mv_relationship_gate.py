@@ -616,7 +616,7 @@ def _gate_env(monkeypatch):
     # As are their sizes (test_key_column_declares_size.py).
     monkeypatch.setattr(ops, "require_relationship_keys_sized", lambda conn, ends: _async(None))
 
-    async def _queue(info, rtype, inp):
+    async def _queue(info, rtype, inp, _notes=None):
         rec["queued"].append((rtype, getattr(inp, "id", getattr(inp, "table_name", "?"))))
         from provisa.api.admin.types import MutationResult
 
@@ -738,6 +738,7 @@ async def test_a_view_over_an_entitys_values_and_hub_joins_over_the_generated_re
     monkeypatch.setattr(_entity_tables, "_adopted", lambda conn, tables: _async([]))
     monkeypatch.setattr(groundings, "entity_sources", lambda conn: _async([]))
     monkeypatch.setattr(mention_edges, "stating", lambda conn: _async([]))
+    monkeypatch.setattr(mention_edges, "text_mentions", lambda conn: _async([]))
 
     golden = SimpleNamespace(
         view_sql=record_sql("party", []),

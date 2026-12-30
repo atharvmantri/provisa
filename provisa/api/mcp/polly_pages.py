@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from provisa.api.mcp.prompt_guide import CUT, about
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, about
 
 FIELDS = "visible fields"
 
@@ -36,7 +36,6 @@ EXPLORE_PAGES: frozenset[str] = frozenset(
         "/graph",
         "/sparql",
         "/sql",
-        "/nl",
         "/grpc",
         "/jsonapi",
         "/odata",
@@ -89,9 +88,7 @@ PAGES: dict[str, PollyPage] = {
         "in /tables?table=<id>&profile=latest&profileView=terrain; review=constraints or "
         "review=classifications (with table: the review of its latest run's proposed constraints "
         "or suggested classifications); suggestions=<table id> (the product suggestions naming "
-        "that table)"
-        + about("registerTable", "registerEntity")
-        + ". + Model (tables-model-toggle) "
+        "that table)" + about(TABLE_EDITOR) + ". + Model (tables-model-toggle) "
         "opens the entity/fact form; "
         "its drop down (tables-model-menu) offers tables-model-entity-fact, tables-model-star "
         "and tables-model-vault, the Star Schema and Data Vault wizards, stepped with wizard-next "
@@ -129,13 +126,7 @@ PAGES: dict[str, PollyPage] = {
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
-    "/nl": PollyPage(
-        "Ask your data (Natural Language): type the question into nl-question-input and press "
-        "nl-submit-button with actions, or press an nl-example, which sends itself. The answer "
-        "comes first (nl-answer), as a chart or a table; under it one tab per language "
-        "(nl-tab-sql, -graphql, -cypher, -grpc, -jsonapi, -openapi) says whether its query is "
-        "generating, ready or not available, and the open one has nl-open-button-<language>"
-    ),
+    "/nl": PollyPage("the old address of Ask your data: it opens /agents/ask_your_data"),
     "/grpc": PollyPage(
         "gRPC explorer",
         "state.grpcMethod, state.grpcBody",
@@ -164,7 +155,7 @@ PAGES: dict[str, PollyPage] = {
     "/notebook": PollyPage("Notebook tab", "state.cells, added unrun for the user to press Run"),
     "/science": PollyPage("redirects to /python"),
     "/explore": PollyPage(
-        "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
+        "the MCP explorer: a separate chat, not yours, in which an assistant answers with the governed "
         "MCP tools under the active role; the tool calls of its last answer are listed as badges, "
         "and a run_sql call's badge shows its statement and its explain"
         + about(EXPLORE)
@@ -172,7 +163,7 @@ PAGES: dict[str, PollyPage] = {
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
         "state.code" + CUT,
-        "state.mcpQuestion, a question for its agent, put in its input unsent: the user presses "
+        "state.mcpQuestion, a question for its assistant, put in its input unsent: the user presses "
         "Send, so tell them it waits there; state.mcpConnect true opens its Connect Claude "
         "Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "
@@ -188,11 +179,15 @@ PAGES: dict[str, PollyPage] = {
     "/metrics": PollyPage("governed metrics", tags=True),
     "/agents": PollyPage(
         "the agents the person may use, each with its purpose, its domain, its chat and its "
-        "address for MCP clients; the first is the general chat, /explore. An agent is defined on "
-        "/commands"
+        "address for MCP clients; the first is Ask your data, /agents/ask_your_data. An agent is "
+        "defined on /commands"
     ),
     "/agents/:name": PollyPage(
-        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat"
+        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat. "
+        "/agents/ask_your_data is Ask your data: type a question into agent-question and press "
+        "agent-ask with actions; the answer comes with its rows and how it was answered, and to a "
+        "holder of query_development its query in each language (agent-query-tab-sql, -graphql, "
+        "-cypher, -grpc, -jsonapi, -openapi), the open one with agent-open-<language>"
     ),
     "/data-products": PollyPage(
         "data products",
@@ -207,7 +202,7 @@ PAGES: dict[str, PollyPage] = {
     "/commands": PollyPage(
         "commands. A system command (provisa.<name>, marked System) has a definition no one "
         "edits"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; a holder of table_registration changes the roles it is granted to with its "
         "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
         "and Use default roles returns it to the roles it ships granted to"
@@ -219,7 +214,7 @@ PAGES: dict[str, PollyPage] = {
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
         '({"password": "${secret:NAME}"}), and a secret field given in settings is '
-        "refused" + about("registerTable") + ". So are table edits: "
+        "refused" + about(TABLE_EDITOR) + ". So are table edits: "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
@@ -256,13 +251,15 @@ PAGES: dict[str, PollyPage] = {
         + CUT
         + ". A term "
         "that is an entity has term-open-entity, which opens its panel on /context/entities"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; "
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
         "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
-        "<column> (name, identifier, alias, authoritative key, or not a source; there is no "
-        "surrogate or attribute role -- an entity's attributes come from its term --, an "
+        "<column> (name, identifier, alias, authoritative key; attribute, which keeps the column's "
+        "value in the golden record and matches nothing, for an attribute column of the term's "
+        "Classes, and what such a column is until decided; or leave out, which does neither; "
+        "there is no surrogate role, an "
         "integer key column locating its table's rows is offered no role, and another integer "
         "column is offered identifier only when the org declares a numeric "
         "code kind), started at its confirmed or suggested role; an identifier has its kind "
@@ -377,6 +374,9 @@ PAGES: dict[str, PollyPage] = {
         "entity-record-sources, each source row matched to it entity-record-source-<row> with its "
         "system, table, key, values and what matched it (the match rule and score, the alias "
         "entity-record-alias or the MDM crosswalk row entity-record-reference); "
+        "entity-record-mentions, for a record named in scanned text, each mention the reader may "
+        "read with its table, column, text and score, and entity-record-text-handling to how such "
+        "names are handled (a record named in text alone has no source records and no lineage); "
         "entity-record-lineage, the graph from those rows through the hub to each golden record, "
         "each golden column opening its column lineage; entity-record-related, the records of "
         "other entities it is connected to, drawn as the instance graph described below; and "
@@ -385,14 +385,16 @@ PAGES: dict[str, PollyPage] = {
         "entity-record-problem says why a record cannot be shown. "
         "Overview (entity-tab-overview) "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
-        "survivorship, closed, owner), then Defined in (entity-defined): the library sections "
+        "survivorship, closed, owner; entity-definition-generated marks a definition generated with "
+        "the term until it is edited), then Defined in (entity-defined): the library sections "
         "that define the entity's term, read from its Defined tags, as entity-defined-<name> with "
         "each section entity-defined-<name>-<key>, entity-defined-<name>-empty when none does and "
         "entity-defined-<name>-error when they cannot be read. Sources (entity-tab-sources): "
         "entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
-        "alias, authoritative key) or not a source, and entity-hidden-groundings counting those in "
-        "domains the reader cannot read; entity-attributes, the attributes derived from the term "
+        "alias, authoritative key), attribute, or left out, and entity-hidden-groundings counting those in "
+        "domains the reader cannot read; entity-text-source, shown when names found in scanned text "
+        "are records of the entity, with entity-text-handling to how they are handled; entity-attributes, the attributes derived from the term "
         "(the attribute columns of its Classes, none for a Property or a Concept), each "
         "entity-attribute-<attribute> with its survivorship rule and columns; entity-canonical, "
         "the canonical setting as the ordered list "
@@ -415,7 +417,7 @@ PAGES: dict[str, PollyPage] = {
         "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
         "entity-edge-relationship-<id> linking to the relationship that states it (none: "
         "entity-edges-empty)"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + ". A steward of the entity has entity-refresh-<name> and "
         "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
@@ -482,17 +484,38 @@ PAGES: dict[str, PollyPage] = {
         "never suggested again. entity-alias-review-hidden counts the names seen only in domains "
         "the reader cannot read, entity-alias-review-readonly says the stewards decide them, and "
         "entity-alias-review-problem shows a refusal. "
+        "The Found names tab (entities-tab-names, found-names) lists the names the statistical "
+        "model found in scanned text, those waiting first: the list found-names-table "
+        "(found-names-empty when there is none), one row found-names-item-<n> with the name, its "
+        "type, its status found-names-state-<n> (waiting, added or rejected), what it resolves to or "
+        "is suggested for it found-names-resolved-<n>, confidence, mentions and spellings. A type "
+        "set to review sends every new name there to wait; one set to add sends only the ambiguous "
+        "ones, where it resolves against several entities and one is open. A steward of the "
+        "Entities domain selects rows, which shows found-names-bulk: found-names-accept takes what "
+        "is suggested, shown when every row selected has a suggestion; found-names-add opens "
+        "found-names-add-form, whose found-names-add-entities picks the open entities each name "
+        "becomes a row of; found-names-alias opens found-names-alias-form, whose "
+        "found-names-alias-entity picks an entity or the names' own type and "
+        "found-names-alias-row or found-names-alias-name the name they stand for "
+        "(found-names-apply saves either); found-names-keep makes each a row of its type's entity; "
+        "each is linked by the next scan. found-names-reject keeps each "
+        "from being added. Where a term already has a type's name, the type's names wait and "
+        "found-names-choice-<type> asks a steward once which entity they are records of: "
+        "found-names-choice-term-<type> picks an existing term whose entity is not closed, or a new "
+        "separate term, and found-names-choice-save-<type> saves it. found-names-hidden counts the names found in text the reader cannot "
+        "read, found-names-readonly says the stewards decide them, and found-names-problem shows "
+        "a refusal. "
         "The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
         "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
-        "detects in prose is a built-in text entity of its own (person, organization, place, "
-        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
-        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "detects in prose (person, organization, place, product, group, event, work_of_art, law, "
+        "language), whose first name added makes a glossary term and entity of the type, one row "
+        "text-scan-type-<type> with "
         "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
-        "place and product add by default) and the optional table-based entity it also resolves "
-        "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "place and product add by default) and the table-based entities it also resolves "
+        "against, in order, text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
         "text-scan-save for the org's administrators",
-        "query parameters: tab=<entities, aliases or settings>, entity=<name> (its panel), "
+        "query parameters: tab=<entities, aliases, names or settings>, entity=<name> (its panel), "
         "section=<records, overview, sources, matching or references> (the panel's tab), "
         "record=<hub key> (the record open on the Records tab), search=<text>, "
         "view=erd (the ERD in the list's place), erdView=<tables or entities>, "
@@ -571,6 +594,31 @@ TAG_CONTROLS = (
     "uncite_tag_assignment, cite_tag_definition or uncite_tag_definition."
 )
 
+
+# REQ-2430: a result on screen is reshaped on the grid's own controls, with no extra button on the
+# page; she tells which rows she acts on first, and writes "all the data" into the statement.
+RESULT_GRIDS = (
+    CUT
+    + "RESHAPING A RESULT ON SCREEN: asked to filter, sort, group or page a result grid already on "
+    "screen (pets over $1,000, most expensive first), call read_screen, then set the grid's own "
+    "controls with navigate's actions on the route on screen, with no state: no query runs and "
+    "the statement stays as it is, and the reader undoes it with the same controls. read_screen "
+    "gives each grid's columns with their types, never its rows: work from those alone. By a "
+    "column's name: fill results-filter-<column> with the quick syntax (>1000, <=5, 10..20, "
+    "a, b, c for any of them, =exact, !text to exclude, plain text for contains; empty clears "
+    "it); press results-sort-<column> to sort (each press goes unsorted, ascending, descending, "
+    "unsorted, added after the sort in force, which read_screen's sort lists first key first); "
+    "press results-group-<column> to group by it or ungroup it (groupBy); choose rows per page "
+    "in page-size-select; press clear-filters-btn to clear every filter. Before acting, when the "
+    "grid's sample is set or partial is true, say which rows you act on with show_plan, in the "
+    "same reply as the actions, its step naming them: the <rows> sampled rows when sample is "
+    "set, the <rows> loaded rows when only partial is, never the whole result; say it again in "
+    "your answer. "
+    + about(EXPLORE)
+    + "Asked to apply it to all the data, edit the statement read_screen gives (its WHERE, ORDER "
+    "BY or GROUP BY) and put it on the SQL page with navigate (/sql, state.sql, no autoRun) for "
+    "the user to run; never run it yourself." + CUT
+)
 
 # How Polly reads the catalog and the ontology: through the provisa.* catalog commands' tools and
 # the meta and ontology system schemas, never information_schema, which run_sql refuses (V006: not

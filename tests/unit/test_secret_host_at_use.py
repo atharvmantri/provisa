@@ -931,7 +931,7 @@ async def test_a_built_in_openapi_source_is_written_with_no_vault_bound(held, tm
         spec.write_text(json.dumps(document))
         ctx = SimpleNamespace(admin_db=held, org_id=ORG)
         return await builtin._generate(
-            tmp_path / server, "s", "openapi", mapping, str(spec), None, None, ctx
+            tmp_path / server, "s", "openapi", mapping, str(spec), None, None, ctx, None
         )
 
     assert bound_org_id() is None
@@ -1000,6 +1000,7 @@ async def test_a_spec_asked_for_with_a_credential_is_asked_of_its_own_host(held,
                 None,
                 None,
                 ctx,
+                None,
             )
 
     with respx.mock(assert_all_called=False) as remote:

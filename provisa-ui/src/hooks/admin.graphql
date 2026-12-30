@@ -346,6 +346,10 @@ fragment ListedTableFields on RegisteredTableType {
   sourceWithdrawn
   viewSql
   viewSqlWithheld
+  generatedFrom {
+    kind
+    entity
+  }
   materialize
   productIds
   dqContract
@@ -394,6 +398,12 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       isForeignKey
       isAlternateKey
       isProjectedKey
+    }
+    computedColumns {
+      name
+      expression
+      dataType
+      piiTerm
     }
   }
 }
@@ -465,6 +475,10 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     apiEndpointError
     viewSql
     viewSqlWithheld
+    generatedFrom {
+      kind
+      entity
+    }
     dqContract
     profilerSourceId
     queryTemplate
@@ -474,6 +488,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     arguments
     landingFilter
     readWait
+    freshnessGate
     viewMetrics {
       metrics
       dimensions
@@ -558,6 +573,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     computedColumns {
       name
       expression
+      dataType
+      piiTerm
     }
   }
 }
@@ -1034,6 +1051,34 @@ query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!
   }
 }
 
+query EmbeddingEstimate(
+  $sourceId: String!
+  $schemaName: String!
+  $tableName: String!
+  $columns: [String!]!
+) {
+  embeddingEstimate(
+    sourceId: $sourceId
+    schemaName: $schemaName
+    tableName: $tableName
+    columns: $columns
+  ) {
+    status
+    columns {
+      name
+      texts
+      tokens
+    }
+    bound
+    perSecond
+    rateMeasured
+    pricePerMillionTokens
+    model
+    service
+    serviceHost
+  }
+}
+
 query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name
@@ -1311,6 +1356,8 @@ query ScheduledTasks {
     kind
     sql
     command
+    agent
+    person
     role
     enabled
     lastRunAt
@@ -1659,6 +1706,23 @@ fragment BulkDeleteResult on BulkDeleteResult {
 # REQ-2133: the built-in preflight a view's Hold on failing checks option applies.
 query HoldOnFailingChecksSource {
   holdOnFailingChecksSource
+}
+
+# REQ-2516: whether the caller's save of a materialized view would wait as a request.
+query MaterializeViewBecomesRequest(
+  $domainId: String!
+  $viewSql: String
+  $viewMetrics: ViewMetricsInput
+  $reads: [String!]
+  $tableId: Int
+) {
+  materializeViewBecomesRequest(
+    domainId: $domainId
+    viewSql: $viewSql
+    viewMetrics: $viewMetrics
+    reads: $reads
+    tableId: $tableId
+  )
 }
 
 # REQ-204: whether an approval hook is in force, for the table and source forms' approval flag.
@@ -2111,6 +2175,7 @@ mutation CreateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   createScheduledTask(
     id: $id
@@ -2124,6 +2189,7 @@ mutation CreateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }
@@ -2142,6 +2208,7 @@ mutation UpdateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   updateScheduledTask(
     id: $id
@@ -2155,6 +2222,7 @@ mutation UpdateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }

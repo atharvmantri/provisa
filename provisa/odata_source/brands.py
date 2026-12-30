@@ -171,6 +171,7 @@ async def catalog_services(
     import httpx
 
     from provisa.odata_source.reader import ODataError, _page, with_params
+    from provisa.security.next_address import headers_for, withheld
     from provisa.security.redirects import credential_hooks
 
     params = brand.params(client)
@@ -185,7 +186,7 @@ async def catalog_services(
                 raise ODataError(
                     f"{brand.label}: the catalog lists more than {max_pages} pages of services"
                 )
-            resp = await http.get(url, headers=asked)
+            resp = await http.get(url, headers=headers_for(system_url, url, asked))
             pages += 1
             if resp.status_code >= 400:
                 try:
@@ -193,8 +194,10 @@ async def catalog_services(
                     message = message["value"] if isinstance(message, dict) else message
                 except (ValueError, KeyError, TypeError):
                     message = resp.text
+                kept = withheld(system_url, url, headers, resp.status_code)
                 raise ODataError(
                     f"{brand.label}: the catalog service answered {resp.status_code}: {message}"
+                    + (f"; {kept}" if kept else "")
                 )
             page, next_link = _page(resp.json(), True, "ServiceCollection")
             out.extend(

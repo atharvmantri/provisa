@@ -164,6 +164,7 @@
     "grounding_grounded": "מעוגן",
     "grounding_grounded_pending": "מעוגן, דרך טיוטה",
     "section_source": "מקורות",
+    "section_sourceOf": "מקורות של {{entity}}",
     "section_reference": "מפנה לישות זו",
     "section_referenceMany": "מפנה לישות",
     "section_other": "אחר",

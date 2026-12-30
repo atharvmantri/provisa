@@ -160,7 +160,14 @@ async def source_refusal(
         settings["mapping"] = dict(pinned)
     if stored is not None and conn is not None:
         # REQ-1919: the save keeps the row's base URL, which the form does not send.
-        settings |= {"base_url": stored["base_url"], **await api_settings(conn, input.id)}
+        base_url = stored["base_url"]
+        if input.type == "neo4j":  # REQ-295: which a save that moves the source drops
+            from provisa.neo4j.persist import edited_address
+
+            base_url, _ = edited_address(
+                stored, input.host, input.port, settings["federation_hints"]
+            )
+        settings |= {"base_url": base_url, **await api_settings(conn, input.id)}
     # A code directory is read as it is now: reading it blocks, off the event loop.
     row = {"type": input.type, **settings}
     service = await asyncio.to_thread(asked_source_service, input.id, row)

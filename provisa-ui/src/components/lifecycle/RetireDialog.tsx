@@ -162,6 +162,7 @@ export function RetireDialog<R = undefined>({
             onCancel={onClose}
             action={
               <Button
+                data-changes="true"
                 color="orange"
                 onClick={() => void submit()}
                 loading={saving}

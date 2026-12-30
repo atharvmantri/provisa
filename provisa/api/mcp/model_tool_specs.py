@@ -23,6 +23,8 @@ from typing import Any
 
 from provisa.api.mcp import model_tools, tag_edit
 from provisa.api.mcp.prompt_guide import CUT, about
+from provisa.profiler.constraints import CONSTRAINT_KINDS
+from provisa.profiler.schema import RESULT_KINDS
 
 _TABLE_ID = {"type": "integer", "description": "From find_table_id."}
 _CHECKER_ID = {
@@ -115,16 +117,16 @@ SPECS: list[dict] = [
         "name": "get_table_profile",
         "description": (
             "One profile run's results (masked columns stay masked). run_id: default the latest"
-            " succeeded run. kinds: default runs, columns, top_values, plausible_type, "
-            "constraints, constraint_checks, classifications, drift; also quantiles, histogram,"
-            " fits, fit_quality, fanout, fanout_runs, shapes, duplicates, correlations, "
-            "dependencies, joint_counts, repeats."
+            f" succeeded run. kinds: default {', '.join(model_tools.SUMMARY_KINDS)}."
         ),
         "input_schema": _obj(
             {
                 "table_id": _TABLE_ID,
                 "run_id": {"type": "string"},
-                "kinds": {"type": "array", "items": {"type": "string"}},
+                "kinds": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(RESULT_KINDS)},
+                },
             },
             ["table_id"],
         ),
@@ -149,7 +151,7 @@ SPECS: list[dict] = [
         "input_schema": _obj(
             {
                 "table_id": _TABLE_ID,
-                "kind": {"type": "string"},
+                "kind": {"type": "string", "enum": list(CONSTRAINT_KINDS)},
                 "column": {"type": "string"},
                 "other_column": {"type": "string"},
                 "status": {"type": "string", "enum": ["accepted", "dismissed"]},
