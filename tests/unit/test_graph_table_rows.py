@@ -597,6 +597,27 @@ async def test_the_gate_on_what_a_view_reads_is_asked_of_the_joins(serve, monkey
 
 
 @pytest.mark.asyncio
+async def test_a_request_holding_one_is_not_carried_out_over_its_approvers_graph(serve):
+    """A request queued without a save (the requests endpoint, an MCP proposal) holds the text as
+    written: its approver is shown no table it reads."""
+    from provisa.api.admin import schema_mutation_ops
+    from provisa.api.admin.types import TableInput
+
+    serve()
+    view = TableInput(
+        source_id="pg",
+        domain_id="sales",
+        schema_name="sales",
+        table_name="staff",
+        columns=[],
+        view_sql=_graph("(n) COLUMNS (n.name)"),
+    )
+    refused = await schema_mutation_ops.register_table(_author(), view, approved=True)
+    assert not refused.success and "names none of the tables it reads" in refused.message
+    assert "GRAPH_TABLE" in view.view_sql
+
+
+@pytest.mark.asyncio
 async def test_a_stored_view_reached_by_no_name_is_held_to_its_window_on_each_call(
     serve, monkeypatch
 ):

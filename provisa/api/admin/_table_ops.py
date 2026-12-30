@@ -508,13 +508,17 @@ def _view_not_saved(view: str, reason: str) -> "MutationResult":
     )
 
 
-def write_out_graph_tables(info, input) -> "MutationResult | None":  # REQ-2515
+def write_out_graph_tables(
+    info, input, *, approved: bool = False
+) -> "MutationResult | None":  # REQ-2515
     """A view's definition is stored with each GRAPH_TABLE in it as the joins it stands for over the
     graph of the role saving it, which holds nothing that role may not read; the refusal when one
     names what that graph has not. ``input`` is a registration or an edit.
 
     Before any gate reads the definition: the tables a GRAPH_TABLE reads are named nowhere in its
-    text, so what the author is held to (REQ-1531) and what an approver is asked for are the joins."""
+    text, so what the author is held to (REQ-1531) and what an approver is asked for are the joins. So one still in a request being carried out
+    (``approved``) is refused: it was queued without being saved, and its approver, shown none of
+    the tables it reads, would have it written out over their own graph."""
     from sqlglot.errors import SqlglotError
 
     from provisa.api.admin.capabilities import acting_role_of
@@ -532,11 +536,16 @@ def write_out_graph_tables(info, input) -> "MutationResult | None":  # REQ-2515
         return _view_not_saved(input.table_name, f"The role {role_id!r} reads no graph.")
     ctx = surface.context
     try:
-        input.view_sql = pgq.plain_definition(
-            input.view_sql, _build_label_map(ctx, role_id, state), ctx
-        )
+        joins = pgq.plain_definition(input.view_sql, _build_label_map(ctx, role_id, state), ctx)
     except (GraphTableRefused, SqlglotError) as refused:
         return _view_not_saved(input.table_name, str(refused))
+    if approved and joins != input.view_sql:
+        return _view_not_saved(
+            input.table_name,
+            "GRAPH_TABLE: this request holds one, which names none of the tables it reads. Its "
+            "author saves the view, and the request that makes holds its joins.",
+        )
+    input.view_sql = joins
     return None
 
 

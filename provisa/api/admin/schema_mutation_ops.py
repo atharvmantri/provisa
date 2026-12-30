@@ -481,7 +481,8 @@ async def register_table(
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias, input.columns)
     if _no_domain is not None:
         return _no_domain
-    _graph_refused = write_out_graph_tables(info, input)  # REQ-2515: before a gate reads its tables
+    # REQ-2515: before a gate reads its tables
+    _graph_refused = write_out_graph_tables(info, input, approved=approved)
     if _graph_refused is not None:
         return _graph_refused
     from provisa.api.admin._dbt_table_registration import read_through_warehouse
