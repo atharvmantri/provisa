@@ -23,7 +23,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler import join_guard, sql_validator, stage2
-from provisa.compiler.sql_selection import MOST_WAYS, NODE_VALUE
+from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, NODE_VALUE
 from provisa.gql import written_walk
 from provisa.gql.label_map import JunctionMapping, RelationshipMapping
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb, transpile_to_trino
@@ -256,4 +256,19 @@ def test_a_walk_past_the_ways_written_out_is_refused_by_that_number(s):
     refused = violations(s, "MATCH (z:Person)-[*1..500]-(g:Pet) RETURN z.name, g.name")[0]
     assert refused.code == "V002"
     assert f"at most {MOST_WAYS} ways" in refused.message
+    assert f"at most {MOST_TAKEN} relationships" in refused.message
     assert "fewer relationships" in refused.message
+
+
+@pytest.mark.parametrize(("kinds", "recurses"), [(6, False), (7, True)])
+def test_a_walk_is_written_out_over_so_many_relationships(monkeypatch, kinds, recurses):
+    """One type may lead to another by any number: each is a way of its own, and written out."""
+    monkeypatch.setattr(written_walk, "MOST_TAKEN", 6)
+    columns = {"id": "integer", **{f"r{i}": "integer" for i in range(kinds)}}
+    model = {"Person": (columns, ""), "Pet": ({"id": "integer"}, "")}
+    kept = [
+        RelationshipMapping(f"R{i}", "Person", "Pet", f"r{i}", "id", f"f{i}") for i in range(kinds)
+    ]
+    session = Session(monkeypatch, model, relationships=kept)
+    said = session.sql("MATCH p = (z:Person)-[*1..1]-(g:Pet) RETURN length(p)")
+    assert ("WITH RECURSIVE" in said) is recurses

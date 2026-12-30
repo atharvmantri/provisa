@@ -40,6 +40,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.sql_selection import (
     EDGE_PROPERTIES,
+    MOST_TAKEN,
     MOST_WAYS,
     NODE_VALUE,
     NODE_VALUE_FROM,
@@ -279,6 +280,16 @@ def _ways(rels: "list[RelationshipMapping]", standing: list[set[str]]) -> int:
     return whole
 
 
+def _taken(rels: "list[RelationshipMapping]", standing: list[set[str]]) -> int:
+    """How many relationships a walk is written out over: each of ``rels``, at every hop where
+    ``standing`` says a walk can take it."""
+    return sum(
+        r.source_label in here and r.target_label in there
+        for here, there in zip(standing, standing[1:])
+        for r in rels
+    )
+
+
 def written_walk(
     lm: "CypherLabelMap",
     name: str,
@@ -296,7 +307,7 @@ def written_walk(
     """The walk from ``start`` over ``hops`` to a node of the types ``ends``, of ``least`` to
     ``most`` relationships, as relations named after ``name``; None for one that recurses: of nodes
     of one type to an end its pattern labels (``free``: it does not), or of a label whose nodes a
-    graph session holds in parts, or of more ways than are written out, or from a table with no
+    graph session holds in parts, or of more ways or relationships than are written out, or from a table with no
     registered primary key: the statement joins the walk to its start's row, which the relationship
     guard has nothing to know as the same. One that reaches no end has
     no relation and no ``ends``."""
@@ -321,7 +332,7 @@ def written_walk(
     if most > MOST_WAYS:
         return None
     standing = _standing(rels, start.type_name, ends, least, most)
-    if _ways(rels, standing) > MOST_WAYS:
+    if _ways(rels, standing) > MOST_WAYS or _taken(rels, standing) > MOST_TAKEN:
         return None
     if not known_by_its_key(start):
         return None

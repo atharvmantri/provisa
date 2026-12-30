@@ -70,7 +70,7 @@ from provisa.compiler.name_binding import NameNotBound, bind_written_columns
 from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, model_columns
 from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
-from provisa.compiler.sql_selection import MOST_WAYS, recursing_walk
+from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, recursing_walk
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
@@ -1446,8 +1446,9 @@ def tables_outside_relationships(  # REQ-603
         said = (
             f"A path of a variable number of relationships over nodes of several types is checked "
             f"relationship by relationship where they lead on from one another in at most "
-            f"{MOST_WAYS} ways; one that can in more, or has no greatest number, is refused. Give "
-            f"it fewer relationships, or name the types it may take"
+            f"{MOST_WAYS} ways, over at most {MOST_TAKEN} relationships counted at each hop; one of "
+            f"more, or with no greatest number, is refused. Give it fewer relationships, or name "
+            f"the types it may take"
         )
         violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))
     return violations

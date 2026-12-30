@@ -681,6 +681,10 @@ EDGE_ENDS = frozenset({"__rel_start", "__rel_end"})
 #: nodes of several types is written out for (gql.written_walk): past it, it is one recursion.
 WALK = "_traverse_"
 MOST_WAYS = 500
+#: The most relationships such a walk is written out over, each counted at every hop that may take
+#: it. What a walk costs to check and plan follows them, not its ways: one of 64 is an eighth of
+#: the request timeout (limits.request_timeout), and one of 200 under half of it.
+MOST_TAKEN = 200
 #: The rows a walk's relation is written from, by the name it reads them under.
 WALKED_ROWS = "_at"
 
