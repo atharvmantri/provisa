@@ -335,18 +335,10 @@ _SEMI = "SELECT {1}.* FROM s.ev e {0} JOIN s.zones {1} ON {1}.id = e.id"
             None,
             ["m\t1", "m\t2", "m\t3", "meta1\t71", "meta2\t72", "meta3\t73"],
         ),
-        # The star of a relation a SEMI or ANTI join joins, beside a column of that name or none.
-        (_SEMI.format("LEFT SEMI", "z"), _NOT_SERVED, None, None, _ZONES_ROWS),
+        # The star of a relation a SEMI or ANTI join joins, beside a column of that name.
         (_SEMI.format("LEFT SEMI", "z"), {"z"}, None, None, _ZONES_ROWS),
         (_SEMI.format("LEFT SEMI", "meta"), {"meta"}, None, None, _ZONES_ROWS),
         (_SEMI.format("LEFT ANTI", "meta"), {"meta"}, None, None, []),
-        (
-            "SELECT * FROM s.said v",
-            _NOT_SERVED,
-            _SEMI.format("LEFT SEMI", "z"),
-            None,
-            _ZONES_ROWS,
-        ),
         ("SELECT * FROM s.said v", {"z"}, _SEMI.format("LEFT SEMI", "z"), None, _ZONES_ROWS),
         (
             "SELECT * FROM s.said v",
@@ -414,6 +406,26 @@ async def test_clickhouse_answers_the_star_of_a_relation_named_with_its_schema(
     )
     answer = clickhouse.query(text, "TabSeparated").bytes().decode()
     assert sorted(answer.splitlines()) == ["1\tx\t('a',7)", "2\ty\t('b',8)"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_a_view", [False, True])
+async def test_clickhouse_answers_the_star_of_a_relation_joined_by_semi(
+    monkeypatch, clickhouse, in_a_view
+):
+    """Beside no column of its name."""
+    sql, state = _SEMI.format("LEFT SEMI", "z"), _served(None)
+    if in_a_view:
+        state.view_sql_map = {"s.said": sql}
+        state.tables[2] = _table(_SAID, "said", [_col("id"), _col("kind", "varchar")])
+        sql = "SELECT * FROM s.said v"
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    governed = await _pipeline.govern_statement(sql, "analyst")
+    text = transpile.transpile(
+        lowered_to_physical(governed.tree.copy(), governed.ctx), "clickhouse", generated=False
+    )
+    answer = clickhouse.query(text, "TabSeparated").bytes().decode()
+    assert sorted(answer.splitlines()) == ["1\ta", "2\tb"]
 
 
 _REL = "(SELECT e.id AS id, e.e AS e, e.meta AS meta FROM s.ev AS e)"
