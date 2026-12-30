@@ -19,9 +19,11 @@ is always Python's (tests/unit/test_http_graphql_adapter.py)."""
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -34,12 +36,14 @@ import psutil
 import psycopg
 import pyarrow as pa
 import pytest
+import sqlalchemy as sa
 import sqlglot
 
 from provisa.api import http_sql, kept_reads
 from provisa.api.data import endpoint_dev
 from provisa.api.json_response import dumps
 from provisa.cache.hot_tables import HotTableManager
+from provisa.core import handed_failure
 from provisa.executor.drivers.duckdb_arrow import (
     LOSSLESS_ARROW,
     engine_rows,
@@ -47,8 +51,12 @@ from provisa.executor.drivers.duckdb_arrow import (
 )
 from provisa.executor.json_encoders import _encoders, arrow_batches
 from provisa.executor.result import QueryResult
-from provisa.federation.pg_runtime import _of_one_row, postgres_rows
+from provisa.federation.pg_runtime import PgFederationRuntime, _of_one_row, postgres_rows
+from provisa.pgwire import _pipeline
+from provisa.transpiler.bind_style import PYFORMAT
 from provisa.transpiler.router import CODE_SOURCES, Route
+from provisa.transpiler.server_functions import READS_THE_SERVER, acts_on_its_server
+from provisa.transpiler.transpile import Lowered
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.helpers import stand_in_plan
@@ -58,6 +66,7 @@ from tests.unit import test_http_graphql_adapter as graphql
 from tests.unit.test_duckdb_arrow_rows import _SHAPES, _VALUES
 from tests.unit.test_duckdb_engine_reads_kept import _MORE_VALUES
 from tests.unit.test_http_graphql_adapter import (
+    _AUTH,
     _PYTHONS,
     Answer,
     Records,
@@ -65,8 +74,10 @@ from tests.unit.test_http_graphql_adapter import (
     _query_log,
     _send,
     _set,
+    _signed_in,
     _state,
     _until,
+    _write,
 )
 from tests.unit.test_http_sql_adapter import _ask, _never_kept, _sent
 from tests.unit.test_http_sql_adapter import _stays_kept as _is_kept
@@ -94,6 +105,17 @@ CREATE TABLE public.many (id integer PRIMARY KEY, label text);
 INSERT INTO public.many SELECT i, 'label ' || i FROM generate_series(1, {_ROWS}) i;
 CREATE TABLE public.live_trips AS SELECT id, note, fare, zone_id FROM public.trips;
 CREATE TABLE public.live_zones AS SELECT * FROM public.zones;
+CREATE TABLE public.leaving AS SELECT * FROM public.zones;
+CREATE SEQUENCE public.begun;
+CREATE TABLE public.pace AS SELECT 0.0::float8 AS seconds;
+CREATE FUNCTION public.begins() RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER AS $$
+BEGIN
+    PERFORM nextval('public.begun');
+    PERFORM pg_sleep(seconds) FROM public.pace;
+    RETURN true;
+END $$;
+CREATE VIEW public.live_slow AS
+    SELECT id, note, zone_id FROM public.live_trips WHERE id = 1 AND public.begins();
 """
 _TRIPS = {
     "id": "integer",
@@ -164,8 +186,10 @@ def _role(name: str, **more: Any) -> dict[str, Any]:
 
 
 @contextmanager
-def _launched(postgres: Any, engine: str) -> Iterator[WorkerBoot]:
-    database = f"provisa_kept_sql_on_{engine}"
+def _launched(
+    postgres: Any, engine: str, *, auth: dict[str, Any] | None = None
+) -> Iterator[WorkerBoot]:
+    database = f"provisa_kept_sql_on_{engine}{'' if auth is None else '_secured'}"
     config = _config("127.0.0.1", postgres.port, database)
     sales = config["sources"][0]
     fares = {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"}
@@ -188,6 +212,7 @@ def _launched(postgres: Any, engine: str) -> Iterator[WorkerBoot]:
         engine=engine,
         extra_config={
             "federation_engine": engine,
+            **({} if auth is None else {"auth": auth}),
             "server": {"config_reload_interval": 0.5},
             "sources": [sales, fares, {**fares, "id": "places-pg"}],
             "tables": [
@@ -212,8 +237,19 @@ def _launched(postgres: Any, engine: str) -> Iterator[WorkerBoot]:
                     copied=False,
                 ),
                 _table("places-pg", "live_zones", _ZONES, copied=False),
+                _table("places-pg", "leaving", _ZONES, copied=False),
+                _table(
+                    "fares-pg",
+                    "live_slow",
+                    {"id": "integer", "note": "varchar", "zone_id": "integer"},
+                    copied=False,
+                ),
             ],
-            "relationships": [_zone_of("trips", "zones"), _zone_of("live_trips", "live_zones")],
+            "relationships": [
+                _zone_of("trips", "zones"),
+                _zone_of("live_trips", "live_zones"),
+                _zone_of("live_slow", "live_zones"),
+            ],
             "roles": [_role("masked"), _role("member", session_vars={"zone": "1"})],
             "rls_rules": [
                 *(
@@ -632,6 +668,442 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(on):
         _set(on.boot, limits__request_timeout=None)
 
 
+# -- what a read leaves on its connection, and a read handed to Python ----------------------------
+
+#: A read of no table that takes a session's lock, which its connection's next user would hold.
+_LOCKS = [
+    "SELECT pg_advisory_lock({key}) AS v",
+    "SELECT pg_try_advisory_lock({key}) AS v",
+    "SELECT pg_try_advisory_lock({key}) AS v LIMIT 1",
+    "SELECT count(pg_advisory_lock_shared({key})) AS v",
+    "SELECT count(*) AS n, count(pg_try_advisory_lock({key})) AS v",
+]
+
+
+@pytest.mark.parametrize("number, form", enumerate(_LOCKS), ids=_LOCKS)
+def test_a_lock_a_read_takes_ends_with_its_request(on, postgres, number, form):
+    key = 9300 + number
+    sql = form.format(key=key)
+    pythons = _ask(on.boot, sql, **_PYTHONS)
+    # DuckDB has no such lock.
+    assert (pythons.status == 200) == (on.engine == "pg"), pythons
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+        for _ in range(6):
+            assert _ask(on.boot, sql) == pythons
+            held = conn.execute(
+                "SELECT mode, granted FROM pg_locks WHERE locktype = 'advisory' AND objid = %s",
+                (key,),
+            )
+            assert held.fetchall() == []
+    if on.engine == "pg":
+        others = _ask(on.boot, f"SELECT pg_try_advisory_lock({key}) AS v", role="masked")
+        assert json.loads(others.body)["data"]["sql"] == [{"v": True}]
+
+
+@pytest.mark.parametrize(
+    "sql, acts",
+    [
+        ("SELECT pg_advisory_lock(1)", True),
+        ('SELECT count("pg_advisory_lock"(1))', True),
+        ("SELECT PG_CATALOG.PG_ADVISORY_LOCK(1)", True),
+        ("SELECT * FROM pg_try_advisory_lock(1)", True),
+        ("SELECT a FROM (SELECT pg_advisory_lock(1) AS a) s", True),
+        ("SELECT 'pg_advisory_lock(1)' AS a", False),
+        ("SELECT count(a), lower(b) FROM t GROUP BY b", False),
+    ],
+)
+def test_a_statement_that_acts_on_the_server_is_told_by_what_it_calls(sql, acts):
+    assert acts_on_its_server(sqlglot.parse_one(sql, read="postgres")) is acts
+
+
+@pytest.mark.parametrize("name", sorted(READS_THE_SERVER))
+def test_no_function_that_reads_the_server_is_missed(name):
+    assert acts_on_its_server(sqlglot.parse_one(f"SELECT {name}(a) FROM t", read="postgres"))
+
+
+def test_the_engine_lends_no_connection_to_a_statement_that_acts_on_the_server():
+    runtime = cast("Any", object.__new__(PgFederationRuntime))
+    runtime._dbx_lock, runtime._dbx_relations = threading.Lock(), {}
+
+    def lent(sql: str) -> bool:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        return runtime.lends(Lowered(tree, "postgres").bound(PYFORMAT, ()))
+
+    assert lent("SELECT count(*) FROM t")
+    assert not lent("SELECT count(pg_advisory_lock(1))")
+    assert lent("SELECT a FROM t LIMIT 1")
+    assert not lent("SELECT pg_advisory_lock(1) LIMIT 1")
+
+
+#: Reads the engine makes of a view that counts its readings, and takes ``public.pace`` over each.
+_COUNTED: dict[str, tuple[Any, str, str]] = {
+    "SQL": (
+        _ask,
+        "/data/sql",
+        "SELECT t.id, t.note, z.name FROM sales.live_slow t JOIN sales.live_zones z "
+        "ON t.zone_id = z.id",
+    ),
+    "SQL aggregate": (
+        _ask,
+        "/data/sql",
+        "SELECT count(*) AS n, max(t.note) AS last FROM sales.live_slow t "
+        "JOIN sales.live_zones z ON t.zone_id = z.id",
+    ),
+    "GraphQL aggregate": (
+        graphql._ask,
+        "/data/graphql",
+        '{ live_slow_aggregate(where: {zone: {name: {_eq: "north"}}}) '
+        "{ aggregate { count max { note } } } }",
+    ),
+}
+
+
+def _begun(conn: Any) -> int:
+    """How many times the view was read."""
+    count, called = conn.execute("SELECT last_value, is_called FROM public.begun").fetchone()
+    return count if called else 0
+
+
+@dataclass(frozen=True)
+class _Left:
+    """What became of the request of a client that left."""
+
+    records: list[int]
+    #: How many times its table was read.
+    reads: int
+    #: Seconds after it left: its last record, the end of what the engine ran for it.
+    recorded: float
+    ended: float
+
+
+def _leaves(on: Any, path: str, body: bytes, headers: dict[str, str], running: Any, reads: Any):
+    """A client that leaves while the engine runs its read."""
+    on.records.settled()
+    before = reads()
+    sent = {"X-Provisa-Role": "analyst", "Content-Type": "application/json", **headers}
+    lines = "".join(f"{name}: {value}\r\n" for name, value in sent.items())
+    with _connect(on.boot) as sock:
+        sock.sendall(
+            f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{lines}"
+            f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        _until(running)
+        time.sleep(0.5)
+        assert running()
+    left = time.monotonic()
+    recorded = ended = 0.0
+    count = 0
+    quiet = left
+    # Until neither a statement nor a record is new for two seconds.
+    while time.monotonic() - quiet < 2 or not count:
+        assert time.monotonic() - left < 60, (count, running())
+        if running():
+            ended = 0.0
+            quiet = time.monotonic()
+        elif not ended:
+            ended = time.monotonic() - left
+        rows = on.records.rest()
+        if len(rows) != count:
+            count, quiet = len(rows), time.monotonic()
+            recorded = quiet - left
+        time.sleep(0.05)
+    return _Left(
+        [row["status_code"] for row in on.records.rest()], reads() - before, recorded, ended
+    )
+
+
+def _ends_as_pythons(on: Any, path: str, body: bytes, running: Any, reads: Any) -> None:
+    pythons = _leaves(on, path, body, _PYTHONS, running, reads)
+    for _ in range(3):
+        kept = _leaves(on, path, body, {}, running, reads)
+        print(on.engine, path, "Python", pythons, "kept", kept)
+        assert (kept.records, kept.reads) == (pythons.records, pythons.reads)
+        assert kept.recorded < pythons.recorded + 1.5
+        assert kept.ended < pythons.ended + 1.5
+
+
+@pytest.mark.parametrize("name", _COUNTED)
+def test_a_read_a_client_left_ends_and_is_recorded_as_pythons_is(on, postgres, name):
+    ask, path, text = _COUNTED[name]
+    _query_log(on.boot, True)
+    _stays_kept(on.boot, text, ask=ask)
+    body = _sent(text, None, {}) if path == "/data/sql" else json.dumps({"query": text}).encode()
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+
+        def running() -> bool:
+            asleep = conn.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' "
+                "AND datname = current_database()"
+            )
+            return asleep.fetchone()[0] > 0
+
+        conn.execute("UPDATE public.pace SET seconds = 3")
+        try:
+            _ends_as_pythons(on, path, body, running, lambda: _begun(conn))
+        finally:
+            conn.execute("UPDATE public.pace SET seconds = 0")
+    assert ask(on.boot, text).status == 200
+
+
+def test_a_long_computation_a_client_left_ends_as_pythons_does(on, postgres):
+    """The engine's own work, which no source's wait is in."""
+    _query_log(on.boot, True)
+    _stays_kept(on.boot, _SLOW, [1])
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+
+        def running() -> bool:
+            if on.engine == "duckdb":
+                return _state(on.boot)["duckdb_running"] > 0
+            busy = conn.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' "
+                "AND query LIKE '%40000%' AND pid <> pg_backend_pid()"
+            )
+            return busy.fetchone()[0] > 0
+
+        def reads() -> int:
+            return _state(on.boot)["duckdb_runs"]
+
+        _ends_as_pythons(on, "/data/sql", _sent(_SLOW, [_ROWS], {}), running, reads)
+    assert _ask(on.boot, _SLOW, [1]).status == 200
+
+
+def test_a_read_that_fails_is_run_once(on, postgres):
+    """A cast a row's value fails: the failure is the kept run's, and Python runs it no second time."""
+    sql = (
+        "SELECT CAST(t.note AS integer) AS v FROM sales.live_slow t JOIN sales.live_zones z "
+        "ON t.zone_id = z.id"
+    )
+    _query_log(on.boot, True)
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+        conn.execute("UPDATE public.live_trips SET note = '7' WHERE id = 1")
+        try:
+            _stays_kept(on.boot, sql)
+        finally:
+            conn.execute("UPDATE public.live_trips SET note = 'plain' WHERE id = 1")
+
+        def failed(**headers: str) -> tuple[Any, int, list[int]]:
+            on.records.settled()
+            before = _begun(conn)
+            answer = _ask(on.boot, sql, **headers)
+            return answer, _begun(conn) - before, [r["status_code"] for r in on.records.rest()]
+
+        kept, pythons = failed(), failed(**_PYTHONS)
+    assert kept == pythons
+    assert kept[0].status >= 400
+    assert kept[1] == 1
+
+
+def test_a_failure_a_kept_read_met_is_raised_before_the_engine_is_asked(monkeypatch):
+    """Of either statement a plan the engine runs buffered: whole, and up to a threshold (REQ-1224)."""
+
+    async def ran(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the engine was asked")
+
+    def drained(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the engine was asked")
+
+    monkeypatch.setattr(_pipeline, "engine_statement", lambda plan, engine: None)
+    engine = SimpleNamespace(execute_engine=ran, execute_engine_sync=drained)
+    state = SimpleNamespace(federation_engine=engine)
+    threshold = SimpleNamespace(config=SimpleNamespace(threshold=2))
+
+    async def run(auto_deliver: Any) -> None:
+        handed_failure.bind(0, lambda: ValueError("the kept read's"))
+        plan = stand_in_plan(
+            route=Route.ENGINE,
+            sql="SELECT 1",
+            physical_sql="SELECT 1",
+            physical_tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+            auto_deliver=auto_deliver,
+        )
+        await _pipeline._run_plan_terminal(plan, state)
+
+    for auto_deliver in (None, threshold):
+        with pytest.raises(ValueError, match="the kept read's"):
+            asyncio.run(run(auto_deliver))
+
+
+# -- what ends a kept read ------------------------------------------------------------------------
+
+
+def _admin(boot: WorkerBoot, mutation: str) -> None:
+    with _connect(boot) as sock:
+        answer = _send(
+            sock,
+            "POST",
+            "/admin/graphql",
+            json.dumps({"query": mutation}).encode(),
+            {"X-Provisa-Role": "org_admin"},
+        )
+    said = json.loads(answer.body)
+    assert "errors" not in said, said
+    [result] = said["data"].values()
+    assert result["success"], result
+
+
+def _as_python(on: Any, asked: tuple[Any, ...], *, ask: Any = _ask, **how: Any) -> Answer:
+    """The next answers after a change, each Python's own."""
+    first = ask(on.boot, *asked, **how)
+    pythons = ask(on.boot, *asked, **how, **_PYTHONS)
+    assert first == pythons
+    for _ in range(4):
+        assert ask(on.boot, *asked, **how) == pythons
+    return pythons
+
+
+def _mask_zone_names(boot: WorkerBoot, value: str | None) -> None:
+    engine = sa.create_engine(boot.url, poolclass=sa.pool.NullPool)
+    with engine.connect() as conn:
+        conn.execute(sa.text("SET search_path TO org_default, public"))
+        version = conn.execute(
+            sa.text("SELECT version FROM registered_tables WHERE table_name = 'live_zones'")
+        ).scalar_one()
+    engine.dispose()
+    readers = json.dumps(_ROLES)
+    masks = (
+        "[]"
+        if value is None
+        else '[{to: ["org_admin", "analyst", "member"]}, '
+        f'{{mask: {{type: "constant", value: "{value}"}}}}]'
+    )
+    _admin(
+        boot,
+        'mutation { updateTable(input: {sourceId: "places-pg", domainId: "sales", '
+        f'version: {version}, schemaName: "public", tableName: "live_zones", columns: ['
+        f'{{name: "id", visibleTo: {readers}, dataType: "integer"}}, '
+        f'{{name: "name", visibleTo: {readers}, masks: {masks}, dataType: "varchar"}}]}}) '
+        "{ success message } }",
+    )
+
+
+def test_a_mask_change_ends_a_kept_read(on):
+    rows = (READS["a join read at its sources"][0], None)
+    aggregate = (
+        "SELECT max(z.name) AS last FROM sales.live_trips t JOIN sales.live_zones z "
+        "ON t.zone_id = z.id",
+        None,
+    )
+
+    def seen(value: str | None) -> None:
+        for role in ("masked", "analyst"):
+            names = {
+                row["name"]
+                for row in json.loads(_as_python(on, rows, role=role).body)["data"]["sql"]
+            }
+            [last] = json.loads(_as_python(on, aggregate, role=role).body)["data"]["sql"]
+            hidden = role == "masked" and value is not None
+            assert last["last"] in names
+            assert names == {value} if hidden else value not in names
+
+    def kept() -> None:
+        for asked in (rows, aggregate):
+            for role in ("masked", "analyst"):
+                _stays_kept(on.boot, *asked, role=role)
+
+    try:
+        for value in ("hidden", "other", None):
+            kept()
+            _mask_zone_names(on.boot, value)
+            seen(value)
+    finally:
+        _mask_zone_names(on.boot, None)
+
+
+def _member(boot: WorkerBoot, *, domains: list[str], zone: str) -> None:
+    _admin(
+        boot,
+        'mutation { updateRole(input: {id: "member", description: "Test role.", '
+        f'capabilities: ["query_development"], domainAccess: {json.dumps(domains)}, '
+        f'sessionVars: [{{name: "zone", value: "{zone}"}}]}}) {{ success message }} }}',
+    )
+
+
+def test_a_change_of_a_role_ends_its_kept_reads(on):
+    """Its session's value, its rule's other rows; and its domains, whose tables it reads no more."""
+    ruled = ("SELECT id, zone_id FROM sales.trips ORDER BY id", None)
+    joined = (READS["a join read at its sources"][0], None)
+    try:
+        if on.engine == "pg":  # test_a_sessions_value_is_read_as_python_reads_it
+            _stays_kept(on.boot, *ruled, role="member")
+        _stays_kept(on.boot, *joined, role="member")
+        assert _ids(_as_python(on, ruled, role="member")) == [1, 4]
+        _member(on.boot, domains=["*"], zone="2")
+        assert _ids(_as_python(on, ruled, role="member")) == [2]
+        _stays_kept(on.boot, *joined, role="member")
+        _member(on.boot, domains=[], zone="1")
+        assert _as_python(on, joined, role="member").status >= 400
+    finally:
+        _member(on.boot, domains=["*"], zone="1")
+    assert _ids(_as_python(on, ruled, role="member")) == [1, 4]
+
+
+@pytest.fixture(scope="module", params=["pg", "duckdb"])
+def signed_in(request, postgres):
+    """A server on each engine whose callers sign in."""
+    with _launched(postgres, request.param, auth=_AUTH) as boot:
+        yield SimpleNamespace(engine=request.param, boot=boot)
+
+
+def test_a_change_of_a_roles_members_ends_their_kept_reads(signed_in):
+    """A user taken out of one role and into another: neither reads as before within five seconds,
+    and another member of the first reads on."""
+    boot, asked = signed_in.boot, (READS["every kind of value"][0], None)
+    moved = _signed_in(boot, "moved", "analyst")
+    stays = _signed_in(boot, "stays", "analyst")
+    for who in (moved, stays):
+        _stays_kept(boot, *asked, role="analyst", **who)
+    whole = _ask(boot, *asked, role="analyst", **stays, **_PYTHONS)
+    assert _ids(whole) == [1, 2, 3, 4]
+    _write(boot, "UPDATE user_role_assignments SET role_id = 'masked' WHERE user_id = 'moved'")
+    saved = time.monotonic()
+    while True:
+        began = time.monotonic()
+        if _ask(boot, *asked, role="analyst", **moved).status == 403:
+            break
+        assert began - saved < 5
+    now = _as_python(signed_in, asked, role="masked", **moved)
+    assert _ids(now) == [1, 3, 4]
+    _stays_kept(boot, *asked, role="masked", **moved)
+    assert _ask(boot, *asked, role="masked", **moved) == now
+    assert _ask(boot, *asked, role="analyst", **moved).status == 403
+    assert _as_python(signed_in, asked, role="analyst", **stays) == whole
+
+
+def test_a_table_dropped_ends_its_kept_reads(on, postgres):
+    """At its source, then from the model."""
+    sql = (
+        "SELECT t.id, z.name FROM sales.live_trips t JOIN sales.leaving z "
+        "ON t.zone_id = z.id ORDER BY t.id"
+    )
+    _stays_kept(on.boot, sql)
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+        conn.execute("DROP TABLE public.leaving")
+        assert _as_python(on, (sql, None)).status >= 400
+        conn.execute("CREATE TABLE public.leaving AS SELECT id, upper(name) AS name FROM zones")
+        for statement in source_login.grant_statements("public"):
+            conn.execute(statement)
+    assert b"NORTH" in _as_python(on, (sql, None)).body
+    _stays_kept(on.boot, sql)
+    _admin(
+        on.boot,
+        f"mutation {{ deleteTable(id: {_registered(on.boot, 'leaving')}) {{ success message }} }}",
+    )
+    assert _as_python(on, (sql, None)).status >= 400
+
+
+def _registered(boot: WorkerBoot, table: str) -> int:
+    """The number ``table`` is registered under."""
+    engine = sa.create_engine(boot.url, poolclass=sa.pool.NullPool)
+    with engine.connect() as conn:
+        conn.execute(sa.text("SET search_path TO org_default, public"))
+        number = conn.execute(
+            sa.text("SELECT id FROM registered_tables WHERE table_name = :name"), {"name": table}
+        ).scalar_one()
+    engine.dispose()
+    return number
+
+
 @pytest.mark.parametrize("exact", [True, False], ids=["exact decimals", "decimals as numbers"])
 @pytest.mark.parametrize("shape", _SHAPES)
 @pytest.mark.parametrize("kind", [*_VALUES, *_MORE_VALUES])
@@ -726,6 +1198,7 @@ def test_sql_on_the_engine_is_kept_of_no_table_held_in_memory(monkeypatch, place
         table_ids=[3, 7],
         read_table_ids=None,
         views_expanded=None,
+        physical_tree=sqlglot.parse_one("SELECT a FROM t", read="postgres"),
     )
     state = SimpleNamespace(
         source_types={"s": "postgresql"},

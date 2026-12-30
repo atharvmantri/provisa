@@ -15,19 +15,23 @@ file, a large object, a setting or another session, acts on the server, or chang
 is called on, does what no table rule sees, as the login the statement runs under: a source's own,
 or the engine's.
 
-Two readers:
+Three readers:
 
 * the meta path (``metadata_functions``, ``pgwire.catalog``) writes a form for each function a
   catalog answers and refuses :data:`READS_THE_SERVER`, those with no form, by name;
 * the validator (``compiler.sql_validator``) refuses :func:`refused_in_a_governed_statement` in
-  a governed statement, on every surface, before it is routed.
+  a governed statement, on every surface, before it is routed;
+* the engine's reads (``federation.pg_runtime``, ``api.kept_reads``) neither lend a connection to
+  nor keep a statement that calls one (:func:`acts_on_its_server`).
 
-This module imports nothing of the product, so both may read it.
+This module imports nothing of the product, so each may read it.
 """
 
-# Requirements: REQ-001, REQ-2190
+# Requirements: REQ-001, REQ-2190, REQ-2404
 
 from __future__ import annotations
+
+import sqlglot.expressions as exp
 
 #: A function that would read the server, with no form on the meta path: refused by name, never
 #: run on the control plane. These run SQL they are given, or read what a server keeps, on the
@@ -275,3 +279,13 @@ def refused_in_a_governed_statement(name: str, names_a_table: bool) -> str | Non
     if called in ACTS_ON_THE_SERVER or called.startswith(ACTING_PREFIXES):
         return "server"
     return None
+
+
+def acts_on_its_server(tree: exp.Expr) -> bool:  # REQ-2404
+    """Whether the statement ``tree`` calls a function that reads or acts on its server. What one
+    leaves on the session it is called on (an advisory lock) lasts until the session is wiped,
+    which a connection lent to the compiled adapter is not between its reads."""
+    return any(
+        refused_in_a_governed_statement(call.name, names_a_table=True) == "server"
+        for call in tree.find_all(exp.Anonymous)
+    )
