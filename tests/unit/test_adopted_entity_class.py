@@ -31,6 +31,7 @@ from provisa.core.schema_org import (
 )
 from provisa.entities import declared, golden, groundings, store
 from tests.unit.test_entity_owned_properties import _conn, _ground, _table, _term
+from tests.unit.test_library_tags_stay_with_their_environment import envs  # noqa: F401
 
 NAMES = ["customer", "golden_records", "vendor"]
 
@@ -401,3 +402,80 @@ async def test_its_class_is_the_systems_after_a_configuration_is_written_and_loa
         assert await _class(conn, view) == party
         await table_repo.delete(conn, view)
         assert await _class(conn, view) is None
+
+
+# --- a view an environment load retires -----------------------------------------------------------
+
+
+async def _tree(db, env: str | None) -> dict:
+    from provisa.core.env_project import project
+    from provisa.core.environments import org_schema
+    from tests.unit.test_library_tags_stay_with_their_environment import ORG
+
+    async with db.acquire() as conn:
+        return await project(conn, org_schema(ORG, env))
+
+
+def _allowed(_where) -> None:
+    """The right to materialize views, held."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["merge", "deploy"])
+async def test_a_view_an_environment_load_retires_leaves_its_class(envs, how):  # noqa: F811
+    """REQ-2248: a load retires the view its tree lacks, as deleting it does; REQ-2281: with no
+    adopted view the term is a Concept again, and of its Class once an undo brings the view back."""
+    from provisa.core import env_merge
+    from provisa.core.env_deploy import deploy_tree
+    from tests.unit.test_library_tags_stay_with_their_environment import DEV, ORG
+
+    prod, dev = envs
+    async with prod.acquire() as conn:
+        await _party(conn)
+    await env_merge.merge_model(prod, ORG, None, DEV, removals=True)
+    async with dev.acquire() as conn:
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        party = entity["term_id"]
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        assert await _class(conn, view) == party
+        held = await _refs(conn, view)
+    with_view = await _tree(dev, DEV)
+
+    if how == "merge":
+        await env_merge.merge_model(prod, ORG, None, DEV, removals=True)
+    else:
+        await deploy_tree(dev, ORG, DEV, await _tree(prod, None), ref="test")
+    async with dev.acquire() as conn:
+        retired = await conn.execute_core(
+            select(registered_tables.c.retired).where(registered_tables.c.id == view)
+        )
+        assert retired.scalar_one() is True
+        assert await _class(conn, view) is None
+        assert party not in (await _refs(conn, view)).values()
+        assert await _is_concept(conn, party)
+
+    await deploy_tree(dev, ORG, DEV, with_view, ref="undo", view_right=_allowed)
+    async with dev.acquire() as conn:
+        assert await _class(conn, view) == party
+        assert await _refs(conn, view) == held
+
+
+@pytest.mark.asyncio
+async def test_a_view_an_environment_load_keeps_keeps_its_class(envs):  # noqa: F811
+    from provisa.core import env_merge
+    from tests.unit.test_library_tags_stay_with_their_environment import DEV, ORG
+
+    prod, dev = envs
+    async with prod.acquire() as conn:
+        await _party(conn)
+    await env_merge.merge_model(prod, ORG, None, DEV, removals=True)
+    async with dev.acquire() as conn:
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        party = await _class(conn, view)
+        assert party is not None
+    before = await _tree(dev, DEV)
+    await env_merge.merge_model(prod, ORG, None, DEV, removals=False)
+    async with dev.acquire() as conn:
+        assert await _class(conn, view) == party
+    assert await _tree(dev, DEV) == before
