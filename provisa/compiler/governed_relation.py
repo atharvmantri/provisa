@@ -37,6 +37,8 @@ from provisa.compiler.cte_utils import (
     relation_name,
     relations_around,
     relations_given,
+    relations_of,
+    shown_to,
 )
 from provisa.core.domain_policy import reserved_name, trusted_mark
 
@@ -435,6 +437,30 @@ def _shown_to(column: exp.Column, known: dict[tuple[int, str], _Shown]) -> _Show
     return known[place]
 
 
+def _joined_unshown(column: exp.Column) -> list[exp.Expr]:
+    """The relations of the statements around ``column`` that it may read no column of, for the join
+    that joins them gives none (SEMI, ANTI): not those beside a derived table it stands in, nor
+    those of a statement whose WITH it stands in."""
+    apart = _apart_from(column)
+    found: list[exp.Expr] = []
+    below: exp.Expr = column
+    node = column.parent
+    while node is not None:
+        if not isinstance(below, exp.With) and id(node) not in apart:
+            found += [item for item in relations_of(node) if not shown_to(item, column)]
+        below, node = node, node.parent
+    return found
+
+
+def _starred_by(item: exp.Expr, names: list[str]) -> bool:
+    """Whether ``names`` before a ``*`` may be the relation ``item``: its name, alone or, for a table
+    not governed yet, after its schema's. Governance writes the star of a view's relation out by
+    the last name before it (``stage2._expand_stars``), and the prune after it reads what it wrote."""
+    return relation_name(item).lower() == names[-1] and (
+        len(names) == 1 or isinstance(item, exp.Table)
+    )
+
+
 def _held(item: exp.Expr) -> list[exp.Expr]:
     """``item``, and the relations inside it where it is a join in parentheses under a name."""
     if not isinstance(item, exp.Subquery) or not is_a_group(item.this):
@@ -485,10 +511,20 @@ class StatementReads:
         settles it: a name that a relation ``column`` may read goes by is that relation, as
         PostgreSQL reads it (``e.id``, and ``s.e.id`` by its schema), and what follows it is a
         column of it, with a field where more follows (``e.c.f``). Where none goes by any of the
-        names, the first is a column of a relation it may read (``c.f``, ``c.*``)."""
+        names, the first is a column of a relation it may read (``c.f``, ``c.*``).
+
+        ``r.*`` is the star of a relation ``r`` joined by SEMI or ANTI too, which ClickHouse
+        answers. ``s.r.*`` over a table ``r`` not governed yet is counted as both: a field's, and
+        the star of ``r`` after its schema's name (:func:`_starred_by`)."""
         shown = _shown_to(column, known)
         names = [_folded(part).lower() for part in column.parts[:-1]]
         at = next((i for i, name in enumerate(names) if name in shown.named), None)
+        starred = isinstance(column.this, exp.Star) and any(
+            _starred_by(item, names)
+            for item in shown.named.get(names[-1]) or _joined_unshown(column)
+        )
+        if at is None and starred and len(names) == 1:
+            return False
         if at is None:
             of, read = shown.every, names[0]
         elif at + 1 < len(names):
@@ -498,7 +534,7 @@ class StatementReads:
         for relation in (held for item in of for held in _held(item)):
             key = (id(relation), read)
             self.fields[key] = self.fields.get(key, 0) + sign
-        return at is not None or names[0] not in shown.beside
+        return not starred and (at is not None or names[0] not in shown.beside)
 
 
 def names_read_of(

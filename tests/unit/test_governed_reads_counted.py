@@ -295,6 +295,8 @@ def structs_with_an_id():
 
 _EVERY_ID = ["1", "2", "3"]
 _NOT_SERVED: set[str] = set()
+_ZONES_ROWS = ["1\ta", "2\tb", "3\tc"]
+_SEMI = "SELECT {1}.* FROM s.ev e {0} JOIN s.zones {1} ON {1}.id = e.id"
 
 
 @pytest.mark.asyncio
@@ -333,6 +335,27 @@ _NOT_SERVED: set[str] = set()
             None,
             ["m\t1", "m\t2", "m\t3", "meta1\t71", "meta2\t72", "meta3\t73"],
         ),
+        # The star of a relation a SEMI or ANTI join joins, beside a column of that name or none.
+        (_SEMI.format("LEFT SEMI", "z"), _NOT_SERVED, None, None, _ZONES_ROWS),
+        (_SEMI.format("LEFT SEMI", "z"), {"z"}, None, None, _ZONES_ROWS),
+        (_SEMI.format("LEFT SEMI", "meta"), {"meta"}, None, None, _ZONES_ROWS),
+        (_SEMI.format("LEFT ANTI", "meta"), {"meta"}, None, None, []),
+        (
+            "SELECT * FROM s.said v",
+            _NOT_SERVED,
+            _SEMI.format("LEFT SEMI", "z"),
+            None,
+            _ZONES_ROWS,
+        ),
+        ("SELECT * FROM s.said v", {"z"}, _SEMI.format("LEFT SEMI", "z"), None, _ZONES_ROWS),
+        (
+            "SELECT * FROM s.said v",
+            {"meta"},
+            _SEMI.format("LEFT SEMI", "meta"),
+            None,
+            _ZONES_ROWS,
+        ),
+        ("SELECT * FROM s.said v", {"meta"}, _SEMI.format("LEFT ANTI", "meta"), None, []),
     ],
 )
 async def test_clickhouse_reads_the_relation_an_alias_names(
@@ -345,6 +368,52 @@ async def test_clickhouse_reads_the_relation_an_alias_names(
     )
     answer = structs_with_an_id.query(text, "TabSeparated").bytes().decode()
     assert sorted(answer.splitlines()) == rows
+
+
+#: ``s`` before ``e.*`` is the schema of ``e``'s table, though a relation goes by the name too.
+_SCHEMA_NAMED = "SELECT s.e.* FROM s.ev e JOIN s.zones s ON s.id = e.id"
+
+
+def _schema_named(rule: str | None = None):
+    state = _served(rule)
+    state.view_sql_map = {"s.said": _SCHEMA_NAMED}
+    state.tables[2] = _table(
+        _SAID, "said", [_col("id"), _col("note", "varchar"), _col("meta", "json")]
+    )
+    return state
+
+
+@pytest.mark.asyncio
+async def test_duckdb_answers_the_star_of_a_relation_named_with_its_schema(monkeypatch):
+    monkeypatch.setattr(app_mod, "state", _schema_named(), raising=False)
+    text = await _for_duckdb("SELECT * FROM s.said v")
+    rows = [(1, "x", {"k": "a", "n": 7}), (2, "y", {"k": "b", "n": 8})]
+    assert _on_duckdb(text) == rows
+    assert _on_duckdb(_over_http(text)) == rows
+
+
+@pytest.mark.asyncio
+async def test_postgres_answers_the_star_of_a_relation_named_with_its_schema(monkeypatch):
+    monkeypatch.setattr(app_mod, "state", _schema_named(), raising=False)
+    governed = await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
+    text = transpile.transpile(
+        lowered_to_physical(governed.tree.copy(), governed.ctx), "postgres", generated=False
+    )
+    (relation,) = (r for r in relations(sqlglot.parse_one(text, read="postgres")) if r.alias == "e")
+    assert list(relation.columns) == ["id", "note", "meta"]
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_answers_the_star_of_a_relation_named_with_its_schema(
+    monkeypatch, clickhouse
+):
+    monkeypatch.setattr(app_mod, "state", _schema_named(), raising=False)
+    governed = await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
+    text = transpile.transpile(
+        lowered_to_physical(governed.tree.copy(), governed.ctx), "clickhouse", generated=False
+    )
+    answer = clickhouse.query(text, "TabSeparated").bytes().decode()
+    assert sorted(answer.splitlines()) == ["1\tx\t('a',7)", "2\ty\t('b',8)"]
 
 
 _REL = "(SELECT e.id AS id, e.e AS e, e.meta AS meta FROM s.ev AS e)"
@@ -380,6 +449,20 @@ _REL = "(SELECT e.id AS id, e.e AS e, e.meta AS meta FROM s.ev AS e)"
         (f"SELECT e.id FROM {_REL} AS e UNION ALL SELECT e.* FROM b", {"id"}),
         (f"SELECT b.e.*, e.id FROM {_REL} AS e JOIN b ON true", {"id"}),
         (f"WITH q AS (SELECT meta.k FROM b) SELECT e.id FROM {_REL} AS e", {"id"}),
+        # A relation a SEMI join joins goes by its name before a star, where the star stands in
+        # the statement it is joined in, and in no other.
+        (f"SELECT meta.* FROM {_REL} AS e SEMI JOIN zones AS meta ON meta.id = e.id", {"id"}),
+        (f"SELECT e.* FROM zones AS z SEMI JOIN {_REL} AS e ON z.id = e.id", None),
+        (
+            f"SELECT 1 FROM b SEMI JOIN zones AS meta ON true, (SELECT meta.* FROM {_REL} AS e) q",
+            {"meta"},
+        ),
+        (
+            f"WITH q AS (SELECT meta.* FROM {_REL} AS e) "
+            "SELECT 1 FROM q SEMI JOIN zones AS meta ON true",
+            {"meta"},
+        ),
+        (f"SELECT meta.k.* FROM {_REL} AS e SEMI JOIN zones AS k ON true", {"meta"}),
         (f"SELECT meta.k FROM ({_REL} AS e JOIN zones AS z ON true) AS g", {"meta"}),
     ],
 )
@@ -487,6 +570,23 @@ def test_a_field_is_read_before_the_relation_takes_its_tables_place():
     assert table is not None
     named = names_read_of(table, "e", ["id", "meta"], StatementReads(tree))
     assert named is not None and "meta" in named and "id" not in named
+
+
+@pytest.mark.parametrize(
+    ("sql", "every"),
+    [
+        ("SELECT s.e.* FROM s.ev AS e JOIN s.zones AS s ON true", True),
+        ("SELECT S.E.* FROM s.ev AS e JOIN s.zones AS s ON true", True),
+        ("SELECT e.* FROM s.zones AS z SEMI JOIN s.ev AS e ON true", True),
+        ("SELECT meta.e.* FROM s.ev AS e", True),
+        ("SELECT meta.* FROM s.ev AS e SEMI JOIN s.zones AS meta ON true", False),
+    ],
+)
+def test_the_star_of_a_table_is_read_before_its_relation_takes_its_place(sql, every):
+    tree = sqlglot.parse_one(sql, read="postgres" if "SEMI" not in sql else "duckdb")
+    table = next(t for t in tree.find_all(exp.Table) if t.name == "ev")
+    named = names_read_of(table, "e", ["id", "meta"], StatementReads(tree))
+    assert named is None if every else named == set()
 
 
 def test_a_level_below_keeps_the_column_a_rule_reads_a_field_of():
