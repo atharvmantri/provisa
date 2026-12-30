@@ -36,7 +36,11 @@ OTHER = "SELECT id, email, amount FROM sales.invoices WHERE amount > 1"
 GOLDEN = {"entity": "party", "made_by": "ana", "made_at": "2026-12-29T10:00:00+00:00"}
 
 GENERATED = [
-    ({"golden_record": GOLDEN, "materialize": True}, "entity", {"entity": "party"}),
+    (
+        {"golden_record": GOLDEN, "materialize": True, "cache_ttl": 300},
+        "entity",
+        {"entity": "party"},
+    ),
     ({"generated_kind": "entity_hub"}, "entities", {}),
     ({"generated_kind": "entity_links"}, "entities", {}),
     ({"generated_kind": "library_documents"}, "library", {}),
@@ -107,3 +111,31 @@ async def test_a_view_of_ones_own_may_be_deployed(editor):  # noqa: F811
 
     await _store(editor, {"view_sql": SQL})
     assert deploy_refusal(await _row(editor)) is None
+
+
+@pytest.mark.parametrize("stored, kind, named", GENERATED)
+async def test_the_update_view_command_is_refused_alike(editor, monkeypatch, stored, kind, named):  # noqa: F811
+    from provisa.api import view_commands
+    from provisa.api.errors import ApiError
+    from provisa.api.mcp.table_edit import editor_input, read_table
+
+    await _store(editor, {"view_sql": SQL, **stored})
+    before = await _row(editor)
+    info = _info("table_editor")
+    request = info.context["request"]
+
+    async def _caller(_state: Any, _role: str) -> Any:
+        return request, info
+
+    async def _stored_view(_request: Any, _name: str) -> Any:
+        table_id = editor.ids["orders"]
+        return table_id, editor_input(request, await read_table(table_id))
+
+    monkeypatch.setattr(view_commands, "_caller", _caller)
+    monkeypatch.setattr(view_commands, "_stored_view", _stored_view)
+    given = {"name": "orders", "domain": None, "sql": OTHER, "description": None, "columns": None}
+    with pytest.raises(ApiError) as refused:
+        await view_commands.update_view(given, None, "table_editor")
+    assert refused.value.params["reason_code"] == f"schema.view_sql_from_{kind}"
+    assert refused.value.params["reason"] == {"view": "orders", **named}
+    assert await _row(editor) == before
