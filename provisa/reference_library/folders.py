@@ -102,6 +102,7 @@ class CollectionRow:
     scan_report: dict | None
     depth: int = 0
     follow_schemes: tuple[str, ...] = ()
+    follow_hosts: tuple[str, ...] = ()
     follow_host_pattern: str | None = None
     sign_in: dict | None = None
     documents: int = 0
@@ -113,7 +114,14 @@ class CollectionRow:
 
     def follow(self, start: str) -> readers.Follow:
         """Which links the crawl follows, from ``start``, the address it reads: none set is the
-        scheme and the host of ``start`` (an ``s3a://`` one's scheme is ``s3``)."""
+        scheme and the host of ``start`` (an ``s3a://`` one's scheme is ``s3``). A crawl that follows
+        links and still holds a list of hosts is refused: read as an expression, a host's dots would
+        match any character, and read as none its links would go elsewhere than it was told."""
+        if self.depth > 0 and self.follow_hosts and self.follow_host_pattern is None:
+            raise library.LibraryRefused(
+                f"its allowed hosts are a list ({', '.join(self.follow_hosts)}), and are now one "
+                f"regular expression; remove it and add it again with one"
+            )
         scheme = readers.scheme_of(start)
         host = readers.host_of(start)
         return readers.Follow(
@@ -143,6 +151,7 @@ _COLUMNS = (
     collections_t.c.scan_report,
     collections_t.c.depth,
     collections_t.c.follow_schemes,
+    collections_t.c.follow_hosts,
     collections_t.c.follow_host_pattern,
     collections_t.c.sign_in,
 )

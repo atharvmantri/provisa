@@ -3539,6 +3539,9 @@ reference_collections = Table(
     # (a files source's fields: database, username, password, mapping), secret references only.
     Column("depth", Integer, nullable=False, server_default="0"),
     Column("follow_schemes", JSON, nullable=False, default=list, server_default="[]"),
+    # The list of hosts a crawl was given before it took an expression: only read, so that such a crawl
+    # says it must be added again (folders.CollectionRow.follow).
+    Column("follow_hosts", JSON, nullable=False, default=list, server_default="[]"),
     Column("follow_host_pattern", Text, nullable=True),
     Column("sign_in", JSON(none_as_null=True), nullable=True),
     Column("tenant_id", Uuid),

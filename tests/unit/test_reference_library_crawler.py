@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
 from provisa.api.admin import reference_library_router as router
 from provisa.api.admin import term_finding_router
@@ -582,6 +582,51 @@ async def test_the_api_crawls_a_uri_with_no_files_source(api, tmp_path):
         "more/b.md",
         "pages/a.md",
     ]
+
+
+async def test_a_crawl_is_read_back_with_the_expression_it_was_given(api, db, tmp_path):
+    pattern = r"wiki\.example\.com|acme\.org"
+    added = await router.add_collection(
+        {
+            "kind": "folder",
+            "uri": f"file://{tmp_path}",
+            "depth": 1,
+            "follow_host_pattern": pattern,
+            "domains": ["sales"],
+        },
+        _request(),
+    )
+    assert added["follow_host_pattern"] == pattern
+    async with db.acquire() as conn:
+        held = await folders.collection(conn, added["id"])
+    assert held.follow(f"file://{tmp_path}").hosts == pattern
+
+
+@pytest.mark.parametrize(("depth", "status"), [(1, "failed"), (0, "ready")])
+async def test_a_crawl_that_holds_a_list_of_hosts_says_to_add_it_again(
+    api, db, tmp_path, depth, status
+):
+    (tmp_path / "index.md").write_text("# Index\n")
+    added = await router.add_collection(
+        {"kind": "folder", "uri": f"file://{tmp_path}", "depth": depth, "domains": ["sales"]},
+        _request(),
+    )
+    await _ran()
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(folders.collections_t)
+            .where(folders.collections_t.c.id == added["id"])
+            .values(follow_hosts=["docs.acme.com", "acme.org"])
+        )
+    await router.rescan_collection(added["id"], _request())
+    await _ran()
+    detail = await router.get_collection(added["id"], _request())
+    assert detail["scan_status"] == status, detail["scan_error"]
+    if status == "failed":
+        assert "a list (docs.acme.com, acme.org)" in detail["scan_error"]
+        assert "add it again" in detail["scan_error"]
+    # What it had read stays.
+    assert [d["member_path"] for d in detail["document_list"]] == ["index.md"]
 
 
 async def test_a_crawl_s_drive_signs_in_with_its_own_secret_references(api, db, monkeypatch):
