@@ -297,6 +297,16 @@ def test_every_version_answers_the_clients_address(port, version, transport):
         assert asked == (msg.SUCCESS, _table("graph.example:7000", db="neo4j"))
 
 
+def test_the_address_is_the_connections_whoever_signs_in_on_it(port):
+    """A driver signs another user in with LOGOFF and LOGON, sending no second HELLO."""
+    with _signed_in(port, {"address": "graph.example:7000"}) as client:
+        assert client.ask(msg.LOGOFF)[0] == msg.SUCCESS
+        other = {"scheme": "basic", "principal": "auditor", "credentials": ""}
+        assert client.ask(msg.LOGON, other)[0] == msg.SUCCESS
+        asked = client.ask(msg.ROUTE, {}, [], {})
+        assert asked == (msg.SUCCESS, _table("graph.example:7000", db="neo4j"))
+
+
 def test_a_multi_tenant_home_database_is_left_unnamed(port, state):
     """There ``neo4j`` names no org and a RUN naming it is refused (REQ-1235); a driver told no
     name goes on naming none, as it does on bolt://."""
