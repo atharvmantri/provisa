@@ -285,6 +285,8 @@ OWN_RELATIONS = frozenset(
         "target",  # a write's target while a row rule is bound to it (write_admission)
         "rule",  # a row rule's own relation in a write, numbered (write_admission)
         "listed",  # a table a row rule names the columns of, numbered (rule_column_lists)
+        "position",  # which of a frame's keys a row is, beside the key columns (store_connection)
+        "value",  # a value a join asked for, compared with the table's column (store_connection)
     )
 )
 
