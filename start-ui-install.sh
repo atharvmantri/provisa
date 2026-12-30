@@ -209,9 +209,8 @@ is_exfat() {
   esac
 }
 
-# Singleton: a second copy of this script from this checkout would share its ports, its logs and
-# ~/.provisa-server-version, and each instance's version watcher cross-triggers backend restarts in
-# the others (restart storm). End any previous instance and everything it started (backend + UI +
+# Singleton: a second copy of this script from this checkout would share its ports and its logs, and
+# each one's restarts would end the other's servers. End any previous instance and everything it started (backend + UI +
 # watchers) before starting. Another checkout's instance is left running: if it holds a port this
 # start needs, the port check below names it.
 for _other in $(own_launchers); do
@@ -976,7 +975,7 @@ start_backend() {
 restart_backend() {
   echo ""
   echo "Restarting backend (Ctrl-R)..."
-  own_end_tree "$BACKEND_PID"
+  own_end_recorded backend
   wait "$BACKEND_PID" 2>/dev/null || true
   if ! own_free_port "$PROVISA_API_PORT" "the backend's, PROVISA_API_PORT"; then
     echo "Backend not restarted: free the port, then press Ctrl-R again."
@@ -1115,7 +1114,7 @@ wait_for_ui() {
 restart_ui() {
   echo ""
   echo "Restarting UI with clean Vite cache (Ctrl-U)..."
-  own_end_tree "$UI_PID"
+  own_end_recorded ui
   wait "$UI_PID" 2>/dev/null || true
   if ! own_free_port "$PROVISA_UI_PORT" "the UI's, PROVISA_UI_PORT"; then
     echo "UI not restarted: free the port, then press Ctrl-U again."
@@ -1231,7 +1230,9 @@ fi
 # Watch ~/.provisa-server-version for mtime changes and send USR1 to restart backend.
 # Developer workflow: `touch ~/.provisa-server-version` after editing Python files on T9.
 _VERSION_FILE="${HOME}/.provisa-server-version"
-touch "$_VERSION_FILE" 2>/dev/null || true
+# Made once, never touched by a start: every checkout's watcher reads it, and a new mtime restarts
+# their backends.
+[ -e "$_VERSION_FILE" ] || touch "$_VERSION_FILE"
 # mtime lookup MUST be portable: `stat -f %m` is BSD/macOS. On Linux `stat -f` means
 # --file-system and prints filesystem info (Free/Available block counts) that fluctuate under any
 # disk activity — so on Linux it "changed" every poll and USR1-restarted the backend every 2s

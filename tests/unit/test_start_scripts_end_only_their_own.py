@@ -389,6 +389,44 @@ def test_a_record_naming_another_process_ends_nothing(machine, same_start_time):
     assert other.poll() is None
 
 
+def test_a_start_does_not_restart_another_checkouts_backend(machine):
+    """Every checkout's launcher restarts its backend when ~/.provisa-server-version changes."""
+    version = machine.tmp / "home" / ".provisa-server-version"
+    version.touch()
+    os.utime(version, (1_000_000, 1_000_000))
+    launcher = machine.launch_ready()
+    # The watcher starts after the file is seen to: a restart it asks for shows it ran.
+    before = _listeners(machine.api)
+    time.sleep(1)
+    assert version.stat().st_mtime == 1_000_000
+    version.touch()
+    _until(lambda: _listeners(machine.api) - before != set(), "the touched file restarts it")
+    assert launcher.poll() is None
+
+
+def test_a_restart_after_the_servers_were_stopped_ends_no_process_that_took_their_pid(machine):
+    """The stop script ends the servers and their records and leaves the launcher: a restart it is
+    then asked for finds no record, so it signals nothing, and starts a new backend."""
+    launcher = machine.launch_ready()
+    assert machine.run(f"exec {machine.checkout / _STOP}").returncode == 0
+    os.kill(launcher.pid, signal.SIGUSR1)
+    _until(lambda: _answers(machine.api), "the backend is started again")
+    text = (_REPO / "start-ui-install.sh").read_text()
+    assert not re.search(r'own_end_tree "\$(BACKEND|UI)_PID"', text)
+
+
+def test_ending_one_recorded_server_leaves_the_others(machine):
+    machine.launch_ready()
+    done = machine.run(
+        f'set -euo pipefail; OWN_CHECKOUT="{machine.checkout}"; . "{machine.checkout / _LIBRARY}"; '
+        'own_end_recorded backend; ls "$OWN_RECORDS"'
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["ui.pid"]
+    _until(lambda: not _answers(machine.api), "the backend ended", 10)
+    assert _answers(machine.ui)
+
+
 def _kill_stale_instance(machine: Machine) -> str:
     text = (_REPO / _ORCHESTRATE).read_text()
     begin = text.index("kill_stale_instance() {\n")

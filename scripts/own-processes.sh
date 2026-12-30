@@ -40,9 +40,16 @@ own_is_ours() {
   esac
 }
 
-# A process's start time, the same text whatever the caller's locale and time zone.
+# A process's start time, the same text at every call; nothing when it is gone. On Linux the
+# kernel's own count (field 22 of /proc/PID/stat; the name before it may hold spaces), since ps
+# derives a date from it that can differ by a second between calls. On macOS ps's date, whatever the
+# caller's locale and time zone.
 _own_started() {
-  LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null || true
+  if [ -d /proc/self ]; then
+    sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20 || true
+  else
+    LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null || true
+  fi
 }
 
 # SIGKILL a process and everything under it, except this script: the backend launches
@@ -70,11 +77,12 @@ own_record() {
   printf '%s\n%s\n' "$2" "$(_own_started "$2")" >"$OWN_RECORDS/$1.pid"
 }
 
-# End every server a start of this checkout recorded, and forget the records. A record whose pid is
-# gone, or now belongs to another process, ends nothing.
+# own_end_recorded [name]: end the server a start of this checkout recorded under the name, or every
+# recorded one, and forget the record. A record whose pid is gone, or now belongs to another
+# process, ends nothing.
 own_end_recorded() {
   local file pid started
-  for file in "$OWN_RECORDS"/*.pid; do
+  for file in "$OWN_RECORDS"/${1:-*}.pid; do
     [ -f "$file" ] || continue
     pid="$(sed -n 1p "$file")"
     started="$(sed -n 2p "$file")"
