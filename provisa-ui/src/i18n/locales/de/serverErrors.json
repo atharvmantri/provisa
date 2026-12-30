@@ -14,11 +14,12 @@
       "webhook_not_found": "Webhook '{{name}}' nicht gefunden",
       "written_table_not_registered": "'{{table}}' ist keine registrierte Tabelle der Quelle '{{source_id}}'",
       "function_exists": "Die Funktion '{{name}}' existiert bereits",
-      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
       "webhook_exists": "Der Webhook '{{name}}' existiert bereits",
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
-      "system_command_not_found": "'{{name}}' ist kein Systembefehl"
+      "system_command_not_found": "'{{name}}' ist kein Systembefehl",
+      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
+      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt"
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
@@ -218,7 +219,10 @@
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
+      "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}"
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",
@@ -228,7 +232,8 @@
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
       "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich.",
-      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken."
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken.",
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "Die Umgebung startet. Sie ist in etwa fünf Minuten bereit.",
@@ -332,7 +337,9 @@
       "view_not_permitted": "Keine Berechtigung, diese Organisation anzuzeigen",
       "org_id_sandbox_prefix": "Org-IDs, die mit {{prefix}} beginnen, sind für Demo-Sandboxes reserviert.",
       "no_suspension": "Keine solche Sperre in dieser Organisation",
-      "suspension_target": "Nennen Sie genau eine aufzuhebende Sperre: ein Token oder eine Person"
+      "suspension_target": "Nennen Sie genau eine aufzuhebende Sperre: ein Token oder eine Person",
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt; eine Änderung an der Organisation braucht eines, das für prod ausgestellt wurde.",
+      "member_by_invitation": "Hier kann nur ein Mitglied Ihrer Organisation ausgewählt werden. Laden Sie die Person zuerst ein, beizutreten."
     },
     "platform": {
       "control_plane_role_required": "Ein Plattformadministrator ist erforderlich.",
@@ -627,7 +634,17 @@
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
       "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
-      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}"
+      "trigger_agent_required": "Trigger {{trigger}}: Ein Agent-Trigger nennt den Agenten, den er startet",
+      "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen",
+      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
+      "view_sql_from_entity": "Das SQL der Sicht '{{view}}' wird aus der Entität '{{entity}}' erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_entities": "Das SQL der Sicht '{{view}}' wird aus den Entitäten der Organisation erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
+      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
+      "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
+      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -718,7 +735,8 @@
       "no_fields_to_update": "Keine Felder zu aktualisieren",
       "self_role_change": "Ein Benutzer kann seine eigene Rolle nicht ändern. Bitten Sie einen anderen Administrator.",
       "user_not_found": "Benutzer nicht gefunden",
-      "username_taken": "Der Benutzer '{{username}}' existiert bereits"
+      "username_taken": "Der Benutzer '{{username}}' existiert bereits",
+      "account_beyond_org": "Dieses Konto gehört auch zu einer anderen Organisation oder besitzt ein Plattformrecht. Nur die Person selbst oder ein Plattformadministrator kann es ändern; Sie können es aus Ihrer Organisation entfernen."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -752,6 +770,8 @@
       "undefined_variable_property": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestion}}? {{owner}} ist an :{{label}} gebunden, das eine Eigenschaft {{variable}} hat.",
       "undefined_variable_properties": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestions}}? Jede ist an ein Label mit einer Eigenschaft {{variable}} gebunden.",
       "non_finite_number": "Die Antwort enthält eine Zahl, die JSON nicht darstellen kann: {{column}} ist {{value}}.",
+      "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
+      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
       "try_cast_needs_postgres_16": "toInteger, toFloat und toBoolean für einen Wert, der sich möglicherweise nicht umwandeln lässt, erfordern auf dieser Engine PostgreSQL 16 oder neuer.",
       "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",
       "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht."
@@ -893,7 +913,7 @@
         "tag_wrong_kind": "Dieser Begriff trägt Tags ({{tags}}), die nur eine Eigenschaft an ihre Spalten weitergibt; er ist eine {{role}}.",
         "retirement_blocked": "Dieser Begriff sollte am {{retire_on}} ausgemustert werden, hat aber noch Daten. Mustern Sie ihn mit einem Nachfolger aus, der sie übernimmt.",
         "no_data": "Dieses Entwurfskonzept ist mit keinem Begriff verbunden, der Daten enthält.",
-        "approved_not_grounded": "Dieser Begriff ist freigegeben, erreicht aber keine Daten, daher sieht ihn kein Agent.",
+        "approved_not_grounded": "Dieser Begriff ist freigegeben, erreicht aber keine Daten, daher sieht ihn KI nicht.",
         "path_pending": "Verankert · Pfad wartet auf Freigabe: Er erreicht Daten nur über noch nicht freigegebene Begriffe.",
         "path_pending_approve": "Verankert · Pfad wartet auf Freigabe: Die Freigabe von {{approve}} verankert ihn.",
         "antonym_value": "Sein Antonym {{antonym}} ist an {{column}} = '{{antonym_value}}' gebunden. Die Spalte enthält über {{rows}} Zeilen genau {{values}} und keine Nullwerte, daher könnte dieser Begriff {{column}} = '{{value}}' sein.",
@@ -1018,7 +1038,8 @@
     "import": {
       "include_outside_upload": "{{path}} liegt außerhalb des hochgeladenen Projekts; ein Projekt liest nur seine eigenen Dateien.",
       "filter_value_refused": "{{value}} kann kein Wert in einem Berechtigungsfilter sein: Ein Wert ist eine Zeichenkette, eine Zahl, true, false, null, eine Liste davon oder eine Sitzungsvariable.",
-      "filter_operator_refused": "{{operator}} ist kein Operator, mit dem ein Berechtigungsfilter umgewandelt werden kann."
+      "filter_operator_refused": "{{operator}} ist kein Operator, mit dem ein Berechtigungsfilter umgewandelt werden kann.",
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     },
     "relationship": {
       "name_taken": "Der Name „{{name}}“ ist bereits von der Beziehung „{{held_by}}“ belegt. Benennen Sie diese anders.",
@@ -1148,7 +1169,10 @@
       "library_grounding_only": "Begriff {{term}} ist nur in Bibliothekstabellen verankert ({{tables}}): Sie enthalten keine Datensätze davon, daher kann er keine Entität sein. Verankern Sie ihn zuerst in einer Tabelle, die seine Datensätze enthält.",
       "mdm_mapping_missing_column": "{{table}} kann keine MDM-Zuordnung sein: Es fehlt die Spalte {{missing}}. Die kanonische MDM-Crosswalk-Tabelle hat die Spalten {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} kann keine MDM-Zuordnung sein: Zum Lesen muss {{parameters}} angegeben werden.",
-      "mdm_mapping_withdrawn": "{{table}} ist als MDM-Zuordnung markiert und zurückgezogen. Stellen Sie die Tabelle wieder her oder entfernen Sie die Markierung."
+      "mdm_mapping_withdrawn": "{{table}} ist als MDM-Zuordnung markiert und zurückgezogen. Stellen Sie die Tabelle wieder her oder entfernen Sie die Markierung.",
+      "unknown_text_type": "{{type}} ist kein Typ von im Text gefundenen Namen.",
+      "text_type_keyed": "Die Entität {{entity}} hat einen Schlüssel: Nur ihre maßgebliche Quelle fügt ihr Zeilen hinzu.",
+      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",
@@ -1191,18 +1215,29 @@
     "agents": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
+      "no_question": "Hier wartet keine solche Frage an Sie",
+      "question_names_no_change": "Diese Frage verlangt keine Änderung",
+      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden",
+      "site_not_listed": "Der Agent {{name}} darf nicht in {{site}} eingebettet werden: Seine Verantwortlichen legen fest, in welche Websites er eingebettet werden darf",
+      "name_taken": "Nicht gespeichert: {{reason}}",
       "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
       "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
-      "name_taken": "Nicht gespeichert: {{reason}}",
       "in_use": "Nicht gelöscht: {{reason}}",
       "call_refused": "Der Agent {{name}}: {{reason}}",
       "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",
-      "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte"
+      "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte",
+      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
+      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
+      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
+      "plan_not_fixed": "Der Plan lässt sich nicht festlegen: {{reason}}",
+      "command_outside_domains": "Nicht gespeichert: Der Befehl {{command}} liegt in der Domäne {{domain}}, die nicht zu den Domänen des Agenten gehört. Fügen Sie {{domain}} unter „Weitere Domänen“ hinzu oder entfernen Sie den Befehl."
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",
@@ -1231,7 +1266,15 @@
       "entity_closed": "Die Entität {{entity}} ist geschlossen: Nur ihre maßgeblichen Quellen fügen ihr Zeilen hinzu.",
       "name_never_matches": "{{name}} kann nie mit der Entität {{entity}} übereinstimmen: Ihre Namensregeln oder ausgeschlossenen Namen verhindern es.",
       "alias_of_no_row": "{{name}} ist keine eigene Zeile in {{entity}}, daher kann kein Name ein Alias davon sein.",
-      "alias_of_other_type": "Nur ein Name von {{entity}} kann ein Alias einer ihrer Zeilen sein."
+      "alias_of_other_type": "Nur ein Name von {{entity}} kann ein Alias einer ihrer Zeilen sein.",
+      "type_ignored": "Namen des Typs {{type}} werden ignoriert. Setzen Sie den Typ zuerst auf Hinzufügen oder Prüfen.",
+      "type_undecided": "Ein Begriff namens {{type}} existiert bereits. Wählen Sie zuerst die Entität für diesen Typ.",
+      "term_not_offered": "Kein aktiver Begriff, den Sie wählen können, heißt {{type}}.",
+      "separate_taken": "Ein Begriff namens {{name}} existiert bereits.",
+      "bad_choice": "Wählen Sie für einen Typ von im Text gefundenen Namen einen vorhandenen oder einen eigenen Begriff."
+    },
+    "config": {
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     }
   }
 }

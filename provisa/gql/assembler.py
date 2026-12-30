@@ -18,6 +18,7 @@ Groups path rows sharing the same _path_id into a single Path per group.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -155,6 +156,40 @@ def assemble_rows(  # REQ-349, REQ-350
     return [_assemble_row(row, graph_vars) for row in raw_rows]
 
 
+class RowAssembly:  # REQ-145, REQ-349, REQ-350, REQ-1204
+    """:func:`take_overrun` and :func:`assemble_rows` of a result read batch by batch, so none of it
+    is held but the batch at hand: :meth:`feed` answers the rows of one batch, :meth:`end` what was
+    held when the read ended. Rows are answered in the order they came.
+
+    The rows of one path (``_path_id``) come together, and may be split over two batches: the path
+    a batch ends in is held until a row of another comes, or the end."""
+
+    def __init__(self, graph_vars: dict[str, GraphVarKind]) -> None:
+        self._graph_vars = graph_vars
+        self._has_paths = GraphVarKind.PATH in graph_vars.values()
+        self._open: list[dict] = []
+
+    def feed(self, raw_rows: list[dict]) -> list[dict]:
+        """The assembled rows ``raw_rows``, the next batch of the read, complete. A walk cut at
+        the depth limit raises (:func:`take_overrun`, REQ-348)."""
+        rows = take_overrun(raw_rows)
+        if not self._has_paths or not rows or "_path_id" not in rows[0]:
+            return assemble_rows(rows, self._graph_vars)
+        out: list[dict] = []
+        for path_id, of_path in itertools.groupby(rows, key=lambda row: row["_path_id"]):
+            if self._open and self._open[0]["_path_id"] != path_id:
+                out.extend(self.end())
+            self._open.extend(of_path)
+            if path_id is None:  # rows of no path: each is whole on its own
+                out.extend(self.end())
+        return out
+
+    def end(self) -> list[dict]:
+        """The rows of the path still held, assembled; none when none is."""
+        rows, self._open = self._open, []
+        return assemble_rows(rows, self._graph_vars)
+
+
 def _assemble_row(row: dict, graph_vars: dict[str, GraphVarKind]) -> dict:
     # graph_vars keys are already lowercased by assemble_rows; match row keys case-insensitively.
     result: dict = {}
@@ -165,22 +200,6 @@ def _assemble_row(row: dict, graph_vars: dict[str, GraphVarKind]) -> dict:
         else:
             result[key] = value
     return result
-
-
-def _json_maps(col: str, value: Any) -> Any:
-    """REQ-345: a map literal's answer, its values decoded from the JSON each was encoded to --
-    whether the engine hands the map back as a map (DuckDB, Trino) or as its JSON text
-    (Snowflake), alone or in a list."""
-    try:
-        if isinstance(value, str):
-            value = json.loads(value)
-        if isinstance(value, list):
-            return [None if v is None else _json_maps(col, v) for v in value]
-        if isinstance(value, dict):
-            return {k: json.loads(v) if isinstance(v, str) else v for k, v in value.items()}
-    except json.JSONDecodeError as exc:
-        raise CypherAssemblyError(f"Malformed JSON in map column {col!r}: {exc}") from exc
-    raise CypherAssemblyError(f"Unexpected map column value type for {col!r}: {type(value)}")
 
 
 def _json_list(col: str, value: Any) -> Any:
@@ -205,8 +224,6 @@ def _answered_json(value: Any) -> Any:
 def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if value is None:
         return None
-    if kind == GraphVarKind.JSON_MAP:
-        return _answered_json(_json_maps(col, value))
     if kind == GraphVarKind.JSON_LIST:
         return _answered_json(_json_list(col, value))
     if kind == GraphVarKind.JSON_VALUE:
@@ -225,6 +242,9 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if kind == GraphVarKind.DURATION:  # REQ-2173
         from provisa.gql.temporal import Duration
 
+        if value[0] is None:
+            # A null interval's parts are each null: the duration is null (REQ-2173).
+            return None
         months, days, micros = (int(v) for v in value)
         return Duration(months, days, micros)
     if kind == GraphVarKind.DURATION_LIST:  # REQ-2173
@@ -764,6 +784,20 @@ async def register_node_ids(  # REQ-394
     id_map = await _register_ids(model_db, node_ids, "label", nodes)
     for i, row in enumerate(serializable_rows):
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
+
+
+async def registered_numbers(  # REQ-394, REQ-2404
+    nodes: dict[str, tuple[str, dict]], edges: dict[str, tuple[str, dict]], model_db: Any
+) -> tuple[dict[str, int], dict[str, int]]:
+    """The number of each of ``nodes`` and ``edges`` (its label or type, and its properties, by
+    identity), registered as :func:`register_node_ids` and then :func:`register_rel_ids` do those
+    of rows. None has one where there is no ``model_db``, as there."""
+    if model_db is None:
+        return {}, {}
+    node_numbers = await _register_ids(model_db, node_ids, "label", nodes) if nodes else {}
+    return node_numbers, (
+        await _register_ids(model_db, rel_ids, "rel_type", edges) if edges else {}
+    )
 
 
 @dataclass(frozen=True)

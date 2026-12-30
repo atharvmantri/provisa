@@ -11,8 +11,7 @@
 """SelectBuilderMixin — SELECT clause and path object construction.
 
 Extracted from translator.py to stay under 1000 lines.
-Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars,
-_shortestpath_hops_col, and _parse_expr.
+Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars, and _parse_expr.
 """
 
 from __future__ import annotations
@@ -165,7 +164,10 @@ def node_properties_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyri
 
 def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The node ``alias`` reads, as RETURN n and an edge's startNode and endNode are: its
-    identity (node_identity), labels and properties."""
+    identity (node_identity), labels (a graph session's node's every one, labels_pair) and
+    properties."""
+    from provisa.gql.translator_union import labels_pair
+
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -177,6 +179,7 @@ def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore
             exp.Literal.string(nm.table_label),
             exp.Literal.string("properties"),
             node_properties_json(alias, nm),
+            *labels_pair(nm, alias),
         ],
     )
 
@@ -225,11 +228,8 @@ def path_edge_json(
         ),
         expression=tgt_id_cast,
     )
-    own_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        safe=True,
-        this=exp.DPipe(safe=True, this=src_id_cast.copy(), expression=exp.Literal.string("-")),
-        expression=tgt_id_cast.copy(),
-    )
+    # Its identity: two relationships of two types between the same rows are two (REQ-394).
+    own_id: exp.Expression = identity.copy()  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if via is not None and via[1].identity_column is not None:
         # REQ-2176: an edge of its own row is named by it, as a bare edge is.
         identity = via_column(via[0], via[1].identity_column)
@@ -333,7 +333,6 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
     _split_carried: dict[str, tuple[str, list[str]]]
-    _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _lm: CypherLabelMap
     _rel_var_types: dict
     _rel_var_type_exprs: dict
@@ -470,13 +469,14 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         if trail is not None:
             # REQ-751: a session walk's path, every node and relationship of its trail.
             nodes, rels = trail
+            # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
             path = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
                     exp.Literal.string("nodes"),
-                    nodes.copy(),
+                    exp.Anonymous(this="to_json", expressions=[nodes.copy()]),
                     exp.Literal.string("edges"),
-                    rels.copy(),
+                    exp.Anonymous(this="to_json", expressions=[rels.copy()]),
                 ],
             )
             # An OPTIONAL MATCH's walk that found nothing is no row of it (its LEFT JOIN's
@@ -557,12 +557,15 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if src_var
             else exp.Identifier(this=src_id_col_name, quoted=True)
         )
-        if is_recursive and self._shortestpath_hops_col is not None:
+        if is_recursive:
             tgt_id: exp.Expression = exp.Column(
                 this=exp.Identifier(this="cur_id"),
                 table=exp.Identifier(this="_t"),
             )
-            length_val: exp.Expression = self._shortestpath_hops_col  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            length_val: exp.Expression = exp.Column(
+                this=exp.Identifier(this="hops"),
+                table=exp.Identifier(this="_t"),
+            )
         else:
             tgt_id = (
                 exp.Column(

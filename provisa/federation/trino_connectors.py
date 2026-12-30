@@ -680,6 +680,7 @@ class TrinoFilesConnector(_TrinoConnector):
 
     source_type = "files"
     trino_connector = "file"
+    reads_with_bundled_duckdb = True
     mechanism = Mechanism.SCAN  # the file catalog reads the glob in place — no copy (REQ-951)
 
     def capability(self) -> Capability:
@@ -757,6 +758,7 @@ class _TrinoSingleFileConnector(_TrinoConnector):
     .parquet file (verified live 2026-09-17)."""
 
     trino_connector = "file"
+    reads_with_bundled_duckdb = True
     mechanism = Mechanism.SCAN
 
     def capability(self) -> Capability:
@@ -1046,6 +1048,16 @@ class TrinoPgwireAdapterConnector(_TrinoConnector):
 
 class TrinoGovdataConnector(TrinoPgwireAdapterConnector):  # REQ-540
     source_type = "govdata"
+
+
+class TrinoJiraConnector(TrinoPgwireAdapterConnector):  # REQ-2069, REQ-2486
+    """A Jira source read live through its ``pgwire-jira`` server: a table is a form, served in
+    the source's schema (``pgwire_replica.schema_name``). Its server checks no credentials, so it
+    listens only where the engine alone reaches it (``PROVISA_PGWIRE_BIND_HOST`` /
+    ``PROVISA_PGWIRE_ENGINE_HOST``). Read-only here: a write goes through the source's own server
+    (the pgwire write route), not this catalog."""
+
+    source_type = "jira"
 
 
 class TrinoCloudopsConnector(_TrinoConnector):

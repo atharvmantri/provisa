@@ -75,7 +75,12 @@ from provisa.core.env_store import (
 )
 from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNameTaken
 from provisa.core.schema_admin import user_org_memberships, user_profiles
-from provisa.api.admin._platform_guard import require_deployment_settings
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    request_identity,
+    require_deployment_settings,
+)
+from provisa.api.admin import materialize_right
 from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
 from provisa.api.admin.env_rights import (
     EnvRights,
@@ -127,9 +132,11 @@ def _pool() -> Database:
 
 
 def _caller_user_id(request: Request) -> str | None:
-    identity = getattr(request.state, "identity", None)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
-    return None if user_id in (None, "anonymous") else user_id
+    """The signed-in caller's user id; None on a deployment with no sign-in, where every gate is
+    open."""
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
 async def _guard(
@@ -1071,6 +1078,7 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
                 removals=body.removals,
                 selection=body.selection,
                 agent_right=agent_change_right(held),
+                view_right=materialize_right.load_right(held),
             )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, body.from_env, exc) from exc
@@ -1403,7 +1411,13 @@ async def deploy_into_environment(
             report = await plan_deploy(db, org_id, name, tree, ref=sha, agent_right=note_agent)
         else:
             report = await deploy_tree(
-                db, org_id, name, tree, ref=sha, agent_right=agent_change_right(held)
+                db,
+                org_id,
+                name,
+                tree,
+                ref=sha,
+                agent_right=agent_change_right(held),
+                view_right=materialize_right.load_right(held),
             )
     except DeployError as exc:
         # REQ-1496: a tree that does not hold is refused WHOLE. Nothing partial has landed -- the
@@ -1552,7 +1566,13 @@ async def _move(
         if proposed is not None:
             return proposed
         report = await deploy_tree(
-            db, org_id, name, tree, ref=target, agent_right=agent_change_right(held)
+            db,
+            org_id,
+            name,
+            tree,
+            ref=target,
+            agent_right=agent_change_right(held),
+            view_right=materialize_right.load_right(held),
         )
     except DeployError as exc:
         raise ApiError(
@@ -1688,6 +1708,7 @@ async def _decide_merge_request(
         # REQ-1542: the retirement is part of what is approved, so it is checked before any of it
         # is applied -- something may have come to refer to the source since the request.
         await _retirable(org_id, decided_on["source_env"])
+    held = await _rights_in(request, org_id, decided_on["target_env"])
     try:
         decided = await env_approvals.decide(
             _admin_pool(),
@@ -1697,9 +1718,8 @@ async def _decide_merge_request(
             approve=body.approve,
             decided_by=actor or "anonymous",
             note=body.note,
-            agent_right=agent_change_right(
-                await _rights_in(request, org_id, decided_on["target_env"])
-            ),
+            agent_right=agent_change_right(held),
+            view_right=materialize_right.load_right(held),
         )
     except env_approvals.MergeRequestError as exc:
         raise ApiError(
@@ -2341,6 +2361,7 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
         )
         if proposed is not None:
             return {**proposed, "sync": state}
+        held = await _rights_in(request, org_id, name)
         report = await deploy_tree(
             db,
             org_id,
@@ -2348,7 +2369,8 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
             tree,
             ref=sha,
             base_sha=base_sha,
-            agent_right=agent_change_right(await _rights_in(request, org_id, name)),
+            agent_right=agent_change_right(held),
+            view_right=materialize_right.load_right(held),
         )
     except DeployError as exc:
         raise ApiError(

@@ -25,7 +25,6 @@
     "chartOf": "{{measure}} по {{category}}",
     "chartMeasure": "Число",
     "chartCategory": "По",
-    "chartNeeds": "Диаграммы нет: нужны числовой столбец, не являющийся ключом, и ещё один столбец, по которому его показать",
     "routeDirect": "напрямую",
     "routeEngine": "федеративно",
     "routeCache": "из кэша",

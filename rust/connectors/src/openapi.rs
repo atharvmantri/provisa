@@ -13,7 +13,7 @@ use crate::body::{self, Fields, File};
 use crate::document::{
     Auth, Command, Document, Encoding, Endpoint, Held, Loader, Pages, Place, Sent, Table,
 };
-use crate::http::{Answer, Body, Client, Headers, Wording};
+use crate::http::{withheld, Answer, Body, Client, Headers, Wording};
 use crate::key::{key, Key};
 use crate::python::{self, Raised};
 use crate::rows::{at_path, coerced, items, Rows};
@@ -119,7 +119,7 @@ pub fn decoded(answer: &Answer) -> Result<Value<'_>, Raised> {
 
 /// One request of an API call, made again after a refusal that may pass: 429, or the server's own
 /// (the API caller's ``_request_with_retry``): a 404 raised by name, any other failure as
-/// ``raise_for_status`` raises it. A SPARQL source's query is sent with it too (sparql.rs).
+/// ``raise_for_status`` raises it, but one `refused` tells in the source's own words.
 pub async fn answered(
     client: &mut Client,
     method: &str,
@@ -127,6 +127,7 @@ pub async fn answered(
     params: &Params,
     headers: &Headers,
     body: Option<&Body>,
+    refused: impl Fn(&Answer) -> Result<(), Raised>,
 ) -> Result<Answer, Raised> {
     for attempt in 1.. {
         let url = Url::parse(url)?.with_params(params)?;
@@ -138,6 +139,7 @@ pub async fn answered(
                 format!("404 Not Found: {shown}"),
             ));
         }
+        refused(&answer)?;
         if answer.status != 429 && answer.status < 500 {
             answer.succeeded()?;
             return Ok(answer);
@@ -442,13 +444,29 @@ impl Source {
         call: &Prepared,
         url: &str,
     ) -> Result<Answer, Raised> {
+        // A next page's address is the answer's: elsewhere, the credential does not go with it.
+        let own = Url::parse(&call.url)?;
+        let headers = if !own.same_server(&Url::parse(url)?) {
+            call.headers.without_secrets()
+        } else {
+            call.headers.clone()
+        };
+        let settled =
+            |answer: &Answer| match withheld(&own, &answer.url, &call.headers, answer.status) {
+                Some(kept) => Err(Raised::new(
+                    "HTTPStatusError",
+                    format!("{} answered {}; {kept}", answer.url.server(), answer.status),
+                )),
+                None => Ok(()),
+            };
         answered(
             client,
             method,
             url,
             &call.params,
-            &call.headers,
+            &headers,
             call.body.as_ref(),
+            settled,
         )
         .await
     }

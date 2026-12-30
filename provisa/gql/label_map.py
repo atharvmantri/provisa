@@ -99,6 +99,9 @@ class NodeMapping:
     # it to a literal of another kind is refused in the user's terms before an engine is asked.
     # A tuple, so a mapping pickled before the field existed reads the empty default.
     property_types: tuple[tuple[str, str], ...] = ()
+    #: The property names whose registered column is of the subtype money (``ctx.subtype_columns``,
+    #: REQ-2171), a literal of which is its number.
+    money_properties: frozenset[str] = frozenset()
     # The table's name as a statement queries it -- its _name_ (compiler.context); "" for a
     # traversal-only node built without its table's compilation.
     query_name: str = ""
@@ -169,6 +172,59 @@ class NodeMapping:
         from provisa.core.parameters import parameter_column
 
         return parameter_column(dict(self.parameter_names), name)
+
+    def written_parameter(self, name: str) -> str | None:
+        """The parameter column a property ``name`` written in Cypher binds: by any of its names
+        but the column's stored one (``_nf_petId``), which Cypher does not know (REQ-2518)."""
+        from provisa.core.parameters import is_stored_name
+
+        return None if is_stored_name(name) else self.parameter_column(name)
+
+    @functools.cached_property
+    def _shared_names(self) -> tuple[tuple[str, Any, frozenset[str]], ...]:
+        """Each parameter that has a name of a result column, as (that column's property, the
+        parameter's ``ParameterFact``, the spellings of its names)."""
+        from provisa.core.parameters import is_stored_name, plain_names
+
+        found = []
+        for fact in self.parameters:
+            if not is_stored_name(fact.column):
+                continue  # the parameter is itself the real column: one column, nothing shared
+            names = plain_names(fact)
+            for prop, sql_name in self.properties.items():
+                column = (prop, sql_name, self.physical_properties.get(prop, sql_name))
+                if any(c.lower() in names for c in column):
+                    found.append((prop, fact, frozenset(names)))
+                    break
+        return tuple(found)
+
+    def shared_parameter(self, name: str) -> tuple[str, Any] | None:
+        """The result column and the parameter that ``name``, written in Cypher, both names, as
+        (the column's property, the ``ParameterFact``): one thing, by one name (REQ-2518). None
+        for a name of only one of them. ``properties`` holds only what the role may see, so a
+        column it may not is never one."""
+        from provisa.core.parameters import canonical_name, is_stored_name
+
+        if not self._shared_names or is_stored_name(name):
+            return None
+        for prop, fact, names in self._shared_names:
+            if name == prop or (
+                name not in self.properties and {name.lower(), canonical_name(name).lower()} & names
+            ):
+                return prop, fact
+        return None
+
+    def properties_by_column(self) -> dict[str, str]:
+        """The property Cypher writes each column by, parameter columns included, those by the
+        plain name (REQ-2518)."""
+        by_column = {sql_name: prop for prop, sql_name in self.properties.items()}
+        shared = {fact.column: prop for prop, fact, _ in self._shared_names}
+        for fact in self.parameters:
+            if fact.column in shared:
+                by_column[fact.column] = shared[fact.column]
+            elif fact.column not in by_column:
+                by_column[fact.column] = _apply_cql_property(fact.name)
+        return by_column
 
     @property
     def required_parameters(self) -> list[str]:
@@ -367,6 +423,10 @@ SESSION_REL_ID = "__rel_id"
 
 #: The catalog a graph session's relations are named in (provisa.ephemeral.read, REQ-2176).
 SESSION_CATALOG = "__session__"
+#: The graph session's relation of the labels it gives nodes, ``(node_id, label)`` by graph
+#: identity, beside its walk's (:class:`SessionWalk`): what labels() of a node held as its JSON
+#: value, which names its type alone, reads its tags from (REQ-2176).
+SESSION_LABELS_RELATION = "node_labels"
 #: The column of a graph session's node relation holding each node's identity in an answer, the
 #: same under whichever label it is read: a model node's ``Label|key``, a node the session created
 #: ``Label|id`` after the first of its labels in name order (``|id`` with none) (REQ-2176).
@@ -594,6 +654,12 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         spec = NodesApart(nm.type_name, None, model=True, created=True, tagged=True, without=names)
         self.parts[table] = (spec, apart)
         return apart
+
+    def tagged_types(self) -> frozenset[str]:
+        """The model types a graph session gives a tag to (REQ-2176): each a part of a session
+        label reads as its own table's rows that have that label (read_as)."""
+        specs = (self.parts[nm.table_name][0] for held in self.read_as.values() for nm in held)
+        return frozenset(s.read_as for s in specs if s.model and s.label is not None)
 
     def with_sql_only(self) -> "CypherLabelMap":
         """This map with the SQL-only tables' nodes in it, for SPARQL's lowering of its
@@ -1217,6 +1283,9 @@ def _build_node_mappings(
         physical_table_name = physical_table if physical_table != logical_table else ""
 
         nf_cols = ctx_typed.native_filter_columns.get(table_meta.table_id, {})
+        subtypes = ctx_typed.subtype_columns.get(
+            (table_meta.schema_name.lower(), table_meta.table_name.lower()), {}
+        )
         nodes[table_meta.type_name] = NodeMapping(
             label=cypher_label,
             type_name=table_meta.type_name,
@@ -1242,6 +1311,11 @@ def _build_node_mappings(
                 (_published_property(ctx_typed, table_meta.table_id, c), data_type)
                 for c, data_type in col_list
                 if (table_meta.table_id, c) not in _gov_obj
+            ),
+            money_properties=frozenset(
+                _published_property(ctx_typed, table_meta.table_id, c)
+                for c in col_names
+                if subtypes.get(c.lower()) == "money"
             ),
             key_columns=tuple(ctx_typed.written(table_meta.table_id, c) for c in user_pks)
             if len(user_pks) > 1

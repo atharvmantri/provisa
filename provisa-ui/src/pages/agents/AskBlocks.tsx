@@ -128,12 +128,15 @@ function DomainsChip({
   domains,
   chosen,
   onChange,
+  saves,
   disabled,
   testId,
 }: {
   domains: string[];
   chosen: string[];
   onChange: (domains: string[]) => void;
+  /** Whether a choice is saved as it is made. */
+  saves: boolean;
   disabled: boolean;
   testId: string;
 }) {
@@ -150,6 +153,7 @@ function DomainsChip({
         domains={domains}
         checkedDomains={new Set(chosen)}
         onToggle={(d) => onChange(toggled(chosen, d))}
+        saves={saves}
       />
     </ListChip>
   );
@@ -190,6 +194,7 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
           <Tip text={setting.fixed && t("nlPage.strictLocked")}>
             <span>
               <Switch
+                data-changes="true"
                 size="sm"
                 label={label}
                 checked={draft.value === true}
@@ -210,6 +215,7 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
           domains={setting.options}
           chosen={chosen}
           onChange={set}
+          saves
           disabled={disabled}
           testId={testId}
         />
@@ -225,6 +231,7 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
         <Stack gap={4} p="sm">
           {setting.options.map((o) => (
             <Checkbox
+              data-changes="true"
               key={o}
               label={setting.name === "languages" ? LANGUAGE_NAMES[o] : o}
               checked={chosen.includes(o)}
@@ -241,6 +248,7 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
       {...setting}
       label={label}
       value={draft.value}
+      saves
       disabled={disabled}
       onChange={set}
       onDone={() => {
@@ -259,6 +267,7 @@ export function DomainsBlock({ of, inBox = false }: BlockProps & { inBox?: boole
         domains={of.offer.domains}
         chosen={chosen}
         onChange={of.onDomains}
+        saves={false}
         disabled={of.held}
         testId="agent-domains"
       />
@@ -290,16 +299,13 @@ export const drawnInBox = (block: AgentBlock, layout: AgentBlock[]): boolean =>
 
 export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlock[] }) {
   const { t } = useTranslation();
-  const [question, setQuestion] = useState("");
-  const [values, setValues] = useState<Record<string, AgentValue>>(() =>
-    Object.fromEntries(of.ask.map((v) => [v.name, v.default])),
-  );
+  const { question, values } = of.typed;
   const missing = of.ask.some((v) => v.required && !given(values[v.name]));
   const mayAsk = !of.held && question.trim() !== "" && !missing;
   const ask = () => {
     if (!mayAsk) return;
     of.onAsk(questionWith(question, of.ask, values));
-    setQuestion("");
+    of.onTyped({ question: "", values });
   };
   return (
     <Paper withBorder radius="lg" className="nl-ask" data-testid="agent-question-box">
@@ -312,7 +318,7 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
         autosize
         minRows={2}
         maxRows={8}
-        onChange={(e) => setQuestion(e.currentTarget.value)}
+        onChange={(e) => of.onTyped({ question: e.currentTarget.value, values })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -328,7 +334,8 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
               key={v.name}
               {...v}
               value={values[v.name]}
-              onChange={(value) => setValues((held) => ({ ...held, [v.name]: value }))}
+              onChange={(value) => of.onTyped({ question, values: { ...values, [v.name]: value } })}
+              saves={false}
             />
           ))}
         </Group>

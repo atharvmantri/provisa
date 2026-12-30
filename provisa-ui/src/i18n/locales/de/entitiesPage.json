@@ -160,8 +160,8 @@
     "savedRequested_other": "Gespeichert. {{count}} Rollenänderungen wurden an die Stewards ihrer Domänen gesendet.",
     "attributesTitle": "Attribute",
     "attributesIntro": "Aus dem Begriff: die Spalten der Tabellen seiner Klassen außer Schlüsseln und Identifikatoren, jeweils benannt nach der darin verankerten Eigenschaft. Der Wert jedes Attributs wird nach seiner eigenen Regel gewählt.",
-    "notASourceWithdrawn": "Keine Quelle: zurückgezogen",
-    "notASourceGroup": "Keine Quelle ({{count}})",
+    "notASourceWithdrawn": "Weggelassen",
+    "notASourceGroup": "Nicht abgeglichen ({{count}})",
     "goldenTitle": "Golden Records",
     "goldenHelp": "Eine Domäne übernimmt die Datensätze dieser Entität als Golden Records, indem sie sie als eigene Sicht materialisiert. Sternschemata, Produkte und Berichte verwenden diese Sicht.",
     "goldenNone": "Keine Domäne hat diese Datensätze übernommen.",
@@ -237,7 +237,15 @@
       "suggested": "Vorschlag: {{what}}",
       "aliasTarget": "{{entity}} (Alias von {{name}})",
       "filterPlaceholder": "Namen filtern",
-      "noMatch": "Kein gefundener Name entspricht dem Filter."
+      "noMatch": "Kein gefundener Name entspricht dem Filter.",
+      "choiceTitle": "Entität für {{type}} wählen",
+      "choiceWhy": "Ein Begriff namens „{{name}}“ existiert bereits, daher warten diese Namen auf eine Auswahl.",
+      "choiceHelp": "Die Namen werden Datensätze der Entität des vorhandenen Begriffs oder eines eigenen Begriffs. Die Auswahl erfolgt einmal, spätere Scans folgen ihr. Eine geschlossene Entität nimmt keine neuen Datensätze auf.",
+      "choiceLabel": "Begriff",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), geschlossen",
+      "choiceSeparate": "Neuer Begriff: {{name}}",
+      "chosen": "Namen dieses Typs sind jetzt Datensätze von {{entity}}."
     },
     "definedTitle": "Definiert in",
     "newTitle": "Neue Entität",
@@ -249,6 +257,10 @@
     "pickNoTerm": "Kein passender Begriff? Eine Entität braucht zuerst einen Begriff.",
     "pickCreate": "Begriff im Glossar erstellen",
     "pickCreateNamed": "Begriff „{{name}}“ im Glossar erstellen",
-    "goldenRelationships": "Damit erstellte Beziehungen:"
+    "goldenRelationships": "Damit erstellte Beziehungen:",
+    "definitionGenerated": "Generiert",
+    "textSource": "im Text gefundene Namen",
+    "textSourceOf": "In gescanntem Text gefundene Namen sind Datensätze dieser Entität: {{type}}.",
+    "textHandling": "Umgang mit im Text gefundenen Namen"
   }
 }

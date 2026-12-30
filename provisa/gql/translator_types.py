@@ -18,6 +18,8 @@ import difflib
 from enum import Enum
 from typing import Any, TypedDict
 
+from provisa.core.domain_policy import trusted_mark
+
 
 class GraphVarKind(str, Enum):
     NODE = "NODE"
@@ -28,14 +30,12 @@ class GraphVarKind(str, Enum):
     # is, its JSON says.
     ELEMENT = "ELEMENT"
     MAP = "MAP"  # a map property: a declared object column, returned as a map (REQ-1991)
-    # REQ-345: a map literal -- bare, in a list, collected, or a COLLECT { } subquery's rows. Built
-    # with each value JSON-encoded (so a map of several types is one engine type); the answer
-    # decodes them.
-    JSON_MAP = "JSON_MAP"
     # A list literal of values of several types ([1, 'a', true]): each value JSON-encoded, so the
-    # list is one engine type; the answer decodes them.
+    # list is one engine type; the answer decodes them. REQ-345: a list of map literals likewise,
+    # each map its JSON.
     JSON_LIST = "JSON_LIST"
-    # One value read from such a list ([1, 'a'][0]): its JSON; the answer decodes it.
+    # One value read from such a list ([1, 'a'][0]): its JSON; the answer decodes it. REQ-345: a
+    # map literal returned, answered as its JSON (translator._answer_maps).
     JSON_VALUE = "JSON_VALUE"
     DURATION = "DURATION"  # REQ-2173: a duration's [months, days, microseconds]
     DURATION_LIST = "DURATION_LIST"  # REQ-2173: each item's [months, days, microseconds]
@@ -55,6 +55,10 @@ class GraphVarKind(str, Enum):
 # The column a statement carries when one of its paths is bounded by the depth limit.
 CUT_COLUMN = "__cut"
 
+
+#: Meta key on a lowered variable whose property the Cypher statement writes itself
+#: (expr_ast.Property.written).
+WRITTEN = "provisa_written"
 
 #: Meta key on a UNION part's query: the kinds of its own graph variables. One column may be a node
 #: in one part and a relationship in another, each built as what it is there (graph_rewriter).
@@ -106,6 +110,12 @@ AS_NODE_ITEMS = "provisa.asNodeItems"
 #: (``Label|key``) is its argument. The numbers are the control plane's (``node_ids``), so it is
 #: put in place before the statement is governed (``graph_analytics.node_numbers``).
 NODE_NUMBER = "__provisa_node_number"
+
+#: The meta key by which a translated write whose WHERE reads a list carries the identity of the
+#: rows it writes (``cypher.write_translator``): its engine reads no lambda, so
+#: ``graph_analytics.node_numbers.put_in_write`` reads the rows that WHERE is true of as the role,
+#: and the write is of those by their keys.
+ROW_IDENTITY = trusted_mark("provisa_row_identity")  # REQ-039: keyed
 
 #: A node's graph identity as text, which the statements the graph session's own writes make find
 #: a node again by (``ephemeral.then``). No function of Cypher's.

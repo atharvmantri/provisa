@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "用語",
-    "termsAgentVisible": "エージェントに見える",
+    "termsAgentVisible": "AI に見える",
     "termsFromData": "承認済み、データに到達",
     "termsNoData": "承認済み、データに未到達",
     "termsDrafts": "レビュー中の下書き",

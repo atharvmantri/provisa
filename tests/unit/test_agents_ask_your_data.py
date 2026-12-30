@@ -175,7 +175,7 @@ async def test_whoever_defines_agents_reads_it_to_copy_it(shipped):
     }
     shipped.state.role_chains["definer"] = ["definer"]
     read = await agents_admin.get_definition(_request(_identity("bo", "definer")), NAME)
-    body = {k: v for k, v in read.items() if k not in ("name", "uri")}
+    body = {k: v for k, v in read.items() if k not in ("name", "uri", "mcpAddress")}
     copy = agents_admin._checked(  # noqa: SLF001
         "my_questions",
         agents_admin.AgentBody.model_validate(
@@ -570,3 +570,12 @@ async def test_a_language_there_is_not_is_refused_before_the_job_begins():
             job_id, "q", "analyst", None, store, None, deliver=None, languages=["malloy"]
         )
     assert (await store.get(job_id)).state == "pending"
+
+
+def test_the_role_a_set_of_roles_acts_as_is_not_among_the_roles_it_is_granted():
+    """REQ-1620: it is never listed; whoever acts as it reaches the agent through its members."""
+    from provisa.security.meta_role import meta_role_id
+
+    held = ["viewer", meta_role_id(["analyst", "viewer"]), "analyst"]
+    assert ask_your_data.definition([], held)["roles"] == ["viewer", "analyst"]
+    assert ask_your_data.ref(held)[2] == ("viewer", "analyst")

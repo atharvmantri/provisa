@@ -161,6 +161,7 @@
     "grounding_grounded": "Verankerd",
     "grounding_grounded_pending": "Verankerd, via een concept",
     "section_source": "Bronnen",
+    "section_sourceOf": "Bronnen van {{entity}}",
     "section_reference": "Verwijst naar deze entiteit",
     "section_referenceMany": "Verwijst naar een entiteit",
     "section_other": "Overig",

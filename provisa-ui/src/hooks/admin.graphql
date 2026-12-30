@@ -255,6 +255,7 @@ query TagsQuery {
       value
       description
     }
+    sensitive
     requiresCitation
     required
     allowedDomains
@@ -346,6 +347,10 @@ fragment ListedTableFields on RegisteredTableType {
   sourceWithdrawn
   viewSql
   viewSqlWithheld
+  generatedFrom {
+    kind
+    entity
+  }
   materialize
   productIds
   dqContract
@@ -471,6 +476,10 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     apiEndpointError
     viewSql
     viewSqlWithheld
+    generatedFrom {
+      kind
+      entity
+    }
     dqContract
     profilerSourceId
     queryTemplate
@@ -480,6 +489,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     arguments
     landingFilter
     readWait
+    freshnessGate
     viewMetrics {
       metrics
       dimensions
@@ -1347,6 +1357,8 @@ query ScheduledTasks {
     kind
     sql
     command
+    agent
+    person
     role
     enabled
     lastRunAt
@@ -1695,6 +1707,23 @@ fragment BulkDeleteResult on BulkDeleteResult {
 # REQ-2133: the built-in preflight a view's Hold on failing checks option applies.
 query HoldOnFailingChecksSource {
   holdOnFailingChecksSource
+}
+
+# REQ-2516: whether the caller's save of a materialized view would wait as a request.
+query MaterializeViewBecomesRequest(
+  $domainId: String!
+  $viewSql: String
+  $viewMetrics: ViewMetricsInput
+  $reads: [String!]
+  $tableId: Int
+) {
+  materializeViewBecomesRequest(
+    domainId: $domainId
+    viewSql: $viewSql
+    viewMetrics: $viewMetrics
+    reads: $reads
+    tableId: $tableId
+  )
 }
 
 # REQ-204: whether an approval hook is in force, for the table and source forms' approval flag.
@@ -2147,6 +2176,7 @@ mutation CreateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   createScheduledTask(
     id: $id
@@ -2160,6 +2190,7 @@ mutation CreateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }
@@ -2178,6 +2209,7 @@ mutation UpdateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   updateScheduledTask(
     id: $id
@@ -2191,6 +2223,7 @@ mutation UpdateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }

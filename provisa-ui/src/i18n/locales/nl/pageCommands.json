@@ -13,7 +13,7 @@
     "addMetric": "Definieer een metric: een benoemde maat die elke query op dezelfde manier berekent.",
     "invite": "Nodig iemand uit per e-mail en kies de rollen die diegene krijgt.",
     "reviewsDue": "Toon alleen de documenten waarvan de reviewdatum is verstreken.",
-    "addDocument": "Voeg een document toe waarvan de tekst door de woordenlijst en agents geciteerd kan worden.",
+    "addDocument": "Voeg een document toe waarvan de tekst door de woordenlijst en AI geciteerd kan worden.",
     "addDomain": "Voeg een domein toe: een groep tabellen met eigen eigenaren en rechten.",
     "addPackageRegistry": "Voeg een register toe waaruit codebronnen hun pakketten installeren.",
     "addOrg": "Maak een organisatie met eigen gebruikers, data en instellingen.",

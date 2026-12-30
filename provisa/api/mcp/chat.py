@@ -54,13 +54,16 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
-from provisa.agents import chat_page, mcp_address
+from provisa.api.admin._platform_guard import is_unsecured_user
+from provisa.agents import approvals, as_command, chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
 from provisa.agents.contract import IMAGE_COLUMNS, image_of
 from provisa.api.mcp import (
     admin_api,
     command_tools,
+    result_templates,
     docs_tools,
+    edge_types,
     model_tool_specs,
     polly_files,
     polly_helpers,
@@ -76,13 +79,18 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.admin.improvement_requests import ANONYMOUS
-from provisa.api.mcp import code_upload, improvement_tools, polly_plan
+from provisa.api.mcp import (
+    code_upload,
+    improvement_tools,
+    polly_plan,
+    polly_thinking,
+    standing_approval,
+)
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
-from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, Guide, about, whole
 from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
@@ -485,8 +493,8 @@ _TOOLS: list[Any] = [
         "name": "admin_schema",
         "description": (
             "Read the admin GraphQL schema the UI uses: with kind 'query' or 'mutation', its root "
-            "fields as SDL signatures and descriptions, narrowed by `search` (a word in the name "
-            "or description); with `type`, one input, object or enum type in full. Read this "
+            "fields as SDL signatures and descriptions, narrowed by `search` (words in the name, "
+            "the description or the fields its inputs take, which `takes` names); with `type`, one input, object or enum type in full. Read this "
             "before admin_query or admin_mutation, so the operation you write is one the schema "
             "has, with its real argument and input names."
         ),
@@ -796,9 +804,8 @@ _TOOLS: list[Any] = [
     {
         "name": "add_glossary_term_edge",
         "description": (
-            "Connect two ontology terms with a typed relationship (e.g. 'broader', "
-            "'narrower', 'synonym' — check list_glossary_terms/existing edges for the vocabulary "
-            "this org already uses before inventing a new rel_type). This is also the mechanism "
+            "Connect two ontology terms, term_id to to_term_id, with a typed relationship. "
+            "This is also the mechanism "
             "for finalizing a draft term without waiting for a column: connect it to an "
             "already-live term and it becomes live through that edge."
         ),
@@ -807,7 +814,7 @@ _TOOLS: list[Any] = [
             "properties": {
                 "term_id": {"type": "integer"},
                 "to_term_id": {"type": "integer"},
-                "rel_type": {"type": "string"},
+                "rel_type": edge_types.CHOICE,
             },
             "required": ["term_id", "to_term_id", "rel_type"],
         },
@@ -820,7 +827,7 @@ _TOOLS: list[Any] = [
             "properties": {
                 "term_id": {"type": "integer"},
                 "to_term_id": {"type": "integer"},
-                "rel_type": {"type": "string"},
+                "rel_type": edge_types.NAME,
             },
             "required": ["term_id", "to_term_id", "rel_type"],
         },
@@ -1006,7 +1013,7 @@ _TOOLS: list[Any] = [
             'semantic table.column references (e.g. "SUM(orders.amount) - SUM(orders.refunds)") '
             "— must parse under sqlglot and contain at least one aggregate function, or this "
             "fails. Fill in `ai_context` with what the metric MEANS and when to use it, not just "
-            "a repeat of the expression — it's the definition text other agents (and you, later) "
+            "a repeat of the expression — it's the definition text other AI clients (and you, later) "
             "read to select this metric by meaning. `visible_to` defaults to every role if "
             "omitted. `public` lists the metric in every domain, not only the domains it reads."
         ),
@@ -1515,6 +1522,24 @@ _REGISTER_AND_RELATE = (
     + _example(_REGISTER_TABLES_EXAMPLE)
     + "\n\n"
     + CUT
+    + "COMPUTED COLUMNS: a value worked out from one row of a table (a full name from "
+    "first_name and last_name) is a computed column of that table, never a reason for a view. "
+    "TableInput.computedColumns holds them, each {name, expression}: a scalar PostgreSQL "
+    "expression over the row's own columns, which may name another of them, e.g. "
+    "{name: 'full_name', expression: \"first_name || ' ' || last_name\"}. It is read, tagged and "
+    "grounded to a term like any column. "
+    + CUT
+    + "On a registered table, add one with updateTable(input: TableInput!): read the table "
+    "first, then send its sourceId, domainId, schemaName, tableName and version, every column it "
+    "keeps in columns (each name and visibleTo as they are), and computedColumns with the ones it "
+    "has and the new one; a setting left out is kept. "
+    + CUT
+    + "VIEWS: rows that join, filter or aggregate tables are a view, created with registerTable: "
+    "sourceId '__derived__', schemaName 'views', domainId, tableName, viewSql (the SELECT) and "
+    "its output columns. "
+    + CUT
+    + "\n\n"
+    + CUT
     + "RELATIONSHIPS: createRelationship(input: RelationshipInput!)"
     + CUT
     + " (updateRelationship to change one)"
@@ -1715,7 +1740,7 @@ _GUIDANCE = (
     "same turn 'to be sure' or 'to do it properly' — if you notice partway through that an "
     "earlier step in THIS turn was done correctly, that is not a reason to redo it; only redo a "
     "step that actually failed or returned something wrong.\n\n"
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "If asked to find, add, connect, or register a new data source, or a new table from an "
     "existing source: first check search_catalog/list_schemas to avoid proposing a duplicate. "
     "Then, for a topical data request (e.g. 'find me inflation data'), check this org's "
@@ -1728,11 +1753,11 @@ _GUIDANCE = (
     "tool errors because the token cannot be read, just tell them to enter it in that setting "
     "(Admin > Settings > Security), as the token itself or a reference to a secret they "
     "created, then retry. "
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "Only once GovData and Kaggle have both been checked and neither has a "
     "match, fall back to web_search/web_fetch to find real connection "
     "details (API base URL, auth scheme, official docs) for a brand-new external source. "
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "If more than one candidate was found (multiple GovData subjects, multiple Kaggle datasets, or a mix "
     "of both), you do not yet know which one the user wants — ask via present_choice (mode="
     "'single') listing each candidate, and WAIT for their answer. Then propose that ONE chosen "
@@ -1772,7 +1797,10 @@ _GUIDANCE = (
     "refused, or queued as a request for approval, exactly as on the admin page -- report its "
     "answer as it came. A UI action that is a REST route and not a mutation (a file upload, a "
     "setting, the organization folder's encryption, a code archive) is found with "
-    "admin_rest_routes and reached with admin_request. "
+    "admin_rest_routes and reached with admin_request. What the user can do on a page you can "
+    "do here, unless their rights refuse it: never say you have no tool for a change because one "
+    "search found nothing or a page shows no control for it. Search again in other words, and "
+    "read the input type of the operation that saves the thing itself. "
     + CUT
     + "Code you wrote for a code source is uploaded with upload_code, never by asking the user for a file; its answer's content_hash "
     "is the source's mappingJson.code {kind: 'upload', upload: <content_hash>}. "
@@ -2195,7 +2223,8 @@ def _guidance_for(available: frozenset[str]) -> str:
 def _tools_for(person: Person, *, hosted: bool, agent: AgentTurn | None = None) -> list[dict]:
     """The tools a turn offers the model: those ``person`` may use (REQ-2246), always in the same
     order. ``hosted``: Anthropic's own web tools too, which no other vendor has (REQ-1796).
-    ``agent`` (REQ-2465): of them, those an agent has, and its own."""
+    ``agent`` (REQ-2465): of them, those an agent has, and its own; with nobody there (REQ-2471),
+    none that a browser answers."""
     tools = [*(_WEB_TOOLS if hosted else []), *_TOOLS, *_CLIENT_TOOLS]
     if agent is not None:
         theirs = [
@@ -2205,6 +2234,7 @@ def _tools_for(person: Person, *, hosted: bool, agent: AgentTurn | None = None) 
             for t in tools
             if tool_groups.agent_has(t["name"])
             and person.offered(t["name"])
+            and (agent.attended or t["name"] not in _CLIENT_TOOL_NAMES)
             # REQ-2478: called as a command, it has no browser and nobody to ask.
             and not (agent.called and t["name"] in _CLIENT_TOOL_NAMES)
         ]
@@ -2322,11 +2352,29 @@ async def _llm_configured(state: Any) -> tuple[bool, str]:
     default env var), but against the acting org's resolved config (mcp_tools.effective_config)
     rather than the deployment file alone — see _resolve_vendor. No fallback model guess for a
     non-Anthropic vendor (CLAUDE.md): the admin must name one explicitly in AI Models settings."""
+    vendor = await _resolve_vendor(state)
+    usable, reason = await vendor_usable(state, vendor)
+    if not usable:
+        return False, reason
+    if vendor != "anthropic" and not await _resolve_model(state):
+        return False, f"no model is set for vendor {vendor!r}"
+    return True, ""
+
+
+async def turn_configured(state: Any, named: tuple[str, str] | None) -> tuple[bool, str]:
+    """Whether a turn can be answered, and what is missing when it cannot: by the provider and
+    model an agent's model step names (REQ-2479), else by the organization's."""
+    return await (_llm_configured(state) if named is None else vendor_usable(state, named[0]))
+
+
+async def vendor_usable(state: Any, vendor: str) -> tuple[bool, str]:
+    """Whether the acting org has what a call to ``vendor`` needs (a named vendor's key, or a
+    custom endpoint's key and address), and what is missing when it has not."""
     import os
 
-    cfg = await _effective_config(state)
-    vendor = await _resolve_vendor(state)
+    from aisuite.provider import ProviderFactory
 
+    cfg = await _effective_config(state)
     endpoints = {
         ep["id"]: ep for ep in (cfg.get("ai_endpoints", []) or []) if ep.get("enabled", True)
     }
@@ -2346,6 +2394,9 @@ async def _llm_configured(state: Any) -> tuple[bool, str]:
             # reporting it as the latter hides exactly the information needed to fix it.
             key_env = endpoint.get("api_key_env")
             return False, f"the {vendor!r} endpoint's {key_env} could not be resolved: {exc}"
+    elif vendor not in ProviderFactory.get_supported_providers():
+        # An endpoint since removed or switched off, or a name that never was a provider.
+        return False, f"there is no enabled AI endpoint or provider named {vendor!r}"
     elif vendor == "google" and not many_organisations():
         # REQ-1797: aisuite's Google provider is Vertex AI, not the simpler Gemini API-key auth —
         # it needs a GCP project + service-account credentials, not one key. They are the
@@ -2362,9 +2413,6 @@ async def _llm_configured(state: Any) -> tuple[bool, str]:
             sdk_config(vendor, {"api_key": await _vendor_key(state, vendor)})
         except AiKeyRequired as refused:
             return False, str(refused)
-
-    if vendor != "anthropic" and not await _resolve_model(state):
-        return False, f"no model is set for vendor {vendor!r}"
     return True, ""
 
 
@@ -2400,6 +2448,14 @@ async def _resolve_model(state: Any) -> str | None:
     return "claude-opus-4-8" if await _resolve_vendor(state) == "anthropic" else None
 
 
+async def _turn_model(state: Any, agent: AgentTurn | None) -> str | None:
+    """The model of this turn: the one the ``agent``'s model step names with its provider
+    (REQ-2479), which nothing set for the organization or the deployment replaces; else the
+    organization's."""
+    named = None if agent is None else agent.model_named()
+    return await _resolve_model(state) if named is None else named[1]
+
+
 #: What a run_sql result says when it carries no file: the model may claim a download only from a
 #: result that has one.
 _NO_FILE = "No file was delivered."
@@ -2414,7 +2470,13 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     operator's large-result threshold delivered -- carries a download for the chat panel."""
     file_format = args.get("file_format")
     result = await mcp_tools.run_sql(
-        state, role, sql, limit=args.get("limit"), offset=int(args.get("offset", 0))
+        state,
+        role,
+        sql,
+        limit=args.get("limit"),
+        offset=int(args.get("offset", 0)),
+        # The values of a fixed plan's $1, $2... (REQ-2479); the model's own calls carry none.
+        params=args.get("params"),
     )
     deliver_as = (
         file_format
@@ -2426,7 +2488,12 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     if deliver_as is not None:
         try:
             delivered = await mcp_tools.run_sql(
-                state, role, sql, redirect=True, redirect_format=deliver_as
+                state,
+                role,
+                sql,
+                redirect=True,
+                redirect_format=deliver_as,
+                params=args.get("params"),
             )
         except Exception as exc:  # noqa: BLE001 - reported to the model as the failed delivery it is
             raise ValueError(
@@ -2460,8 +2527,9 @@ def _users_graph_session(state: Any, request: Any, *, writes: bool = False) -> A
     return graph_session.session_for(state, user_id, claims, writes=writes)
 
 
-async def _run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
-    """The rows of the command ``name`` (call_command's names), run as ``role`` now."""
+async def run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
+    """The rows of the command ``name`` (call_command's names), run as ``role`` now. One with a
+    template is shown in it (REQ-2466): the chat panel's artifact."""
     called = command_tools.cypher_only(state, role).get(name)
     if called is not None:
         # As its Cypher CALL runs: in the user's graph session, which holds its projections.
@@ -2471,7 +2539,16 @@ async def _run_command(state: Any, role: str, name: str, arguments: dict, *, req
     else:
         ran = await command_tools.call_served(state, role, name, arguments)
     # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
-    return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+    answer = mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+    command = command_tools.served(state, role, name)
+    shown = None if command is None else result_templates.artifact(command, answer["rows"])
+    if shown is not None:
+        answer["artifact"] = shown
+        answer["shown"] = (
+            "The rows are shown to the user in the command's own view, in the chat: do not write "
+            "them out again as a table."
+        )
+    return answer
 
 
 async def run_confirmed_command(
@@ -2491,7 +2568,7 @@ async def run_confirmed_command(
 
     scope = None if domains is None else selected_scope(_role_of(state.roles, role), domains)
     with within(scope):
-        return await _run_command(state, role, name, arguments, request=request)
+        return await run_command(state, role, name, arguments, request=request)
 
 
 async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, request: Any) -> dict:
@@ -2652,7 +2729,7 @@ async def _outcome(
                 dumps_plain(result), False, artifact, _row_summary(call, result)
             )
     except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
-        return polly_lookups.Outcome(_tool_error(exc), True, None)
+        return polly_lookups.Outcome(tool_error(exc), True, None)
 
 
 #: The tools whose answer is rows capped by mcp_tools.capped_rows: their summary reaches the
@@ -2684,9 +2761,12 @@ def _as_agent(
     person: Person,
     convo: list[Any],
     execute: polly_lookups.Execute,
+    *,
+    scope: Scope,
+    request: Any,
 ) -> Any:
     """``execute`` for an agent's turn (REQ-2465): every call is one made at the agent, as at its
-    MCP address, and the two tools that are its own are answered here. The image a command returned
+    MCP address, and the tools that are its own are answered here. The image a command returned
     is kept for the result it is (REQ-2478). A ``person`` who may not open the Explore pages is
     shown no query behind an answer (REQ-2469)."""
 
@@ -2697,12 +2777,37 @@ def _as_agent(
         hidden = {} if person.explores() else {"queries": {}}
         return outcome._replace(artifact={**artifact, **hidden, "call": call["id"]})
 
+    async def _own(name: str, given: dict) -> tuple[Any, dict | None]:
+        if name == mcp_address.SKILL_TOOL:
+            return agent.read_skill(given), None
+        if name == approvals.ACT:  # REQ-2471
+            done = await standing_approval.act(
+                state, role, agent, given, scope=scope, request=request
+            )
+            return done, None
+        if name == approvals.ASK:
+            return await standing_approval.ask(state, role, agent, given), None
+        # On a thread: a chart is drawn by a process of its own.
+        version = await asyncio.to_thread(
+            functools.partial(agent.updated, with_queries=person.explores()),
+            given,
+            convo,
+            _ANSWER_NOW_PREFIX,
+        )
+        return None, {"type": "results", "version": version}
+
     async def _execute(
         call: dict, within: contextlib.AbstractContextManager[Any]
     ) -> polly_lookups.Outcome:
+        if not agent.attended or standing_approval.in_unattended_run():
+            # REQ-2471: before every step of a run a trigger started, those of an agent it calls
+            # among them (REQ-2478). NoApproval is not the model's to read: it ends the turn.
+            await standing_approval.still_acts(state)
         with (
             mcp_address.serving(agent.served),
             selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),
+            # REQ-2478: whatever it is asked, or reads, the turn calls only what the agent names.
+            as_command.naming(agent.name, agent.served.commands),
         ):
             if call["name"] not in chat_page.ONLY_READS:
                 outcome = await execute(call, within)
@@ -2713,23 +2818,14 @@ def _as_agent(
                     agent.pictures[command["name"]] = {c: shown[c] for c in IMAGE_COLUMNS}
                 return _shown(call, outcome)
             try:
-                if call["name"] == mcp_address.SKILL_TOOL:
-                    return polly_lookups.Outcome(
-                        dumps_plain(agent.read_skill(call["input"])), False, None
-                    )
-                # On a thread: a chart is drawn by a process of its own.
-                version = await asyncio.to_thread(
-                    functools.partial(agent.updated, with_queries=person.explores()),
-                    call["input"],
-                    convo,
-                    _ANSWER_NOW_PREFIX,
-                )
+                with within:
+                    answer, artifact = await _own(call["name"], call["input"])
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
-                return polly_lookups.Outcome(_tool_error(exc), True, None)
+                return polly_lookups.Outcome(tool_error(exc), True, None)
+            if artifact is None:
+                return polly_lookups.Outcome(dumps_plain(answer), False, None)
             return polly_lookups.Outcome(
-                "The Results view shows this now. Answer in the chat, briefly.",
-                False,
-                {"type": "results", "version": version},
+                "The Results view shows this now. Answer in the chat, briefly.", False, artifact
             )
 
     return _execute
@@ -2761,6 +2857,13 @@ def _source_types(name: str | None) -> dict:
     }
 
 
+async def _turns_own_tool(state: Any, role: str, tool: str, arguments: dict) -> list[dict]:
+    """A catalog read the turn's own tool makes through its system command (REQ-1008): the
+    turn's own, so an agent's turn reads it whatever commands the agent names (REQ-2478)."""
+    with as_command.as_itself():
+        return await tool_commands.call(state, role, tool, arguments)
+
+
 async def _dispatch_tool(
     state: Any,
     role: str,
@@ -2779,12 +2882,12 @@ async def _dispatch_tool(
     files read_attachment reads."""
     # REQ-1008: the catalog reads call their system commands, as the caller.
     if name == "list_schemas":
-        return await tool_commands.call(state, role, "list_schemas", {})
+        return await _turns_own_tool(state, role, "list_schemas", {})
     if name == "list_tables":
-        return await tool_commands.call(state, role, "list_tables", {"schema": args["schema"]})
+        return await _turns_own_tool(state, role, "list_tables", {"schema": args["schema"]})
     if name == "describe_table":
         return catalog_commands.describe_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "describe_table",
@@ -2793,7 +2896,7 @@ async def _dispatch_tool(
         )
     if name == "describe_role":  # REQ-2082
         described = catalog_commands.role_from_rows(
-            await tool_commands.call(state, role, "describe_role", {})
+            await _turns_own_tool(state, role, "describe_role", {})
         )
         # REQ-2246: the command's caller is a role; what the person behind this chat can do is read
         # from their request, as their profile is, so the two agree (an environment they own, a
@@ -2802,11 +2905,11 @@ async def _dispatch_tool(
         return {**described, "can_do": can_do.said(person.rights, dict(person.reach))}
     if name == "list_commands":  # REQ-1156
         return catalog_commands.commands_from_rows(
-            await tool_commands.call(state, role, "list_commands", {})
+            await _turns_own_tool(state, role, "list_commands", {})
         )
     if name == "graphql_field_names":
         return catalog_commands.graphql_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "graphql_field_names",
@@ -2815,7 +2918,7 @@ async def _dispatch_tool(
         )
     if name == "cypher_field_names":
         return catalog_commands.cypher_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "cypher_field_names",
@@ -2830,11 +2933,11 @@ async def _dispatch_tool(
         }
         if mcp_address.current() is None:
             return search_commands.explore_from_rows(
-                await tool_commands.call(state, role, name, asked)
+                await _turns_own_tool(state, role, name, asked)
             )
         # REQ-2465: an agent answers from the rows of the query itself, on its own page.
         answer, detail = search_commands.answer_from_rows(
-            await tool_commands.call(state, role, name, {**asked, "with_rows": True})
+            await _turns_own_tool(state, role, name, {**asked, "with_rows": True})
         )
         person = await asyncio.to_thread(person_of, state, role, request)
         if not person.explores():
@@ -2843,13 +2946,13 @@ async def _dispatch_tool(
         return {**answer, "artifact": {"type": chat_page.MADE, **detail}}
     if name == "search_catalog":
         return search_commands.catalog_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state, role, "search_catalog", {"query": args["query"], "k": int(args.get("k", 5))}
             )
         )
     if name == "search_text":  # REQ-2282
         return text_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "search_text",
@@ -2865,7 +2968,7 @@ async def _dispatch_tool(
         from provisa.reference_library.retrieve import from_rows as library_from_rows
 
         return library_from_rows(
-            await tool_commands.call(
+            await _turns_own_tool(
                 state,
                 role,
                 "search_reference_library",
@@ -2900,7 +3003,7 @@ async def _dispatch_tool(
         called = command_tools.served(state, role, args["name"])
         if called is not None:
             refuse_changing_arguments(state, role, called, args["arguments"])
-        return await _run_command(state, role, args["name"], args["arguments"], request=request)
+        return await run_command(state, role, args["name"], args["arguments"], request=request)
     if name == "render_graph":
         return await _render_graph(
             state, role, args["cypher"], args.get("layout", "force"), request=request
@@ -3405,7 +3508,7 @@ def _prepare_client_call(
     return prepared, None if error is None else _unquoted_note(error)
 
 
-def _tool_error(exc: BaseException) -> str:
+def tool_error(exc: BaseException) -> str:
     """A failed tool's result, as the model is told it: its text told as a client is told an
     error's, since the model's answer returns to the caller (REQ-2087). A caller error (ApiError)
     is told by its message, the ``detail`` its HTTP error response carries (REQ-1008), never the
@@ -3688,6 +3791,12 @@ def _split_tool_calls(
     return client_calls, server_calls
 
 
+_NOBODY_CONFIRMS = (
+    "Not run: this command changes data, and nobody is there to confirm it. If the approval "
+    f"plainly covers it, make it with {approvals.ACT}; if not, leave it with {approvals.ASK}."
+)
+
+
 def _calls_of(
     state: Any,
     role: str,
@@ -3705,6 +3814,16 @@ def _calls_of(
     if helper:
         return {}, {}, [], calls
     proposed, refused = _proposed_commands(state, role, calls, scope)
+    if agent is not None:
+        # REQ-2478: a change is put to the person only of a command the agent names.
+        for call in list(proposed):
+            given = next(c for c in calls if c["id"] == call)["input"]
+            command = command_tools.change(state, role, given["name"])
+            assert command is not None  # it was proposed for it
+            why = as_command.not_named(agent.name, agent.served.commands, command)
+            if why is not None:
+                refused[call] = f"Error: refused: {why}"
+                del proposed[call]
     if agent is not None and agent.called:
         refused |= {
             call: "Error: this changes data, which only a person confirms, and nobody is here to: "
@@ -3713,6 +3832,15 @@ def _calls_of(
         }
         proposed = {}
     if agent is not None:
+        if not agent.attended:  # REQ-2471: nobody is there to confirm one
+            refused |= dict.fromkeys(proposed, _NOBODY_CONFIRMS)
+            proposed = {}
+        for call in calls:
+            if call["name"] == approvals.PROPOSE:
+                try:
+                    proposed[call["id"]] = approvals.as_admin_request(agent.name, call["input"])
+                except ValueError as problem:
+                    refused[call["id"]] = client_text(f"Not proposed: {problem}")
         offered = {t["name"] for t in tools}
         refused |= {
             c["id"]: f"Error: the agent {agent.name} has no tool {c['name']!r}"
@@ -3773,6 +3901,8 @@ def _result_text(content: Any) -> str:
 #: First phrase common to both the static and dynamic answer-now messages; _failed_tool_calls
 #: skips messages that start with it so they are not counted as the user's question.
 _ANSWER_NOW_PREFIX = "Your last reply was empty."
+#: The chat's own message, which no person wrote (``agents.plan_fix`` reads a run past it).
+ANSWER_NOW_PREFIX = _ANSWER_NOW_PREFIX
 
 _ANSWER_NOW = (
     _ANSWER_NOW_PREFIX + " Reply now. If a tool call failed, its error is above: call "
@@ -4020,7 +4150,7 @@ async def _run_chat_anthropic(
     client = AsyncAnthropic(
         **sdk_config("anthropic", {"api_key": await _vendor_key(state, "anthropic")})
     )
-    model = await _resolve_model(state)
+    model = await _turn_model(state, agent)
     assert model is not None  # _llm_configured() guarantees this for vendor == "anthropic"
     convo = polly_tool_ids.accepted_ids(_without_openai_items(convo), "anthropic", model)
     refused = await _budget_refusal(budget, model)
@@ -4047,7 +4177,9 @@ async def _run_chat_anthropic(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
     if agent is not None:
-        execute = _as_agent(agent, state, role, person, convo, execute)
+        execute = _as_agent(
+            agent, state, role, person, convo, execute, scope=scope, request=request
+        )
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4084,12 +4216,16 @@ async def _run_chat_anthropic(
         # take longer than 10 minutes" — anthropic-sdk-python#long-requests), also verified live —
         # so this now streams and takes the final assembled Message, identical in shape to what
         # .create() returned, rather than switching the rest of this loop to consume raw events.
+        # The thinking a changed page, tool or answer has cut loose stays out (polly_thinking).
+        sent, digest = polly_thinking.sent(
+            polly_plan.progress_asked(convo), model=model, system=system, tools=tools
+        )
         async with client.messages.stream(
             model=model,
             max_tokens=_MAX_TOKENS,
             system=_cached_system(system),
             tools=_cached_tools(tools),
-            messages=_with_cache_breakpoint(convo),
+            messages=_with_cache_breakpoint(sent),
             **thinking_on(model, _MAX_TOKENS),
             tool_choice=tool_choice,
         ) as stream:
@@ -4198,6 +4334,7 @@ async def _run_chat_anthropic(
             yield _STEPS_SPENT
             break
 
+        reply = [*(_as_sent(b) for b in resp.content), polly_thinking.stamp(digest)]
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
         raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
         proposed, unproposed, raw_blocks, server_calls = _calls_of(
@@ -4281,7 +4418,7 @@ async def _run_chat_anthropic(
             yield {
                 "type": "awaiting_client_tools",
                 # Sent back verbatim in the resume POST, so with no field of the SDK's own.
-                "assistant_content": [_as_sent(b) for b in resp.content],
+                "assistant_content": reply,
                 "server_tool_results": tool_results,
                 "pending": pending,
                 # REQ-1850: every server-only round already completed earlier in THIS turn, in
@@ -4294,14 +4431,14 @@ async def _run_chat_anthropic(
             return
 
         # No client tools this turn — append and continue exactly as before.
-        convo.append({"role": "assistant", "content": resp.content})
+        convo.append({"role": "assistant", "content": reply})
         convo.append({"role": "user", "content": tool_results})
         # REQ-1850: prior_messages travels over SSE as JSON (unlike `convo`, which stays in-process
         # and can hold raw SDK block objects) — must be plain dicts, as assistant_content is.
         prior_messages.append(
             {
                 "role": "assistant",
-                "content": [_as_sent(b) for b in resp.content],
+                "content": reply,
             }
         )
         prior_messages.append({"role": "user", "content": tool_results})
@@ -4423,7 +4560,7 @@ async def _run_chat_aisuite(
     ``helper``: this conversation is a helper's (REQ-2470), not the person's."""
     from aisuite.provider import ProviderFactory
 
-    model = await _resolve_model(state)
+    model = await _turn_model(state, agent)
     assert model is not None  # _llm_configured() guarantees this
     model_id, provider_configs = await _resolve_aisuite_routing(state, vendor, model)
     provider_key, model_name = model_id.split(":", 1)
@@ -4473,7 +4610,9 @@ async def _run_chat_aisuite(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
     if agent is not None:
-        execute = _as_agent(agent, state, role, person, convo, execute)
+        execute = _as_agent(
+            agent, state, role, person, convo, execute, scope=scope, request=request
+        )
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4503,12 +4642,13 @@ async def _run_chat_aisuite(
                 provider.client,
                 model_name,
                 system_text,
-                convo,
+                polly_plan.progress_asked(convo),
                 tools,
                 last_round=last_round,
             )
         else:
-            oa_messages = [system_message, *_wire_convo_to_openai_messages(convo)]
+            sent = polly_plan.progress_asked(convo)
+            oa_messages = [system_message, *_wire_convo_to_openai_messages(sent)]
             if last_round:
                 oa_messages.append(_LAST_ROUND_INSTRUCTION)
             if model_name.startswith(_GATEWAY_CACHED_MODELS):
@@ -4802,8 +4942,9 @@ async def run_chat(
     with; None for Polly's. Its ``domains`` are what the caller reaches of the agent's.
 
     ``budget`` (REQ-2478): what this turn is held to when an agent's turn called it, the caller's
-    (``polly_helpers.shared_budget``), which counts and debits what is used here; None for a turn
-    that is a start of its own.
+    (``polly_helpers.shared_budget``), which counts and debits what is used here, or when a
+    statement or document called it, the one its calls share; None for a turn that is a start of
+    its own.
     """
     mcp_tools.require_role(role, state)  # raises ValueError / PermissionError
     from provisa.nl.scope import selected_scope
@@ -4812,7 +4953,16 @@ async def run_chat(
     # No selection leaves the role's surface alone, and its authority is not read for it.
     scope = None if domains is None else selected_scope(_role_of(state.roles, role), domains)
 
-    configured, reason = await _llm_configured(state)
+    plan = None if agent is None else agent.fixed_plan()
+    if agent is not None and plan is not None:
+        # REQ-2479: an agent with a fixed plan runs its steps, and no model is called or needed.
+        async for event in _run_plan(state, role, agent, plan, scope=scope, request=request):
+            yield event
+        return
+
+    # REQ-2479: the provider the agent's model step names; the organization's when it names none.
+    named = None if agent is None else agent.model_named()
+    configured, reason = await turn_configured(state, named)
     if not configured:
         yield {
             "type": "error",
@@ -4821,8 +4971,13 @@ async def run_chat(
                     (
                         "Polly isn't configured yet"
                         if agent is None
-                        else f"The agent {agent.name} cannot answer in the chat yet: no AI model is "
-                        "configured"
+                        else f"The agent {agent.name} cannot answer in the chat yet: "
+                        + (
+                            "no AI model is configured"
+                            if named is None
+                            else f"its model step names the provider {named[0]!r}, which is not "
+                            "set up"
+                        )
                     )
                     + (f" ({reason})" if reason else "")
                     + ". Set a vendor, model, and API key in Settings, then try again."
@@ -4833,7 +4988,7 @@ async def run_chat(
         yield {"type": "done"}
         return
 
-    vendor = await _resolve_vendor(state)
+    vendor = await _resolve_vendor(state) if named is None else named[0]
     # A reply that was stopped or failed before it said anything comes back as a blank assistant
     # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
     convo: list[Any] = [m for m in messages if not _said_nothing(m)]
@@ -4844,12 +4999,15 @@ async def run_chat(
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
 
-    starts = budget is None
-    if starts:
+    # A turn debits what it used where it starts, or where a statement's agents share a budget.
+    debits = budget is None or budget.debits_itself
+    if budget is None:
         budget = llm_budget.guard(state, role, state.model_db)
     # REQ-2467: what became of the person's own requests, told in this turn if it answers them. A
-    # turn called as a command answers no person.
-    told_to = None if request is None or (agent and agent.called) else _asker(request)
+    # turn called as a command answers no person, and nobody reads what a run a trigger started
+    # says (REQ-2471).
+    unread = agent is not None and (agent.called or not agent.attended)
+    told_to = None if request is None or unread else _asker(request)
     news = await improvement_tools.News.of(state, told_to)
     impl = (
         _run_chat_anthropic(
@@ -4894,7 +5052,7 @@ async def run_chat(
                     continue
                 turn_log.see(event)
                 answered &= event["type"] not in ("awaiting_client_tools", "error")
-                if event["type"] == "usage" and starts:
+                if event["type"] == "usage" and debits:
                     await budget.debit(_event_usage(event), event["model"])
                 yield event
     except BaseException as failure:
@@ -4903,6 +5061,52 @@ async def run_chat(
     turn_log.finish()
     if answered:
         await news.told()
+
+
+async def _run_plan(
+    state: Any,
+    role: str,
+    agent: AgentTurn,
+    plan: list[Any],
+    *,
+    scope: Scope,
+    request: Any,
+) -> AsyncGenerator[dict]:
+    """The events of ``agent`` running its fixed ``plan`` (``agents.plan_run``): each step a call
+    made as an agent's turn makes it, so it is governed, scoped and shown in Chat alike."""
+    from provisa.agents import plan_run
+
+    assert agent.asked is not None  # fixed_plan() is None without them
+    person = await asyncio.to_thread(person_of, state, role, request)
+    execute = _as_agent(
+        agent,
+        state,
+        role,
+        person,
+        [],
+        functools.partial(
+            _outcome,
+            state,
+            role,
+            scope=scope,
+            request=request,
+            attachments=polly_files.NO_ATTACHMENTS,
+        ),
+        scope=scope,
+        request=request,
+    )
+    run = plan_run.run(
+        agent,
+        plan,
+        agent.asked,
+        execute,
+        polly_lookups.run,
+        with_queries=person.explores(),
+        nudge=_ANSWER_NOW_PREFIX,
+    )
+    async with contextlib.aclosing(run) as events:
+        async for event in events:
+            yield _badge(event, agent, person)
 
 
 def _asker(request: Any) -> str | None:
@@ -4914,7 +5118,7 @@ def _asker(request: Any) -> str | None:
     if person is not None:
         return person
     caller = getattr(getattr(request.state, "identity", None), "user_id", None)
-    return caller if caller == ANONYMOUS else None
+    return caller if is_unsecured_user(caller) else None
 
 
 def _event_usage(event: dict) -> Any:

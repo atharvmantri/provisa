@@ -787,3 +787,26 @@ def test_a_graph_with_no_relationship(nodes):
     alone = [{n} for n in nodes]
     assert communities.louvain(held, 10, 10, 1e-4).levels == [alone]
     assert communities.leiden(held, 10, 1.0, 0.01, 1e-4, 0).levels == [alone]
+
+
+def test_a_distance_search_works_in_pieces(monkeypatch):
+    """REQ-1900: scipy holds the interpreter for a whole call, and a worker that does not answer
+    its supervisor meanwhile is killed. A call takes fewer rows of a larger graph."""
+    ring = [(n, (n + 1) % 50) for n in range(50)]  # 100 nodes and relationships
+    held = _graph(ring)
+    asked: list[int] = []
+    search = algorithms.csgraph.dijkstra
+
+    def counted(a, *, unweighted, indices):
+        asked.append(len(indices))
+        return search(a, unweighted=unweighted, indices=indices)
+
+    monkeypatch.setattr(algorithms.csgraph, "dijkstra", counted)
+    whole = algorithms.closeness(held, True), algorithms.harmonic(held)
+    assert asked == [50, 50]
+    for at_once, calls in ((1_000, [10] * 5), (1, [1] * 50)):
+        asked.clear()
+        monkeypatch.setattr(algorithms, "_VISITED_AT_ONCE", at_once)
+        assert algorithms.closeness(held, True) == pytest.approx(whole[0])
+        assert asked == calls
+        assert algorithms.harmonic(held) == pytest.approx(whole[1])

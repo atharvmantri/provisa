@@ -160,8 +160,8 @@
     "savedRequested_other": "保存しました。{{count}} 件のロール変更を各ドメインのスチュワードに送信しました。",
     "attributesTitle": "属性",
     "attributesIntro": "用語から: そのクラスのテーブルの列のうちキーと識別子以外。各列は、そこにグラウンディングされたプロパティの名前で呼ばれます。各属性の値はそれぞれのルールで選ばれます。",
-    "notASourceWithdrawn": "ソースではありません：取り下げ済み",
-    "notASourceGroup": "ソースではありません（{{count}}）",
+    "notASourceWithdrawn": "除外済み",
+    "notASourceGroup": "照合対象外（{{count}}）",
     "goldenTitle": "ゴールデンレコード",
     "goldenHelp": "ドメインは、このエンティティのレコードを自身が所有するビューとしてマテリアライズし、ゴールデンレコードとして採用します。スタースキーマ、製品、レポートはそのビューを使用します。",
     "goldenNone": "これらのレコードを採用したドメインはありません。",
@@ -237,7 +237,15 @@
       "suggested": "提案: {{what}}",
       "aliasTarget": "{{entity}} ({{name}} の別名)",
       "filterPlaceholder": "名前を絞り込む",
-      "noMatch": "絞り込みに一致する名前はありません。"
+      "noMatch": "絞り込みに一致する名前はありません。",
+      "choiceTitle": "{{type}} のエンティティを選択",
+      "choiceWhy": "「{{name}}」という用語が既に存在するため、これらの名前は選択を待っています。",
+      "choiceHelp": "名前は、既存の用語のエンティティ、または別の用語のエンティティのレコードになります。選択は一度だけ行い、以降のスキャンはそれに従います。閉じたエンティティに新しいレコードは追加できません。",
+      "choiceLabel": "用語",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})、クローズ",
+      "choiceSeparate": "新しい用語: {{name}}",
+      "chosen": "このタイプの名前は {{entity}} のレコードになりました。"
     },
     "definedTitle": "定義箇所",
     "newTitle": "新しいエンティティ",
@@ -249,6 +257,10 @@
     "pickNoTerm": "合う用語がありませんか？エンティティにはまず用語が必要です。",
     "pickCreate": "用語集に用語を作成",
     "pickCreateNamed": "用語集に用語「{{name}}」を作成",
-    "goldenRelationships": "同時に作成されたリレーションシップ:"
+    "goldenRelationships": "同時に作成されたリレーションシップ:",
+    "definitionGenerated": "自動生成",
+    "textSource": "テキストから検出された名前",
+    "textSourceOf": "スキャンしたテキストから検出された名前は、このエンティティのレコードです: {{type}}。",
+    "textHandling": "テキストから検出された名前の扱い"
   }
 }

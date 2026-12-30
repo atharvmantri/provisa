@@ -12,8 +12,9 @@
 agent's settings (REQ-2465).
 
 An agent is a named setup of the MCP server for one subject. It names its domain, the other domains
-it works within, the roles granted its use and the commands it features, and each must exist when it
-is saved; the reference registry (``repositories.integrity``) then keeps them: a rename moves the
+it works within, the roles granted its use and the commands it features, and its page names the
+views, metrics and entities its data widgets draw and the commands its buttons run; each must exist
+when it is saved; the reference registry (``repositories.integrity``) then keeps them: a rename moves the
 name in the agent, and a removal is refused naming the agents.
 """
 
@@ -28,15 +29,24 @@ from sqlalchemy import delete as _delete
 from sqlalchemy import select
 
 from provisa.agents import ask_your_data
+from provisa.agents.contract import named
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.command_bindings import CommandBindingRefused, check_names
 from provisa.core.models import Agent
 from provisa.core.repositories.consequences import Change, admit_delete, assess
-from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
+from provisa.core.repositories.integrity import (
+    Dependent,
+    ObjectRef,
+    refuse_agent_a_view_calls,
+    remove_parts,
+)
 from provisa.core.schema_org import (
     agent_setting_values,
     agents,
     domains,
+    entities,
+    metrics,
+    registered_tables,
     roles,
     tracked_functions,
     tracked_webhooks,
@@ -66,6 +76,20 @@ class AgentReferenceUnknown(ValueError):
         )
 
 
+class AgentCommandOutside(ValueError):
+    """An agent that features a command of a domain it does not work within, where the command
+    would be neither named nor run."""
+
+    def __init__(self, agent: str, command: str, domain_id: str) -> None:
+        self.command = command
+        self.domain_id = domain_id
+        super().__init__(
+            f"agent {agent!r} features the command {command!r} of the domain {domain_id!r}, which "
+            "is not one of the agent's domains: add the domain to the agent, or leave the command "
+            "out"
+        )
+
+
 class AgentDeleteRefused(ValueError):
     """An agent that may not be deleted because other objects refer to it; ``dependents`` lists
     them."""
@@ -88,6 +112,22 @@ class AgentCircle(ValueError):
 
 async def _names(conn: "Connection", statement: Any) -> set[str]:
     return {r[0] for r in (await conn.execute_core(statement)).fetchall()}
+
+
+async def _view_names(conn: "Connection") -> set[str]:
+    """Each live view by the names SQL reads it by: its alias and its table name, each alone and
+    after its domain (REQ-2465: a data widget names a view as SQL reads it)."""
+    t = registered_tables.c
+    rows = await conn.execute_core(
+        select(t.domain_id, t.alias, t.table_name).where(
+            t.view_sql.is_not(None), t.retired.is_(False)
+        )
+    )
+    found: set[str] = set()
+    for row in rows.fetchall():
+        for name in filter(None, (row.alias, row.table_name)):
+            found |= {name, f"{row.domain_id}.{name}"}
+    return found
 
 
 def circle_of(uses: Mapping[str, Iterable[str]], name: str) -> list[str] | None:
@@ -138,11 +178,27 @@ async def _refuse_name_held(conn: "Connection", agent: Agent) -> None:
         raise CommandBindingRefused(
             f"the name {agent.name!r} is held by another command, and an agent is a command"
         )
-    check_names([*held, command_of(agent.model_dump())])
+    # Only its names are checked here, which no command's hints change.
+    check_names([*held, command_of(agent.model_dump(), {})])
 
 
 async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str, Agent]) -> None:
-    named = {
+    commands = (
+        await _names(conn, select(tracked_functions.c.name))
+        | await _names(conn, select(tracked_webhooks.c.name))
+        | builtin_commands.shipped_kinds().keys()  # REQ-1008: the commands Provisa ships
+    )
+    layout = [b.model_dump() for b in agent.layout]
+    named_by_page = {
+        "view": (sorted(named(layout, "table")), await _view_names(conn)),
+        "metric": (
+            sorted(named(layout, "metric")),
+            await _names(conn, select(metrics.c.name).where(metrics.c.retired.is_(False))),
+        ),
+        "entity": (sorted(named(layout, "entity")), await _names(conn, select(entities.c.name))),
+        "command": (sorted(named(layout, "command")), commands),
+    }
+    references = {
         # REQ-2248: a retired domain is out of service and holds nothing new.
         "domain": (
             [agent.domain_id, *agent.other_domains],
@@ -151,17 +207,37 @@ async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str,
         "role": (agent.roles, await _names(conn, select(roles.c.id))),
         "command": (
             agent.commands,
-            await _names(conn, select(tracked_functions.c.name))
-            | await _names(conn, select(tracked_webhooks.c.name))
-            | builtin_commands.shipped_kinds().keys()  # REQ-1008: the commands Provisa ships
+            commands
             | await _names(conn, select(agents.c.name))  # REQ-2478: an agent is a command
             | {agent.name, *others},
         ),
     }
-    for kind, (names, known) in named.items():
+    for kind, (names, known) in [*references.items(), *named_by_page.items()]:
         unknown = [n for n in names if n not in known]
         if unknown:
             raise AgentReferenceUnknown(agent.name, kind, unknown)
+
+
+async def refuse_command_outside(conn: "Connection", agent: Agent) -> None:
+    """Refuse a featured command that lies in none of the agent's domains, naming both
+    (:class:`AgentCommandOutside`): a call at the agent's address stays within them. The system
+    domains are in every agent's reach (``security.selected_domains``), and the commands Provisa
+    ships lie there.
+
+    Asked when a person saves the agent, not of a configuration's load: a command may move to
+    another domain after the save, and the model that then stands must load again."""
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    within = {agent.domain_id, *agent.other_domains, *SYSTEM_DOMAINS}
+    domain_of: dict[str, str] = {}
+    for held in (tracked_functions, tracked_webhooks, agents):
+        rows = await conn.execute_core(
+            select(held.c.name, held.c.domain_id).where(held.c.name.in_(agent.commands))
+        )
+        domain_of |= {r.name: r.domain_id for r in rows.fetchall()}
+    for command in agent.commands:
+        if command in domain_of and domain_of[command] not in within:
+            raise AgentCommandOutside(agent.name, command, domain_of[command])
 
 
 async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = ()) -> None:
@@ -176,6 +252,7 @@ async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = 
     await _refuse_unknown(conn, agent, others)
     await _refuse_circle(conn, agent, others)
     await _refuse_name_held(conn, agent)
+    await refuse_agent_a_view_calls(conn, agent.name)  # a view calls no agent
     assessment = await assess(conn, Change(ObjectRef("agent", agent.name)))  # REQ-1969
     if not assessment.passes(None):
         raise RuntimeError(
@@ -214,8 +291,12 @@ async def list_all(conn: "Connection") -> list[dict]:
 
 
 async def delete(conn: "Connection", name: str) -> bool:
-    """Delete one agent with its tags and the values people keep for it; False when there is none. It passes the consequences gate
-    (REQ-1969), which refuses one that another agent uses. The caller holds the transaction."""
+    """Delete one agent with its tags, the values people keep for it and the entries that name it in
+    people's lists and roles' defaults (REQ-2219); False when there is none. It passes the
+    consequences gate (REQ-1969), which refuses one that another agent uses. The caller holds the
+    transaction."""
+    from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
+
     held = await get(conn, name)
     if held is None:
         return False
@@ -225,6 +306,8 @@ async def delete(conn: "Connection", name: str) -> bool:
     ref = ObjectRef("agent", name)
     await admit_delete(conn, ref, lambda blocking: AgentDeleteRefused(name, blocking))
     await remove_parts(conn, ref)
+    await drop_agent(conn, name, set_by=model_change.actor())
+    await drop_agent_from_role_defaults(conn, name)
     await conn.execute_core(_delete(agents).where(agents.c.name == name))
     return True
 

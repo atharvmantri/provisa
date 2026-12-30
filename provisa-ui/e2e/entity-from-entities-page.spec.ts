@@ -102,6 +102,8 @@ const VESSEL = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
@@ -173,7 +175,10 @@ async function serve(page: Page) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/vessel/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [] } }),
+    (route) =>
+      route.fulfill({
+        json: { views: [], hidden_count: 0, domains: [], request_domains: [], built: true },
+      }),
   );
   await serveRecordsTab(page, "vessel");
   return posted;

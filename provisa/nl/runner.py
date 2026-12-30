@@ -899,6 +899,7 @@ async def _generate_graphql_sql_from_nl(
     scope: "frozenset[str] | None" = None,
     paths: str = "",
     context: QuestionContext = NO_CONTEXT,
+    tables: "frozenset[str] | None" = None,
 ) -> tuple[str | None, str | None, str | None, str | None]:
     """Generate GraphQL, SQL, and Cypher via the GraphQL-backed pipeline ("strict" mode).
 
@@ -927,6 +928,10 @@ async def _generate_graphql_sql_from_nl(
     the path to each, given in the first prompt.
 
     ``context`` (REQ-2473): the terms and cited passages the question is read with.
+
+    ``tables`` (REQ-603): the type names of the tables the question names and of those on the path
+    connecting them; the SDL sent and the schema its query is validated against hold no other
+    table. ``None`` when no table was selected: every table within ``scope``.
     """
     from graphql import GraphQLSchema
     from provisa.api.admin.dev_queries import compile_query as _compile_query_governed
@@ -935,13 +940,18 @@ async def _generate_graphql_sql_from_nl(
     schema = getattr(app_state, "schemas", {}).get(role)
     if not isinstance(schema, GraphQLSchema):
         return None, None, None, f"No GraphQL schema for role: {role}"
-    if scope is not None:
+    if scope is not None or tables is not None:
         surface = role_surface(app_state, role)
         if surface is None:
             return None, None, None, f"No schema context for role: {role}"
-        from provisa.nl.scope import schema_within
+        from provisa.nl.scope import schema_of_tables, schema_within
 
-        schema = schema_within(schema, surface.context, scope)
+        # The selected tables are chosen within ``scope``, so they alone narrow the schema.
+        schema = (
+            schema_within(schema, surface.context, scope)
+            if tables is None
+            else schema_of_tables(schema, surface.context, tables)
+        )
 
     from graphql import print_schema
 
@@ -974,9 +984,9 @@ async def _generate_graphql_sql_from_nl(
         # REQ-913: the group-by checks read the compiled semantic tree, never its rendered text.
         sql = check_sql_tree(compiled["semantic_tree"])
         if not sql.valid:
-            return CompileResult(
-                valid=False, error=f"The query compiled to invalid SQL: {sql.error}"
-            )
+            # The model wrote GraphQL and never sees this SQL: the correction names the GraphQL
+            # to change, with the SQL check's own words after it (REQ-355).
+            return CompileResult(valid=False, error=_graphql_correction(query, sql.error))
         if check is not None:
             for target, statement, own in (
                 ("graphql", query, None),
@@ -995,7 +1005,7 @@ async def _generate_graphql_sql_from_nl(
         schema_sdl,
         _compile_through_to_sql,
         CountedLLM(llm),  # type: ignore[arg-type]
-        relevant_entities=format_context(context, "graphql"),
+        relevant_entities=format_context(context, "graphql", tables),
         paths=paths,
     )
     if error or valid_query is None:
@@ -1003,6 +1013,30 @@ async def _generate_graphql_sql_from_nl(
 
     compiled = compiled_for[valid_query]
     return valid_query, compiled["semantic_sql"], compiled.get("compiled_cypher"), None
+
+
+def _graphql_correction(query: str, sql_error: str | None) -> str:  # REQ-355, REQ-464
+    """The correction for a GraphQL query whose compiled SQL fails its check, in GraphQL terms:
+    the root field the query wrote and what in it to change, then the SQL check's own error."""
+    from graphql import FieldNode, OperationDefinitionNode
+    from graphql import parse as gql_parse
+
+    operation = next(
+        d for d in gql_parse(query).definitions if isinstance(d, OperationDefinitionNode)
+    )
+    root = next(
+        s for s in operation.selection_set.selections if isinstance(s, FieldNode)
+    ).name.value
+    shape = (
+        " A group-by groups only by its root type's own columns, named in by: [...]; a related "
+        "type's fields go under nodes."
+        if root.endswith(("_group_by", "GroupBy"))
+        else ""
+    )
+    return (
+        f"The GraphQL root field {root} compiles to SQL this engine refuses: rewrite the GraphQL "
+        f"(no SQL is written by you).{shape} The compiled SQL failed with: {sql_error}"
+    )
 
 
 async def select_question_tables(
@@ -1312,10 +1346,17 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
 
     strict_chain_fut: "concurrent.futures.Future[tuple[str | None, str | None, str | None, str | None]] | None" = None
     if strict and unconnected is None:
+        # The question's own tables and those its path goes through (REQ-603). A selection naming no
+        # table says nothing of which are needed: the generation reads every one.
+        chain_tables = (
+            frozenset(shared_selected_types).union(() if connecting is None else connecting.tables)
+            if shared_selected_types
+            else None
+        )
 
         async def _run_strict_chain() -> tuple[str | None, str | None, str | None, str | None]:
             sent["graphql"] = bind_model_input(len(shared_user_nodes))
-            note_described(sdl_tables)
+            note_described(sdl_tables if chain_tables is None else len(chain_tables))
             try:
                 chain = await _generate_graphql_sql_from_nl(
                     nl_query,
@@ -1325,6 +1366,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     scope=scope,
                     paths=_paths("graphql"),
                     context=question_context,
+                    tables=chain_tables,
                 )
                 if chain[0] is not None:
                     strict_graphql.append(chain[0])

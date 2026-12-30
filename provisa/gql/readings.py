@@ -50,6 +50,7 @@ from provisa.gql.ir import (
     UnwindClause,
     WithClause,
 )
+from provisa.gql.shortest_by_length import reads_itself
 from provisa.gql.translator_helpers import _join_alias, one_row_condition
 from provisa.gql.translator_types import CypherTranslateError
 
@@ -74,6 +75,7 @@ _KNOWN_NAMES = (
     "_json_list_vars",
     "_json_list_lists",
     "_json_value_vars",
+    "_session_json_vars",
     "_map_key_maps",
 )
 
@@ -282,7 +284,7 @@ class ReadingsMixin:  # REQ-345, REQ-347
             own = reading._recursive_ctes[walks_before:]
             if own != walks:
                 for name, walk in own:
-                    query = query.with_(name, as_=walk, recursive=True)
+                    query = query.with_(name, as_=walk, recursive=reads_itself(walk))
                 query = exp.select(exp.Star()).from_(
                     exp.alias_(exp.Subquery(this=query), alias=f"_reading{n}", table=True)
                 )

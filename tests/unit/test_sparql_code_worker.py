@@ -120,7 +120,7 @@ def _config(url: str, auth: dict | None) -> dict:
         query_template=TEMPLATE,
         response_normalizer="sparql_bindings",
     )
-    return sc.configuration("kg", url, auth, [table])
+    return sc.configured("kg", url, sc.held(auth, "kg")[0], [table])
 
 
 class Worker:
@@ -128,7 +128,7 @@ class Worker:
 
     def __init__(self, tmp_path, served: Endpoint, auth: dict | None) -> None:
         self.config = _config(served.url, auth)
-        sc.write_code(tmp_path, "kg", self.config)
+        sc.write_code(tmp_path, self.config)
         self.code = sc.SparqlCode.load(tmp_path)
         self.manifest = self.code.manifest()
         command = self.code.host_command(tmp_path, self.manifest)

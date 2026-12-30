@@ -64,8 +64,8 @@ _ENDPOINT = ApiEndpoint(
 
 @pytest.fixture
 def worker(tmp_path):
-    config = sc.configuration("fuseki", _ENDPOINT_URL, None, [_ENDPOINT])
-    sc.write_code(tmp_path, "fuseki", config)
+    config = sc.configured("fuseki", _ENDPOINT_URL, None, [_ENDPOINT])
+    sc.write_code(tmp_path, config)
     code = sc.SparqlCode.load(tmp_path)
     manifest = code.manifest()
     command = code.host_command(tmp_path, manifest)

@@ -119,7 +119,12 @@ LIMIT 25""",
 
 
 def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
-    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops.
+    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops, and
+    Inquiries -> Users -> Party (or its golden record) -> EmployeeDirectory -> Employees.
+
+    Through a party (REQ-2475): the inquiries of Casey, an employee, and of Bob, whom the employee
+    Robert is suggested for, add 13 to the 65 below: 2 seeded inquiries, 2 users, 3 parties, their
+    3 golden records, 2 directory rows and Robert's employee row, who has no assignment.
 
     65 unique nodes since J750 removed the pets<->assignments breed_name relationships: an
     inquiry's pet reaches the employees through animal_breeds (BREED_INFO, then ASSIGNMENT_BREED
@@ -134,7 +139,7 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
         for row in body["rows"]
         for node in (row.get("r") or {}).get("nodes", [])
     }
-    assert len(nodes) == 65, sorted(nodes)
+    assert len(nodes) == 78, sorted(nodes)
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):
@@ -663,24 +668,25 @@ def _rows_or_none(inst: Instance, query: str) -> list[dict] | None:
     return None if "error" in body else body["rows"]
 
 
-def _collect(rows: list[dict], nodes: dict[Any, dict], edges: dict[tuple, dict]) -> None:
+def _collect(rows: list[dict], nodes: dict[Any, dict], edges: dict[Any, dict]) -> None:
     def node(n: dict) -> None:
-        nodes.setdefault(
-            n["id"], {"id": n["id"], "tableLabel": n["tableLabel"], "properties": n["properties"]}
-        )
+        nodes.setdefault(n["id"], {k: n[k] for k in ("id", "label", "tableLabel", "properties")})
 
     for row in rows:
         for value in row.values():
             if not isinstance(value, dict):
                 continue
             if {"identity", "startNode", "endNode"} <= value.keys():
-                # Keyed as Neo4j's MERGE deduplicates: (start, end, type).
-                edges[(value["start"], value["end"], value["type"])] = {
+                edges[value["identity"]] = {
+                    "id": value["identity"],
                     "start": value["start"],
                     "end": value["end"],
                     "type": value["type"],
                     "startNodeLabel": value["startNode"]["tableLabel"],
                     "endNodeLabel": value["endNode"]["tableLabel"],
+                    "startLabel": value["startNode"]["label"],
+                    "endLabel": value["endNode"]["label"],
+                    "properties": value["properties"],
                 }
                 node(value["startNode"])
                 node(value["endNode"])
@@ -716,7 +722,7 @@ def test_the_demo_graph_exports_into_a_neo4j_server(instance):
     labels = [n["label"].split(":")[1] for n in schema.json()["node_labels"]]
     assert labels, schema.json()
     nodes: dict[Any, dict] = {}
-    edges: dict[tuple, dict] = {}
+    edges: dict[Any, dict] = {}
     with ThreadPoolExecutor(_DISCOVERY_CONCURRENCY) as pool:
         for rows in pool.map(
             lambda label: _rows_or_none(

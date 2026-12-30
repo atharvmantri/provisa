@@ -57,10 +57,14 @@ _PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)
 
 class SourceNotAttached(RuntimeError):
     """A statement reads a table the engine could not attach: the table, its source and why, in
-    place of the engine's own "table does not exist", which says none of them."""
+    place of the engine's own "table does not exist", which says none of them. ``moved_on``: the
+    cause is the source's connection rows, which this worker reads again (``attach_connection``)."""
 
-    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
+    def __init__(
+        self, engine: str, source_id: str, table: str, cause: str, *, moved_on: bool = False
+    ) -> None:
         self.source_id = source_id
+        self.moved_on = moved_on
         self.table = table
         said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
         super().__init__(
@@ -119,6 +123,10 @@ class EngineBackend:
     #: REQ-1494: whether the engine holds Provisa's fake functions (provisa_digest and the rest).
     #: A statement reading a faked column is refused, by the column's name, on one that does not.
     computes_fakes = False
+
+    #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
+    #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
+    keeps_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
@@ -1081,10 +1089,18 @@ class EngineBackend:
         if self.engine.native_store != "duckdb":
             return None
         try:
-            mechanism = self.engine.connector_for_source(source).mechanism
+            connector = self.engine.connector_for_source(source)
         except UnreachableSource:
             return None  # only its own reader reads it
-        if mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+        if connector.mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+            return None
+        from provisa.codesource.builtin import TABLE_WRITTEN_TYPES
+        from provisa.federation.codehost_connectors import CodeHost
+
+        source_type = getattr(source.type, "value", source.type)
+        if isinstance(connector, CodeHost) and source_type in TABLE_WRITTEN_TYPES:
+            # REQ-2489, REQ-2491: its code is written from its registered tables at the schema
+            # build, so a table not registered yet has no attach: only its own reader reads it.
             return None
         from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
@@ -1754,6 +1770,11 @@ class TrinoBackend(EngineBackend):
             return "connection"
         return trino_lifecycle.classify_error(exc)
 
+    def refusal_of(self, exc: Exception) -> ReadRefused | None:
+        from provisa.federation import trino_lifecycle
+
+        return trino_lifecycle.refusal_of(exc)
+
     def write_config(self, state: Any, config_path: str) -> None:
         from provisa.federation import trino_lifecycle
 
@@ -1956,6 +1977,7 @@ class TrinoBackend(EngineBackend):
         from provisa.core.operator_floor import floor_setting
         from provisa.federation.attach_connection import catalog_mark
         from provisa.federation.attach_record import Made
+        from provisa.federation.bundled_duckdb import refuse_brotli_read_by
         from provisa.jdbc_source.attach import attach_type, attach_view
 
         record = attach_record_of(state)
@@ -1973,6 +1995,7 @@ class TrinoBackend(EngineBackend):
                 named = attach_type(source, self.engine)
                 if named is not None:
                     source = attach_view(source, named)
+                refuse_brotli_read_by(self.engine, source)
                 held = None if record is None else record.held(name)
                 if held is not None and held.made_at > made_at:
                     return  # made since from newer rows: never pointed back

@@ -17,7 +17,7 @@ declared; a declaration the store refuses is refused naming the entity; an entit
 through the admin API is written back out as edited; and retiring the term retires its entity. A
 real control plane (embedded PostgreSQL)."""
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2475
 
 from __future__ import annotations
 
@@ -246,6 +246,107 @@ async def test_the_store_writes_the_entity_back_as_declared_and_a_reapply_holds(
         await _apply(conn, with_store_model(raw, model))
         assert await _grounded(conn) == held
         assert _blocks(await store_model(conn)) == [ENTITY]
+
+
+async def test_a_column_set_not_a_source_is_declared_written_back_and_a_reapply_holds(
+    control_plane, monkeypatch
+):
+    """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): an entity's configuration carries the
+    choice, so a column of a Class's table feeds no attribute where the model is loaded."""
+    from provisa.core.store_config import store_model, with_store_model
+    from provisa.entities.groundings import entity_attributes
+
+    left_out = {"table": "customers", "column": "tier", "role": "withdrawn"}
+    block = {**ENTITY, "groundings": [*ENTITY["groundings"][:-1], left_out]}
+    raw = _raw(block)
+    raw["tables"][0]["class_term"] = "customer"
+
+    async def attributes(conn) -> set[str]:
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        return {a["column_name"] for a in await entity_attributes(conn, entity["term_id"])}
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, raw)
+        assert ("customers", "tier", "withdrawn", None, None) in await _grounded(conn)
+        assert "tier" not in await attributes(conn)
+        model = await store_model(conn)
+        [written] = _blocks(model)
+        [kept] = [g for g in written["groundings"] if g["role"] == "withdrawn"]
+        assert (kept["table"], kept["column"]) == ("customers", "tier")
+        await _apply(conn, with_store_model(raw, model))
+        assert ("customers", "tier", "withdrawn", None, None) in await _grounded(conn)
+        assert "tier" not in await attributes(conn)
+
+
+async def test_a_views_computed_columns_are_grounded_as_declared_and_stay_so(
+    control_plane, monkeypatch
+):
+    """REQ-2281, REQ-2475: a view's computed columns, which table sync grounds to no term, feed
+    the entity its configuration declares them in. The view is its thing's Class, its source
+    table another's, and each keeps the refs of its own rows."""
+    raw = _raw(
+        {
+            "groundings": [
+                {"table": "staff_list", "column": "full_name", "role": "name", "term": "staff"},
+                {
+                    "table": "staff_list",
+                    "column": "email",
+                    "role": "identifier",
+                    "key_space": "email_address",
+                    "term": "staff email",
+                },
+            ],
+        }
+    )
+    kind_of = [{"to": "party", "rel_type": "KIND_OF"}]
+    raw["glossary_terms"] += [
+        {"name": "staff", "definition": "Works here", "domains": ["billing"], "edges": kind_of},
+        {
+            "name": "staff email",
+            "definition": "Their work address",
+            "domains": ["billing"],
+            "edges": kind_of,
+        },
+        {"name": "staff record", "definition": "The roster's row", "domains": ["billing"]},
+    ]
+    view = {
+        **_table("billing", "staff_list", ["full_name", "email"]),
+        "source_id": DERIVED_SOURCE_ID,
+        "schema": "views",
+        "class_term": "staff",
+        "view_sql": 'SELECT "id", "first_name" || \' \' || "last_name" AS "full_name", '
+        '"contact"->>\'email\' AS "email" FROM "billing"."staff"',
+    }
+    roster = _table("billing", "staff", ["first_name", "last_name", "contact"])
+    raw["tables"] += [view, {**roster, "class_term": "staff record"}]
+    async with _store(control_plane, monkeypatch) as conn:
+        await _derived_source(conn)
+        for _ in range(2):
+            await _apply(conn, raw)
+            refs = (
+                await conn.execute_core(
+                    select(
+                        registered_tables.c.table_name,
+                        glossary_term_refs.c.column_name,
+                        glossary_terms.c.name,
+                    )
+                    .join(glossary_terms, glossary_terms.c.id == glossary_term_refs.c.term_id)
+                    .join(
+                        registered_tables,
+                        registered_tables.c.id == glossary_term_refs.c.table_id,
+                    )
+                    .where(registered_tables.c.table_name.in_(["staff", "staff_list"]))
+                )
+            ).fetchall()
+            held = {(r.table_name, r.column_name): r.name for r in refs}
+            assert held["staff_list", "full_name"] == "staff"
+            assert held["staff_list", "email"] == "staff email"
+            assert held["staff", "id"] == "staff record"
+            assert await _grounded(conn) == {
+                ("staff_list", "full_name", "name", None, None),
+                ("staff_list", "email", "identifier", "email_address", None),
+            }
 
 
 async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypatch):
@@ -526,6 +627,43 @@ async def test_retiring_the_term_retires_its_entity(control_plane, monkeypatch):
         )
         assert await store.list_entities(conn) == []
         assert _blocks(await store_model(conn)) == []
+
+
+async def test_names_found_in_text_no_longer_resolve_against_a_retired_entity(
+    control_plane, monkeypatch
+):
+    """REQ-2282: the org's text_scan setting names entities in service, so retiring one takes it
+    out of the setting, and the setting still loads. The rest of the setting is as it was."""
+    from provisa.api._entity_text import load_settings
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.core.schema_org import org_settings
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _raw({"groundings": [ENTITY["groundings"][2]]}))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        types_set = {
+            "person": {"handling": "review", "resolve_against": ["party"]},
+            "organization": {"handling": "add", "resolve_against": "party"},
+            "place": {"handling": "ignore", "resolve_against": []},
+        }
+        block = {"types": types_set, "placement": "server", "budget": {"server": 7}}
+        await conn.execute_core(insert(org_settings).values(key="text_scan", value=block))
+        assert (await load_settings(conn)).types["person"].resolve_against == ("party",)
+        successor = await glossary_repo.create_abstract_term(
+            conn, "counterparty", domains={"entities"}
+        )
+        await glossary_repo.retire_term(
+            conn, entity["term_id"], reason="merged", successor=successor, by="u-curator"
+        )
+        settings = await load_settings(conn)
+        assert {k: settings.types[k].handling for k in types_set} == {
+            "person": "review",
+            "organization": "add",
+            "place": "ignore",
+        }
+        assert all(not s.resolve_against for s in settings.types.values())
+        assert settings.budget == 7
 
 
 def _request(body: dict | None = None) -> Any:

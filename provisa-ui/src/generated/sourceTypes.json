@@ -2654,6 +2654,20 @@
           "at": "input"
         },
         {
+          "name": "use_https",
+          "at": "federationHintsJson",
+          "note": "left out, plain http",
+          "choices": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "reach",
+          "at": "federationHintsJson",
+          "note": "'scan' reads it live through its built-in code; left out, a copy"
+        },
+        {
           "name": "username",
           "at": "input"
         },
@@ -2665,7 +2679,10 @@
       ],
       "note": "",
       "mapping_json": [],
-      "federation_hints": [],
+      "federation_hints": [
+        "use_https",
+        "reach"
+      ],
       "setup_flow": true
     },
     {

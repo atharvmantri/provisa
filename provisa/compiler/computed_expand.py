@@ -20,7 +20,7 @@ grouping, join -- reads it by its name like any column of the relation."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -70,6 +70,20 @@ def inputs(expression: exp.Expr) -> list[str]:
         if column.name not in seen:
             seen.append(column.name)
     return seen
+
+
+def served_with(table: Mapping[str, Any], served: Collection[str]) -> set[str]:
+    """The computed columns of ``table`` a role served the stored columns ``served`` is served:
+    each whose expression reads those alone."""
+    computed = table.get("computed_columns")
+    if not computed:
+        return set()
+    stored = [c["column_name"] for c in table["columns"]]
+    return {
+        name
+        for name, expression in expanded(table["table_name"], computed, stored)
+        if set(inputs(expression)) <= set(served)
+    }
 
 
 def made_from(table_name: str, computed: Sequence[Mapping[str, Any]]) -> dict[str, set[str]]:

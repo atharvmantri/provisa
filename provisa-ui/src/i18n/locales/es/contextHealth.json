@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Términos",
-    "termsAgentVisible": "Visibles para los agentes",
+    "termsAgentVisible": "Visibles para la IA",
     "termsFromData": "Aprobados, con datos",
     "termsNoData": "Aprobados, sin datos",
     "termsDrafts": "Borradores en revisión",

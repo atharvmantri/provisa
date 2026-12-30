@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import credential_class, redaction
 from tests.frozen_heap import cpu_costs
+from tests.redaction_costs import cost_over_proportion
 
 PW = "Kestrel7lampQz"
 
@@ -695,7 +696,6 @@ def test_hostile_text_costs_time_in_proportion(monkeypatch):
     again is redacted again."""
     monkeypatch.setattr(redaction, "STATEMENT_MEMO_SIZE", 0)
     redaction.note_secret_value("credential", PW)
-    size = 100_000
     units = ["password \"", "password=", "password='", "basic AAAA", "://a:b", "--password ",
              "\\", "('password','", "password={", "PWD={a;", "/* password=' */", "IDENTIFIED BY ",
              "postgresql('a','", "'a'||", "-- x\n"]  # fmt: skip
@@ -707,9 +707,8 @@ def test_hostile_text_costs_time_in_proportion(monkeypatch):
             redaction.client_redact(text, "acme")
             redaction.redact_statement(text, "acme", "sql")
 
-        took = cpu_costs(hide, size, 2 * size, 3)
-        if took[1] > 3 * took[0] and took[1] > 0.3:
-            slow[unit] = took
+        if over := cost_over_proportion(hide, 100_000):
+            slow[unit] = over
     assert not slow, slow
 
 

@@ -54,6 +54,11 @@
     "keptValue": "Wert",
     "source": "Quelle",
     "whyKept": "Grund für die Übernahme",
-    "valuesOf": "Werte von {{table}}, {{key}}"
+    "valuesOf": "Werte von {{table}}, {{key}}",
+    "mentions": "Erwähnungen im Text",
+    "noMentions": "Kein Text, den Sie lesen können, nennt diesen Datensatz.",
+    "column": "Spalte",
+    "text": "Text",
+    "score": "Score"
   }
 }

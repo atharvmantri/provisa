@@ -28,7 +28,9 @@ requirement. Every install has a virtual environment of its own (``<install>/.ve
 from the interpreter Provisa runs on, so the code sees none of that interpreter's packages; a
 lockfile is installed into it with no build of any package. The index addresses
 and credentials reach uv in the install's own environment only, never in a file; the install runs
-with a HOME of its own and none of the process's environment but its PATH. An index's certificate
+with a HOME of its own and none of the process's environment but its PATH. It runs in the
+code-source sandbox (:func:`provisa.codesource.install.confined_runner`), where no file outside the
+hashed copy and the toolchain is read. An index's certificate
 authority (REQ-2088) is trusted by the fetches through it and, through SSL_CERT_FILE naming a file
 in the install's own temporary directory, by uv.
 """
@@ -60,9 +62,9 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
-    run_command,
 )
 from provisa.core.package_registries import PYPI, Resolved
 from provisa.core.url_redaction import shown_address  # REQ-1575
@@ -221,8 +223,8 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     url = chosen["url"]
     if not url.startswith("https://"):
         url = base + url  # a relative link, beside the listing
-    same_host = index is not None and urlsplit(url).netloc == urlsplit(base).netloc
-    data = get(http, url, _auth_header(index.credential) if same_host and index else {}, ca_bundle)
+    signed = {} if index is None else _auth_header(index.credential)
+    data = get_answered(http, base, url, signed, ca_bundle)
     if hashlib.sha256(data).hexdigest() != expected:
         raise BundleRefused(
             "integrity_mismatch",
@@ -281,7 +283,8 @@ def _project_requirements(root: Path) -> list[str]:
 
 
 def _unhashed(requirements: Path) -> list[str]:
-    """The requirement lines of a requirements.txt that carry no ``--hash``."""
+    """The requirement lines of a requirements.txt that carry no ``--hash`` (uv itself refuses one
+    whose only hash is MD5)."""
     joined = re.sub(r"\\\n", " ", requirements.read_text())
     lines = [ln.split("#", 1)[0].strip() for ln in joined.splitlines()]
     return [ln for ln in lines if ln and not ln.startswith("-") and "--hash=" not in ln]
@@ -310,6 +313,16 @@ def _requirement_paths(requirements: Path) -> list[tuple[str, str]]:
     return found
 
 
+def _refuse_unhashed(root: Path, requirements: Path) -> None:
+    unhashed = _unhashed(requirements)
+    if unhashed:
+        raise BundleRefused(
+            "unhashed_requirement",
+            f"{requirements.relative_to(root)} has requirements without --hash: "
+            f"{', '.join(unhashed[:5])}",
+        )
+
+
 def _check_requirements(root: Path, requirements: Path, seen: set[Path]) -> None:
     """A requirements.txt's ``-r``, ``-c`` and ``-e`` entries, and those of each file it reads
     in turn: a file or project outside the code is refused, and so is a requirements or
@@ -330,6 +343,72 @@ def _check_requirements(root: Path, requirements: Path, seen: set[Path]) -> None
         named = (requirements.parent / value).resolve()
         if option not in ("-e", "--editable") and named.is_file() and named not in seen:
             _check_requirements(root, named, seen)
+            if option in ("-r", "--requirement"):  # a constraint installs nothing
+                _refuse_unhashed(root, named)
+
+
+#: The hashes uv checks a file against for which no two files of one hash can be made.
+_STRONG = ("sha256", "sha384", "sha512", "blake2b")
+_RELOCK = "Delete the lockfile and write it again from an index that gives a SHA-256 for every file"
+
+
+def _fetched(entry: dict, from_address: bool) -> bool:
+    """Whether a lock's wheel, sdist or archive is fetched over the network: it has an address
+    that is not a ``file:`` one, or none of its own and its package comes from an address."""
+    url = entry.get("url")
+    if isinstance(url, str):
+        return not url.lower().startswith("file:")
+    return from_address and "path" not in entry
+
+
+def _check_uv_package(package: dict) -> None:
+    name = str(package.get("name"))
+    source = package.get("source") or {}
+    git = source.get("git")
+    if git is not None and not shared.full_commit(str(git).partition("#")[2]):
+        shared.refuse_unpinned(
+            "uv.lock", name, "names no whole Git commit", "Write the lockfile again with uv lock."
+        )
+    address = source.get("url")
+    from_address = isinstance(address, str) and _fetched({"url": address}, False)
+    for entry in [package.get("sdist"), *(package.get("wheels") or [])]:
+        if entry is None or not _fetched(entry, from_address):
+            continue
+        if str(entry.get("hash", "")).partition(":")[0] not in _STRONG:
+            shared.refuse_unpinned("uv.lock", name, "gives a file no SHA-256", f"{_RELOCK}.")
+
+
+def _check_pylock_package(package: dict) -> None:
+    name = str(package.get("name"))
+    vcs = package.get("vcs")
+    if vcs is not None and not shared.full_commit(vcs.get("commit-id")):
+        shared.refuse_unpinned(
+            "pylock.toml", name, "names no whole Git commit", "Give its commit-id in full."
+        )
+    for entry in [package.get("archive"), package.get("sdist"), *(package.get("wheels") or [])]:
+        if entry is None or not _fetched(entry, True):
+            continue
+        hashes = entry.get("hashes") or {}
+        # A file is held to any one of its hashes, so each of them is a strong one.
+        if "md5" in hashes or not any(kind in hashes for kind in _STRONG):
+            lacks = "pins a file by MD5" if "md5" in hashes else "gives a file no SHA-256"
+            shared.refuse_unpinned("pylock.toml", name, lacks, f"{_RELOCK}.")
+
+
+def check_pinned(lock: Path) -> None:
+    """Refuse a ``uv.lock`` or ``pylock.toml`` package fetched over the network that nothing pins
+    (:func:`provisa.codesource.install.refuse_unpinned`): a file with no hash, or a repository at
+    no whole commit. A file of the code is hashed with it. A requirements.txt's every requirement
+    carries its hash (:func:`_unhashed`)."""
+    if lock.name == "requirements.txt":
+        return
+    data = tomllib.loads(lock.read_text())
+    if lock.name == "uv.lock":
+        for package in data.get("package") or []:
+            _check_uv_package(package)
+        return
+    for package in data.get("packages") or []:
+        _check_pylock_package(package)
 
 
 def check_local_sources(root: Path, lock: Path) -> None:
@@ -369,8 +448,8 @@ def check_local_sources(root: Path, lock: Path) -> None:
 
 def lockfile(root: Path) -> Path | None:
     """The lockfile the code's dependencies are installed from; None when it declares none.
-    Code that declares dependencies with no lockfile, or a requirements.txt with a requirement
-    that has no hash, is refused by name."""
+    Code that declares dependencies with no lockfile, or a lockfile with a package that nothing
+    pins, is refused by name."""
     found = next((root / name for name in LOCKFILES if (root / name).is_file()), None)
     declared = _wheel_requirements(root) or _project_requirements(root)
     if found is None:
@@ -386,13 +465,9 @@ def lockfile(root: Path) -> Path | None:
             "no_project", "uv.lock is installed with its pyproject.toml, and there is none"
         )
     check_local_sources(root, found)
+    check_pinned(found)
     if found.name == "requirements.txt":
-        unhashed = _unhashed(found)
-        if unhashed:
-            raise BundleRefused(
-                "unhashed_requirement",
-                f"requirements.txt has requirements without --hash: {', '.join(unhashed[:5])}",
-            )
+        _refuse_unhashed(root, found)
     return found
 
 
@@ -425,12 +500,18 @@ def install_commands(uv: Path, python: Path, root: Path, lock: Path) -> list[lis
     return [make, sync]
 
 
+def tools(uv: Path, python: Path) -> list[Path]:
+    """What uv's install reads of this server: uv itself, and the directory ``python`` (the
+    interpreter Provisa runs on) is installed under."""
+    return [Path(os.path.realpath(uv)), Path(os.path.realpath(python)).parent.parent]
+
+
 def _install(
     root: Path,
     uv: Path,
     python: Path,
     registries: Sequence[Resolved],
-    run: Runner,
+    run: Runner | None,
     scratch_in: Path,
 ) -> None:
     lock = lockfile(root)
@@ -464,6 +545,9 @@ def _install(
             if lock is None
             else install_commands(uv, python, root, lock)
         )
+        run = run or shared.confined_runner(
+            tools=tools(uv, python), registries=registries, write=[root, home]
+        )
         for argv in commands:
             run(argv, root, env)
 
@@ -479,11 +563,11 @@ def ensure_installed(
     bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
-    run: Runner = run_command,
+    run: Runner | None = None,
 ) -> Installed:
     """The source's code, installed and cached by content hash
     (:func:`provisa.codesource.install.ensure_installed`), with ``lockfile`` -- given beside the
-    code -- put into it first."""
+    code -- put into it first. ``run`` replaces the sandboxed run of uv (a test's)."""
     return shared.ensure_installed(
         source_id=source_id,
         runtime="python",

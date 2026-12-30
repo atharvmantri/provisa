@@ -268,7 +268,7 @@ async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOu
     source, table, sources = await _model_row(state, key)
     await refuse_moved_source(read, source.id)
     await _connected(state, read, source.id)
-    if not gated_by_probe(source):
+    if not gated_by_probe(source, table):
         return await _build_whole_copy(state, key, progress, source, table, sources, read)
     # REQ-855: asked before the source is read, so a change made while it is read is one a later
     # probe finds. Kept with the copy: a gated read compares the probe's answer with it.
@@ -425,10 +425,12 @@ async def _build_whole_copy(
     async with org_vault(state, sources):
         import asyncio
 
+        from provisa.federation.bundled_duckdb import refuse_brotli_read_by
         from provisa.federation.pgwire_replica import serve_for_build
 
         # A source whose server takes minutes to start is attached only once it serves.
         await asyncio.to_thread(serve_for_build, source)
+        await asyncio.to_thread(refuse_brotli_read_by, state.federation_engine.engine, source)
         await refuse_moved_source(read, source.id)  # it may have waited long
         reader = loader.replica_source(state, source, table, args.columns)
         engine_party = backend.replica_engine(state, source, table, address=address, args=args)

@@ -96,18 +96,18 @@ _OF_ITS_OWN = (
     "_graph_vars",
     "_recursive_ctes",
     "_cut_checks",
-    "_shortestpath_hops_col",
-    "_shortestpath_is_all",
     "_answered",
     "_stage_orders",
     "_stage_prefix",
     "_one_shape",
+    "_answers",
     "_all_rels_name",
     "_all_rels_alias",
     "_call_of",
     "_call_items",
     "_call_elements",
     "_call_parts",
+    "_typed_stages",
 )
 
 
@@ -127,7 +127,7 @@ def _paths(steps: list) -> list[PathPattern] | None:
     return paths if len(paths) == len(found) else None
 
 
-def _imports(part: CypherAST) -> tuple[list[str], CypherAST]:
+def union_imports(part: CypherAST) -> tuple[list[str], CypherAST]:
     """The variables a later part of a body's UNION imports, by the WITH of bare variables it
     opens with, and the part after that WITH."""
     first = part.pipeline[0] if part.pipeline else None
@@ -350,7 +350,7 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
         relationship's properties beside it (as a WITH carries it)."""
         from provisa.gql.graph_rewriter import apply_graph_rewrites
         from provisa.gql.translator import _answered_names
-        from provisa.gql.translator_helpers import edge_properties_column
+        from provisa.gql.translator_helpers import edge_properties_column, edge_type_column
 
         built = apply_graph_rewrites(union, reader._graph_vars, self._lm)
         columns: list[exp.Expr] = []
@@ -365,6 +365,11 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
                 properties = exp.Anonymous(this="JSON_EXTRACT", expressions=[read.copy(), path])
                 beside = edge_properties_column(held.name)
                 columns.append(exp.alias_(properties, beside, quoted=True))
+                kind = exp.Anonymous(
+                    this="JSON_EXTRACT_SCALAR",
+                    expressions=[read.copy(), exp.Literal.string("$.type")],
+                )
+                columns.append(exp.alias_(kind, edge_type_column(held.name), quoted=True))
         return exp.select(*columns).from_(
             exp.alias_(exp.Subquery(this=built), alias="_parts", table=True)
         )
@@ -483,7 +488,7 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
         first is, in the statement the body stands in."""
         assert self._call_of is not None
         outer, carried = self._call_of
-        imported, rest = _imports(part)
+        imported, rest = union_imports(part)
         self._call_parts += 1
         name = f"{self._stage_prefix}u{self._call_parts}"
         reader = outer._body_reader(rest, imported, carried, name)

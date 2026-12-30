@@ -228,6 +228,14 @@ NON_SQL: tuple[NonSql, ...] = (
         "writes each unrelated MATCH pattern's own Cypher read (MATCH ... WHERE ...) of a MERGE",
     ),
     NonSql(
+        "provisa/cypher/write_translator.py",
+        "WriteTranslator.matched_reads",
+        "Cypher",
+        "writes the RETURN items (v.p, or 1 AS row) of the Cypher read of a relationship CREATE's "
+        "leading MATCHes, run by the Cypher reader",
+        kinds=frozenset({"fstring"}),
+    ),
+    NonSql(
         "provisa/codehost/pgfront.py",
         "ArrowResult.status",
         "pgwire",

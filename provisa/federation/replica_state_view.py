@@ -264,10 +264,13 @@ class ReplicaStateView:
         that refresh wrote to (``written_in_place``: a copy of two builds is never served). That
         there is a copy, in the reader's store and fitting the model, is the verdict's to judge."""
         from provisa.federation.query_residency import refuses_after_failure
+        from provisa.freshness.source_gate import reads_gated
 
         with self._guard:
             declared = self._declared.get(((org_id, current_env.get()), key))
-        if not self.kept or declared is None or declared.source.freshness_gate or record is None:
+        if not self.kept or declared is None or record is None:
+            return None
+        if reads_gated(declared.source, declared.table):
             return None
         if refuses_after_failure(declared.source):
             return None

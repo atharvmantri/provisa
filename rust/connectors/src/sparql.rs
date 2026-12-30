@@ -57,8 +57,19 @@ impl Decoding {
 
 /// The credential the source declares, its secret read from Provisa at each call.
 enum Auth {
-    Bearer { token: String },
-    Basic { username: String, password: String },
+    Bearer {
+        token: String,
+    },
+    Basic {
+        username: Username,
+        password: String,
+    },
+}
+
+/// A username as entered, or the declared secret it is read from at each call.
+enum Username {
+    Given(String),
+    Secret(String),
 }
 
 struct Table {
@@ -99,7 +110,10 @@ impl Source {
                     token: secret_name(auth, "token")?,
                 },
                 Some("basic") => Auth::Basic {
-                    username: text(auth, "username")?,
+                    username: match auth.get("username") {
+                        Some(Value::Map(_)) => Username::Secret(secret_name(auth, "username")?),
+                        _ => Username::Given(text(auth, "username")?),
+                    },
                     password: secret_name(auth, "password")?,
                 },
                 _ => return Err("a SPARQL source's credential is bearer or basic".into()),
@@ -154,8 +168,12 @@ impl Source {
                 headers.set("Authorization", format!("Bearer {token}"));
             }
             Some(Auth::Basic { username, password }) => {
+                let username = match username {
+                    Username::Given(name) => name.clone(),
+                    Username::Secret(secret) => secret::get(secret, asked).await?,
+                };
                 let password = secret::get(password, asked).await?;
-                headers.set("Authorization", body::basic(username, &password));
+                headers.set("Authorization", body::basic(&username, &password));
             }
         }
         Ok(headers)
@@ -206,6 +224,7 @@ impl Source {
             &no_params,
             &headers,
             Some(&body),
+            |_| Ok(()),
         );
         let answer = tokio::time::timeout(openapi::IN_ALL, call)
             .await

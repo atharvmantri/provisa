@@ -238,7 +238,7 @@ async def _call_block(
     if refusal is not None:
         return refusal
     plan = await _governed_plan(
-        entry_statement(semantic, values),
+        entry_statement(semantic, values, cypher=True),
         role_id,
         # A CALL block is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,
@@ -1647,6 +1647,7 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
     by its binding (action_exec.usable_commands, mcp/command_tools); GraphQL, gRPC (which takes the
     GraphQL binding, served as its ``grpc`` name), REST and JSON:API only the commands the role's
     GraphQL schema has a field for."""
+    from provisa.agents.as_command import withheld
     from provisa.api.command_fields import command_fields
     from provisa.api.mcp import command_tools
     from provisa.core.command_bindings import binding_name, offered_name
@@ -1663,6 +1664,8 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
         name = command["name"]
         # The registry also keys a command by its domain-prefixed name (app_loaders).
         if name in seen or not command.get("domain_id") or not command_reachable(command, role):
+            continue
+        if withheld(state, role_id, command):  # REQ-2478: an agent the person may not use
             continue
         seen.add(name)
         cf = fields.get(name)
@@ -1782,7 +1785,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
         sql_tree, _, _ = result
         try:
             plan = await _govern_and_route_compiled(
-                entry_statement(make_semantic_sql(sql_tree, ctx), []),
+                entry_statement(make_semantic_sql(sql_tree, ctx), [], cypher=True),
                 role_id,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=False,

@@ -92,6 +92,8 @@ class DuckDBBackend(NativeEngineBackend):
 
     computes_fakes = True  # REQ-1494: provisa.fakes.duckdb_functions, registered in-process
 
+    keeps_reads = True  # REQ-2404: kept_read
+
     _kept_line: KeptLine | None = None
 
     def kept_line(self, state: Any) -> KeptLine:
@@ -106,6 +108,8 @@ class DuckDBBackend(NativeEngineBackend):
         with self._walk_lock:
             line = self._kept_line
             if line is None or not line.made_for(*made):
+                runtime, threads, _wait_s = made
+                runtime.drive_kept_reads(threads)
                 line = self._kept_line = KeptLine(self, *made)
             return line
 
@@ -115,7 +119,8 @@ class DuckDBBackend(NativeEngineBackend):
         return not _reads_live_relation(self._runtime_for(state), tree)
 
     def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
-        """REQ-2404: as :meth:`execute_sync`. None while a source it reads is not attached: it is
+        """REQ-2404: as :meth:`execute_sync`, its call made by the Rust driver where that loaded
+        (``DuckDBFederationRuntime.run_kept``). None while a source it reads is not attached: it is
         attached under the request's own vault (``_pipeline._org_secrets_bound``)."""
         runtime = self._runtime
         if runtime is None or not self._covers(self._registry_of(state)):
@@ -129,7 +134,7 @@ class DuckDBBackend(NativeEngineBackend):
         ):
             return None
         with source_errors(statement):
-            result = runtime.run_sync(statement)
+            result = runtime.run_kept(statement)
         return told_stream(result, statement)
 
     def _driver_errors(

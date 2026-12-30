@@ -25,6 +25,7 @@ import asyncio
 import json
 import re
 import shutil
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -44,7 +45,7 @@ from provisa.core.org_provisioning import provision_org
 from provisa.core.schema_admin import demo_template_readiness, orgs
 from provisa.core.schema_org import mv_build_state
 from provisa.core.template_export import import_template
-from tests.pg_control_plane import SCHEMA_SQL, clone
+from tests.pg_control_plane import SCHEMA_SQL, ControlPlane, clone
 
 pytestmark = pytest.mark.unit
 
@@ -146,14 +147,36 @@ def _planes(plane):
     return plane.platform, Database(plane.engine(), name="tenant")
 
 
-async def _build(plane, machine: Machine, monkeypatch) -> None:
+def _stand_in_for_the_tier(machine: Machine, monkeypatch) -> None:
+    """What the tier that builds ``machine``'s template holds in its process, for the build and
+    for the test after it."""
+    from provisa.codesource import attach
+    from provisa.security.sandbox_egress import set_demo_destinations, source_fields
+
+    folder = machine.data / "orgs" / machine.org
+
+    # A built-in API source's code, as a save of it writes it: it names the API's address.
+    async def _context(_state):
+        return None
+
+    async def _write(source_id, source_type, mapping, path, ctx, limits, *, base_url, reached):
+        code = folder / "code" / "builtin" / source_id
+        code.mkdir(parents=True)
+        (code / "config.json").write_text(json.dumps({"base_url": base_url, "path": path}))
+        mapping.update(code={"kind": "builtin"}, secrets={}, content_hash="written")
+
+    monkeypatch.setattr("provisa.codesource.source.context_for", _context)
+    monkeypatch.setattr(attach, "graphql_remote_limits", lambda _state: None)
+    monkeypatch.setattr(attach, "seed_config_declared_builtin", _write)
+    set_demo_destinations(machine.org, [source_fields(s) for s in machine.seed().sources])
+
+
+async def _build(plane, machine: Machine) -> None:
     """``machine``'s template as its tier leaves it: its model loaded from its configuration there
     and recorded ready, its store in its folder."""
-    from provisa.codesource import attach
     from provisa.core import config_loader
     from provisa.core.repositories import source as source_repo
     from provisa.core.request_context import set_current_org
-    from provisa.security.sandbox_egress import set_demo_destinations, source_fields
 
     platform, tenant = _planes(plane)
     org = machine.org
@@ -179,21 +202,7 @@ async def _build(plane, machine: Machine, monkeypatch) -> None:
     folder.mkdir(parents=True)
     duckdb.connect(str(folder / "materialize.duckdb")).close()
 
-    # A built-in API source's code, as a save of it writes it: it names the API's address.
-    async def _context(_state):
-        return None
-
-    async def _write(source_id, source_type, mapping, path, ctx, limits, *, base_url, reached):
-        code = folder / "code" / "builtin" / source_id
-        code.mkdir(parents=True)
-        (code / "config.json").write_text(json.dumps({"base_url": base_url, "path": path}))
-        mapping.update(code={"kind": "builtin"}, secrets={}, content_hash="written")
-
-    monkeypatch.setattr("provisa.codesource.source.context_for", _context)
-    monkeypatch.setattr(attach, "graphql_remote_limits", lambda _state: None)
-    monkeypatch.setattr(attach, "seed_config_declared_builtin", _write)
     seed = machine.seed()
-    set_demo_destinations(org, [source_fields(s) for s in seed.sources])
     async with plane.org(org).acquire() as conn:
         # The source of the demo's views: one Provisa seeds at every boot (startup_seed).
         await source_repo.save_row(
@@ -293,12 +302,68 @@ async def _sources(plane, org: str) -> dict[str, dict]:
     return {row._mapping["id"]: dict(row._mapping) for row in rows}
 
 
+@dataclass
+class Prepared:
+    """One demo's template as built: its control plane's database, and a copy of its machine's
+    data directory. The first test that asks for the demo builds it; that test and each after it
+    has a copy of both, at the same path, so nothing one test changes is seen by another."""
+
+    demo: str
+    directory: Path
+    machine: Machine | None = None
+    plane: ControlPlane | None = None
+
+    @property
+    def data(self) -> Path:
+        return self.directory / "build"
+
+    @property
+    def kept(self) -> Path:
+        return self.directory / "kept"
+
+
+@pytest.fixture(scope="module")
+def prepared(tmp_path_factory, request):
+    """``Prepared`` for the demo a test names. The tests of one demo run one after another (pytest
+    groups them by this fixture's parameter), so a template is built once for them, not per test:
+    a build was most of these tests' time."""
+    held = Prepared(request.param, tmp_path_factory.mktemp(f"template-{request.param}"))
+    yield held
+    if held.plane is not None:
+        held.plane.close()
+    shutil.rmtree(held.directory)
+
+
 @pytest.fixture
-def built(control_plane, tmp_path, monkeypatch, request):
-    machine = Machine(tmp_path / "build", request.param, "127.0.0.71", 54321, "buildkey")
-    machine.serve(monkeypatch)
-    asyncio.run(_build(control_plane, machine, monkeypatch))
-    return machine
+def built(prepared, embedded_postgres, control_plane_template, monkeypatch):
+    if prepared.plane is None:
+        machine = Machine(prepared.data, prepared.demo, "127.0.0.71", 54321, "buildkey")
+        machine.serve(monkeypatch)
+        _stand_in_for_the_tier(machine, monkeypatch)
+        plane = clone(embedded_postgres, control_plane_template)
+        try:
+            asyncio.run(_build(plane, machine))
+        except BaseException:
+            plane.close()
+            shutil.rmtree(prepared.data)
+            raise
+        shutil.copytree(prepared.data, prepared.kept)
+        plane.disconnect()  # a database with an open connection cannot be cloned
+        prepared.machine, prepared.plane = machine, plane
+    else:
+        shutil.rmtree(prepared.data)
+        shutil.copytree(prepared.kept, prepared.data)
+        prepared.machine.serve(monkeypatch)
+        _stand_in_for_the_tier(prepared.machine, monkeypatch)
+    return prepared.machine
+
+
+@pytest.fixture
+def control_plane(built, prepared, embedded_postgres):
+    """The build's control plane: this test's own copy of it."""
+    plane = clone(embedded_postgres, prepared.plane.name)
+    yield plane
+    plane.close()
 
 
 def _export(plane, machine: Machine, out: Path, monkeypatch) -> Path:
@@ -346,7 +411,7 @@ def _node(tmp_path, demo: str, plane, export: Path, monkeypatch) -> Machine:
     return node
 
 
-@pytest.mark.parametrize("built", _demos(), indirect=True)
+@pytest.mark.parametrize("prepared", _demos(), indirect=True)
 def test_an_imported_template_holds_this_nodes_addresses_and_none_of_the_builds(
     built, control_plane, second_plane, tmp_path, monkeypatch
 ):
@@ -375,24 +440,7 @@ def test_an_imported_template_holds_this_nodes_addresses_and_none_of_the_builds(
         assert {**row["mapping"], **declared.mapping} == row["mapping"]
 
 
-@pytest.mark.parametrize("built", ["reviews", "provisioning", "storefront"], indirect=True)
-def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
-    built, control_plane, second_plane, tmp_path, monkeypatch
-):
-    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
-    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
-    asyncio.run(demo_templates.serve_ready(node.demo))
-    first = {v for k, v in node.stores.items() if k.endswith("PORT")}
-
-    node.stores = _stores(node.demo, "127.0.0.72", 62321, "nodekey")
-    node.up()
-    asyncio.run(demo_templates.serve_ready(node.demo))
-    assert asyncio.run(_held(second_plane, node, first)) == []
-    now = {v for k, v in node.stores.items() if k.endswith("PORT")}
-    assert asyncio.run(_held(second_plane, node, now))
-
-
-@pytest.mark.parametrize("built", _demos(), indirect=True)
+@pytest.mark.parametrize("prepared", _demos(), indirect=True)
 def test_a_template_already_at_its_addresses_is_left_as_it_is(built, control_plane):
     """Every value settled is the very value the configuration's load stored."""
     from provisa.api.demo_addresses import settle
@@ -486,7 +534,7 @@ async def _recorded(plane, org: str) -> dict[tuple[str, str, str], tuple[str, st
     }
 
 
-@pytest.mark.parametrize("built", _demos(), indirect=True)
+@pytest.mark.parametrize("prepared", _demos(), indirect=True)
 def test_every_replicas_definition_moves_with_its_source(
     built, control_plane, second_plane, tmp_path, monkeypatch
 ):
@@ -518,7 +566,89 @@ def test_the_replicas_moved_are_of_each_kind_of_source_with_an_api_row():
     assert {"neo4j", "sparql", "openapi"} <= kinds
 
 
-@pytest.mark.parametrize("built", ["reviews"], indirect=True)
+# -- the tests of a few demos, after those of every demo: a template is built once for its neighbours --
+
+
+@pytest.mark.parametrize("prepared", ["reviews", "provisioning", "storefront"], indirect=True)
+def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
+    built, control_plane, second_plane, tmp_path, monkeypatch
+):
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    first = {v for k, v in node.stores.items() if k.endswith("PORT")}
+
+    node.stores = _stores(node.demo, "127.0.0.72", 62321, "nodekey")
+    node.up()
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert asyncio.run(_held(second_plane, node, first)) == []
+    now = {v for k, v in node.stores.items() if k.endswith("PORT")}
+    assert asyncio.run(_held(second_plane, node, now))
+
+
+def _write_at_the_schema_build(plane, machine: Machine, source_id: str) -> Path:
+    """The code of a built-in source written from its row at a schema build (REQ-2491,
+    ``builtin.write_from_tables``), which the model does not record: the file naming its store.
+    Neo4j has no such connector yet: its file stands for any other's."""
+    from types import SimpleNamespace
+
+    from provisa.codesource import builtin
+
+    row = asyncio.run(_sources(plane, machine.org))[source_id]
+    if row["type"] in builtin.TABLE_WRITTEN_TYPES:
+        builtin.write_from_tables(
+            source_id, row["type"], {}, row, [], SimpleNamespace(org_id=machine.org)
+        )
+    else:
+        code = builtin.code_directory(machine.org, source_id)
+        (code / "source.json").write_text(
+            json.dumps({"url": f"http://{row['host']}:{row['port']}"})
+        )
+    (written,) = builtin.code_directory(machine.org, source_id).iterdir()
+    return written
+
+
+@pytest.mark.parametrize(
+    ("prepared", "source_id", "port_env"),
+    [
+        ("sonnets", "vectors", "SONNETS_QDRANT_PORT"),
+        ("reviews", "purchases", "REVIEWS_NEO4J_HTTP_PORT"),
+    ],
+    indirect=["prepared"],
+)
+def test_code_written_at_a_schema_build_goes_with_the_address_it_was_written_for(
+    built, control_plane, second_plane, tmp_path, monkeypatch, source_id, port_env
+):
+    """Docker Image run 52735260266: the sonnets' template was refused for its Qdrant source's
+    code, which named the build's store and which no record in the model said was there."""
+    written = _write_at_the_schema_build(control_plane, built, source_id)
+    assert f"127.0.0.71:{built.stores[port_env]}" in written.read_text()
+
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    code = node.data / "orgs" / node.org / "code" / "builtin" / source_id
+    assert not code.exists()
+
+    # The build of the template's runtime on the node writes it for the node's own store.
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    written = _write_at_the_schema_build(second_plane, node, source_id)
+    assert f"127.0.0.72:{node.stores[port_env]}" in written.read_text()
+    assert asyncio.run(_held(second_plane, node, built.marks)) == []
+
+    # An open that moves nothing leaves the code the template's runtime is serving.
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert written.is_file()
+
+    # A store started again elsewhere takes the code written for its old address with it.
+    node.stores = _stores(node.demo, "127.0.0.72", 62321, "nodekey")
+    node.up()
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert not code.exists()
+    written = _write_at_the_schema_build(second_plane, node, source_id)
+    assert f"127.0.0.72:{node.stores[port_env]}" in written.read_text()
+
+
+@pytest.mark.parametrize("prepared", ["reviews"], indirect=True)
 def test_a_replica_not_built_from_the_templates_model_is_refused(
     built, control_plane, tmp_path, monkeypatch
 ):
@@ -546,7 +676,7 @@ def test_a_replica_not_built_from_the_templates_model_is_refused(
     assert "columns or landing filter have changed" in str(refused.value)
 
 
-@pytest.mark.parametrize("built", ["reviews"], indirect=True)
+@pytest.mark.parametrize("prepared", ["reviews"], indirect=True)
 def test_a_replica_whose_model_changed_and_that_still_answers_it_moves_with_its_source(
     built, control_plane, second_plane, tmp_path, monkeypatch
 ):
@@ -596,7 +726,7 @@ def test_a_replica_whose_model_changed_and_that_still_answers_it_moves_with_its_
     assert now != definition
 
 
-@pytest.mark.parametrize("built", ["affirmation"], indirect=True)
+@pytest.mark.parametrize("prepared", ["affirmation"], indirect=True)
 def test_an_open_before_the_stores_are_up_waits_for_them(
     built, control_plane, second_plane, tmp_path, monkeypatch
 ):
@@ -610,7 +740,7 @@ def test_an_open_before_the_stores_are_up_waits_for_them(
     assert refused.value.code == "sandbox.demo_not_ready"
 
 
-@pytest.mark.parametrize("built", ["affirmation"], indirect=True)
+@pytest.mark.parametrize("prepared", ["affirmation"], indirect=True)
 def test_an_export_that_still_names_the_builds_stores_is_refused(
     built, control_plane, tmp_path, monkeypatch
 ):

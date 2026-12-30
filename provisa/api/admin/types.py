@@ -630,6 +630,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     # save when it is set, so the stored definition is kept.
     view_sql_withheld: str | None = None
     view_metrics: ViewMetricsType | None = None  # REQ-1318: metric-composed view spec
+    # REQ-2281: what writes the view's SQL, which is changed there; null for a view of one's own.
+    generated_from: ViewGeneratorType | None = None
     # REQ-1443: the data-quality contract this table's rows are the scan results of, verbatim.
     dq_contract: str | None = None
     # REQ-1934: the Data Profiler source this table is a member of.
@@ -648,6 +650,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     landing_filter: str | None = None
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
     read_wait: int | None = None
+    freshness_gate: bool | None = None  # REQ-860: NULL = inherit source
     change_signal: str | None = None  # REQ-929: override source change signal; None = inherit
     probe_query: str | None = None  # REQ-929: source-native freshness probe
     probe_type: str | None = None  # REQ-982: input-probe method; None = resolve per source class
@@ -1540,7 +1543,9 @@ class TagInput:  # REQ-1373
     reason_policy: str = "optional"  # hidden | optional | required
     expires_policy: str = "optional"
     param_policy: str = "none"  # REQ-1467: none | required
-    sensitive: bool = False  # REQ-1943: the Sensitive data option
+    # REQ-1943: the Sensitive data option. Left out (None), a saved tag keeps what it has; a new
+    # one is not sensitive.
+    sensitive: bool | None = None
     # REQ-2208: each assignment must cite a library document or section (a gap, never refused).
     requires_citation: bool = False
     # REQ-2208 (THE TAGS REPORT): required on every object of the kinds applies_to lists; the tags
@@ -1818,6 +1823,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     landing_filter: str | None = _kept_when_left_out()
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
     read_wait: int | None = _kept_when_left_out()
+    freshness_gate: bool | None = _kept_when_left_out()  # REQ-860: NULL = inherit source
     # REQ-1318: declarative metric-composed view definition; mutually exclusive with view_sql.
     # The server generates (and regenerates on metric change) the view SELECT from this spec.
     view_metrics: ViewMetricsInput | None = _kept_when_left_out()
@@ -2102,6 +2108,12 @@ class ViewMetricsType:  # REQ-1318: declarative metric-composed view spec (persi
     metrics: list[str]
     dimensions: list[str]
     filters: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class ViewGeneratorType:  # REQ-2281: what generates a view's SQL (_generated_view.Generator)
+    kind: str  # entity, entities, library or metrics
+    entity: str | None = None  # the entity an adopted golden record is made from
 
 
 @strawberry.input
@@ -2677,9 +2689,11 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     on_table: str | None
     on_event: str | None
     webhook_url: str | None
-    kind: str  # REQ-1003, REQ-2054: "webhook" | "sql" | "command"
+    kind: str  # REQ-1003, REQ-2054, REQ-2471: "webhook" | "sql" | "command" | "agent"
     sql: str | None  # REQ-1003: SQL statement for a SQL trigger
     command: str | None  # REQ-2054: the command a command trigger runs
+    agent: str | None  # REQ-2471: the agent an agent trigger starts
+    person: str | None  # and who it acts for, under the approval they gave it
     role: str | None  # the role a SQL or command trigger runs as
     enabled: bool
     # Its last run (REQ-2054): when, how it ended (succeeded | refused | failed), why when it

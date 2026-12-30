@@ -35,6 +35,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { LoadingLine } from "../../components/LoadingLine";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { Pencil, RefreshCw } from "lucide-react";
 import {
@@ -56,6 +57,7 @@ import {
   AliasesTitle,
   TypedAliasLabel,
 } from "../../components/entities/AliasesFields";
+import { isAttribute } from "../../components/entities/groundingChoice";
 import { Tip } from "../../components/Tip";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
@@ -74,6 +76,7 @@ import {
 } from "../../lib/servedNames";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 import { RecordsTab } from "./RecordsTab";
+import { GeneratedBadge, TextHandlingLink } from "./textSource";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
   never: "gray",
@@ -152,7 +155,12 @@ function ReverseForm({
         onCancel={onCancel}
         saving={saving}
         action={
-          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
+          <Button
+            data-changes="true"
+            onClick={save}
+            loading={saving}
+            data-testid="entity-reverse-submit"
+          >
             {t("entitiesPage.reverse")}
           </Button>
         }
@@ -265,6 +273,10 @@ function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }
             </Text>
           )}
         </>
+      ) : isAttribute(g) ? (
+        <Text span fz="xs" c="dimmed">
+          {t("groundingRoles.keepAttribute")}
+        </Text>
       ) : g.not_a_source === "withdrawn" ? (
         <Text span fz="xs" c="dimmed">
           {t("entitiesPage.notASourceWithdrawn")}
@@ -304,7 +316,7 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
   return (
     <PanelSection title={t("entitiesPage.referencesTitle")} data-testid="entity-references">
       {problem && <Alert color="red">{problem}</Alert>}
-      {refs === null && !problem && <Text fz="sm">{t("entitiesPage.loading")}</Text>}
+      {refs === null && !problem && <LoadingLine message={t("entitiesPage.loading")} />}
       {refs !== null && domains.length === 0 && refs.hidden_count === 0 && (
         <Text c="dimmed" fz="sm">
           {t("entitiesPage.noReferences")}
@@ -366,7 +378,7 @@ function EdgesSection({ name }: { name: string }) {
       data-testid="entity-edges"
     >
       {problem && <Alert color="red">{problem}</Alert>}
-      {edges === null && !problem && <Text fz="sm">{t("entitiesPage.loading")}</Text>}
+      {edges === null && !problem && <LoadingLine message={t("entitiesPage.loading")} />}
       {edges !== null && edges.rows.length === 0 && (
         <Text c="dimmed" fz="sm" data-testid="entity-edges-empty">
           {t("entitiesPage.noEdges")}
@@ -455,6 +467,7 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
+                  data-changes="true"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}
@@ -491,7 +504,7 @@ export function EntityPanel({
         </DetailTabList>
         <Tabs.Panel value="records" pt="sm">
           <RecordsTab
-            key={`${entity.name}|${record ?? ""}`}
+            key={`${entity.name}|${record ?? ""}|${entity.scan.built_at ?? ""}`}
             entity={entity.name}
             record={record}
             onRecord={onRecord}
@@ -514,7 +527,16 @@ export function EntityPanel({
                     </EntityLink>
                   ),
                 },
-                { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
+                {
+                  label: t("entitiesPage.definitionLabel"),
+                  value: entity.definition_generated ? (
+                    <>
+                      {entity.definition} <GeneratedBadge testId="entity-definition-generated" />
+                    </>
+                  ) : (
+                    (entity.definition ?? "")
+                  ),
+                },
                 {
                   label: t("entitiesPage.disclosureLabel"),
                   value: t(`entitiesPage.disclosure.${entity.disclosure}`),
@@ -547,9 +569,21 @@ export function EntityPanel({
         <Tabs.Panel value="sources" pt="sm">
           <PanelBody>
             <PanelSection title={t("graph3d.section_source")} data-testid="entity-groundings">
-              {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noGroundings")}
+              {entity.groundings.length === 0 &&
+                entity.hidden_groundings === 0 &&
+                entity.text_type === null && (
+                  <Text c="dimmed" fz="sm">
+                    {t("entitiesPage.noGroundings")}
+                  </Text>
+                )}
+              {/* REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): names found in text are a
+                  source. */}
+              {entity.text_type !== null && (
+                <Text fz="sm" data-testid="entity-text-source">
+                  {t("entitiesPage.textSourceOf", {
+                    type: t(`entityTextScan.type.${entity.text_type}`),
+                  })}{" "}
+                  <TextHandlingLink testId="entity-text-handling" />
                 </Text>
               )}
               {/* Maintainer request 2026-12-08: the sources first; every grounding that is not a source

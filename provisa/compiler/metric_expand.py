@@ -32,7 +32,7 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
 
 import sqlglot
 from sqlglot import Expr
@@ -837,8 +837,10 @@ def uncompiled_metrics(  # REQ-2438
     metrics: Mapping[str, "Metric"],
     tables: Sequence[Mapping[str, Any]],
     relationships: Sequence[Mapping[str, Any]],
+    only: Collection[str] | None = None,
 ) -> dict[str, str]:
-    """The metrics :func:`compile_metrics` refuses, by name, each with why."""
+    """The metrics :func:`compile_metrics` refuses, by name, each with why. ``only``: the metrics
+    compiled, each over all of ``metrics`` (one may be composed of another); None, every one."""
     from provisa.compiler.metric_dimensions import table_names
 
     named: dict[str, list[Mapping[str, Any]]] = {}
@@ -847,6 +849,8 @@ def uncompiled_metrics(  # REQ-2438
             named.setdefault(name, []).append(table)
     broken: dict[str, str] = {}
     for name, metric in metrics.items():
+        if only is not None and name not in only:
+            continue
         try:
             _compile_metric(name, metric, dict(metrics), named, relationships)
         except ValueError as exc:

@@ -151,6 +151,7 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
             kind="table",
             parameters=(SimpleNamespace(name="limit", required=False),),
             returns=_row("id"),
+            relation=None,
         )
         prepared = SimpleNamespace(
             source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
@@ -342,6 +343,7 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     state = SimpleNamespace(
         source_catalogs={"api-src": "org_acme__api_src", "pg-src": "org_acme__pg_src"},
         source_types={"api-src": "openapi", "pg-src": "postgresql"},
+        source_federation_hints={},
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(code_host_types=frozenset({"openapi"})),
             materialize_store_target=lambda org: ("postgresql", f"org_{org}_mv"),
@@ -349,6 +351,25 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     )
     assert source_read_catalog(state, "api-src") == "postgresql"
     assert source_read_catalog(state, "pg-src") == "org_acme__pg_src"
+
+
+def test_a_neo4j_source_not_asking_to_be_read_live_caches_in_its_catalog(monkeypatch):
+    """REQ-2491 (4): a Neo4j source is attached only when it asks (``reach: scan``); one that
+    does not is a copy, cached in the catalog it is read through, as before its code host."""
+    from provisa.api_source.engine_cache import source_read_catalog
+
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
+    state = SimpleNamespace(
+        source_catalogs={"copy": "org_acme__copy", "live": "org_acme__live"},
+        source_types={"copy": "neo4j", "live": "neo4j"},
+        source_federation_hints={"live": {"reach": "scan"}},
+        federation_engine=SimpleNamespace(
+            engine=SimpleNamespace(code_host_types=frozenset({"neo4j"})),
+            materialize_store_target=lambda org: ("postgresql", f"org_{org}_mv"),
+        ),
+    )
+    assert source_read_catalog(state, "copy") == "org_acme__copy"
+    assert source_read_catalog(state, "live") == "postgresql"
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -368,6 +389,7 @@ def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint
         kind="table",
         parameters=(SimpleNamespace(name="petId", required=True),),
         returns=_row("id"),
+        relation=None,
     )
     connector.dev_source("api-src").prepared.manifest.exports.append(by_id)
     table = _table(
@@ -405,7 +427,11 @@ def test_a_builtins_table_with_a_registered_column_its_code_does_not_serve_is_no
     connector = DuckDBCodeHostConnector(source_type)
     state = _state(source_type, connector)
     schedules = SimpleNamespace(
-        name="schedules", kind="table", parameters=(), returns=_row("id", "employee")
+        name="schedules",
+        kind="table",
+        parameters=(),
+        returns=_row("id", "employee"),
+        relation=None,
     )
     connector.dev_source("api-src").prepared.manifest.exports.append(schedules)
     table = _table(
@@ -434,7 +460,9 @@ def test_a_builtins_table_whose_row_holds_every_registered_column_is_attached(so
     ``pet_name``) is the same column of the sidecar's catalog, which names it in sql form."""
     connector = DuckDBCodeHostConnector(source_type)
     state = _state(source_type, connector)
-    pets = SimpleNamespace(name="pets", kind="table", parameters=(), returns=_row("id", "petName"))
+    pets = SimpleNamespace(
+        name="pets", kind="table", parameters=(), returns=_row("id", "petName"), relation=None
+    )
     connector.dev_source("api-src").prepared.manifest.exports.append(pets)
     table = _table(
         source_type,

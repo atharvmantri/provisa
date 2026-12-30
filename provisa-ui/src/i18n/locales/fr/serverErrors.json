@@ -14,11 +14,12 @@
       "webhook_not_found": "Webhook « {{name}} » introuvable",
       "written_table_not_registered": "'{{table}}' n'est pas une table enregistrée de la source '{{source_id}}'",
       "function_exists": "La fonction « {{name}} » existe déjà",
-      "agent_exists": "Un agent, qui est aussi une commande, s'appelle « {{name}} »",
       "webhook_exists": "Le webhook « {{name}} » existe déjà",
       "mask_constant_not_text": "Un masque constant sur une colonne non textuelle est lu comme NULL ; seul NULL peut être enregistré : {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' est une commande système : sa définition ne peut pas être modifiée",
-      "system_command_not_found": "'{{name}}' n'est pas une commande système"
+      "system_command_not_found": "'{{name}}' n'est pas une commande système",
+      "agent_exists": "Un agent, qui est aussi une commande, s'appelle « {{name}} »",
+      "template_column_not_returned": "Commande {{name}} : son modèle {{template}} nécessite la colonne {{column}}, que la commande ne renvoie pas"
     },
     "ai_models": {
       "vector_model_fields_required": "chaque entrée vector_models requiert id, provider et dimensions",
@@ -218,7 +219,10 @@
       "defined_table_range_invalid": "La plage de temps {{range}} n'est pas un nombre suivi de s, m, h ou d, par exemple 1h.",
       "defined_table_engine_reads_live": "Ce moteur lit {{source_type}} avec son propre connecteur, qui n'a pas de tables définies. Choisissez la table dans la liste.",
       "defined_table_registered": "La table {{table}} de cette source est déjà enregistrée.",
-      "bi_refused": "{{reason}}"
+      "bi_refused": "{{reason}}",
+      "mdm_no_rule": "Choisissez la table à laquelle correspond au moins un système.",
+      "mdm_rule_stale": "La table ou son entité a changé depuis cette suggestion : {{what}} n'y est plus. Relancez la découverte.",
+      "mdm_sql_refused": "Le SQL est illisible : {{reason}}"
     },
     "llm": {
       "request_failed": "La requête au modèle a échoué : {{reason}}",
@@ -228,7 +232,8 @@
     "environments": {
       "in_use": "{{env}} est encore référencé par {{count}} élément(s). Retirez ou modifiez chacun, puis supprimez de nouveau.",
       "owner_not_member": "{{user}} a créé l'environnement {{env}} mais n'est pas membre de {{org}} ; agir dans celui-ci en tant que propriétaire exige d'en être membre.",
-      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}."
+      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}.",
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "L'environnement démarre. Il sera prêt dans environ cinq minutes.",
@@ -332,7 +337,9 @@
       "view_not_permitted": "Vous n'êtes pas autorisé à consulter cette organisation",
       "org_id_sandbox_prefix": "Les identifiants d'organisation commençant par {{prefix}} sont réservés aux bacs à sable de démo.",
       "no_suspension": "Aucune suspension de ce type dans cette organisation",
-      "suspension_target": "Nommez exactement une suspension à lever : un jeton ou une personne"
+      "suspension_target": "Nommez exactement une suspension à lever : un jeton ou une personne",
+      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} ; une modification de l'organisation en demande un émis pour prod.",
+      "member_by_invitation": "Seul un membre de votre organisation peut être choisi ici. Invitez d'abord la personne à la rejoindre."
     },
     "platform": {
       "control_plane_role_required": "Un administrateur de la plateforme est requis.",
@@ -627,7 +634,17 @@
       "log_not_attached": "Le journal n'a pas été rattaché à la source {{source}} : {{reason}}",
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
       "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
-      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}"
+      "trigger_agent_required": "Déclencheur {{trigger}} : un déclencheur d'agent nomme l'agent qu'il démarre",
+      "trigger_table_unread": "Déclencheur {{trigger}} : il porte sur {{table}}, que votre rôle {{role}} ne lit pas. Un déclencheur d'agent agit en votre nom, il doit donc porter sur une table que vous lisez",
+      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue.",
+      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
+      "view_sql_from_entity": "Le SQL de la vue '{{view}}' est généré à partir de l'entité '{{entity}}' : modifiez l'entité ou créez votre propre vue qui la lit",
+      "view_sql_from_entities": "Le SQL de la vue '{{view}}' est généré à partir des entités de l'organisation : modifiez l'entité ou créez votre propre vue qui la lit",
+      "view_sql_from_library": "Le SQL de la vue '{{view}}' est généré à partir de la bibliothèque de référence : modifiez ses documents ou créez votre propre vue qui la lit",
+      "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
+      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter",
+      "materialize_view_required": "Matérialiser la vue {{view}} exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit : {{domains}}",
+      "metric_rewrites_materialized": "Modifier la métrique {{metric}} changerait la requête des vues matérialisées {{views}}, ce qui exige le droit 'materialize_view' dans chaque domaine auquel elles appartiennent ou qu'elles lisent."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -718,7 +735,8 @@
       "no_fields_to_update": "Aucun champ à mettre à jour",
       "self_role_change": "Un utilisateur ne peut pas changer son propre rôle. Demandez à un autre administrateur.",
       "user_not_found": "Utilisateur introuvable",
-      "username_taken": "L'utilisateur '{{username}}' existe déjà"
+      "username_taken": "L'utilisateur '{{username}}' existe déjà",
+      "account_beyond_org": "Ce compte appartient aussi à une autre organisation ou détient un droit de plateforme. Seule la personne elle-même ou un administrateur de la plateforme peut le modifier ; vous pouvez le retirer de votre organisation."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -752,6 +770,8 @@
       "undefined_variable_property": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestion}} ? {{owner}} est liée à :{{label}}, qui a une propriété {{variable}}.",
       "undefined_variable_properties": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestions}} ? Chacune est liée à un libellé ayant une propriété {{variable}}.",
       "non_finite_number": "La réponse contient un nombre que JSON ne peut pas représenter : {{column}} vaut {{value}}.",
+      "nested_too_deep": "La requête est trop profondément imbriquée pour que ce moteur la planifie. Chaque saut d'un chemin ajoute un niveau : donnez au chemin une limite de sauts, ou une limite plus basse.",
+      "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation.",
       "try_cast_needs_postgres_16": "toInteger, toFloat et toBoolean d'une valeur qui peut ne pas se convertir nécessitent PostgreSQL 16 ou ultérieur sur ce moteur.",
       "relationship_unread": "Une relation n’a pas pu être lue, ses arêtes ne sont donc pas affichées : {{statement}} : {{reason}}",
       "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé."
@@ -893,7 +913,7 @@
         "tag_wrong_kind": "Ce terme porte des étiquettes ({{tags}}) que seule une propriété transmet à ses colonnes ; c'est un(e) {{role}}.",
         "retirement_blocked": "Ce terme devait être retiré le {{retire_on}} mais porte encore des données. Retirez-le avec un successeur qui les reprenne.",
         "no_data": "Ce concept en brouillon n'est relié à aucun terme qui contient des données.",
-        "approved_not_grounded": "Ce terme est approuvé mais n'atteint aucune donnée ; aucun agent ne le voit donc.",
+        "approved_not_grounded": "Ce terme est approuvé mais n'atteint aucune donnée ; l'IA ne le voit donc pas.",
         "path_pending": "Ancré · chemin en attente d'approbation : il n'atteint les données qu'au moyen de termes pas encore approuvés.",
         "path_pending_approve": "Ancré · chemin en attente d'approbation : approuver {{approve}} l'ancre.",
         "antonym_value": "Son antonyme {{antonym}} est lié à {{column}} = '{{antonym_value}}'. La colonne contient exactement {{values}} et aucun null sur {{rows}} lignes ; ce terme peut donc être {{column}} = '{{value}}'.",
@@ -1018,7 +1038,8 @@
     "import": {
       "include_outside_upload": "{{path}} est hors du projet téléversé ; un projet ne lit que ses propres fichiers.",
       "filter_value_refused": "{{value}} ne peut pas être une valeur dans un filtre d'autorisation : une valeur est une chaîne, un nombre, true, false, null, une liste de ceux-ci ou une variable de session.",
-      "filter_operator_refused": "{{operator}} n'est pas un opérateur avec lequel un filtre d'autorisation peut être converti."
+      "filter_operator_refused": "{{operator}} n'est pas un opérateur avec lequel un filtre d'autorisation peut être converti.",
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     },
     "relationship": {
       "name_taken": "Le nom « {{name}} » est pris par la relation « {{held_by}} ». Nommez celle-ci autrement.",
@@ -1148,7 +1169,10 @@
       "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements.",
       "mdm_mapping_missing_column": "{{table}} ne peut pas être une correspondance MDM : il lui manque la colonne {{missing}}. La table canonique de crosswalk MDM a les colonnes {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} ne peut pas être une correspondance MDM : sa lecture exige {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque."
+      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque.",
+      "unknown_text_type": "{{type}} n'est pas un type de nom trouvé dans le texte.",
+      "text_type_keyed": "L'entité {{entity}} possède une clé : seule sa source de référence y ajoute des lignes.",
+      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
@@ -1191,18 +1215,29 @@
     "agents": {
       "database_unavailable": "Le plan de contrôle est injoignable",
       "not_found": "Aucun agent nommé {{name}}",
-      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
+      "approval_empty": "Dites avec vos propres mots ce qu'il peut faire sans demander",
+      "no_question": "Aucune question de ce type ne vous attend ici",
+      "question_names_no_change": "Cette question ne demande aucune modification",
+      "question_withheld": "L'objet de cette question n'est pas montré à votre rôle : elle ne peut donc pas être exécutée ici",
+      "site_not_listed": "L'agent {{name}} ne peut pas être intégré dans {{site}} : ses propriétaires indiquent les sites où il peut être intégré",
+      "name_taken": "Non enregistré : {{reason}}",
       "no_page": "L'agent {{name}} n'a pas de page : il est appelé comme une commande",
       "uses_itself": "Non enregistré : l'agent s'utiliserait lui-même : {{circle}}",
-      "name_taken": "Non enregistré : {{reason}}",
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
-      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne"
+      "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
+      "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
+      "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
+      "value_refused": "Une valeur de la page a été refusée : {{reason}}",
+      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}",
+      "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}",
+      "command_outside_domains": "Non enregistré : la commande {{command}} se trouve dans le domaine {{domain}}, qui ne fait pas partie des domaines de l'agent. Ajoutez {{domain}} sous Autres domaines ou retirez la commande."
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",
@@ -1231,7 +1266,15 @@
       "entity_closed": "L'entité {{entity}} est fermée : seules ses sources de référence y ajoutent des lignes.",
       "name_never_matches": "{{name}} ne peut jamais correspondre à l'entité {{entity}} : ses règles de nom ou ses noms exclus l'interdisent.",
       "alias_of_no_row": "{{name}} n'est pas une ligne à part entière de {{entity}} ; aucun nom ne peut donc en être un alias.",
-      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes."
+      "alias_of_other_type": "Seul un nom de {{entity}} peut être un alias de l'une de ses lignes.",
+      "type_ignored": "Les noms de type {{type}} sont ignorés. Réglez d'abord le type sur Ajouter ou Revue.",
+      "type_undecided": "Un terme nommé {{type}} existe déjà. Choisissez d'abord l'entité pour ce type.",
+      "term_not_offered": "Aucun terme en service que vous pouvez choisir ne se nomme {{type}}.",
+      "separate_taken": "Un terme nommé {{name}} existe déjà.",
+      "bad_choice": "Choisissez un terme existant, ou un terme distinct, pour un type de nom trouvé dans le texte."
+    },
+    "config": {
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     }
   }
 }

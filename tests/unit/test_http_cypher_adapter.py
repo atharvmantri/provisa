@@ -447,6 +447,9 @@ def test_a_value_that_decides_or_is_of_another_type_is_another_read(
     answer = _ask(server, query, {"v": other})
     assert _state(server)["served"] == served
     assert answer == _ask(plain, query, {"v": other})
+    if " IN $v " in query:
+        # REQ-2168: the list the client gives is answered, not refused by both alike.
+        assert [row["t.id"] for row in _rows(answer)] == other
 
 
 def test_a_node_met_for_the_first_time_is_numbered_by_python(server):
@@ -705,7 +708,9 @@ def test_a_caller_whose_graph_session_holds_something_is_python_s(secured):
         assert mine == _ask(secured, asked, **maker, **_PYTHONS)
     assert _state(secured)["served"] == served, "a caller's own session was not read"
     assert _rows(_ask(secured, query, **other)) == before
-    assert _state(secured)["served"] == served + 1, _state(secured)["passed"]
+    assert _state(secured)["served"] == served + 1, (
+        f"another caller's read was not the adapter's: {_ended(secured)}"
+    )
 
     _forget_session(secured, **maker)
     _stays_kept(secured, query, **maker)

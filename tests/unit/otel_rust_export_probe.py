@@ -53,7 +53,14 @@ def main(endpoint: str, requests: int) -> None:
     tracer = otel_compat.get_tracer("provisa.pgwire.server")
     template = otel_setup.ServedTemplate(
         "acme",
-        ("POST /data/graphql", {"http.scheme": "http", "http.target": "/data/graphql"}),
+        (
+            "POST /data/graphql",
+            {
+                "http.scheme": "http",
+                "http.target": "/data/graphql",
+                "http.url": "http://127.0.0.1/data/graphql",
+            },
+        ),
         (),
         "graphql",
     )
@@ -75,6 +82,7 @@ def main(endpoint: str, requests: int) -> None:
                 template,
                 ("10.0.0.1", 5000),
                 ("127.0.0.1", 80),
+                None,
                 None,
                 None,
                 time.time_ns(),

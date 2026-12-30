@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -40,6 +40,7 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_reach,
 )
+from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID, GoldenRecord
 from provisa.core.schema_org import domains, registered_tables
@@ -50,7 +51,8 @@ from provisa.security.rights import Capability
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
 
-#: The rights either of which authors a view (REQ-1337), asked for in the adopting domain.
+#: The rights either of which may adopt records as a view, asked for in the adopting domain:
+#: create_view authors it, query_development alone requests it (REQ-1327, amended 2026-11-14).
 VIEW_RIGHTS = (Capability.CREATE_VIEW.value, Capability.QUERY_DEVELOPMENT.value)
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -71,7 +73,7 @@ def _require_reader(request: Request) -> None:
 
 
 def _adoptable(request: Request, known: list[str]) -> list[str]:
-    """The domains of ``known`` the caller may author a view in."""
+    """The domains of ``known`` the caller may author or request a view in."""
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
@@ -88,9 +90,41 @@ async def _entity(conn: "Connection", name: str) -> dict:
 
 @router.get("/{name}/golden")
 async def golden_records(request: Request, name: str) -> dict:
+    """The materialized views an entity's records were adopted as, and ``built``: whether it has
+    records to adopt, as adopting asks it: the stored ones, which outlive a restart."""
+    listed = await adopted(request, name)
+    return {**listed, "built": await _records_stand(name)}
+
+
+async def _request_domains(request: Request, name: str, adoptable: list[str]) -> list[str]:
+    """Where the caller does not author views, or may not materialize entity ``name``'s records
+    (REQ-2516)."""
+    if not adoptable:
+        return []
+    from provisa.api.admin import materialize_right
+    from provisa.api.admin.capabilities import right_domain_refusal
+    from provisa.api.app import state
+
+    identity = getattr(request.state, "identity", None)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        # The tables it reads are the entity's, whatever columns the records have.
+        behind = await materialize_right.domains_behind(
+            cast("Connection", conn), golden.record_sql(name, ())
+        )
+    return [
+        d
+        for d in adoptable
+        if right_domain_refusal(identity, state, Capability.CREATE_VIEW.value, {d}) is not None
+        or not materialize_right.holds(identity, state, {d} | behind)
+    ]
+
+
+async def adopted(request: Request, name: str) -> dict:
     """The materialized views made from entity ``name``: each with its domain, who made it, when
     and its refresh interval. One in a domain the caller cannot reach is counted, never named.
-    ``domains``: those the caller may adopt them in."""
+    ``domains``: those the caller may adopt them in; ``request_domains``: those of them where
+    adopting becomes a request (REQ-2516)."""
     _require_reader(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
@@ -122,6 +156,7 @@ async def golden_records(request: Request, name: str) -> dict:
         made = [r for r in rows if r.golden_record["entity"] == name]
         shown = [r for r in made if allowed is None or r.domain_id in allowed]
         related = await _related(request, c, {r.id for r in shown})
+    adoptable = _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID])
     return {
         "views": [
             {
@@ -136,7 +171,8 @@ async def golden_records(request: Request, name: str) -> dict:
             for r in shown
         ],
         "hidden_count": len(made) - len(shown),
-        "domains": _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID]),
+        "domains": adoptable,
+        "request_domains": await _request_domains(request, name, adoptable),
     }
 
 
@@ -191,19 +227,35 @@ def _interval(value: Any) -> int:
 
 
 async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
-    """Refuse a name a table of the domain, or any view (views share one store schema), holds: an
-    adoption makes a view and never takes another's place."""
+    """Refuse a name a table of the domain is stored or served under, or any view is stored under
+    (views share one store schema): an adoption makes a view and never takes another's place. A
+    view another domain serves under the name, as an entity's hub is, holds it there alone, where
+    GraphQL names are prefixed with their domain. Where they are not, the two would be served in
+    GraphQL under one name, which no build allows (REQ-194), so any domain's table holds it."""
+    from provisa.api.app_schema_build import org_domain_prefix
+
+    anywhere = (
+        []
+        if org_domain_prefix()
+        else [registered_tables.c.table_name == name, registered_tables.c.alias == name]
+    )
     held = (
         await conn.execute_core(
             select(registered_tables.c.id)
             .where(
                 or_(
-                    registered_tables.c.table_name == name,
-                    registered_tables.c.alias == name,
-                ),
-                or_(
-                    registered_tables.c.domain_id == domain_id,
-                    registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                    *anywhere,
+                    and_(
+                        registered_tables.c.domain_id == domain_id,
+                        registered_tables.c.alias == name,
+                    ),
+                    and_(
+                        registered_tables.c.table_name == name,
+                        or_(
+                            registered_tables.c.domain_id == domain_id,
+                            registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                        ),
+                    ),
                 ),
             )
             .limit(1)
@@ -215,20 +267,24 @@ async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
         )
 
 
-async def _require_built(entity: dict) -> None:
-    """The record view reads the entity's hub and values table, which its first refresh builds:
-    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+async def _records_stand(name: str) -> bool:
+    """Whether entity ``name`` has records to adopt: its hub and values views each registered
+    (REQ-2281, amended 2026-12-01), each one's stored table standing, whichever process built it."""
     from provisa.api._entity_tables import entity_store
     from provisa.api.app import state
     from provisa.entities.served import HUB, VALUES, hub_table, served_ids, values_table
 
-    name = entity["name"]
     registered = served_ids(state.tables)
+    if (HUB, name) not in registered or (VALUES, name) not in registered:
+        return False
     store = entity_store(state, f"records of {name}")
-    built = (HUB, name) in registered and (VALUES, name) in registered
-    for view in (hub_table(name), values_table(name)) if built else ():
-        built = built and await store.exists(view)
-    if not built:
+    return await store.exists(hub_table(name)) and await store.exists(values_table(name))
+
+
+async def _require_built(entity: dict) -> None:
+    """The record view reads the entity's hub and values table, which its first refresh builds:
+    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+    if not await _records_stand(entity["name"]):
         raise ApiError(
             409,
             "entity.not_built",
@@ -237,10 +293,31 @@ async def _require_built(entity: dict) -> None:
         )
 
 
+async def _requested(info: Any, view: Any, record: GoldenRecord) -> dict | None:  # REQ-2516
+    """The request raised for ``view`` when the caller may not make it: they do not author views in
+    its domain, or may not materialize one there and over what it reads. None when they may."""
+    from provisa.api.admin import materialize_right
+    from provisa.api.admin.capabilities import holds_right_in_domains
+    from provisa.api.admin.schema_common import _queue_creation_request
+    from provisa.api.admin.schema_mutation_ops import _materialize_refusal
+
+    authors = holds_right_in_domains(info, Capability.CREATE_VIEW.value, {view.domain_id})
+    if authors and await _materialize_refusal(info, view) is None:
+        return None
+    queued = await _queue_creation_request(
+        info,
+        materialize_right.REQUEST_TYPE,
+        view,
+        {materialize_right.UNAUTHORED: not authors, materialize_right.GOLDEN: record.model_dump()},
+    )
+    return {"code": queued.code, "message": client_text(queued.message), "params": queued.params}
+
+
 @router.post("/{name}/golden")
 async def adopt_golden_records(request: Request, name: str) -> dict:
     """Materialize entity ``name``'s record view as ``table_name`` in ``domain_id``, rebuilt every
-    ``refresh_interval`` seconds."""
+    ``refresh_interval`` seconds. A caller who may not author the view, or may not materialize it
+    (REQ-2516), is answered the ``request`` raised in its place, and nothing is made."""
     from provisa.api.admin.schema_mutation_ops import register_table
     from provisa.api.admin.types import ColumnInput, TableInput
 
@@ -274,28 +351,34 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
     # The caller's rights were judged above against the domains the view really touches, so the
     # registration asks none again: it would look the hub's name up among the registered tables,
     # where a hub is not, and judge an unrelated table of that name.
+    adopted_view = TableInput(
+        source_id=DERIVED_SOURCE_ID,
+        domain_id=domain_id,
+        schema_name="views",
+        table_name=view,
+        description=f"Golden records of entity {name}: one row per resolved {name}",
+        columns=[
+            ColumnInput(name=n, visible_to=[], data_type="varchar", is_primary_key=n == "hub_key")
+            for n in golden.column_names(columns)
+        ],
+        view_sql=golden.record_sql(name, columns),
+        materialize=True,
+        mv_refresh_interval=interval,
+    )
+    record = GoldenRecord(
+        entity=name, made_by=by, made_at=datetime.now(UTC).isoformat(timespec="seconds")
+    )
+    queued = await _requested(info, adopted_view, record)
+    if queued is not None:
+        return {
+            "entity": name,
+            "domain_id": domain_id,
+            "table_name": view,
+            "relationships": [],
+            "request": queued,
+        }
     result = await register_table(
-        cast("Any", info),
-        TableInput(
-            source_id=DERIVED_SOURCE_ID,
-            domain_id=domain_id,
-            schema_name="views",
-            table_name=view,
-            description=f"Golden records of entity {name}: one row per resolved {name}",
-            columns=[
-                ColumnInput(
-                    name=n, visible_to=[], data_type="varchar", is_primary_key=n == "hub_key"
-                )
-                for n in golden.column_names(columns)
-            ],
-            view_sql=golden.record_sql(name, columns),
-            materialize=True,
-            mv_refresh_interval=interval,
-        ),
-        approved=True,
-        golden_record=GoldenRecord(
-            entity=name, made_by=by, made_at=datetime.now(UTC).isoformat(timespec="seconds")
-        ),
+        cast("Any", info), adopted_view, approved=True, golden_record=record
     )
     if not result.success:
         error = ApiError(409, result.code or "entity.golden_refused", result.message)
@@ -321,4 +404,5 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
         "domain_id": domain_id,
         "table_name": view,
         "relationships": related[made],
+        "request": None,
     }

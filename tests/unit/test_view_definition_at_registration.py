@@ -196,6 +196,27 @@ async def test_the_next_build_writes_no_definition_again(model, state):
     assert await _model_stamp(model) == stamp
 
 
+async def test_a_reload_writes_a_new_views_definition_as_a_change_of_its_own(
+    model, state, monkeypatch
+):
+    """REQ-1524: a worker reloading another's change builds outside any model change scope, where
+    a model write is refused: the reload failed on the first new view, and at every check after."""
+    from provisa.core import model_change
+
+    written: dict[str, bool] = {}
+
+    def record(database, plane, verb, table, schema) -> None:
+        written[table] = model_change._SCOPE.get() is not None
+
+    monkeypatch.setattr(model_change, "record", record)
+    monkeypatch.setattr(model, "model", model_change.ModelPlane("acme", "prod"))
+    monkeypatch.setattr(state, "model_db", model, raising=False)
+    await app_rebuild.store_what_the_build_generates(state)
+    assert set(await _definitions(model)) >= {"view-views.big_orders", "view-views.loud_orders"}
+    assert written["materialized_views"]
+    assert all(written.values()), written
+
+
 async def _pass(db, state) -> None:
     async with db.acquire() as conn:
         await app_rebuild.register_view_definitions(conn, state)

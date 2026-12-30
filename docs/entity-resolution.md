@@ -17,8 +17,8 @@ Take an entity named `company`, fed by an `accounts` table in the `crm` domain a
 | Source tables | Their own | Your records. Provisa reads them and changes nothing in them. |
 | Link table, one per domain | `<domain>_entity_links`, in that domain | A row for each name, identifier or key a source record is matched on, with the `hub_key` of its record |
 | Hub, one per entity | The entity's name, in the Entities domain | One row and one `hub_key` per real thing |
-| Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row |
-| Golden record, one per entity | `<entity>__golden`, in the Entities domain | One row per record in service, with a column for each identifier kind and attribute. It is a view of the hub and the values table and stores nothing |
+| Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row, and the source tables with a row matched to it |
+| Golden record, one per entity | `<entity>__golden`, in the Entities domain | One row per record in service, with its sources and a column for each identifier kind and attribute. It is a view of the hub and the values table and stores nothing |
 | Adopted golden records | The name you give them, in the domain that adopts them | The same rows, stored in a materialized view the domain owns |
 | Canonical MDM crosswalk table, only with an external MDM | Your view or table, in your domain | The MDM's decisions: which source records are the same thing |
 
@@ -63,6 +63,8 @@ The SQL query opened from a source table's relationship to the hub or the golden
 
 The golden columns are empty for a row whose record is retired or excluded. The hub's columns still show its dates and whether it is retired.
 
+The golden record's `sources` column lists the tables that have a row matched to the record, such as `accounts, vendors`. A table is listed even when none of its values was chosen. A document that only mentions the entity is not listed. In `<entity>__golden` each reader sees only the tables they can read a linked column of. An adopted view stores the full list, so its owner decides who may read that column.
+
 A role sees a relationship only when it can read both ends and the link table, and it reads through the golden record only the names and values it can read in the hub and the values table.
 
 ## How records match
@@ -101,7 +103,7 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 | Add [aliases](ontology.md#alias-columns), and names that never match | The next refresh applies them |
 | Exclude a link or a whole record | It stays out on every refresh until the exclusion is reversed |
 
-The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an agent made over MCP.
+The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an AI client made over MCP.
 
 **Upgrading from 0.1.0-alpha.521 or earlier.** Those releases made `hub_key` from the record's own value. Keys are random now, so a decision saved against an old key matches no record, and Provisa deletes it when it first starts after the upgrade. You lose excluded links and records, excluded relationships between records, and decisions about where a text mentions a record. What you had excluded comes back at the next refresh. Before you upgrade, write down the exclusions on each entity's **Matching** tab, then create them again afterwards.
 
@@ -140,6 +142,27 @@ You can mark more than one table, for example one per MDM. Nothing is declared o
 `columns` can name any columns that identify one row, not only the table's key. Each key is compared as its column's type, so `1007` and `"1007"` find the same row of an integer column. A key that is `null` matches nothing.
 
 Write text keys with the characters themselves. Inside a string, only `\"`, `\\` and `\/` are read as escapes, and a row that uses `\n` or `\u00e9` is not applied.
+
+### Let discovery write the view
+
+First make the entity, with two or more tables that feed it, and register the MDM's crosswalk table. Then open **Relationships**, press **Discover**, and run it over the domains that hold them.
+
+Above the run's suggestions, Provisa names each table that looks like the crosswalk table of an external MDM. It goes by the keys in the table, not by its name. Three things must hold:
+
+- its keys belong to at least two tables that feed the entity
+- each key appears about once
+- the records it pairs agree on a name or an identifier
+
+A list of orders, or of companies and their parents, does not pass. Neither does a table whose keys are hashed or random, because they match no record.
+
+Press **Review the view** to see:
+
+- how each system's keys read, with an example. Provisa handles leading zeros, a fixed text in front, several key columns in one text, and the system's name written into the key
+- the SQL, which you can edit
+- how many rows find their record, and samples of those that do not
+- the systems in the MDM that are mapped to no table of the entity
+
+If a system's keys fit two tables equally well, Provisa shows both and you choose. If you edit the SQL, press **Count again** before you create the view. **Create view** saves it in the MDM table's domain with **MDM mapping** switched on. The entity's next build reads it.
 
 ### Rows that are not applied
 
@@ -315,9 +338,9 @@ The hub belongs to the Entities domain. To report on its records, a domain adopt
 
 **View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
-### Entity tools for agents
+### Entity tools for AI clients
 
-Agents reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
+AI clients reach entities through the [MCP server](integrations.md#mcp-ai-agents), under the caller's own role.
 
 | Tool | What it does |
 | --- | --- |
@@ -329,4 +352,4 @@ Agents reach entities through the [MCP server](integrations.md#mcp-ai-agents), u
 | `request_entity_exclusion` | Asks the entity's stewards to exclude a link or a record |
 | `request_entity_grounding` | Asks a column's stewards to make it a source of the entity |
 
-An agent cannot change an entity. The last two tools raise requests, and a steward decides them.
+An AI client cannot change an entity. The last two tools raise requests, and a steward decides them.

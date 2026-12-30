@@ -16,14 +16,18 @@ live read runs again on every read, so a source is read live only when it asks t
 (``federation_hints.reach: scan``, :func:`provisa.codesource.languages.served_by_code`); a source
 that does not is a refreshed copy, read by the API caller as before, and has no code.
 
-THE CODE. :func:`write_code` writes the code's configuration (``sparql_source.json``): the endpoint
-(its reference resolved by the server, as an OpenAPI source's address is), the credential the
-source declares (its token or password as the declared secret it is read from at each call, never
-its value: provisa/codesource/credentials.py), and the tables. The tables are the source's
-registered ones (its ``api_endpoints`` rows): each one's SELECT and its columns, the variables it
-binds, typed as registered. An inferred table of the source's reasoner (provisa/sparql/reasoning)
-is reasoned in Python and is no table of the code: it stays a copy (``serves_as_table``). The code
-is written only from the control plane's rows, so every server sharing it writes the same code.
+THE CODE. :func:`configuration` gives the code's configuration (``sparql_source.json``), written at
+each schema build where an engine attaches the source (builtin.write_from_tables) from its
+``sources`` row and its registered tables alone, so every server sharing them writes the same code
+and nothing is written to the model:
+
+- the endpoint, a reference in it resolved here, in the server;
+- the credential the source declares (REQ-2138), its token or password -- and its username where
+  that is a reference -- the declared secret it is read from at each call, never its value: one
+  given as a value is refused by name (:func:`connection`);
+- each table's SELECT and its columns, the variables it binds, typed as registered. An inferred
+  table of the source's reasoner (provisa/sparql/reasoning) is reasoned in Python and is no table
+  of the code: it stays a copy (``serves_as_table``).
 
 THE READS. A read's filters, order, limit and columns (its read context, REQ-2100) are compiled by
 :func:`compiled_read` into the table's SELECT wrapped as provisa/sparql/pushdown.py wraps it
@@ -41,7 +45,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from provisa.api_source.models import ApiColumnType
 
@@ -50,6 +54,7 @@ if TYPE_CHECKING:
     from provisa.codesource.manifest import Manifest
     from provisa.codesource.worker import HostCommand
     from provisa.core.auth_models import ApiAuth
+    from provisa.sparql.source import SparqlSourceConfig
 
 #: The code's configuration: all a source's code directory holds.
 CONFIG_FILE = "sparql_source.json"
@@ -57,6 +62,8 @@ CONFIG_FILE = "sparql_source.json"
 CONFIG_FIELDS = ("source_id", "endpoint", "auth", "tables")
 #: The context keys every read context gives (codehost.residual.read_context).
 CONTEXT_KEYS = ("filters", "order_by", "limit", "columns")
+#: The declared secret a username given as a reference is read from.
+USERNAME_SECRET = "username"
 #: The normalizer of a table its SELECT answers; an inferred table's is the reasoner's.
 SELECT_NORMALIZER = "sparql_bindings"
 
@@ -73,7 +80,7 @@ class ReadRefused(ValueError):
 
 
 def _auth_dict(auth: ApiAuth | None) -> dict | None:
-    """The credential ``auth`` as the code is written with it: its kind and its parts as held."""
+    """The credential ``auth`` as the source holds it: its kind and its parts as entered."""
     from provisa.core.auth_models import ApiAuthBasic, ApiAuthBearer
 
     if auth is None:
@@ -82,20 +89,47 @@ def _auth_dict(auth: ApiAuth | None) -> dict | None:
         return {"type": "bearer", "token": auth.token}
     if isinstance(auth, ApiAuthBasic):
         return {"type": "basic", "username": auth.username, "password": auth.password}
-    raise ConfigRefused(f"a SPARQL source's credential is bearer or basic, not {auth!r}")
+    raise ConfigRefused(
+        f"a SPARQL source's credential is bearer or basic, not {type(auth).__name__}"
+    )
 
 
-def _held(auth: dict | None, source: str) -> tuple[dict | None, dict[str, str]]:
-    from provisa.codesource.credentials import held_as_reference
+def held(auth: dict | None, source_id: str) -> tuple[dict | None, dict[str, str]]:
+    """``auth`` as the code holds it and the ``secrets`` the source's mapping declares for it
+    (REQ-2267): the token's or password's reference, and the username's where it is one. Refused
+    by name when the token or password is not a reference."""
+    from provisa.codesource.credentials import SECRET_KEY, held_as_reference
+    from provisa.codesource.services import is_reference
+    from provisa.core.secrets import resolve_secrets
 
     field = None if auth is None else ("token" if auth["type"] == "bearer" else "password")
-    return held_as_reference(auth, field, source)
+    kept, secrets = held_as_reference(auth, field, f"the SPARQL source {source_id!r}")
+    if kept is None or kept["type"] == "bearer":
+        return kept, secrets
+    username = kept["username"]
+    if is_reference(username):
+        return (
+            {**kept, "username": {SECRET_KEY: USERNAME_SECRET}},
+            {**secrets, USERNAME_SECRET: username},
+        )
+    return {**kept, "username": resolve_secrets(username)}, secrets
 
 
-def declared_secrets(source_id: str, auth: dict | None) -> dict[str, str]:
-    """REQ-2267: the ``secrets`` the source's mapping declares for its credential, the reference
-    as configured; refused by name when the token or password is not a reference."""
-    return _held(auth, f"the SPARQL source {source_id!r}")[1]
+def connection(
+    source_id: str,
+    host: str | None,
+    port: int | None,
+    username: str | None,
+    password: str | None,
+    mapping: dict,
+) -> dict[str, str]:
+    """The ``secrets`` a source's credential declares, its kind its ``mapping``'s, refused by name
+    at its save (builtin.SAVE_CHECKED_TYPES) for a token or password given as a value. Its endpoint
+    is checked as every SPARQL source's is (``sparql.source.require_credential``)."""
+    from provisa.sparql.source import sparql_auth
+
+    del host, port
+    return held(_auth_dict(sparql_auth(source_id, mapping, username, password)), source_id)[1]
 
 
 def table_of(endpoint: ApiEndpoint) -> dict | None:
@@ -112,11 +146,11 @@ def table_of(endpoint: ApiEndpoint) -> dict | None:
     }
 
 
-def configuration(
+def configured(
     source_id: str, endpoint_url: str, auth: dict | None, endpoints: list[ApiEndpoint]
 ) -> dict:
-    """The code's configuration: the source, its endpoint, the credential as configured (its
-    references, None where the source declares none) and each table its SELECT answers, by
+    """The code's configuration: the source, its endpoint, the credential as the code holds it
+    (:func:`held`, None where the source declares none) and each table its SELECT answers, by
     name."""
     tables = {e.table_name: t for e in endpoints if (t := table_of(e)) is not None}
     return {
@@ -134,14 +168,12 @@ def _checked(config: dict) -> dict:
     return config
 
 
-def write_code(code_dir: Path, source_id: str, config: dict) -> Path:
+def write_code(code_dir: Path, config: dict) -> Path:
     """The code source's code in ``code_dir``: ``config``, which Provisa's Rust worker serves the
-    source from. Its token or password is written as the declared secret it is read from, never
-    as a value or a reference."""
+    source from (its credential's secrets named as declared, never their values)."""
     _checked(config)
-    held, _ = _held(config["auth"], f"the SPARQL source {source_id!r}")
     code_dir.mkdir(parents=True, exist_ok=True)
-    (code_dir / CONFIG_FILE).write_text(json.dumps({**config, "auth": held}, sort_keys=True))
+    (code_dir / CONFIG_FILE).write_text(json.dumps(config, sort_keys=True))
     return code_dir
 
 
@@ -150,28 +182,75 @@ def load_config(code_dir: Path) -> dict:
     return _checked(json.loads((code_dir / CONFIG_FILE).read_text()))
 
 
-async def written_configuration(source_id: str, mapping: dict, reached: Any) -> dict:
-    """REQ-2491: the configuration of the SPARQL source ``source_id``, of its row as ``reached``
-    gives it (its endpoint in ``host``, its username and password reference) and its ``mapping``
-    (its credential's kind), its tables its registered ones as the control plane holds them. A
-    source reading Provisa's own endpoint with no credential is refused by name, as the API
-    caller refuses it."""
-    from provisa.api.app import state
-    from provisa.api_source.loader import load_api_sources
-    from provisa.core.secrets_store import resolved_credential
-    from provisa.sparql.source import require_credential, sparql_auth
+def _endpoints(
+    cfg: SparqlSourceConfig, tables: list[dict]
+) -> tuple[list[ApiEndpoint], dict[str, str]]:
+    """The endpoint of each of ``tables`` (registered-table rows, ``state.tables``) of the source,
+    as its registration builds it (sparql.persist), and the tables the code does not serve, each
+    with why, by name. One refused table leaves the others served."""
+    from provisa.api_source.models import ApiColumn
+    from provisa.api_source.persist import api_column_type
+    from provisa.sparql.reasoning import inferred_iri
+    from provisa.sparql.source import build_endpoint
 
-    auth = sparql_auth(source_id, mapping, reached.username, reached.password)
-    require_credential(source_id, reached.host, auth)
-    pool = state.model_db
-    assert pool is not None, "the control plane is opened before a schema build writes code"
-    async with pool.acquire() as conn:
-        endpoints, _ = await load_api_sources(conn, {})
-    mine = [e for (sid, _), e in sorted(endpoints.items()) if sid == source_id]
+    found: dict[str, ApiEndpoint] = {}
+    refused: dict[str, str] = {}
+    for table in tables:
+        if table["source_id"] != cfg.source_id:
+            continue
+        name = table["table_name"]
+        if name in found or name in refused:
+            found.pop(name, None)
+            refused[name] = (
+                f"{name} is registered in more than one schema of the SPARQL source "
+                f"{cfg.source_id!r}: a table is named once in its source"
+            )
+            continue
+        query = table["query_template"]
+        if not query:
+            refused[name] = f"{name} has no SELECT that produces its rows"
+            continue
+        if inferred_iri(query) is not None:
+            refused[name] = f"{name} is inferred by the source's reasoner, which answers its rows"
+            continue
+        try:
+            columns = [
+                ApiColumn(name=c["column_name"], type=api_column_type(c["data_type"]))
+                for c in table["columns"]
+            ]
+        except ValueError as said:
+            refused[name] = f"{name}: {said}"
+            continue
+        found[name] = build_endpoint(cfg, name, query, columns)
+    return list(found.values()), dict(sorted(refused.items()))
+
+
+def configuration(
+    source_id: str, row: dict, tables: list[dict]
+) -> tuple[dict, dict[str, str], dict[str, str]]:
+    """REQ-2491: the code's configuration from the source's ``sources`` row (its endpoint in
+    ``host``) and its registered tables, the ``secrets`` its mapping declares, and the tables it
+    does not serve, each with why. Refused by name: a token or password given as a value, and a
+    source reading Provisa's own endpoint with no credential, as the API caller refuses it."""
+    from provisa.core.secrets import resolve_secrets
+    from provisa.sparql.persist import sparql_config_from_source
+
+    cfg, _ = sparql_config_from_source(
+        source_id=source_id,
+        endpoint_url=row["host"],
+        options=row["mapping"],
+        username=row["username"],
+        password=row["password_ref"],
+    )
+    auth, secrets = held(_auth_dict(cfg.auth), source_id)
+    endpoints, refused = _endpoints(cfg, tables)
     # The address as the API caller calls it: a reference in it resolved here, as an OpenAPI
     # source's is (the worker is given PATH only).
-    url = await resolved_credential(reached.host)
-    return configuration(source_id, url, _auth_dict(auth), mine)
+    return (
+        configured(source_id, resolve_secrets(cfg.endpoint_url), auth, endpoints),
+        secrets,
+        refused,
+    )
 
 
 # -- the declarations -----------------------------------------------------------------------------

@@ -32,7 +32,7 @@ from provisa.compiler.prepared import metric_tables_from_state
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.core.models import Metric
 from provisa.core.listed_types import Listed, differs
-from tests.unit.test_json_column_drift import _column, _listed, _lister, _table, drifts
+from tests.unit.test_json_column_drift import _column, _listed, _lister, _table, drifts, kinds
 from tests.unit.test_redefined_view_refused import _model_built, _store_alone
 from tests.unit.test_stored_view_readers import model as readers  # noqa: F401 -- the fixture
 
@@ -115,7 +115,8 @@ async def test_a_declared_type_other_than_the_sources_is_no_drift() -> None:
 async def test_a_type_not_recorded_is_recorded_and_refuses_nothing() -> None:
     column = _column("id", "integer", listed_type=None, listed_by=None)
     listing = _lister({"orders": _listed(id=("bigint", "postgresql"))})
-    drifted, first = await column_drift.found([_table("orders", column)], listing, {}, {})
+    tables = [_table("orders", column)]
+    drifted, first = await column_drift.found(tables, listing, {}, {}, kinds(tables))
     assert drifted == {}
     assert first == {("shop", "public", "orders", "id"): Listed("bigint")}
 

@@ -31,6 +31,7 @@ import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.row_fields import named_row
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.pg_error import END, MARK, PostgresError, raising
 from provisa.transpiler import jsonb_equality
 from provisa.transpiler.form_templates import fill, template
@@ -373,6 +374,15 @@ def _table(table: exp.Table, dialect: str) -> exp.Expr:
 #: The key of a node's meta that holds the json type a statement said of a value ClickHouse holds
 #: as its text: "json" or "jsonb" (provisa.transpiler.polyfill.trino.said reads it).
 SAID = "provisa_said_json_type"
+
+
+def _of_json_items(to: exp.DataType) -> bool:
+    """Whether ``to`` is a list of a json type."""
+    return (
+        to.this == exp.DataType.Type.ARRAY
+        and len(to.expressions) == 1
+        and to.expressions[0].is_type("json", "jsonb")
+    )
 
 
 def _cast(node: exp.Cast, dialect: str) -> exp.Expr:
@@ -1027,6 +1037,7 @@ def lowered(
             return exp.cast(udf, "JSON")
         return _udf(_DUCKDB[name], args, name, rewrite)
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         kind = type(node)
         if kind in (exp.JSONBExtract, exp.JSONBExtractScalar):
@@ -1069,6 +1080,11 @@ def lowered(
                     raise NoForm("jsonb_out")
             elif json_is_text and node.is_type("json", "jsonb"):
                 return _cast(node, dialect)
+            elif dialect in _OF[_T] and _of_json_items(node.to):
+                # A list of json values (a list of Cypher maps, gql.translator._answer_maps):
+                # Trino's json, item by item.
+                listed = exp.DataType.build("JSON", dialect=_T)
+                return exp.cast(node.this, exp.DataType.build("ARRAY", expressions=[listed]))
         if on_duckdb and isinstance(node, exp.Filter):
             answered = _filtered(node, rewrite)
             if answered is not None:

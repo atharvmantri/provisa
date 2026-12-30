@@ -54,6 +54,8 @@ import {
 import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
+import { DATA_PARAMETERS, withParameter } from "../../components/agent-widgets/pageValues";
+import { DataParameterField } from "../../components/agent-widgets/SourceFields";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { CommandHintFields } from "../commands/CommandHints";
 import type { RoleNode } from "../../components/restrictedToRoles";
@@ -61,6 +63,8 @@ import { LiveView } from "./LiveView";
 import { useDrawnPage } from "./useDrawnPage";
 import { LANGUAGE_NAMES } from "./languages";
 import { ImageSourceFields } from "./ImageSourceFields";
+import { RolesField } from "./RolesField";
+import { StepsFields } from "./StepsFields";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
@@ -71,6 +75,7 @@ import {
   resultsFor,
   retyped,
   startValue,
+  withChosen,
 } from "./agentDraft";
 
 export interface AgentFieldChoices {
@@ -82,16 +87,13 @@ export interface AgentFieldChoices {
   roleNodes: readonly RoleNode[];
 }
 
+const same = (id: string) => ({ id, label: id });
+
 interface FieldsProps {
   agent: AgentDefinition;
   onChange: (change: Partial<AgentDefinition>) => void;
   choices: AgentFieldChoices;
 }
-
-const same = (id: string) => ({ id, label: id });
-/** The choices with what is already chosen among them, so nothing chosen is hidden. */
-const withChosen = (choices: string[], chosen: string[]) =>
-  [...new Set([...choices, ...chosen])].map(same);
 
 /** What an agent must have to exist: its name, domain and roles. */
 export function AgentEssentials({
@@ -127,15 +129,12 @@ export function AgentEssentials({
           data-testid="agent-domain"
         />
       </FormField>
-      <FormField size="medium" hint={t("agents.rolesHint")}>
-        <MultiSelect
-          label={t("agents.roles")}
-          required
-          options={withChosen(choices.roles, agent.roles)}
-          value={agent.roles}
-          onChange={(roles) => onChange({ roles })}
-        />
-      </FormField>
+      <RolesField
+        value={agent.roles}
+        onChange={(roles) => onChange({ roles })}
+        choices={choices.roles}
+        roles={choices.roleNodes}
+      />
     </>
   );
 }
@@ -214,6 +213,16 @@ function DefinitionFields(props: FieldsProps) {
           value={agent.suggestedQuestions.join("\n")}
           onChange={(e) => onChange({ suggestedQuestions: e.currentTarget.value.split("\n") })}
           data-testid="agent-suggested-questions"
+        />
+      </FormField>
+      <FormField size="long" help={t("agents.sitesHelp")} docs="embedded-agents/">
+        <Textarea
+          label={t("agents.sites")}
+          autosize
+          minRows={2}
+          value={agent.sites.join("\n")}
+          onChange={(e) => onChange({ sites: e.currentTarget.value.split("\n") })}
+          data-testid="agent-sites"
         />
       </FormField>
     </>
@@ -706,16 +715,20 @@ const WIDTHS: readonly BlockWidth[] = ["whole", "half", "third"];
 function ParameterField({
   parameter,
   value,
+  block,
   agent,
   onChange,
 }: {
   parameter: WidgetParameter;
   value: unknown;
+  block: AgentBlock;
   agent: AgentDefinition;
   onChange: (value: unknown) => void;
 }) {
   const { t } = useTranslation();
   const label = t(`agents.parameter_${parameter.name}`);
+  if (DATA_PARAMETERS.has(parameter.type))
+    return <DataParameterField {...{ parameter, value, block, agent, onChange }} />;
   if (parameter.type === "boolean")
     return (
       <FormField size="short">
@@ -760,7 +773,7 @@ function ParameterField({
         label={label}
         required={parameter.required}
         data={data}
-        value={String(value) || null}
+        value={value === null ? null : String(value) || null}
         allowDeselect={false}
         onChange={onChange}
       />
@@ -850,10 +863,9 @@ function LayoutBlockFields({
           key={p.name}
           parameter={p}
           value={p.name in block.parameters ? block.parameters[p.name] : p.default}
+          block={block}
           agent={agent}
-          onChange={(value) =>
-            onChange({ ...block, parameters: { ...block.parameters, [p.name]: value } })
-          }
+          onChange={(value) => onChange(withParameter(block, widget, p.name, value))}
         />
       ))}
     </FieldGroup>
@@ -958,6 +970,9 @@ export function AgentFields(props: FieldsProps) {
     <>
       <FormSection id="command">
         <DefinitionFields {...props} />
+      </FormSection>
+      <FormSection id="steps">
+        <StepsFields agent={props.agent} onChange={props.onChange} />
       </FormSection>
       <FormSection id="instructions">
         <InstructionFields {...props} />

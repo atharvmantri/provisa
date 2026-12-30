@@ -85,7 +85,6 @@ async def _get_pool() -> "Database":
 async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
     """Call a no-input GET endpoint and infer columns from the response keys."""
     import httpx
-    from provisa.openapi.register import _openapi_to_provisa_type
 
     from provisa.security import sandbox_egress
 
@@ -111,11 +110,19 @@ async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
         return []
     if not isinstance(sample, dict):
         return []
+    value_type = map_value_type(query)
+    return [{"name": k, "type": value_type} for k in sample]
+
+
+def map_value_type(query) -> str:
+    """The type an operation's spec gives each value of the map it answers (its response's
+    ``additionalProperties``)."""
+    from provisa.openapi.register import _openapi_to_provisa_type
+
     additional_type = (query.response_schema or {}).get("additionalProperties", {})
-    value_type = _openapi_to_provisa_type(
+    return _openapi_to_provisa_type(
         additional_type.get("type") if isinstance(additional_type, dict) else None
     )
-    return [{"name": k, "type": value_type} for k in sample]
 
 
 def _query_template_for(source_id: str, table_name: str) -> str | None:  # REQ-1670
@@ -180,6 +187,15 @@ def _rebuild_schemas(*, if_stale: bool = False) -> Coroutine[Any, Any, bool]:
     from provisa.api.app import _rebuild_schemas as rebuild
 
     return rebuild(if_stale=True) if if_stale else rebuild()
+
+
+def _generator_type(row: Any) -> Any:  # REQ-2281
+    """What generates the SQL of the registered table ``row``, None for any other table."""
+    from provisa.api.admin._generated_view import generator_of
+    from provisa.api.admin.types import ViewGeneratorType
+
+    by = generator_of(row)
+    return None if by is None else ViewGeneratorType(kind=by.kind, entity=by.name)
 
 
 def _compute_can_deploy_to_db(
@@ -531,6 +547,7 @@ async def _fetch_table_with_columns(
         user_can_deploy
         and row["source_id"] == DERIVED_SOURCE_ID
         and view_sql
+        and _generator_type(row) is None  # REQ-2281: not deployed (deploy_refusal)
         and all_tables is not None
     ):
         can_deploy = _compute_can_deploy_to_db(view_sql, all_tables)
@@ -595,7 +612,9 @@ async def _fetch_table_with_columns(
         arguments=dict(row["arguments"] or {}),  # REQ-2061: NULL = none fixed
         landing_filter=row["landing_filter"],  # REQ-2062
         read_wait=row["read_wait"],  # REQ-2224
+        freshness_gate=row["freshness_gate"],  # REQ-860
         view_metrics=_view_metrics_type_from_row(row.get("view_metrics")),  # REQ-1318
+        generated_from=_generator_type(row),  # REQ-2281
         change_signal=row.get("change_signal"),
         probe_query=row.get("probe_query"),
         probe_type=row.get("probe_type"),

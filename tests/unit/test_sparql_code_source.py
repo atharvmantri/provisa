@@ -45,7 +45,7 @@ def _endpoint(name: str = "t", normalizer: str = "sparql_bindings") -> ApiEndpoi
     )
 
 
-CONFIG = sc.configuration("kg", "http://kg/sparql", None, [_endpoint()])
+CONFIG = sc.configured("kg", "http://kg/sparql", None, [_endpoint()])
 
 
 def _read(**given) -> str:
@@ -71,7 +71,7 @@ def test_another_built_in_type_is_served_by_its_code_whatever_it_asks():
 
 
 def test_an_inferred_table_is_no_table_of_the_code():
-    config = sc.configuration(
+    config = sc.configured(
         "kg", "http://kg/sparql", None, [_endpoint(), _endpoint("inferred", "owl_inferred")]
     )
     assert list(config["tables"]) == ["t"]
@@ -86,10 +86,14 @@ def test_each_table_declares_its_variables_typed_as_registered():
     assert ops["endpoint"] == "http://kg/sparql" and ops["auth"] is None
 
 
-def test_a_literal_credential_is_refused_by_name(tmp_path):
-    config = {**CONFIG, "auth": {"type": "bearer", "token": "plain"}}
-    with pytest.raises(Exception, match="kg"):
-        sc.write_code(tmp_path, "kg", config)
+def test_a_literal_credential_is_refused_by_name():
+    from provisa.codesource.bundle import BundleRefused
+
+    row = _row(mapping={"auth": "bearer"}, password_ref="plain")
+    with pytest.raises(BundleRefused, match="kg") as refused:
+        sc.configuration("kg", row, [])
+    assert refused.value.code == "codesource.credential_not_reference"
+    assert "plain" not in str(refused.value)
 
 
 def test_a_read_of_every_column_with_nothing_to_push_is_the_select_as_registered():
@@ -141,63 +145,87 @@ def test_a_read_with_no_context_is_refused():
         sc.compiled_read(CONFIG, "t", None)
 
 
-class _Pool:
-    def acquire(self):
-        pool = self
-
-        class _Held:
-            async def __aenter__(self):
-                return pool
-
-            async def __aexit__(self, *exc):
-                return None
-
-        return _Held()
+def test_the_code_is_written_from_the_row_and_its_registered_tables():
+    """REQ-2491: each server writes the same code from the same rows; an inferred table, and one
+    of another source, is left out."""
+    inferred = _table("inferred", query_template="<http://ex.org/Person>")
+    tables = [_table(), inferred, _table("elsewhere", source_id="other")]
+    config, secrets, unserved = sc.configuration("kg", _row(), tables)
+    assert (config, secrets) == (CONFIG, {})
+    assert list(unserved) == ["inferred"]
 
 
-def test_the_code_is_written_from_the_control_planes_rows(monkeypatch, tmp_path):
-    """REQ-2491: a schema build writes the code from the source's row and its registered tables
-    as the control plane holds them, each server alike; an inferred table is left out."""
-    import asyncio
-
-    from provisa.api.app import state
-    from provisa.api_source import loader
-    from provisa.codesource import builtin
-
-    async def registered(conn, source_types):
-        mine = {("kg", "t"): _endpoint(), ("kg", "inferred"): _endpoint("inferred", "owl_inferred")}
-        return {**mine, ("other", "t"): _endpoint()}, {}
-
-    monkeypatch.setattr(state, "model_db", _Pool())
-    monkeypatch.setattr(loader, "load_api_sources", registered)
-    reached = builtin.Reached("http://kg/sparql", 0, "", "", "", {"reach": "scan"})
-    secrets = asyncio.run(builtin._sparql_code(tmp_path, "kg", {}, reached))
-    assert secrets == {}
-    written = sc.load_config(tmp_path)
-    assert written == {**CONFIG, "endpoint": "http://kg/sparql"}
-    code = sc.SparqlCode.load(tmp_path)
-    assert [e.name for e in code.manifest().exports] == ["t"]
+def test_a_table_the_code_cannot_serve_leaves_the_others_served():
+    odd = _table("odd", columns=[{"column_name": "x", "data_type": "uuid"}])
+    tables = [_table(), odd, _table("twice"), _table("twice"), _table("none", query_template=None)]
+    config, _, unserved = sc.configuration("kg", _row(), tables)
+    assert list(config["tables"]) == ["t"]
+    assert set(unserved) == {"odd", "twice", "none"}
 
 
-def test_a_bearer_token_is_written_as_its_declared_secret(monkeypatch, tmp_path):
-    import asyncio
+def test_the_endpoint_is_the_one_the_api_caller_calls(monkeypatch):
+    monkeypatch.setenv("KG_ADDRESS", "https://kg.example/sparql")
+    config, _, _ = sc.configuration("kg", _row(host="${env:KG_ADDRESS}"), [])
+    assert config["endpoint"] == "https://kg.example/sparql"
 
-    from provisa.api.app import state
-    from provisa.api_source import loader
-    from provisa.codesource import builtin
 
-    async def registered(conn, source_types):
-        return {("kg", "t"): _endpoint()}, {}
+def test_a_bearer_token_is_written_as_its_declared_secret(tmp_path):
+    row = _row(mapping={"auth": "bearer"}, password_ref="${secret:kg_token}")
+    config, secrets, _ = sc.configuration("kg", row, [_table()])
+    assert secrets == {"credential": "${secret:kg_token}"}
+    sc.write_code(tmp_path, config)
+    assert sc.load_config(tmp_path)["auth"] == {
+        "type": "bearer",
+        "token": {"$secret": "credential"},
+    }
 
-    monkeypatch.setattr(state, "model_db", _Pool())
-    monkeypatch.setattr(loader, "load_api_sources", registered)
-    reached = builtin.Reached(
-        "http://kg/sparql", 0, "", "", "${secret:kg_token}", {"reach": "scan"}
+
+def test_a_username_given_as_a_reference_is_read_from_its_declared_secret():
+    """REQ-2138: each part of the credential is as entered, resolved at each call."""
+    row = _row(
+        mapping={"auth": "basic"}, username="${env:KG_USER}", password_ref="${secret:kg_pass}"
     )
-    secrets = asyncio.run(builtin._sparql_code(tmp_path, "kg", {"auth": "bearer"}, reached))
-    assert list(secrets.values()) == ["${secret:kg_token}"]
-    held = sc.load_config(tmp_path)["auth"]
-    assert held["type"] == "bearer" and "kg_token" not in str(held)
+    config, secrets, _ = sc.configuration("kg", row, [])
+    assert config["auth"] == {
+        "type": "basic",
+        "username": {"$secret": "username"},
+        "password": {"$secret": "credential"},
+    }
+    assert secrets == {"credential": "${secret:kg_pass}", "username": "${env:KG_USER}"}
+
+
+@pytest.mark.parametrize(
+    ("hints", "refused"), [({"reach": "scan"}, True), ({}, False)], ids=["live", "copy"]
+)
+async def test_a_save_writes_no_code_and_refuses_a_typed_token_only_when_live(
+    monkeypatch, hints, refused
+):
+    from types import SimpleNamespace
+
+    from provisa.api import app
+    from provisa.api.admin._code_source_registration import record_code
+    from provisa.codesource import builtin
+    from provisa.federation.engine import build_duckdb_engine
+
+    engine = SimpleNamespace(engine=build_duckdb_engine())
+    monkeypatch.setattr(app.state, "federation_engine", engine, raising=False)
+
+    async def saved(password: str):
+        mapping = {"auth": "bearer"}
+        row = _row(password_ref=password, federation_hints=hints)
+        reached = builtin.reached_of("sparql", row)
+        said = await record_code("kg", "sparql", mapping, None, base_url=None, reached=reached)
+        assert mapping == {"auth": "bearer"}  # its code is written at the schema build
+        return said
+
+    assert await saved("${secret:kg_token}") is None
+    said = await saved("typed-value")
+    if refused:
+        assert said is not None and not said.success
+        assert said.code == "codesource.credential_not_reference"
+        assert "typed-value" not in said.message
+    else:
+        assert said is None
 
 
 # -- the schema build ---------------------------------------------------------------------------
@@ -230,8 +258,20 @@ def _table(name: str = "t", source_id: str = "kg", **given) -> dict:
     return {**held, "columns": columns, **given}
 
 
-class _Model(_Pool):
+class _Model:
     """The model store, keeping every statement it is given."""
+
+    def acquire(self):
+        model = self
+
+        class _Held:
+            async def __aenter__(self):
+                return model
+
+            async def __aexit__(self, *exc):
+                return None
+
+        return _Held()
 
     def __init__(self):
         self.written: list = []
@@ -249,8 +289,6 @@ async def test_a_schema_build_serves_every_registered_table_and_writes_nothing_t
     writes nothing either."""
     from types import SimpleNamespace
 
-    from provisa.api.app import state as app_state
-    from provisa.api_source import loader
     from provisa.codesource import attach
     from provisa.core import org_files
 
@@ -258,14 +296,9 @@ async def test_a_schema_build_serves_every_registered_table_and_writes_nothing_t
     org_files.folder("acme").mkdir(parents=True)
     tables = [_table()]
 
-    async def registered(conn, source_types):
-        return {("kg", t["table_name"]): _endpoint(t["table_name"]) for t in tables}, {}
-
-    monkeypatch.setattr(loader, "load_api_sources", registered)
     model = _Model()
-    monkeypatch.setattr(app_state, "model_db", model)
     state = SimpleNamespace(model_db=model, tables=tables)
-    ctx = SimpleNamespace(org_id="acme", model_db=None)
+    ctx = SimpleNamespace(org_id="acme", model_db=None, admin_db=None, egress=[])
     row = _row()
 
     async def built() -> list[str]:
