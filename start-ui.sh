@@ -28,10 +28,10 @@ if [ -n "$IDP" ] && [ "$IDP" != "basic" ] && [ "$IDP" != "firebase" ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-OWN_CHECKOUT="$SCRIPT_DIR"
-. "$SCRIPT_DIR/scripts/own-processes.sh"
 # REQ-2223: a virtual environment out of step with uv.lock stops the start here.
 "$SCRIPT_DIR/scripts/ensure-venv-in-step.sh" "$SCRIPT_DIR" || exit 1
+OWN_CHECKOUT="$SCRIPT_DIR"
+. "$SCRIPT_DIR/scripts/own-processes.sh"
 LOG_DIR="$SCRIPT_DIR/.logs"
 mkdir -p "$LOG_DIR"
 

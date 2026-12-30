@@ -71,10 +71,10 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # A later start knows this one for its own checkout's by its directory (own-processes.sh).
 cd "$SCRIPT_DIR"
-OWN_CHECKOUT="$SCRIPT_DIR"
-. "$SCRIPT_DIR/scripts/own-processes.sh"
 # REQ-2223: a virtual environment out of step with uv.lock stops the start here.
 "$SCRIPT_DIR/scripts/ensure-venv-in-step.sh" "$SCRIPT_DIR" || exit 1
+OWN_CHECKOUT="$SCRIPT_DIR"
+. "$SCRIPT_DIR/scripts/own-processes.sh"
 # A named demo's directory: this checkout's demo/named/<name>/, or -- for a published demo (REQ-2049)
 # -- its bundle, pulled from where the project publishes demos (PROVISA_DEMO_REGISTRY names another)
 # into $PROVISA_HOME/demos/<name>/<version>: `--demo weblogs` pulls its latest, `--demo

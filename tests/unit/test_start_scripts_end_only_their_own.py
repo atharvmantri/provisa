@@ -72,6 +72,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 _CLIENT = """
 import socket, sys, time
 s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+open("connected", "w").close()
 time.sleep(600)
 """
 
@@ -291,6 +292,7 @@ def test_a_second_start_replaces_this_checkouts_first(machine):
     client = machine.popen(
         [sys.executable, "-c", _CLIENT, str(machine.ui)], machine.tmp / "browser"
     )
+    _until((machine.tmp / "browser" / "connected").exists, "the client connects")
     second = machine.launch_ready()
     after = _listeners(machine.api) | _listeners(machine.ui)
     assert first.poll() is not None
