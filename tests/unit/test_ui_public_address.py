@@ -45,7 +45,7 @@ def test_the_ui_dev_server_serves_on_that_port_when_the_operator_states_none():
 
 def test_the_start_script_serves_and_announces_that_address():
     script = (ROOT / "start-ui-install.sh").read_text()
-    announced = set(re.findall(r"UI(?: ready on|:)\s+(http://localhost:\S+)", script))
+    announced = set(re.findall(r"UI(?: ready on|:)\s+(http://localhost:[$\w]+)", script))
     assert announced == {"http://localhost:$PROVISA_UI_PORT"}
     stated = re.findall(r'^export PROVISA_UI_PORT="\$\{PROVISA_UI_PORT:-(\d+)\}"$', script, re.M)
     assert stated == [str(DEFAULT_UI_PORT)]
