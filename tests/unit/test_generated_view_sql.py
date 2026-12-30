@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from tests.unit.test_data_steward_domain_scope import M, _info, plane  # noqa: F401  (fixture)
+from tests.unit.test_data_steward_domain_scope import _info, plane  # noqa: F401  (fixture)
 from tests.unit.test_table_update_left_out import (  # noqa: F401  (fixtures)
     SPEC,
     SQL,
@@ -150,7 +150,9 @@ async def test_the_update_view_command_is_refused_alike(editor, monkeypatch, sto
 
 
 async def _registered_where_removed(editor, stored: dict[str, Any], **given: Any) -> Any:  # noqa: F811
-    """The view held as ``stored`` is removed, and a materialized view registered at its name."""
+    """The view held as ``stored`` is removed, and a materialized view registered at its name, as
+    an approved request for one is (REQ-1327)."""
+    from provisa.api.admin import schema_mutation_ops
     from provisa.api.mcp.table_edit import editor_input, read_table
     from provisa.core.repositories import table as table_repo
 
@@ -164,7 +166,7 @@ async def _registered_where_removed(editor, stored: dict[str, Any], **given: Any
         setattr(form, name, value)
     async with editor.db.acquire() as conn:
         assert await table_repo.delete(conn, table_id)
-    return await M().register_table(info, form)
+    return await schema_mutation_ops.register_table(info, form, approved=True)
 
 
 GONE = [
