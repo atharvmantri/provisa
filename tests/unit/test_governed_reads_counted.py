@@ -309,7 +309,7 @@ _NOT_SERVED: set[str] = set()
             ["1\ta", "2\tb", "3\tc"],
         ),
         (
-            "SELECT v.id FROM s.said v",
+            "SELECT * FROM s.said v",
             _NOT_SERVED,
             "SELECT sec.id FROM s.ev e JOIN s.zones sec USING (id)",
             None,
@@ -374,8 +374,11 @@ _REL = "(SELECT e.id AS id, e.e AS e, e.meta AS meta FROM s.ev AS e)"
         (f"SELECT 1 FROM zones AS meta WHERE EXISTS (SELECT meta.x FROM {_REL} AS e)", set()),
         (f"SELECT 1 FROM zones AS meta, LATERAL (SELECT meta.x FROM {_REL} AS e) AS q", set()),
         (f"SELECT q.x FROM {_REL} AS e, LATERAL (SELECT meta.k AS x) AS q", {"meta"}),
+        (f"SELECT q.id FROM {_REL} AS e, (SELECT e.* FROM b) AS q", None),
         # Another statement's field is no read of this one's relation.
         (f"SELECT e.id FROM {_REL} AS e UNION ALL SELECT meta.k FROM b", {"id"}),
+        (f"SELECT e.id FROM {_REL} AS e UNION ALL SELECT e.* FROM b", {"id"}),
+        (f"SELECT b.e.*, e.id FROM {_REL} AS e JOIN b ON true", {"id"}),
         (f"WITH q AS (SELECT meta.k FROM b) SELECT e.id FROM {_REL} AS e", {"id"}),
         (f"SELECT meta.k FROM ({_REL} AS e JOIN zones AS z ON true) AS g", {"meta"}),
     ],

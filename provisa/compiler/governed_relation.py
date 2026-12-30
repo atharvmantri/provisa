@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import sqlglot.expressions as exp
 
@@ -401,24 +402,36 @@ def _statement_of(item: exp.Expr) -> exp.Expr | None:
 
 #: The nodes that decide which relations the names under them may be read of.
 _SHOWS = (exp.Query, exp.DML, exp.Merge, exp.With, exp.From, exp.Join, exp.Table, exp.Lateral)
-#: The relations shown at one place of a statement: every one, and those of each name.
-_Shown = tuple[list[exp.Expr], dict[str, list[exp.Expr]]]
+
+
+class _Shown(NamedTuple):
+    """The relations shown at one place of a statement, those of each name in lower case, and the
+    names of those beside a derived table the place is in, which DuckDB shows it and PostgreSQL
+    does not."""
+
+    every: list[exp.Expr]
+    named: dict[str, list[exp.Expr]]
+    beside: set[str]
 
 
 def _shown_to(column: exp.Column, known: dict[tuple[int, str], _Shown]) -> _Shown:
-    """The relations ``column`` may read, and those of each name in lower case. ``known``: what
-    was found for the columns read before it, of one tree, by the place they stand in."""
+    """The relations ``column`` may read. ``known``: what was found for the columns read before
+    it, of one tree, by the place they stand in."""
     below: exp.Expr = column
     while below.parent is not None and not isinstance(below.parent, _SHOWS):
         below = below.parent
     place = (id(below.parent), below.arg_key or "")
     if place not in known:
         apart = _apart_from(column)
-        shown = [i for i in relations_around(column) if id(_statement_of(i)) not in apart]
-        named: dict[str, list[exp.Expr]] = {}
-        for item in shown:
-            named.setdefault(relation_name(item).lower(), []).append(item)
-        known[place] = (shown, named)
+        shown = _Shown([], {}, set())
+        for item in relations_around(column):
+            name = relation_name(item).lower()
+            if id(_statement_of(item)) in apart:
+                shown.beside.add(name)
+            else:
+                shown.every.append(item)
+                shown.named.setdefault(name, []).append(item)
+        known[place] = shown
     return known[place]
 
 
@@ -449,13 +462,13 @@ class StatementReads:
         for node in scope.walk():
             if isinstance(node, exp.Column):
                 qualifier = _folded(node.args.get("table")).lower()
+                field_of = bool(qualifier) and self._field_read(node, sign, known)
                 if isinstance(node.this, exp.Star):
-                    self.stars[qualifier] = self.stars.get(qualifier, 0) + sign
+                    if not field_of:
+                        self.stars[qualifier] = self.stars.get(qualifier, 0) + sign
                 else:
                     key = (qualifier, node.name.lower())
                     self.columns[key] = self.columns.get(key, 0) + sign
-                if qualifier:
-                    self._field_read(node, sign, known)
             elif _names_columns_unsaid(node):
                 self.stars[""] = self.stars.get("", 0) + sign
             elif isinstance(node, exp.Join):
@@ -467,24 +480,25 @@ class StatementReads:
 
     def _field_read(
         self, column: exp.Column, sign: int, known: dict[tuple[int, str], _Shown]
-    ) -> None:
-        """Count the column the qualified ``column`` reads a field of, if it reads one. The scope
+    ) -> bool:
+        """Count the column the qualified ``column`` reads a field of; whether it reads one. The scope
         settles it: a name that a relation ``column`` may read goes by is that relation, as
         PostgreSQL reads it (``e.id``, and ``s.e.id`` by its schema), and what follows it is a
         column of it, with a field where more follows (``e.c.f``). Where none goes by any of the
         names, the first is a column of a relation it may read (``c.f``, ``c.*``)."""
-        shown, named = _shown_to(column, known)
+        shown = _shown_to(column, known)
         names = [_folded(part).lower() for part in column.parts[:-1]]
-        at = next((i for i, name in enumerate(names) if name in named), None)
+        at = next((i for i, name in enumerate(names) if name in shown.named), None)
         if at is None:
-            of, read = shown, names[0]
+            of, read = shown.every, names[0]
         elif at + 1 < len(names):
-            of, read = named[names[at]], names[at + 1]
+            of, read = shown.named[names[at]], names[at + 1]
         else:
-            return
+            return False
         for relation in (held for item in of for held in _held(item)):
             key = (id(relation), read)
             self.fields[key] = self.fields.get(key, 0) + sign
+        return at is not None or names[0] not in shown.beside
 
 
 def names_read_of(
