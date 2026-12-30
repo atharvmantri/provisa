@@ -3282,7 +3282,9 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     exposes and that a governed relation in its scope does not serve the reader (as the column
     check judges it: hidden, or a name the table does not have, alike, so the refusal tells
     nothing of which), in every clause of the reader's own SQL. Left to the engine: a name
-    another FROM item of that scope may supply (a derived table, VALUES, a CTE, a function), a
+    another FROM item of that scope may supply (a derived table, VALUES, a CTE, a function) -- not
+    where a farther relation hides a column of that name in another letter case, which DuckDB reads
+    past an item that has none -- or whose row it is, a
     column the role is served that the relation does not expose (a parameter, REQ-1986), the key
     governance itself reads (:func:`_key_identifier`), an ORDER BY key naming an output -- PostgreSQL
     reads the output first -- and a GROUP BY key naming an output that is no hidden input column
@@ -3301,7 +3303,10 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         return
     name = col.name.lower()
     scope = first
-    shown = {id(s.select): [id(i) for i in (*s.seen, *s.beside)] for s in _scopes(col)}
+    around = {id(s.select): s for s in _scopes(col)}
+    # Whether an item that may supply the name was passed: one that surely has it ends the search.
+    # And whether one joined after the condition ``col`` stands in, or a row ``col`` names, was.
+    unsure = later = row = False
     while scope is not None:
         items = _items_shown(scope, col)
         if qualifier:
@@ -3318,20 +3323,48 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         else:
             # What a group in parentheses may supply, its own items do.
             others = [i for i in items if _relation(i) is None and not _is_group(i)]
-            if id(scope) in shown:  # none joined after the condition ``col`` stands in
-                others = [i for i in others if id(i) in shown[id(scope)] or _stands_in(col, i)]
-            if any(_may_supply(i, name) for i in others):
+            here = around.get(id(scope))
+            seen = others if here is None else [i for i in others if any(i is s for s in here.seen)]
+            beside = [] if here is None else [i for i in others if any(i is b for b in here.beside)]
+            if any(_has_column(i, col.name) for i in seen):
                 return
+            for i in others:
+                if _may_supply(i, name):
+                    known = any(i is o for o in (*seen, *beside)) or _stands_in(col, i)
+                    unsure, later = unsure or known, later or not known
+            row = row or any(_alias_of(i) == _folded(col.this) for i in seen)
             relations = [r for i in items if (r := _relation(i)) is not None]
-            if any(_hides(r, col, gov_ctx) for r in relations):
+            hiding = [
+                r
+                for r in relations
+                if _hides(r, col, gov_ctx)
+                or r.physical.get(r.exposed(col.name, False, gov_ctx) or "") in r.hidden
+            ]
+            if hiding:
+                spelled = any(_folded(col.this) in _spelled(r, gov_ctx) for r in hiding)
+                if (unsure and spelled) or (row and later and not spelled):
+                    return
                 raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
-            if any(_unserved(r, col, gov_ctx) for r in relations):
+            if unsure or (row and later):
+                pass  # an engine finds it nearer, or says it is not there
+            elif any(_unserved(r, col, gov_ctx) for r in relations):
                 if first is not None and scope is first and _names_an_output(col, first, exp.Group):
                     return
                 raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
-            if any(_holds_served(r, col, gov_ctx) for r in relations):
+            elif any(_holds_served(r, col, gov_ctx) for r in relations):
                 return  # the role is served it; the relation leaves it out (a parameter)
         scope = scope.parent.find_ancestor(exp.Select) if scope.parent is not None else None
+
+
+def _spelled(relation: _Relation, gov_ctx: GovernanceContext) -> set[str]:
+    """Every name, in its own letter case, a registered column of ``relation``'s table goes by."""
+    from provisa.compiler.naming import apply_sql_name
+
+    return {
+        name
+        for column, _dtype in gov_ctx.all_columns.get(relation.tid, [])
+        for name in (column, apply_sql_name(column), _published_as(gov_ctx, relation.tid, column))
+    }
 
 
 def _column_names(tid: int, gov_ctx: GovernanceContext) -> set[str]:
@@ -3781,6 +3814,23 @@ def _keep_output_name(node: exp.Expr, name: exp.Expr) -> None:  # pyright: ignor
         named.set("this", node)
 
 
+def _hidden_argument(col: exp.Column, found: _Found) -> bool:
+    """Whether the unqualified ``col`` is, in a FROM item's own argument, a column hidden from the
+    reader that ``found`` reads past an item with one of its name: what the item gives is then no
+    row of the hidden values, as in a select list (:func:`_judge_view_selects`)."""
+    relation = found.relation
+    if col.args.get("table") or relation.physical[found.out] not in relation.hidden:
+        return False
+    if not any(_may_have(i, col.name) for i in found.nearer):
+        return False
+    below, parent = col, col.parent
+    while parent is not None and not isinstance(parent, exp.Select):
+        if isinstance(parent, (exp.From, exp.Join)):
+            return below.arg_key == "this"
+        below, parent = parent, parent.parent
+    return False
+
+
 def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Bind each reference to a governed relation's column, once: what it reads is found before
     any is rewritten and kept on it (:data:`_BOUND`), and it is then named, IN PLACE, as the
@@ -3813,6 +3863,11 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
                 continue
             if of and not (seen and _joined_by(found.scope, col)):
                 continue
+        if _hidden_argument(col, found):
+            null = exp.Null()
+            null.meta[_GOVERNED] = True
+            _field_read(col).replace(null)
+            continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
     # Whose statement it is, and no right of theirs: a stored view is built as this identity
