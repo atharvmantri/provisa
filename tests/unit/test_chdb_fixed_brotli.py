@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 1799481f-0169-43a7-a91c-812bb5c26eb5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """chdb's engine reads Brotli files with the fixed decoder (CVE-2026-111497) from chdb-core 26.11.1,
 which chdb 4.5.1 asks for. A plain ``pip install`` reads the wheel's own requirement, not the lock."""
 
