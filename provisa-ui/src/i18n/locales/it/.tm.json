@@ -1278,7 +1278,7 @@
   "it/chatPanel.json::chatPanel.suggestion.page": "What page am I on?",
   "it/chatPanel.json::chatPanel.suggestion.profile": "Profile the orders table",
   "it/chatPanel.json::chatPanel.suggestion.sources": "What data sources are registered?",
-  "it/chatPanel.json::chatPanel.toggleTooltip": "Polly, your data assistant",
+  "it/chatPanel.json::chatPanel.toggleTooltip": "Polly, your data assistant. Drag to move.",
   "it/chatPanel.json::chatPanel.tryAsking": "Try asking:",
   "it/chatPanel.json::chatPanel.typeAnswer": "Type your answer…",
   "it/chatPanel.json::chatPanel.typeSomethingElse": "Type something else",
