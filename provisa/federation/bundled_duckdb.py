@@ -40,17 +40,21 @@ def refuse_brotli_read_by(engine: Any, source: Any) -> None:
 
 
 async def refuse_brotli_on_engine(state: Any, source_ids: Iterable[str]) -> None:
-    """Before a statement of the engine: :func:`refuse_brotli_read_by` for each of ``source_ids``."""
+    """Before a statement of the engine: :func:`refuse_brotli_read_by` for each of ``source_ids``.
+    The check opens the files where a source's row says they are, so each is taken for the model
+    the statement is governed by (REQ-1914): one moved since is refused, its files not opened."""
     engine = state.federation_engine.engine
     asked = {
         sid for sid in source_ids if reads_in_the_engine(engine, state.source_types.get(sid, ""))
     }
     if not asked:
         return
-    from provisa.federation.registry_view import registered_sources
+    from provisa.api.org_runtime import sources_of
+    from provisa.federation.registry_view import registered_source
     from provisa.federation.source_vault import org_vault
 
-    sources = [s for s in await registered_sources(state) if s.id in asked]
+    taken = [await registered_source(state, sid, sources_of(state)) for sid in sorted(asked)]
+    sources = [source for source in taken if source is not None]  # None: withdrawn since
     async with org_vault(state, sources):
         for source in sources:
             await asyncio.to_thread(refuse_brotli_read_by, engine, source)

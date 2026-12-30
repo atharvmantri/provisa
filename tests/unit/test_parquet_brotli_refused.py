@@ -370,6 +370,38 @@ def test_a_statement_is_checked_on_the_engine_that_holds_the_adapter_only(tmp_pa
     assert adapters <= CHECKED_TYPES
 
 
+def test_a_statement_is_not_checked_against_a_source_moved_since_its_model(tmp_path, monkeypatch):
+    """REQ-1914: the check reads the files where the source's row says they are, so the row is one
+    of the model the statement was compiled under."""
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.federation import bundled_duckdb, registry_view
+    from provisa.federation.engine import build_trino_engine
+
+    runtime = OrgRuntime(org_id="default")
+    runtime.sources_at = 5
+
+    class _State:
+        federation_engine = SimpleNamespace(engine=build_trino_engine())
+        source_types = {"drop": "files"}
+
+        def _active_runtime(self):
+            return runtime
+
+    async def registered(_state):
+        return [_files(tmp_path)]
+
+    checked: list[str] = []
+    monkeypatch.setattr(registry_view, "registered_sources", registered)
+    monkeypatch.setattr(
+        bundled_duckdb, "refuse_brotli_read_by", lambda _engine, source: checked.append(source.id)
+    )
+    runtime.source_versions_now = {"drop": 7}
+    with pytest.raises(SourceBeingRebuilt):
+        asyncio.run(bundled_duckdb.refuse_brotli_on_engine(_State(), ["drop"]))
+    assert checked == []
+
+
 def test_a_crawl_lands_no_parquet_file():
     crawl = {"start_urls": ["https://example.test/a"]}
     operand = crawl_operand("wiki", {"crawl": crawl})
