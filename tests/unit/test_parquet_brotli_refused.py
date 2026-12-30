@@ -29,6 +29,7 @@ from provisa.federation import pgwire_replica as pr
 from provisa.file_source import parquet_brotli
 from provisa.file_source.crawl import CRAWLED_EXTENSIONS, InvalidCrawl, crawl_operand
 from provisa.file_source.parquet_brotli import (
+    CHECKED_TYPES,
     BrotliParquetRefused,
     ParquetNotChecked,
     may_match_parquet,
@@ -235,6 +236,10 @@ def test_a_statement_is_checked_on_the_engine_that_holds_the_adapter_only(tmp_pa
     with pytest.raises(BrotliParquetRefused):
         asyncio.run(ask(state(build_trino_engine()), ["drop"]))
     assert not bundled_duckdb.reads_in_the_engine(build_duckdb_engine(), "parquet")
+    adapters = {
+        t for t, c in build_trino_engine().connectors.items() if c.reads_with_bundled_duckdb
+    }
+    assert adapters <= CHECKED_TYPES
 
 
 def test_a_crawl_lands_no_parquet_file():

@@ -99,7 +99,8 @@ def crawl_operand(source_id: str, mapping: dict | None) -> dict | None:
         raise InvalidCrawl(
             f"files source {source_id!r}: a crawl does not land Parquet files: their compression "
             "cannot be checked before the file adapter reads them, and it does not read Brotli "
-            "(CVE-2026-111497). Download the file and register it as a parquet source."
+            "(CVE-2026-111497). Take parquet out of crawl.allowed_file_extensions, or download the "
+            "file and register it as a parquet source."
         )
     return operand
 

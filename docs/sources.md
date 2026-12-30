@@ -666,7 +666,7 @@ Only tables that editors mark as data tables (`table.wikitable`) become tables, 
 | `generate_tables_from_html` | not set | Whether HTML tables become tables |
 | `html_table_min_rows` | `2` | Fewest rows in a table |
 | `html_table_max_rows` | not set | Most rows in a table |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Linked file types that become tables |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Linked file types that become tables |
 | `html_cache_ttl` | `1 days` | How long a crawl is kept |
 | `max_html_size` | not set | Largest page read, for example `10MB` |
 | `max_data_file_size` | not set | Largest data file read, for example `100MB` |
