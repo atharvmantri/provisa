@@ -271,8 +271,20 @@ _JOINED_LATER = (
 async def test_a_condition_reads_no_item_joined_after_it(engine, masked, table, read, join, side):  # noqa: F811
     """Nor does it leave the name to an engine that finds the table in another letter case."""
     given = join.format(j=_JOINED_LATER.format(read=read, side=side, name="c"))
-    with pytest.raises(PermissionError, match="V003"):
+    with pytest.raises((duckdb.BinderException, psycopg.errors.UndefinedColumn)):
         await _read(engine, f"SELECT (SELECT 1 FROM {given}) AS x{_FROM.replace('{c}', table)}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table, read", [('"C"', "c"), ("c", '"C"')])
+async def test_no_row_is_read_by_its_table_s_name_in_another_letter_case(
+    engine,
+    masked,  # noqa: F811
+    table,
+    read,
+):
+    with pytest.raises((duckdb.BinderException, psycopg.errors.UndefinedColumn)):
+        await _read(engine, f"SELECT CAST({read} AS text) AS x{_FROM.replace('{c}', table)}")
 
 
 # --- a view's body, by the name of a column hidden from its reader -----------------------------------

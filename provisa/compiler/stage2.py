@@ -3103,7 +3103,13 @@ def _unsure_item(col: exp.Column, select: exp.Select | None) -> exp.Expr | bool:
     each side then has it or the engine refuses the join; or see :func:`_only`. False where there is
     none. Refused (V006) where two there may be."""
     for scope in _scopes(col):
-        unsure = [i for i in scope.seen if _may_have(i, col.name) and not _has_column(i, col.name)]
+        unsure = [
+            i
+            for i in scope.seen
+            if _may_have(i, col.name)
+            and not _has_column(i, col.name)
+            and _has_as_spelled(i, col) is not False
+        ]
         if unsure:
             return _joined_by(scope, col) or _only(unsure, scope, col)
         if scope.select is select:
@@ -3857,6 +3863,28 @@ def _private_columns(relation: _Relation) -> bool:
     return bool(relation.keys or relation.hidden)
 
 
+def _tell_apart(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    col: exp.Column,
+    gov_ctx: GovernanceContext,
+    *,
+    stored: bool,
+) -> None:
+    """Give an alias of its own, IN PLACE, to each relation with a private column whose alias is the
+    unqualified ``col`` in another letter case, no nearer than the column ``col`` reads: DuckDB
+    would read its whole row, which PostgreSQL does not find by that name."""
+    name, found = _folded(col.this), _resolve(col, gov_ctx)
+    for scope in _scopes(col):
+        if found is not None and found.scope.select is scope.select:
+            return
+        for item in (*scope.seen, *scope.beside):
+            relation = _relation(item)
+            if relation is None or not _private_columns(relation):
+                continue
+            if _alike(item, name) and _alias_of(item) != name:
+                _own_alias(tree, item, stored=stored)
+
+
 def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """A whole-row read (``SELECT c``, ``row_to_json(c)``, ``to_jsonb(c.*)``) of a relation that
     carries a private column reads its served columns alone, and a field of one (``(c).pay``) that
@@ -3873,6 +3901,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             name = _folded(col.args.get("table"))
         elif not col.table:
             name = _folded(col.this)
+            _tell_apart(tree, col, gov_ctx, stored=stored)
         else:
             continue
         named = _named(col, name)

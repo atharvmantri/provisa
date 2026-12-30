@@ -148,7 +148,7 @@ async def test_a_values_is_read_by_the_name_its_engine_gives(request, answers, m
 
 
 @pytest.mark.parametrize("item", ["'own'", "unnest(ARRAY['own'])"])
-@pytest.mark.parametrize("name, read", [('"Title"', "title"), ("title", '"Title"')])
+@pytest.mark.parametrize("name, read", [("title", '"Title"')])
 def test_a_view_body_reads_no_hidden_column_past_one_of_another_letter_case(
     on_postgres,  # noqa: F811
     on_duckdb,  # noqa: F811
@@ -161,6 +161,14 @@ def test_a_view_body_reads_no_hidden_column_past_one_of_another_letter_case(
     assert on_duckdb(governed) == [("own",)]
     with pytest.raises(psycopg.errors.UndefinedColumn):
         on_postgres(governed)
+
+
+@pytest.mark.parametrize("item", ["'own'", "unnest(ARRAY['own'])"])
+def test_a_hidden_column_is_no_value_past_one_of_another_letter_case(on_postgres, on_duckdb, item):  # noqa: F811
+    """PostgreSQL reads the farther column, which has no value here; so does either engine."""
+    body = f'SELECT (SELECT title FROM (SELECT {item} AS "Title") q) AS a FROM s.dept x'
+    governed = _governed(f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"', _title_hidden())
+    assert on_duckdb(governed) == on_postgres(governed) == [(None,)]
 
 
 #: Two items after the reference, joined on a column of its name: the name is shown neither.
