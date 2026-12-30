@@ -473,10 +473,18 @@ def test_a_source_read_live_is_read_with_its_login(server, login_port):
     _assert_read_live(server, "live_adopter", login_port)
 
 
-def test_a_wrong_password_of_a_source_read_live_is_refused_in_plain_words(server):
-    resp = _sql(server, "wrong_live_adopter")
-    assert resp.status_code >= 400, resp.text
-    _assert_login_refused(resp.json()["detail"], "wrong-live-graph")
+def _assert_live_read_refused(srv, table: str) -> None:
+    """``table``'s live read is refused, told as the engine's error of any source it reads in place
+    is (REQ-2087, test_source_errors_told): by its condition, no word of the source's repeated."""
+    resp = _sql(srv, table)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == "Failed to prepare COPY: the source refused the statement"
+
+
+def test_a_wrong_password_of_a_source_read_live_is_refused(server):
+    """The read is refused; the source's preview says it is the login, in plain words."""
+    _assert_live_read_refused(server, "wrong_live_adopter")
+    _assert_login_refused(_preview(server, "wrong-live-graph")["error"], "wrong-live-graph")
 
 
 def test_a_source_the_form_saves_live_is_read_with_its_login_as_last_edited(server, login_port):
@@ -487,9 +495,7 @@ def test_a_source_the_form_saves_live_is_read_with_its_login_as_last_edited(serv
     wrong = _form("live-form", login_port, "${secret:live_wrong}", live=True)
     _saved(server, f"createSource({wrong})")
     _register(server, "live-form", "live_form_adopter")
-    resp = _sql(server, "live_form_adopter")
-    assert resp.status_code >= 400, resp.text
-    _assert_login_refused(resp.json()["detail"], "live-form")
+    _assert_live_read_refused(server, "live_form_adopter")
     right = _form("live-form", login_port, "${secret:live_right}", live=True)
     _saved(server, f"updateSource({right})")
     _assert_read_live(server, "live_form_adopter", login_port)
