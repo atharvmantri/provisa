@@ -94,11 +94,14 @@ class Records:
 
 class _Packer:
     """Packs a read's batches as they come. ``failed`` once one is Python's to write: so is the
-    whole answer then."""
+    whole answer then. ``offsets``: an instant is told by its offset (:func:`_at_offsets`)."""
 
-    def __init__(self, columns: list[tuple[str, str]], version: tuple[int, int]) -> None:
+    def __init__(
+        self, columns: list[tuple[str, str]], version: tuple[int, int], *, offsets: bool = False
+    ) -> None:
         self._columns = columns
         self._version = version
+        self._offsets = offsets
         self._numbered = any(holds in _NUMBERED for _name, holds in columns)
         self._records = Records()
         #: Of a read of nodes and relationships: each batch's cells, and the identities in them.
@@ -118,7 +121,7 @@ class _Packer:
         if self.failed:
             return
         try:
-            cells = Read(batches, self._columns)
+            cells = Read(batches, self._columns, offsets=self._offsets)
         except EncodeError:
             # The design's (section 7): a type the encoder has no reader for is packed from its
             # rows, whose own reader answers it or refuses it by name.
@@ -269,8 +272,8 @@ def _answered(names: list[str], records: Records) -> list[str]:
 def _reads_batches(plan: Any, state: Any) -> bool:
     """Whether ``plan``'s rows are read from their cursor (``open_plan_rows``), a PostgreSQL
     source's or the PostgreSQL engine's. The encoder reads the source's batches from libpq's own
-    result, and so the engine's where it lends its connection (``runtime.lends``) and no column is an
-    instant (:func:`_at_offsets`); any other batch of the engine's is its driver's rows.
+    result, and so the engine's where it lends its connection (``runtime.lends``); any other batch of
+    the engine's is its driver's rows.
     Only where that terminal does all the buffered one does for the same plan: a landing, the
     response cache, a tier's ceiling, a role's own time limit, a replica to wait for and an engine
     to wake are the buffered terminal's (``_execute_plan``)."""
@@ -336,16 +339,16 @@ async def _from_cursor(
         zoned = not direct and _holds_an_instant(kinds)
         async with contextlib.aclosing(rows.batches):  # pyright: ignore[reportArgumentType]
             async for batch in rows.batches:
-                batches.append(_at_offsets(batch) if zoned else batch)
+                batches.append(batch)
                 if len(batches) == 1:
                     oids = (
                         None if rows.libpq_columns is None else [o for o, _ in rows.libpq_columns]
                     )
                     decimals = kinds is None or not _DECIMALS.isdisjoint(kinds)
                     columns = await _columns(plan, translation, rows, oids, decimals)
-                    packer = None if columns is None else _Packer(columns, version)
+                    packer = None if columns is None else _Packer(columns, version, offsets=zoned)
                 if packer is not None:
-                    packer.add(row_batches([batches[-1]], kinds))
+                    packer.add(row_batches([batch], kinds))
     except BaseException as exc:
         # As the buffered terminal records one: a failure is the statement's outcome, and one cut
         # short is where the log holds that it started (REQ-2410).
@@ -362,7 +365,7 @@ async def _from_cursor(
     if records is not None:
         return _answered(rows.column_names, records), records
     return QueryResult(
-        rows=[row for batch in batches for row in batch],
+        rows=[row for batch in batches for row in (_at_offsets(batch) if zoned else batch)],
         column_names=rows.column_names,
         column_types=rows.column_types,
     )
