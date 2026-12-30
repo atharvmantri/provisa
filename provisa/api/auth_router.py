@@ -354,10 +354,10 @@ async def superuser_password(body: SuperuserPasswordRequest):
 @router.get("/provider-type")  # REQ-120
 async def provider_type():
     from provisa.api.app import state
-    from provisa.auth.wiring import sign_in_now
+    from provisa.auth.wiring import auth_setting, sign_in_now
 
     auth_cfg = sign_in_now(state)
-    return {"provider": None if auth_cfg is None else auth_cfg["provider"]}
+    return {"provider": None if auth_cfg is None else auth_setting(auth_cfg, "provider")}
 
 
 @router.get("/license-status")  # REQ-1137
@@ -701,11 +701,12 @@ class RegisterRequest(BaseModel):
 @router.post("/register")  # REQ-124
 async def register(body: RegisterRequest, request: Request):
     from provisa.api.app import state
+    from provisa.auth.wiring import auth_setting
 
     # The auth in force, as the middleware that let this request through reads it: another worker's
     # setup may have turned sign-in on since this one loaded its config (REQ-120).
     auth_cfg = state.auth_config
-    if auth_cfg is None or auth_cfg["provider"] != "basic":
+    if auth_cfg is None or auth_setting(auth_cfg, "provider") != "basic":
         raise ApiError(
             400,
             "auth.registration_basic_only",
@@ -713,7 +714,7 @@ async def register(body: RegisterRequest, request: Request):
         )
     # REQ-1265: a deployment whose only sign-in is the break-glass account (the chart's
     # auth.provider: local) creates no other accounts.
-    if not auth_cfg.get("allow_registration", True):
+    if not auth_setting(auth_cfg, "allow_registration"):
         raise ApiError(403, "auth.registration_disabled", "Account registration is turned off")
 
     import bcrypt

@@ -248,7 +248,7 @@ def still_off(state: Any) -> bool:
 
 def take_up(state: Any) -> None:
     """Turn sign-in on here when it was announced since this worker read its config file."""
-    from provisa.auth.wiring import bind_deployment_auth
+    from provisa.auth.wiring import auth_setting, bind_deployment_auth
     from provisa.core.config_loader import read_config_with_includes
     from provisa.core.config_location import config_path
     from provisa.core.database import PoolBusy
@@ -263,14 +263,14 @@ def take_up(state: Any) -> None:
             return
         try:
             raw = read_config_with_includes(config_path())
-        except (OSError, ValueError, yaml.YAMLError) as exc:
+            auth = raw.get("auth")
+            if not auth or auth_setting(auth, "provider") == "none":
+                raise ValueError("the config file names no sign-in provider")
+            bind_deployment_auth(state, raw)
+        except (OSError, KeyError, ValueError, yaml.YAMLError) as exc:
+            # Every surface refuses a sign-in that is on and has no configuration. A KeyError is a
+            # variable the file names and this server does not have.
             state.auth_middleware_active = True
             raise SignInNotRead from exc
-        auth = raw.get("auth")
-        if not auth or auth.get("provider") in (None, "none"):
-            # Every surface refuses a sign-in that is on and has no configuration.
-            state.auth_middleware_active = True
-            raise SignInNotRead
-        bind_deployment_auth(state, raw)
         seen.turn = turn
     log.warning("sign-in is on: it was turned on through another worker")

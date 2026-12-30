@@ -12,14 +12,17 @@
 
 from __future__ import annotations
 
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, TypeAdapter
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
 from provisa.core import model_epochs
 from provisa.core.assignments_source import CLAIMS
-from provisa.core.secrets import resolve_secrets
+from provisa.core.models import AuthConfig, ProvisaConfig
+from provisa.core.secrets import resolve_secrets, resolve_secrets_in_dict
 from provisa.entitlements.lists import nested_claim_name
 
 # Requirements: REQ-120, REQ-121, REQ-122, REQ-123, REQ-124, REQ-125, REQ-2440
@@ -198,6 +201,24 @@ def _session_secret(auth_config: dict) -> str | None:  # REQ-1265
     return resolve_secrets(secret, credential=True) if secret else None
 
 
+def _as_configured(section: type[BaseModel], written: dict, name: str) -> Any:
+    """The setting ``name`` of ``written``, a part of the config file as written, as
+    ``parse_config_dict`` reads it: its references resolved, then of its field's type, and the
+    field's own default when the file does not state it. The other settings are not resolved."""
+    field = section.model_fields[name]
+    if name not in written:
+        return field.get_default(call_default_factory=True)
+    resolved = resolve_secrets_in_dict({name: written[name]})[name]
+    return TypeAdapter(field.annotation).validate_python(resolved)
+
+
+def auth_setting(auth_config: dict, name: str) -> Any:  # REQ-120
+    """The setting ``name`` of ``auth_config``, the auth in force (``state.auth_config``), which
+    holds the section as the file writes it. Not ``state.config.auth``: that is the file this
+    worker loaded, which another worker's setup may have replaced since."""
+    return _as_configured(AuthConfig, auth_config, name)
+
+
 def bind_auth_config(state, raw_auth: dict | None) -> None:  # REQ-120, REQ-1267
     """Make ``raw_auth`` (the config's ``auth`` section) the deployment's auth.
 
@@ -225,7 +246,7 @@ def bind_auth_config(state, raw_auth: dict | None) -> None:  # REQ-120, REQ-1267
 def bind_deployment_auth(state, raw: dict) -> None:  # REQ-120, REQ-1900
     """Make the config file ``raw``, whose auth section setup wrote on another worker, this
     worker's: its tenancy mode, which sign-in reads, then its auth (:func:`bind_auth_config`)."""
-    multitenancy = bool(raw.get("multitenancy"))
+    multitenancy = _as_configured(ProvisaConfig, raw, "multitenancy")
     if state.config is None:  # this worker started before there was a config file
         from provisa.core.config_loader import parse_config_dict
 
