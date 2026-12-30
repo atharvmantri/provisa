@@ -1,17 +1,6 @@
 {
   "encoders": {
     "adapter-bolt-batches": [
-      ["provisa/bolt/packstream.py", "_list_header", "struct"],
-      ["provisa/bolt/packstream.py", "_map_header", "struct"],
-      ["provisa/bolt/packstream.py", "_node_ext", "joined"],
-      ["provisa/bolt/packstream.py", "_pack_path_dict", "joined"],
-      ["provisa/bolt/packstream.py", "_pack_string", "struct"],
-      ["provisa/bolt/packstream.py", "_pack_value", "joined"],
-      ["provisa/bolt/packstream.py", "_pack_value", "struct"],
-      ["provisa/bolt/packstream.py", "_rel_ext", "joined"],
-      ["provisa/bolt/packstream.py", "_struct", "joined"],
-      ["provisa/bolt/packstream.py", "_unbound_rel_ext", "joined"],
-      ["provisa/bolt/packstream.py", "pack_message", "joined"],
       ["provisa/bolt/session.py", "_execute_cypher", "values"]
     ],
     "file-formats-in-rust": [
@@ -52,11 +41,6 @@
       ["provisa/sparql_query/results.py", "write_construct", "values"],
       ["provisa/sparql_query/results.py", "write_select", "values"]
     ],
-    "copy-binary-rust": [
-      ["provisa/pgwire/copy_binary.py", "_encode_binary_field", "struct"],
-      ["provisa/pgwire/copy_binary.py", "_rows_to_copy_binary", "joined"],
-      ["provisa/pgwire/copy_binary.py", "_rows_to_copy_binary", "struct"]
-    ],
     "copy-text-in-rust": [
       ["provisa/codehost/pgfront.py", "FrontHandler._copy_out", "struct"],
       ["provisa/codehost/pgfront.py", "_text_line", "joined"],
@@ -74,8 +58,6 @@
       ["provisa/api/data/endpoint_grpc_proxy.py", "grpc_proxy", "values"],
       ["provisa/api/data/mutations.py", "_handle_mutation", "values"],
       ["provisa/api/json_response.py", "AppJSONResponse.render", "json"],
-      ["provisa/api/json_response.py", "_Writer._encoded", "joined"],
-      ["provisa/api/json_response.py", "_Writer.body", "joined"],
       ["provisa/api/json_response.py", "dumps_plain", "json"],
       ["provisa/api/jsonapi/generator.py", "create_jsonapi_router._command", "json"],
       ["provisa/api/metric_commands.py", "query_metric", "values"],

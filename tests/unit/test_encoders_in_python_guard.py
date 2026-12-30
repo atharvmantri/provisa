@@ -40,20 +40,18 @@ LIST = Path(__file__).with_name("encoders_in_python.json")
 
 #: How many places each job has left. A number here is only ever lowered.
 STILL_IN_PYTHON = {
-    # A Bolt read's values and PackStream.
-    "adapter-bolt-batches": 12,
+    # A Bolt read's values.
+    "adapter-bolt-batches": 1,
     # CSV, Parquet, Arrow IPC, ORC, JSON and NDJSON answers and files.
     "file-formats-in-rust": 17,
     # Cypher's and SPARQL's Arrow.
     "graph-answers-over-flight-in-rust": 6,
     # SPARQL results and RDF.
     "rdf-encoders-in-rust": 9,
-    # PostgreSQL's binary COPY.
-    "copy-binary-rust": 3,
     # PostgreSQL's text and CSV COPY.
     "copy-text-in-rust": 4,
     # The general JSON response and the rows handed to it.
-    "json-answers-in-rust": 33,
+    "json-answers-in-rust": 31,
     # gRPC's nested rows, groups, aggregates and command answers.
     "grpc-messages-in-rust": 9,
     # Subscriptions and the other streams of JSON messages.
