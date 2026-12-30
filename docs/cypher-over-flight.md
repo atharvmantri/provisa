@@ -17,7 +17,7 @@ The shortest way in is a notebook cell. Install the client into the kernel, and 
 %%cypher pets --role org_admin
 MATCH (p:PetStore:Pets)
 RETURN p.name AS name, p.price AS price
-ORDER BY price DESC LIMIT 3
+ORDER BY price DESC, name LIMIT 3
 ```
 
 The cell's result is a pandas DataFrame, and the name after the magic, `pets`, also binds it in the notebook:
@@ -113,7 +113,20 @@ Flight suits results made of columns. If you mean to walk a graph object by obje
 A node is one JSON object. This is `RETURN p` for the first pet:
 
 ```json
-NODE
+{
+  "id": "PetStore:Pets|1",
+  "label": "PetStore:Pets",
+  "tableLabel": "Pets",
+  "properties": {
+    "available": 1,
+    "breedName": "Siamese",
+    "id": 1,
+    "name": "Cat 1",
+    "price": 380.0,
+    "species": "cat",
+    "_id": 1
+  }
+}
 ```
 
 A relationship carries both of its end nodes in full, as `startNode` and `endNode`, beside its `identity`, `start`, `end`, `type` and `properties`. A path has two members: `nodes` and `edges`, each a list in the order of the path. A list, such as the one `collect()` makes, is a JSON array, and nodes inside it take the form above.
@@ -135,7 +148,7 @@ For typed columns, return properties (`p.name`, `p.price`) in place of whole nod
 
 Your role applies over Flight exactly as it does elsewhere. Rows its row rules exclude never leave the server, and masked columns arrive masked.
 
-So does its row limit. A role without `full_results` gets at most 10,000 rows unless your administrator has set [another limit](security.md#sampling). A cut answer ends normally, and its last batch carries the warning `statement.rows_cut`. `flight()`, `flight_df()` and `%%cypher` don't pass that warning on. The loop above prints it.
+So does its row limit. A role without `full_results` gets at most 100 rows unless your administrator has set [another limit](security.md#sampling). A cut answer ends normally, and its last batch carries a warning: `statement.rows_cut`, or `statement.rows_cut_unchecked` when the server couldn't check whether more rows match. `flight()`, `flight_df()` and `%%cypher` don't pass either warning on. The loop above prints them.
 
 Time is limited as well. A Flight request may take an hour by default, and your own reading time counts toward it. An administrator changes this with `server.limits.request_timeouts.flight`, in seconds. A role's `max_query_time_ms` applies when it is shorter.
 

@@ -139,10 +139,10 @@ def test_a_role_without_full_results_is_told_its_answer_was_cut(
     ran["ticket"] = flight.Ticket(json.dumps({"query": query, "role": "pet_analyst"}).encode())
     _run(instance, _BATCHES, ran)
     (said,) = json.loads(capsys.readouterr().out)["provisa_warnings"]
-    assert said["code"] == "statement.rows_cut"
-    assert said["params"]["limit"] == pq.read_table("pets.parquet").num_rows == 10_000
+    assert said["code"].startswith("statement.rows_cut")
+    assert said["params"]["limit"] == pq.read_table("pets.parquet").num_rows == 100
     limits = _section("Get every row")
-    assert "`statement.rows_cut`" in limits and "at most 10,000 rows" in limits
+    assert f"`{said['code']}`" in limits and "at most 100 rows" in limits
 
 
 def test_every_value_has_the_arrow_type_the_page_gives_it(instance):
@@ -150,7 +150,7 @@ def test_every_value_has_the_arrow_type_the_page_gives_it(instance):
         instance,
         "MATCH path = (i:Inquiries)-[r:HAS_PETS]->(p:Pets) RETURN p.id AS int, p.price AS float, "
         "true AS bool, p.name AS string, date('2026-01-02') AS date, p AS node, r AS rel, "
-        "path, collect(i.id) AS list, {name: p.name} AS map LIMIT 1",
+        "path, labels(p) AS list, {name: p.name} AS map LIMIT 1",
     )
     types = {f.name: str(f.type) for f in table.schema}
     texts = ("string", "date", "node", "rel", "path", "list", "map")
@@ -159,12 +159,21 @@ def test_every_value_has_the_arrow_type_the_page_gives_it(instance):
     )
     row = table.to_pylist()[0]
     assert row["date"] == "2026-01-02"
-    assert isinstance(json.loads(row["list"]), list)
+    assert json.loads(row["list"]) == ["PetStore:Pets"]
     assert json.loads(row["map"]) == {"name": row["string"]}
     rel = json.loads(row["rel"])
     assert {"identity", "start", "end", "type", "properties", "startNode", "endNode"} <= set(rel)
     assert rel["endNode"] == json.loads(row["node"])
     assert set(json.loads(row["path"])) == {"nodes", "edges"}
+    collected = _read(
+        instance,
+        "MATCH (i:Inquiries)-[:HAS_PETS]->(p:Pets) WHERE p.id = 1 "
+        "RETURN collect(i.id) AS ids, collect(p) AS nodes",
+    )
+    assert collected.schema == pa.schema([("ids", pa.string()), ("nodes", pa.string())])
+    got = {name: json.loads(text) for name, text in collected.to_pylist()[0].items()}
+    assert sorted(got["ids"]) == [1, 2, 3, 4, 5]
+    assert got["nodes"][0] == json.loads(row["node"])
 
 
 def test_a_node_is_the_json_the_page_shows(instance):
@@ -179,5 +188,5 @@ def test_a_path_is_read_with_json_loads(instance):
         {"json": json, "flight": flight, "connection": None}
         | {"connection": flight.connect(f"grpc://127.0.0.1:{instance.flight}")},
     )
-    assert ran["labels"] == ["Inquiries", "Pets"]
+    assert ran["labels"] == ["PetStore:Inquiries", "PetStore:Pets"]
     assert len(ran["path"]["edges"]) == 1
