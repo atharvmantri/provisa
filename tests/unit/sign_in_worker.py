@@ -78,7 +78,6 @@ def main(url: str) -> None:
     app_mod._load_and_build = _build
     setup_router._seat_bootstrap_admin = _seated
     setup_router._name_local_mcp_principal = lambda *_a: None
-    asyncio.run(_build())
 
     app = FastAPI()
 
@@ -94,6 +93,7 @@ def main(url: str) -> None:
     app.include_router(auth_router.router)
     app.include_router(login_router.router)
     wiring.wire_auth(app, None)
+    asyncio.run(_build())  # after the wiring, as the application's lifespan is
     client = TestClient(app, raise_server_exceptions=False)
 
     def _surface(ask: Any) -> str:

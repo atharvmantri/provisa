@@ -88,6 +88,8 @@ def client(monkeypatch, control_plane):
     from provisa.auth.login_router import router
 
     monkeypatch.setattr(state, "admin_db", platform_db(control_plane))
+    monkeypatch.setattr(state, "org_id", "default", raising=False)
+    monkeypatch.setattr(state._default_runtime(), "model_db", control_plane.org())
     app = FastAPI()
     app.include_router(router)
     return TestClient(app), state

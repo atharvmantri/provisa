@@ -219,7 +219,7 @@ def test_a_control_plane_that_cannot_say_is_told_once_it_is_back(start):
 )
 def test_the_sign_in_routes_are_the_first_to_reach_the_other_worker(start, route, answer):
     sets_up, other = start(), start()
-    assert other.do("provider-type") == {"provider": None}
+    assert other.do("ask") == _OPEN
     assert sets_up.do("setup") == {"status": 200}
     assert other.do(route) == answer
 
