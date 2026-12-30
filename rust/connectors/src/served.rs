@@ -16,6 +16,7 @@ use crate::openapi::{self, Read};
 use crate::pinot;
 use crate::prometheus;
 use crate::python::Raised;
+use crate::redis;
 use crate::secret::Asked;
 use crate::trino;
 use crate::value::{Map, Value};
@@ -25,6 +26,8 @@ pub enum Source {
     Graphql(graphql::Source),
     /// REQ-2486: its table reads are paged to the caller as they come (host.rs).
     Trino(trino::Source),
+    /// REQ-2489: its table reads are sent a SCAN page at a time as they come (host.rs).
+    Redis(redis::Source),
     /// REQ-2491: its table reads are sent to the caller as the broker answers them (host.rs).
     Pinot(pinot::Source),
     /// REQ-2491: its table reads are paged to the caller as they come (host.rs).
@@ -46,6 +49,7 @@ impl Source {
         match value.get("type").and_then(Value::as_str) {
             Some("graphql_remote") => graphql::Source::read(value).map(Self::Graphql),
             Some("trino") => trino::Source::read(value).map(Self::Trino),
+            Some("redis") => redis::Source::read(value).map(Self::Redis),
             Some("pinot") => pinot::Source::read(value).map(Self::Pinot),
             Some("cosmosdb") => cosmosdb::Source::read(value).map(Self::Cosmos),
             Some("elasticsearch") => elasticsearch::Source::read(value).map(Self::Elasticsearch),
@@ -62,6 +66,7 @@ impl Source {
             Self::OpenApi(source) => source.is_table(name),
             Self::Graphql(source) => source.is_table(name),
             Self::Trino(source) => source.is_table(name),
+            Self::Redis(source) => source.is_table(name),
             Self::Cosmos(source) => source.is_table(name),
             Self::Elasticsearch(source) => source.is_table(name),
             Self::Prometheus(source) => source.is_table(name),
@@ -70,9 +75,10 @@ impl Source {
         }
     }
 
-    /// REQ-2486, REQ-2487, REQ-2491: the table `name`'s read as batches sent as they come, for a
-    /// source whose reads are paged to the caller (Trino's, Cosmos DB's, Elasticsearch's, Druid's,
-    /// Pinot's), each never read whole first; None for another, whose reads are its `table`'s.
+    /// REQ-2486, REQ-2487, REQ-2489, REQ-2491: the table `name`'s read as batches sent as they
+    /// come, for a source whose reads are paged to the caller (Trino's, Cosmos DB's,
+    /// Elasticsearch's, Druid's, Pinot's, a Redis source's SCAN pages), each never read whole
+    /// first; None for another, whose reads are its `table`'s.
     pub async fn pages(
         &self,
         name: &str,
@@ -82,6 +88,7 @@ impl Source {
     ) -> Option<Result<Pages, Raised>> {
         match self {
             Self::Trino(source) => Some(source.pages(name, context, schema, asked).await),
+            Self::Redis(source) => Some(source.pages(name, context, schema, asked).await),
             Self::Cosmos(source) => Some(source.pages(name, context, schema, asked).await),
             Self::Elasticsearch(source) => Some(source.pages(name, context, schema, asked).await),
             Self::Druid(source) => Some(source.pages(name, context, schema).await),
@@ -97,6 +104,7 @@ impl Source {
             Self::Trino(_)
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
+            | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
             | Self::Prometheus(_) => false,
@@ -125,11 +133,12 @@ impl Source {
                     .table(name, inputs, keys, context, schema, asked)
                     .await
             }
-            // A Trino, Cosmos DB, Elasticsearch, Druid or Pinot table's rows are paged to the caller
-            // (host.rs), never read whole here.
+            // A Trino, Cosmos DB, Elasticsearch, Redis, Druid or Pinot table's rows are paged to
+            // the caller (host.rs), never read whole here.
             Self::Trino(_)
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
+            | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_) => Err(Self::served_by_pages(name)),
             Self::Prometheus(source) => source.table(name, context, schema, asked).await,
@@ -149,6 +158,7 @@ impl Source {
             Self::Trino(_)
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
+            | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
             | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
@@ -167,6 +177,7 @@ impl Source {
             Self::Trino(_)
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
+            | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
             | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
@@ -186,6 +197,7 @@ impl Source {
             | Self::Trino(_)
             | Self::Cosmos(_)
             | Self::Elasticsearch(_)
+            | Self::Redis(_)
             | Self::Druid(_)
             | Self::Pinot(_)
             | Self::Prometheus(_) => Err(Self::served_by_pages(name)),
