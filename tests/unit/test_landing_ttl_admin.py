@@ -785,7 +785,7 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
 # REQ-2487, REQ-2489, REQ-2491: elasticsearch, redis and prometheus are read live through their
 # built-in code sources on DuckDB, so they are not among the types the engine lands: the three tests
 # that follow.
-@pytest.mark.parametrize("source_type", ["cassandra", "microsoft_365"])
+@pytest.mark.parametrize("source_type", ["cassandra", "qdrant"])
 @pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
 async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
     control_plane, monkeypatch, source_type, signal
