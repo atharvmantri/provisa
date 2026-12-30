@@ -708,6 +708,7 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _PORT,
         _in("database"),
         _hint("use_https", choices=("true", "false"), note="left out, plain http"),
+        _hint("reach", note="'scan' reads it live through its built-in code; left out, a copy"),
         _USER,
         _PASSWORD,
     ),
