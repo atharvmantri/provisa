@@ -60,6 +60,22 @@ Background work is claimed per-job. Replica builds use session advisory locks on
 
 ---
 
+## A busy worker process
+
+A node can run several worker processes on the same ports. A supervisor asks each one every half second whether it answers, and kills and replaces a worker that does not answer in time. Every connection that worker held is lost, and its clients must connect again.
+
+Provisa's own launches wait 120 seconds. That is the container of `docker-compose.app.yml` and `start-ui-install.sh` with `PROVISA_WORKERS` set. uvicorn's default of 5 seconds is too short, because a worker cannot answer while one long step holds the Python interpreter. With a graph projection of 3,000,000 relationships in memory, one garbage collection took 5.2 seconds.
+
+If you start uvicorn with `--workers` yourself, give it the same limit:
+
+```bash
+uvicorn main:app --workers 8 --timeout-worker-healthcheck 120
+```
+
+A worker that is stuck is still replaced, after 120 seconds. Until then, a new connection can reach it and wait. While the supervisor waits on one worker it checks no other, so a second worker that ends in that time is replaced after the wait.
+
+---
+
 ## Connections to a source
 
 Each worker process keeps its own connection pool for each source. A pool opens at most `pool_max` connections, 10 by default. When all of them are busy, the next request waits for one.

@@ -137,7 +137,10 @@ async def opened(
     held = await catalog.get(state, str(args["graphName"]))
     with clock.phase("preProcessingMillis"):
         types = as_list(given["relationshipTypes"])
-        graph = algorithms.subgraph(held, procedure, as_list(given["nodeLabels"]), types)
+        # Off the event loop, as the algorithm is: it copies the graph.
+        graph = await asyncio.to_thread(
+            algorithms.subgraph, held, procedure, as_list(given["nodeLabels"]), types
+        )
         directed = [
             kind
             for kind, orientation in held.orientations.items()

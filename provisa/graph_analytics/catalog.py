@@ -13,12 +13,16 @@ control plane (``graph_projections``) beside the principal's graph session (REQ-
 finds them on whichever worker it reaches. A projection belongs to the session it was made in:
 whatever ends the session -- a clear, its retention, a change of its principal's rights -- deletes
 them (:func:`free`, called by ``provisa.api.graph_session``).
+
+A graph is packed, and built again from its row, on a thread of its own: it takes seconds for a few
+million relationships, and every other connection of the event loop would wait for it.
 """
 
 # Requirements: REQ-2448, REQ-2176
 
 from __future__ import annotations
 
+import asyncio
 import json
 import zlib
 from collections.abc import AsyncIterator
@@ -153,7 +157,7 @@ async def get(state: Any, name: str) -> Projection:
         row = (await conn.execute_core(select(rows).where(_named(name)))).first()
     if row is None:
         raise _not_found(name)
-    return _projection(row)
+    return await asyncio.to_thread(_projection, row)
 
 
 async def add(state: Any, projection: Projection) -> None:
@@ -161,6 +165,7 @@ async def add(state: Any, projection: Projection) -> None:
     it was made in was ended by another statement meanwhile: it would outlive that session."""
     held = bound_session()
     refuse_shared_visitor(held.user_id)  # every other visitor would read it
+    packed = await asyncio.to_thread(_packed, projection.graph)
     async with state.tenant_db.acquire() as conn, conn.transaction():
         if not held.locked:
             session = await conn.execute_core(
@@ -185,7 +190,7 @@ async def add(state: Any, projection: Projection) -> None:
                     "configuration": projection.configuration,
                     "orientations": projection.orientations,
                 },
-                graph=_packed(projection.graph),
+                graph=packed,
                 created_at=projection.created,
                 modified_at=projection.modified,
             )
@@ -217,8 +222,9 @@ async def mutate(
 ) -> int:
     """Each of ``values`` set as node property ``prop`` of the projection ``held`` was read from;
     refused by name when the projection holds that property already, as Neo4j refuses it."""
-    async with _changing(state, held) as (conn, row):
-        graph = _unpacked(row.graph)
+
+    def changed(data: bytes) -> bytes:
+        graph = _unpacked(data)
         if any(prop in properties for _, properties in graph.nodes(data="properties")):
             raise ApiError(
                 409,
@@ -229,10 +235,14 @@ async def mutate(
             )
         for node, value in values.items():
             graph.nodes[node]["properties"][prop] = value
+        return _packed(graph)
+
+    async with _changing(state, held) as (conn, row):
+        packed = await asyncio.to_thread(changed, row.graph)
         await conn.execute_core(
             update(rows)
             .where(_named(held.name))
-            .values(graph=_packed(graph), modified_at=datetime.now(UTC))
+            .values(graph=packed, modified_at=datetime.now(UTC))
         )
     return len(values)
 
@@ -248,6 +258,15 @@ async def mutate_relationships(
     """Each of ``found`` (its two nodes and its value) added as a relationship of type ``kind``,
     its value property ``prop``, to the projection ``held`` was read from; refused by name when
     the projection holds that type already, as Neo4j refuses it."""
+
+    def changed(data: bytes) -> bytes:
+        graph = _unpacked(data)
+        graph.add_edges_from(
+            (s, t, {"type": kind, **({} if prop is None else {"properties": {prop: value}})})
+            for s, t, value in found
+        )
+        return _packed(graph)
+
     async with _changing(state, held) as (conn, row):
         described = row.described
         if kind in described["orientations"]:
@@ -258,11 +277,7 @@ async def mutate_relationships(
                 procedure=procedure,
                 type=kind,
             )
-        graph = _unpacked(row.graph)
-        graph.add_edges_from(
-            (s, t, {"type": kind, **({} if prop is None else {"properties": {prop: value}})})
-            for s, t, value in found
-        )
+        packed = await asyncio.to_thread(changed, row.graph)
         # Always directed, whatever it was computed over, as Neo4j adds it.
         oriented = {**described["orientations"], kind: "NATURAL"}
         await conn.execute_core(
@@ -270,7 +285,7 @@ async def mutate_relationships(
             .where(_named(held.name))
             .values(
                 described={**described, "orientations": oriented},
-                graph=_packed(graph),
+                graph=packed,
                 modified_at=datetime.now(UTC),
             )
         )
@@ -284,7 +299,7 @@ async def drop(state: Any, name: str) -> Projection | None:
     if row is None:
         return None
     bound_session().projections.setdefault(name, dict(row._mapping))
-    return _projection(row)
+    return await asyncio.to_thread(_projection, row)
 
 
 async def free(state: Any, user_id: str) -> None:
