@@ -23,8 +23,10 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 
+from provisa.core import request_deadline
 from provisa.core.host_lock import FileLock
 
 _HELD = ".held"
@@ -64,14 +66,13 @@ def _identity(operand: dict) -> str:
     return hashlib.sha256(written.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
-def hold_adapter_state(at: Path, operand: dict) -> AdapterState:
-    """The working directory under ``at`` of a server given ``operand``. Every other directory
-    there that no running server holds, of this process or another, is removed: it is of files the
-    source has no more."""
-    at.mkdir(parents=True, exist_ok=True)
-    wanted = _identity(operand)
+def _claim(at: Path, wanted: str) -> FileLock:
+    """The lock that holds the directory ``wanted``, which is there; every one no running server
+    holds is gone. One claim at a time."""
     turn = FileLock(at / "turn.lock")
-    turn.acquire()
+    while not turn.try_acquire():  # within the current request's deadline
+        request_deadline.check()
+        time.sleep(0.05)
     try:
         number = 0
         while not (held := FileLock(at / f"{wanted}.{number}{_HELD}")).try_acquire():
@@ -88,7 +89,19 @@ def hold_adapter_state(at: Path, operand: dict) -> AdapterState:
         for path in at.iterdir():
             if path.is_dir() and path.name not in in_use:
                 shutil.rmtree(path)
+        (at / wanted).mkdir(exist_ok=True)
+        return held
     finally:
         turn.release()
-    (at / wanted).mkdir(exist_ok=True)
-    return AdapterState(at / wanted, held)
+
+
+def hold_adapter_state(at: Path, operand: dict) -> AdapterState:
+    """The working directory under ``at`` of a server given ``operand``. Every other directory
+    there that no running server holds, of this process or another, is removed: it is of files the
+    source has no more."""
+    at.mkdir(parents=True, exist_ok=True)
+    wanted = _identity(operand)
+    shield = request_deadline.shielded()  # a request ended here leaves no lock taken
+    with shield.lock:
+        shield.settle()
+        return AdapterState(at / wanted, _claim(at, wanted))
