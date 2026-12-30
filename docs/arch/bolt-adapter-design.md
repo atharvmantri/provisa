@@ -19,7 +19,7 @@ The evidence tags are that page's: `[code]` read in this tree, `[measured]` run 
 
 REQ-2404 allows 1 ms of processor time a request. Today's path misses it at every count of connections, and adding connections adds no reads: one processor is full. The small form leaves room for what its stand-in lacks.
 
-If job 7 finds more than 1 ms of processor time a read at 64 busy connections, job 8 follows: Rust reads the socket itself between Python's messages (section 9). Everything built before it is used unchanged.
+The target is a repeated one-row lookup by key in under 1 ms, and no slower than the same read over pgwire (maintainer, 2026-12-29). So job 8 follows the small form in any case: Rust reads the socket itself between Python's messages (section 9). Everything built before it is used unchanged.
 
 ## 2. What was measured
 
@@ -47,7 +47,7 @@ One connection, by stage `[measured]`. A signed-in session adds database reads t
 
 A node costs more because its number is asked of the control plane on each read. For one row the encoder is 3% of the time, so most of the gain on a small read is the kept plan's.
 
-An answer of 100 nodes, the default row limit, spends 1.1 ms on Python values, 1.0 ms on numbers and 0.9 ms on packing and framing: 30 µs a row. Those three are the most jobs 1 and 4 can save on a large answer. The Rust one is not written, so what it takes itself is job 1's to measure.
+An answer of 100 nodes, the default row limit, spends 1.1 ms on Python values, 1.0 ms on numbers and 0.9 ms on packing and framing: 30 µs a row. Those three are the most jobs 1 and 4 can save on a large answer. Section 7 has what the Rust encoder takes.
 
 ### What clients send
 
@@ -80,7 +80,7 @@ The second arm is the obstacle. Its parts are text already encoded, so each engi
 
 - **`Statements` gives rows.** A part is `Rows`: libpq's result, an Arrow batch, MySQL's raw result or SQLite's cells. The front's `Writing` takes `Rows`. `Run` becomes one `Arc<dyn Statements>` with `start(values, until)`, `cancel` and `closed`.
 - **Text parts stay for Python's lines.** Oracle's and SQL Server's drivers give Python rows, and so does DuckDB's line for a REAL or a nanosecond time. GraphQL goes on writing those as it does. No other front takes a text part, so a read that has one is Python's there.
-- **One reader of cells.** The JSON crate already turns libpq, Arrow and MySQL values into its cell type `P` `[code]`. That reader moves to where both encoders use it, and SQLite's cells join it.
+- **One reader of cells.** `rust/encoders/cells` turns libpq, Arrow, MySQL and Python values into one cell type `P`, and both encoders use it `[code]`. SQLite's cells still have to join it.
 - **One choice of what runs a plan.** GraphQL's `_kept_field` holds it today. It moves to `kept_reads.run_of(plan, state)`, which every front calls.
 
 An engine then needs one `Statements` in Rust, and every front has it. A front needs one `Writing`, and it has every engine.
@@ -202,14 +202,28 @@ What the Cypher front checks on each request, on Bolt:
 
 ## 7. The encoder
 
-`rust/encoders/packstream`, a crate that builds without Python. It encodes every Bolt answer. A read Python runs reaches it through a Python binding, and `packstream.py` keeps the reading of messages and the small maps of SUCCESS and FAILURE.
+`rust/encoders/packstream`, a crate that builds without Python. It encodes every Bolt answer. A read Python runs reaches it through a Python binding, and so do the small maps of SUCCESS and FAILURE. `packstream.py` keeps the reading of messages.
 
-The input is the engine's batches as cells (section 3), and for each column what it holds: a value, a node, a relationship, a path, or a list or map of them. `graph.rs` reads those shapes out of a cell today and writes JSON. The reading is split from the writing and both encoders use it.
+The input is the engine's batches as cells (section 3), and for each column what it holds: a value, a node, a relationship, a path, or a list or map of them. `encoder_cells::shapes` reads those shapes out of a cell, and both encoders write what it read `[code]`. The binding takes a read in two ways:
+
+- **`records(rows, start, count, version)`** packs Python rows. `session.py` uses it for every RECORD.
+- **`Read(batches, columns)`** packs an engine's batches with no Python value made, infinities, types and money included. Nothing calls it until job 4. It answers nothing for a read with a cell whose Bolt form the cell does not say, such as a time with a zone, and that read is packed from its rows.
 
 The output is RECORD messages in chunks of at most 16,384 bytes. A whole batch goes in one buffer, with the end of each row noted. Identities are read from the whole batch first (section 5).
 
-- **Versions.** 5.1, 5.3 and 5.4 have one form. `packstream.py` writes that form to a 4.4 client too `[code]`. In 4.4 a node has three fields, a relationship five, and a date-time counts local seconds under another tag. The encoder takes the version and writes 4.4 its own form. This is the one place where its bytes differ from today's.
-- **Proof.** Every shape and scalar at random, through both encoders, the bytes compared. Then the existing Bolt tests.
+- **Versions.** 5.1, 5.3 and 5.4 have one form, the one `packstream.py` wrote to every client before. In 4.4 a node has three fields, a relationship five, an unbound relationship three, and a date-time counts local seconds under other tags. The encoder takes the version and writes 4.4 its own form `[code]`. This is the one place where its bytes differ from the old packer's.
+- **Proof.** `tests/unit/packstream` keeps the old packer and compares its bytes with the encoder's, for every shape and scalar at random. Then the existing Bolt tests.
+
+The encoder alone, before and after, on the maintainer's Mac with other work running `[measured]`. The times are medians, of 5,000 runs for one row and of three for 1,000,000. Neither side writes to a socket, and both give the same number of bytes:
+
+| Input | Row | 1 row, before | after | 1,000,000 rows, before | after |
+|---|---|---|---|---|---|
+| Python rows, `records` | Three values | 2.3 µs | 0.3 µs | 2.15 s | 0.04 s |
+| Python rows, `records` | A node with three properties | 8.0 µs | 0.6 µs | 8.00 s | 0.21 s |
+| An Arrow batch, `Read` | Three values | 14.2 µs | 4.9 µs | 7.19 s | 0.06 s |
+| An Arrow batch, `Read` | A node with three properties | 19.4 µs | 3.6 µs | 20.16 s | 0.71 s |
+
+For a batch, "before" is Python's whole path from the batch: its values, the node shapes, the numbers put in and the packing. Finding the numbers is in neither. Served reads have the gain of the first two lines now, and of the last two with job 4.
 
 ## 8. Warnings, audit and metering
 
@@ -221,7 +235,9 @@ The output is RECORD messages in chunks of at most 16,384 bytes. A whole batch g
 
 **Tracing.** The span `bolt.run` stays Python's. The core gives its times.
 
-## 9. The full form, if it is wanted later
+## 9. The full form: Rust reads the socket
+
+This is job 8, a firm step (maintainer, 2026-12-29: "Make it firm"). It comes after the small form and does not wait for what job 7 finds.
 
 A connection does not have to change owner for good. Between two messages Python can lend a plain-TCP socket to Rust, with the grant. Rust reads messages, answers `BEGIN`, a kept RUN, PULL, DISCARD and `COMMIT`, and returns with the first message that is not its own. It checks the same stamps before each. TLS and WebSocket connections keep calling the core from Python, unless their TLS ends in Rust as well.
 
@@ -242,15 +258,15 @@ Each job lands by itself on main.
 
 | | Job | Depends on | Size |
 |---|---|---|---|
-| 1 | **Encoder.** `rust/encoders/packstream` and its Python binding, on one reader of cells and graph shapes shared with JSON. It replaces `pack_message` for every RECORD. Measured alone, before and after, at 1 row and 1,000,000 | nothing | 1 job |
+| 1 | **Encoder.** Built `[code]`. `rust/encoders/packstream` and its Python binding, on one reader of cells and graph shapes shared with JSON. It replaces `pack_message` for every RECORD. Measured alone, before and after, at 1 row and 1,000,000 | nothing | 1 job |
 | 2 | **Execute interface.** `Rows` out of `Statements`, one `Run`, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
 | 3 | **The call from a thread.** A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
 | 4 | **Python's path feeds batches.** `_execute_cypher` hands the encoder the engine's batches and the numbers, in place of `assemble_rows` and dictionaries | 1 | 1 job |
 | 5 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
 | 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |
 | 7 | **Measure and prove.** The table of section 1 on the build, signed in, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 6 | 1 job |
-| 8 | **Rust reads the socket** (section 9), only if job 7 misses the line | 7 | 1 to 2 jobs |
+| 8 | **Rust reads the socket** (section 9). Held to the target of section 1: a repeated one-row lookup by key, signed in, under 1 ms and no slower than over pgwire, both measured side by side on one machine | 7 | 1 to 2 jobs |
 
-Jobs 1 and 2 can start today, at once: the first owns the encoder crates, the second `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
+Job 1 is built, and job 2 needs nothing from it: job 1 owns the encoder crates, job 2 `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
 
-**Jobs 1 to 7 should take three to four days, and seven at most.** The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 8 would add one to two days.
+**Jobs 1 to 7 should take three to four days, and seven at most.** The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 8 adds one to two days, so all eight should take four to six days, and nine at most.
