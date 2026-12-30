@@ -264,9 +264,9 @@ def test_which_keys_a_copy_is_compared_by(key, answer):
     [
         (_COLS, "id INTEGER, note TEXT, updated_at INTEGER", ["id"], "range, 'n' || range, range"),
         (
-            [("note", "text"), ("at", "timestamptz"), ("updated_at", "integer")],
-            "note TEXT, at TIMESTAMPTZ, updated_at INTEGER",
-            ["note", "at"],
+            [("note", "text"), ("seen", "timestamptz"), ("updated_at", "integer")],
+            "note TEXT, seen TIMESTAMPTZ, updated_at INTEGER",
+            ["note", "seen"],
             "'n' || (range % 7), TIMESTAMPTZ '2026-01-01 00:00:00+00' + INTERVAL (range) SECOND, "
             "range",
         ),
