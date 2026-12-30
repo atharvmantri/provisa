@@ -360,7 +360,6 @@ async def test_an_entitys_stored_views_beneath_are_read_through(org):
     )
     links = "SELECT id AS hub_key, 'party' AS entity FROM pg.public.ledger"
     async with org.acquire() as conn:
-        await conn.execute_core(insert(domains).values(id="entities"))
         for view, sql in (
             (served.link_table("sales"), links),
             (served.hub_table("party"), views._sql(views.hub_definition(plan))),
