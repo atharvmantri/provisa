@@ -455,7 +455,7 @@ def test_a_view_s_condition_reads_no_item_joined_after_it(engine, side):
         _viewed(engine, f"SELECT (SELECT 1 FROM (SELECT 1 AS p) z, ({given})) AS a FROM s.dept x")
 
 
-_ROW = (
+_BY_A_NEARER_ROW = (
     "(SELECT CAST({read} AS text)) LIKE '%aaa%', "
     "(SELECT 'y' AS {n}) y1 JOIN (SELECT 'y' AS {n}) y2 USING ({n})"
 )
@@ -464,26 +464,32 @@ _ROW = (
 @pytest.mark.asyncio
 @pytest.mark.parametrize("of", ["(SELECT 1 AS p) {read}", "(SELECT 'own', 2) {read}(q, p)"])
 @pytest.mark.parametrize("table, read", [("z", "c"), ('"C"', '"C"')])
-async def test_a_condition_reads_a_nearer_item_s_row(engine, of, table, read):
+async def test_a_condition_reads_a_nearer_item_s_row(engine, masked, of, table, read):  # noqa: F811
     """No relation has a column of the name, and the items that do are joined after the condition."""
-    items = f"{of.format(read=read)} JOIN (SELECT 1 AS o) w ON {_ROW.format(read=read, n='c')}"
+    items = f"{of.format(read=read)} JOIN (SELECT 1 AS o) w ON {_BY_A_NEARER_ROW.format(read=read, n='c')}"
     sql = f"SELECT (SELECT w.o FROM {items}) AS x FROM s.people {table}"
     assert await _read(engine, sql) == [(None,)]
 
 
 def test_a_view_s_condition_reads_a_nearer_item_s_row(engine):
-    on = _ROW.format(read='"TITLE"', n="title")
+    on = _BY_A_NEARER_ROW.format(read='"TITLE"', n="title")
     query = f"SELECT w.o FROM (SELECT 'own', 2) \"TITLE\"(q, p) JOIN (SELECT 1 AS o) w ON {on}"
     assert _in_a_view(engine, query) is None
 
 
-@pytest.mark.parametrize("table", ["x", "title", '"TITLE"'])
+@pytest.mark.parametrize("table", ["x", "title"])
 @pytest.mark.parametrize("beside", ["(SELECT 1 AS k) z", "(SELECT v.* FROM (SELECT 1 AS k) v) z"])
 def test_no_hidden_column_is_read_in_another_letter_case(engine, table, beside):
     """The items that have the name stand after the reference."""
     query = f'SELECT q.x FROM {beside}, LATERAL (SELECT CAST("TITLE" AS text) AS x) q, {_LATER}'
     with pytest.raises(PermissionError, match="V003"):
         _viewed(engine, f"SELECT ({query}) AS a FROM s.dept {table}")
+
+
+def test_the_table_s_row_is_read_by_its_name_in_a_hidden_column_s_other_letter_case(engine):
+    query = f'SELECT q.x FROM (SELECT 1 AS k) z, LATERAL (SELECT CAST("TITLE" AS text) AS x) q, {_LATER}'
+    ((found,),) = _viewed(engine, f'SELECT ({query}) AS a FROM s.dept "TITLE"')
+    assert "east" in found and "title" not in found
 
 
 @pytest.mark.parametrize(
