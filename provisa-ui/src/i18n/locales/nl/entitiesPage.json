@@ -261,6 +261,8 @@
     "definitionGenerated": "Gegenereerd",
     "textSource": "namen gevonden in tekst",
     "textSourceOf": "Namen gevonden in gescande tekst zijn records van deze entiteit: {{type}}.",
-    "textHandling": "Hoe namen gevonden in tekst worden behandeld"
+    "textHandling": "Hoe namen gevonden in tekst worden behandeld",
+    "goldenKept": "Kolom {{column}} is leeg: de entiteit heeft deze niet meer. De kolom blijft behouden omdat deze wordt gebruikt door: {{users}}",
+    "goldenKeptOthers": "objecten die u niet kunt zien ({{count}})"
   }
 }

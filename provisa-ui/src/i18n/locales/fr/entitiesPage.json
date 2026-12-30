@@ -263,6 +263,8 @@
     "definitionGenerated": "Générée",
     "textSource": "noms trouvés dans le texte",
     "textSourceOf": "Les noms trouvés dans le texte analysé sont des enregistrements de cette entité : {{type}}.",
-    "textHandling": "Traitement des noms trouvés dans le texte"
+    "textHandling": "Traitement des noms trouvés dans le texte",
+    "goldenKept": "La colonne {{column}} est vide : l'entité ne l'a plus. Elle est conservée car elle est utilisée par : {{users}}",
+    "goldenKeptOthers": "objets que vous ne pouvez pas voir ({{count}})"
   }
 }

@@ -2470,11 +2470,14 @@ class ViewMetricsSpec(BaseModel):  # REQ-1318
 
 class GoldenRecord(BaseModel):  # REQ-2281
     """What a materialized view adopting an entity's records records of the choice: the entity it
-    was made from, who made it and when (None on one a configuration declares without them)."""
+    was made from, who made it and when (None on one a configuration declares without them).
+    ``columns``: those the entity offered when the view was last written from it, which tells one
+    the entity gained since from one the adopter left out; None on one no sync has written yet."""
 
     entity: str
     made_by: str | None = None
     made_at: str | None = None
+    columns: list[str] | None = None
 
 
 def pending_profile_result_name(member: str, kind: str) -> str:  # REQ-2052

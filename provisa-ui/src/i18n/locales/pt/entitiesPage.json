@@ -263,6 +263,8 @@
     "definitionGenerated": "Gerada",
     "textSource": "nomes encontrados no texto",
     "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
-    "textHandling": "Como os nomes encontrados no texto são tratados"
+    "textHandling": "Como os nomes encontrados no texto são tratados",
+    "goldenKept": "A coluna {{column}} está vazia: a entidade já não a tem. É mantida porque é usada por: {{users}}",
+    "goldenKeptOthers": "objetos que não pode ver ({{count}})"
   }
 }

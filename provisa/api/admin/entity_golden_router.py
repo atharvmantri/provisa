@@ -129,6 +129,7 @@ async def adopted(request: Request, name: str) -> dict:
         made = [r for r in rows if r.golden_record["entity"] == name]
         shown = [r for r in made if allowed is None or r.domain_id in allowed]
         related = await _related(request, c, {r.id for r in shown})
+        kept = {r.id: await _kept(request, c, r.id) for r in shown}
     return {
         "views": [
             {
@@ -139,12 +140,33 @@ async def adopted(request: Request, name: str) -> dict:
                 "made_at": r.golden_record["made_at"],
                 "refresh_interval": r.mv_refresh_interval,
                 "relationships": related[r.id],
+                "kept": kept[r.id],
             }
             for r in shown
         ],
         "hidden_count": len(made) - len(shown),
         "domains": _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID]),
     }
+
+
+async def _kept(request: Request, conn: "Connection", table_id: int) -> list[dict]:
+    """REQ-2281: each column an adopted view keeps, empty, that its entity no longer has, with what
+    uses it, by name; ``others`` counts the users the caller may not read."""
+    from provisa.api.admin.read_rights import readable_dependents, reader_for_request
+    from provisa.entities.adopted import column_users, kept_columns
+
+    out = []
+    for column in await kept_columns(conn, table_id):
+        dependents, computed = await column_users(conn, table_id, column)
+        shown = await readable_dependents(conn, reader_for_request(request), dependents)
+        out.append(
+            {
+                "column": column,
+                "used_by": [d.label for d in shown] + computed,
+                "others": len(dependents) - len(shown),
+            }
+        )
+    return out
 
 
 async def _related(request: Request, conn: "Connection", table_ids: set[int]) -> dict[int, list]:
@@ -321,7 +343,10 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
         ),
         approved=True,
         golden_record=GoldenRecord(
-            entity=name, made_by=by, made_at=datetime.now(UTC).isoformat(timespec="seconds")
+            entity=name,
+            made_by=by,
+            made_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            columns=golden.column_names(columns),
         ),
     )
     if not result.success:

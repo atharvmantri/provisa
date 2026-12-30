@@ -60,6 +60,7 @@ const ADOPTED: GoldenRecords = {
           target: "golden_party",
         },
       ],
+      kept: [],
     },
   ],
   hidden_count: 2,
@@ -87,6 +88,19 @@ describe("GoldenRecordsSection", () => {
     const made = await screen.findByTestId("entity-golden-related-7");
     expect(made).toHaveTextContent("customers → IS_GOLDEN_PARTY → golden_party");
     expect(made).toHaveTextContent("party → HAS_GOLDEN_PARTY → golden_party");
+  });
+
+  it("names each column kept for what uses it, and what does", async () => {
+    const kept = [{ column: "fax", used_by: ["fax_book"], others: 2 }];
+    api.fetchGoldenRecords.mockResolvedValue({
+      ...ADOPTED,
+      views: [{ ...ADOPTED.views[0], kept }],
+    });
+    render(<GoldenRecordsSection entity={BUILT} />);
+    const said = await screen.findByTestId("entity-golden-kept-7-fax");
+    expect(said).toHaveTextContent("fax");
+    expect(said).toHaveTextContent("fax_book");
+    expect(said).toHaveTextContent("2");
   });
 
   it("adopts the records in the chosen domain and lists the view made", async () => {

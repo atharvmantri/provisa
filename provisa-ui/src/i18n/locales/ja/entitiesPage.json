@@ -261,6 +261,8 @@
     "definitionGenerated": "自動生成",
     "textSource": "テキストから検出された名前",
     "textSourceOf": "スキャンしたテキストから検出された名前は、このエンティティのレコードです: {{type}}。",
-    "textHandling": "テキストから検出された名前の扱い"
+    "textHandling": "テキストから検出された名前の扱い",
+    "goldenKept": "列 {{column}} は空です。エンティティにはもうありません。次で使用されているため残されています: {{users}}",
+    "goldenKeptOthers": "表示できないオブジェクト ({{count}})"
   }
 }

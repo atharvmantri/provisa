@@ -349,6 +349,7 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
                 "made_at": "2026-12-12T10:00:00+00:00",
                 "refresh_interval": 900,
                 "relationships": [],
+                "kept": [],
             }
         ],
         "hidden_count": 0,
@@ -443,3 +444,28 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     assert built == []
     await _entity_tables.build_golden_records({"party"})
     assert built == ["views.golden_party"]
+
+
+async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(adopting):
+    db = appmod.state.model_db
+    assert db is not None
+    columns = [
+        Column(name=n, data_type="varchar", visible_to=["viewer"]) for n in ("hub_key", "fax")
+    ]
+    made = _MADE.model_copy(update={"columns": ["hub_key"]})
+    async with db.acquire() as conn:
+        await table_repo.upsert(conn, _view(columns=columns, golden_record=made))
+        await table_repo.upsert(
+            conn,
+            _view(
+                table_name="fax_book",
+                view_sql="SELECT g.fax FROM crm.golden_party AS g",
+                materialize=False,
+                columns=[Column(name="fax", data_type="varchar", visible_to=["viewer"])],
+            ),
+        )
+    [view] = (await router.golden_records(_request("adopter"), "party"))["views"]
+    [kept] = view["kept"]
+    assert kept["column"] == "fax"
+    # Named to a caller who reads the view using it, counted to one who does not.
+    assert (kept["used_by"], kept["others"]) in ((["fax_book"], 0), ([], 1))

@@ -261,6 +261,8 @@
     "definitionGenerated": "Generated",
     "textSource": "names found in text",
     "textSourceOf": "Names found in scanned text are records of this entity: {{type}}.",
-    "textHandling": "How names found in text are handled"
+    "textHandling": "How names found in text are handled",
+    "goldenKept": "Column {{column}} is empty: the entity no longer has it. It is kept because it is used by {{users}}",
+    "goldenKeptOthers": "objects you cannot see ({{count}})"
   }
 }

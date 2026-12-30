@@ -261,6 +261,8 @@
     "definitionGenerated": "自動產生",
     "textSource": "文字中發現的名稱",
     "textSourceOf": "在已掃描文字中發現的名稱是此實體的記錄：{{type}}。",
-    "textHandling": "文字中發現的名稱如何處理"
+    "textHandling": "文字中發現的名稱如何處理",
+    "goldenKept": "欄 {{column}} 為空：實體已不再包含它。保留此欄是因為它被以下物件使用：{{users}}",
+    "goldenKeptOthers": "您無法查看的物件（{{count}}）"
   }
 }
