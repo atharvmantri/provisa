@@ -77,6 +77,13 @@ def file_generator(body: Mapping[str, Any]) -> Generator | None:
     return generator_of({marker: body.get(marker) for marker in MARKERS})
 
 
+def written_by_a_load(body: Mapping[str, Any]) -> bool:
+    """Whether every load writes the SQL of the view in this file again from its generator
+    (:meth:`provisa.core.generated_views.GeneratedViews.settle`), so what it says is replaced."""
+    by = file_generator(body)
+    return by is not None and by.kind in ("metrics", "library")
+
+
 def keeping_generated(incoming: _Files, current: _Files) -> tuple[_Files, _Files]:
     """``incoming``, written outside this control plane, with each view ``current`` holds as
     generated still so where its file no longer says it, its SQL the held one's; and those files

@@ -258,3 +258,85 @@ async def test_a_commit_of_this_control_plane_ends_it(envs, repository):  # noqa
     report = await deploy_tree(prod, ORG, DEV, tree, ref=own)
     assert report.kept_generated == [] and report.regenerated == []
     assert await _sql(dev) == OWN and not await _marked(dev)
+
+
+# --- a load that renames ---------------------------------------------------------------------------
+
+
+async def _alias(db, table_name: str, alias: str) -> None:
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.table_name == table_name)
+            .values(alias=alias)
+        )
+
+
+async def _orders_renamed(db) -> None:
+    """Table orders under alias bookings, and metric revenue over it by that name."""
+    await _alias(db, "orders", "bookings")
+    async with db.acquire() as conn:
+        await metric_repo.upsert(conn, _revenue("SUM(bookings.amount)"))
+
+
+async def test_a_fetched_rename_is_followed_by_a_view_whose_file_lost_its_marker(
+    envs,  # noqa: F811
+    repository,  # noqa: F811
+):
+    """The view keeps its generator and the SQL held here, which names the table as it was: that
+    SQL is written again, so it refuses nothing."""
+    prod, dev = envs
+    await _unmarked_tree(prod, dev, OWN)
+    await _orders_renamed(prod)
+    async with prod.acquire() as conn:
+        tree = await project(conn, org_schema(ORG))
+    [path] = [p for p, b in tree.items() if b.get("table_name") == "sales_figures"]
+    tree[path] = {k: v for k, v in tree[path].items() if k != "view_metrics"} | {"view_sql": OWN}
+    report = await deploy_tree(prod, ORG, DEV, tree, ref="0" * 40)
+    assert len(report.kept_generated) == 1 and len(report.regenerated) == 1
+    written = await _sql(dev)
+    assert written is not None and "bookings" in written and "orders" not in written
+    assert await _marked(dev)
+
+
+async def test_a_merged_rename_is_followed_by_a_view_only_the_target_holds(envs):  # noqa: F811
+    prod, dev = envs
+    await _stock(prod, _revenue())
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    await _view(dev, "SELECT SUM(orders.amount) AS revenue FROM orders")
+    await _orders_renamed(prod)
+    report = await env_merge.merge_model(prod, ORG, None, DEV)
+    assert len(report.regenerated) == 1
+    written = await _sql(dev)
+    assert written is not None and "bookings" in written and "orders" not in written
+
+
+async def test_a_view_of_ones_own_still_refuses_the_rename(envs):  # noqa: F811
+    prod, dev = envs
+    await _stock(prod, _revenue())
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    await _view(dev, OWN, view_metrics=None)
+    await _orders_renamed(prod)
+    with pytest.raises(DeployError, match="sales_figures.*names 'orders'"):
+        await env_merge.merge_model(prod, ORG, None, DEV)
+
+
+async def test_a_view_renamed_in_a_fetched_commit_stays_generated(envs, repository):  # noqa: F811
+    prod, dev = envs
+    await _unmarked_tree(prod, dev, OWN)
+    generated = await _sql(dev)
+    await _alias(prod, "sales_figures", "figures")
+    async with prod.acquire() as conn:
+        tree = await project(conn, org_schema(ORG))
+    [path] = [p for p, b in tree.items() if b.get("table_name") == "sales_figures"]
+    tree[path] = {k: v for k, v in tree[path].items() if k != "view_metrics"} | {"view_sql": OWN}
+    report = await deploy_tree(prod, ORG, DEV, tree, ref="0" * 40)
+    assert len(report.kept_generated) == 1 and "figures" in report.kept_generated[0]
+    assert await _sql(dev) == generated and await _marked(dev)
+    async with dev.acquire() as conn:
+        alias = await conn.execute_core(
+            select(registered_tables.c.alias).where(
+                registered_tables.c.table_name == "sales_figures"
+            )
+        )
+        assert alias.scalar_one() == "figures"

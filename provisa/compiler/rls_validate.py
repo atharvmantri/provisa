@@ -45,7 +45,6 @@ from sqlglot.errors import SqlglotError
 from provisa.compiler.cte_utils import (
     cte_in_scope,
     names_a_cte_in_scope,
-    relations_around,
     relations_starred,
 )
 from provisa.compiler.governed_relation import SOURCE_NAME
@@ -60,8 +59,10 @@ from provisa.compiler.rls import (
     names_held,
     names_the_table,
     own_names,
+    own_relations_reserved,
     qualified_filter,
     relation_of,
+    relations_shown,
     reshaped,
     row_names,
     rows_functions,
@@ -446,7 +447,7 @@ def _check_column(col: exp.Column, targets: list[_Table], registry: _Registry) -
         if name not in bound.columns:
             return f"column {name!r} is not a column of {bound.label!r}"
         return None
-    if any(_gives(r, name, registry, frozenset()) for r in relations_around(col)):
+    if any(_gives(r, name, registry, frozenset()) for r in relations_shown(col)):
         return None
     problem = _check_column_in_all(name, targets)
     if problem is not None and col.find_ancestor(exp.Query) is not None:
@@ -603,10 +604,11 @@ def _refused_where_applied(
         table = registry.resolve(ref)
         return None if table is None else answering_names(table.stored, table.published)
 
-    for target in targets:
-        try:
+    try:
+        applied = own_relations_reserved(tree)
+        for target in targets:
             qualified_filter(
-                tree,
+                applied,
                 SOURCE_NAME,
                 None,
                 own_names(target.said, tree),
@@ -617,6 +619,6 @@ def _refused_where_applied(
                 target.columns,
                 in_order,
             )
-        except RuleNameUnanswered as refused:
-            return str(refused)
+    except RuleNameUnanswered as refused:
+        return str(refused)
     return None
