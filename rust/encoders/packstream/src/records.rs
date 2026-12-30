@@ -47,7 +47,13 @@ impl Cells for Batch {
     }
 
     fn cell(&self, column: usize, row: usize) -> Result<Cow<'_, P<'_>>, Unwritten> {
-        self.columns[column].get(row).map(Cow::Owned).map_err(|_| Unwritten::Python)
+        let cell = self.columns[column].get(row).map_err(|_| Unwritten::Python)?;
+        Ok(Cow::Owned(match cell {
+            // A row holds one of a REAL column widened, and one inside a list as its digits say
+            // (ir_arrow.reals_as_written).
+            P::Float4(real) => P::Float(real.into()),
+            cell => cell,
+        }))
     }
 }
 
