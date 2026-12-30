@@ -1036,19 +1036,14 @@ async def _adopted(conn: "Connection", table_id: int) -> _Adopted | None:
     return _Adopted(term_id, bool(await entity_attributes(conn, term_id)))
 
 
-async def _derive_adopted_class(conn: "Connection", table_id: int, adopted: _Adopted) -> int | None:
-    """Make adopted view ``table_id`` a table of its entity's Class (:func:`_adopted`). None when
-    the entity has no attributes, and when its term holds attribute columns of its own, which the
-    class_and_attribute finding reports (REQ-2141)."""
+async def _adopted_class(conn: "Connection", table_id: int, adopted: _Adopted) -> int | None:
+    """The Class adopted view ``table_id`` is a table of (:func:`_adopted`): its entity's term. None
+    when the entity has no attributes, and when its term holds attribute columns of its own, which
+    the class_and_attribute finding reports (REQ-2141)."""
     if adopted.term_id is None or not adopted.has_attributes:
         return None
     if await _non_key_refs(conn, adopted.term_id, also_grounding={table_id}):
         return None
-    await conn.execute_core(
-        update(registered_tables)
-        .where(registered_tables.c.id == table_id)
-        .values(class_term_id=adopted.term_id, class_term_derived=True)
-    )
     return adopted.term_id
 
 
@@ -1095,8 +1090,25 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     if await excluded_from_ontology(conn, table_id) or await library_table(conn, table_id):
         return None
     adopted = await _adopted(conn, table_id)
-    if adopted is not None:
-        return await _derive_adopted_class(conn, table_id, adopted)
+    term_id = (
+        await _concept_class(conn, table_id, concept, domain)
+        if adopted is None
+        else await _adopted_class(conn, table_id, adopted)
+    )
+    if term_id is None:
+        return None
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(class_term_id=term_id, class_term_derived=True)
+    )
+    return term_id
+
+
+async def _concept_class(
+    conn: "Connection", table_id: int, concept: str, domain: str
+) -> int | None:
+    """The Class a keyed table derives from its concept (:func:`_derive_class`), or None."""
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
@@ -1120,19 +1132,12 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     ):
         return None
     if held is None:
-        term_id = await _find_or_create_term(conn, concept, domain)
-    elif await _non_key_refs(
+        return await _find_or_create_term(conn, concept, domain)
+    if await _non_key_refs(
         conn, held, also_grounding={table_id} | await _unclassed_keyed(conn, concept, domain)
     ):
         return None
-    else:
-        term_id = held
-    await conn.execute_core(
-        update(registered_tables)
-        .where(registered_tables.c.id == table_id)
-        .values(class_term_id=term_id, class_term_derived=True)
-    )
-    return term_id
+    return held
 
 
 async def rehome_keys(
