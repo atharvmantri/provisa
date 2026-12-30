@@ -60,8 +60,8 @@ def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkey
     with it (REQ-2006, amended 2026-11-30): the never-expiring MongoDB ratings pipeline and Neo4j's
     customers and purchases, and the MongoDB products collection, none of which DuckDB reads in
     place (its mongo extension has no 2.0.1 build). The Elasticsearch reviews are read live through
-    their built-in code source (REQ-2487), and the parameterized search (reviews_matching) has no whole to copy: none
-    of them is built ahead."""
+    their built-in code source (REQ-2487), and the parameterized search (reviews_matching) has no
+    whole to copy: neither is built ahead."""
     from provisa.api.demo_templates import replicated_tables
     from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_bundles import store_namespaces
