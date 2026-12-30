@@ -38,8 +38,9 @@ ROLE = "exporter"
 MASK = "***"
 _MB = 1024 * 1024
 #: What the engine that holds the copy may take before it spills (engine.duckdb_memory_limit).
-#: DuckDB sorts on a thread per core and refuses a sort it has too little memory a thread for:
-#: 10,000,000 rows were sorted at 85 MB a thread and refused at 64 MB (measured 2026-12-30).
+#: DuckDB sorts on a thread per core and refuses a sort it has too little memory for: measured
+#: 2026-12-30 over 10,000,000 rows, 2 threads sorted in 256 MB, 4 in 512 MB and 12 in 1024 MB;
+#: 4 were refused 256 MB, 12 were refused 768 MB and one was refused 128 MB.
 DUCKDB_LIMIT = 96 * _MB * (os.cpu_count() or 1)
 
 #: One client's read: (the server's Flight port, the statement, called with each batch).
@@ -53,8 +54,10 @@ class Export:
     rows: int
     answer_bytes: int
     held_before: int
-    peak_growth: int
+    peak: int
     first_row_s: float
+    #: The same rows read from PostgreSQL itself: the time to its first (None for the copy).
+    database_first_row_s: float | None
     total_s: float
     route: str
     audited_rows: int
@@ -254,6 +257,32 @@ def _spilled_by_postgres(boot: WorkerBoot) -> int:
         engine.dispose()
 
 
+def _database_first_row(boot: WorkerBoot) -> float:
+    engine = sa.create_engine(boot.url)
+    rows = sa.text(
+        "SELECT id, code, email, pad FROM public.items WHERE region <> 'closed' ORDER BY code"
+    )
+    try:
+        with engine.connect().execution_options(stream_results=True) as conn:
+            started = time.monotonic()
+            conn.execute(rows).fetchone()
+            return time.monotonic() - started
+    finally:
+        engine.dispose()
+
+
+def _scans(boot: WorkerBoot) -> int:
+    """How many times the table has been read whole in PostgreSQL."""
+    engine = sa.create_engine(boot.url)
+    try:
+        with engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT seq_scan FROM pg_stat_user_tables WHERE relname = 'items'")
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+
 def flight_read(boot: WorkerBoot, cypher: str, take: Callable[[pa.RecordBatch], None]) -> None:
     """Cypher over Arrow Flight, each batch dropped once taken."""
     import pyarrow.flight as flight
@@ -283,8 +312,16 @@ def export(
         boot.wait_all_ready(timeout=300)
         label = _label(boot)
         fields = "n.id AS id, n.code AS k, n.email AS email, n.pad AS pad"
-        # The model, the plan and (copied) the copy are there before anything is measured.
-        read(boot, f"MATCH (n:{label}) WHERE n.id < 5 RETURN {fields}", lambda _b: None)
+        few = f"MATCH (n:{label}) WHERE n.id < 5 RETURN {fields}"
+        # The copy is landed by one server and exported by the next: what landing it left in a
+        # process is not in what the export is measured from.
+        read(boot, few, lambda _b: None)
+        boot.stop()
+        time.sleep(2)  # PostgreSQL counts a session's scans within a second of its end
+        scans = _scans(boot)
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        read(boot, few, lambda _b: None)
         spilled_before = _spilled_by_postgres(boot)
         seen = _InOrder()
         with _Held(boot, limit) as held:
@@ -301,18 +338,23 @@ def export(
             total = time.monotonic() - started
         open_ids = rows * (rows + 1) // 2 - 10 * (rows // 10) * (rows // 10 + 1) // 2
         assert (seen.rows, seen.id_sum) == (rows - rows // 10, open_ids)
+        # Read before PostgreSQL sorts the same rows for its own first-row time.
+        spilled = held.spilled if copied else _spilled_by_postgres(boot) > spilled_before
+        if copied:
+            assert _scans(boot) == scans, "the copy was landed again, or PostgreSQL was read"
         route, audited = _audited(boot)
         assert seen.first_at is not None
         return Export(
             rows=seen.rows,
             answer_bytes=seen.bytes,
             held_before=held.before,
-            peak_growth=held.peak - held.before,
+            peak=held.peak,
             first_row_s=seen.first_at - started,
+            database_first_row_s=None if copied else _database_first_row(boot),
             total_s=total,
             route=route,
             audited_rows=audited,
-            spilled=held.spilled if copied else _spilled_by_postgres(boot) > spilled_before,
+            spilled=spilled,
         )
     finally:
         boot.cleanup()

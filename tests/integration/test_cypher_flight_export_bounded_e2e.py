@@ -28,8 +28,9 @@ pytestmark = [pytest.mark.integration]
 
 _PG = (os.environ.get("PG_HOST", "localhost"), int(os.environ.get("PG_PORT", "5432")))
 _MB = 1024 * 1024
-_ROWS = 400_000
-_WIDTH = 1280  # bytes a row: the smaller size is already more than the engine may hold
+_WIDTH = 1280  # bytes a row
+#: The smaller size is already more than the engine of the copy may hold, so it spills too.
+_ROWS = 4 * DUCKDB_LIMIT // (3 * _WIDTH)
 #: What the server may hold over what it held before the export, its engine's own cap aside.
 _LIMIT = 320 * _MB
 #: How far the peaks of the two sizes may stand apart: an allocator's slack, not the rows.
@@ -52,7 +53,7 @@ def test_a_sorted_export_is_held_to_a_memory_limit_whatever_its_size(copied, rou
     assert large.answer_bytes > 2 * (_LIMIT + DUCKDB_LIMIT * copied), (
         "the limit is not below the size of the answer"
     )
-    assert large.peak_growth - small.peak_growth < _MARGIN, (
-        f"{small.peak_growth // _MB} MB held for {small.rows} rows, "
-        f"{large.peak_growth // _MB} MB for {large.rows}"
+    assert large.peak - small.peak < _MARGIN, (
+        f"{small.peak // _MB} MB held for {small.rows} rows, "
+        f"{large.peak // _MB} MB for {large.rows}"
     )
