@@ -131,6 +131,9 @@ def test_names_are_quoted_as_cypher_quotes_them():
         ("2024-01-15 08:30:00", "timestamp", 'localdatetime("2024-01-15T08:30:00")'),
         ("2024-01-15T08:30Z", "timestamptz", 'datetime("2024-01-15T08:30Z")'),
         ("P1Y2M", "interval", 'duration("P1Y2M")'),
+        # As the engine spells one within a node's properties.
+        ("01:30:00", "interval", 'duration("PT1H30M")'),
+        ("1 year 2 mons -3 days 00:00:01.5", "interval", 'duration("P1Y2M-3DT1.5S")'),
         ({"srid": 7203, "x": 1, "y": 2.5}, None, "point({srid: 7203, x: 1.0, y: 2.5})"),
         (["a", "b"], None, '["a", "b"]'),
         ([], None, "[]"),
@@ -159,7 +162,7 @@ def test_a_value_is_written_as_the_type_neo4j_has_for_it(value, data_type, text)
         ("12.50", "numeric(10,2)", '"12.50"', "a decimal's exact digits"),
         ("infinity", "timestamptz", '"infinity"', "no datetime Neo4j can hold"),
         ("2024-02-30", "date", '"2024-02-30"', "no date Neo4j can hold"),
-        ("1 day", "interval", '"1 day"', "no duration Neo4j can hold"),
+        ("a while", "interval", '"a while"', "no duration Neo4j can hold"),
     ],
 )
 def test_a_value_neo4j_has_no_type_for_is_its_text_and_says_why(value, data_type, text, reason):

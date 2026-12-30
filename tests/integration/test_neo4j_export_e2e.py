@@ -313,11 +313,18 @@ async def test_a_value_has_the_type_neo4j_has_for_it(server, graph):
         "MATCH (n:ExportShops) RETURN toString(n.opened), "
         "n.seen = localdatetime('2024-05-06T07:08:09.5'), n.name, n.folder"
     )[0][0] == ["2020-02-29", True, 'Ann\'s; "best"', _PATH]
+    # What the session's values were read as and written as, beside what they are held as.
+    script = _post(server, "/data/neo4j-export/script", graph)["script"]
+    stops = [n for n in graph["nodes"] if n["label"] == "ExportStop"]
+    written = [line for line in script.splitlines() if "ExportStop" in line]
     assert _neo4j(
         "MATCH (n:ExportStop {name: 'North'}) "
         "RETURN valueType(n.days), valueType(n.wait), n.at = datetime('2024-03-01T08:00:00Z')"
         " OR n.at = datetime('2024-03-01T10:00:00+02:00')"
-    )[0][0] == ["LIST<DATE NOT NULL> NOT NULL", "DURATION NOT NULL", True]
+    )[0][0] == ["LIST<DATE NOT NULL> NOT NULL", "DURATION NOT NULL", True], (stops, written)
+    assert _neo4j("MATCH ()-[r:EXPORT_LEG]->() RETURN DISTINCT valueType(r.on)") == [
+        [["DATE NOT NULL"]]
+    ]
     (kept,) = answer["kept_as_text"]
     assert (kept["on"].split(":")[-1], kept["property"], kept["reason"]) == (
         "ExportShops",

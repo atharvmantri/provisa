@@ -35,9 +35,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from provisa.core.ir_types import interval_parts
 from provisa.graph_analytics.projection import quoted
 from provisa.gql import temporal
 from provisa.gql.translator_types import CypherTranslateError
+from provisa.pgwire.cast_types import interval_of_text
 
 #: A property's registered type, by its name.
 Types = Mapping[str, str]
@@ -189,14 +191,25 @@ def _text(value: str) -> str:
     return parts[0] if len(parts) == 1 else f"({' + '.join(parts)})"
 
 
+def _duration(text: str) -> tuple[int, int, int] | None:
+    """The months, days and microseconds of a duration an answer spells: ISO-8601 where it is a
+    value of its own, the engine's interval text (``1 day 01:30:00``) within a node's or a
+    relationship's properties; None where it is neither."""
+    try:
+        return temporal.duration_of_text(text)
+    except CypherTranslateError:
+        pass  # not ISO-8601: read as the engine's text below
+    try:
+        return interval_parts(interval_of_text(text))
+    except ValueError:
+        return None
+
+
 def _temporal(kind: str, text: str) -> str | None:
     """``text`` as Neo4j's ``kind``; None where it is not one Neo4j holds (``infinity``)."""
     if kind == temporal.DURATION:
-        try:
-            temporal.duration_of_text(text)
-        except CypherTranslateError:
-            return None
-        return f"duration({_text(text)})"
+        parts = _duration(text)
+        return None if parts is None else f"duration({_text(temporal.iso_duration(*parts))})"
     found = _SPELLED[kind].fullmatch(text)
     if found is None:
         return None
