@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "Los identificadores de organización que empiezan por {{prefix}} están reservados para los sandboxes de demostración.",
       "no_suspension": "No existe esa suspensión en esta organización",
       "suspension_target": "Indique exactamente una suspensión que levantar: un token o una persona",
-      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod."
+      "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod.",
+      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella."
     },
     "platform": {
       "control_plane_role_required": "Se requiere un administrador de la plataforma.",
@@ -611,7 +612,6 @@
       "domain_stewards_saved": "Stewards del dominio '{{domain}}' guardados",
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
       "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
-      "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
       "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
       "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "La relación '{{relationship}}' se une por una columna no registrada en la tabla '{{table}}': {{columns}}. Registre primero la columna en la tabla.",
@@ -633,6 +633,9 @@
       "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
       "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
       "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente",
+      "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia",
+      "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee",
+      "view_calls_agent": "No guardado: la vista {{view}} llama al agente {{agent}}, y una vista no llama a ningún agente. Pregunte al agente en la instrucción que lee la vista.",
       "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}"
     },
     "secrets": {
@@ -724,7 +727,8 @@
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
       "user_not_found": "No se encontró el usuario",
-      "username_taken": "El usuario '{{username}}' ya existe"
+      "username_taken": "El usuario '{{username}}' ya existe",
+      "account_beyond_org": "Esta cuenta también pertenece a otra organización o tiene un derecho de plataforma. Solo la propia persona o un administrador de la plataforma puede cambiarla; usted puede quitarla de su organización."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -899,7 +903,7 @@
         "tag_wrong_kind": "Este término lleva etiquetas ({{tags}}) que solo una propiedad pasa a sus columnas; es un {{role}}.",
         "retirement_blocked": "Este término debía retirarse el {{retire_on}} pero todavía tiene datos. Retírelo con un sucesor que los reciba.",
         "no_data": "Este concepto en borrador no está conectado a ningún término que contenga datos.",
-        "approved_not_grounded": "Este término está aprobado pero no llega a ningún dato, por lo que ningún agente lo ve.",
+        "approved_not_grounded": "Este término está aprobado pero no llega a ningún dato, por lo que la IA no lo ve.",
         "path_pending": "Anclado · ruta pendiente de aprobación: solo llega a los datos a través de términos aún no aprobados.",
         "path_pending_approve": "Anclado · ruta pendiente de aprobación: aprobar {{approve}} lo ancla.",
         "antonym_value": "Su antónimo {{antonym}} está vinculado a {{column}} = '{{antonym_value}}'. La columna contiene exactamente {{values}} y ningún nulo en {{rows}} filas, así que este término puede ser {{column}} = '{{value}}'.",
@@ -1154,7 +1158,10 @@
       "library_grounding_only": "El término {{term}} solo está anclado en tablas de biblioteca ({{tables}}): no contienen registros de él, por lo que no puede ser una entidad. Primero ánclelo a una tabla que contenga sus registros.",
       "mdm_mapping_missing_column": "{{table}} no puede ser una asignación de MDM: no tiene la columna {{missing}}. La tabla canónica de crosswalk de MDM tiene las columnas {{columns}}.",
       "mdm_mapping_parameterized": "{{table}} no puede ser una asignación de MDM: para leerla hay que indicar {{parameters}}.",
-      "mdm_mapping_withdrawn": "{{table}} está marcada como asignación de MDM y está retirada. Restáurela o quite la marca."
+      "mdm_mapping_withdrawn": "{{table}} está marcada como asignación de MDM y está retirada. Restáurela o quite la marca.",
+      "unknown_text_type": "{{type}} no es un tipo de nombre encontrado en el texto.",
+      "text_type_keyed": "La entidad {{entity}} tiene clave: solo su fuente autorizada le añade filas.",
+      "text_type_taken": "Los nombres de tipo {{type}} encontrados en el texto ya son registros de la entidad {{entity}}."
     },
     "channel": {
       "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",
@@ -1202,6 +1209,10 @@
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
       "no_chat_page": "El agente {{name}} no tiene página de chat",
+      "approval_empty": "Diga con sus propias palabras lo que puede hacer sin preguntar",
+      "no_question": "Aquí no hay ninguna pregunta suya pendiente como esa",
+      "question_names_no_change": "Esta pregunta no pide ningún cambio",
+      "question_withheld": "Lo que plantea esta pregunta no se muestra a su rol, así que no puede hacerse desde aquí",
       "site_not_listed": "El agente {{name}} no se puede insertar en {{site}}: sus propietarios indican los sitios en los que se puede insertar",
       "name_taken": "No se guardó: {{reason}}",
       "no_page": "El agente {{name}} no tiene página: se llama como un comando",
@@ -1214,7 +1225,8 @@
       "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
       "value_refused": "Se rechazó un valor de la página: {{reason}}",
       "widget_refused": "Se denegaron los datos de este widget: {{reason}}",
-      "plan_not_fixed": "El plan no se puede fijar: {{reason}}"
+      "plan_not_fixed": "El plan no se puede fijar: {{reason}}",
+      "command_outside_domains": "No se guardó: el comando {{command}} está en el dominio {{domain}}, que no es uno de los dominios del agente. Añada {{domain}} en Otros dominios o quite el comando."
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",
@@ -1243,7 +1255,12 @@
       "entity_closed": "La entidad {{entity}} está cerrada: solo sus fuentes autorizadas le añaden filas.",
       "name_never_matches": "{{name}} nunca puede coincidir con la entidad {{entity}}: lo impiden sus reglas de nombres o sus nombres excluidos.",
       "alias_of_no_row": "{{name}} no es una fila propia de {{entity}}, por lo que ningún nombre puede ser un alias suyo.",
-      "alias_of_other_type": "Solo un nombre de {{entity}} puede ser alias de una de sus filas."
+      "alias_of_other_type": "Solo un nombre de {{entity}} puede ser alias de una de sus filas.",
+      "type_ignored": "Los nombres de tipo {{type}} se ignoran. Ponga antes el tipo en Añadir o Revisar.",
+      "type_undecided": "Ya existe un término llamado {{type}}. Elija antes la entidad para este tipo.",
+      "term_not_offered": "Ningún término en servicio que pueda elegir se llama {{type}}.",
+      "separate_taken": "Ya existe un término llamado {{name}}.",
+      "bad_choice": "Elija un término existente, o uno aparte, para un tipo de nombre encontrado en el texto."
     }
   }
 }

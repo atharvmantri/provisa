@@ -25,7 +25,9 @@ A launcher, run as ``python -m provisa.codesource.linux_sandbox``, restricts its
 
 A code source's build (``go build``, ``cargo build``, a reader of its declarations) runs under the
 same launcher with ``--write`` for its own directory, which it may write, and no port at all: its
-modules are fetched before it starts (provisa/codesource/sandbox.py, ``sandboxed_build``).
+modules are fetched before it starts (provisa/codesource/sandbox.py, ``sandboxed_build``). A Python
+or Node dependency install, whose fetch is the install, is given the install proxy's port alone
+(``sandboxed_install``).
 
 Both need no privilege, user namespace or capability, so they hold under Docker's default seccomp
 profile and Kubernetes' RuntimeDefault. A kernel or a runtime that does not give them is refused

@@ -157,6 +157,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "components/graph/useSparqlExplorer.ts": ["askTriples"],
   // A translated query.
   "components/graph3d/ontologyCypher.ts": ["cypherAsSparql"],
+  // Counts that a demo visit ran a query (REQ-2006).
+  "lib/demoVisit.ts": ["noteQueryRun"],
   // Wakes the engine.
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.

@@ -337,7 +337,8 @@
       "org_id_sandbox_prefix": "{{prefix}} で始まる組織 ID はデモサンドボックス用に予約されています。",
       "no_suspension": "この組織にそのような停止はありません",
       "suspension_target": "解除する停止を 1 つだけ指定してください: トークンまたはユーザー",
-      "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたものです。組織を変更するには prod 用に発行されたトークンが必要です。"
+      "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたものです。組織を変更するには prod 用に発行されたトークンが必要です。",
+      "member_by_invitation": "ここで選択できるのは組織のメンバーのみです。先にその人を組織に招待してください。"
     },
     "platform": {
       "control_plane_role_required": "プラットフォーム管理者が必要です。",
@@ -611,7 +612,6 @@
       "domain_stewards_saved": "ドメイン '{{domain}}' のスチュワードを保存しました",
       "table_has_dependents": "テーブル '{{name}}' はまだ他のオブジェクトから読み取られているか参照されています。先にそれらを廃止するか変更してください",
       "file_types_differ": "パターン {{glob}} は複数の種類のファイルに一致します（{{types}}）。1 つのテーブルのファイルはすべて同じ種類でなければなりません。",
-      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。",
       "table_not_in_graphql": "{{table}} はどのロールのコンパイル済み GraphQL スキーマにも公開されていません",
       "table_not_in_cypher": "{{table}} はコンパイル済み Cypher グラフスキーマに公開されていません",
       "relationship_column_not_registered": "リレーションシップ「{{relationship}}」は、テーブル「{{table}}」に登録されていない列で結合しています: {{columns}}。先にテーブルに列を登録してください。",
@@ -633,6 +633,9 @@
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
       "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
+      "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します",
+      "trigger_table_unread": "トリガー {{trigger}}: {{table}} に設定されていますが、あなたのロール {{role}} はこのテーブルを読み取りません。エージェントのトリガーはあなたとして動作するため、あなたが読み取るテーブルに設定します",
+      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。",
       "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}"
     },
     "secrets": {
@@ -724,7 +727,8 @@
       "no_fields_to_update": "更新するフィールドがありません",
       "self_role_change": "ユーザーは自分自身のロールを変更できません。別の管理者に依頼してください。",
       "user_not_found": "ユーザーが見つかりません",
-      "username_taken": "ユーザー '{{username}}' はすでに存在します"
+      "username_taken": "ユーザー '{{username}}' はすでに存在します",
+      "account_beyond_org": "このアカウントは別の組織にも所属しているか、プラットフォーム権限を保持しています。変更できるのは本人またはプラットフォーム管理者のみです。ご自身の組織から削除することはできます。"
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -899,7 +903,7 @@
         "tag_wrong_kind": "この用語には、プロパティだけが列に渡すタグ（{{tags}}）が付いています。この用語は {{role}} です。",
         "retirement_blocked": "この用語は {{retire_on}} に廃止される予定でしたが、まだデータを持っています。データを引き継ぐ後継を指定して廃止してください。",
         "no_data": "この下書きの概念は、データを持つどの用語にもつながっていません。",
-        "approved_not_grounded": "この用語は承認済みですがデータに到達しないため、どのエージェントにも見えません。",
+        "approved_not_grounded": "この用語は承認済みですがデータに到達しないため、AI には見えません。",
         "path_pending": "紐付け済み · 経路が承認待ち: まだ承認されていない用語を通じてのみデータに到達します。",
         "path_pending_approve": "紐付け済み · 経路が承認待ち: {{approve}} を承認すると紐付け済みになります。",
         "antonym_value": "反意語 {{antonym}} は {{column}} = '{{antonym_value}}' にバインドされています。この列は {{rows}} 行にわたって {{values}} のみを持ち、null はありません。そのため、この用語は {{column}} = '{{value}}' である可能性があります。",
@@ -1154,7 +1158,10 @@
       "library_grounding_only": "用語 {{term}} はライブラリテーブル ({{tables}}) にのみ関連付けられています。これらにはこの用語のレコードがないため、エンティティにできません。先にレコードを含むテーブルに関連付けてください。",
       "mdm_mapping_missing_column": "{{table}} は MDM マッピングにできません。列 {{missing}} がありません。正規 MDM クロスウォークテーブルの列は {{columns}} です。",
       "mdm_mapping_parameterized": "{{table}} は MDM マッピングにできません。読み取りに {{parameters}} の指定が必要です。",
-      "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。"
+      "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。",
+      "unknown_text_type": "{{type}} はテキストから検出される名前のタイプではありません。",
+      "text_type_keyed": "エンティティ {{entity}} にはキーがあります。行を追加できるのは信頼できるソースだけです。",
+      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
@@ -1202,6 +1209,10 @@
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
       "no_chat_page": "エージェント {{name}} にはチャットページがありません",
+      "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
+      "no_question": "そのような回答待ちの質問はここにありません",
+      "question_names_no_change": "この質問は変更を求めていません",
+      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません",
       "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します",
       "name_taken": "保存されませんでした: {{reason}}",
       "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
@@ -1214,7 +1225,8 @@
       "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
       "value_refused": "ページの値が拒否されました: {{reason}}",
       "widget_refused": "このウィジェットのデータは拒否されました: {{reason}}",
-      "plan_not_fixed": "プランを固定できません: {{reason}}"
+      "plan_not_fixed": "プランを固定できません: {{reason}}",
+      "command_outside_domains": "保存されませんでした。コマンド {{command}} はドメイン {{domain}} にあり、これはエージェントのドメインに含まれていません。「その他のドメイン」に {{domain}} を追加するか、コマンドを外してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",
@@ -1243,7 +1255,12 @@
       "entity_closed": "エンティティ {{entity}} は閉じています。行を追加できるのは信頼できるソースだけです。",
       "name_never_matches": "{{name}} はエンティティ {{entity}} に一致することがありません。名前ルールまたは除外された名前によるものです。",
       "alias_of_no_row": "{{name}} は {{entity}} の独立した行ではないため、その別名にすることはできません。",
-      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。"
+      "alias_of_other_type": "エンティティ {{entity}} の行の別名にできるのは、同じエンティティの名前だけです。",
+      "type_ignored": "{{type}} タイプの名前は無視されています。先にタイプを「追加」または「レビュー」に設定してください。",
+      "type_undecided": "{{type}} という用語が既に存在します。先にこのタイプのエンティティを選択してください。",
+      "term_not_offered": "選択できる有効な用語に {{type}} という名前のものはありません。",
+      "separate_taken": "{{name}} という用語が既に存在します。",
+      "bad_choice": "テキストから検出された名前のタイプには、既存の用語または別の用語を選択してください。"
     }
   }
 }

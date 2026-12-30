@@ -79,13 +79,17 @@ export function LaneStage({
   );
   // REQ-2459 (amended 2026-12-24): the tables, and their columns, by what they are to the entity.
   const sectionTitle = useCallback(
-    (s: Section) =>
-      t(
-        s === "reference" && diagram.entities > 1
+    (s: Section) => {
+      const { entities } = diagram;
+      if (s === "source" && entities.length === 1)
+        return t("graph3d.section_sourceOf", { entity: entities[0] });
+      return t(
+        s === "reference" && entities.length > 1
           ? "graph3d.section_referenceMany"
           : `graph3d.section_${s}`,
-      ),
-    [t, diagram.entities],
+      );
+    },
+    [t, diagram],
   );
   const lanes = useMemo<LanesOptions>(
     () => ({

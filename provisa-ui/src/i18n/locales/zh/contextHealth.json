@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "术语",
-    "termsAgentVisible": "智能体可见",
+    "termsAgentVisible": "AI 可见",
     "termsFromData": "已批准，可到达数据",
     "termsNoData": "已批准，未到达任何数据",
     "termsDrafts": "审核中的草稿",

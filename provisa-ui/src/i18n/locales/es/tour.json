@@ -130,7 +130,7 @@
       },
       "step12": {
         "title": "MCP (7 de 9 superficies)",
-        "description": "🤖 La séptima superficie permite que un agente <strong>razone con tus datos</strong>. Utiliza esas mismas herramientas gobernadas (buscar en el catálogo, describir tablas, ejecutar SQL, seguir relaciones) y las <em>encadena</em> para responder preguntas que ninguna consulta aislada podría resolver, con cada llamada sujeta a la gobernanza de <strong>tu</strong> rol.<p>🔌 El mismo <strong>servidor MCP</strong> se conecta a Claude Desktop, Claude Code o cualquier cliente MCP, para que los agentes exploren y razonen sobre tu modelo de forma gobernada.</p><p>🔑 Usa tu propia clave de LLM; este intercambio es un ejemplo preconfigurado.</p><p>Dos más leen los mismos datos gobernados desde Python. →</p>"
+        "description": "🤖 La séptima superficie permite que la IA <strong>razone con tus datos</strong>. Utiliza esas mismas herramientas gobernadas (buscar en el catálogo, describir tablas, ejecutar SQL, seguir relaciones) y las <em>encadena</em> para responder preguntas que ninguna consulta aislada podría resolver, con cada llamada sujeta a la gobernanza de <strong>tu</strong> rol.<p>🔌 El mismo <strong>servidor MCP</strong> se conecta a Claude Desktop, Claude Code o cualquier cliente MCP, para que los clientes de IA exploren y razonen sobre tu modelo de forma gobernada.</p><p>🔑 Usa tu propia clave de LLM; este intercambio es un ejemplo preconfigurado.</p><p>Dos más leen los mismos datos gobernados desde Python. →</p>"
       },
       "stepPython": {
         "title": "Python (8 de 9 superficies)",
@@ -242,7 +242,7 @@
       },
       "step20": {
         "title": "Construye tu pipeline de entrega",
-        "description": "🔧 Componga aquí mismo todo su pipeline de entrega, sin herramienta ETL aparte:<ul><li>👁️ <strong>Vistas</strong>: sobre cualquier tabla, efímeras o materializadas, y vistas sobre vistas.</li><li>⚡ <strong>Comandos</strong>: operaciones gobernadas y tipadas (un servicio HTTP, un modelo de Python, un procedimiento almacenado) que sirven como paso dentro de su pipeline <em>y</em> como API a la que llaman las aplicaciones y agentes posteriores para actuar sobre sus datos, desde todas las superficies, gobernadas y trazadas.</li><li>⭐ <strong>Entidades y hechos</strong>: declare una dimensión o un hecho una vez y Provisa genera el almacén de datos, neutral en metodología: 3FN (Inmon), esquema en estrella (Kimball) o Data Vault.</li><li>📏 <strong>Métricas</strong>: definiciones de agregados gobernadas (&laquo;ingresos netos&raquo;) con la granularidad vinculada en el momento de la consulta. Defínalas una vez y todas las superficies (SQL, GraphQL, agentes de IA) calculan el mismo número, y las vistas construidas sobre una métrica se regeneran cuando cambia su definición.</li></ul>"
+        "description": "🔧 Componga aquí mismo todo su pipeline de entrega, sin herramienta ETL aparte:<ul><li>👁️ <strong>Vistas</strong>: sobre cualquier tabla, efímeras o materializadas, y vistas sobre vistas.</li><li>⚡ <strong>Comandos</strong>: operaciones gobernadas y tipadas (un servicio HTTP, un modelo de Python, un procedimiento almacenado) que sirven como paso dentro de su pipeline <em>y</em> como API a la que llaman las aplicaciones posteriores y los clientes de IA para actuar sobre sus datos, desde todas las superficies, gobernadas y trazadas.</li><li>⭐ <strong>Entidades y hechos</strong>: declare una dimensión o un hecho una vez y Provisa genera el almacén de datos, neutral en metodología: 3FN (Inmon), esquema en estrella (Kimball) o Data Vault.</li><li>📏 <strong>Métricas</strong>: definiciones de agregados gobernadas (&laquo;ingresos netos&raquo;) con la granularidad vinculada en el momento de la consulta. Defínalas una vez y todas las superficies (SQL, GraphQL, clientes de IA) calculan el mismo número, y las vistas construidas sobre una métrica se regeneran cuando cambia su definición.</li></ul>"
       },
       "step21": {
         "title": "Materializa en un almacén en vivo",
@@ -305,8 +305,8 @@
         "description": "📤 <strong>Publíquelo donde su organización ya mira.</strong> Salen las entradas de catálogo (tablas, columnas, dominios, responsables, relaciones aprobadas), los productos de datos y el linaje a nivel de columna, y cada destino recibe lo que admite: <strong>DataHub, OpenMetadata, Collibra, {{atlan}} y Apache Atlas</strong> como catálogos, <strong>Snowflake Horizon</strong> y <strong>BigQuery Dataplex</strong> como listados de productos de datos, y el linaje mediante <strong>OpenLineage</strong>.<p>Cada entrada de la página Sincronización indica su dirección: <strong>Exportar</strong> envía a la herramienta, <strong>Importar</strong> trae a Provisa los cambios de la herramienta, o ambas.</p>"
       },
       "stepRelsAgents": {
-        "title": "Relaciones y agentes de IA",
-        "description": "🤖 El modelo y sus relaciones están disponibles para los agentes de IA (Polly y los agentes que se conectan por MCP), y determinan las consultas que escriben esos agentes.<p>Un agente se ejecuta con un rol, así que se le aplica la misma regla que a una persona. Una consulta que une fuera de las relaciones registradas <strong>falla</strong>.</p><p>Para que un agente descubra relaciones, conceda a su rol el derecho <code>ignore_relationships</code>; para mantenerlo dentro de unos límites, deje el rol sin él. Es la misma concesión deliberada que para una identidad de confianza (nunca se respeta en modo de alta seguridad).</p>"
+        "title": "Relaciones e IA",
+        "description": "🤖 El modelo y sus relaciones están disponibles para la IA (Polly y los clientes de IA que se conectan por MCP), y determinan las consultas que esta escribe.<p>La IA se ejecuta con un rol, así que se le aplica la misma regla que a una persona. Una consulta que une fuera de las relaciones registradas <strong>falla</strong>.</p><p>Para que un cliente de IA descubra relaciones, conceda a su rol el derecho <code>ignore_relationships</code>; para mantenerlo dentro de unos límites, deje el rol sin él. Es la misma concesión deliberada que para una identidad de confianza (nunca se respeta en modo de alta seguridad).</p>"
       },
       "weblogsSources": {
         "title": "De qué trata esta demo",
@@ -1648,7 +1648,7 @@
       },
       "bankingScenario": {
         "title": "Informes de cierre, con el libro mayor en su sitio",
-        "description": "Un banco informa de sus totales al cierre de las 18:00 de cada día hábil y reexpresa un día pasado cuando llega una corrección más tarde. La forma habitual copia primero el libro mayor en el almacén de datos, y esta demo no lo hace. Durante el recorrido, fíjese en lo que cuesta calcular los informes, cuántos datos contiene y debe gobernar el almacén, si el panel, el BI y un agente dan la misma respuesta y lo que cuesta cambiar la decisión más adelante."
+        "description": "Un banco informa de sus totales al cierre de las 18:00 de cada día hábil y reexpresa un día pasado cuando llega una corrección más tarde. La forma habitual copia primero el libro mayor en el almacén de datos, y esta demo no lo hace. Durante el recorrido, fíjese en lo que cuesta calcular los informes, cuántos datos contiene y debe gobernar el almacén, si el panel, el BI y un cliente de IA dan la misma respuesta y lo que cuesta cambiar la decisión más adelante."
       },
       "bankingJoin": {
         "title": "De un total a sus asientos",
@@ -1656,7 +1656,7 @@
       },
       "bankingRecap": {
         "title": "Lo que ha visto",
-        "description": "Los totales de cierre del día se calcularon en el libro mayor, y el almacén de datos solo pagó por lo que conserva. El almacén contiene totales y nunca asientos, así que no hay una segunda copia del libro mayor que gobernar. El panel, el BI y el agente leyeron una única relación declarada y dieron las mismas cifras. Si mantener el libro mayor en su sitio resulta un error, un cambio de ubicación de dos líneas lo traslada sin que cambie nada de lo que lo lee."
+        "description": "Los totales de cierre del día se calcularon en el libro mayor, y el almacén de datos solo pagó por lo que conserva. El almacén contiene totales y nunca asientos, así que no hay una segunda copia del libro mayor que gobernar. El panel, el BI y Polly leyeron una única relación declarada y dieron las mismas cifras. Si mantener el libro mayor en su sitio resulta un error, un cambio de ubicación de dos líneas lo traslada sin que cambie nada de lo que lo lee."
       },
       "bankingLedger": {
         "title": "El libro mayor se queda en casa",
@@ -1699,12 +1699,12 @@
         "description": "Los asientos corporativos en GBP de Londres del 1 de octubre, leídos en vivo del libro mayor. El pago retirado aparece en su última versión, anulado. Su contraparte queda oculta, como todas, y un asiento en una cuenta de empleado no aparecería. Las reglas del libro mayor se aplican al desglose dondequiera que se lea."
       },
       "bankingAgent": {
-        "title": "La respuesta del agente",
-        "description": "Un agente conectado por MCP lee el mismo modelo. Polly responde a esta pregunta con los mismos totales de cierre que leen el panel y el BI, así que nombra la misma sucursal."
+        "title": "La respuesta de Polly",
+        "description": "Un cliente de IA conectado por MCP lee el mismo modelo. Polly responde a esta pregunta con los mismos totales de cierre que leen el panel y el BI, así que nombra la misma sucursal."
       },
       "bankingChange": {
         "title": "Cambiar de idea cuesta dos líneas",
-        "description": "Suponga que los volúmenes superan el cómputo del libro mayor. Ponga la región de esta tabla en warehouse y su opción de réplica en Siempre, y el libro mayor se replica en el almacén de datos. Es un cambio de ubicación de dos líneas, y cada consulta, panel, vista de BI y agente responde como antes. Hecho a mano, el mismo traslado implica pipelines nuevos, una carga retroactiva, agregación y versionado reescritos, informes reapuntados y un segundo conjunto de reglas de acceso. Luego vienen las pruebas de conciliación, las comprobaciones de auditoría y linaje, la revisión de arquitectura y seguridad y un comité de cambios. Aquí el cambio es un diff revisado de dos líneas, y ese diff es lo que revisan las pruebas, la auditoría y la arquitectura."
+        "description": "Suponga que los volúmenes superan el cómputo del libro mayor. Ponga la región de esta tabla en warehouse y su opción de réplica en Siempre, y el libro mayor se replica en el almacén de datos. Es un cambio de ubicación de dos líneas, y cada consulta, panel, vista de BI y cliente de IA responde como antes. Hecho a mano, el mismo traslado implica pipelines nuevos, una carga retroactiva, agregación y versionado reescritos, informes reapuntados y un segundo conjunto de reglas de acceso. Luego vienen las pruebas de conciliación, las comprobaciones de auditoría y linaje, la revisión de arquitectura y seguridad y un comité de cambios. Aquí el cambio es un diff revisado de dos líneas, y ese diff es lo que revisan las pruebas, la auditoría y la arquitectura."
       },
       "bankingAsAdmin": {
         "title": "De nuevo como administrador",
@@ -1755,8 +1755,8 @@
         "description": "La cartera de préstamos de un banco ficticio y datos enlazados públicos de Wikidata, unidos por LEI en un modelo gobernado. Las cadenas de propiedad de Wikidata convierten muchos préstamos pequeños en unas pocas grandes exposiciones de grupo, y la respuesta se sirve en SQL, GraphQL y REST."
       },
       "agentdataScenario": {
-        "title": "Dale tus datos a un agente",
-        "description": "Un minorista quiere un agente de IA sobre sus datos de pedidos, limitado a lo que puede ver la persona para la que actúa. El agente llega a los datos por el servidor MCP de Provisa. El explorador MCP, a continuación, muestra exactamente lo que ve un agente externo así. Polly, en cambio, es el asistente para trabajar en el propio Provisa. Esta es la base de datos de pedidos del minorista, leída en vivo."
+        "title": "Dale tus datos a un cliente de IA",
+        "description": "Un minorista quiere un cliente de IA sobre sus datos de pedidos, limitado a lo que puede ver la persona para la que actúa. El cliente llega a los datos por el servidor MCP de Provisa. El explorador MCP, a continuación, muestra exactamente lo que ve un cliente externo así. Polly, en cambio, es el asistente para trabajar en el propio Provisa. Esta es la base de datos de pedidos del minorista, leída en vivo."
       },
       "agentdataCustomers": {
         "title": "Quién puede ver a qué clientes",
@@ -1764,27 +1764,27 @@
       },
       "agentdataSupportAsks": {
         "title": "La pregunta del agente de soporte",
-        "description": "El agente actúa con el rol del encabezado, ahora el agente de soporte del Oeste, así que cada llamada a herramienta que hace se ejecuta con ese rol. El agente encuentra las tablas, escribe SQL y lo ejecuta con herramientas MCP, que se muestran mientras se ejecutan. Solo vuelven los clientes del Oeste, y sus direcciones de correo llegan enmascaradas: es todo lo que se sirve al rol."
+        "description": "El asistente actúa con el rol del encabezado, ahora el agente de soporte del Oeste, así que cada llamada a herramienta que hace se ejecuta con ese rol. El asistente encuentra las tablas, escribe SQL y lo ejecuta con herramientas MCP, que se muestran mientras se ejecutan. Solo vuelven los clientes del Oeste, y sus direcciones de correo llegan enmascaradas: es todo lo que se sirve al rol."
       },
       "agentdataExplain": {
         "title": "Qué se ejecutó",
-        "description": "Al abrir la llamada run_sql del agente se ve la sentencia que envió y luego la que se ejecutó para su rol. Provisa añadió el filtro de filas del Oeste y la máscara de correo. El agente no escribió ninguno de los dos, y nunca se le informa de ellos."
+        "description": "Al abrir la llamada run_sql del asistente se ve la sentencia que envió y luego la que se ejecutó para su rol. Provisa añadió el filtro de filas del Oeste y la máscara de correo. El asistente no escribió ninguno de los dos, y nunca se le informa de ellos."
       },
       "agentdataOutOfReach": {
         "title": "Una pregunta fuera de alcance",
-        "description": "Preguntado por el importe de los pedidos de cada cliente, el agente no encuentra precios entre las tablas que puede leer su rol, y lo dice. No puede sortear el rol, porque las mismas reglas rigen en cada llamada a herramientas."
+        "description": "Preguntado por el importe de los pedidos de cada cliente, el asistente no encuentra precios entre las tablas que puede leer su rol, y lo dice. No puede sortear el rol, porque las mismas reglas rigen en cada llamada a herramientas."
       },
       "agentdataAnalystRole": {
         "title": "Ahora como analista de BI",
-        "description": "Siguiente cambia el encabezado al analista de BI. El agente es el mismo; el rol es otro."
+        "description": "Siguiente cambia el encabezado al analista de BI. El asistente es el mismo; el rol es otro."
       },
       "agentdataAnalystAsks": {
         "title": "La misma pregunta, otro rol",
-        "description": "Preguntado como el analista, vuelven todas las regiones, no hay ninguna columna de correo y la vista de ingresos está entre sus tablas. Tablas, filas y columnas distintas, del mismo agente y el mismo servidor."
+        "description": "Preguntado como el analista, vuelven todas las regiones, no hay ninguna columna de correo y la vista de ingresos está entre sus tablas. Tablas, filas y columnas distintas, del mismo asistente y el mismo servidor."
       },
       "agentdataConnect": {
-        "title": "Tu propio agente, el mismo servidor",
-        "description": "Este es el servidor que usó el agente del explorador. Pega esta configuración en Claude Desktop, o apunta cualquier cliente MCP a la URL, y tu propio agente obtiene las mismas herramientas gobernadas, sujetas a las mismas reglas."
+        "title": "Tu propio cliente de IA, el mismo servidor",
+        "description": "Este es el servidor que usó el asistente del explorador. Pega esta configuración en Claude Desktop, o apunta cualquier cliente MCP a la URL, y tu propio cliente de IA obtiene las mismas herramientas gobernadas, sujetas a las mismas reglas."
       },
       "auditScenario": {
         "title": "De qué trata esta demo",
@@ -2053,11 +2053,11 @@
       },
       "affirmationExplore": {
         "title": "La misma pregunta, en Explore",
-        "description": "El agente del explorador responde en vivo a través del servidor MCP de Provisa, con el rol de la cabecera, y puedes ver cada consulta que ejecuta."
+        "description": "El asistente del explorador responde en vivo a través del servidor MCP de Provisa, con el rol de la cabecera, y puedes ver cada consulta que ejecuta."
       },
       "affirmationExplain": {
         "title": "La consulta que ejecutó",
-        "description": "La sentencia que envió el agente, junto a la que Provisa ejecutó para el rol. El agente leyó las mismas vistas y tablas gobernadas que acabas de leer."
+        "description": "La sentencia que envió el asistente, junto a la que Provisa ejecutó para el rol. El asistente leyó las mismas vistas y tablas gobernadas que acabas de leer."
       },
       "affirmationRecap": {
         "title": "Lo que viste",
@@ -2326,15 +2326,15 @@
       },
       "banking": {
         "title": "Informes de cierre sin copiar el libro mayor",
-        "summary": "Los totales de cierre de un banco, generados en cada cierre directamente desde un libro mayor que nunca se copia al almacén de datos, leídos tal como se informaron y tal como se corrigieron después, con la misma respuesta por GraphQL, SQL y un agente."
+        "summary": "Los totales de cierre de un banco, generados en cada cierre directamente desde un libro mayor que nunca se copia al almacén de datos, leídos tal como se informaron y tal como se corrigieron después, con la misma respuesta por GraphQL, SQL y un cliente de IA."
       },
       "groupexposure": {
         "title": "Exposición por grupo a través de Wikidata",
         "summary": "¿Ante qué grupos empresariales supera un banco su límite de grandes exposiciones? Su cartera de préstamos, unida por el LEI del propietario de cada prestatario a las cadenas de organizaciones matrices de Wikidata mediante SPARQL, asigna cada prestatario a su grupo. El banco y sus prestatarios son ficticios; los grupos son reales."
       },
       "agentdata": {
-        "title": "Dale tus datos a un agente",
-        "summary": "¿Se le pueden dar a un agente de IA los datos de pedidos de un minorista y limitarlo a lo que su usuario puede ver? El explorador MCP muestra al agente como agente de soporte y como analista: otras filas y columnas, correos enmascarados y el SQL gobernado detrás de cada respuesta."
+        "title": "Dale tus datos a un cliente de IA",
+        "summary": "¿Se le pueden dar a un cliente de IA los datos de pedidos de un minorista y limitarlo a lo que su usuario puede ver? El explorador MCP muestra a su asistente como agente de soporte y como analista: otras filas y columnas, correos enmascarados y el SQL gobernado detrás de cada respuesta."
       },
       "audit": {
         "title": "Preparación para el Single Audit",

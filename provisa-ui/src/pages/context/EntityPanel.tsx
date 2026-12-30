@@ -76,6 +76,7 @@ import {
 } from "../../lib/servedNames";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 import { RecordsTab } from "./RecordsTab";
+import { GeneratedBadge, TextHandlingLink } from "./textSource";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
   never: "gray",
@@ -154,7 +155,12 @@ function ReverseForm({
         onCancel={onCancel}
         saving={saving}
         action={
-          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
+          <Button
+            data-changes="true"
+            onClick={save}
+            loading={saving}
+            data-testid="entity-reverse-submit"
+          >
             {t("entitiesPage.reverse")}
           </Button>
         }
@@ -461,6 +467,7 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
+                  data-changes="true"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}
@@ -520,7 +527,16 @@ export function EntityPanel({
                     </EntityLink>
                   ),
                 },
-                { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
+                {
+                  label: t("entitiesPage.definitionLabel"),
+                  value: entity.definition_generated ? (
+                    <>
+                      {entity.definition} <GeneratedBadge testId="entity-definition-generated" />
+                    </>
+                  ) : (
+                    (entity.definition ?? "")
+                  ),
+                },
                 {
                   label: t("entitiesPage.disclosureLabel"),
                   value: t(`entitiesPage.disclosure.${entity.disclosure}`),
@@ -553,9 +569,21 @@ export function EntityPanel({
         <Tabs.Panel value="sources" pt="sm">
           <PanelBody>
             <PanelSection title={t("graph3d.section_source")} data-testid="entity-groundings">
-              {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noGroundings")}
+              {entity.groundings.length === 0 &&
+                entity.hidden_groundings === 0 &&
+                entity.text_type === null && (
+                  <Text c="dimmed" fz="sm">
+                    {t("entitiesPage.noGroundings")}
+                  </Text>
+                )}
+              {/* REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): names found in text are a
+                  source. */}
+              {entity.text_type !== null && (
+                <Text fz="sm" data-testid="entity-text-source">
+                  {t("entitiesPage.textSourceOf", {
+                    type: t(`entityTextScan.type.${entity.text_type}`),
+                  })}{" "}
+                  <TextHandlingLink testId="entity-text-handling" />
                 </Text>
               )}
               {/* Maintainer request 2026-12-08: the sources first; every grounding that is not a source

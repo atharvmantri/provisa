@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin._platform_guard import _require_right, is_unsecured_user
 from provisa.api.admin.column_rules_router import rebuild_if, term_ref_ruled
 from provisa.api.admin.entities_router import _is_steward as _is_entity_steward
 from provisa.api.admin.entities_router import _servable as _entity_model_servable
@@ -41,6 +41,8 @@ from provisa.core.glossary import NARROWING_EDGE_TYPES, TERM_EDGE_MEANINGS
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import metric as metric_repo
 from provisa.entities.groundings import entity_of_term
+from provisa.entities.store import get_entity
+from provisa.entities.text.builtin import definition_generated
 from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
@@ -165,7 +167,7 @@ def _caller_id(request: Request) -> str | None:
     """The acting user id, or ``None`` when no authenticated identity resolved (dev / no-auth)."""
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _view_scope(request: Request, selected: "list[str] | None") -> frozenset[str] | None:
@@ -436,6 +438,11 @@ async def get_term(request: Request, term_id: int) -> dict:
         # REQ-2281 (amended 2026-12-01): the entity the term is (Open entity), and whether the
         # caller may make it one (Make an entity: table registration in the Entities domain).
         term["entity"] = await entity_of_term(_conn, term_id)
+        # REQ-2282 (amended 2026-12-27): its definition is the one generated for the names found in
+        # text it was made for, until a steward edits it.
+        term["definition_generated"] = term["entity"] is not None and definition_generated(
+            await get_entity(_conn, term["entity"])
+        )
         term["can_make_entity"] = _is_entity_steward(request)
         metrics = await metric_repo.list_all(_conn)
         # REQ-1387 (amended 2026-12-19): the metrics grounding the term, read for their rights.

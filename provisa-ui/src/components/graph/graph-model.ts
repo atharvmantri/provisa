@@ -466,6 +466,8 @@ export interface GraphStats {
   outDegree: number;
   degree: number;
   degreeCentrality: number;
+  /** The connected component the node is in; none for one the frame did not return. */
+  componentNo?: number;
   schema_L1?: string;
   schema_L2?: string;
   schema_L3?: string;
@@ -564,7 +566,7 @@ export type FrameStatement = Pick<
   | "sparqlPairing"
 > & { status: "done" | "error" };
 
-// The injected degree metrics are surfaced in the GRAPH STATS section — hide them from PROPERTIES so
+// The injected degree metrics and component number are surfaced in the GRAPH STATS section — hide them from PROPERTIES so
 // they don't appear twice (degreeCentrality was the visible duplicate).
 export const INJECTED_PROPS = new Set([
   "l1Cluster",
@@ -577,4 +579,5 @@ export const INJECTED_PROPS = new Set([
   "degOut",
   "degTotal",
   "degreeCentrality",
+  "componentNo",
 ]);

@@ -122,6 +122,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
   curatable: true,
   measured_by: [],
 };

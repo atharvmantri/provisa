@@ -59,6 +59,7 @@ from provisa.core.repositories.consequences import (
 from provisa.core.repositories.integrity import (
     Dependent,
     ObjectRef,
+    TableNames,
     refuse_view_calling_agent,
     remove_parts,
     rename_view,
@@ -572,7 +573,15 @@ async def upsert(
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
         if view_sql:
-            loop = await view_loop(conn, table.table_name, view_sql)
+            saved = TableNames.of(
+                {
+                    "table_name": table.table_name,
+                    "alias": table.alias,
+                    "domain_id": domain_policy.table_domain_id(table.domain_id, table.table_name),
+                    "schema_name": table.schema_name,
+                }
+            )
+            loop = await view_loop(conn, table.table_name, view_sql, saved)
             if loop:
                 raise ViewLoopRefused(loop)
             await refuse_view_calling_agent(conn, table.table_name, view_sql)  # REQ-2478
@@ -1042,7 +1051,14 @@ async def _upsert(
     # table row is written. Only that registration applies the model's tags; a sync never does.
     _registered_before = (
         await conn.execute_core(
-            select(registered_tables.c.id, registered_tables.c.computed_columns).where(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.computed_columns,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+                registered_tables.c.class_name,
+            ).where(
                 registered_tables.c.source_id == table.source_id,
                 registered_tables.c.schema_name == table.schema_name,
                 registered_tables.c.table_name == table.table_name,
@@ -1050,6 +1066,19 @@ async def _upsert(
         )
     ).first()
     _first_registration = _registered_before is None
+    # REQ-2141 (A SQL ALIAS IS NO CLASS): the first edit of its alias keeps the name the table had,
+    # which its Class is proposed from.
+    if (
+        _registered_before is not None
+        and _registered_before.class_name is None
+        and (_registered_before.alias or None) != (table.alias or None)
+    ):
+        values["class_name"] = table_business_name(
+            _registered_before.alias,
+            _registered_before.table_name,
+            view=_registered_before.view_sql is not None,
+        )
+        _update_columns.append("class_name")
     table_id = await conn.upsert_returning(
         registered_tables,
         values,

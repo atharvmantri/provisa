@@ -12,6 +12,7 @@
 // it opens as a chart, and what that chart draws.
 
 import { toPascal } from "../../naming";
+import { isNumber } from "../sql/sortGroup";
 
 // The languages are the chat format's (@provisa/agent-react), which states each step's queries in them.
 export {
@@ -50,11 +51,6 @@ export interface ChartShape {
   category: string;
   measure: string;
 }
-
-/** An exact decimal arrives as text ("5.60"), so a number is read from either form. */
-const DECIMAL = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
-export const isNumber = (v: unknown) =>
-  typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && DECIMAL.test(v);
 
 /** Whether a column's name ends in one of the words: `id`, `pet_id`, `p.id`, `Pet ID` and `petId`, never `paid`. */
 const endsInWord = (...words: string[]) => {

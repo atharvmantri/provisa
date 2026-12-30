@@ -96,6 +96,29 @@
       "union": "UNION-tak",
       "statement": "Statement",
       "statements": "Verdere statements"
+    },
+    "onlyMatches": "Alleen overeenkomsten behouden",
+    "onlyMatchesHelp": "Uit: rijen zonder overeenkomst blijven in het resultaat. Aan: elke join behoudt alleen de overeenkomende rijen.",
+    "connect": {
+      "ask": "Hoe zijn deze verbonden?",
+      "pickHint": "Klik met Shift op twee of meer tabellen om te zien hoe ze verbonden zijn",
+      "heading": "Hoe zijn {{tables}} verbonden?",
+      "headingRest": "Hoe is {{table}} met de rest verbonden?",
+      "close": "Sluiten",
+      "looking": "Verbindingen zoeken…",
+      "failed": "De verbindingen konden niet worden gelezen: {{reason}}",
+      "none": "Geen goedgekeurde relaties verbinden deze tabellen.",
+      "noneInDomains": "Geen goedgekeurde relaties verbinden deze tabellen binnen de geselecteerde domeinen.",
+      "noneWithin": "Geen verbinding gevonden met maximaal {{max}} tabellen ertussen.",
+      "cut": "Er kunnen meer manieren zijn: alleen de kortste staan in de lijst.",
+      "one": "Elke rij van {{from}} komt overeen met één rij van {{to}}.",
+      "many": "Elke rij van {{from}} kan met veel rijen van {{to}} overeenkomen.",
+      "oneThrough": "Elke rij van {{from}} komt via {{through}} overeen met één rij van {{to}}.",
+      "manyThrough": "Elke rij van {{from}} kan via {{through}} met veel rijen van {{to}} overeenkomen.",
+      "allDirect": "Deze tabellen zijn rechtstreeks aan elkaar te koppelen.",
+      "allThrough": "Al deze tabellen zijn verbonden via {{tables}}.",
+      "onCanvas": "Al op het canvas",
+      "add": "Deze tabellen toevoegen"
     }
   }
 }

@@ -340,7 +340,6 @@ _NOT_ORG_SCHEMA_DDL = {
     "pgwire/server.py": "command tags",
     "pgwire/system_tables.py": "pgwire's in-process catalog",
     "transpiler/metadata_functions.py": "text a catalog answer returns",
-    "transpiler/polyfill/ranges.py": "names CREATE TYPE in a docstring",
     "federation/backend.py": "an engine's own schemas",
     "federation/bigquery_store.py": "a BigQuery store",
     "federation/clickhouse_connectors.py": "a ClickHouse engine",
@@ -355,6 +354,8 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/trino_connectors.py": "a Trino lakehouse catalog's schema in its metastore",
     "federation/snowflake_connectors.py": "a Snowflake engine's database, schema, stage and "
     "external tables of a source",
+    "federation/duckdb_driver.py": "a DuckDB engine's macro telling its driver the pool size, "
+    "dropped after the LOAD",
     "federation/duckdb_runtime.py": "a DuckDB engine",
     "federation/mail_write.py": "an in-process scratch table",
     "federation/materialize_broker.py": "replicas in the materialization store (data)",

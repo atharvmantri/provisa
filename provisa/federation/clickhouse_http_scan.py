@@ -61,6 +61,7 @@ from urllib.parse import quote, urlencode
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import ReadThrough, keep_read_outputs, relation_of
+from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.sql_rewrite import _literal_predicate_target, _split_and
 from provisa.federation import clickhouse_condition_cache
 
@@ -648,5 +649,5 @@ def rewrite(
                 ):
                     col.set("db", None)
                     col.set("catalog", None)
-        tbl.replace(_replacement(url, casts, alias))
+        put_in_place(tbl, _replacement(url, casts, alias))
     return True

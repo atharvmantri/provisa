@@ -33,6 +33,7 @@ from provisa.security.rights import (
     OrgAdminGrantError,
     PlatformRoleGrantError,
     check_role_grant,
+    is_tenant_org,
     platform_rights_in,
     role_domain_problem,
     unknown_capabilities,
@@ -55,6 +56,17 @@ class _DeploymentRoleDefinitions:
         return state.platform_roles
 
 
+def _bound_to_tenant_org() -> bool:  # REQ-1297
+    """Whether this request is bound to an org other than the deployment's own. The platform plane
+    binds none, and a single-tenant deployment has no tenant org."""
+    from provisa.api.app import state
+    from provisa.auth.held_assignments import root_org_id
+    from provisa.core.request_context import current_org
+
+    org_id = current_org.get()
+    return org_id is not None and state.multitenancy and is_tenant_org(org_id, root_org_id(state))
+
+
 def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     """The PLATFORM rights (``platform_settings``, ``cross_org``) ``identity`` acts with, read from
     the DEPLOYMENT org's role definitions, where the platform grants live.
@@ -64,9 +76,14 @@ def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     (``state.roles``) are never where these rights are read. Reading them there failed "No active
     org bound" and answered 500 where the gate owed a decision. Resolved as every other right is
     (the roles the request acts as, ``_resolved_capabilities``), against those definitions.
+
+    They are the rights of roles HELD in that org too: a request bound to a tenant org acts as
+    roles the tenant granted, so it carries none (REQ-1297). A role id says nothing across orgs.
     """
     from provisa.api.admin.capabilities import _resolved_capabilities
 
+    if _bound_to_tenant_org():
+        return set()
     return platform_rights_in(_resolved_capabilities(identity, _DeploymentRoleDefinitions()))
 
 
@@ -110,7 +127,8 @@ def has_platform_settings(request: Request) -> bool:  # REQ-1349
     """
     if is_anonymous(request):
         return True  # dev mode — no auth configured
-    return Capability.PLATFORM_SETTINGS.value in platform_rights(request.state.identity)
+    identity = getattr(request.state, "identity", None)
+    return Capability.PLATFORM_SETTINGS.value in platform_rights(identity)
 
 
 def _require_right(request: Request, right: str) -> None:
@@ -118,9 +136,9 @@ def _require_right(request: Request, right: str) -> None:
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return  # dev mode — no auth configured
+    identity = getattr(request.state, "identity", None)
     caps = _resolved_capabilities(identity, state)
     if right in caps:
         return
@@ -139,9 +157,9 @@ def has_right(request: Request, right: str) -> bool:  # REQ-1592
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return True  # dev mode — no auth configured
+    identity = getattr(request.state, "identity", None)
     caps = _resolved_capabilities(identity, state)
     return right in caps
 
@@ -180,8 +198,32 @@ def require_observability(request: Request) -> None:  # REQ-1349
 
 def is_anonymous(request: Request) -> bool:  # REQ-1913
     """Whether the caller is the anonymous identity of a deployment with no auth provider."""
+    return is_unsecured(getattr(request.state, "identity", None))
+
+
+def is_unsecured_user(user_id: str | None) -> bool:  # REQ-1265, REQ-1913
+    """Whether ``user_id`` is that of the one caller of a deployment with no sign-in configured:
+    the one place the id is compared with that word. Under a configured sign-in a user id is only a
+    name, whatever word a directory gives as one, and a caller with none is nobody."""
+    if user_id not in (None, _ANONYMOUS):
+        return False
+    from provisa.api.app import state
+
+    return not state.auth_middleware_active
+
+
+def is_unsecured(identity) -> bool:  # REQ-1265, REQ-1913
+    """:func:`is_unsecured_user` of the identity a request carries, None where it carries none."""
+    return is_unsecured_user(getattr(identity, "user_id", None))
+
+
+def request_identity(request: Request):  # REQ-1265
+    """The identity ``request`` carries, for a gate that has let the unsecured caller by; 401 where
+    it carries none, so that nobody is never taken for that caller."""
     identity = getattr(request.state, "identity", None)
-    return identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS
+    if identity is None:
+        raise ApiError(401, "auth.authentication_required", "Authentication required")
+    return identity
 
 
 def granter_capabilities(request: Request) -> frozenset[str]:  # REQ-1337
@@ -200,7 +242,7 @@ def granter_capabilities(request: Request) -> frozenset[str]:  # REQ-1337
 
     if is_anonymous(request):
         return DEPLOYMENT_GRANTER  # dev mode — no auth configured
-    identity = request.state.identity
+    identity = getattr(request.state, "identity", None)
     held = platform_rights(identity)
     if current_org.get() is not None:
         held |= _resolved_capabilities(identity, state) - PLATFORM_RIGHTS
@@ -228,7 +270,7 @@ def has_deployment_settings(request: Request) -> bool:  # REQ-1913
     deployment-wide blocks rather than refusing the request (ordinary pages read it)."""
     if is_anonymous(request):
         return True  # dev mode — no auth configured
-    held = platform_rights(request.state.identity)
+    held = platform_rights(getattr(request.state, "identity", None))
     return Capability.PLATFORM_SETTINGS.value in held and Capability.CROSS_ORG.value in held
 
 

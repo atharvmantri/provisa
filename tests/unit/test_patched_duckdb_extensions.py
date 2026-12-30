@@ -396,6 +396,25 @@ def test_a_checkout_stages_the_patched_extensions_from_the_package_index(tmp_pat
     assert fetched == [requirement]
 
 
+def test_a_checkout_stages_the_rust_driver_where_the_part_carries_it(tmp_path, monkeypatch):
+    """REQ-2404: beside postgres_scanner, and before the marker that ends the staging."""
+    stage = _stager()
+    patched = stage._packaging("patched_extensions")
+    raw_version, platform = stage.running_version_platform()
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_DIR", str(tmp_path / "ext"))
+
+    def fetch(_requirement, dest):
+        built = {f"{n}.duckdb_extension": b"X" for n in ("postgres_scanner", "provisa_driver")}
+        _part_wheel(
+            patched, dest / "part.whl", raw_version, platform, {**built, patched.ANCHOR: "{}"}
+        )
+
+    installs: list[str] = []
+    monkeypatch.setattr(patched, "install", lambda name, *_: installs.append(name))
+    stage.install_patched(fetch=fetch)
+    assert installs == ["provisa_driver", "postgres_scanner"]
+
+
 def test_the_checkout_stager_fetches_no_github_release():
     """No GitHub release fetch remains on the checkout's staging path (the start scripts' and CI's
     `scripts/stage_duckdb_extensions.py`)."""

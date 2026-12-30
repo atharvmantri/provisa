@@ -28,7 +28,15 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, http_cypher, http_graphql, http_sparql, otel_setup
+from provisa.api import (
+    build_after_answer,
+    http_cypher,
+    http_documents,
+    http_graphql,
+    http_rest,
+    http_sparql,
+    otel_setup,
+)
 from provisa.core import egress, model_epochs
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
@@ -44,7 +52,14 @@ class _Last(logging.Handler):
 
 
 # Why a read was not kept, in the server's log and in its state.
-for _front in ("http_graphql", "http_sql", "http_cypher", "http_sparql"):
+for _front in (
+    "http_graphql",
+    "http_sql",
+    "http_cypher",
+    "http_sparql",
+    "http_rest",
+    "http_documents",
+):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
@@ -76,6 +91,19 @@ async def _sparql_begun_where_kept(raw_request: Request, path: str, kind: Any) -
 
 http_sparql.begun = _sparql_begun_where_kept  # type: ignore[assignment]
 
+_begun_rest = http_rest.begun
+
+
+async def _rest_begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
+    """As :func:`_begun_where_kept`, of a table read by GET: none where KEPT_READS_NO_REST is set."""
+    if os.environ.get("KEPT_READS_NO_REST") == "1" or "baggage" in raw_request.headers:
+        return None
+    return await _begun_rest(raw_request, path, kind)
+
+
+http_rest.begun = _rest_begun_where_kept  # type: ignore[assignment]
+http_documents.begun = _rest_begun_where_kept  # type: ignore[assignment]
+
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
 
@@ -94,21 +122,29 @@ def _counted_served(*args: Any) -> Any:
 served_plan.served = _counted_served
 
 
-#: The statements the DuckDB engine has begun to run (``run_sync``), whoever asked, and those whose
-#: first rows it has found, or that have ended.
+#: The statements the DuckDB engine has begun to run (``run_sync`` and ``run_kept``), whoever asked,
+#: those whose first rows it has found, or that have ended, and those its Rust driver answered.
 _duckdb_runs: collections.Counter[str] = collections.Counter()
-_run_sync = DuckDBFederationRuntime.run_sync
+_run_sync = DuckDBFederationRuntime._run_sync
+_driven = DuckDBFederationRuntime._driven
 
 
-def _counted_run(self: DuckDBFederationRuntime, statement: Any) -> Any:
+def _counted_run(self: DuckDBFederationRuntime, statement: Any, driver: Any) -> Any:
     _duckdb_runs["begun"] += 1
     try:
-        return _run_sync(self, statement)
+        return _run_sync(self, statement, driver)
     finally:
         _duckdb_runs["opened"] += 1
 
 
-DuckDBFederationRuntime.run_sync = _counted_run  # type: ignore[method-assign]
+def _counted_driven(self: DuckDBFederationRuntime, *args: Any) -> Any:
+    opened = _driven(self, *args)
+    _duckdb_runs["driven"] += opened is not None
+    return opened
+
+
+DuckDBFederationRuntime._run_sync = _counted_run  # type: ignore[method-assign]
+DuckDBFederationRuntime._driven = _counted_driven  # type: ignore[method-assign]
 
 
 async def _state(_request: Request) -> JSONResponse:
@@ -127,6 +163,7 @@ async def _state(_request: Request) -> JSONResponse:
             "served": http_graphql.served(),
             "pgwire_served": _pgwire["served"],
             "duckdb_runs": _duckdb_runs["begun"],
+            "duckdb_driven": _duckdb_runs["driven"],
             "duckdb_running": _duckdb_runs["begun"] - _duckdb_runs["opened"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
@@ -289,10 +326,14 @@ async def _signals(request: Request) -> JSONResponse:
     """The server spans of the requests to ``path`` (GraphQL's when it names none) by ``method``
     (POST when it names none), newest first, and what was counted."""
     method = request.query_params.get("method", "POST")
-    name = f"{method} {request.query_params.get('path', '/data/graphql')}"
+    path = request.query_params.get("path", "/data/graphql")
     # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
     assert otel_setup.spans_handed_on()
-    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
+    spans = [
+        s
+        for s in otel_setup.span_buffer.recent()
+        if s["name"].split(" ")[0] == method and s["attrs"].get("http.target") == path
+    ]
     return JSONResponse({"spans": spans, "counted": _counted.given})
 
 
