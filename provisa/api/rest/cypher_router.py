@@ -238,7 +238,7 @@ async def _call_block(
     if refusal is not None:
         return refusal
     plan = await _governed_plan(
-        entry_statement(semantic, values),
+        entry_statement(semantic, values, cypher=True),
         role_id,
         # A CALL block is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,
@@ -1805,7 +1805,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
         sql_tree, _, _ = result
         try:
             plan = await _govern_and_route_compiled(
-                entry_statement(make_semantic_sql(sql_tree, ctx), []),
+                entry_statement(make_semantic_sql(sql_tree, ctx), [], cypher=True),
                 role_id,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=False,
