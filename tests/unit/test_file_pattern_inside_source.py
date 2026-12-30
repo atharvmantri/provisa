@@ -28,10 +28,13 @@ from fsspec.implementations.memory import MemoryFileSystem
 from provisa.file_source.files_glob import (
     FileOutsideSourceGlob,
     FilePatternOutsideSource,
+    TableOutsideSource,
+    adapter_glob,
     inside_pattern,
     matched_files,
     pattern_base,
     require_inside,
+    require_table_inside,
     stat_matched_files,
 )
 
@@ -310,7 +313,10 @@ def test_a_copy_of_a_pattern_outside_the_source_is_recorded_as_no_copy(folder, m
     from provisa.api.app_rebuild import _unbuild_outside_source
     from provisa.federation import replica_state
 
+    (folder / "lf.csv").symlink_to(folder.parent / "beside" / "c.csv")
     built = [
+        SimpleNamespace(key=("drop", "drop", "lf"), exists=True),
+        SimpleNamespace(key=("drop", "drop", "a"), exists=True),
         SimpleNamespace(key=("drop", "drop", "out"), exists=True),
         SimpleNamespace(key=("drop", "drop", "out", "eu"), exists=True),
         SimpleNamespace(key=("drop", "drop", "never_built"), exists=False),
@@ -336,19 +342,25 @@ def test_a_copy_of_a_pattern_outside_the_source_is_recorded_as_no_copy(folder, m
     monkeypatch.setattr(replica_state, "read_all", _read_all)
     monkeypatch.setattr(replica_state, "unbuild", _unbuild)
     state = SimpleNamespace(tenant_db=SimpleNamespace(acquire=_Acquired))
-    specs = [
-        {"name": "out", "file_glob": "../beside/*.csv"},
-        {"name": "never_built", "file_glob": "../beside/*.csv"},
-        {"name": "own", "file_glob": "*.csv"},
+    tables = [
+        {"table_name": "lf"},
+        {"table_name": "a", "file_glob": None},
+        {"table_name": "out", "file_glob": "../beside/*.csv"},
+        {"table_name": "never_built", "file_glob": "../beside/*.csv"},
+        {"table_name": "own", "file_glob": "a*.csv"},
     ]
-    asyncio.run(_unbuild_outside_source(state, _source(folder, "*.csv"), specs))
-    assert unbuilt == [("drop", "drop", "out"), ("drop", "drop", "out", "eu")]
+    asyncio.run(_unbuild_outside_source(state, _source(folder, "*.csv"), tables))
+    assert unbuilt == [
+        ("drop", "drop", "lf"),
+        ("drop", "drop", "out"),
+        ("drop", "drop", "out", "eu"),
+    ]
 
 
 # --- a source registered before the config that adds a table to it --------------------------------
 
 
-def _load(monkeypatch, stored: dict[str, dict], pattern: str) -> None:
+def _load(monkeypatch, stored: dict[str, dict], pattern: str | None, name: str = "t") -> None:
     from provisa.core import config_loader
     from provisa.core.models import Table
 
@@ -357,7 +369,7 @@ def _load(monkeypatch, stored: dict[str, dict], pattern: str) -> None:
 
     monkeypatch.setattr("provisa.core.repositories.source.get_many", _get_many)
     table = Table(
-        source_id="drop", domain_id="d", schema_name="drop", table_name="t",
+        source_id="drop", domain_id="d", schema_name="drop", table_name=name,
         columns=[], file_glob=pattern,
     )  # fmt: skip
     config = SimpleNamespace(sources=[], tables=[table])
@@ -400,6 +412,213 @@ def test_a_pattern_the_adapter_reads_another_way_is_held_to_the_sources_glob(fol
     for read in (matched_files, require_inside):
         with pytest.raises(FileOutsideSourceGlob, match="pub2.csv"):
             read(source, "pub[^1]*.csv")
+
+
+# --- a table without a pattern, reached through a link that leads out ------------------------------
+
+
+@pytest.fixture
+def linked(folder):
+    """``folder`` with links that lead out of it: a file, a folder, a workbook, and names the file
+    adapter writes another way; and links that stay inside."""
+    beside = folder.parent / "beside"
+    (beside / "ledger.csv").write_text(_ROWS)
+    for name in ("lf.csv", "myFile 2.csv", "Book.xlsx", "sub/deep.csv.gz"):
+        (folder / name).symlink_to(beside / "c.csv")
+    (folder / "ld").symlink_to(beside)
+    (folder / "now.csv").symlink_to(folder / "a.csv")
+    (folder / "again").symlink_to(folder / "sub")
+    (folder / "sub" / "round").symlink_to(folder)
+    for name in ("lf_2.csv", "ld_own.csv", "books.csv"):
+        (folder / name).write_text(_ROWS)
+    return folder
+
+
+_OUT = {
+    "lf": "lf.csv",
+    "LF": "lf.csv",
+    "lf_csv": "lf.csv",
+    "my_file_2": "myFile 2.csv",
+    "book__sheet_1": "Book.xlsx",
+    "sub__deep": "sub/deep.csv.gz",
+    "again__deep": "again/deep.csv.gz",
+    "ld__ledger": "ld",
+    "ld_book__sheet_1": "ld",
+}
+
+
+@pytest.mark.parametrize("path", ["{}", "file://{}", "{}/*"])
+def test_a_table_reached_through_a_link_out_is_refused_by_name(linked, path):
+    source = path.format(linked)
+    for name, link in _OUT.items():
+        with pytest.raises(TableOutsideSource) as refused:
+            require_table_inside(source, name, None)
+        assert refused.value.params == {"table": name, "link": link}
+        assert "beside" not in str(refused.value)  # where the link leads is not said
+    for name in (
+        "a",
+        "sub__b",
+        "again__b",
+        "now",
+        "lf_2",
+        "ld_own",
+        "books",
+        "never_there",
+        "sub__round__a",
+    ):
+        require_table_inside(source, name, None)
+
+
+def test_a_name_a_file_inside_has_too_is_that_file(linked):
+    (linked / "lf.json").write_text("[]")
+    require_table_inside(str(linked), "lf", None)
+
+
+def test_the_rule_for_a_table_with_a_pattern_is_the_patterns_own(linked):
+    require_table_inside(str(linked), "lf", "a.csv")
+    with pytest.raises(FilePatternOutsideSource):
+        require_table_inside(str(linked), "a", "l*.csv")
+
+
+def test_a_path_with_no_folder_on_this_host_has_no_links(linked, monkeypatch):
+    for path in (str(linked / "gone"), str(linked / "lf.csv"), "s3://bkt/drop", ""):
+        require_table_inside(path, "lf", None)
+    monkeypatch.chdir(linked)
+    with pytest.raises(TableOutsideSource):
+        require_table_inside("*.csv", "lf", None)
+
+
+def _adapter_finds(folder, glob: str | None) -> set[str]:
+    """The files the file adapter finds under ``folder`` for its ``glob`` operand, which it takes
+    for a glob when it holds ``*``, ``?`` or a class (FileSchema.isGlobPattern, GlobMatcher)."""
+    found = {
+        os.path.relpath(os.path.join(at, name), folder)
+        for at, _dirs, names in os.walk(folder)
+        for name in names
+    }
+    for link in ("ld", "again", "sub/round"):
+        found |= {f"{link}/{name}" for name in os.listdir(folder / link)}
+    if glob is None:
+        return found
+    assert "*" in glob
+    if not glob.startswith("{"):
+        return {name for name in found if re.fullmatch(glob.replace("*", "[^/]*"), name)}
+    parts = re.split(r"(?<!\\),", glob[1:-1])
+    written = [
+        re.sub(r"\\(.)|(\*\*)|(\*)|(.)", _as_expression, part, flags=re.DOTALL) for part in parts
+    ]
+    return {name for name in found if any(re.fullmatch(w, name) for w in written)}
+
+
+def _as_expression(found: re.Match[str]) -> str:
+    literal, any_path, any_name, plain = found.groups()
+    if any_path or any_name:
+        return ".*" if any_path else "[^/]*"
+    return re.escape(literal or plain)
+
+
+def test_the_file_adapter_is_given_no_file_reached_through_a_link_out(linked):
+    from provisa.federation.pgwire_replica import _files_operand
+
+    odd = "a,{b}[c]*?.csv"
+    (linked / odd).write_text(_ROWS)
+    whole = _files_operand(_source(linked, "a.csv"))
+    assert _adapter_finds(linked, whole["glob"]) == {
+        "a.csv", "sub/b.csv", "again/b.csv", "now.csv", "lf_2.csv", "ld_own.csv", "books.csv", odd,
+    }  # fmt: skip
+    narrow = _files_operand(_source(f"{linked}/l*.csv", "lf_2.csv"))
+    assert _adapter_finds(linked, narrow["glob"]) == {"lf_2.csv", "ld_own.csv"}
+    none = _files_operand(_source(f"{linked}/lf.csv*", "*"))
+    assert "tables" not in none
+    assert _adapter_finds(linked, none["glob"]) == set()
+
+
+def test_a_folder_with_no_link_out_is_given_whole(folder):
+    (folder / "again").symlink_to(folder / "sub")
+    (folder / "round").symlink_to(folder)
+    assert adapter_glob(str(folder)) is None
+    assert adapter_glob(f"{folder}/*.csv") == "*.csv"
+    (folder / "lf.csv").symlink_to(folder.parent / "beside" / "c.csv")
+    given = adapter_glob(str(folder))
+    assert given is not None
+    assert set(given[1:-1].split(",")) == {"a.csv", "sub/**", "again/**", "*/"}
+
+
+def test_a_crawl_into_a_folder_with_a_link_out_is_refused(linked):
+    from provisa.federation.pgwire_replica import _files_operand
+    from provisa.file_source.crawl import InvalidCrawl
+
+    source = _source(linked, "a.csv")
+    source.mapping = {"crawl": {"start_urls": ["https://example.test"]}}
+    with pytest.raises(InvalidCrawl, match="leads out"):
+        _files_operand(source)
+
+
+def test_the_attach_and_the_landing_refuse_a_table_reached_through_a_link_out(linked):
+    """Before the source's server is started, so after a restart as before it."""
+    from provisa.federation.pgwire_replica import ConnectorReplica, ensure_endpoint
+
+    source = _source(linked, "a.csv")
+    source.table_name = "ld__ledger"
+    with pytest.raises(TableOutsideSource):
+        ensure_endpoint(source)
+    replica = ConnectorReplica(_source(linked, "a.csv"))
+    with pytest.raises(TableOutsideSource):
+        asyncio.run(replica.load("lf"))
+    with pytest.raises(TableOutsideSource):
+        asyncio.run(replica.load_keys("lf", ["id"], [(1,)]))
+
+
+def test_the_listing_and_the_save_leave_out_a_table_reached_through_a_link_out(linked, monkeypatch):
+    from provisa.api.admin._file_glob import table_outside_source_glob_refusal, tables_inside
+
+    async def _get(_conn, sid):
+        return {"id": sid, "type": "files", "path": str(linked), "mapping": {}}
+
+    monkeypatch.setattr("provisa.core.repositories.source.get", _get)
+    listed = [SimpleNamespace(name=n) for n in ("a", "lf", "ld__ledger", "lf_2")]
+    assert [t.name for t in asyncio.run(tables_inside(None, "drop", listed))] == ["a", "lf_2"]
+    model = SimpleNamespace(table_name="lf", source_id="drop", schema_name="drop", file_glob=None)
+    refused = asyncio.run(table_outside_source_glob_refusal(None, model))
+    assert refused is not None and refused.code == "schema.file_outside_source_glob"
+    model.table_name = "a"
+    assert asyncio.run(table_outside_source_glob_refusal(None, model)) is None
+
+
+def test_the_config_load_refuses_a_table_reached_through_a_link_out(linked, monkeypatch):
+    stored = {"drop": {"id": "drop", "type": "files", "path": str(linked), "mapping": {}}}
+    _load(monkeypatch, stored, None, "a")
+    _load(monkeypatch, {}, None, "lf")  # of no source: the registration check's to refuse
+    with pytest.raises(TableOutsideSource):
+        _load(monkeypatch, stored, None, "lf")
+
+
+def test_the_crawl_preview_reads_no_file_reached_through_a_link_out(linked):
+    from provisa.file_source.crawler import crawl_directory
+
+    names = sorted(e["name"] for e in crawl_directory(str(linked)))
+    assert names == ["a", "b", "b", "books", "ld_own", "lf_2", "now"]
+    top = sorted(e["name"] for e in crawl_directory(str(linked), recursive=False))
+    assert top == ["a", "books", "ld_own", "lf_2", "now"]
+
+
+def test_one_table_outside_its_sources_glob_leaves_the_others_served(folder):
+    """A file that arrives later may put one table's pattern past the source's glob."""
+    from provisa.federation import served_tables
+    from provisa.federation.pgwire_replica import _files_operand, ensure_endpoint
+
+    source = _source(f"{folder}/a*.csv", "*.csv")
+    (folder / "late.csv").write_text(_ROWS)
+    own = {"name": "own", "file_glob": "a.csv", "source_file_column": None}
+    source.file_glob_tables.append(own)
+    assert [t["name"] for t in _files_operand(source)["tables"]] == ["own"]
+    served_tables.serve_glob_tables("drop", source.file_glob_tables)
+    try:
+        source.table_name = "t"
+        with pytest.raises(FileOutsideSourceGlob, match="late.csv"):
+            ensure_endpoint(source)
+    finally:
+        served_tables.serve_glob_tables("drop", [])
 
 
 # --- a source of one file -------------------------------------------------------------------------

@@ -395,14 +395,21 @@ def _files_operand(source: Any) -> dict:
     # whose path is a glob is therefore given as the directory before the glob plus the adapter's
     # ``glob`` operand, matched against each file's path relative to that directory (REQ-788: the
     # source's glob decides its files, so its tables are only the files the glob matches).
-    from provisa.file_source.files_glob import split_source_path
+    from provisa.file_source.files_glob import adapter_glob, split_source_path
 
     directory, source_glob = split_source_path(raw_path)
-    if source_glob is not None:
-        operand["glob"] = source_glob
+    found_by = adapter_glob(raw_path)
+    if found_by is not None:
+        operand["glob"] = found_by
+    if crawl is not None and found_by != source_glob:
+        # The pages a crawl lands are not there yet to be named beside a link that leads out.
+        from provisa.file_source.crawl import InvalidCrawl
+
+        raise InvalidCrawl(
+            f"files source {source.id!r}: a crawl's folder holds a link that leads out of it"
+        )
     # REQ-2280: a onedrive:// or gdrive:// directory is read live by the adapter's drive storage
     # provider, signed in with the source's own credentials; its directory is within the drive.
-    from provisa.file_source.cloud_drive import drive_storage_options
     from provisa.file_source.drive_operand import drive_adapter_operand
 
     drive = drive_adapter_operand(source, directory)
@@ -425,17 +432,15 @@ def _files_operand(source: Any) -> dict:
     for spec in glob_tables:
         # REQ-788: a table's glob reaches only files inside the source's path that the source's
         # own glob matches; any other is refused by name (FileOutsideSourceGlob) before the
-        # adapter reads it. A drive with no glob has no links to follow: its pattern is enough.
+        # adapter reads it.
         from provisa.file_source.files_glob import (
-            FilePatternOutsideSource,
+            FileOutsideSourceGlob,
             inside_pattern,
-            matched_files,
             one_file_url,
-            require_inside,
         )
 
         try:
-            require_inside(raw_path, spec["file_glob"])
+            _require_inside(source, raw_path, spec["name"], spec["file_glob"])
             # A source of one file is given to the adapter as that file, where its path leads:
             # the pattern would reach the files beside it, one that arrives later among them.
             alone = (
@@ -443,14 +448,12 @@ def _files_operand(source: Any) -> dict:
                 if drive is None and source_glob is None and Path(resolved_dir).is_file()
                 else None
             )
-        except FilePatternOutsideSource as refused:
+        except FileOutsideSourceGlob as refused:
             # The source's other tables are served; this one is refused by the same check where
             # it is attached or landed (_require_served_inside).
             _log.error("table %r of source %r is not served: %s", spec["name"], source.id, refused)
             continue
         pattern = inside_pattern(spec["file_glob"])
-        if source_glob is not None or drive is None:
-            matched_files(raw_path, spec["file_glob"], drive_storage_options(source))
         if alone is not None:
             url = alone
         elif drive is not None:  # within the drive, as its directory is
@@ -1474,6 +1477,9 @@ class ConnectorReplica:  # REQ-954/955/956
             else bundle_spec_for(_source_type(source))
         )
         self._server: PgwireServer | None = None
+        # The local folder, or one file, a files source's server was given: its path's links
+        # followed when the server's model was written. None for a remote one.
+        self._reads_from: str | None = None
         # The server's catalog, prepared once per server off any request (:meth:`await_catalog`).
         self._prepare_catalog = prepare_catalog if prepare_catalog is not None else _prepare_catalog
         self._catalog_ready = False
@@ -1538,6 +1544,10 @@ class ConnectorReplica:  # REQ-954/955/956
             # shared bundle is never written to (one model and one adapter state per server).
             run_dir = server_state_dir(bundle_dir, self._spec.version, *self._key)
             model = build_model_json(self._source, state_dir=run_dir)  # REQ-955 (config)
+            if self.source_type == "files":
+                operand = model["schemas"][0]["operand"]
+                self._reads_from = None if "storageType" in operand else operand["directory"]
+                self._refuse_brotli_in(self._reads_from)  # where the path's links lead now
         environment = server_environment(self._source, Path(bundle_dir))
         if _source_type(self._source) not in BUNDLE_MODEL_TYPES:
             environment = {**(environment or {}), **calcite_state_environment(run_dir)}
@@ -1569,11 +1579,16 @@ class ConnectorReplica:  # REQ-954/955/956
 
     def _refuse_brotli(self) -> None:
         """A files source's server is not given a Brotli Parquet file to read (CVE-2026-111497):
-        asked before each start or use of the server and before each statement on the source, since a file may arrive or be replaced while it runs."""
+        asked before each start or use of the server and before each statement on the source, since
+        a file may arrive or be replaced while it runs. A running one is asked of where it reads
+        from, not of where the source's path leads by now."""
         if self.source_type == "files":
-            from provisa.file_source.parquet_brotli import refuse_brotli
+            self._refuse_brotli_in(None if self._server is None else self._reads_from)
 
-            refuse_brotli(self._source, same_host=True)
+    def _refuse_brotli_in(self, directory: str | None) -> None:
+        from provisa.file_source.parquet_brotli import refuse_brotli
+
+        refuse_brotli(self._source, same_host=True, directory=directory)
 
     def start(self) -> None:
         """Start the server if it is not running; does not wait for it to listen."""
@@ -2111,21 +2126,37 @@ def _reap_on_exit() -> None:
     _ATEXIT_REGISTERED = True
 
 
+def _require_inside(source: Any, path: str, table_name: str, file_glob: str | None) -> None:
+    """Raise ``FileOutsideSourceGlob`` when ``table_name`` of the files source ``source``, whose
+    resolved path is ``path``, reads a file that is not the source's (REQ-788)."""
+    from provisa.file_source.cloud_drive import drive_storage_options
+    from provisa.file_source.drive_schemes import scheme_of
+    from provisa.file_source.files_glob import (
+        matched_files,
+        require_table_inside,
+        split_source_path,
+    )
+
+    require_table_inside(path, table_name, file_glob)
+    # A drive with no glob has no links to follow: its pattern is enough, and it is not listed.
+    if file_glob and (split_source_path(path)[1] is not None or scheme_of(path) is None):
+        matched_files(path, file_glob, drive_storage_options(source))
+
+
 def _require_served_inside(source: Any, table_name: str | None) -> None:
-    """Refuse by name ``table_name`` of a files source when the pattern it is registered with is
-    not inside the source's path (REQ-788): its server is started without it (``_files_operand``).
-    ``table_name`` is None for a caller that asks for the source's server and no one table."""
-    if table_name is None or _source_type(source) != "files":
+    """Refuse by name ``table_name`` of a files source when it reads a file that is not inside the
+    source's path (REQ-788), by the pattern it is registered with or, with none, through a link:
+    its server is started without it (``_files_operand``). ``table_name`` is None, or empty, for a
+    caller that asks for the source's server and no one table."""
+    if not table_name or _source_type(source) != "files":
         return
     from provisa.federation.served_tables import served_glob_tables
-    from provisa.file_source.files_glob import require_inside
 
     path = _rs(source.path)
     if not path:  # a source of mapping.storage_type names no path and serves no glob table
         return
-    for spec in served_glob_tables(source.id):
-        if spec["name"] == table_name:
-            require_inside(path, spec["file_glob"])
+    globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(source.id)}
+    _require_inside(source, path, table_name, globs.get(table_name))
 
 
 def ensure_endpoint(source: Any, *, timeout: float | None = None) -> PortPair:

@@ -4,14 +4,19 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""E2E (REQ-788): a table's file pattern reads only files inside its source's own path, on the
-DuckDB and the PostgreSQL engine.
+"""E2E (REQ-788): a table of a files source, with a file pattern or without one, reads only files
+inside its source's own path, on the DuckDB and the PostgreSQL engine.
 
 One server over the bundled file adapter, a files source on a folder, and another folder beside
 it. A pattern of the source is previewed, saved and read. A pattern that is not inside the source
 is refused by name in the preview and the save. One the model store already holds is refused at the
 next start too: its table answers no rows and its replica is not built. A configuration imported
 later, which adds tables to sources already registered, is held to the same rule.
+
+A table without a pattern is one file of the folder. Its file, or the folder it is in, is replaced
+by a link that leads out while the server runs: the table is refused by name from the next start,
+its replica with it, and is neither offered, saved nor imported, while the source's other tables
+are read.
 
 Beside it are a source of one file, one whose path is a link, one whose path is a glob, and one
 whose folder's name reads as a reference in the file adapter's model.
@@ -26,6 +31,8 @@ import time
 from pathlib import Path
 
 import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 import sqlalchemy as sa
 import yaml
@@ -81,6 +88,11 @@ def served(request):
         (folder / "a_2.csv").write_text("id,amount\n2,20\n")
         (beside / "b.csv").write_text("id,amount\n99,990\n")
         (folder / "linked").symlink_to(beside)
+        (folder / "lf.csv").write_text("id,amount\n5,50\n")
+        (folder / "lc.csv").write_text("id,amount\n5,50\n")
+        (folder / "ld").mkdir()
+        (folder / "ld" / "ledger.csv").write_text("id,amount\n6,60\n")
+        (beside / "ledger.csv").write_text("id,amount\n777,7770\n")
         shared, dollar = work / "shared", work / _DOLLAR
         shared.mkdir()
         dollar.mkdir()
@@ -133,7 +145,24 @@ def _preview(srv, pattern: str, source: str = "drop") -> dict:
     )
 
 
-def _save(srv, tables: dict[str, tuple[str, dict]]) -> dict[str, dict]:
+def _offered(srv) -> set[str]:
+    """The tables the Register Table form lists for the folder's source, once its server lists."""
+    deadline = time.monotonic() + 120
+    while True:
+        body = _gql(
+            srv,
+            "query($s: String!, $n: String!) "
+            "{ availableTables(sourceId: $s, schemaName: $n) { name } }",
+            {"s": "drop", "n": "drop"},
+        )
+        names = {t["name"] for t in (body.get("data") or {}).get("availableTables") or []}
+        if names:
+            return names
+        assert time.monotonic() < deadline, f"{body}\n{srv.dump_stderr_debug()[-4000:]}"
+        time.sleep(2)
+
+
+def _save(srv, tables: dict[str, tuple[str | None, dict]]) -> dict[str, dict]:
     columns = [
         {"name": "id", "visibleTo": [_ROLE], "dataType": "integer", "isPrimaryKey": True},
         {"name": "amount", "visibleTo": [_ROLE], "dataType": "integer"},
@@ -149,7 +178,7 @@ def _save(srv, tables: dict[str, tuple[str, dict]]) -> dict[str, dict]:
                     "domainId": "ops",
                     "schemaName": "drop",
                     "tableName": name,
-                    "fileGlob": pattern,
+                    **({} if pattern is None else {"fileGlob": pattern}),
                     "discover": False,
                     "columns": columns,
                     **more,
@@ -162,7 +191,7 @@ def _save(srv, tables: dict[str, tuple[str, dict]]) -> dict[str, dict]:
     return {o["tableName"]: o["result"] for o in body["data"]["registerTables"]}
 
 
-def _import(srv, source: str, table: str, pattern: str) -> httpx.Response:
+def _import(srv, source: str, table: str, pattern: str | None) -> httpx.Response:
     """Import a configuration of one table on a source it does not declare."""
     column = {"visible_to": [_ROLE], "data_type": "integer"}
     config = {
@@ -175,7 +204,7 @@ def _import(srv, source: str, table: str, pattern: str) -> httpx.Response:
                 "domain_id": "ops",
                 "schema": source,
                 "table": table,
-                "file_glob": pattern,
+                **({} if pattern is None else {"file_glob": pattern}),
                 "columns": [
                     {"name": "id", "is_primary_key": True, **column},
                     {"name": "amount", **column},
@@ -235,11 +264,10 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
         assert saved[name]["code"] == "schema.file_outside_source_glob", saved
     for name in ("live", "copied", "kept"):
         assert saved[name]["success"], saved
-        # The PostgreSQL engine attaches the file adapter's server through postgres_fdw, whose
-        # ANALYZE asks it for pg_relation_size, which it does not answer: a files table's first
-        # attach there fails, whatever its pattern, so what is read is asserted on DuckDB.
-        if srv._engine == "duckdb":
-            _wait_ids(srv, name, [1, 2])
+        # On PostgreSQL the attach made in the background fails: postgres_fdw's ANALYZE asks the
+        # file adapter's server for pg_relation_size, which it does not answer. A SELECT attaches
+        # the table itself and reads its rows.
+        _wait_ids(srv, name, [1, 2])
 
     # A pattern the model store holds from before it was checked.
     assert srv.plane is not None
@@ -261,14 +289,66 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
             assert ids is None, (name, text)
             assert "is not inside the source's path" in text, (name, text)
         time.sleep(3)
-    if srv._engine == "duckdb":
-        # The source's other table is read as before, and the pattern put right is too.
-        _wait_ids(srv, "kept", [1, 2])
+    # The source's other table is read as before, and the pattern put right is too.
+    _wait_ids(srv, "kept", [1, 2])
     saved = _save(srv, {"live": ("a_*.csv", {}), "copied": ("a_1*.csv", copy)})
     assert all(o["success"] for o in saved.values()), saved
-    if srv._engine == "duckdb":
-        _wait_ids(srv, "live", [1, 2])
-        _wait_ids(srv, "copied", [1])
+    _wait_ids(srv, "live", [1, 2])
+    _wait_ids(srv, "copied", [1])
+
+
+def test_a_table_without_a_pattern_reads_no_file_a_link_leads_out_to(served):
+    srv, beside = served
+    folder = beside.parent / "drop"
+    assert _offered(srv) >= {"a_1", "a_2", "lf", "lc", "ld__ledger"}
+    assert not [n for n in _offered(srv) if n.startswith("linked")]
+    saved = _save(
+        srv,
+        {
+            "a_1": (None, {}),
+            "lf": (None, {}),
+            "lc": (None, {"replicate": 0, "cacheTtl": 10}),
+            "ld__ledger": (None, {}),
+            "linked__ledger": (None, {}),
+        },
+    )
+    assert saved.pop("linked__ledger")["code"] == "schema.file_outside_source_glob", saved
+    assert all(o["success"] for o in saved.values()), saved
+    read = {"lf": [5], "lc": [5], "ld_ledger": [6]}  # by the names a statement reads them by
+    for name, ids in {"a_1": [1], **read}.items():
+        _wait_ids(srv, name, ids)
+
+    for name in ("lf.csv", "lc.csv", "ld/ledger.csv"):
+        (folder / name).unlink()
+    (folder / "ld").rmdir()
+    (folder / "lf.csv").symlink_to(beside / "ledger.csv")
+    (folder / "lc.csv").symlink_to(beside / "ledger.csv")
+    (folder / "ld").symlink_to(beside)
+    for name, ids in read.items():  # what was read before it, or a refusal
+        assert _ids(srv, name)[0] in (None, ids), name
+    srv.restart()
+    deadline = time.monotonic() + 30  # past the copy's time to live
+    while time.monotonic() < deadline:
+        for name in read:
+            ids, text = _ids(srv, name)
+            assert ids is None, (name, text)
+            assert "is a link that leads out of it" in text, (name, text)
+        time.sleep(3)
+    _wait_ids(srv, "a_1", [1])
+    offered = _offered(srv)
+    assert offered >= {"a_1", "a_2"}
+    assert not [n for n in offered if n.startswith("l")], offered
+    saved = _save(srv, {name: (None, {}) for name in ("lf", "ld__ledger")})
+    for name, outcome in saved.items():
+        assert outcome["code"] == "schema.file_outside_source_glob", (name, outcome)
+        answered = _import(srv, "drop", name, None)
+        assert answered.status_code == 400, (name, answered.status_code, answered.text)
+        assert "import.refused" in answered.text, (name, answered.text)
+
+    (folder / "lf.csv").unlink()
+    (folder / "lf.csv").write_text("id,amount\n8,80\n")
+    srv.restart()
+    _wait_ids(srv, "lf", [8])
 
 
 def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
@@ -300,6 +380,15 @@ def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
     for name, (source, pattern, _ids_there) in served_ids.items():
         answered = _import(srv, source, name, pattern)
         assert answered.status_code == 200, (name, answered.text)
-    if srv._engine == "duckdb":  # as above: what is read is asserted on DuckDB
-        for name, (_source, _pattern, ids) in served_ids.items():
-            _wait_ids(srv, name, ids)
+    for name, (_source, _pattern, ids) in served_ids.items():
+        _wait_ids(srv, name, ids)
+
+    # A link led to a Brotli file since: the file is checked, not the name the source has for it.
+    link = beside.parent / "link.csv"
+    link.unlink()
+    pq.write_table(pa.table({"id": [1], "amount": [2]}), beside / "b.parquet", compression="brotli")
+    link.symlink_to(beside / "b.parquet")
+    srv.restart()
+    ids, text = _ids(srv, "followed")
+    assert ids is None and "Brotli" in text, text
+    _wait_ids(srv, "own", [1, 2])

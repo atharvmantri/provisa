@@ -85,22 +85,33 @@ async def table_file_glob_refusal(conn: Any, model: Any) -> MutationResult | Non
 
 
 async def table_outside_source_glob_refusal(conn: Any, model: Any) -> MutationResult | None:
-    """A failing MutationResult when ``model`` is a table of a files source whose path is a glob
-    and the source does not offer it: its file is outside the source's glob, so it is not a
-    table of the source (REQ-788). The tables offered are the source's own listing, the one the
-    Register Table form shows. A ``file_glob`` table is checked by :func:`table_file_glob_refusal`;
-    another source, or a path that is no glob, is not checked here."""
+    """A failing MutationResult when ``model`` is a table of a files source reached through a link
+    that leads out of its folder (:func:`~provisa.file_source.files_glob.require_table_inside`),
+    or of one whose path is a glob and that does not offer it: its file is outside the source's
+    glob, so it is not a table of the source (REQ-788). The tables offered are the source's own
+    listing, the one the Register Table form shows. A ``file_glob`` table is checked by
+    :func:`table_file_glob_refusal`; another source is not checked here."""
     if getattr(model, "file_glob", None):
         return None
     from provisa.core import org_files
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
-    from provisa.file_source.files_glob import split_source_path
+    from provisa.file_source.files_glob import (
+        TableOutsideSource,
+        require_table_inside,
+        split_source_path,
+    )
 
     source = await source_repo.get(conn, model.source_id)
     if source is None or source["type"] != "files" or not source["path"]:
         return None
     path = org_files.resolve_path(resolve_secrets(source["path"]))
+    try:
+        require_table_inside(path, model.table_name, None)
+    except TableOutsideSource as exc:
+        return MutationResult(
+            success=False, message=str(exc), code=exc.code, params=dict(exc.params)
+        )
     if split_source_path(path)[1] is None:
         return None
     from provisa.api.admin.schema_query import offered_tables
@@ -117,6 +128,28 @@ async def table_outside_source_glob_refusal(conn: Any, model: Any) -> MutationRe
         code="schema.table_outside_source_glob",
         params={"table": model.table_name, "source": model.source_id, "glob": source["path"]},
     )
+
+
+async def tables_inside(conn: Any, source_id: str, listed: list[Any]) -> list[Any]:
+    """``listed``, the tables a files source offers, less any reached through a link that leads
+    out of its folder (REQ-788)."""
+    from provisa.core import org_files
+    from provisa.core.repositories import source as source_repo
+    from provisa.core.secrets import resolve_secrets
+    from provisa.file_source.files_glob import TableOutsideSource, require_table_inside
+
+    source = await source_repo.get(conn, source_id)
+    if source is None or not source["path"]:
+        return listed
+    path = org_files.resolve_path(resolve_secrets(source["path"]))
+    kept = []
+    for table in listed:
+        try:
+            require_table_inside(path, table.name, None)
+        except TableOutsideSource:
+            continue
+        kept.append(table)
+    return kept
 
 
 def _files_of(source_path: str, glob: str, storage_options: StorageOptions = None) -> list[str]:

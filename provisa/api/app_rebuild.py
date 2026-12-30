@@ -672,8 +672,10 @@ async def serve_registered_tables(state) -> None:
     # matching") is a model-store row in state.tables (set by the build before this runs), never
     # in the configuration file's tables.
     glob_specs = file_glob_specs([*config.tables, *state.tables])
+    registered = [t if isinstance(t, dict) else vars(t) for t in [*config.tables, *state.tables]]
     for source in _files_sources(state):
-        await _unbuild_outside_source(state, source, glob_specs.get(source.id, []))
+        own = [t for t in registered if t["source_id"] == source.id]
+        await _unbuild_outside_source(state, source, own)
         await _serve_glob_tables(state, source, glob_specs.get(source.id, []))
     for source in config.sources:
         if source.type.value not in SERVES_REGISTERED_TABLES:
@@ -709,29 +711,30 @@ def _files_sources(state) -> list:
     return [*configured.values(), *created]
 
 
-async def _unbuild_outside_source(state, source, specs: list[dict]) -> None:
-    """REQ-788: a replica of a glob table whose pattern is not inside its source's path is no copy
-    of the table. A read of the table is refused by name where its server is started, but one
-    served from a replica never gets there, and a refresh that fails leaves the copy before it
-    answering (REQ-860). Its record is marked as holding no replica, so a read asks for a build,
+async def _unbuild_outside_source(state, source, tables: list[dict]) -> None:
+    """REQ-788: a replica of a table of a files source that reads a file not inside its source's
+    path, by its pattern or through a link, is no copy of the table. A read of the table is refused
+    by name where its server is started, but one served from a replica never gets there, and a
+    refresh that fails leaves the copy before it answering (REQ-860). Its record is marked as holding no replica, so a read asks for a build,
     which is refused, and a pattern put right is built anew."""
     import asyncio
 
     from provisa.core.secrets import resolve_secrets
     from provisa.federation import replica_state
-    from provisa.file_source.files_glob import FileOutsideSourceGlob, require_inside
+    from provisa.file_source.files_glob import FileOutsideSourceGlob, require_table_inside
 
-    if not specs:
+    if not tables:
         return
     path = resolve_secrets(source.path or "")
     if not path:  # a source of mapping.storage_type names no path and takes no file pattern
         return
     refused: dict[str, FileOutsideSourceGlob] = {}
-    for spec in specs:
+    for table in tables:
+        name, file_glob = table["table_name"], table.get("file_glob")
         try:
-            await asyncio.to_thread(require_inside, path, spec["file_glob"])
+            await asyncio.to_thread(require_table_inside, path, name, file_glob)
         except FileOutsideSourceGlob as exc:
-            refused[spec["name"]] = exc
+            refused[name] = exc
     if not refused or state.tenant_db is None:  # no tenant plane yet: nothing has been built
         return
     async with state.tenant_db.acquire() as conn:

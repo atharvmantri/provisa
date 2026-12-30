@@ -2974,10 +2974,10 @@ def _validate_delta(config) -> None:  # REQ-874
 
 
 async def _stored_glob_sources(conn: "Connection", config) -> dict[str, dict]:  # REQ-788
-    """The stored sources, by id, of the config's ``file_glob`` tables whose source it does not
-    declare: a config may add a table to a source registered before it."""
+    """The stored sources, by id, of the config's tables whose source it does not declare: a
+    config may add a table to a source registered before it."""
     declared = {s.id for s in config.sources}
-    wanted = {t.source_id for t in config.tables if t.file_glob} - declared
+    wanted = {t.source_id for t in config.tables} - declared
     return await source_repo.get_many(conn, sorted(wanted)) if wanted else {}
 
 
@@ -2986,9 +2986,16 @@ def _validate_file_globs(config, stored_sources: dict[str, dict]) -> None:  # RE
     matches under its source's path: they must share a column set, else ``schema.file_columns_differ``
     by name. A glob that matches nothing is a configuration error. The source must be a files
     source (the only kind the glob read is defined for): one the config declares, else one of
-    ``stored_sources`` (:func:`_stored_glob_sources`)."""
+    ``stored_sources`` (:func:`_stored_glob_sources`). One that declares none is a file of its
+    source, reached through no link that leads out of it."""
     from provisa.core import org_files
-    from provisa.file_source.files_glob import columns_of_file, matched_files, validate_glob_table
+    from provisa.core.secrets import resolve_secrets
+    from provisa.file_source.files_glob import (
+        columns_of_file,
+        matched_files,
+        require_table_inside,
+        validate_glob_table,
+    )
 
     sources_by_id = {s.id: (s.type.value, s.path, s) for s in config.sources}
     for row in stored_sources.values():
@@ -2996,6 +3003,11 @@ def _validate_file_globs(config, stored_sources: dict[str, dict]) -> None:  # RE
     for table in config.tables:
         glob = getattr(table, "file_glob", None)
         if not glob:
+            # A table that names no source is caught by the registration check.
+            src_type, path, _ = sources_by_id.get(table.source_id, (None, None, None))
+            if src_type == "files" and path:
+                at = org_files.resolve_path(resolve_secrets(path))
+                require_table_inside(at, table.table_name, None)
             continue
         if table.source_id not in sources_by_id:
             raise ValueError(
@@ -3008,8 +3020,6 @@ def _validate_file_globs(config, stored_sources: dict[str, dict]) -> None:  # RE
                 f"table {table.table_name!r}: file_glob is defined only for a files source, "
                 f"not {src_type!r}"
             )
-        from provisa.core.secrets import resolve_secrets
-
         from provisa.file_source.cloud_drive import drive_storage_options
 
         options = drive_storage_options(source)  # REQ-2280: a onedrive:// or gdrive:// sign-in

@@ -20,7 +20,7 @@ source's path that share a column set); registration is where the operator accep
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 
@@ -139,6 +139,19 @@ class FilePatternOutsideSource(FileOutsideSourceGlob):
             self,
             f"file pattern {file_glob!r} is not inside the source's path{why}; a table of the "
             "source reads only files under that path",
+        )
+
+
+class TableOutsideSource(FileOutsideSourceGlob):
+    """A table with no ``file_glob`` whose file is reached through ``link``, a symbolic link that
+    leads out of its source's folder (REQ-788)."""
+
+    def __init__(self, table: str, link: str) -> None:
+        self.params = {"table": table, "link": link}
+        ValueError.__init__(
+            self,
+            f"table {table!r} is not inside the source's path: {link!r} is a link that leads out "
+            "of it; a table of the source reads only files under that path",
         )
 
 
@@ -381,6 +394,147 @@ def inside_of(base: str) -> Callable[[str], bool]:
         return real == root or real.startswith(under)
 
     return inside
+
+
+def local_tree(base: str) -> Iterator[tuple[str, bool | None]]:
+    """Each file under the local directory ``base``, by its path relative to it with ``/``
+    separators, and False; and each link that leads out of ``base``, with True, which is neither
+    followed nor opened. A link that stays inside is followed, so a link out below it is found
+    under each path that reaches it. One that leads back to a folder it is in is given with None
+    and not followed: what it holds is under that folder already. A folder that cannot be listed
+    raises."""
+    import os
+
+    inside = inside_of(base)
+    folders: list[tuple[str, tuple[str, ...]]] = [("", (os.path.realpath(base),))]
+    while folders:
+        at, reached = folders.pop()
+        with os.scandir(os.path.join(base, at)) as listed:
+            entries = sorted(listed, key=lambda e: e.name)
+        for entry in entries:
+            name = f"{at}/{entry.name}" if at else entry.name
+            linked = entry.is_symlink()
+            if linked and not inside(entry.path):
+                yield name, True
+            elif entry.is_dir():
+                real = os.path.realpath(entry.path) if linked else f"{reached[-1]}/{entry.name}"
+                if linked and real in reached:
+                    yield name, None
+                else:
+                    folders.append((name, (*reached, real)))
+            elif entry.is_file():  # nothing else (a pipe, a socket) is a file to read
+                yield name, False
+
+
+def _local_folder(source_path: str) -> str | None:
+    """The local directory a files source's tables are found under; None for a remote path, one
+    that names one file, and one that is not there."""
+    import os
+
+    if not source_path:
+        return None
+    base = split_source_path(source_path)[0] or "."
+    if _is_uri(base):
+        if not base.startswith("file://"):
+            return None
+        base = remote_fs(base, None)[1]
+    return base if os.path.isdir(base) else None
+
+
+def _letters(name: str) -> str:
+    """What of ``name`` the file adapter keeps in a table's name, whatever case and underscores
+    it writes it with; it names a table ``column`` when nothing is left."""
+    import unicodedata
+
+    kept = "".join(c for c in unicodedata.normalize("NFD", name) if c.isalnum())
+    return kept.casefold() or "column"
+
+
+def _is_table_of(table_name: str, file: str, *, folder: bool = False) -> bool:
+    """Whether the file adapter may give ``table_name`` to ``file``, a path relative to the
+    source's folder: its path without its extension (with it, when two files differ in that
+    alone), then, for a file of several tables, ``__`` and the table's own name. A ``folder``'s
+    files take its path, then ``__`` or, a workbook, ``_``."""
+    import re
+
+    names = {_letters(file)}
+    if not folder:
+        for suffix in _COMPRESSED:
+            file = file.removesuffix(suffix)
+        names |= {_letters(file), _letters(file.rsplit(".", 1)[0])}
+    ends = [m.start() for m in re.finditer("(?=_)" if folder else "(?=__)", table_name)]
+    leads = (table_name[:end] for end in (*ends, len(table_name)))
+    return any(_letters(lead) in names for lead in leads if lead)
+
+
+def require_table_inside(source_path: str, table_name: str, file_glob: str | None) -> None:
+    """The one rule for what a table of a files source reads (REQ-788): files inside its source's
+    path. A table with a ``file_glob`` is held to it by :func:`require_inside`. One without is a
+    file the file adapter found: :class:`TableOutsideSource` is raised when its name is that of a
+    file reached through a link that leads out, and of no file inside. The adapter itself is not
+    given such a file (:func:`adapter_glob`), so a name both have is the one inside."""
+    import os
+
+    if file_glob:
+        require_inside(source_path, file_glob)
+        return
+    base = _local_folder(source_path)
+    if base is None:
+        return
+    tree = list(local_tree(base))
+    for name, out in tree:
+        if not out or not _is_table_of(
+            table_name, name, folder=os.path.isdir(os.path.join(base, name))
+        ):
+            continue
+        if any(_is_table_of(table_name, file) for file, led_out in tree if led_out is False):
+            return
+        raise TableOutsideSource(table_name, name)
+
+
+def adapter_glob(source_path: str) -> str | None:
+    """The glob the file adapter finds a files source's tables with: the path's own, or None for
+    every file. The adapter follows every link, so where one under the folder leads out of it the
+    glob names what is inside instead: each file, or the folder of it that holds no such link. A
+    file that arrives beside such a link is found when the source's server is next started."""
+    import os
+    import re
+    import unicodedata
+
+    source_glob = split_source_path(source_path)[1]
+    base = _local_folder(source_path)
+    if base is None:
+        return source_glob
+    tree = list(local_tree(base))
+    if not any(out for _name, out in tree):
+        return source_glob
+    # Every folder with a link out in it, at any depth, or a link back to one that has.
+    beside = {
+        name.rsplit("/", depth)[0] if depth <= name.count("/") else ""
+        for name, out in tree
+        if out is not False
+        for depth in range(1, name.count("/") + 2)
+    }
+    wanted = None
+    if source_glob is not None:
+        wanted = {
+            os.path.relpath(f, base).replace(os.sep, "/") for f in _glob_paths(base, source_glob)
+        }
+
+    def written(name: str) -> str:
+        parts = name.split("/")
+        folders = ("/".join(parts[:depth]) for depth in range(1, len(parts)))
+        whole = next((f for f in folders if f not in beside), None) if wanted is None else None
+        literal = re.sub(r"([\\*?\[\]{},])", r"\\\1", whole or name)
+        return f"{literal}/**" if whole else literal
+
+    inside = [
+        written(name) for name, out in tree if out is False and (wanted is None or name in wanted)
+    ]
+    # A name is matched as Java lists it, which on macOS is composed.
+    forms = [form for name in inside for form in (name, unicodedata.normalize("NFC", name))]
+    # The last matches no file: it holds the character that makes the whole a glob to the adapter.
+    return "{" + ",".join([*dict.fromkeys(forms), "*/"]) + "}"
 
 
 def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
