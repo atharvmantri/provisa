@@ -66,5 +66,7 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+    // A read the page still has under way is answered before the test is over.
+    await page.unrouteAll({ behavior: "wait" });
   });
 }
