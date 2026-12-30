@@ -419,7 +419,7 @@ async def test_an_update_asks_with_the_code_its_save_pinned(monkeypatch):
     order: list[tuple[str, Any]] = []
     asked = MutationResult(success=False, message="asked", code=sh.CODE)
 
-    async def _record_code(source_id, source_type, mapping, path, base_url):
+    async def _record_code(source_id, source_type, mapping, path, base_url, reached):
         order.append(("pinned", None))
         mapping["content_hash"] = "d" * 64
         return None

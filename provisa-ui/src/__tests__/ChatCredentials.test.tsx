@@ -18,7 +18,11 @@ import { ChatPanel } from "../components/ChatPanel";
 import type { CredentialsForm } from "../mcp/clientTools";
 
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ role: { id: "analyst" }, selectedRoles: [{ id: "analyst" }] }),
+  useAuth: () => ({
+    role: { id: "analyst" },
+    selectedRoles: [{ id: "analyst" }],
+    capabilities: ["chat"],
+  }),
 }));
 vi.mock("../api/mcpChat", () => ({
   fetchMcpChatStatus: async () => ({ configured: true, reason: "" }),

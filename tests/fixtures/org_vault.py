@@ -13,7 +13,8 @@ returns for each vault, none of it held to a host (REQ-2457)."""
 
 from __future__ import annotations
 
-from provisa.core import secrets_store
+from provisa.api.admin import _secret_hosts
+from provisa.core import secret_hosts, secrets_store
 
 
 def stand_in(monkeypatch, decrypted) -> None:
@@ -31,6 +32,11 @@ def none_held(monkeypatch, *request_org) -> None:
     async def listing(admin_db, org_id, *, owner_id):
         return []
 
+    async def none_unrecorded(admin_db, org_id):
+        return False
+
     monkeypatch.setattr(secrets_store, "listing", listing)
+    monkeypatch.setattr(secret_hosts, "has_unrecorded", none_unrecorded)
+    monkeypatch.setattr(_secret_hosts, "_recorded", set())  # else kept for every later test
     if request_org:
         monkeypatch.setattr(secrets_store, "request_org", lambda: request_org)
