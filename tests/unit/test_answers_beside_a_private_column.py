@@ -499,3 +499,25 @@ def test_the_table_s_row_is_read_by_its_name_in_a_hidden_column_s_other_letter_c
 def test_a_hidden_column_is_no_value_in_an_argument_past_another_item(engine, beside):
     query = f"SELECT u FROM {beside}, unnest(ARRAY[CAST(title AS text)]) AS u, {_LATER}"
     assert _in_a_view(engine, query) is None
+
+
+@pytest.mark.parametrize(
+    "query, value",
+    [
+        ('SELECT "TITLE" FROM generate_series(1, 1) AS "TITLE"', 1),
+        ('SELECT "TITLE" FROM (SELECT * FROM generate_series(1, 1) AS "TITLE") z', 1),
+        (
+            'WITH q AS (SELECT * FROM unnest(ARRAY[\'own\']) AS "TITLE") SELECT "TITLE" FROM q z',
+            "own",
+        ),
+        (
+            'SELECT q.x FROM unnest(ARRAY[\'own\']) AS "TITLE", LATERAL (SELECT "TITLE" AS x) q, '
+            + _LATER,
+            "own",
+        ),
+    ],
+)
+@pytest.mark.parametrize("table", ["x", "title", '"TITLE"'])
+def test_an_item_of_the_name_as_written_is_read(engine, query, value, table):
+    """In another letter case than the hidden column's: what an engine finds first is the item."""
+    assert _viewed(engine, f"SELECT ({query}) AS a FROM s.dept {table}") == [(value,)]

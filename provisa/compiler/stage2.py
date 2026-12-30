@@ -3326,7 +3326,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
             here = around.get(id(scope))
             seen = others if here is None else [i for i in others if any(i is s for s in here.seen)]
             beside = [] if here is None else [i for i in others if any(i is b for b in here.beside)]
-            if any(_has_column(i, col.name) for i in seen):
+            if any(_has_column(i, col.name) or _has_as_spelled(i, col) for i in seen):
                 return
             for i in others:
                 if _may_supply(i, name):
@@ -3342,7 +3342,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
             ]
             if hiding:
                 spelled = any(_folded(col.this) in _spelled(r, gov_ctx) for r in hiding)
-                if (unsure and spelled) or (row and later and not spelled):
+                if unsure if spelled else row:
                     return
                 raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
             if unsure or (row and later):
