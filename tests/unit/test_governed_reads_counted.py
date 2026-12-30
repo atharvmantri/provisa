@@ -216,6 +216,43 @@ async def test_the_fields_of_a_hidden_column_are_refused(monkeypatch, read):
         await _pipeline.govern_statement(f"SELECT {read} FROM s.ev e", "analyst")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT e.meta.k AS a FROM s.ev e",
+        "SELECT q.k AS a FROM (SELECT meta.* FROM s.ev) q",
+        "SELECT q.k AS a FROM (SELECT e.meta.* FROM s.ev e) q",
+        "WITH q AS (SELECT meta.* FROM s.ev) SELECT q.k AS a FROM q",
+        "SELECT q.n::varchar AS a FROM (SELECT id, meta.* FROM s.ev) q",
+    ],
+)
+async def test_a_view_shows_no_field_of_a_column_hidden_from_its_reader(monkeypatch, body):
+    """A view's body may read the column, which its select lists give as NULL: a name read of
+    that NULL as of a struct's fields is refused, by governance or by the engine."""
+    state = _served(None, meta_for="owner")
+    state.view_sql_map = {"s.said": body}
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    try:
+        shown = _on_duckdb(await _for_duckdb("SELECT v.a FROM s.said v"))
+    except (PermissionError, duckdb.BinderException):
+        return
+    assert shown == [(None,), (None,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["meta.*", "meta.k", "e.meta.k"])
+async def test_the_fields_of_a_masked_column_are_read_from_its_mask(monkeypatch, read):
+    state = _served(None)
+    masked = MaskingRule(mask_type=MaskType.constant, value=None)
+    state.masking_rules = {(_EV, "analyst"): {"meta": (masked, "json")}}
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    governed = await _pipeline.govern_statement(f"SELECT {read} FROM s.ev e", "analyst")
+    (relation,) = relations(governed.tree)
+    assert list(relation.columns) == ["meta"]
+    assert relation.columns["meta"].find(exp.Column) is None
+
+
 # -- the outputs kept --------------------------------------------------------------------------------
 
 
