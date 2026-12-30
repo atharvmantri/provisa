@@ -636,7 +636,12 @@
       "trigger_agent_required": "Trigger {{trigger}}: een agenttrigger noemt de agent die hij start",
       "trigger_table_unread": "Trigger {{trigger}}: hij staat op {{table}}, die uw rol {{role}} niet leest. Een agenttrigger handelt als u, dus staat hij op een tabel die u leest",
       "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
-      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}"
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
+      "view_sql_from_entity": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteit '{{entity}}': wijzig de entiteit of maak een eigen view die deze leest",
+      "view_sql_from_entities": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteiten van de organisatie: wijzig de entiteit of maak een eigen view die deze leest",
+      "view_sql_from_library": "De SQL van view '{{view}}' wordt gegenereerd uit de referentiebibliotheek: wijzig de documenten daarvan of maak een eigen view die deze leest",
+      "view_sql_from_metrics": "De SQL van view '{{view}}' wordt gegenereerd uit de metrieken: wijzig die, of kies andere metrieken en dimensies, of maak een eigen view die deze leest",
+      "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
