@@ -229,10 +229,14 @@
       "no_answer_in_time": "Het model gaf binnen {{seconds}} seconden geen antwoord.",
       "empty_answer": "Het model gaf geen tekst terug."
     },
+    "config": {
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
+    },
     "environments": {
       "in_use": "Naar {{env}} wordt nog verwezen door {{count}} item(s). Verwijder of wijzig elk daarvan en verwijder daarna opnieuw.",
       "owner_not_member": "{{user}} heeft omgeving {{env}} gemaakt, maar is geen lid van {{org}}; om erin als eigenaar te handelen is lidmaatschap vereist.",
-      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}} en kan niet op {{env}} handelen."
+      "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}} en kan niet op {{env}} handelen.",
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "De omgeving start op. Hij is over ongeveer vijf minuten klaar.",
@@ -1035,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} ligt buiten het geüploade project; een project leest alleen zijn eigen bestanden.",
       "filter_value_refused": "{{value}} kan geen waarde in een machtigingsfilter zijn: een waarde is een tekenreeks, een getal, true, false, null, een lijst daarvan of een sessievariabele.",
-      "filter_operator_refused": "{{operator}} is geen operator waarmee een machtigingsfilter kan worden omgezet."
+      "filter_operator_refused": "{{operator}} is geen operator waarmee een machtigingsfilter kan worden omgezet.",
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     },
     "relationship": {
       "name_taken": "De naam '{{name}}' is al in gebruik door relatie '{{held_by}}'. Geef deze een andere naam.",
@@ -1211,11 +1216,11 @@
     "agents": {
       "database_unavailable": "Het control plane is niet bereikbaar",
       "not_found": "Geen agent met de naam {{name}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
       "no_question": "Hier wacht geen vraag van dien aard op u",
       "question_names_no_change": "Deze vraag vraagt om geen wijziging",

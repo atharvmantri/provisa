@@ -223,6 +223,12 @@ async def _refused(moves: _Moves, door: str, role_id: str, *named: str) -> None:
     assert "'materialize_view'" in refused.value.detail
     for name in named:
         assert name in refused.value.detail
+    # Each named as "view (domain, domain)": the text in the reader's language is given both.
+    split = [name.removesuffix(")").split(" (") for name in named]
+    assert refused.value.params == {
+        "views": sorted(view for view, _ in split),
+        "domains": sorted({domain for _, within in split for domain in within.split(", ")}),
+    }
     assert await moves.model() == before
 
 

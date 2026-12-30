@@ -208,7 +208,13 @@ async def _refuse_materialized_views(request: Request, uploaded: dict) -> None:
             conn, getattr(request.state, "identity", None), state, config, declared
         )
     if refusal is not None:
-        raise ApiError(403, "config.materialize_view_required", refusal)
+        raise ApiError(
+            403,
+            "config.materialize_view_required",
+            refusal.message,
+            views=refusal.views,
+            domains=refusal.domains,
+        )
 
 
 async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:

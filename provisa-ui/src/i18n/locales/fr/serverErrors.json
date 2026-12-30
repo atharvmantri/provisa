@@ -229,10 +229,14 @@
       "no_answer_in_time": "Le modèle n'a pas répondu en {{seconds}} secondes.",
       "empty_answer": "Le modèle n'a renvoyé aucun texte."
     },
+    "config": {
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
+    },
     "environments": {
       "in_use": "{{env}} est encore référencé par {{count}} élément(s). Retirez ou modifiez chacun, puis supprimez de nouveau.",
       "owner_not_member": "{{user}} a créé l'environnement {{env}} mais n'est pas membre de {{org}} ; agir dans celui-ci en tant que propriétaire exige d'en être membre.",
-      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}."
+      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}.",
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "L'environnement démarre. Il sera prêt dans environ cinq minutes.",
@@ -1035,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} est hors du projet téléversé ; un projet ne lit que ses propres fichiers.",
       "filter_value_refused": "{{value}} ne peut pas être une valeur dans un filtre d'autorisation : une valeur est une chaîne, un nombre, true, false, null, une liste de ceux-ci ou une variable de session.",
-      "filter_operator_refused": "{{operator}} n'est pas un opérateur avec lequel un filtre d'autorisation peut être converti."
+      "filter_operator_refused": "{{operator}} n'est pas un opérateur avec lequel un filtre d'autorisation peut être converti.",
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     },
     "relationship": {
       "name_taken": "Le nom « {{name}} » est pris par la relation « {{held_by}} ». Nommez celle-ci autrement.",
@@ -1211,11 +1216,11 @@
     "agents": {
       "database_unavailable": "Le plan de contrôle est injoignable",
       "not_found": "Aucun agent nommé {{name}}",
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
-      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
       "approval_empty": "Dites avec vos propres mots ce qu'il peut faire sans demander",
       "no_question": "Aucune question de ce type ne vous attend ici",
       "question_names_no_change": "Cette question ne demande aucune modification",

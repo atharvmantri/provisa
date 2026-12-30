@@ -29,7 +29,7 @@ Configuration read at start-up is the operator's own and asks nothing.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping, NamedTuple
 
 import sqlglot
 from sqlglot import exp
@@ -623,6 +623,15 @@ _NEEDS = (
 )
 
 
+class Unheld(NamedTuple):
+    """Why what brings views in whole is refused: the ``views`` its caller may not materialize and
+    the ``domains`` the right is asked in for them, and the ``message`` naming each view's own."""
+
+    message: str
+    views: list[str]
+    domains: list[str]
+
+
 def _short(identity: Any, state: Any, where: Mapping[str, set[str]]) -> dict[str, set[str]]:
     """The views of ``where`` ``identity`` may not materialize, with where the right is asked."""
     return {name: d for name, d in sorted(where.items()) if not holds(identity, state, d)}
@@ -630,7 +639,7 @@ def _short(identity: Any, state: Any, where: Mapping[str, set[str]]) -> dict[str
 
 async def config_refusal(
     conn: "Connection", identity: Any, state: Any, config: Any, declared: Iterable[dict] = ()
-) -> str | None:
+) -> Unheld | None:
     """Why ``identity`` may not apply ``config``, or None: a view it creates materialized, makes
     materialized, or gives another query is one they do not hold the right for. An import is applied
     whole or not at all, so it is refused naming the views and never queued. ``declared``: the
@@ -670,14 +679,14 @@ async def config_refusal(
     return _refusal(identity, state, where)
 
 
-def _refusal(identity: Any, state: Any, where: Mapping[str, set[str]]) -> str | None:
+def _refusal(identity: Any, state: Any, where: Mapping[str, set[str]]) -> Unheld | None:
     """Why ``identity`` may not bring in the materialized views of ``where`` whole, naming each it
     may not materialize and where the right is asked; None when it may."""
     short = _short(identity, state, where)
     if not short:
         return None
     named = ", ".join(f"{name} ({', '.join(sorted(d))})" for name, d in short.items())
-    return f"{_NEEDS}: {named}"
+    return Unheld(f"{_NEEDS}: {named}", list(short), sorted(set().union(*short.values())))
 
 
 async def _column_transforms(conn: "Connection") -> set[str]:
@@ -769,7 +778,13 @@ def load_right(held: "EnvRights") -> Callable[[Mapping[str, set[str]]], None]:
 
         refusal = _refusal(held.identity, held, where)
         if refusal is not None:
-            raise ApiError(403, "environments.materialize_view_required", refusal)
+            raise ApiError(
+                403,
+                "environments.materialize_view_required",
+                refusal.message,
+                views=refusal.views,
+                domains=refusal.domains,
+            )
 
     return _ask
 

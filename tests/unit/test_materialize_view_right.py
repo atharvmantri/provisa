@@ -24,7 +24,7 @@ import types
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
 from provisa.api.admin.schema_mutation import Mutation
@@ -225,6 +225,40 @@ async def test_changing_a_materialized_views_query_is_a_request(org):
     assert row["payload"]["view_sql"] == changed
 
 
+async def _generated(db: Any) -> dict:
+    """``v_orders`` as an entity generates it (REQ-2281), a plain view."""
+    await _register("developer")
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.table_name == "v_orders")
+            .values(generated_kind="entity_hub")
+        )
+    stored = await _stored(db)
+    assert stored is not None and stored["generated_kind"] == "entity_hub"
+    return stored
+
+
+async def test_making_a_generated_view_materialized_asks_the_right(org):
+    """REQ-2281 leaves whether it is materialized to its steward, so the right is asked."""
+    before = await _generated(org)
+    result = await _update(org, "developer", materialize=True)
+    assert result.code == QUEUED, result.message
+    assert await _stored(org) == before
+    await _waiting(org, "materialize", ["sales"])
+
+
+@pytest.mark.parametrize("role", ["developer", "org_admin"])
+async def test_a_generated_views_sql_stays_locked_when_it_is_made_materialized(org, role):
+    """Whether or not the right is held: refused at once, not left as a request to be approved."""
+    before = await _generated(org)
+    changed = "SELECT id, status FROM sales.orders WHERE status = 'x'"
+    result = await _update(org, role, materialize=True, view_sql=changed)
+    assert (result.success, result.code) == (False, "schema.view_sql_from_entities")
+    assert await _stored(org) == before
+    assert await _requests(org) == []
+
+
 async def test_an_edit_that_leaves_the_query_alone_asks_nothing(org):
     await _register("org_admin", materialize=True)
     result = await _update(org, "developer", materialize=True, description="Orders by status")
@@ -407,7 +441,7 @@ async def test_an_import_redefining_a_library_table_is_asked_by_what_it_reads(or
         refusal = await _right().config_refusal(
             conn, _identity("sales_materializer"), appmod.state, parse_config_dict(raw)
         )
-    assert refusal is not None and "v_new (finance, sales)" in refusal
+    assert refusal is not None and "v_new (finance, sales)" in refusal.message
 
 
 #: A finance table named in an argument of a function, and a function called under finance.
@@ -616,7 +650,11 @@ async def test_an_import_names_the_views_and_the_right(org):
         plain = await _right().config_refusal(
             conn, _identity("developer"), appmod.state, parse_config_dict(_config())
         )
-    assert refusal is not None and "materialize_view" in refusal and "v_new (sales)" in refusal
+    assert (
+        refusal is not None
+        and "materialize_view" in refusal.message
+        and "v_new (sales)" in refusal.message
+    )
     assert (held, plain) == (None, None)
 
 
@@ -636,7 +674,7 @@ async def test_an_import_of_a_view_applying_a_column_transform_is_asked_undeclar
             )
         )
         refusal = await _right().config_refusal(conn, developer, appmod.state, config)
-    assert refusal is not None and "v_new (sales)" in refusal
+    assert refusal is not None and "v_new (sales)" in refusal.message
 
 
 async def test_an_import_asks_for_each_of_two_views_of_one_name(org):
@@ -648,7 +686,7 @@ async def test_an_import_asks_for_each_of_two_views_of_one_name(org):
         refusal = await _right().config_refusal(
             conn, _identity("sales_materializer"), appmod.state, parse_config_dict(raw)
         )
-    assert refusal is not None and "v_new (finance, sales)" in refusal
+    assert refusal is not None and "v_new (finance, sales)" in refusal.message
 
 
 async def test_an_import_stating_a_view_as_it_stands_asks_nothing(org):
@@ -679,7 +717,7 @@ async def test_a_declared_materialized_view_of_an_upload_is_asked_too(org):
             parse_config_dict(_config()),
             [entry],
         )
-    assert refusal is not None and "mv-ledger (finance)" in refusal
+    assert refusal is not None and "mv-ledger (finance)" in refusal.message
 
 
 async def test_a_metric_change_that_rewrites_a_materialized_view_is_refused(org):
@@ -930,6 +968,7 @@ async def test_applying_an_import_asks_the_right(org):
         403,
         "import.materialize_view_required",
     )
+    assert refused.value.params == {"views": ["v_new"], "domains": ["sales"]}
     assert await _stored(org, "v_new") is None and await _requests(org) == []
 
 
@@ -957,6 +996,7 @@ async def test_uploading_a_configuration_asks_the_right(org, monkeypatch, tmp_pa
         403,
         "config.materialize_view_required",
     )
+    assert refused.value.params == {"views": ["v_new"], "domains": ["sales"]}
     assert kept.read_text() == "sources: []\n"
     assert await _stored(org, "v_new") is None
 
