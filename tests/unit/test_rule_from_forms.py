@@ -200,10 +200,10 @@ _RULES += [
 
 #: The columns of each table, as the model registers them: a bare name inside a rule's subquery
 #: is read of a relation the model says has it, or of the row (REQ-1676).
-_COLUMNS = {"trips": {"id", "fare"}, "zones": {"id", "name"}}
+_COLUMNS = {"trips": ["id", "fare"], "zones": ["id", "name"]}
 
 
-def _columns_of(table: exp.Table) -> set[str] | None:
+def _columns_of(table: exp.Table) -> list[str] | None:
     return _COLUMNS.get(table.name) if table.db == "s" else None
 
 
@@ -216,6 +216,7 @@ def _ruled(rule: str) -> exp.Select:
         names=frozenset({"trips", "s.trips"}),
         columns_of=_columns_of,
         row={name: name for name in _COLUMNS["trips"]},
+        in_order=_columns_of,
     )
     return exp.select("id").from_(f"s.trips AS {row}").where(where).order_by("id")
 

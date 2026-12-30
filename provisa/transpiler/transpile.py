@@ -2902,6 +2902,11 @@ def _lowered(
 
         refuse_past_range(said, tree)
         _groups_unparenthesised(tree)
+        # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
+        # read by place before any step reads its columns by name.
+        from provisa.transpiler.clickhouse_column_lists import placed
+
+        tree = placed(tree)
         said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
