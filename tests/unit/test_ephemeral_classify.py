@@ -23,7 +23,7 @@ from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern
 from provisa.ephemeral.classify import classify_create, resolve
 from provisa.ephemeral.store import Graph
-from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
+from provisa.gql.label_map import CypherLabelMap, JunctionMapping, NodeMapping, RelationshipMapping
 
 pytestmark = pytest.mark.unit
 
@@ -51,7 +51,9 @@ def _model() -> CypherLabelMap:
         "Sales_Customers": _node("Sales_Customers", "Customers", "Sales"),
         "Person": _node("Person", "Person", None),
     }
-    knows = RelationshipMapping("KNOWS", "Person", "Person", "id", "id", "knows")
+    pair = (("integer", "integer"),)
+    via = JunctionMapping("c", "s", "knows", "knows", ("from_id",), ("to_id",), pair, pair)
+    knows = RelationshipMapping("KNOWS", "Person", "Person", "id", "id", "knows", via=via)
     return CypherLabelMap(
         nodes=nodes,
         relationships={"KNOWS": knows},

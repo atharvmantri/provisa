@@ -57,6 +57,7 @@ def _junction(rel_type: str, source: str, target: str) -> RelationshipMapping:
             source_types=(("integer", "integer"),),
             target_types=(("integer", "integer"),),
             attributes={"since": "since"},
+            attribute_types=(("since", "integer"),),
         ),
     )
 
@@ -142,6 +143,25 @@ def test_a_merge_of_it_makes_it_once(s):
         ("a2", "c2"),
     ]
     assert s.sent == []
+
+
+def test_merges_of_its_ends_and_it_make_it_once(s):
+    # Each later MERGE finds the ends an earlier one matched by their identity, with no label.
+    for _ in range(2):
+        s.run(
+            "MERGE (a:A {id: 2}) MERGE (c:C {id: 2}) MERGE (a)-[r:HAS {since: 3}]->(c) "
+            "ON CREATE SET r.times = 1 ON MATCH SET r.times = 2"
+        )
+    assert s.sent == []
+    assert s.run("MATCH (:A)-[r:HAS]->(c:C) RETURN c.name AS c, r.since AS s, r.times AS t") == [
+        {"c": "c2", "s": 3, "t": 2}
+    ]
+
+
+def test_a_merge_with_no_direction_matches_the_models_either_way(s):
+    s.run("MATCH (a:A {id: 1}), (b:B {id: 1}) MERGE (b)-[:HAS]-(a)")
+    assert s.sent == []
+    assert store.graph(s.session).empty
 
 
 def test_the_models_type_the_other_way_round_is_the_sessions(s):
@@ -274,6 +294,18 @@ def test_a_session_node_of_a_model_label_is_no_row_of_its_table(monkeypatch, ver
     assert not _do(s, f"MATCH (a:A {{id: 2}}), (b:B {{name: 'odd'}}) {verb} (a)-[:HAS]->(b)")
     assert _held(s, "has_a_b") == [(1, 1, 2020), (2, 2, None)]
     assert _pairs(s, "MATCH (a:A {id: 2})-[:HAS]->(b:B) RETURN b.name AS b") == [("b2",), ("odd",)]
+
+
+def test_a_merge_from_a_session_node_and_a_row_matched_without_a_label(monkeypatch):
+    s = _session(monkeypatch)
+    s.run("CREATE (:Odd {name: 'odd'})")
+    for _ in range(2):
+        _do(
+            s,
+            "MATCH (x), (b:B {id: 2}) WHERE x.name IN ['odd', 'a2'] MERGE (x)-[:HAS]->(b)",
+        )
+    assert _held(s, "has_a_b") == [(1, 1, 2020), (2, 2, None)]
+    assert _pairs(s, "MATCH (x)-[:HAS]->(b:B {id: 2}) RETURN x.name AS x") == [("a2",), ("odd",)]
 
 
 # --- a statement of both kinds -------------------------------------------------------------------

@@ -19,7 +19,8 @@ other a session node) and takes ON CREATE SET. A later row with the same values 
 earlier one made, and matches it.
 
 It is MATCH, then insert -- not an upsert. Transactions are a no-op by design (REQ-883), so two
-MERGEs at once may both find nothing and both insert. A MERGE of model data the session layer
+MERGEs at once may both find nothing and both insert. A relationship is the model's by its type and
+its two ends' tables (classify.of_model, REQ-665). A MERGE of model data the session layer
 does not write -- a model relationship, several MERGE clauses of model nodes, or a property ON
 CREATE / ON MATCH SET of model nodes -- is the governed path's (provisa.cypher.merge_writer).
 """
@@ -29,13 +30,21 @@ CREATE / ON MATCH SET of model nodes -- is the governed path's (provisa.cypher.m
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern, store
-from provisa.ephemeral.classify import End, classify_create, matched_end, of_model, resolve
+from provisa.ephemeral.classify import (
+    End,
+    _model_type,
+    classify_create,
+    matched_end,
+    of_model,
+    resolve,
+)
 from provisa.ephemeral.labels import add_labels, refuse_classes
 from provisa.ephemeral.pattern import CreatePattern
 from provisa.ephemeral.write import (
@@ -211,6 +220,27 @@ def merge_of(statement: str, keep: tuple[str, ...] = ()) -> MergeOf | None:
     )
 
 
+def _path(p: CreatePattern, node: Callable[[int], str]) -> str:
+    """The pattern as a read matches it, each node written as ``node`` gives it."""
+    text = node(0)
+    for j, rel in enumerate(p.rels):
+        assert rel.variable is not None
+        left = rel.target == j  # its target is the node before it: written right to left
+        body = f"[{rel.variable}:{_name(rel.rel_type)}]"
+        arrow = f"-{body}-" if rel.undirected else f"<-{body}-" if left else f"-{body}->"
+        text += arrow + node(j + 1)
+    return text
+
+
+def _made_nodes(p: CreatePattern, bound: Collection[str]) -> list[int]:
+    """The nodes the pattern itself introduces, each by its first occurrence."""
+    return [
+        i
+        for i, n in enumerate(p.nodes)
+        if n.variable not in bound and n.variable not in {m.variable for m in p.nodes[:i]}
+    ]
+
+
 def _read(
     prefix: str,
     p: CreatePattern,
@@ -230,13 +260,7 @@ def _read(
             return f"({n.variable})"
         return f"({n.variable}{''.join(':' + _name(label) for label in n.labels)})"
 
-    text = node(0)
-    for j, rel in enumerate(p.rels):
-        assert rel.variable is not None
-        left = rel.target == j  # its target is the node before it: written right to left
-        body = f"[{rel.variable}:{_name(rel.rel_type)}]"
-        arrow = f"-{body}-" if rel.undirected else f"<-{body}-" if left else f"-{body}->"
-        text += arrow + node(j + 1)
+    text = _path(p, node)
     conditions = [
         f"{n.variable}.{_name(k)} = {v}"
         for i, n in enumerate(p.nodes)
@@ -245,11 +269,7 @@ def _read(
     ] + [f"{r.variable}.{_name(k)} = {v}" for r in p.rels for k, v in r.properties]
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     reached = sorted({n.variable for n in p.nodes if n.variable in bound})
-    created_nodes = [
-        i
-        for i, n in enumerate(p.nodes)
-        if n.variable not in bound and n.variable not in {m.variable for m in p.nodes[:i]}
-    ]
+    created_nodes = _made_nodes(p, bound)
     items = [f"{'NULL' if unmatched else v} AS _v_{v}" for v in own]
     items += [f"{v} AS _v_{v}" for v in reached]
     items += [f"{v} AS _v_{v}" for v in extra if v not in reached]
@@ -258,6 +278,78 @@ def _read(
     if unmatched:
         return f"{prefix} RETURN {', '.join(items)}".strip()
     return f"{prefix} OPTIONAL MATCH {text}{where} RETURN {', '.join(items)}".strip()
+
+
+def _by_rows(m: MergeOf, label_map: Any, graph: store.Graph) -> bool:
+    """Whether the pattern is matched from each row its leading clauses give (_matched): it has a
+    relationship of a model type with an end they bind and no one label names the table of."""
+    return any(
+        _model_type(label_map, rel.rel_type)
+        and any(
+            var in m.bound and matched_end(m.bound[var], label_map, graph).label is None
+            for var in (m.pattern.nodes[rel.source].variable, m.pattern.nodes[rel.target].variable)
+            if var is not None
+        )
+        for rel in m.pattern.rels
+    )
+
+
+async def _matched(
+    m: MergeOf, rows: list[dict[str, Any]], label_map: Any, graph: store.Graph, read: Read
+) -> list[dict[str, Any]]:
+    """``rows`` (what the leading clauses read) as the pattern's OPTIONAL MATCH gives them: each
+    once for every match of the pattern from its bound nodes, else as it is. The rows whose bound
+    nodes are of the same tables are matched together, each node by its label and identity."""
+    from provisa.ephemeral.then import IDENTITY, PARAM, ROW
+    from provisa.ephemeral.write import _identity
+
+    p = m.pattern
+    reached = sorted({n.variable for n in p.nodes if n.variable in m.bound})
+    fresh = _made_nodes(p, m.bound)
+    values = [
+        (p.nodes[i].variable, k, f"n{i}_{k}") for i in fresh for k, _ in p.nodes[i].properties
+    ]
+    values += [(r.variable, k, f"r{j}_{k}") for j, r in enumerate(p.rels) for k, _ in r.properties]
+    alike: dict[tuple[tuple[bool, str], ...], list[dict[str, Any]]] = {}
+    for at, row in enumerate(rows):
+        if any(row[f"_{field_}"] is None for _, _, field_ in values):
+            continue  # null equals nothing: the row matches none (_refuse_null)
+        given: dict[str, Any] = {"at": at} | {f: row[f"_{f}"] for _, _, f in values}
+        labels: list[tuple[bool, str]] = []
+        for i, var in enumerate(reached):
+            node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
+            own = node_id in graph.node_keys
+            # A session node's identity is one of its labels and its id: found by the id.
+            given[f"v{i}"] = f"|{node_id}" if own else node_id
+            named = read_by[0] if own else label_map.nodes[read_by[0]].label
+            labels.append((own, named))
+        alike.setdefault(tuple(labels), []).append(given)
+    found: dict[int, list[dict[str, Any]]] = {}
+    for ends, held in alike.items():
+        spelled: dict[str, str] = {}
+        conditions: list[str] = []
+        for i, (var, (own, label)) in enumerate(zip(reached, ends, strict=True)):
+            parts = [label] if own else label.split(":")
+            spelled[var] = "".join(f":{_name(part)}" for part in parts if part)
+            conditions.append(f"{IDENTITY}({_name(var)}) {'ENDS WITH' if own else '='} {ROW}.v{i}")
+        conditions += [f"{var}.{_name(k)} = {ROW}.{_name(f)}" for var, k, f in values]
+
+        def node(i: int) -> str:
+            n = p.nodes[i]
+            assert n.variable is not None
+            if any(o.variable == n.variable for o in p.nodes[:i]):
+                return f"({n.variable})"
+            written = "".join(f":{_name(label)}" for label in n.labels)
+            return f"({n.variable}{spelled.get(n.variable, written)})"
+
+        items = ", ".join([f"{ROW}.at AS _at", *(f"{v} AS _v_{v}" for v in m.own)])
+        for match in await read(
+            f"UNWIND ${PARAM} AS {ROW} MATCH {_path(p, node)} "
+            f"WHERE {' AND '.join(conditions)} RETURN {items}",
+            {PARAM: held},
+        ):
+            found.setdefault(int(match.pop("_at")), []).append(match)
+    return [{**row, **match} for at, row in enumerate(rows) for match in found.get(at, [{}])]
 
 
 async def merge(
@@ -309,7 +401,12 @@ async def merge_bound(
         raise CypherParseError(
             f"A MERGE of ephemeral objects ends its statement; it is followed by {m.trailing}"
         )
-    rows = await read(m.read if _matchable(m, kind, label_map, graph) else m.read_unmatched, params)
+    matchable = _matchable(m, kind, label_map, graph)
+    if matchable and _by_rows(m, label_map, graph):
+        rows = await read(m.read_unmatched, params)
+        rows = await _matched(m, rows, label_map, graph, read)
+    else:
+        rows = await read(m.read if matchable else m.read_unmatched, params)
     index = {n.variable: i for i, n in reversed(list(enumerate(m.pattern.nodes)))}
     reached = {n.variable for n in m.pattern.nodes if n.variable in m.bound}
     matched: list[tuple[str, str, str | None]] = []  # (node id, label, model type) to give
