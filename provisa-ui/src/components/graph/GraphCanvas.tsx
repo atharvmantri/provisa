@@ -222,10 +222,10 @@ export function GraphCanvas({
     nudgeTimerRef,
     nudgeHeldRef,
     pendingNudgesRef,
-    pendingNudgeFreeNodesRef,
     nudgeLayoutRef,
     runLayout,
     nudgeLayout,
+    settleAfterDrag,
     toggleLayout,
   } = useGraphLayout({
     cyRef,
@@ -633,12 +633,10 @@ export function GraphCanvas({
       const under = nodeUnder(cy, evt.target);
       anchoredRef.current.add(id);
       evt.target.addClass("pinned");
+      // Arranged by hand, the view is the reader's own: no resize fits it again (REQ-2277).
+      keepView(cy);
       // A drawing that keeps its nodes leaves the rest where they stand.
-      if (!keepPositionsRef.current) {
-        pendingNudgesRef.current = 2;
-        pendingNudgeFreeNodesRef.current = undefined;
-        nudgeLayoutRef.current();
-      }
+      if (!keepPositionsRef.current) settleAfterDrag();
       nodeDraggedRef.current?.(id);
       if (dragged && under) nodeDroppedRef.current?.(dragged, under);
     });
