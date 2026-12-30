@@ -98,25 +98,30 @@ def _proposed_input(payload: dict) -> dict:
 def _rebuild_relationship_input(payload: dict):
     from provisa.api.admin.types import RelationshipInput
 
-    return RelationshipInput(**payload)
+    return _rebuilt(RelationshipInput, payload)
 
 
-def _rebuilt(kind: Any, value: Any) -> Any:
+def _rebuilt(kind: Any, value: Any, named: str = "") -> Any:
     """``value``, as a request's payload holds it, as the input type ``kind`` gives it: each part
     that is an input of its own (a column, its masks, a write grant) rebuilt as one. A field the
-    type does not have is refused by its constructor (``TypeError``)."""
+    type does not have is refused by its constructor (``TypeError``), and so is a boolean setting,
+    ``named``, given anything but true or false, as GraphQL refuses it."""
     from strawberry.types.base import StrawberryList, StrawberryOptional
 
+    if value is strawberry.UNSET:
+        return value  # left out
     if isinstance(kind, StrawberryOptional):
-        return None if value is None else _rebuilt(kind.of_type, value)
+        return None if value is None else _rebuilt(kind.of_type, value, named)
     if isinstance(kind, StrawberryList) and isinstance(value, list):
-        return [_rebuilt(kind.of_type, v) for v in value]
+        return [_rebuilt(kind.of_type, v, named) for v in value]
+    if kind is bool and not isinstance(value, bool):
+        raise TypeError(f"{named} is true or false, not {value!r}")
     definition = getattr(kind, "__strawberry_definition__", None)
     if definition is None or not isinstance(value, dict):
         return value
     kinds = {f.python_name: f.type for f in definition.fields}
     return cast("Any", kind)(
-        **{k: _rebuilt(kinds[k], v) if k in kinds else v for k, v in value.items()}
+        **{k: _rebuilt(kinds[k], v, k) if k in kinds else v for k, v in value.items()}
     )
 
 
@@ -127,12 +132,9 @@ def _rebuild_table_input(payload: dict):
 
 
 def _rebuild_source_input(payload: dict):  # REQ-1792
-    from provisa.api.admin.types import SourceCdcConfigInput, SourceInput
+    from provisa.api.admin.types import SourceInput
 
-    data = _proposed_input(payload)
-    if data.get("cdc") is not None:
-        data["cdc"] = SourceCdcConfigInput(**data["cdc"])
-    return SourceInput(**data)
+    return _rebuilt(SourceInput, _proposed_input(payload))
 
 
 def request_payload(input) -> dict:  # REQ-434

@@ -14,7 +14,7 @@ A plain view follows its sources' rules as they change; a materialized one has o
 (REQ-1922), so whoever makes one releases data from its sources' rules. The right is asked when a
 view is created materialized, when an existing view is made materialized and when a materialized
 view's query changes (:func:`asked`), in the view's own domain and in the domain of every table it
-reads, through the plain views among them (:func:`domains_behind`).
+reads, through the views among them that are judged by their sources (:func:`domains_behind`).
 
 Every way in asks here: ``registerTable`` and ``updateTable``, which the forms, the MCP tools, the
 built-in commands and the entity and fact forms save through; a configuration imported
@@ -29,8 +29,7 @@ Configuration read at start-up is the operator's own and asks nothing.
 
 from __future__ import annotations
 
-import re
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping
 
 import sqlglot
 from sqlglot import exp
@@ -39,10 +38,15 @@ from sqlglot.errors import SqlglotError
 from provisa.compiler.cte_utils import names_a_cte_in_scope
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from provisa.api.admin.env_rights import EnvRights
     from provisa.core.database import Connection
 
 RIGHT = "materialize_view"
+
+#: Where a table is registered: its source, schema and name.
+_Address = tuple[str, str, str]
 
 #: The rights one of which a caller holds to save a view at all: its author's, and those with which
 #: one is requested (REQ-1327, REQ-434). Which of them it holds decides what the save becomes.
@@ -79,20 +83,37 @@ REQUEST_QUEUED = "schema.creation_request_queued"
 #: What an unreadable definition reads: any domain, so only a right reaching every one covers it.
 _ANY = "*"
 
-#: A table named in a string argument, as a statement writes it (REQ-1986).
-_TABLE_NAME = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
+#: A command given one table, as the product's reader of table arguments takes one (REQ-2226).
+_GIVEN_A_TABLE = {"arguments": [{"arg_kind": "table_ref"}]}
+
+
+def _materializes(view: Any, materialize: Any) -> bool:
+    """Whether what is registered with the definition ``view`` is a materialized view: the one test
+    of a save (:func:`is_materialized`) and of what is stored (:func:`asked`)."""
+    return bool(view and materialize)
 
 
 def asked(stored: "Mapping[str, Any] | None", view_sql: str | None, materialize: Any) -> str | None:
     """What a save of a view, stored as ``stored`` (None: a new one), needs the right for, or None
     when it needs it for nothing: a plain view, or a materialized one whose query is unchanged."""
-    if not (view_sql and materialize):
+    if view_sql is None or not _materializes(view_sql, materialize):
         return None
     if stored is None:
         return CREATE
-    if not (stored["view_sql"] and stored["materialize"]):
+    if not _materializes(stored["view_sql"], stored["materialize"]):
         return MATERIALIZE
     return None if _same_query(stored["view_sql"], view_sql) else QUERY
+
+
+async def as_landed(
+    conn: "Connection", stored: "Mapping[str, Any] | None"
+) -> "Mapping[str, Any] | None":
+    """The ``stored`` table with ``materialize`` as :func:`_landed` says, for :func:`asked`: a save
+    of a view applying a column transform is taken as materialized, and so is what it changes."""
+    if stored is None or not stored["view_sql"]:
+        return stored
+    landed = _landed(stored["view_sql"], stored["materialize"], await _column_transforms(conn))
+    return {**stored, "materialize": landed}
 
 
 def form(kind: str, input_: Any, **more: Any) -> dict:
@@ -106,31 +127,71 @@ def _same_query(before: str, after: str) -> bool:
     return before.strip().rstrip(";").rstrip() == after.strip().rstrip(";").rstrip()
 
 
-def _references(tree: exp.Expr) -> tuple[set[str], set[str]]:
-    """The tables a definition reads, each as it is written, and the metrics it computes."""
+def _written(table: exp.Table) -> str:
+    """The name ``table`` is read by, its parts as written."""
+    return ".".join(p for p in (table.catalog, table.db, table.name) if p)
+
+
+def _calls(tree: exp.Expr) -> "Iterator[tuple[str, exp.Func]]":
+    """Each call of a function a definition reads as it reads a table, by its name as written: one
+    in a FROM, one after LATERAL, and one named under a domain wherever it stands."""
+    for table in tree.find_all(exp.Table):
+        if isinstance(table.this, exp.Func):
+            yield ".".join(p for p in (table.catalog, table.db, table.this.name) if p), table.this
+    for lateral in tree.find_all(exp.Lateral):
+        if isinstance(lateral.this, exp.Func):
+            yield lateral.this.name, lateral.this
+    for dot in tree.find_all(exp.Dot):
+        if isinstance(dot.expression, exp.Func):
+            under = [part.name for part in dot.this.find_all(exp.Identifier, bfs=False)]
+            yield ".".join((*under, dot.expression.name)), dot.expression
+
+
+def _tables_given(call: exp.Func) -> set[str]:
+    """The tables ``call`` is given, each named in a string argument (REQ-1986), as the product
+    reads a command's table argument (``sql_validator.command_table_arguments``)."""
+    from provisa.compiler.sql_validator import command_table_arguments
+
+    given: set[str] = set()
+    for value in call.expressions:
+        if not (isinstance(value, exp.Literal) and value.is_string):
+            continue
+        one = exp.Table(this=exp.Anonymous(this=call.name, expressions=[value.copy()]))
+        try:
+            named = command_table_arguments(one, _GIVEN_A_TABLE)
+        except SqlglotError:
+            # By design (REQ-2516): any function's text is read here, a separator or a date among
+            # them. One the product's reader cannot read as a table's name names no table.
+            continue
+        given |= {_written(table) for table in named if table.name}
+    return given
+
+
+def _references(tree: exp.Expr) -> tuple[set[str], set[str], set[str]]:
+    """The tables a definition reads and the functions it calls, each as it is written, and the
+    metrics it computes."""
     from provisa.compiler.metric_expand import METRICS_SCHEMA
 
     tables: set[str] = set()
+    called: set[str] = set()
     metrics: set[str] = set()
     for table in tree.find_all(exp.Table):
-        if names_a_cte_in_scope(table):
+        if isinstance(table.this, exp.Func) or names_a_cte_in_scope(table) or not table.name:
             continue
-        name = table.this.name if isinstance(table.this, exp.Func) else table.name
-        if name and table.db == METRICS_SCHEMA:
-            metrics.add(name)
-        elif name:
-            tables.add(".".join(p for p in (table.catalog, table.db, name) if p))
-        if isinstance(table.this, exp.Func):
-            # REQ-1986: a function given tables reads them, each named in a string argument.
-            tables |= {
-                a.this
-                for a in table.this.expressions
-                if isinstance(a, exp.Literal) and a.is_string and _TABLE_NAME.fullmatch(a.this)
-            }
+        if table.db == METRICS_SCHEMA:
+            metrics.add(table.name)
+        else:
+            tables.add(_written(table))
+    for name, call in _calls(tree):
+        if name.split(".")[-2:-1] == [METRICS_SCHEMA]:
+            metrics.add(call.name)
+        elif call.name:
+            called.add(name)
+        tables |= _tables_given(call)
     for call in tree.find_all(exp.Anonymous):
         if call.name.lower() == "metric":
             metrics |= {a.this for a in call.expressions if isinstance(a, exp.Literal)}
-    return tables, metrics
+    return tables, called, metrics
 
 
 class _Model:
@@ -142,6 +203,7 @@ class _Model:
         metrics: "Mapping[str, Any]",
         classes: Any,
         domains: Iterable[str],
+        severed: "Collection[_Address]",
     ) -> None:
         from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
         from provisa.compiler.table_spellings import row_spellings
@@ -149,6 +211,7 @@ class _Model:
         self.rows = {r["id"]: r for r in rows}
         self.metrics = metrics
         self.classes = classes
+        self._severed = severed
         self._domains = {domain_to_sql_name(d).lower(): d for d in domains}
         self._named: dict[str, set[int]] = {}
         self._of_domain: dict[str, set[int]] = {}
@@ -185,9 +248,15 @@ class _Model:
         domain = self._domains.get(parts[-2]) if len(parts) > 1 else None
         return set() if domain is None else {domain}
 
+    def read_through(self, row: "Mapping[str, Any]") -> str | None:
+        """The definition whose tables judge what is read of ``row``: a view's, plain or
+        materialized. None for a table, and for a view severed from its sources' rules
+        (:func:`_severed`), which stands for itself: its data is its own already."""
+        return None if _address(row) in self._severed else row["view_sql"]
+
     def domains_behind(self, view_sql: str) -> set[str]:
-        """The domains of the tables ``view_sql`` reads: those it names, and those the plain views
-        among them read. A materialized view stands for itself: its data is its own already."""
+        """The domains of the tables ``view_sql`` reads: those it names, and those the views among
+        them that are judged by their sources read (:meth:`read_through`)."""
         out: set[str] = set()
         seen: set[int] = set()
         texts = [view_sql]
@@ -195,23 +264,23 @@ class _Model:
             try:
                 # REQ-913: admin-rule -- a view's definition as its author wrote it.
                 tree = sqlglot.parse_one(texts.pop(), read="postgres")
-                tables, metrics = _references(tree)
+                tables, called, metrics = _references(tree)
                 for metric in metrics:
                     tables |= self._metric_tables(metric)
             except (SqlglotError, ValueError):
                 return {_ANY}  # what it reads is unknown
             read: set[int] = set()
-            for name in tables:
+            for name in tables | called:
                 found = self.tables_of(name)
                 read |= found
-                if not found:
+                if name in called or not found:
                     out |= self._named_domain(name)
             for table_id in read - seen:
                 seen.add(table_id)
                 row = self.rows[table_id]
                 out.add(row["domain_id"])
-                if row["view_sql"] and not row["materialize"]:
-                    texts.append(row["view_sql"])
+                if behind := self.read_through(row):
+                    texts.append(behind)
         return out
 
     def _metric_tables(self, name: str) -> set[str]:
@@ -242,16 +311,33 @@ async def _model(
             class_view_key(c).lower(): {b["table_id"] for b in c["class_bindings"]} for c in read
         }
     metrics = await stored_metrics(conn)
+    severed = _severed(rows)
     if config is not None:
         declared = {_address(t): t for t in config.tables}
         rows = [r for r in rows if _address(r) not in declared]
         rows += [_declared_row(-n, t) for n, t in enumerate(config.tables, start=1)]
         metrics |= {metric.name: metric for metric in config.metrics}
     domains = {d["id"] for d in await domain_repo.list_all(conn)} | {r["domain_id"] for r in rows}
-    return _Model(rows, metrics, classes, domains | {ENTITIES_DOMAIN_ID})
+    return _Model(rows, metrics, classes, domains | {ENTITIES_DOMAIN_ID}, severed)
 
 
-def _address(table: Any) -> tuple[str, str, str]:
+def _severed(rows: "Iterable[Mapping[str, Any]]") -> "set[_Address]":
+    """The views among the stored ``rows`` that are severed from their sources' rules, by where
+    each is registered: the one place that says so. They are the stored views that are read as the
+    tables they are, their definitions judged for no reader (``view_read._owned_reads``): a
+    domain's library tables and the views the entity build stores. Every other materialized view
+    is judged by its sources, so what it reads is asked for through it."""
+    from provisa.entities.served import stored_view_of
+    from provisa.reference_library.domain_tables import owned_kind
+
+    return {
+        _address(row)
+        for row in rows
+        if owned_kind(dict(row)) is not None or stored_view_of(row) is not None
+    }
+
+
+def _address(table: Any) -> "_Address":
     """Where a table is registered: a stored row, or one a configuration declares."""
     if isinstance(table, Mapping):
         return table["source_id"], table["schema_name"], table["table_name"]
@@ -268,8 +354,9 @@ def _declared_row(table_id: int, table: Any) -> dict[str, Any]:
 
 
 async def domains_behind(conn: "Connection", view_sql: str) -> set[str]:
-    """The domain of every table a view of ``view_sql`` reads, plain views beneath included; ``*``
-    for a definition that cannot be read, which only a right reaching every domain covers."""
+    """The domain of every table a view of ``view_sql`` reads, and of those the views beneath it
+    that are judged by their sources read (:meth:`_Model.read_through`); ``*`` for a definition
+    that cannot be read, which only a right reaching every domain covers."""
     from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
     model = await _model(conn, naming_classes=ONTOLOGY_DOMAIN_ID in view_sql.lower())
@@ -301,6 +388,7 @@ async def becomes_request(
         return False  # held in every domain, whatever it reads
     given = SimpleNamespace(domain_id=domain_id, view_sql=view_sql, view_metrics=view_metrics)
     stored = None if table_id is None else await table_repo.get(conn, table_id)
+    stored = await as_landed(conn, stored)
     where = {domain_id} | (set() if stored is None else {stored["domain_id"]})
     if view_sql or view_metrics is not None:
         sql = await _definition(conn, given)
@@ -312,8 +400,8 @@ async def becomes_request(
         model = await _model(conn, naming_classes=False)
         for row in (model.rows[t] for name in names for t in model.tables_of(name)):
             where.add(row["domain_id"])
-            if row["view_sql"] and not row["materialize"]:
-                where |= model.domains_behind(row["view_sql"])
+            if behind := model.read_through(row):
+                where |= model.domains_behind(behind)
     return not holds(identity, state, where)
 
 
@@ -351,7 +439,7 @@ def is_materialized(input_: Any) -> bool:
     from provisa.api.admin._table_ops import land_transform_view
 
     land_transform_view(input_)
-    return is_view(input_) and input_.materialize is True
+    return _materializes(is_view(input_), input_.materialize)
 
 
 async def domains_asked(conn: "Connection", input_: Any) -> frozenset[str]:

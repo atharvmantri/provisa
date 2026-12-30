@@ -6158,7 +6158,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             )
                     # REQ-2516: what the save needs the right to materialize views for, now that the
                     # view's SQL is settled.
-                    _asked = materialize_right.asked(_stored, input.view_sql, input.materialize)
+                    _asked = materialize_right.asked(
+                        await materialize_right.as_landed(_conn, _stored),
+                        input.view_sql,
+                        input.materialize,
+                    )
                     _ttl_refusal = await landing_ttl_refusal(
                         _conn,
                         model.source_id,
