@@ -4147,7 +4147,7 @@ async def _rebuild_schemas_impl(
                 state.source_types[_sid] = _src_dict["type"]
             if _sid not in state.source_catalogs and _src_dict.get("type"):
                 state.source_catalogs[_sid] = catalog_name_for_source(
-                    state, _src_dict["type"], _sid
+                    state, _src_dict["type"], _sid, _src_dict["federation_hints"]
                 )
         # REQ-1921: withdrawn -- serves no role and is named by no context; kept only for its
         # steward's preview (admin/table_read.py).
@@ -5979,8 +5979,9 @@ def create_app() -> FastAPI:
         # region that cannot be reached or whose replica there is not built (REQ-1922), a
         # replica the read needs that could not be built (REQ-1661). 503: the statement is good
         # and the answer exists but cannot be given now; the body names the table and the reason.
+        # 400 where the refusal says the statement is what has to change.
         return _JSONResponse(
-            status_code=503,
+            status_code=exc.status,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},
         )
 

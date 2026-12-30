@@ -3530,8 +3530,8 @@ async def _set_table_withdrawn(
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
     is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
-    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, checked at
-    its save); None for another."""
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant and Neo4j,
+    checked at their save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -4168,7 +4168,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             # Exceptions: a fixed-catalog warehouse engine (BigQuery/Fabric/Synapse) pins every source
             # to the one warehouse catalog instead; an adapter-fetched source under Trino resolves
             # through Trino's own materialize-store catalog (REQ-1730) — see catalog_name_for_source.
-            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            state.source_catalogs[input.id] = catalog_name_for_source(
+                state, input.type, input.id, model.federation_hints
+            )
 
             # Provision on the bound engine (the engine makes a catalog; native engines no-op / attach lazily).
             # REQ-1695: under the org's vault -- the password it registers is now a reference into it.
@@ -4651,7 +4653,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             # Source id only — see the same derivation in create_source above for why `input.database`
             # (the remote database/tenant) is not a catalog name, the fixed-catalog exception, and the
             # adapter-fetched-under-Trino exception (REQ-1730).
-            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            state.source_catalogs[input.id] = catalog_name_for_source(
+                state, input.type, input.id, model.federation_hints
+            )
 
             # REQ-1730: the source is provisioned again on the engine bound now -- the one it was saved
             # under, or another one swapped to since -- with the settings just saved.
