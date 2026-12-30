@@ -95541,7 +95541,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: federation-and-routing-engines
   priority: MAY
   type: structural
-  description: 'Split 2026-11-27 from REQ-1874 (Wrapper-catalog services as brands (captive Postgres parked)) after verification. These are the rules of REQ-1874 not yet delivered, and REQ-1874''s text governs their detail. Auth0, Logflare, Cal.com, Calendly, Clerk, Cloudflare D1, Gravatar, HubSpot, Orb, Paddle, Slack and Notion are brands over the OpenAPI source. (Amended 2026-12-30, maintainer: "add that", HUBSPOT FIRST:) HubSpot is built before the other brands listed here.'
+  description: 'Split 2026-11-27 from REQ-1874 (Wrapper-catalog services as brands (captive Postgres parked)) after verification. These are the rules of REQ-1874 not yet delivered, and REQ-1874''s text governs their detail. Auth0, Logflare, Cal.com, Calendly, Clerk, Cloudflare D1, Gravatar, HubSpot, Orb, Paddle, Slack and Notion are brands over the OpenAPI source. (Amended 2026-12-30, maintainer: "add that", HUBSPOT FIRST:) HubSpot is built before the other brands listed here. (Amended 2026-12-30: Slack follows REQ-2521, which says how it is read, and comes after HubSpot and Dataverse.)'
   related_reqs:
   - REQ-1874
 - id: REQ-2307
@@ -100346,4 +100346,41 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1923
   - REQ-2192
   - REQ-1938
+  since: 2026-12
+- id: REQ-2521
+  status: accepted
+  group: 4. Source Connectors
+  category: Branded API Sources
+  feature: connector-catalog-saas-and-enterprise
+  priority: SHOULD
+  type: structural
+  target: 2027-Q1
+  description: 'Maintainer 2026-12-30: "slack seems useful", "copying is a user choice - we cache for performance as an option", "again - we''re a tool. its like asking an etl tool to police its use for copying data." and "Copies optional; private channels off by default, but admins can turn them on". SLACK IS A SOURCE. (1) The customer makes an internal Slack app of their own and gives Provisa its token; Provisa ships no shared Slack app. (2) Slack is read live by default. A copy is the user''s choice, for speed: the cache and replica settings any source has are offered and are off until the user turns them on. (3) Private channels are off by default: while they are off, none is listed or read, live or in a copy, whatever the token would allow. An admin can turn them on for the source. (4) A read of messages or thread replies names a channel and a time range, because of Slack''s rate limits; one that does not is refused with what to add. It is built after HubSpot (REQ-2306) and Dataverse (REQ-2520). (Claude, the detail:) Its tables are channels, users, user groups, messages and thread replies. The private-channel setting warns that everyone reads through one token, so private messages are visible to every role that can read the table unless row filters restrict them. Slack''s own rate limit is reported by name, and an answer it cuts short is never given as whole.'
+  use_case: A team asks questions that join what was said in its public Slack channels to its business data, without exporting Slack first.
+  scenario: 'Given a Slack workspace with a public and a private channel and an internal app whose token can read both
+
+
+    When the workspace is added as a source
+
+
+    Then only the public channel is listed
+
+
+    And a query of its messages for one day reads them from Slack
+
+
+    When an admin turns private channels on for the source
+
+
+    Then the private channel is listed too
+
+
+    And a query of messages that names no channel is refused and says to name one
+
+    '
+  related_reqs:
+  - REQ-2306
+  - REQ-1923
+  - REQ-2491
+  - REQ-2520
   since: 2026-12

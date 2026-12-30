@@ -27754,7 +27754,7 @@ Split 2026-11-27 from [REQ-1866](#REQ-1866) (Cache semantic rewrite on raw-SQL s
 
 **Status:** ✓ accepted · **Priority:** MAY · **Type:** structural
 
-Split 2026-11-27 from [REQ-1874](#REQ-1874) (Wrapper-catalog services as brands (captive Postgres parked)) after verification. These are the rules of [REQ-1874](#REQ-1874) not yet delivered, and [REQ-1874](#REQ-1874)'s text governs their detail. Auth0, Logflare, Cal.com, Calendly, Clerk, Cloudflare D1, Gravatar, HubSpot, Orb, Paddle, Slack and Notion are brands over the OpenAPI source. (Amended 2026-12-30, maintainer: "add that", HUBSPOT FIRST:) HubSpot is built before the other brands listed here.
+Split 2026-11-27 from [REQ-1874](#REQ-1874) (Wrapper-catalog services as brands (captive Postgres parked)) after verification. These are the rules of [REQ-1874](#REQ-1874) not yet delivered, and [REQ-1874](#REQ-1874)'s text governs their detail. Auth0, Logflare, Cal.com, Calendly, Clerk, Cloudflare D1, Gravatar, HubSpot, Orb, Paddle, Slack and Notion are brands over the OpenAPI source. (Amended 2026-12-30, maintainer: "add that", HUBSPOT FIRST:) HubSpot is built before the other brands listed here. (Amended 2026-12-30: Slack follows [REQ-2521](#REQ-2521), which says how it is read, and comes after HubSpot and Dataverse.)
 
 **Code:** —
 
@@ -30117,6 +30117,18 @@ Maintainer 2026-12-30: "add that", to a list of missing sources with DynamoDB fi
 Maintainer 2026-12-30: "add that", to a list of missing sources that names Microsoft Dataverse third, after DynamoDB ([REQ-2519](#REQ-2519)) and HubSpot ([REQ-2306](#REQ-2306)). MICROSOFT DATAVERSE IS A BRAND OVER ODATA, as SAP is. It serves the Dynamics 365 sales and service apps, whose tables are Dataverse tables. The person gives the address of their environment and signs in through Microsoft; tables, columns, types and relationships come from the environment's own description. It adds only what is particular to Dataverse to the generic OData source ([REQ-2192](#REQ-2192)). Dynamics 365 Finance and Operations is not part of the first version.
 
 **Use case:** A company that runs sales and service on Dynamics 365 reads its accounts, contacts and cases beside its other sources.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2521 · Branded API Sources {#REQ-2521}
+
+**Status:** ✓ accepted · **Priority:** SHOULD · **Type:** structural
+
+Maintainer 2026-12-30: "slack seems useful", "copying is a user choice - we cache for performance as an option", "again - we're a tool. its like asking an etl tool to police its use for copying data." and "Copies optional; private channels off by default, but admins can turn them on". SLACK IS A SOURCE. (1) The customer makes an internal Slack app of their own and gives Provisa its token; Provisa ships no shared Slack app. (2) Slack is read live by default. A copy is the user's choice, for speed: the cache and replica settings any source has are offered and are off until the user turns them on. (3) Private channels are off by default: while they are off, none is listed or read, live or in a copy, whatever the token would allow. An admin can turn them on for the source. (4) A read of messages or thread replies names a channel and a time range, because of Slack's rate limits; one that does not is refused with what to add. It is built after HubSpot ([REQ-2306](#REQ-2306)) and Dataverse ([REQ-2520](#REQ-2520)). (Claude, the detail:) Its tables are channels, users, user groups, messages and thread replies. The private-channel setting warns that everyone reads through one token, so private messages are visible to every role that can read the table unless row filters restrict them. Slack's own rate limit is reported by name, and an answer it cuts short is never given as whole.
+
+**Use case:** A team asks questions that join what was said in its public Slack channels to its business data, without exporting Slack first.
 
 **Code:** —
 
