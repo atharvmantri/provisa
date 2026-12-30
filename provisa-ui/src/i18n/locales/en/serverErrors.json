@@ -232,7 +232,8 @@
     "environments": {
       "in_use": "{{env}} is still referred to by {{count}} item(s). Remove or change each one, then delete it again.",
       "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership.",
-      "token_addresses_another": "This token was issued for environment {{token_env}} and cannot act on {{env}}."
+      "token_addresses_another": "This token was issued for environment {{token_env}} and cannot act on {{env}}.",
+      "materialize_view_required": "Materializing a view, or changing the query of a materialized one, needs the right 'materialize_view' in every domain it is in or reads. Views: {{views}}. Domains: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "The environment is starting. It will be ready in about five minutes.",
@@ -641,7 +642,9 @@
       "view_sql_from_entities": "The SQL of view '{{view}}' is generated from the org's entities: change the entity, or make a view of your own that reads it",
       "view_sql_from_library": "The SQL of view '{{view}}' is generated from the reference library: change its documents, or make a view of your own that reads it",
       "view_sql_from_metrics": "The SQL of view '{{view}}' is generated from its metrics: change them, or which of them and which dimensions it is composed of, or make a view of your own that reads it",
-      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them"
+      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them",
+      "materialize_view_required": "Materializing the view {{view}} needs the right 'materialize_view' in every domain it is in or reads: {{domains}}",
+      "metric_rewrites_materialized": "Changing the metric {{metric}} would change the query of the materialized views {{views}}, which needs the right 'materialize_view' in every domain they are in or read."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -1035,7 +1038,8 @@
     "import": {
       "include_outside_upload": "{{path}} is outside the uploaded project; a project reads only its own files.",
       "filter_value_refused": "{{value}} cannot be a value in a permission filter: a value is a string, a number, true, false, null, a list of these, or a session variable.",
-      "filter_operator_refused": "{{operator}} is not an operator a permission filter can be converted with."
+      "filter_operator_refused": "{{operator}} is not an operator a permission filter can be converted with.",
+      "materialize_view_required": "Materializing a view, or changing the query of a materialized one, needs the right 'materialize_view' in every domain it is in or reads. Views: {{views}}. Domains: {{domains}}"
     },
     "relationship": {
       "name_taken": "The name '{{name}}' is taken by relationship '{{held_by}}'. Name this one otherwise.",
@@ -1268,6 +1272,9 @@
       "term_not_offered": "No term in service that you can choose is named {{type}}.",
       "separate_taken": "A term named {{name}} already exists.",
       "bad_choice": "Choose an existing term, or a separate one, for a type of name found in text."
+    },
+    "config": {
+      "materialize_view_required": "Materializing a view, or changing the query of a materialized one, needs the right 'materialize_view' in every domain it is in or reads. Views: {{views}}. Domains: {{domains}}"
     }
   }
 }

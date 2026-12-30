@@ -11,7 +11,8 @@
 """REQ-913: PostgreSQL text has one tokenizer (provisa.pgcatalog_core.pg_text), so parameters
 written side by side (``IN ($1,$2,$3)``, as psycopg writes ``IN (%s,%s,%s)``) are read as
 PostgreSQL reads them by every reader of a statement: its parse, each check of its tokens, and a
-code host's front end. A dollar quote's tag starts with no digit, so ``$1,$`` opens none."""
+code host's front end. A dollar quote's tag starts with no digit, so ``$1,$`` opens none. Each
+other dialect whose database reads a tag as PostgreSQL does reads its text by the same rule."""
 
 # Requirements: REQ-913, REQ-264, REQ-2100
 
@@ -27,8 +28,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import psycopg
 import pytest
+import sqlglot
+from sqlglot.dialects.dialect import Dialect, Dialects
+from sqlglot.dialects.postgres import Postgres as SqlglotPostgres
 from sqlglot.errors import ParseError
 
 from provisa.api.data.sql_canvas import _first_statement
@@ -41,6 +46,8 @@ from provisa.core.domain_policy import refuse_reserved_names_in
 from provisa.core.native_sql import split as split_native
 from provisa.observability.system_statement import without_values
 from provisa.pgcatalog_core import statements
+from provisa.pgcatalog_core.pg_text import pg_tokens
+from provisa.transpiler.dialects import tokens as dialect_tokens
 from tests.unit.test_relations_after_lateral import (  # noqa: F401  # fixtures
     _WHOLE,
     database,
@@ -112,10 +119,72 @@ def test_a_value_in_a_dollar_quote_beside_a_parameter_is_never_recorded():
 @pytest.mark.parametrize("sql", ["SELECT $1a$x$1a$", "SELECT $a,$b,$a,$"])
 def test_a_tag_postgresql_does_not_take_opens_no_dollar_quote(sql):
     """PostgreSQL refuses both: a tag starts with no digit and holds no comma."""
-    from provisa.pgcatalog_core.pg_text import pg_tokens
     from sqlglot.tokens import TokenType
 
     assert TokenType.HEREDOC_STRING not in {t.token_type for t in pg_tokens(sql)}
+
+
+# --------------------------------------------------------------------------- #
+# Each dialect that reads a dollar tag as PostgreSQL does                      #
+# --------------------------------------------------------------------------- #
+
+#: Read from sqlglot, so a dialect it adds is held to the rule: those whose dollar quote's tag is
+#: an identifier, as PostgreSQL's is. (ClickHouse's is any word and Snowflake's has none.)
+_TAG_IS_IDENTIFIER = sorted(
+    d.value
+    for d in Dialects
+    if d.value and Dialect.get_or_raise(d.value).tokenizer_class.HEREDOC_TAG_IS_IDENTIFIER
+)
+
+
+def test_the_dialects_held_to_the_rule_are_postgresqls_kin_and_duckdb():
+    kin = {d.value for d in Dialects if isinstance(Dialect.get_or_raise(d.value), SqlglotPostgres)}
+    assert {"postgres", "redshift", "materialize", "risingwave"} <= kin
+    assert set(_TAG_IS_IDENTIFIER) == kin | {"duckdb"}
+
+
+@pytest.mark.parametrize("dialect", _TAG_IS_IDENTIFIER)
+@pytest.mark.parametrize("sql", _numbered([*_WRITTEN, "SELECT $1a$x$1a$", "SELECT $a,$b,$a,$"]))
+def test_a_dialect_with_postgresqls_tags_reads_dollar_signs_as_postgresql(sql, dialect):
+    def read(tokens):
+        return [(t.token_type, t.text, t.start, t.end) for t in tokens]
+
+    assert read(dialect_tokens(sql, dialect)) == read(pg_tokens(sql))
+
+
+@pytest.mark.parametrize("dialect", _TAG_IS_IDENTIFIER)
+def test_a_statement_read_by_a_dialects_name_holds_each_parameter(dialect):
+    beside = f"SELECT f($1,$2) FROM t WHERE id IN ({_joined(200)})"
+    apart = beside.replace(",", ", ")
+    assert sqlglot.parse_one(beside, read=dialect) == sqlglot.parse_one(apart, read=dialect)
+    assert len(split_native("c", "SELECT $t1$a;b$t1$,{{x}},{{y}}; SELECT 2", dialect)) == 2
+    assert without_values("SELECT $t1$secret$t1$,$1,$2,'x'", dialect) == "SELECT ?,$?,$?,?"
+
+
+def test_a_tokenizers_other_settings_stay_the_dialects_own():
+    """Redshift's ``#`` starts a name and its MINUS is EXCEPT; RisingWave's SOURCE is a keyword."""
+    for dialect, word in (("redshift", "MINUS"), ("risingwave", "SOURCE"), ("duckdb", "ATTACH")):
+        (own,) = dialect_tokens(word, dialect)
+        (postgresqls,) = pg_tokens(word)
+        assert own.token_type != postgresqls.token_type
+    assert [t.text for t in dialect_tokens("#t", "redshift")] == ["#t"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "given"),
+    [
+        ("SELECT $1,$2", [1, 2]),
+        ("SELECT $$a$$,$1,$2", [1, 2]),
+        ("SELECT $t1$a$t1$,$1,$2", [1, 2]),
+        ("SELECT $1,$_9$a$_9$,$2", [1, 2]),
+        ("SELECT $a,$b", {"a": 1, "b": 2}),
+    ],
+)
+def test_duckdb_answers_the_statement_as_it_answers_provisas_reading_of_it(sql, given):
+    read = sqlglot.parse_one(sql, read="duckdb").sql(dialect="duckdb")
+    with duckdb.connect() as conn:
+        asked = conn.execute(sql, given).fetchall()
+        assert conn.execute(read, given).fetchall() == asked
 
 
 # --------------------------------------------------------------------------- #

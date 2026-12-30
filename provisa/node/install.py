@@ -61,6 +61,7 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
 )
@@ -208,10 +209,8 @@ def fetch_npm(
             f"{base} gives {code.package}@{code.version} no tarball integrity to check",
             package=code.package,
         )
-    # The credential goes only to the registry's own host.
-    same_host = registry is not None and urlsplit(tarball).netloc == urlsplit(base).netloc
-    auth = {"Authorization": headers["Authorization"]} if same_host else {}
-    data = get(http, tarball, auth, ca_bundle)
+    signed = {} if registry is None else {"Authorization": headers["Authorization"]}
+    data = get_answered(http, base, tarball, signed, ca_bundle)
     if not _integrity_ok(data, integrity):
         raise BundleRefused(
             "integrity_mismatch",
