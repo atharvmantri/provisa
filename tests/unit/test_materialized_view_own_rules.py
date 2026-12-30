@@ -279,7 +279,12 @@ async def test_what_a_test_environment_builds_it_of_is_faked(model, monkeypatch)
     monkeypatch.setattr(digest, "platform_key", lambda: b"k" * 32)
     monkeypatch.setattr(region_admin, "ROLE", "analyst")
     built = SimpleNamespace(
-        semantic_sql=_CUSTOMER_SQL, join_pattern=None, id="v", view_table=None, view=None
+        semantic_sql=_CUSTOMER_SQL,
+        join_pattern=None,
+        id="v",
+        view_table=None,
+        view=None,
+        bitemporal=None,
     )
     plan = await _governed_plan(model.state, built)
     assert reads_fakes(plan.physical_tree.sql(dialect="duckdb"))

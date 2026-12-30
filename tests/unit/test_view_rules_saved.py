@@ -34,6 +34,7 @@ pytestmark = pytest.mark.unit
 GONE = [{"to": ["support"], "mask": {"type": "constant", "value": "gone"}}, {"mask": None}]
 AUTHOR = [
     "table_registration", "create_view", "query_development", "view_governance", "column_grant",
+    "materialize_view",
 ]  # fmt: skip
 
 
@@ -45,7 +46,8 @@ def _nobody():
 
 @pytest.fixture
 async def author(plane, monkeypatch):  # noqa: F811
-    """One who edits tables and authors views in sales alone, and changes no mask."""
+    """One who edits tables and authors and materializes views in sales alone, and changes no
+    mask."""
     role = {
         "id": "support",
         "capabilities": AUTHOR,

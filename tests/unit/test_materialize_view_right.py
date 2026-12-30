@@ -342,12 +342,15 @@ async def test_a_plain_view_beneath_is_read_through(org):
     await _waiting(org, "create", ["finance", "sales"])
 
 
-async def _materialized_over_finance(org, name: str, *, older: bool = False) -> None:
+OVER_FINANCE = "SELECT id FROM finance.ledger"
+
+
+async def _materialized_over_finance(
+    org, name: str, *, older: bool = False, sql: str = OVER_FINANCE
+) -> None:
     """Materialized view ``name`` of sales over ``finance.ledger``; ``older``: made before a view
     had rules of its own, so judged by its sources still (REQ-1922)."""
-    saved = await _register(
-        "org_admin", table_name=name, view_sql="SELECT id FROM finance.ledger", materialize=True
-    )
+    saved = await _register("org_admin", table_name=name, view_sql=sql, materialize=True)
     assert saved.success, saved.message
     if older:
         async with org.acquire() as conn:
@@ -397,6 +400,23 @@ async def test_a_materialized_view_beneath_with_its_own_rules_stands_for_itself(
     assert (await _stored(org))["materialize"]
 
 
+async def test_a_materialized_view_applying_a_transform_beneath_is_read_through(org):
+    """REQ-2131: one is judged by its sources, declared materialized or not."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.core.schema_org import tracked_functions
+
+    applying = "SELECT id, label(id) AS status FROM finance.ledger"
+    await _materialized_over_finance(org, "v_ledger", sql=applying)
+    async with org.acquire() as conn:
+        await conn.execute_core(
+            insert(tracked_functions).values(
+                name="label", domain_id="sales", impl_kind=COLUMN_TRANSFORM
+            )
+        )
+        behind = await _right().domains_behind(conn, "SELECT id FROM views.v_ledger")
+    assert behind == {"finance", "sales"}
+
+
 async def test_a_view_with_its_own_rules_made_plain_is_read_through_again(org):
     """REQ-1922: a plain view is judged by its sources."""
     await _materialized_over_finance(org, "v_ledger")
@@ -404,7 +424,7 @@ async def test_a_view_with_its_own_rules_made_plain_is_read_through_again(org):
         org,
         "org_admin",
         table_name="v_ledger",
-        view_sql="SELECT id FROM finance.ledger",
+        view_sql=OVER_FINANCE,
         materialize=False,
     )
     assert made.success and not (await _stored(org, "v_ledger"))["materialize"], made.message
@@ -425,7 +445,7 @@ async def test_an_import_over_a_view_with_its_own_rules_asks_as_it_declares_that
 
     await _materialized_over_finance(org, "v_ledger")
     raw = _config(materialize=True, view_sql="SELECT id FROM views.v_ledger")
-    beneath = {"table": "v_ledger", "view_sql": "SELECT id FROM finance.ledger", **declared}
+    beneath = {"table": "v_ledger", "view_sql": OVER_FINANCE, **declared}
     raw["tables"].append({**raw["tables"][0], **beneath})
     async with org.acquire() as conn:
         refusal = await _right().config_refusal(
