@@ -198,3 +198,107 @@ def test_a_bearer_token_is_written_as_its_declared_secret(monkeypatch, tmp_path)
     assert list(secrets.values()) == ["${secret:kg_token}"]
     held = sc.load_config(tmp_path)["auth"]
     assert held["type"] == "bearer" and "kg_token" not in str(held)
+
+
+# -- the schema build ---------------------------------------------------------------------------
+
+_KINDS = {"name": "text", "n": "integer", "day": "date"}
+
+
+def _row(**given) -> dict:
+    """The source's ``sources`` row, asking to be read live."""
+    return {
+        "id": "kg",
+        "type": "sparql",
+        "host": "http://kg/sparql",
+        "port": 0,
+        "path": None,
+        "database": "",
+        "base_url": None,
+        "username": "",
+        "password_ref": "",
+        "federation_hints": {"reach": "scan"},
+        "mapping": {},
+        **given,
+    }
+
+
+def _table(name: str = "t", source_id: str = "kg", **given) -> dict:
+    """A registered table's row, as ``state.tables`` holds it."""
+    columns = [{"column_name": n, "data_type": t} for n, t in _KINDS.items()]
+    held = {"source_id": source_id, "table_name": name, "query_template": TEMPLATE}
+    return {**held, "columns": columns, **given}
+
+
+class _Model(_Pool):
+    """The model store, keeping every statement it is given."""
+
+    def __init__(self):
+        self.written: list = []
+
+    async def execute_core(self, statement):
+        self.written.append(statement)
+
+
+async def test_a_schema_build_serves_every_registered_table_and_writes_nothing_to_the_model(
+    monkeypatch, tmp_path
+):
+    """REQ-2491, REQ-1914: ``sources.mapping`` sets the source's version, so a build that wrote it
+    would move the version past the model it builds, and every live read would be refused
+    (``data.source_being_rebuilt``). A table registered later is served by the next build, which
+    writes nothing either."""
+    from types import SimpleNamespace
+
+    from provisa.api.app import state as app_state
+    from provisa.api_source import loader
+    from provisa.codesource import attach
+    from provisa.core import org_files
+
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
+    org_files.folder("acme").mkdir(parents=True)
+    tables = [_table()]
+
+    async def registered(conn, source_types):
+        return {("kg", t["table_name"]): _endpoint(t["table_name"]) for t in tables}, {}
+
+    monkeypatch.setattr(loader, "load_api_sources", registered)
+    model = _Model()
+    monkeypatch.setattr(app_state, "model_db", model)
+    state = SimpleNamespace(model_db=model, tables=tables)
+    ctx = SimpleNamespace(org_id="acme", model_db=None)
+    row = _row()
+
+    async def built() -> list[str]:
+        ready = await attach._prepared_dev_source(state, "acme", "kg", row, ctx, None)
+        assert row["mapping"]["content_hash"] == ready.content_hash
+        return [e.name for e in ready.manifest.exports]
+
+    assert await built() == ["t"]
+    assert model.written == []
+    tables.append(_table("later"))
+    assert await built() == ["later", "t"]
+    assert model.written == []
+
+
+# -- the catalog a source's copy is cached in -----------------------------------------------------
+
+
+def test_a_source_not_asking_to_be_read_live_caches_in_its_own_catalog(monkeypatch):
+    """REQ-2491 (4): only a source that asks is attached through its code; the refreshed copy of
+    one that does not is cached in the catalog it is read through, not the code host's store."""
+    from types import SimpleNamespace
+
+    from provisa.api_source.engine_cache import source_read_catalog
+
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
+    state = SimpleNamespace(
+        source_catalogs={"copy": "org_acme__copy", "live": "org_acme__live"},
+        source_types={"copy": "sparql", "live": "sparql"},
+        source_federation_hints={"live": {"reach": "scan"}},
+        federation_engine=SimpleNamespace(
+            engine=SimpleNamespace(code_host_types=frozenset({"sparql"})),
+            materialize_store_target=lambda org: ("postgresql", f"org_{org}_mv"),
+        ),
+    )
+    assert source_read_catalog(state, "copy") == "org_acme__copy"
+    assert source_read_catalog(state, "live") == "postgresql"
