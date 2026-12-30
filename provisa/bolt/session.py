@@ -52,6 +52,9 @@ _tracer = _get_tracer(__name__)
 # Records sent between two looks at the request's deadline while a PULL streams (REQ-1905).
 _DEADLINE_CHECK_ROWS = 256
 
+# How long a driver keeps a routing table: Neo4j's own default (dbms.routing_ttl, 300 seconds).
+_ROUTING_TTL_SECONDS = 300
+
 _BOLT_VERSION = "5.4"
 _SERVER_AGENT = f"Neo4j/{_BOLT_VERSION} (Provisa)"
 
@@ -85,6 +88,30 @@ _RESULT_ENDED = (
     "run the statement again"
 )
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
+
+
+class _NoAddress(Exception):
+    """The client named no address for the routing table, and the deployment has none set."""
+
+
+def _address_in(routing: Any) -> str | None:
+    """The address a driver's routing context says it connected to (``host:port``), or None."""
+    address = routing.get("address") if isinstance(routing, dict) else None
+    return address if isinstance(address, str) and address else None
+
+
+def _configured_address() -> str:
+    """The address the deployment says its Bolt listener is reached at."""
+    from provisa.core import settings_registry
+
+    hostname = settings_registry.resolve("server.hostname")
+    if hostname.source == "default":
+        raise _NoAddress(
+            "No address to route to: the client sent none in its routing context, and "
+            "server.hostname (PROVISA_HOSTNAME), the host clients reach this deployment at, is "
+            "not set. Set it, or connect with bolt://, which asks for no routing table."
+        )
+    return f"{hostname.value}:{settings_registry.value('server.bolt_port')}"
 
 
 def _scheme_of(meta: dict) -> str:
@@ -213,6 +240,9 @@ class BoltSession:
         # The connection's own, whoever is signed in on it; everything else is the sign-in's.
         self.writer = writer
         self.bolt_version = bolt_version
+        # The address the client connected to, as its HELLO's routing context names it (a driver
+        # on neo4j:// sends one, on bolt:// none).
+        self.client_address: str | None = None
         self.state = State.AUTHENTICATION
         self._sign_in = _SignIn()
 
@@ -895,6 +925,7 @@ class BoltSession:
 
         # Bolt 4.x: HELLO carries credentials; Bolt 5.x: HELLO has no credentials (LOGON follows)
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
+        self.client_address = _address_in(meta.get("routing"))
         major, _ = self.bolt_version
         if major < 5:
             # Auth inline with HELLO
@@ -1582,23 +1613,48 @@ class BoltSession:
             summary["stats"] = self._sign_in.stats
         self.send_success(summary)
 
-    def handle_route(self) -> None:
-        import logging as _logging
+    def handle_route(self, fields: list[Any]) -> None:
+        """ROUTE {routing context} [bookmarks] {db}: this server is the router, the reader and the
+        writer, at the address the client connected to. Behind a proxy or a mapped port only the
+        client knows the one that works."""
+        if self.state == State.FAILED:
+            self.send_ignored()
+            return
+        try:
+            # The order is the design's, not a guard against a missing value (REQ-802, #450): the
+            # client's own address always works; only a client that names none (a bolt:// HELLO,
+            # then a bare ROUTE) is told the deployment's, and with neither the request fails.
+            address = (
+                _address_in(fields[0] if fields else None)
+                or self.client_address
+                or _configured_address()
+            )
+        except _NoAddress as exc:
+            self.send_failure("Neo.ClientError.Request.Invalid", str(exc))
+            return
+        table: dict[str, Any] = {
+            "ttl": _ROUTING_TTL_SECONDS,
+            "servers": [
+                {"addresses": [address], "role": role} for role in ("ROUTE", "READ", "WRITE")
+            ],
+        }
+        database = self._routed_database(fields[2] if len(fields) > 2 else None)
+        if database is not None:
+            table["db"] = database
+        self.send_success({"rt": table})
 
-        _logging.getLogger("uvicorn.error").warning("[BOLT] ROUTE received")
-        self.send_success(
-            {
-                "rt": {
-                    "ttl": 300,
-                    "db": "neo4j",
-                    "servers": [
-                        {"addresses": ["localhost:17687"], "role": "WRITE"},
-                        {"addresses": ["localhost:17687"], "role": "READ"},
-                        {"addresses": [], "role": "ROUTE"},
-                    ],
-                }
-            }
-        )
+    @staticmethod
+    def _routed_database(extra: Any) -> str | None:
+        """The database a routing table is for: the one asked for -- a driver keeps the table under
+        the name it is told -- or the home database, which the driver then names in every RUN.
+        Under multi-tenancy ``neo4j`` names no org and such a RUN is refused (REQ-1235), so the
+        home database is left unnamed there and the driver's RUNs name none, as on bolt://."""
+        from provisa.api.app import state as app_state
+
+        asked = extra.get("db") if isinstance(extra, dict) else None
+        if asked:
+            return asked
+        return None if app_state.multitenancy else "neo4j"
 
     def handle_telemetry(self) -> None:
         self.send_success({})

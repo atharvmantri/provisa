@@ -191,7 +191,7 @@ async def _dispatch(session: BoltSession, message: BoltMessage) -> None:
     elif tag == msg.DISCARD:
         session.handle_discard(fields)
     elif tag == msg.ROUTE:
-        session.handle_route()
+        session.handle_route(fields)
     elif tag == msg.TELEMETRY:
         session.handle_telemetry()
     else:
