@@ -166,6 +166,8 @@ def _import(srv, source: str, table: str, pattern: str) -> httpx.Response:
     """Import a configuration of one table on a source it does not declare."""
     column = {"visible_to": [_ROLE], "data_type": "integer"}
     config = {
+        "domains": [],
+        "roles": [],
         "sources": [],
         "tables": [
             {
