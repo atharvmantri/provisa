@@ -62,6 +62,7 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
 )
@@ -222,8 +223,8 @@ def fetch_wheel(code: PypiCode, registries: Sequence[Resolved], http: Http, dest
     url = chosen["url"]
     if not url.startswith("https://"):
         url = base + url  # a relative link, beside the listing
-    same_host = index is not None and urlsplit(url).netloc == urlsplit(base).netloc
-    data = get(http, url, _auth_header(index.credential) if same_host and index else {}, ca_bundle)
+    signed = {} if index is None else _auth_header(index.credential)
+    data = get_answered(http, base, url, signed, ca_bundle)
     if hashlib.sha256(data).hexdigest() != expected:
         raise BundleRefused(
             "integrity_mismatch",
