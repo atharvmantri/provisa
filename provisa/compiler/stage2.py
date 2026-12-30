@@ -3606,8 +3606,17 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
 
     def owner(col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
         """The nearest item with a column of the alias's name, or that may have one, which the bare
-        name reads before it reads any item's whole row."""
-        return next((i for s in _scopes(col) for i in s.seen if _may_have(i, alias)), None)
+        name reads before it reads any item's whole row: not one of another letter case alone."""
+        return next(
+            (
+                i
+                for s in _scopes(col)
+                for i in s.seen
+                if _may_have(i, alias)
+                and (_relation(i) is not None or _has_as_spelled(i, col) is not False)
+            ),
+            None,
+        )
 
     unsure = []
     reads = []

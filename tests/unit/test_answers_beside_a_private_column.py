@@ -521,3 +521,10 @@ def test_a_hidden_column_is_no_value_in_an_argument_past_another_item(engine, be
 def test_an_item_of_the_name_as_written_is_read(engine, query, value, table):
     """In another letter case than the hidden column's: what an engine finds first is the item."""
     assert _viewed(engine, f"SELECT ({query}) AS a FROM s.dept {table}") == [(value,)]
+
+
+@pytest.mark.parametrize("item", ["(SELECT 'a' AS \"X\") z", "unnest(ARRAY['a']) AS \"X\""])
+def test_a_table_s_row_is_read_twice_beside_its_name_in_another_letter_case(engine, item):
+    inner = "(SELECT CAST(x AS text) FROM (SELECT 1 AS p) z2)"
+    found = _in_a_view(engine, f"SELECT concat(CAST(x AS text), {inner}) FROM {item}")
+    assert isinstance(found, str) and found.count("east") == 2 and "title" not in found
