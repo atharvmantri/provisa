@@ -1351,9 +1351,14 @@ def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
     """Whether a table of ``source_type`` is read from its source by the name it is registered
     under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
     ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
-    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``); or
+    it is a built-in whose code serves each table as the function of its own name in the source
+    (``codesource.builtin.REACHED_TYPES``: a Pinot table, REQ-2491)."""
+    from provisa.codesource.builtin import REACHED_TYPES
     from provisa.core.source_type_descriptor import descriptor
 
+    if source_type in REACHED_TYPES:
+        return True
     d = descriptor(source_type)
     return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 
@@ -1961,7 +1966,7 @@ async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
 
 
 async def _rule_naming(
-    conn: "Connection",
+    conn: "Connection", registry: list[dict]
 ) -> "tuple[RuleNaming, dict[str, str]]":  # REQ-1676, REQ-1366
     """How the model this apply builds names its tables' fields, and each source's catalog, read
     in the apply's transaction as the schema build reads them (api.apply_dry_run): a row rule the
@@ -1971,6 +1976,7 @@ async def _rule_naming(
     from provisa.api.app_schema_build import org_domain_prefix
     from provisa.api.model_reload import registered_source_rows
     from provisa.compiler.rls_validate import RuleNaming
+    from provisa.graphql_remote.relation_columns import table_columns_outside_relation
 
     rules = [
         dict(r._mapping)
@@ -1987,6 +1993,10 @@ async def _rule_naming(
         "naming_rules": rules,
         "domain_prefix": org_domain_prefix(),
         "domains": await _load_build_domains(conn),
+        "columns_outside_relation": table_columns_outside_relation(
+            dict(state.graphql_remote_sources),
+            {(t["source_id"], t["table_name"]): t["id"] for t in registry},
+        ),
     }
     catalogs = {
         **state.source_catalogs,
@@ -2012,7 +2022,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
     if not config.rls_rules and not granted:
         return
     registry = await table_repo.list_all(conn)
-    naming, catalogs = await _rule_naming(conn)
+    naming, catalogs = await _rule_naming(conn, registry)
     for rule in config.rls_rules:
         targets = await _row_rule_targets(conn, rule, registry)
         if rule.action_name:

@@ -112,6 +112,88 @@ def test_trino_source_is_attached_through_the_code_host(build):
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
 
 
+def test_trino_reads_prometheus_with_its_own_connector():
+    """REQ-2491: Prometheus is a built-in code source, and Trino keeps its prometheus connector
+    (REQ-2486 amendment 2026-12-26): its code host is dropped there, with nothing patched."""
+    connectors = trino_connectors.build_trino_connectors()
+    reaches = [c for c in connectors if c.source_type == "prometheus"]
+    assert [type(c) for c in reaches] == [trino_connectors.TrinoPrometheusConnector]
+    engine = engine_module.build_trino_engine()
+    assert "prometheus" not in engine.code_host_types
+    assert engine.reads_natively("prometheus")
+    chosen = engine.connector_for_source(_source("prometheus"))
+    assert isinstance(chosen, trino_connectors.TrinoPrometheusConnector)
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_an_engine_with_no_prometheus_connector_attaches_its_code_host(build):
+    """REQ-2491: DuckDB and the PostgreSQL engine have no Prometheus connector of their own, so
+    a Prometheus source is attached through its built-in code source there."""
+    engine = getattr(engine_module, build)()
+    assert "prometheus" in engine.code_host_types
+    assert not engine.reads_natively("prometheus")
+    assert isinstance(engine.connector_for_source(_source("prometheus")), CodeHost)
+
+
+def test_trino_reads_pinot_with_its_own_connector():
+    """REQ-2491 (2): Pinot is a built-in code type, and Trino keeps its Pinot connector for it."""
+    assert "pinot" in ATTACHED_CODE_TYPES
+    assert not any(
+        isinstance(c, CodeHost)
+        for c in trino_connectors.build_trino_connectors()
+        if c.source_type == "pinot"
+    )
+    engine = engine_module.build_trino_engine()
+    assert "pinot" not in engine.code_host_types
+    chosen = engine.connector_for_source(_source("pinot"))
+    assert isinstance(chosen, trino_connectors.TrinoPinotConnector)
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_pinot_is_attached_through_the_code_host_off_trino(build):
+    """No other engine has a Pinot connector of its own: each reads a Pinot source through its
+    built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "pinot" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_source("pinot")), CodeHost)
+
+
+@pytest.mark.parametrize(
+    ("build", "native"),
+    [("build_trino_engine", True), ("build_pg_engine", False), ("build_duckdb_engine", False)],
+)
+def test_pinot_is_read_natively_only_on_trino(build, native):
+    from provisa.codesource.attach import reads_natively
+
+    state = SimpleNamespace(
+        federation_engine=SimpleNamespace(engine=getattr(engine_module, build)())
+    )
+    assert reads_natively(state, "pinot") is native
+    assert reads_natively(state, "openapi") is False  # Trino lands an OpenAPI source
+
+
+def test_a_pinot_save_on_trino_writes_no_code(monkeypatch):
+    """A Pinot source saved on the Trino engine is read by Trino's connector: its save writes no
+    built-in code and reaches nothing of the source's (its controller here is unreachable)."""
+    from provisa.api import app as app_module
+    from provisa.api.admin import _code_source_registration as registration
+    from provisa.codesource import builtin
+
+    trino = SimpleNamespace(engine=engine_module.build_trino_engine())
+    monkeypatch.setattr(app_module, "state", SimpleNamespace(federation_engine=trino))
+
+    async def _never(*args, **kwargs):
+        raise AssertionError("no built-in code is written for a source Trino reads natively")
+
+    monkeypatch.setattr(builtin, "write", _never)
+    mapping: dict = {}
+    refused = asyncio.run(
+        registration.record_code("pinot-src", "pinot", mapping, None, base_url=None)
+    )
+    assert refused is None
+    assert mapping == {}
+
+
 @pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
 def test_cosmosdb_source_is_attached_through_the_code_host(build):
     """REQ-2491: no engine reads Azure Cosmos DB in place with a connector of its own, so each
