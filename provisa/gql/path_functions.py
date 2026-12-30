@@ -1005,9 +1005,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             ),
         )
 
-    def _back_at_start(self, start: str, walk: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    def _back_at_start(self, start: str, walk: str, textual: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Whether the walk's row reached the node it started from, one of the type or the
-        session's label ``start``."""
+        session's label ``start``: whether one row of its table is both. Said as that row's key,
+        which the relationship guard reads as the row itself, where the two ends compared with
+        one another are two rows of a table matched by no relationship."""
 
         def of_walk(name: str) -> exp.Column:
             return exp.Column(this=exp.Identifier(this=name), table=exp.Identifier(this=walk))
@@ -1019,9 +1021,21 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     of_walk("src_id") if isinstance(n, exp.Column) and n.table == "_start" else n
                 )
             )
-        same_type = exp.EQ(this=of_walk("cur_type"), expression=exp.Literal.string(start))
-        return exp.And(
-            this=same_type, expression=exp.EQ(this=of_walk("cur_id"), expression=of_walk("src_id"))
+        nm = self._lm.nodes[start]
+        table = exp.Table(
+            this=exp.Identifier(this=nm.sql_table_name, quoted=True),
+            db=exp.Identifier(this=nm.schema_name, quoted=True),
+            catalog=exp.Identifier(this=nm.catalog_name, quoted=True),
+        )
+        key = self._path_key(nm, "_same", textual)
+        return exp.Exists(
+            this=exp.select(exp.Literal.number(1))
+            .from_(exp.alias_(table, "_same", table=True))
+            .where(
+                exp.EQ(this=key, expression=of_walk("src_id")),
+                exp.EQ(this=key.copy(), expression=of_walk("cur_id")),
+                exp.EQ(this=of_walk("cur_type"), expression=exp.Literal.string(start)),
+            )
         )
 
     def _reached_part(self, label: str, alias: str, walk: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1707,7 +1721,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 least=min_hops,
                 loop=None
                 if src_var is not None and src_var == tgt_var
-                else self._back_at_start(src_type, walk),
+                else self._back_at_start(src_type, walk, textual),
                 ends={} if free_end is not None and free_end.bound else ends,
             )
             joins[0]["table"] = exp.alias_(nearest_rows, walk, table=True)

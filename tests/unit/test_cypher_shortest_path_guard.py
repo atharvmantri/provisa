@@ -1,0 +1,144 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: b3532371-7471-4bf4-b783-6413837c6e22
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""REQ-603: every form shortestPath and allShortestPaths are written in passes the relationship
+guard as it stands: the searches by length and the recursive walk, its choice for each pair of ends
+and its refusal of a path back to where it started."""
+
+# Requirements: REQ-603, REQ-348
+
+import itertools
+
+import pytest
+
+from provisa.compiler.sql_gen import CompilationContext, JoinMeta
+from provisa.compiler.sql_validator import registered_joins, tables_outside_relationships
+from provisa.compiler.stage2 import GovernanceContext
+from provisa.cypher.parser import parse_cypher
+from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
+from provisa.gql.translator import cypher_to_sql
+from tests.unit.test_join_guard import _meta
+
+pytestmark = pytest.mark.unit
+
+_COLUMNS = {1: ["id", "name", "boss_id", "dept_id"], 2: ["id", "name", "head_id"]}
+
+
+def _model() -> tuple[CompilationContext, GovernanceContext, CypherLabelMap]:
+    """Staff have a boss of their own table and a department, which one of them heads."""
+    staff, depts = _meta(1, "staff"), _meta(2, "depts")
+
+    def join(column: str, target) -> JoinMeta:
+        return JoinMeta(
+            source_column=column,
+            target_column="id",
+            source_column_type="integer",
+            target_column_type="integer",
+            target=target,
+            cardinality="many-to-one",
+        )
+
+    ctx = CompilationContext()
+    ctx.tables = {"staff": staff, "depts": depts}
+    ctx.joins = {
+        ("Staff", "boss"): join("boss_id", staff),
+        ("Staff", "dept"): join("dept_id", depts),
+        ("Depts", "head"): join("head_id", staff),
+    }
+    gov = GovernanceContext()
+    names = {"staff": 1, "depts": 2}
+    gov.table_map = {
+        f"{prefix}{name}": i
+        for prefix in ("", "public.", "pg.public.")
+        for name, i in names.items()
+    }
+    gov.all_columns = {t: [(c, "integer") for c in held] for t, held in _COLUMNS.items()}
+
+    def node(label: str, table_id: int, table: str) -> NodeMapping:
+        return NodeMapping(
+            label=label,
+            type_name=label,
+            domain_label=None,
+            table_label=label,
+            table_id=table_id,
+            source_id="pg",
+            id_column="id",
+            pk_columns=["id"],
+            catalog_name="pg",
+            schema_name="public",
+            table_name=table,
+            properties={c: c for c in _COLUMNS[table_id]},
+        )
+
+    rels = {
+        kind: RelationshipMapping(
+            rel_type=kind,
+            source_label=source,
+            target_label=target,
+            join_source_column=column,
+            join_target_column="id",
+            field_name=kind.lower(),
+        )
+        for kind, source, target, column in (
+            ("BOSS", "Staff", "Staff", "boss_id"),
+            ("WORKS_IN", "Staff", "Depts", "dept_id"),
+            ("HEADED_BY", "Depts", "Staff", "head_id"),
+        )
+    }
+    nodes = {"Staff": node("Staff", 1, "staff"), "Depts": node("Depts", 2, "depts")}
+    lm = CypherLabelMap(
+        nodes=nodes, relationships=rels, aliases={kind: [rel] for kind, rel in rels.items()}
+    )
+    return ctx, gov, lm
+
+
+def _guard(tree, ctx: CompilationContext, gov: GovernanceContext) -> list[str]:
+    """What the guard refuses, each table's primary key told as the server tells it."""
+    return [
+        v.message
+        for v in tables_outside_relationships(
+            tree,
+            gov,
+            registered_joins(ctx),
+            {m.table_id: m for m in ctx.tables.values()},
+            primary_keys={t: frozenset({"id"}) for t in _COLUMNS},
+        )
+    ]
+
+
+@pytest.mark.parametrize("function", ["shortestPath", "allShortestPaths"])
+@pytest.mark.parametrize("returned", ["length(p) AS hops", "p"])
+@pytest.mark.parametrize(
+    ("pattern", "where"),
+    [
+        *itertools.product(
+            [
+                "(a:Staff)-[:BOSS*..3]->(b:Staff)",
+                "(a:Staff)<-[:BOSS*..3]-(b:Staff)",
+                "(a:Staff)-[:BOSS*..3]-(b:Staff)",
+                "(a:Staff)-[:BOSS*]->(b:Staff)",
+                "(a:Staff)-[:BOSS*0..3]->(b:Staff)",
+                "(a:Staff)-[:BOSS*2..3]->(b:Staff)",
+            ],
+            ["", "WHERE a.id = 3", "WHERE b.id = 1", "WHERE a.id = 3 AND b.id = 1"],
+        ),
+        *itertools.product(
+            ["(a:Staff)-[*..3]->(b:Staff)", "(a:Staff)-[*..3]->(b:Depts)"],
+            ["WHERE a.id = 3", "WHERE b.id = 1", "WHERE a.id = 3 AND b.id = 1"],
+        ),
+        ("(:Staff)-[:BOSS*..3]->(b:Staff)", ""),
+        ("(:Staff)-[:BOSS*..3]->(b:Staff)", "WHERE b.id = 1"),
+        ("(:Staff)-[:BOSS*..3]->(:Staff)", ""),
+    ],
+)
+def test_a_shortest_path_passes_the_relationship_guard(function, returned, pattern, where):
+    ctx, gov, lm = _model()
+    query = f"MATCH p = {function}({pattern}) {where} RETURN {returned}"
+    tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert _guard(tree, ctx, gov) == [], tree.sql(dialect="postgres")

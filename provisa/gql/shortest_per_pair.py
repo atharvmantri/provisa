@@ -149,9 +149,9 @@ def nearest(
     if least > 1:
         rows = rows.where(exp.GTE(this=hops.copy(), expression=exp.Literal.number(least)))
     if loop is not None:
-        away = exp.or_(
-            exp.EQ(this=hops.copy(), expression=exp.Literal.number(0)), exp.not_(loop.copy())
-        )
+        away: Any = exp.not_(loop.copy())
+        if least == 0:
+            away = exp.or_(exp.EQ(this=hops.copy(), expression=exp.Literal.number(0)), away)
         rows = rows.where(away)
     for condition in conditions:
         rows = rows.where(translator._lower_expr(condition))

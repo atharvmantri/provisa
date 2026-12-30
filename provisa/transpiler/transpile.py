@@ -102,6 +102,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler.shortest_steps import each_step_read_once
 from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
@@ -228,6 +229,8 @@ def trino_lowered(
     """:func:`transpile_to_trino`'s tree, every step taken, ready to be written (:func:`written`).
     A tree ``pg_sql`` is this call's and is changed in place."""
     tree, said = _statement(pg_sql)
+    if generated:
+        tree = each_step_read_once(said, tree, "trino")
     tree = rewrite_correlated_subqueries_for_trino(tree)
     tree, _identify = _lowered(
         tree,
@@ -2866,6 +2869,8 @@ def _lowered(
     # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
     # ClickHouse, typed_null_columns): the steps below change the tree in place.
     before = hash(tree)
+    if generated:
+        tree = each_step_read_once(said, tree, target_dialect)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)

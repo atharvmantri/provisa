@@ -233,19 +233,24 @@ async def test_a_sparql_drop_keeps_the_rows_its_path_does_not_reach(server):
     assert len({b["u"]["value"] for b in bindings}) == 2
 
 
-@pytest.mark.parametrize("hops", [5, 6, 8, 10])
+def _on_the_engine(server) -> str:
+    """The hint that has the engine run the statement, a read of one source going to that source
+    otherwise. The PostgreSQL engine runs in a container, whose localhost is not the source's: its
+    statement goes to the source, PostgreSQL too."""
+    return "" if server.engine == "pg" else "// @provisa route=federated\n"
+
+
+@pytest.mark.parametrize("hops", [3, 4, 5, 6, 8, 10])
 @pytest.mark.parametrize("func", ["shortestPath", "allShortestPaths"])
 @pytest.mark.parametrize("ends", ["both", "start"])
 async def test_a_longer_hop_limit_is_answered_on_every_engine(server, func, hops, ends):
     """REQ-348: the search has a step a hop, each read by the later ones. An engine that computes a
-    step again wherever it is read answers a longer limit too. Run by the engine itself: a read of
-    one source's tables goes to that source otherwise."""
+    step again wherever it is read answers a longer limit too."""
     staff = (await _labels(server))["staff"]
     far = " AND b.id = 1" if ends == "both" else ""
     body = await _cypher(
         server,
-        "// @provisa route=federated\n"
-        f"MATCH p = {func}((a:{staff})-[:BOSS*..{hops}]->(b:{staff}))\n"
+        f"{_on_the_engine(server)}MATCH p = {func}((a:{staff})-[:BOSS*..{hops}]->(b:{staff}))\n"
         f"WHERE a.id = 3{far}\nRETURN b.name AS boss, length(p) AS hops ORDER BY hops",
     )
     reached = [("Ana", 2)] if ends == "both" else [("Ben", 1), ("Ana", 2)]
@@ -253,13 +258,13 @@ async def test_a_longer_hop_limit_is_answered_on_every_engine(server, func, hops
 
 
 @pytest.mark.parametrize("func", ["shortestPath", "allShortestPaths"])
-@pytest.mark.parametrize("route", ["", "// @provisa route=federated\n"], ids=["routed", "engine"])
-async def test_every_pair_of_ends_has_its_shortest_path(server, func, route):
+@pytest.mark.parametrize("hops", ["..3", "..10", ""])
+async def test_every_pair_of_ends_has_its_shortest_path(server, func, hops):
     """REQ-348, issue 448: neither end narrowed, each pair is answered, not one of the statement."""
     staff = (await _labels(server))["staff"]
     body = await _cypher(
         server,
-        f"{route}MATCH p = {func}((a:{staff})-[:BOSS*..3]->(b:{staff}))\n"
+        f"{_on_the_engine(server)}MATCH p = {func}((a:{staff})-[:BOSS*{hops}]->(b:{staff}))\n"
         "RETURN a.name AS who, b.name AS boss, length(p) AS hops ORDER BY who, hops",
     )
     assert [(r["who"], r["boss"], r["hops"]) for r in body["rows"]] == [
