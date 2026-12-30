@@ -2212,6 +2212,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Межисточниковый запрос {: #cross-source-query }

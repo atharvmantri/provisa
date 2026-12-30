@@ -2195,6 +2195,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### 跨数据源查询 {: #cross-source-query }

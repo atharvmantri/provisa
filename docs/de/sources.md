@@ -2201,6 +2201,7 @@ In einer Konfigurationsdatei geben Sie den Endpunkt und die tägliche Aktualisie
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Quellenübergreifende Abfrage {: #cross-source-query }

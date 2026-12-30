@@ -2212,6 +2212,7 @@ In a configuration file you write the endpoint and the daily refresh yourself. I
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Cross-Source Query

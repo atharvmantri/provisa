@@ -2195,6 +2195,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### שאילתה חוצת-מקורות {: #cross-source-query }
