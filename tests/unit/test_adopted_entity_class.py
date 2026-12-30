@@ -375,7 +375,9 @@ async def test_its_class_is_the_systems_after_a_configuration_is_written_and_loa
     from tests.unit.test_entities_in_config import _store as _configured
     from tests.unit.test_entities_in_config import _table as _declared
 
-    raw = _raw(ENTITY)
+    # Its sources stand on the customer's own Class: a term holding attribute columns is no Class.
+    names = [g for g in ENTITY["groundings"] if g.get("term") == "customer"]
+    raw = _raw({**ENTITY, "groundings": names})
     raw["tables"][0] = {
         **_declared("sales", "customers", ["full_name", "email", "tier", "city"]),
         "class_term": "customer",
