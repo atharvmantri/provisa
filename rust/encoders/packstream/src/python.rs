@@ -265,12 +265,15 @@ fn deeper(depth: usize) -> PyResult<()> {
     Err(PyRecursionError::new_err("a value nests deeper than a Bolt message is written"))
 }
 
+/// A whole number; one past 64 bits is refused with `struct.error`, which `struct.pack` raised.
 fn whole(v: &Bound<'_, PyAny>) -> PyResult<i64> {
-    v.extract().map_err(|e| {
-        if e.is_instance_of::<PyOverflowError>(v.py()) {
-            return PyOverflowError::new_err("a whole number past 64 bits has no form in Bolt");
+    let py = v.py();
+    v.extract().or_else(|e| {
+        if !e.is_instance_of::<PyOverflowError>(py) {
+            return Err(e);
         }
-        e
+        let error = py.import(intern!(py, "struct"))?.getattr(intern!(py, "error"))?;
+        Err(PyErr::from_value(error.call1(("a whole number past 64 bits has no form in Bolt",))?))
     })
 }
 

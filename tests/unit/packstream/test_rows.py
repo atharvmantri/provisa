@@ -135,9 +135,7 @@ def test_what_the_packer_refuses_is_refused(value: object) -> None:
         oracle.pack(value)
     with pytest.raises(Exception) as by_encoder:  # noqa: PT011
         pack(value)
-    # struct.error is a ValueError of the struct module's own; the encoder says OverflowError.
-    if not isinstance(value, int):
-        assert by_encoder.type is refused.type
+    assert by_encoder.type is refused.type
     if refused.type is ValueError:
         assert str(by_encoder.value) == str(refused.value)
 

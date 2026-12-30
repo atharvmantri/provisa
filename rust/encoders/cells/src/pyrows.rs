@@ -149,7 +149,7 @@ impl<'py> Cells<'py> {
                 return Ok(P::Float(f.value()));
             }
             let real = f.value() as f32;
-            if real.to_string().parse() != Ok(f.value()) {
+            if !real.is_nan() && real.to_string().parse() != Ok(f.value()) {
                 self.lossy();
             }
             return Ok(P::Float4(real));

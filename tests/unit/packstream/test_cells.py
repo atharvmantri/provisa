@@ -139,6 +139,15 @@ INFINITE = [
 ]
 
 
+def test_a_real_of_typed_rows_is_the_double_the_row_holds() -> None:
+    """A row of a source's holds a REAL as its shortest text says it; one that holds it widened is
+    left to Python, since the column's type does not say which it was."""
+    rows = [[1.1], [-2.5], [None], [3e7], [float("nan")], [float("-inf")]]
+    _same(rows, ["value"], RowBatches([rows], ["real"]))
+    widened = 1.100000023841858
+    assert Read(RowBatches([[[widened]]], ["real"]), [("c0", "value")]).records({}, {}, V5) is None
+
+
 def test_an_infinity_is_read_from_the_cell() -> None:
     rows = [[value, [value, None]] for value in INFINITE]
     _same(rows, ["value", "value"], RowBatches([rows]))
