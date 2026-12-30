@@ -23,6 +23,7 @@ import sys
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 
 def _fail_build() -> None:
@@ -33,9 +34,10 @@ def main(url: str) -> None:
     from fastapi.testclient import TestClient
 
     import provisa.api.app as app_mod
-    from provisa.api import setup_router
-    from provisa.auth import access_watch, wiring
-    from provisa.core.config_loader import read_config_with_includes
+    from provisa.api import auth_router, setup_router
+    from provisa.api.errors import ApiError
+    from provisa.auth import access_watch, login_router, wiring
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.config_location import config_path
     from provisa.core.database import Database, create_engine_from_url
     from provisa.core.request_context import set_current_org
@@ -62,6 +64,7 @@ def main(url: str) -> None:
         if builds["fails to read"]:
             _fail_build()
         raw = read_config_with_includes(config_path())
+        state.config = parse_config_dict(raw)
         wiring.bind_auth_config(state, raw.get("auth"))
         if sign_in_turned_on is not None:
             sign_in_turned_on.config_read(state.admin_db, turned_on)
@@ -83,7 +86,13 @@ def main(url: str) -> None:
     async def _who(request: Request) -> dict[str, Any]:
         return {"user": request.state.identity.user_id, "role": request.state.role}
 
+    @app.exception_handler(ApiError)
+    async def _api_error(_request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"detail": exc.detail, "code": exc.code}, exc.status_code)
+
     app.include_router(setup_router.router)
+    app.include_router(auth_router.router)
+    app.include_router(login_router.router)
     wiring.wire_auth(app, None)
     client = TestClient(app, raise_server_exceptions=False)
 
@@ -108,18 +117,123 @@ def main(url: str) -> None:
         answer = client.get("/data/who", headers={"X-Provisa-Role": "org_admin"})
         return {"status": answer.status_code, "body": answer.json()}
 
+    chosen = {
+        "provider": "basic",
+        "mode": "single",
+        "admin_username": "root",
+        "admin_password": "a-test-password",
+    }
+
     def _setup(fail: bool) -> dict[str, Any]:
         builds["fail"] = fail
-        answer = client.post(
-            "/setup/",
-            json={
-                "provider": "basic",
-                "mode": "single",
-                "admin_username": "root",
-                "admin_password": "a-test-password",
-            },
-        )
+        answer = client.post("/setup/", json=chosen)
         return {"status": answer.status_code}
+
+    def _at_the_announcements_commit(commit: Any) -> None:
+        """The commit that would store the announcement is ``commit(the real one)`` instead."""
+        import sqlalchemy as sa
+
+        from provisa.core import config_stamp
+
+        advance, real = config_stamp.advance, sa.Connection.commit
+
+        def _commit(conn: Any) -> None:
+            sa.Connection.commit = real  # type: ignore[method-assign]
+            commit(lambda: real(conn))
+
+        async def _advance(conn: Any, kind: str) -> None:
+            await advance(conn, kind)
+            config_stamp.advance = advance
+            sa.Connection.commit = _commit  # type: ignore[method-assign]
+
+        config_stamp.advance = _advance
+
+    def _dropped() -> Exception:
+        import sqlalchemy.exc as sa_exc
+
+        return sa_exc.OperationalError("COMMIT", {}, Exception("the connection was lost"))
+
+    def _setup_loses_the_answer() -> dict[str, Any]:
+        """The announcement is stored, and the connection drops before the commit is answered."""
+
+        def _commit(real: Any) -> None:
+            real()
+            raise _dropped()
+
+        _at_the_announcements_commit(_commit)
+        return _setup(False)
+
+    def _setup_loses_the_commit() -> dict[str, Any]:
+        """The connection drops before the commit reaches the control plane."""
+
+        def _commit(_real: Any) -> None:
+            raise _dropped()
+
+        _at_the_announcements_commit(_commit)
+        return _setup(False)
+
+    down: list[Any] = []
+
+    def _setup_loses_the_control_plane() -> dict[str, Any]:
+        """It goes before the commit reaches it, and answers nothing until it is back."""
+        import sqlalchemy as sa
+
+        def _refuse(*_a: Any) -> None:
+            raise _dropped()
+
+        def _commit(_real: Any) -> None:
+            sa.event.listen(state.admin_db.engine, "before_cursor_execute", _refuse)
+            down.append(_refuse)
+            raise _dropped()
+
+        _at_the_announcements_commit(_commit)
+        return _setup(False)
+
+    def _control_plane_back() -> dict[str, Any]:
+        import sqlalchemy as sa
+
+        sa.event.remove(state.admin_db.engine, "before_cursor_execute", down.pop())
+        return {}
+
+    def _setup_is_cancelled() -> dict[str, Any]:
+        """The client leaves as the announcement is stored: the request's own deadline ends it."""
+        import time
+
+        from provisa.core import request_deadline
+        from provisa.core.connection_loop import connection_loop
+
+        async def _run() -> None:
+            deadline = request_deadline.current()
+            assert deadline is not None
+
+            def _commit(real: Any) -> None:
+                real()
+                deadline.expire(request_deadline.CLIENT_DISCONNECTED)
+                until = time.monotonic() + 2.0
+                while time.monotonic() < until:  # where the raise lands, unless it is held off
+                    time.sleep(0.01)
+
+            _at_the_announcements_commit(_commit)
+            await setup_router.run_setup(setup_router.SetupRequest(**chosen))
+
+        try:
+            with connection_loop() as cl:
+                cl.run(_run(), timeout=60)
+        except (TimeoutError, asyncio.CancelledError):
+            return {"cancelled": True}
+        return {"cancelled": False}
+
+    def _provider_type() -> dict[str, Any]:
+        return client.get("/auth/provider-type").json()
+
+    def _login() -> dict[str, Any]:
+        account = {"username": "root", "password": "a-test-password"}
+        return {"status": client.post("/auth/login", json=account).status_code}
+
+    def _register() -> dict[str, Any]:
+        account = {"username": "newcomer", "password": "a-test-password"}
+        answer = client.post("/auth/register", json=account)
+        return {"status": answer.status_code, "code": answer.json()["code"]}
 
     def _lose_control_plane() -> dict[str, Any]:
         import sqlalchemy.exc as sa_exc
@@ -153,6 +267,14 @@ def main(url: str) -> None:
         "surfaces": _surfaces,
         "setup": lambda: _setup(False),
         "setup-fails": lambda: _setup(True),
+        "setup-loses-the-answer": _setup_loses_the_answer,
+        "setup-loses-the-commit": _setup_loses_the_commit,
+        "setup-loses-the-control-plane": _setup_loses_the_control_plane,
+        "control-plane-back": _control_plane_back,
+        "setup-is-cancelled": _setup_is_cancelled,
+        "provider-type": _provider_type,
+        "login": _login,
+        "register": _register,
         "config-check": _config_check,
         "lose-control-plane": _lose_control_plane,
     }

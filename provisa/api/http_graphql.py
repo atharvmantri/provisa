@@ -215,6 +215,7 @@ class _Serving:
         self._unlogged: collections.deque[tuple[str, int, str, str, int]] = collections.deque()
         self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
         self._cancelling: threading.Thread | None = None
+        self._holding: threading.Thread | None = None
 
     # -- while the application serves -----------------------------------------------------------
 
@@ -228,9 +229,13 @@ class _Serving:
         model_epochs.watch(self._moved, self._sources_moved, self._tables_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
-            target=self._cancel, args=(state,), name="http-graphql-cancels", daemon=True
+            target=self._cancel, name="http-graphql-cancels", daemon=True
         )
         self._cancelling.start()
+        self._holding = threading.Thread(
+            target=self._hold, args=(state,), name="http-graphql-sign-in", daemon=True
+        )
+        self._holding.start()
 
     async def stop(self) -> None:
         """Serve nothing more. Called once the servers have answered their last request."""
@@ -248,6 +253,9 @@ class _Serving:
         cancelling, self._cancelling = self._cancelling, None
         if cancelling is not None:
             cancelling.join()
+        holding, self._holding = self._holding, None
+        if holding is not None:
+            holding.join()
 
     def _moved(self) -> None:
         """Something a read may have been decided under has changed."""
@@ -490,10 +498,23 @@ class _Serving:
                 await self._look(state)
         finally:
             # Nothing is answered that nothing settles: every request is Python's from here.
-            with self._lock:
-                self._open = False
-                self.adapter.publish(None)
-                self._front = None
+            self._leave_to_python()
+
+    def _leave_to_python(self) -> None:
+        with self._lock:
+            self._open = False
+            self.adapter.publish(None)
+            self._front = None
+
+    def _hold(self, state: Any) -> None:
+        """Until the adapter stops: :meth:`_hold_unsecured`, on a thread of its own. How soon it
+        looks again is part of how long setup waits (``sign_in_turned_on.KNOWN_WITHIN_S``), so it
+        waits for no source and no control plane."""
+        try:
+            while not self._stopping.wait(kept_reads.TEND_S):
+                self._hold_unsecured(state)
+        finally:
+            self._leave_to_python()  # no kept read is answered that nothing holds
 
     def _hold_unsecured(self, state: Any) -> None:
         """End every kept read of a deployment with no sign-in unless this worker knows that it
@@ -508,17 +529,15 @@ class _Serving:
         ):
             model_epochs.moved()
 
-    def _cancel(self, state: Any) -> None:
+    def _cancel(self) -> None:
         """Until the adapter stops: the statement of each run of Python's whose client left is
         cancelled through its driver, as Python's own request's is (``ClientWatch``), each run
         no thread took in time is told what its source's pool says (:func:`kept_reads.untaken`), and
-        each connection a read waits for is opened, off the listener's thread. This thread reads
-        no control plane, so it is the one that looks whether sign-in is still off."""
+        each connection a read waits for is opened, off the listener's thread."""
         from provisa.core.request_deadline import CLIENT_DISCONNECTED
 
         while True:
             last = self._stopping.is_set()
-            self._hold_unsecured(state)
             for deadline in self.adapter.take_cancelled(0.0 if last else kept_reads.TEND_S):
                 deadline.expire(CLIENT_DISCONNECTED)
             for job, wait_s in self.adapter.take_untaken():

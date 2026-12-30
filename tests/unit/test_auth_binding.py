@@ -145,9 +145,7 @@ class TestRegistration:
         from provisa.api.errors import ApiError
 
         monkeypatch.setattr(
-            state,
-            "config",
-            SimpleNamespace(auth={"provider": "basic", "allow_registration": False}),
+            state, "auth_config", {"provider": "basic", "allow_registration": False}
         )
         monkeypatch.setattr(state, "admin_db", None)  # a write would fail on this, loudly
         with pytest.raises(ApiError) as refused:

@@ -22,12 +22,17 @@ that is another value it reads the file again and turns sign-in on. The readings
 (:class:`access_watch.Unconfirmed`). So :data:`KNOWN_WITHIN_S` after the announcement every worker
 has sign-in on or answers nothing, and only then does setup answer.
 
-A worker nobody asks turns it on at its config watcher's next check (:func:`take_up`)."""
+A worker nobody asks turns it on at its config watcher's next check (:func:`take_up`).
+
+THE FILE AND THE ANNOUNCEMENT AGREE. A worker told of a file that does not say how to sign in
+refuses its callers, so setup takes its file back only when the announcement is known not to be
+stored. A control plane that cannot say is told again until it has it."""
 
 # Requirements: REQ-120, REQ-539, REQ-1900, REQ-1914, REQ-2404
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -57,6 +62,24 @@ ROW = "auth.sign_in_turned_on"
 #: reading a request is served on, and how often the compiled listener's reads are looked at
 #: (``kept_reads.TEND_S``, 0.5 s) with as much again to spare.
 KNOWN_WITHIN_S = BOUND_S + 1.0
+
+
+#: How long the look at whether an announcement was stored waits for its transaction to end.
+_SETTLES_WITHIN_S = 5.0
+
+#: How long between two tries of an announcement the control plane did not answer.
+_AGAIN_S = 1.0
+
+
+class NotAnswered(Exception):
+    """The control plane does not say whether the announcement was stored. It is made again until it
+    is, so the config file has to stay."""
+
+    def __str__(self) -> str:
+        return (
+            "Sign-in is on, and the control plane did not confirm that every server has it. "
+            "They are told as soon as it answers."
+        )
 
 
 class SignInNotRead(access_watch.Unconfirmed):
@@ -111,18 +134,82 @@ def _seen_of(db: Database) -> _Seen:
 
 
 async def announce(state: Any) -> None:
-    """Tell every other worker that the config file turns sign-in on. This one has it on."""
+    """Tell every other worker that the config file turns sign-in on. This one has it on.
+
+    Returns once that is stored, also when only the answer to its commit was lost. A failure says
+    that nothing was stored, :class:`NotAnswered` excepted. The caller runs it to its end
+    (``request_deadline.to_its_end``): one cut short would not learn which it was."""
     db: Database | None = state.admin_db
     assert db is not None, "the platform plane is up before setup is served"
     turn = uuid.uuid4().hex
+    try:
+        await _store(db, turn)
+    except BaseException as exc:
+        if not _was_stored(db, turn):
+            raise
+        log.warning("sign-in was announced, though its commit was not answered: %s", exc)
+    _told(db, turn)
+
+
+async def _store(db: Database, turn: str) -> None:
     async with db.acquire() as conn, conn.transaction():
         await conn.execute_core(sa.delete(_table).where(_table.c.key == ROW))
         await conn.execute_core(
             sa.insert(_table).values(key=ROW, value=json.dumps(turn), updated_by="setup")
         )
         await config_stamp.advance(conn, config_stamp.ACCESS)
+
+
+def _told(db: Database, turn: str) -> None:
     with _taking_up:
         _seen_of(db).turn = turn
+
+
+def _was_stored(db: Database, turn: str) -> bool:
+    """Whether the announcement ``turn``, whose transaction failed here, is stored."""
+    try:
+        return _settled(db) == turn
+    except Exception as exc:  # allow-ble: whatever kept it from being read, it may be stored
+        log.warning("sign-in is on, and the control plane cannot be told yet: %s", exc)
+        _announce_until_stored(db, turn)
+        raise NotAnswered from exc
+
+
+def _settled(db: Database) -> str | None:
+    """The last announcement, once no transaction making one is open. A server whose client's
+    connection dropped may still be committing: it holds the access stamp's row until it has."""
+    from provisa.core.database import bounded_connection
+    from provisa.core.schema_org import config_stamp as stamps
+
+    wait_ms = str(int(_SETTLES_WITHIN_S * 1000))
+    with bounded_connection(db.engine, begin=True) as conn:
+        conn.execute(sa.select(sa.func.set_config("lock_timeout", wait_ms, True)))
+        conn.execute(
+            sa.select(stamps.c.stamp).where(stamps.c.kind == config_stamp.ACCESS).with_for_update()
+        ).one()
+        value = conn.execute(sa.select(_table.c.value).where(_table.c.key == ROW)).scalar()
+    return None if value is None else json.loads(value)
+
+
+def _announce_until_stored(db: Database, turn: str) -> None:
+    from provisa.core.connection_loop import BackgroundShuttingDown, spawn_long_lived
+
+    async def _again() -> None:
+        while True:
+            await asyncio.sleep(_AGAIN_S)
+            try:
+                await _store(db, turn)
+            except Exception as exc:  # allow-ble: a background loop's boundary -- tried again
+                log.debug("sign-in could not be announced: %s", exc)
+                continue
+            _told(db, turn)
+            log.warning("sign-in is announced: the control plane answers again")
+            return
+
+    try:
+        spawn_long_lived(_again(), name="sign-in-announcement")
+    except BackgroundShuttingDown:
+        log.error("this server is stopping before sign-in was announced: restart the others too")
 
 
 def _planes(state: Any) -> Any:

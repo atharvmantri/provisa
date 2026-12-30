@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
@@ -238,6 +238,20 @@ def bind_deployment_auth(state, raw: dict) -> None:  # REQ-120, REQ-1900
 
         state.tenant_context_cache = TenantContextCache()
     bind_auth_config(state, raw["auth"])
+
+
+def sign_in_now(state) -> dict | None:  # REQ-120
+    """The deployment's auth, for a route answered before ``AuthMiddleware`` looks (its
+    ``_SKIP_PATHS``): None only when this worker knows that no other one's setup turned sign-in
+    on, and a 503, as the middleware's, when it cannot say."""
+    from provisa.auth import access_watch, sign_in_turned_on
+
+    if state.auth_config is None:
+        try:
+            sign_in_turned_on.confirm_off(state)
+        except access_watch.Unconfirmed as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return state.auth_config
 
 
 def resolve_default_org_id(cfg) -> str:  # REQ-1286

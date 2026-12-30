@@ -160,3 +160,73 @@ def test_a_worker_started_since_goes_by_its_own_file(start, config):
     assert start().do("ask")["status"] == 401
     config.write_text(yaml.safe_dump({**_CONFIG, "auth": {"provider": "none"}}))
     assert start().do("ask") == _OPEN
+
+
+def _both_ask_for_a_sign_in(*workers: Worker) -> None:
+    for worker in workers:
+        assert worker.do("ask")["status"] == 401
+        assert worker.do("surfaces") == {"bearer": "signs in", "pgwire": "signs in"}
+        assert worker.do("login") == {"status": 200}
+
+
+def test_a_connection_lost_as_the_announcement_is_stored_undoes_nothing(start):
+    """The others have been told by then: undone, the file would leave each of them refusing."""
+    sets_up, other = start(), start()
+    assert other.do("ask") == _OPEN
+    assert sets_up.do("setup-loses-the-answer") == {"status": 200}
+    _both_ask_for_a_sign_in(other, sets_up)
+    _both_ask_for_a_sign_in(start())
+
+
+def test_a_setup_cancelled_once_the_announcement_is_stored_undoes_nothing(start):
+    sets_up, other = start(), start()
+    assert other.do("ask") == _OPEN
+    assert sets_up.do("setup-is-cancelled") == {"cancelled": True}
+    time.sleep(_LAPSED_S)
+    _both_ask_for_a_sign_in(other, sets_up)
+
+
+def test_an_announcement_that_was_not_stored_leaves_both_open_and_setup_is_run_again(start):
+    sets_up, other = start(), start()
+    assert other.do("ask") == _OPEN
+    assert sets_up.do("setup-loses-the-commit") == {"status": 500}
+    assert other.do("ask") == _OPEN
+    assert sets_up.do("ask") == _OPEN
+    assert sets_up.do("provider-type") == {"provider": None}
+    assert other.do("setup") == {"status": 200}
+    _both_ask_for_a_sign_in(other, sets_up)
+
+
+def test_a_control_plane_that_cannot_say_is_told_once_it_is_back(start):
+    """Whether the announcement was stored cannot be read: the sign-in stays, and is announced
+    until it is stored."""
+    sets_up, other = start(), start()
+    assert other.do("ask") == _OPEN
+    assert sets_up.do("setup-loses-the-control-plane") == {"status": 503}
+    assert sets_up.do("surfaces") == {"bearer": "signs in", "pgwire": "signs in"}
+    sets_up.do("control-plane-back")
+    time.sleep(_LAPSED_S + 2.0)  # the next try, then the others' wait
+    _both_ask_for_a_sign_in(other, sets_up)
+
+
+@pytest.mark.parametrize(
+    ("route", "answer"),
+    [
+        ("provider-type", {"provider": "basic"}),
+        ("login", {"status": 200}),
+        ("register", {"status": 401, "code": "auth.invite_required"}),
+    ],
+)
+def test_the_sign_in_routes_are_the_first_to_reach_the_other_worker(start, route, answer):
+    sets_up, other = start(), start()
+    assert other.do("provider-type") == {"provider": None}
+    assert sets_up.do("setup") == {"status": 200}
+    assert other.do(route) == answer
+
+
+def test_the_sign_in_routes_of_a_worker_that_cannot_confirm_refuse(start):
+    worker = start()
+    assert worker.do("ask") == _OPEN
+    worker.do("lose-control-plane")
+    time.sleep(_LAPSED_S)
+    assert worker.do("login") == {"status": 503}
