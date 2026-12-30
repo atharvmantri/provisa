@@ -420,17 +420,19 @@ def _files_operand(source: Any) -> dict:
     glob_tables = getattr(source, "file_glob_tables", None) or []
     tables = []
     for spec in glob_tables:
-        if source_glob is not None:
-            # REQ-788: a table's glob may only reach files the source's glob matches; a file
-            # past it is refused by name (FileOutsideSourceGlob) before the adapter reads it.
-            from provisa.file_source.files_glob import matched_files
+        # REQ-788: a table's glob reaches only files inside the source's path that the source's
+        # own glob matches; any other is refused by name (FileOutsideSourceGlob) before the
+        # adapter reads it. A drive with no glob has no links to follow: its pattern is enough.
+        from provisa.file_source.files_glob import inside_pattern, matched_files
 
+        pattern = inside_pattern(spec["file_glob"])
+        if source_glob is not None or drive is None:
             matched_files(raw_path, spec["file_glob"], drive_storage_options(source))
         # A drive table's url is within the drive, as its directory is.
         url = (
-            "/".join(p for p in (resolved_dir, spec["file_glob"]) if p)
+            "/".join(p for p in (resolved_dir, pattern) if p)
             if drive is not None
-            else str(Path(resolved_dir) / spec["file_glob"])
+            else str(Path(resolved_dir) / pattern)
         )
         entry = {"name": spec["name"], "url": url}
         if spec.get("source_file_column"):
