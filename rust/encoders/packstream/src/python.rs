@@ -357,6 +357,8 @@ type Kinds<'py> = Bound<'py, PyDict>;
 struct Read {
     records: Records,
     batches: Vec<Given>,
+    /// Whether Bolt's form of every cell can be told from the cell.
+    told: bool,
     /// What the cells borrow from. Dropped after them.
     _of: Py<PyAny>,
 }
@@ -416,12 +418,13 @@ impl Read {
             None => Err(PyValueError::new_err(format!("no column holds {holds:?}"))),
         };
         let records = Records::of(columns.into_iter().map(holds).collect::<PyResult<Vec<_>>>()?, list_limit);
-        let source: Source = batches.extract()?;
+        let (source, exact) = Source::read(batches)?;
+        let told = exact && !matches!(&source, Source::Pg(read) if !records.reads(read.kinds()));
         let read = batches.py().allow_threads(|| given(source)).map_err(encoder_cells::python::py_err)?;
         if let Some(other) = read.iter().map(width).find(|width| *width != records.columns()) {
             return Err(PyValueError::new_err(format!("the rows have {other} columns, not {}", records.columns())));
         }
-        Ok(Self { records, batches: read, _of: batches.clone().unbind() })
+        Ok(Self { records, batches: read, told, _of: batches.clone().unbind() })
     }
 
     /// `unnumbered(nodes, edges) -> ({identity: (label, properties)}, {identity: (type, properties)})`:
@@ -433,6 +436,9 @@ impl Read {
         nodes: HashMap<String, i64>,
         edges: HashMap<String, i64>,
     ) -> PyResult<Option<(Kinds<'py>, Kinds<'py>)>> {
+        if !self.told {
+            return Ok(None);
+        }
         let held = Held::of(nodes, edges);
         let found = (PyDict::new(py), PyDict::new(py));
         let mut failed = None;
@@ -468,6 +474,9 @@ impl Read {
         version: (u8, u8),
     ) -> PyResult<Option<(Bound<'py, PyBytes>, Vec<usize>)>> {
         let form = form_of(version)?;
+        if !self.told {
+            return Ok(None);
+        }
         let written = py.allow_threads(|| {
             let held = Held::of(nodes, edges);
             let (mut out, mut ends) = (Vec::new(), Vec::new());

@@ -5,6 +5,7 @@
 //! is the text `ir_arrow.text_of` gives of it, as a row result's text has always been.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use pyo3::prelude::*;
 use pyo3::types::{
@@ -63,6 +64,9 @@ pub struct Cells<'py> {
     by_zoneinfo: Bound<'py, PyAny>,
     text_of: Bound<'py, PyAny>,
     calendar_text: Bound<'py, PyAny>,
+    /// Whether every cell read so far says all its value does. One read as its text, or as another
+    /// value a JSON answer writes the same, is not: Bolt has a form of its own for it.
+    exact: Cell<bool>,
 }
 
 impl<'py> Cells<'py> {
@@ -77,7 +81,17 @@ impl<'py> Cells<'py> {
             by_zoneinfo: l.by_zoneinfo.bind(py).clone(),
             text_of: l.text_of.bind(py).clone(),
             calendar_text: l.calendar_text.bind(py).clone(),
+            exact: Cell::new(true),
         })
+    }
+
+    /// Whether each cell read is all that its Python value is.
+    pub fn is_exact(&self) -> bool {
+        self.exact.get()
+    }
+
+    fn lossy(&self) {
+        self.exact.set(false);
     }
 
     /// A row result's batch, each row a sequence of `width` cells, as its columns' cells.
@@ -131,7 +145,14 @@ impl<'py> Cells<'py> {
             });
         }
         if let Ok(f) = v.downcast::<PyFloat>() {
-            return Ok(if float4 { P::Float4(f.value() as f32) } else { P::Float(f.value()) });
+            if !float4 {
+                return Ok(P::Float(f.value()));
+            }
+            let real = f.value() as f32;
+            if real.to_string().parse() != Ok(f.value()) {
+                self.lossy();
+            }
+            return Ok(P::Float4(real));
         }
         if v.is_instance(&self.decimal)? {
             return self.decimal(v);
@@ -153,6 +174,7 @@ impl<'py> Cells<'py> {
                 // (serialize.temporal_text), no date (REQ-2171). Text, not a timestamp: the Arrow
                 // form row_batch holds it as (ir_arrow._clocks) carries a date this value has not.
                 Some(_) => {
+                    self.lossy();
                     let text = v
                         .py()
                         .import("provisa.executor.serialize")?
@@ -168,6 +190,7 @@ impl<'py> Cells<'py> {
                 return Ok(P::Td((d.get_days() as i128 * 86_400 + d.get_seconds() as i128) * 1_000_000 + d.get_microseconds() as i128));
             }
             // pandas' Timedelta: floored to the microsecond
+            self.lossy();
             let ns: i128 = d.getattr("value")?.extract()?;
             return Ok(P::Td(ns.div_euclid(1000)));
         }
@@ -175,9 +198,11 @@ impl<'py> Cells<'py> {
             return Ok(P::Bytes(Cow::Owned(b.as_bytes().to_vec())));
         }
         if let Ok(b) = v.downcast::<PyByteArray>() {
+            self.lossy();
             return Ok(P::Bytes(Cow::Owned(b.to_vec())));
         }
         if v.is_instance_of::<PyMemoryView>() {
+            self.lossy();
             return Ok(P::Bytes(Cow::Owned(v.call_method0("tobytes")?.downcast::<PyBytes>()?.as_bytes().to_vec())));
         }
         if v.is_instance(&self.uuid)? {
@@ -194,6 +219,9 @@ impl<'py> Cells<'py> {
             return Ok(P::Mdn(m, d, ns));
         }
         if v.is_instance_of::<PyList>() || v.is_instance_of::<PyTuple>() {
+            if !v.is_instance_of::<PyList>() {
+                self.lossy();
+            }
             let mut items = Vec::new();
             for item in v.try_iter()? {
                 items.push(self.cell(&item?, None, float4)?);
@@ -203,12 +231,16 @@ impl<'py> Cells<'py> {
         if let Ok(d) = v.downcast::<PyDict>() {
             let mut entries = Vec::with_capacity(d.len());
             for (k, item) in d.iter() {
+                if !k.is_instance_of::<PyString>() {
+                    self.lossy();
+                }
                 let key = key_text(self.read(&k, None)?)
                     .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:?}")))?;
                 P::dict_set(&mut entries, key, self.cell(&item, None, float4)?);
             }
             return Ok(P::Dict(entries));
         }
+        self.lossy();
         let text: String = self.text_of.call1((v, kind))?.extract()?;
         Ok(P::Str(Cow::Owned(text.into_bytes())))
     }
@@ -228,6 +260,9 @@ impl<'py> Cells<'py> {
         let coef = if coef.is_empty() { "0".to_string() } else { coef.to_string() };
         // numeric has no negative zero
         let neg = sign == 1 && coef != "0";
+        if sign == 1 && !neg {
+            self.lossy();
+        }
         Ok(P::Dec(Dec { neg, coef: Cow::Owned(coef), exp }))
     }
 
@@ -241,6 +276,7 @@ impl<'py> Cells<'py> {
         let moved;
         let d = match d.get_tzinfo() {
             Some(tz) if tz.hasattr("zone")? => {
+                self.lossy();
                 moved = self.by_zoneinfo.call1((v,))?;
                 moved.downcast::<PyDateTime>()?
             }
@@ -256,7 +292,11 @@ impl<'py> Cells<'py> {
                     let key: String = tz.getattr("key")?.extract()?;
                     match Zone::parse(&key) {
                         Ok(Zone::Named(_, name)) => Some(Tz::Named(name)),
-                        _ => None,
+                        _ if key == "UTC" => Some(Tz::ZoneUtc),
+                        _ => {
+                            self.lossy();
+                            None
+                        }
                     }
                 } else {
                     None

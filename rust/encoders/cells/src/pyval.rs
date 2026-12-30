@@ -60,6 +60,8 @@ pub enum Tz {
     Naive,
     /// `datetime.timezone(timedelta(seconds=...))`: a fixed offset, and `UTC`.
     Py(i32),
+    /// `zoneinfo.ZoneInfo("UTC")`, which JSON writes as `datetime.timezone.utc`, and Bolt by its name.
+    ZoneUtc,
     /// `zoneinfo.ZoneInfo(key)`: an IANA zone.
     Named(&'static str),
 }

@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 
 use encoder_cells::pyval::{Dt, Reader, Tz, Zone, DAY_US, P};
+use encoder_cells::rows::Kind;
 use encoder_cells::shapes::{self, holds_list_of, numbered, opened, Dict, Edge, Held, Holds, Node, Numbered, Path, Properties, Shape, Unwritten};
 use encoder_cells::{json, pywrite, text};
 
@@ -75,6 +76,12 @@ impl Records {
     pub fn of(columns: impl IntoIterator<Item = (String, Holds)>, list_limit: Option<usize>) -> Self {
         let columns: Vec<_> = columns.into_iter().map(|(name, holds)| (!name.eq_ignore_ascii_case(CUT_COLUMN)).then_some(holds)).collect();
         Self { width: columns.iter().flatten().count(), columns, list_limit }
+    }
+
+    /// Whether each column, of the types `kinds`, is read here (`Holds::is_read_of`).
+    pub fn reads(&self, kinds: &[Kind]) -> bool {
+        let read = |(holds, kind): (&Option<Holds>, &Kind)| holds.is_none_or(|holds| holds.is_read_of(kind));
+        self.columns.len() == kinds.len() && self.columns.iter().zip(kinds).all(read)
     }
 
     /// How many columns the engine's rows have.
@@ -373,6 +380,7 @@ fn date_time(out: &mut Vec<u8>, at: &Dt, form: Form) -> Done {
     let zone = match at.tz {
         Tz::Naive => pack::Zone::Local,
         Tz::Py(_) => pack::Zone::Offset(offset),
+        Tz::ZoneUtc => pack::Zone::Named("UTC", offset),
         Tz::Named(name) => pack::Zone::Named(name, offset),
     };
     pack::date_time(out, form, local, zone);
@@ -433,8 +441,7 @@ fn duration(out: &mut Vec<u8>, parts: &[P]) -> Done {
 fn zoned(out: &mut Vec<u8>, instant: i64, name: &str, form: Form) -> Done {
     let (offset, tz) = match name {
         "Z" => (0, Tz::Py(0)),
-        // zoneinfo's region of that name, not the fixed offset.
-        "UTC" => (0, Tz::Named("UTC")),
+        "UTC" => (0, Tz::ZoneUtc),
         _ => Zone::parse(name).map_err(|_| Unwritten::Python)?.offset_at(instant.into()),
     };
     let local_us = i128::from(instant) + i128::from(offset) * 1_000_000;

@@ -247,6 +247,11 @@ fn arena_factor(kind: &Kind) -> usize {
 }
 
 impl PgRead {
+    /// The kind of each column.
+    pub fn kinds(&self) -> &[Kind] {
+        &self.kinds
+    }
+
     /// Each result's columns' cells, with the buffer its numerics' digits borrow. Text and the
     /// other digits borrow libpq's buffers (see PgRead).
     pub fn columns(&self) -> Res<Vec<(Vec<Vec<P<'static>>>, Arena)>> {
@@ -539,6 +544,7 @@ impl Aware {
     /// `zone` as `PgBatches` has it.
     fn of(zone: Option<&str>) -> Self {
         match zone {
+            Some("UTC") => Aware::Session(Some(Tz::ZoneUtc)),
             Some(key) => Aware::Session(match Zone::parse(key) {
                 Ok(Zone::Named(_, name)) => Some(Tz::Named(name)),
                 _ => None,

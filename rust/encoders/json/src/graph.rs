@@ -196,7 +196,7 @@ fn date_time(out: &mut Vec<u8>, at: &Dt) -> Done {
     clock(out, us);
     match (at.offset, at.tz) {
         (None, _) => {}
-        (Some(0), Tz::Py(0)) => out.push(b'Z'),
+        (Some(0), Tz::Py(0) | Tz::ZoneUtc) => out.push(b'Z'),
         _ => return Err(Unwritten::Python),
     }
     out.push(b'"');

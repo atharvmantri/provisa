@@ -51,17 +51,25 @@ pub enum Source {
 
 impl<'py> FromPyObject<'py> for Source {
     fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+        Self::read(ob).map(|(source, _)| source)
+    }
+}
+
+impl Source {
+    /// What `ob` holds, and whether its cells are all that Python's own values of them are
+    /// (`pyrows::Cells::is_exact`).
+    pub fn read(ob: &Bound<'_, PyAny>) -> PyResult<(Self, bool)> {
         if let Ok(pg) = ob.downcast::<pgraw::PgBatches>() {
             // REQ-2194: a PostgreSQL result read from libpq's buffer, cells as the row reader
             // gives them, so it is prepared as rows are.
-            return Ok(Source::Pg(pg.get().read(ob.py())?));
+            return Ok((Source::Pg(pg.get().read(ob.py())?), true));
         }
         if let Ok(my) = ob.downcast::<myraw::MyBatches>() {
-            return Ok(Source::My(my.get().read()));
+            return Ok((Source::My(my.get().read()), true));
         }
         let Ok(rows) = ob.downcast::<RowBatches>() else {
             let batches: Vec<PyArrowType<RecordBatch>> = ob.extract()?;
-            return Ok(Source::Arrow(batches.into_iter().map(|b| b.0).collect()));
+            return Ok((Source::Arrow(batches.into_iter().map(|b| b.0).collect()), true));
         };
         let rows = rows.get();
         let cells = pyrows::Cells::new(ob.py())?;
@@ -74,6 +82,6 @@ impl<'py> FromPyObject<'py> for Source {
             };
             out.push(cells.columns(&batch, width, &rows.kinds)?);
         }
-        Ok(Source::Rows(out))
+        Ok((Source::Rows(out), cells.is_exact()))
     }
 }

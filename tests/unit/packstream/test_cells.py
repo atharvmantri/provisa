@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 1703b58e-a71e-4749-83c4-d9418ebd76e6
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -116,7 +117,8 @@ def _value(r: random.Random) -> Any:
     while True:
         value = cases.scalar(r)
         # Those a source never gives as a cell: they come as parts, or not at all.
-        if not isinstance(value, (cases.Duration, cases.Point, tuple)):
+        zoned_clock = isinstance(value, datetime.time) and value.tzinfo is not None
+        if not zoned_clock and not isinstance(value, (cases.Duration, cases.Point, tuple)):
             return value
 
 
@@ -185,7 +187,18 @@ def test_a_value_of_parts_is_the_value() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    [2**63, "\ud800", (1, 2), {"nodes": [], "edges": []}, {"id": 1, "label": "", "properties": {}}],
+    [
+        2**63,
+        "\ud800",
+        (1, 2),
+        bytearray(b"a"),
+        {1: "a"},
+        Decimal("-0.0"),
+        datetime.time(1, tzinfo=datetime.timezone.utc),
+        [datetime.time(1, tzinfo=datetime.timezone.utc)],
+        {"nodes": [], "edges": []},
+        {"id": 1, "label": "", "properties": {}},
+    ],
     ids=repr,
 )
 def test_what_is_python_s_to_write_is_not_written(value: Any) -> None:
