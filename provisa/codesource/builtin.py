@@ -140,8 +140,9 @@ NATIVE_READ_TYPES = frozenset({"elasticsearch", "redis", "druid", "pinot", "prom
 #: REQ-2491: the built-in types whose code is written from the source's row and its registered
 #: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
 #: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
-#: their paths and types are the ones its tables register (Cosmos DB).
-TABLE_WRITTEN_TYPES = frozenset({"cosmosdb"})
+#: their paths and types are the ones its tables register (Cosmos DB, a Qdrant source's
+#: collections).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb", "qdrant"})
 
 
 def written_at_save(source_type: str) -> bool:
@@ -150,10 +151,16 @@ def written_at_save(source_type: str) -> bool:
     return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
 
 
+#: REQ-2491: the :data:`TABLE_WRITTEN_TYPES` types whose save is refused by name for what their
+#: module's ``connection`` refuses, where an engine attaches them. A Cosmos DB source's save checks
+#: nothing: one its code cannot be written for is read by its Python reader.
+SAVE_CHECKED_TYPES = frozenset({"qdrant"})
+
+
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path`` alone."""
-    if source_type in REACHED_TYPES | ADDRESSED_TYPES:
+    whose code is written from its ``path`` alone, or whose save checks nothing of it."""
+    if source_type in REACHED_TYPES | ADDRESSED_TYPES | SAVE_CHECKED_TYPES:
         return Reached.of_row(row)
     return None
 
@@ -272,6 +279,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         cosmos = module.CosmosCode.load(directory)
         manifest = cosmos.manifest()
         return manifest, cosmos.host_command(directory, manifest)
+    if source_type == "qdrant":  # REQ-2491
+        qdrant = module.QdrantCode.load(directory)
+        manifest = qdrant.manifest()
+        return manifest, qdrant.host_command(directory, manifest)
     if source_type in ("trino", "redis", "druid", "pinot"):  # REQ-2486, REQ-2489, REQ-2491
         classes = {
             "trino": "TrinoCode",

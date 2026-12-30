@@ -1008,9 +1008,11 @@ async def _read_live_parts(
     """The live-only tables an engine-answered statement reads, each read live for it
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
     landed, and the rows of those inlined (a TTL of 0, REQ-1986). Each part is cut from the
-    governed statement's tree lowered to its physical names (REQ-913), never from its text."""
+    governed statement's tree lowered to its physical names (REQ-913), never from its text. A part
+    the engine reads through the table's attached code source (REQ-2491, ``attach_reads``) is left
+    in the statement for the engine to read there."""
     from provisa.api.data.materialization import mat_live_part, statement_reads
-    from provisa.federation.live_only import cut, live_only_tables
+    from provisa.federation.live_only import attach_reads, cut, live_only_tables
 
     tables = live_only_tables(state, table_ids)
     if not tables:
@@ -1023,7 +1025,10 @@ async def _read_live_parts(
     rewrites: dict = {}
     inline: dict = {}
     for table in tables:
-        await mat_live_part(reads[table["id"]], cut(physical, table), state, rewrites, inline)
+        part = cut(physical, table)
+        if attach_reads(state, part):
+            continue
+        await mat_live_part(reads[table["id"]], part, state, rewrites, inline)
     return rewrites, inline
 
 
