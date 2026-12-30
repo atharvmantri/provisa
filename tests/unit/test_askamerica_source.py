@@ -1534,6 +1534,8 @@ def test_a_single_schema_sibling_attaches_on_postgres_exactly_as_before(endpoint
         "local_schema": "fdw_pgwire_my_src",
         "server": "fdw_pgwire_my_src",
         "endpoint": "127.0.0.1:5440",
+        # The file adapter's server refuses pg_relation_size, which ANALYZE asks it.
+        **({"never_analyzed": True} if stype == "files" else {}),
     }
 
 
