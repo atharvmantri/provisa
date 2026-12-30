@@ -125,6 +125,10 @@ def _listeners(port: int) -> set[int]:
     return {int(pid) for pid in out.split()}
 
 
+def _ignore_sigint() -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 class Machine:
     """A throwaway checkout, its two ports, and every process the test starts around it."""
 
@@ -201,7 +205,11 @@ class Machine:
         _until(lambda: _answers(port), f"the stand-in on {port} answers")
         return process
 
-    def launch(self, launcher: str = "start-ui-install.sh") -> tuple[subprocess.Popen, Path]:
+    def launch(
+        self, launcher: str = "start-ui-install.sh", *, background: bool = False
+    ) -> tuple[subprocess.Popen, Path]:
+        """``background``: as a script's `&` starts it, with SIGINT ignored, which bash can then
+        neither trap nor reset."""
         log = self.tmp / f"launch-{len(self.started)}.log"
         with log.open("wb") as out:
             process = subprocess.Popen(
@@ -212,12 +220,15 @@ class Machine:
                 stdout=out,
                 stderr=out,
                 start_new_session=True,
+                preexec_fn=_ignore_sigint if background else None,
             )
         self.started.append(process)
         return process, log
 
-    def launch_ready(self, launcher: str = "start-ui-install.sh") -> subprocess.Popen:
-        process, log = self.launch(launcher)
+    def launch_ready(
+        self, launcher: str = "start-ui-install.sh", *, background: bool = False
+    ) -> subprocess.Popen:
+        process, log = self.launch(launcher, background=background)
         _until(
             lambda: _READY in log.read_text() or process.poll() is not None, "the launch is ready"
         )
@@ -440,10 +451,10 @@ def _kill_stale_instance(machine: Machine) -> str:
 
 def test_the_benchmark_sweep_ends_this_checkouts_instance_alone(machine):
     others = _others(machine)
-    launcher = machine.launch_ready()
+    launcher = machine.launch_ready(background=True)
     done = machine.run(_kill_stale_instance(machine))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert launcher.wait(timeout=10) == 0, "SIGINT first: its own cleanup ran"
+    assert launcher.wait(timeout=10) == 0, "its own cleanup ran"
     assert not _listeners(machine.api)
     _assert_running(others)
 
