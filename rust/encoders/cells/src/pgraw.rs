@@ -20,11 +20,12 @@ use std::ffi::{c_int, c_void};
 
 use ops_pgexec::libpq::Libpq;
 use ops_pgexec::RawResult;
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyList;
 
-use crate::pyrows::{clock_us, days, DAY_US};
-use crate::pyval::{Dec, Dt, Error, Res, Tz, Zone, P};
+use crate::pyval::{clock_us, days, Dec, Dt, Error, Res, Tz, Zone, DAY_US, P};
 use crate::rows::Kind;
 
 /// The column type oids this reader reads (`pg_type.oid`), each with the rule below.
@@ -74,12 +75,14 @@ fn delimiter(oid: u32) -> u8 {
     }
 }
 
+#[cfg(feature = "python")]
 fn libpq() -> PyResult<&'static Libpq> {
     ops_pgexec::libpq::libpq().map_err(pyo3::exceptions::PyRuntimeError::new_err)
 }
 
 /// Take psycopg's libpq, the file at `path` psycopg loaded (REQ-2403: before the worker reports
 /// ready), for this reader and for the execute (provisa._encoders.pgexec).
+#[cfg(feature = "python")]
 #[pyfunction]
 pub fn prepare_pg(path: &str) -> PyResult<()> {
     ops_pgexec::libpq::prepare(path).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
@@ -94,6 +97,7 @@ pub fn prepare_pg(path: &str) -> PyResult<()> {
 /// The results are held here (a copy of the list, never the caller's), so while this object is
 /// alive, as it is for the whole encoder call it is passed to, libpq's buffers stay put: the
 /// cells are read from them with the GIL released, and text and digits are borrowed, not copied.
+#[cfg(feature = "python")]
 #[pyclass(frozen, module = "provisa._encoders.json")]
 pub struct PgBatches {
     results: Vec<Py<PyAny>>,
@@ -101,6 +105,7 @@ pub struct PgBatches {
     kinds: Vec<Kind>,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PgBatches {
     #[new]
@@ -126,6 +131,7 @@ impl PgBatches {
     }
 }
 
+#[cfg(feature = "python")]
 fn result_ptr(r: &Bound<'_, PyAny>) -> PyResult<*const c_void> {
     let addr: usize = r.getattr("pgresult_ptr")?.extract()?;
     if addr == 0 {
@@ -156,6 +162,7 @@ pub struct PgRead {
     kinds: Vec<Kind>,
 }
 
+#[cfg(feature = "python")]
 impl PgBatches {
     /// The results' addresses and the session zone, taken with the GIL.
     pub fn read(&self, py: Python<'_>) -> PyResult<PgRead> {
@@ -240,6 +247,11 @@ fn arena_factor(kind: &Kind) -> usize {
 }
 
 impl PgRead {
+    /// The kind of each column.
+    pub fn kinds(&self) -> &[Kind] {
+        &self.kinds
+    }
+
     /// Each result's columns' cells, with the buffer its numerics' digits borrow. Text and the
     /// other digits borrow libpq's buffers (see PgRead).
     pub fn columns(&self) -> Res<Vec<(Vec<Vec<P<'static>>>, Arena)>> {
@@ -532,6 +544,7 @@ impl Aware {
     /// `zone` as `PgBatches` has it.
     fn of(zone: Option<&str>) -> Self {
         match zone {
+            Some("UTC") => Aware::Session(Some(Tz::ZoneUtc)),
             Some(key) => Aware::Session(match Zone::parse(key) {
                 Ok(Zone::Named(_, name)) => Some(Tz::Named(name)),
                 _ => None,
@@ -590,7 +603,7 @@ fn timestamp(text: &[u8], aware: Option<Aware>) -> Res<P<'static>> {
 
 /// The value of a date or timestamp a row holds as PostgreSQL's text (ir_types.CalendarText), by
 /// what the text has: a time of day, then an offset.
-pub(crate) fn calendar_text(text: &[u8]) -> Res<P<'static>> {
+pub fn calendar_text(text: &[u8]) -> Res<P<'static>> {
     let (said, _) = era(text);
     match said.iter().position(|b| *b == b' ') {
         None => date(text),
