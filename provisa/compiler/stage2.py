@@ -69,6 +69,7 @@ from provisa.compiler.name_binding import (
     is_comma,
     names_first_column,
     names_its_column,
+    names_own_column,
     rename_item,
     shown_to_each,
 )
@@ -2714,6 +2715,10 @@ def _function_columns(item: exp.Expr) -> Columns:  # pyright: ignore[reportPriva
         )
         return Columns((frozenset({_alias_of(item).lower(), "unnest"}),), scalars and not numbered)
     if isinstance(of, (exp.Func, exp.Anonymous)):
+        named = names_own_column(item)
+        if named is not None:
+            numbered = ("ordinality",) if item.args.get("ordinality") else ()
+            return _named_so(named, *numbered)
         return _named_so(*RECORD_FUNCTION_COLUMNS.get(pg_call_name(of), ()), whole=False)
     return UNKNOWN
 
@@ -3084,11 +3089,23 @@ def _has_as_spelled(item: exp.Expr, col: exp.Column) -> bool | None:  # pyright:
     return False if alike and name not in alike else None
 
 
+def _called_so(item: exp.Expr, col: exp.Column, gov_ctx: GovernanceContext) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``item``, which may have a column the unqualified ``col`` names but for its letter
+    case, may have it in the case PostgreSQL reads ``col`` in."""
+    relation = _relation(item)
+    if relation is None:
+        return _has_as_spelled(item, col) is not False
+    return relation.exposed(col.name, bool(col.this.quoted), gov_ctx) is not None
+
+
 def _named_by_alias(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``item`` is a function whose alias names what its bare name reads: its one column, or
-    its row where it has several, which nothing here says. Under another alias it is read by that."""
+    its row, where it has several, which nothing here says, or one it names otherwise. Under another
+    alias it is read by that."""
     of = item.this if isinstance(item, exp.Lateral) else item
     if isinstance(of, (exp.Subquery, exp.Values)) or not _is_function(item):
+        return False
+    if names_own_column(item) == _alias_of(item):
         return False
     return bool(_alias_of(item)) and not item.alias_column_names and not names_first_column(item)
 
@@ -3134,9 +3151,21 @@ def _before_hidden(col: exp.Column, gov_ctx: GovernanceContext) -> exp.Expr | No
     for relation in (_relation(i) for s in scopes[at + 1 :] for i in (*s.seen, *s.beside)):
         out = None if relation is None else relation.exposed(col.name, False, gov_ctx)
         if relation is not None and out is not None and relation.physical[out] in relation.hidden:
-            of = _only(held, scopes[at], col)
+            row = _row_named(col, scopes)
+            if row is not None and any(_has_column(i, col.name) for i in held):
+                return None  # DuckDB stops at the item's column, PostgreSQL reads the row
+            of = row or _only(held, scopes[at], col)
             return of if isinstance(of, exp.Expr) else None
     return None
+
+
+def _row_named(col: exp.Column, scopes: list[_Scope]) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM item whose whole row the unqualified ``col`` is, as PostgreSQL reads it: the nearest
+    of its name, where no item has a column of it in that letter case."""
+    seen = [i for s in scopes for i in s.seen]
+    if any(_may_have(i, col.name) and _has_as_spelled(i, col) is not False for i in seen):
+        return None
+    return next((i for i in seen if _alias_of(i) == _folded(col.this)), None)
 
 
 def _only(items: list[exp.Expr], scope: _Scope, col: exp.Column) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -3180,11 +3209,15 @@ def _joined_by(scope: _Scope, col: exp.Column) -> bool:
     )
 
 
-def _read_of_item(tree: exp.Expr, col: exp.Column, item: exp.Expr, *, stored: bool) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+def _read_of_item(
+    tree: exp.Expr, col: exp.Column, item: exp.Expr, gov_ctx: GovernanceContext
+) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
     """Name the unqualified ``col`` by the FROM item ``item``, IN PLACE: the engine reads its column
-    of that name, or finds none and says so. The item is given an alias of its own where its name
-    could itself be read otherwise, or it has none. A function is read by its alias alone."""
+    of that name, or finds none and says so; the item's row, where ``col`` is that
+    (:func:`_row_named`). The item is given an alias of its own where its name could itself be read
+    otherwise, or it has none. A function is read by its alias alone."""
     called, written = _alias_of(item), col.this
+    row = called == _folded(written) and not _may_have(item, written.name)
     if not called:
         item.set("alias", exp.TableAlias(this=exp.to_identifier(_free_alias(tree, "q"))))
     elif called.lower() == ITEMS_NAME or any(
@@ -3192,10 +3225,10 @@ def _read_of_item(tree: exp.Expr, col: exp.Column, item: exp.Expr, *, stored: bo
         for s in _scopes(col)
         for i in (*s.seen, *s.beside)
     ):
-        _own_alias(tree, item, stored=stored)
+        _own_alias(tree, item, gov_ctx)
     if called and names_first_column(item):  # DuckDB names it as the function
         rename_item(item, called, called)
-    if _named_by_alias(item) and written.name.lower() == called.lower():
+    if row or (_named_by_alias(item) and written.name.lower() == called.lower()):
         col.set("this", exp.maybe_copy(_said_of(item)))
         _keep_output_name(col, written)
     else:
@@ -3594,7 +3627,7 @@ def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
     )
 
 
-def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyright: ignore[reportPrivateImportUsage]
+def _own_alias(tree: exp.Expr, item: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Read the FROM item ``item`` under an alias nothing else in ``tree`` goes by, IN PLACE, every
     reference to it with it, but one DuckDB reads as a select item (:func:`_left_to_item`). No FROM
     names two items alike: that is refused before (:mod:`name_binding`)."""
@@ -3609,8 +3642,7 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
                 i
                 for s in _scopes(col)
                 for i in s.seen
-                if _may_have(i, alias)
-                and (_relation(i) is not None or _has_as_spelled(i, col) is not False)
+                if _may_have(i, alias) and _called_so(i, col, gov_ctx)
             ),
             None,
         )
@@ -3623,7 +3655,9 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
             continue
         if _folded(col.this if whole else col.args["table"]) != alias:
             continue
-        if _item_named(col, alias) is not item or _left_to_item(col, item, stored=stored):
+        if _item_named(col, alias) is not item or _left_to_item(
+            col, item, stored=_builds_views(gov_ctx)
+        ):
             continue
         holder = owner(col) if whole and not of_its_column else None
         if holder is None or holder is item:
@@ -3648,12 +3682,18 @@ def _own_alias(tree: exp.Expr, item: exp.Expr, *, stored: bool) -> None:  # pyri
     for col in unsure:  # were it no column, another item of the alias would be read
         of = _unsure_item(col, None)
         if isinstance(of, exp.Expr):
-            _read_of_item(tree, col, of, stored=stored)
+            _read_of_item(tree, col, of, gov_ctx)
 
 
 #: What DuckDB reads the select items before one by: ``alias.x`` is the item named ``x``, unless a
 #: relation ``alias`` stands in the very SELECT the reference does.
 ITEMS_NAME = "alias"
+
+
+def _builds_views(gov_ctx: GovernanceContext) -> bool:
+    """Whether the statement may build a stored view. Whose it is, and no right of theirs: one is
+    built as this identity (mv/governed_build.py), so a statement of any other builds none."""
+    return gov_ctx.role_id == region_admin.ROLE
 
 
 def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
@@ -3812,6 +3852,24 @@ def _filters(col: exp.Column) -> bool:
     return False
 
 
+def _in_a_condition(col: exp.Column) -> bool:
+    """Whether ``col`` stands in what chooses or orders the rows of a statement of its view's body:
+    a WHERE, a HAVING, an ORDER BY, the condition of a join. No value read there reaches the body's
+    select list. The statement that reads the view shows what it gives wherever it reads it."""
+    from provisa.compiler.view_expand import marked_view
+
+    below, parent = col, col.parent
+    while parent is not None:
+        if isinstance(parent, exp.Subquery) and marked_view(parent.alias) is not None:
+            return False
+        if isinstance(parent, exp.Join) and below.arg_key == "on":
+            return True
+        if isinstance(parent, exp.Select) and below.arg_key not in _GIVES_VALUES:
+            return True
+        below, parent = parent, parent.parent
+    return False
+
+
 def _keep_output_name(node: exp.Expr, name: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """Alias ``node`` as ``name``, IN PLACE, where it is itself an output of its statement."""
     if isinstance(node.parent, (exp.Select, exp.Returning)) and node.arg_key == "expressions":
@@ -3822,12 +3880,12 @@ def _keep_output_name(node: exp.Expr, name: exp.Expr) -> None:  # pyright: ignor
 
 def _hidden_argument(col: exp.Column, found: _Found) -> bool:
     """Whether the unqualified ``col`` is, in a FROM item's own argument, a column hidden from the
-    reader that ``found`` reads past an item with one of its name: what the item gives is then no
-    row of the hidden values, as in a select list (:func:`_judge_view_selects`)."""
+    reader that ``found`` reads past an item with one of its name: what the item gives may reach a
+    select list, and is then no row of the hidden values (:func:`_judge_view_selects`)."""
     relation = found.relation
     if col.args.get("table") or relation.physical[found.out] not in relation.hidden:
         return False
-    if not any(_may_have(i, col.name) for i in found.nearer):
+    if not any(_may_have(i, col.name) for i in found.nearer) or _in_a_condition(col):
         return False
     below, parent = col, col.parent
     while parent is not None and not isinstance(parent, exp.Select):
@@ -3876,11 +3934,8 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
-    # Whose statement it is, and no right of theirs: a stored view is built as this identity
-    # (mv/governed_build.py), so a statement of any other builds none.
-    stored = gov_ctx.role_id == region_admin.ROLE
     for col, item in unsure:
-        _read_of_item(tree, col, item, stored=stored)
+        _read_of_item(tree, col, item, gov_ctx)
     alone = [(c, f) for c, f in bound if c.args.get("table") is None and _needs_qualifier(c, f)]
     for col, found in bound:
         identifier = col.this
@@ -3892,7 +3947,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         if any(_alike(i, alias) or _may_have(i, alias) for i in found.nearer) and not _alias_kept(
             col, found.item, alias
         ):
-            _own_alias(tree, found.item, stored=stored)
+            _own_alias(tree, found.item, gov_ctx)
         col.set("table", exp.to_identifier(_alias_of(found.item), quoted=True))
     alone_there = {
         id(c) for c, f in bound if not f.nearer and _alias_of(f.item).lower() != ITEMS_NAME
@@ -3900,9 +3955,9 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
     for col in list(tree.find_all(exp.Column)):
         if col.args.get("table") is None or id(col) in alone_there or _inside_governed(col):
             continue
-        item = _misread(col, stored=stored)
+        item = _misread(col, stored=_builds_views(gov_ctx))
         if item is not None:
-            _own_alias(tree, item, stored=stored)
+            _own_alias(tree, item, gov_ctx)
 
 
 def _whole_row(relation: _Relation) -> exp.Subquery:
@@ -3928,8 +3983,6 @@ def _tell_apart(
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     col: exp.Column,
     gov_ctx: GovernanceContext,
-    *,
-    stored: bool,
 ) -> None:
     """Give an alias of its own, IN PLACE, to each relation with a private column whose alias is the
     unqualified ``col`` in another letter case, no nearer than the column ``col`` reads: DuckDB
@@ -3943,14 +3996,13 @@ def _tell_apart(
             if relation is None or not _private_columns(relation):
                 continue
             if _alike(item, name) and _alias_of(item) != name:
-                _own_alias(tree, item, stored=stored)
+                _own_alias(tree, item, gov_ctx)
 
 
 def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
     """A whole-row read (``SELECT c``, ``row_to_json(c)``, ``to_jsonb(c.*)``) of a relation that
     carries a private column reads its served columns alone, and a field of one (``(c).pay``) that
     column: PostgreSQL finds no field in a row a query gives."""
-    stored = gov_ctx.role_id == region_admin.ROLE
     for col in list(tree.find_all(exp.Column)):
         if _inside_governed(col) or col.meta.get(_GOVERNED):
             continue
@@ -3962,7 +4014,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             name = _folded(col.args.get("table"))
         elif not col.table:
             name = _folded(col.this)
-            _tell_apart(tree, col, gov_ctx, stored=stored)
+            _tell_apart(tree, col, gov_ctx)
         else:
             continue
         named = _named(col, name)
@@ -3972,7 +4024,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
         if not isinstance(col.this, exp.Star):
             holder = _column_before_row(col, named, gov_ctx)
             if isinstance(holder, exp.Expr):
-                _read_of_item(tree, col, holder, stored=stored)
+                _read_of_item(tree, col, holder, gov_ctx)
             if holder:
                 continue  # a column of that name of a nearer item
             found = _resolve(col, gov_ctx)
@@ -3984,7 +4036,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
         ) and not _alias_kept(col, item, name, stars=False):
             # DuckDB shows a subquery the items before it: ``c.pay`` would be the field of a
             # column ``c`` of one.
-            _own_alias(tree, item, stored=stored)
+            _own_alias(tree, item, gov_ctx)
             relation = _relation(item)
             assert relation is not None  # _own_alias keeps it, under the alias
             in_list = in_list and col.parent is parent
@@ -4035,17 +4087,10 @@ def _column_before_row(
     there is none: an item ``col`` only stands beside gives it nothing on PostgreSQL, nor does a
     column of another letter case."""
     item, _, scopes = named
-
-    def called_so(i: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-        relation = _relation(i)
-        if relation is None:
-            return _has_as_spelled(i, col) is not False
-        return relation.exposed(col.name, bool(col.this.quoted), gov_ctx) is not None
-
     for scope in scopes:
         if any(item is i for i in scope.seen):
             break
-        held = [i for i in scope.seen if _may_have(i, col.name) and called_so(i)]
+        held = [i for i in scope.seen if _may_have(i, col.name) and _called_so(i, col, gov_ctx)]
         if any(_relation(i) is not None for i in held) or (held and _joined_by(scope, col)):
             return True
         if held:

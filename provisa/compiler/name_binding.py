@@ -595,10 +595,19 @@ def _one_column(node: exp.Expr) -> bool:
 #: The types PostgreSQL's functions return that may be a row: ``record``, and those its arguments
 #: say. ``upper`` and ``lower`` give the second of a range alone, whose bounds are values.
 _MAY_BE_ROWS = frozenset({2249, 2283, 5077})
-#: The functions that give one value a row, whatever their arguments: PostgreSQL's, by its catalog,
-#: and DuckDB's ``range``.
+#: The functions of one value a row that name its column themselves, by their one OUT argument,
+#: whatever alias they are read under (``jsonb_array_elements(..) AS t`` gives ``t.value``).
+_NAMED_COLUMN: dict[str, str] = {
+    p[1]: p[21][p[20].index("o")]
+    for p in PROCS
+    if p[17] not in _MAY_BE_ROWS and p[20] is not None and p[20].count("o") == 1
+}
+#: The functions that give one value a row, whatever their arguments, in a column that has the name
+#: they are read under: PostgreSQL's, by its catalog, and DuckDB's ``range``.
 _OF_ONE_VALUE = (
-    frozenset(p[1] for p in PROCS) - {p[1] for p in PROCS if p[17] in _MAY_BE_ROWS}
+    frozenset(p[1] for p in PROCS)
+    - {p[1] for p in PROCS if p[17] in _MAY_BE_ROWS}
+    - _NAMED_COLUMN.keys()
 ) | {"upper", "lower", "range"}
 
 
@@ -612,11 +621,22 @@ def names_first_column(node: exp.Expr) -> bool:
         return len(body.expressions) == 1
     if isinstance(body, exp.GenerateSeries):
         return True
-    return (
-        isinstance(body, exp.Func)
-        and node.text("db").lower() in ("", "pg_catalog")
-        and pg_call_name(body) in _OF_ONE_VALUE
-    )
+    return _catalog_function(node) in _OF_ONE_VALUE
+
+
+def names_own_column(node: exp.Expr) -> str | None:
+    """The name of ``node``'s one column where it is a function that names it itself, whatever its
+    alias (:data:`_NAMED_COLUMN`)."""
+    return None if _columns_named(node) else _NAMED_COLUMN.get(_catalog_function(node))
+
+
+def _catalog_function(node: exp.Expr) -> str:
+    """The name of the function ``node``, an item of FROM, calls, one of no other schema than
+    PostgreSQL's own; else ""."""
+    body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
+    if not isinstance(body, exp.Func) or node.text("db").lower() not in ("", "pg_catalog"):
+        return ""
+    return pg_call_name(body)
 
 
 def rename_item(node: exp.Expr, was: str, name: str) -> None:
