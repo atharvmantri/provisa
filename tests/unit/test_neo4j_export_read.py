@@ -161,24 +161,12 @@ def _query(query: str, **params: Any) -> dict[str, Any]:
     return {"read": "query", "query": query, "params": params}
 
 
-def _q(label: str) -> str:
-    """``label``, which may name its domain, as a pattern spells it."""
-    return ":".join(f"`{part}`" for part in label.split(":"))
-
-
 @pytest.fixture
 def session(server):
     """The graph session, empty before and after."""
     _sent(server, "/data/cypher/session", {}, method="DELETE")
     yield
     _sent(server, "/data/cypher/session", {}, method="DELETE")
-
-
-@pytest.fixture(scope="module")
-def labels(server) -> dict[str, str]:
-    """The label each table is read by, and ``T``, the relationship from a trip to its order."""
-    (row,) = _cypher(server, "MATCH (t)-[r]->(o) WHERE t.zone = 'z1' RETURN t, r, o")
-    return {"Trip": row["t"]["label"], "Order": row["o"]["label"], "T": row["r"]["type"]}
 
 
 def _merged(neo4j: Neo4j) -> dict[int, tuple[str, str]]:
@@ -198,8 +186,8 @@ def _related(neo4j: Neo4j) -> list[str]:
 # --- a query, whole ------------------------------------------------------------------------------
 
 
-def test_a_query_is_exported_whole_in_one_transaction(server, neo4j, labels):
-    status, said = _export(server, neo4j, _query(f"MATCH (n:{_q(labels['Trip'])}) RETURN n"))
+def test_a_query_is_exported_whole_in_one_transaction(server, neo4j):
+    status, said = _export(server, neo4j, _query("MATCH (n:Trips) RETURN n"))
     assert (status, said) == (200, {"imported": 1200, "errors": [], "kept_as_text": []})
     assert neo4j.paths == [
         ("POST", "/db/neo4j/tx"),
@@ -212,8 +200,8 @@ def test_a_query_is_exported_whole_in_one_transaction(server, neo4j, labels):
     assert neo4j.logins == {f"Basic {login}"}
 
 
-def test_a_relationship_brings_its_ends(server, neo4j, labels):
-    status, said = _export(server, neo4j, _query(f"MATCH ()-[r:{_q(labels['T'])}]->() RETURN r"))
+def test_a_relationship_brings_its_ends(server, neo4j):
+    status, said = _export(server, neo4j, _query("MATCH (:Trips)-[r]->(:Orders) RETURN r"))
     assert (status, said["imported"]) == (200, 9), said
     assert len(_merged(neo4j)) == 6 and len(_related(neo4j)) == 3
     assert neo4j.calls[0][1] == "/db/neo4j/tx/commit", "the indexes are a transaction of their own"
@@ -224,14 +212,14 @@ def test_a_relationship_brings_its_ends(server, neo4j, labels):
         assert len(ends) == 2 and all(written[i].startswith(named) for named, i in ends), said
 
 
-def test_a_path_and_a_parameter(server, neo4j, labels):
-    asked = _query(f"MATCH p = (t:{_q(labels['Trip'])})-[]->() WHERE t.id = $id RETURN p", id=2)
+def test_a_path_and_a_parameter(server, neo4j):
+    asked = _query("MATCH p = (t:Trips)-[]->(:Orders) WHERE t.id = $id RETURN p", id=2)
     status, said = _export(server, neo4j, asked)
     assert (status, said["imported"]) == (200, 3), said
 
 
-def test_the_script_holds_the_statements_the_server_is_sent(server, neo4j, labels):
-    asked = _query(f"MATCH ()-[r:{_q(labels['T'])}]->() RETURN r")
+def test_the_script_holds_the_statements_the_server_is_sent(server, neo4j):
+    asked = _query("MATCH (:Trips)-[r]->(:Orders) RETURN r")
     assert _export(server, neo4j, asked)[0] == 200
     status, said = _sent(server, "/data/neo4j-export/script", asked)
     assert status == 200 and said["kept_as_text"] == []
@@ -243,17 +231,16 @@ def test_the_script_holds_the_statements_the_server_is_sent(server, neo4j, label
 @pytest.mark.parametrize(
     ("query", "status", "code"),
     [
-        ("MATCH (n) RETURN count(n) AS c", 400, "cypher.export_no_graph"),
+        ("MATCH (n:Trips) RETURN count(n) AS c", 400, "cypher.export_no_graph"),
         ("CALL db.labels()", 400, "cypher.export_no_graph"),
-        ("MATCH (n) WHERE n.zone = 'none' RETURN n", 400, "cypher.export_empty"),
+        ("MATCH (n:Trips) WHERE n.zone = 'none' RETURN n", 400, "cypher.export_empty"),
         ("CREATE (n:Kept {name: 'x'}) RETURN n", 400, "cypher.export_writes"),
-        ("MATCH (a:{Trip}), (b:{Trip}) RETURN a, b", 413, "cypher.export_over_limit"),
+        ("MATCH (a:Trips), (b:Trips) RETURN a, b", 413, "cypher.export_over_limit"),
     ],
 )
 def test_what_cannot_be_exported_is_refused_with_the_reason(
-    server, neo4j, labels, session, path, query, status, code
+    server, neo4j, session, path, query, status, code
 ):
-    query = query.replace("{Trip}", _q(labels["Trip"]))
     asked = _query(query)
     if not path.endswith("script"):
         asked |= {**_LOGIN, "url": neo4j.url}
@@ -265,15 +252,15 @@ def test_what_cannot_be_exported_is_refused_with_the_reason(
     assert "Kept" not in json.dumps(held), "a refused statement ran"
 
 
-def test_an_answer_a_row_limit_cut_exports_nothing(server, neo4j, labels):
-    asked = _query(f"MATCH (n:{_q(labels['Trip'])}) RETURN n")
+def test_an_answer_a_row_limit_cut_exports_nothing(server, neo4j):
+    asked = _query("MATCH (n:Trips) RETURN n")
     status, said = _export(server, neo4j, asked, role="masked")
     assert (status, said["code"]) == (413, "cypher.export_cut"), said
     assert neo4j.calls == []
 
 
-def test_masks_and_row_rules_apply(server, neo4j, labels):
-    asked = _query(f"MATCH (n:{_q(labels['Order'])}) RETURN n")
+def test_masks_and_row_rules_apply(server, neo4j):
+    asked = _query("MATCH (n:Orders) RETURN n")
     assert _export(server, neo4j, asked, role="masked")[1]["imported"] == 1
     ((_, given),) = _merged(neo4j).values()
     assert '"***"' in given and "east" not in given
@@ -282,8 +269,8 @@ def test_masks_and_row_rules_apply(server, neo4j, labels):
     assert "east" in "".join(neo4j.data)
 
 
-def test_a_hidden_column_is_not_exported(server, neo4j, labels):
-    asked = _query(f"MATCH (n:{_q(labels['Order'])}) RETURN n")
+def test_a_hidden_column_is_not_exported(server, neo4j):
+    asked = _query("MATCH (n:Orders) RETURN n")
     assert _export(server, neo4j, asked, role="reader")[1]["imported"] == 3
     assert "region" not in "".join(neo4j.data)
 
@@ -291,9 +278,9 @@ def test_a_hidden_column_is_not_exported(server, neo4j, labels):
 # --- the server that is written to ---------------------------------------------------------------
 
 
-def test_a_statement_refused_part_way_leaves_nothing(server, neo4j, labels):
+def test_a_statement_refused_part_way_leaves_nothing(server, neo4j):
     neo4j.refuses = '"z900"'
-    asked = _query(f"MATCH (n:{_q(labels['Trip'])}) RETURN n ORDER BY n.id")
+    asked = _query("MATCH (n:Trips) RETURN n ORDER BY n.id")
     status, said = _export(server, neo4j, asked)
     assert (status, said["code"]) == (502, "cypher.neo4j_rejected"), said
     assert neo4j.refuses in said["detail"]
@@ -301,9 +288,9 @@ def test_a_statement_refused_part_way_leaves_nothing(server, neo4j, labels):
     assert not any(path.endswith("/7/commit") for _, path in neo4j.paths)
 
 
-def test_a_client_that_leaves_ends_the_export_and_undoes_it(server, neo4j, labels):
+def test_a_client_that_leaves_ends_the_export_and_undoes_it(server, neo4j):
     neo4j.takes = 3.0
-    body = {**_query(f"MATCH (n:{_q(labels['Trip'])}) RETURN n"), **_LOGIN, "url": neo4j.url}
+    body = {**_query("MATCH (n:Trips) RETURN n"), **_LOGIN, "url": neo4j.url}
     sent = json.dumps(body).encode()
     with socket.create_connection(("127.0.0.1", server.ports["http"]), timeout=60) as sock:
         sock.sendall(
@@ -322,7 +309,7 @@ def _until(true) -> None:
         time.sleep(0.05)
 
 
-def test_the_password_is_in_no_log_and_in_no_refusal(server, neo4j, labels):
+def test_the_password_is_in_no_log_and_in_no_refusal(server, neo4j):
     asked = {"read": "query", **_LOGIN}  # neither a query nor an address
     status, said = _sent(server, "/data/neo4j-export", asked)
     assert status == 422
@@ -330,7 +317,7 @@ def test_the_password_is_in_no_log_and_in_no_refusal(server, neo4j, labels):
     status, said = _sent(
         server,
         "/data/neo4j-export",
-        {**_query("MATCH (n) RETURN n LIMIT 1"), **_LOGIN, "url": "http://127.0.0.1:1"},
+        {**_query("MATCH (n:Trips) RETURN n LIMIT 1"), **_LOGIN, "url": "http://127.0.0.1:1"},
     )
     assert (status, said["code"]) == (502, "cypher.neo4j_unreachable")
     assert _LOGIN["password"] not in json.dumps(said)
@@ -346,14 +333,13 @@ def test_an_empty_session_is_refused(server, neo4j, session):
     assert neo4j.calls == []
 
 
-def test_the_session_is_exported_with_the_model_nodes_it_touches(server, neo4j, labels, session):
-    trip, order = _q(labels["Trip"]), _q(labels["Order"])
+def test_the_session_is_exported_with_the_model_nodes_it_touches(server, neo4j, session):
     for query in (
         "CREATE (:Gizmo:Extra {name: 'g'})-[:NEXT {n: 1}]->(:Gizmo {name: 'h'})",
         "CREATE ({name: 'bare'})",
-        f"MATCH (t:{trip}) WHERE t.id = 1 SET t:Flagged",
-        f"MATCH (t:{trip}) WHERE t.id = 2 SET t.note = 'noted'",
-        f"MATCH (o:{order}), (g:Gizmo {{name: 'g'}}) WHERE o.id = 3 CREATE (g)-[:ABOUT {{w: 2}}]->(o)",
+        "MATCH (t:Trips) WHERE t.id = 1 SET t:Flagged",
+        "MATCH (t:Trips) WHERE t.id = 2 SET t.note = 'noted'",
+        "MATCH (o:Orders), (g:Gizmo {name: 'g'}) WHERE o.id = 3 CREATE (g)-[:ABOUT {w: 2}]->(o)",
     ):
         _cypher(server, query)
     status, said = _export(server, neo4j, {"read": "session"})
@@ -377,10 +363,9 @@ def test_the_session_is_exported_with_the_model_nodes_it_touches(server, neo4j, 
     assert sum(":ABOUT" in r and "2" in r for r in related) == 1
 
 
-def test_a_node_read_by_a_session_label_and_by_its_own_is_one_node(server, neo4j, labels, session):
-    trip = _q(labels["Trip"])
-    _cypher(server, f"MATCH (t:{trip}) WHERE t.id = 1 SET t:Flagged")
-    asked = _query(f"MATCH (f:Flagged) MATCH (f2:{trip})-[r]->() WHERE f2.id = 1 RETURN f, r")
+def test_a_node_read_by_a_session_label_and_by_its_own_is_one_node(server, neo4j, session):
+    _cypher(server, "MATCH (t:Trips) WHERE t.id = 1 SET t:Flagged")
+    asked = _query("MATCH (f:Flagged) MATCH (f2:Trips)-[r]->(:Orders) WHERE f2.id = 1 RETURN f, r")
     status, said = _export(server, neo4j, asked)
     assert (status, said["imported"]) == (200, 3), said
     (related,) = _related(neo4j)
@@ -388,7 +373,7 @@ def test_a_node_read_by_a_session_label_and_by_its_own_is_one_node(server, neo4j
     assert sum(":Flagged" in given for _, given in _merged(neo4j).values()) == 1
 
 
-def test_a_query_is_read_as_its_session_sees_it(server, neo4j, labels, session):
+def test_a_query_is_read_as_its_session_sees_it(server, neo4j, session):
     _cypher(server, "CREATE (:Gizmo {name: 'g'})")
     status, said = _export(server, neo4j, _query("MATCH (g:Gizmo) RETURN g"))
     assert (status, said["imported"]) == (200, 1), said
@@ -396,9 +381,8 @@ def test_a_query_is_read_as_its_session_sees_it(server, neo4j, labels, session):
     assert named == ":Gizmo"
 
 
-def test_the_session_is_read_as_the_role(server, neo4j, labels, session):
-    order = _q(labels["Order"])
-    _cypher(server, f"MATCH (o:{order}) SET o:Flagged")
+def test_the_session_is_read_as_the_role(server, neo4j, session):
+    _cypher(server, "MATCH (o:Orders) SET o:Flagged")
     status, said = _export(server, neo4j, {"read": "session"}, role="masked")
     assert (status, said["imported"]) == (200, 1), said
     assert "***" in "".join(neo4j.data) and "east" not in "".join(neo4j.data)
