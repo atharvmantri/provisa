@@ -147,6 +147,19 @@ async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
         await supervisor.stop_all()
 
 
+async def test_a_childs_answer_survives_a_stalled_event_loop(tmp_path):
+    """A loaded worker's loop can stall past the readiness probe's one second. The probe then gives
+    up on its own timer although the child answered (run 52768577105), so what a ready child
+    answers is not read with the probe."""
+    supervisor = _supervisor(tmp_path)
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        asyncio.get_running_loop().call_later(0.0, time.sleep, 1.5)
+        assert await _probe(child.port)
+    finally:
+        await supervisor.stop_all()
+
+
 async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
     supervisor = _supervisor(tmp_path)
     try:
