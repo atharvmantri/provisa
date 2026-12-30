@@ -288,7 +288,7 @@ A server drops a cancel that finds the session between two statements, so one ca
 
 **Owns.** `sqliteexec::File` holds one file's read-only connections. `Reading` is one statement under way with the connection it runs on, read a page of rows at a time by whichever pool thread has the job. The library is SQLite's own source, compiled in by rusqlite (MIT; SQLite is in the public domain).
 
-**Who runs it.** Only the GraphQL front keeps a SQLite source's read (`kept_reads.opened_file`). `core/file.rs` implements `Statements` with it, so the request sees what it sees of a statement Python runs. Each page is one job on the shared pool. A client that reads slowly holds a connection between pages, and no thread. The pool is for short jobs, so a statement with no page after half a second is ended and its request goes to Python, as every later request of that read does.
+**Who runs it.** Only the GraphQL front keeps a SQLite source's read (`kept_reads.opened_file`). `core/file.rs` implements `Statements` with it and gives the request its cells (`Rows::Cells`), which the front's encoder writes as it writes PostgreSQL's rows. Each page is one job on the shared pool. A client that reads slowly holds a connection between pages, and no thread. The pool is for short jobs, so a statement with no page after half a second is ended and its request goes to Python, as every later request of that read does.
 
 **A second SQLite in the process.** Python's `sqlite3` links its own copy. SQLite's file locks belong to the process, so neither copy sees the other's, and when either closes the file the process loses both's locks. Three rules follow:
 
@@ -534,7 +534,7 @@ The adapter of section 7 answered `POST /data/graphql` alone. The maintainer ask
 | The kept read and its versions | finds the plan in the org's registry by the key the front computes, and refuses a stale one | `core/org.rs` |
 | The deadline | holds the request's deadline and watches for the client leaving (`Limits`); the front sets the deadline: the transport's, then the role's own (REQ-1980) | `core/run.rs`; set in `answer.rs` |
 | Binding | binds each statement's `Template` from the values the front reads (`ops_bind::Inputs`) | `core/source.rs` |
-| The run on a source | lends a connection, runs the statement in chunks, or has Python's driver run it, and keeps the connection from one statement to the next | `core/source.rs`, `core/run.rs` |
+| The run on a source | begins the statement on whatever runs it (`Statements`: PostgreSQL connections, a SQLite file, a line of Python's driver), takes its rows (`Rows`) or its text, and keeps the connection from one statement to the next. `kept_reads.run_of` chooses which, for every front | `core/source.rs`, `core/pg.rs`, `core/run.rs`, `core/file.rs` |
 | The reply | holds what is written until it can no longer be taken back, then sends it in frames the front writes | `core/out.rs` |
 | The audit record | hands each record to the queue once every statement is read: before the first byte of an answer held whole, after the bytes already sent of one streamed as its rows are read | `core/record.rs` |
 | Metering | counts the bytes of each org's answers for Python's meter (`Meter`) | `core/record.rs` |
@@ -550,7 +550,7 @@ A front gives the core six things. Each is a trait or a type in `core/`:
 1. **Which requests are its own.** The listener reads a request's head (`http::next`), which says whether its method, path and length are a front's; today the paths of GraphQL, SQL and Cypher are. Everything else goes to Python as it was sent. The HTTP fronts share the head's reading and `http::Headers`: the headers only Python knows (`X-Provisa-*`, `X-Forwarded-*`, `Cache-Control`, a trace parent), the forms of answer an `Accept` may ask for, and the bearer credential the caller is resolved from.
 2. **The kept read's name** (`core::Named`). Its `Stage` (`ops_plans::Stage` has one for each endpoint), the digest of the document without the values written in it, and the shape: each value by its text, or by its kind for a value the plan binds. A front whose requests narrow wildcards by the domains selected (REQ-2253) puts their digest in `Key.domains`.
 3. **Its values** (`ops_bind::Inputs`). The binder asks for a variable by name; a value written in the text is a variable named by its number (section 7, `written.rs`).
-4. **The encoder of each statement** (`core::Encoder`, `core::Writing`). It is chosen when the plan is kept and writes a chunk of rows as they arrive. The JSON crate's kept writer (`json_encoder::kept`) is the HTTP fronts' encoder.
+4. **The encoder of each statement** (`core::Encoder`, `core::Writing`). It is chosen when the plan is kept and writes a chunk of rows as they arrive, whichever `Statements` gave them. The JSON crate's kept writer (`json_encoder::kept`) is the HTTP fronts' encoder.
 5. **The document around the rows.** The front writes what comes before the first statement's rows, between statements, and after the last, including the errors and warnings of statements that failed part way.
 6. **The frames of the reply** (`core::Frame`). The head, the framing of each part and the end. HTTP's head and chunked framing are written once for every HTTP front (`sending.rs`).
 

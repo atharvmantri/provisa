@@ -17,10 +17,13 @@ are never changed. The parsers are provisa.transpiler.sqlglot_ext's (compiled wi
 compiled build); the generators are subclasses here, as Provisa makes generator subclasses of its
 own at run time (bind_style, federation.sql_nodes), which the compiled build allows for generators.
 PostgreSQL's tokenizer is provisa.pgcatalog_core.pg_text's, which a code host's image carries too.
+Each other dialect whose dollar quote's tag is an identifier, as PostgreSQL's is (sqlglot's
+HEREDOC_TAG_IS_IDENTIFIER: its PostgreSQL's subclasses, and DuckDB), keeps its own settings on that
+tokenizer's core, so ``$1,$2`` is two placeholders under every one of their names (REQ-913).
 
 Imported by provisa.transpiler, after semantic_dialect has filled sqlglot's shared tables."""
 
-# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2050
+# Requirements: REQ-913, REQ-2242, REQ-2167, REQ-2171, REQ-2050
 
 from __future__ import annotations
 
@@ -40,6 +43,10 @@ from provisa.pgcatalog_core.pg_text import ProvisaPostgresTokenizer
 from provisa.transpiler import keyword_calls, oracle_dialect, sqlglot_ext
 from provisa.transpiler.pg_syntax import quoted_call_sql
 from provisa.transpiler.semantic_dialect import keyword_lambda_sql
+
+
+#: Builds a tokenizer's core from that tokenizer's own settings, a ``$`` read as PostgreSQL reads it.
+_dollars_as_postgresql = ProvisaPostgresTokenizer._init_core
 
 
 def _make_anonymous_sql(base: type) -> Any:
@@ -65,6 +72,9 @@ class Postgres(_Postgres):
 class Redshift(_Redshift):
     Parser = sqlglot_ext.ProvisaRedshiftParser
 
+    class Tokenizer(_Redshift.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
+
     class Generator(_Redshift.Generator):  # type: ignore[name-defined,misc]
         anonymous_sql = _make_anonymous_sql(_Redshift.Generator)
 
@@ -72,12 +82,18 @@ class Redshift(_Redshift):
 class Materialize(_Materialize):
     Parser = sqlglot_ext.ProvisaMaterializeParser
 
+    class Tokenizer(_Materialize.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
+
     class Generator(_Materialize.Generator):  # type: ignore[name-defined,misc]
         anonymous_sql = _make_anonymous_sql(_Materialize.Generator)
 
 
 class RisingWave(_RisingWave):
     Parser = sqlglot_ext.ProvisaRisingWaveParser
+
+    class Tokenizer(_RisingWave.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
 
     class Generator(_RisingWave.Generator):  # type: ignore[name-defined,misc]
         anonymous_sql = _make_anonymous_sql(_RisingWave.Generator)
@@ -90,6 +106,9 @@ _DuckDB.Generator.TRANSFORMS.update(keyword_calls.DUCKDB_TRANSFORMS)
 
 class DuckDB(_DuckDB):
     Parser = sqlglot_ext.ProvisaDuckDBParser
+
+    class Tokenizer(_DuckDB.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
 
     class Generator(_DuckDB.Generator):  # type: ignore[name-defined,misc]
         """DuckDB's generator, each keyword that is a value written as a call (keyword_calls)."""
