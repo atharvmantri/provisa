@@ -24,9 +24,11 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from provisa.api.admin import _secret_hosts as sh
 from provisa.api.admin._code_source_registration import record_code
@@ -35,6 +37,9 @@ from provisa.api.errors import ApiError
 from provisa.codesource import services
 from provisa.codesource import source as code_source
 from provisa.core.models import GraphQLRemoteConfig
+from provisa.core.schema_org import sources
+from tests.unit.gate_identity import grant
+from tests.unit.test_landing_ttl_admin import _db, _mutation
 from tests.unit.test_secret_hosts import ORG, A, B, _info, _input, _put, admin, vault  # noqa: F401
 
 pytestmark = pytest.mark.unit
@@ -163,6 +168,50 @@ async def test_a_secret_is_given_to_the_host_it_was_saved_for(
     # The worker the save prepared reads its secret for the same host.
     [grant] = saving
     assert await services._resolve(grant, "credential", grant.secrets["credential"]) == VALUE
+
+
+@pytest.mark.parametrize(("source_type", "sent"), REACHED[:2])
+async def test_the_form_s_save_stores_the_source_with_its_reference(
+    admin,  # noqa: F811
+    saving,
+    control_plane,
+    remote,
+    monkeypatch,
+    source_type,
+    sent,
+):
+    """``createSource``, whole: every check it makes and the row it stores."""
+    from provisa.api.admin import schema_mutation
+    from provisa.api.app import state
+    from provisa.api.org_runtime import OrgRuntime
+
+    await _put(admin, value=VALUE, hosts=[HERE], replace=False)
+    monkeypatch.setitem(state.org_registry._runtimes, ORG, OrgRuntime(org_id=ORG))
+    pools = MagicMock(add=AsyncMock(), remove=AsyncMock())
+    monkeypatch.setattr(state, "source_pools", pools, raising=False)
+    engine = MagicMock()
+    engine.engine.unreachable_reason.return_value = None  # the engine reads the source
+    monkeypatch.setattr(state, "federation_engine", engine, raising=False)
+    none = AsyncMock(return_value=None)
+    monkeypatch.setattr(schema_mutation, "_refuse_over_source_limit", none)
+    monkeypatch.setattr(schema_mutation, "_register_source_on_engine", lambda *_a: None)
+    monkeypatch.setattr(schema_mutation, "_analyze_source_on_engine", none)
+    monkeypatch.setattr(schema_mutation, "_publish_and_index", none)
+    info, request = grant(monkeypatch, "source_registration", state=state)
+    request.headers = {}  # nothing agreed to
+    given = _input(HERE, type=source_type, port=remote.port, database="lake/s", username="reader")
+    given.id = "fresh"
+    async with _db(control_plane) as db:
+        mutation, alone = _mutation(db)
+        with alone:
+            result = await mutation.create_source(info, given)
+        assert result.success, result
+        async with db.acquire() as conn:
+            row = (await conn.execute_core(select(sources).where(sources.c.id == "fresh"))).one()
+    assert (row.type, row.host, row.password_ref) == (source_type, HERE, REF)
+    assert remote.asked and set(remote.asked) == {sent}
+    for added in pools.add.await_args_list:  # its driver's own connection, where it has one
+        assert (added.kwargs["host"], added.kwargs["password"]) == (HERE, VALUE)
 
 
 @pytest.mark.parametrize("source_type", [t for t, _ in REACHED])
