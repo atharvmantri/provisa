@@ -4239,6 +4239,21 @@ def _merging_joins(select: exp.Select) -> bool:
     ) or any(map(_is_group, items))
 
 
+def _refuse_unshown_field_star(select: exp.Select, star: exp.Column, shown: _Shown) -> None:
+    """Refuse (V003) ``r.c.*`` where ``r`` is joined by SEMI or ANTI: no field of its columns is
+    read past that join. The validator refuses it where ``c`` names no relation; where ``c`` is
+    also the name of one (``r.r.*``), it could be the fields of a column or the whole relation."""
+    of = _folded(star.args.get("db"))
+    if of and any(
+        _alias_of(item) == of and not shown_to(item, select)
+        for item in (*shown.kept, *shown.dropped)
+    ):
+        raise PermissionError(
+            f"[V003] Column {star.sql(dialect='postgres')}: no field of a column of {of!r} is "
+            "read past the SEMI or ANTI join that joins it"
+        )
+
+
 def _expand_stars(
     tree: exp.Expr,
     gov_ctx: GovernanceContext,
@@ -4268,6 +4283,7 @@ def _expand_stars(
                 covered, unkept = shown
             elif isinstance(expr, exp.Column) and isinstance(expr.this, exp.Star):
                 qualifier = _folded(expr.args.get("table"))
+                _refuse_unshown_field_star(select, expr, shown)
                 covered = _items_covered(shown, qualifier)
                 if not covered:
                     # An item of a statement around this one (``LATERAL (SELECT x.*)``).

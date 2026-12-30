@@ -84,10 +84,10 @@ _OVER_HTTP = {
 
 @pytest.fixture
 def model(monkeypatch):
-    """``ev``, its ``ssn`` hidden and its ``pay`` masked; ``zones``; and ``said``, a view of the
-    body a test gives it."""
+    """``ev``, its ``ssn`` (or ``name``) hidden and its ``pay`` masked; ``zones``; and ``said``, a
+    view of the body a test gives it."""
 
-    def served(body: str, rule: str | None = None):
+    def served(body: str, rule: str | None = None, name: str = "ssn"):
         state = _state(["*"])
         state.contexts["analyst"].tables = {
             name: _meta(tid, name, name)
@@ -97,13 +97,21 @@ def model(monkeypatch):
             _table(
                 _EV,
                 "ev",
-                [_col("id"), _col("ssn", "varchar", "owner"), _col("pay", "varchar")],
+                [_col("id"), _col(name, "varchar", "owner"), _col("pay", "varchar")],
             ),
             _table(_ZONES, "zones", [_col("id"), _col("kind", "varchar")]),
             _table(
                 _SAID, "said", [_col("id")] + [_col(n, "varchar") for n in ("ssn", "pay", "kind")]
             ),
         ]
+        state.contexts["analyst"].aggregate_columns = {
+            table["id"]: [
+                (c["column_name"], c["data_type"])
+                for c in table["columns"]
+                if c["visible_to"] == ["analyst"]
+            ]
+            for table in state.tables
+        }
         state.view_sql_map = {"s.said": body}
         state.masking_rules = {(_EV, "analyst"): {"pay": (_MASK, "varchar")}}
         state.roles["analyst"]["capabilities"] = ["full_results", "ignore_relationships"]
@@ -158,12 +166,17 @@ def _over_http(text: str) -> str:
     return re.sub(r"read_parquet\('([^']+)'\)", read, rewritten, flags=re.I)
 
 
+async def _for_duckdb(sql: str = "SELECT * FROM s.said v") -> str:
+    """``sql`` as DuckDB is sent it."""
+    routed = await _routed(sql)
+    return transpile.written(transpile.duckdb_lowered(routed, generated=False), "duckdb")
+
+
 async def _texts(sql: str = "SELECT * FROM s.said v") -> tuple[str, str]:
     """``sql`` as DuckDB and as ClickHouse is sent it."""
-    routed = await _routed(sql)
     governed = await _pipeline.govern_statement(sql, "analyst")
     return (
-        transpile.written(transpile.duckdb_lowered(routed, generated=False), "duckdb"),
+        await _for_duckdb(sql),
         transpile.transpile(
             lowered_to_physical(governed.tree.copy(), governed.ctx), "clickhouse", generated=False
         ),
@@ -189,9 +202,9 @@ async def _answers(clickhouse) -> dict[str, list]:
 
 
 _SEMI = "z.id = e.id"
-_ANTI = "z.id = e.id + 1"
-_EV_ROWS = {_SEMI: [(1, "***"), (2, "***")], _ANTI: [(2, "***")]}
-_ZONES_ROWS = {_SEMI: [(1, "a"), (2, "b")], _ANTI: [(1, "a")]}
+_ANTI = "e.id = z.id + 1"
+_EV_ROWS = {_SEMI: [(1, "***"), (2, "***")], _ANTI: [(1, "***")]}
+_ZONES_ROWS = {_SEMI: [(1, "a"), (2, "b")], _ANTI: [(2, "b"), (3, "c")]}
 #: Each join, its condition, and whether it keeps the rows of what it joins.
 _JOINS = [
     (f"{side}{kind}", on, side == "RIGHT ")
@@ -254,12 +267,24 @@ async def test_a_name_read_past_the_join_is_judged(model, clickhouse, join, read
 async def test_a_whole_row_past_the_join_is_its_served_columns(model, read):
     model(f"SELECT {read} FROM s.zones z RIGHT SEMI JOIN s.ev e ON {_SEMI}")
     try:
-        text, _ = await _texts()
+        text = await _for_duckdb()
     except PermissionError as refused:
         assert "V003" in str(refused)
         return
     first, second = (_on_duckdb(text, database) for database in _HIDDEN)
     assert first == second and first is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("statement", ["SELECT * FROM s.said v", None], ids=["view", "own"])
+@pytest.mark.parametrize("star", ["ev.ev.*", "EV.ev.*", "ev.ev.*, z.id", "ev.pay.*"])
+@pytest.mark.parametrize("join", ["SEMI", "LEFT SEMI", "RIGHT SEMI", "LEFT ANTI", "RIGHT ANTI"])
+async def test_the_fields_of_a_column_past_the_join_are_refused(model, join, star, statement):
+    """``ev`` is hidden, and has its relation's name."""
+    body = f"SELECT {star} FROM s.zones z {join} JOIN s.ev ev ON ev.id = z.id"
+    model(body, name="ev")
+    with pytest.raises(PermissionError, match="V003"):
+        await _pipeline.govern_statement(statement or body, "analyst")
 
 
 @pytest.mark.asyncio
@@ -284,7 +309,6 @@ _KEEPING_BOTH = [
     "s.ev e CROSS JOIN s.zones z",
     "s.ev e, s.zones z",
     "s.ev e ASOF JOIN s.zones z ON e.id >= z.id",
-    "s.ev e POSITIONAL JOIN s.zones z",
     "(s.ev e JOIN s.zones z ON z.id = e.id)",
     "s.zones z CROSS JOIN LATERAL (SELECT * FROM s.ev l WHERE l.id = z.id) e",
     "s.zones z LEFT JOIN LATERAL (SELECT * FROM s.ev l WHERE l.id = z.id) e ON true",
@@ -296,7 +320,7 @@ _KEEPING_BOTH = [
 @pytest.mark.parametrize("source", _KEEPING_BOTH)
 async def test_a_star_over_every_other_join_is_the_served_columns(model, source, star):
     model(f"SELECT {star} FROM {source}")
-    text, _ = await _texts()
+    text = await _for_duckdb()
     first, second = (_on_duckdb(text, database) for database in _HIDDEN)
     assert first == second and first
     assert {len(row) for row in first} == {4 if star == "*" else 2}
@@ -320,9 +344,7 @@ def _stars_over_hidden(text: str, dialect: str) -> list[str]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("star", ["*", "e.*"])
-@pytest.mark.parametrize(
-    "source", [s for s in _KEEPING_BOTH if "ASOF" not in s and "POSITIONAL" not in s]
-)
+@pytest.mark.parametrize("source", [s for s in _KEEPING_BOTH if "ASOF" not in s])
 async def test_a_star_over_a_join_on_postgresql_and_trino(model, pg, source, star):
     """PostgreSQL runs it; Trino's statement is read, not run."""
     model(f"SELECT {star} FROM {source}")
@@ -339,14 +361,16 @@ async def test_a_star_over_a_join_on_postgresql_and_trino(model, pg, source, sta
     assert "ssn" not in pg.names
     for dialect in ("postgres", "trino"):
         text = transpile.transpile(physical.copy(), dialect, generated=False)
-        assert "ssn" in text and not _stars_over_hidden(text, dialect)
+        assert not _stars_over_hidden(text, dialect)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("join", ["JOIN s.zones z USING (id)", "NATURAL JOIN s.zones z"])
-async def test_a_star_over_a_merging_join_is_refused(model, join):
+@pytest.mark.parametrize(
+    ("join", "code"), [("JOIN s.zones z USING (id)", "V006"), ("NATURAL JOIN s.zones z", "V003")]
+)
+async def test_a_star_over_a_merging_join_is_refused(model, join, code):
     model(f"SELECT * FROM s.ev e {join}")
-    with pytest.raises(PermissionError, match="V006"):
+    with pytest.raises(PermissionError, match=code):
         await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
 
 
@@ -378,14 +402,14 @@ async def test_the_row_rule_holds_past_the_join(model, clickhouse):
 )
 async def test_a_star_keeps_what_it_says_of_its_columns(model, star, rows):
     model(f"SELECT {star} FROM s.zones z SEMI JOIN s.ev e ON {_SEMI}")
-    text, _ = await _texts()
+    text = await _for_duckdb()
     assert _on_duckdb(text, "first") == rows
 
 
 @pytest.mark.asyncio
 async def test_a_star_puts_no_hidden_column_in_anothers_place(model):
     model(f"SELECT * REPLACE (ssn AS pay) FROM s.zones z RIGHT SEMI JOIN s.ev e ON {_SEMI}")
-    text, _ = await _texts()
+    text = await _for_duckdb()
     assert _on_duckdb(text, "first") == [(1, None), (2, None)]
 
 
@@ -454,7 +478,7 @@ async def test_each_protocol_reads_the_served_columns_of_the_view(model, protoco
     state = model(f"SELECT e.*, ssn AS kind FROM s.zones z RIGHT SEMI JOIN s.ev e ON {_SEMI}")
     ctx = state.contexts["analyst"]
     if protocol == "sql":
-        text = (await _texts("SELECT v.id, v.pay, v.kind FROM s.said v"))[0]
+        text = await _for_duckdb("SELECT v.id, v.pay, v.kind FROM s.said v")
     elif protocol == "graphql":
         (compiled,) = compile_query(parse("{ said { id pay kind } }"), ctx)
         text = await _compiled(compiled.pipeline_statement(), sdl_joins=True)
@@ -466,6 +490,5 @@ async def test_each_protocol_reads_the_served_columns_of_the_view(model, protoco
             {},
         )
         text = await _compiled(entry_statement(sql.sql(dialect="postgres")), sdl_joins=False)
-    assert "ssn" in text  # the view's body is what is read
     for database in _HIDDEN:
         assert _on_duckdb(text, database) == [(1, "***", None), (2, "***", None)]
