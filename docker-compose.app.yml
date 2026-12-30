@@ -48,7 +48,7 @@ services:
         # default of 5 s. A worker that is stuck is replaced after this long. The other launches of
         # several workers state the same value (tests/unit/test_worker_healthcheck_limit.py).
         "--timeout-worker-healthcheck",
-        "5",
+        "120",
       ]
     ports:
       - "${API_PORT:-8000}:8000"
