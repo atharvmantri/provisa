@@ -24,7 +24,7 @@ registration stated of it: a configuration file that states the same again leave
 made it. A view with no record was made before a view had rules of its own, and is judged by
 its sources until it is made again."""
 
-# Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2278, REQ-2281
+# Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2180, REQ-2278, REQ-2281
 
 from __future__ import annotations
 
@@ -393,6 +393,8 @@ class _Copier:
     transforms: dict[str, dict]
     commands: dict[str, dict]
     ruled: Mapping[Any, tuple]
+    #: The roles offered synthetic data alone of a table (REQ-2180), by its id.
+    synthetic: Mapping[int, list[str]]
     #: The roles as the model's build expands them, and each one's chain.
     roles: dict[str, dict]
     chains: dict[str, list[str]]
@@ -408,6 +410,7 @@ class _Copier:
         """``own``: the views with rules of their own, those due among them."""
         from provisa.compiler.view_expand import view_key
         from provisa.core.repositories import column_rule
+        from provisa.core.repositories.data_product_offer import synthetic_readers
         from provisa.entities.served import is_entity_view
         from provisa.reference_library.domain_tables import owned_kind
         from provisa.security.column_rules import with_computed_rules
@@ -441,6 +444,7 @@ class _Copier:
             _names(rows.values()),
             *await _applied(conn),
             with_computed_rules(await column_rule.ruled_columns(conn), rows.values()),
+            await synthetic_readers(conn),
             *await _roles(conn),
             views | await _classes(conn, texts),
         )
@@ -603,15 +607,20 @@ class _Copier:
         return None
 
     def _masks(self, column: _Column) -> "SourceMasks | None":
-        """The masks ``column`` is read through; None for one its table does not register."""
+        """The masks ``column`` is read through, a complete one by a role offered synthetic data
+        alone of its table; None for one its table does not register."""
         from provisa.security.column_rules import floor_entries
         from provisa.security.copied_masks import SourceMasks, copied_masks
+        from provisa.security.masking import synthetic_masks
 
         table_id, name = column
         rules = self.ruled.get(("column", table_id, name), ())
         held = self.columns[table_id].get(name)
         if held is not None:
-            return SourceMasks((*_bare(held["masks"]), *floor_entries(rules)), held["data_type"])
+            masks, data_type = _bare(held["masks"]), held["data_type"]
+            if offered := self.synthetic.get(table_id):
+                masks = synthetic_masks(masks, offered, data_type, None)
+            return SourceMasks((*masks, *floor_entries(rules)), data_type)
         inputs = self._inputs(column)
         if inputs is None:
             return None
