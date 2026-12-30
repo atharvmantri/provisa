@@ -207,7 +207,12 @@ def answered_live(state: Any, table: dict) -> bool:
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
     from provisa.codesource.fetch_cache import FETCH_CACHED_TYPES
+    from provisa.core.source_registry import is_live_only
 
+    if is_live_only(state.source_types[table["source_id"]]):
+        # REQ-2000, REQ-2491: a live-only table is never landed, whatever its TTL: its reads are
+        # always its source's.
+        return True
     if state.source_types[table["source_id"]] in FETCH_CACHED_TYPES:
         # REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): an attached built-in
         # read's TTL holds its pushed request's answer in the fetch cache; it lands nothing.
@@ -409,8 +414,9 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
 
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
-    # REQ-2491: a Cosmos DB source's code serves only an engine's attach, written from its tables
-    # at the build that attaches it: one nothing attaches is read by its Python reader.
+    # REQ-2491: a Cosmos DB or Qdrant source's code serves only an engine's attach, written from
+    # its tables at the build that attaches it: one nothing attaches is read by Provisa's own
+    # reader.
     unattached = {
         sid: row
         for sid, row in dev.items()
@@ -499,21 +505,24 @@ async def _prepared_dev_source(
             base_url=row["base_url"],
             reached=reached_of(source_type, row),
         )
-        model_db = getattr(state, "model_db", None)
-        if model_db is not None:
-            from sqlalchemy import update as _sa_update
-
-            from provisa.core.schema_org import sources as _sources_t
-
-            async with model_db.acquire() as _conn:
-                await _conn.execute_core(
-                    _sa_update(_sources_t)
-                    .where(_sources_t.c.id == source_id)
-                    .values(mapping=mapping)
-                )
+        await _record_mapping(state, source_id, mapping)
     elif is_builtin(source_type, mapping):
         await _restore_builtin(source_id, row, ctx, graphql_remote_config)
     return await prepare_code(source_id, source_type, mapping, ctx)
+
+
+async def _record_mapping(state: Any, source_id: str, mapping: dict) -> None:
+    """The source's ``mapping`` as its built-in code was written for it, in the model store."""
+    model_db = getattr(state, "model_db", None)
+    if model_db is not None:
+        from sqlalchemy import update as _sa_update
+
+        from provisa.core.schema_org import sources as _sources_t
+
+        async with model_db.acquire() as _conn:
+            await _conn.execute_core(
+                _sa_update(_sources_t).where(_sources_t.c.id == source_id).values(mapping=mapping)
+            )
 
 
 def _drop_on_engine(state: Any, source_id: str) -> None:

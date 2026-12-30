@@ -50,6 +50,7 @@ from provisa.codesource.install import (
     Lockfile,
     UploadCode,
     get,
+    get_answered,
     http_get,
 )
 from provisa.codesource.manifest import RUST_RULES, Manifest, read_manifest
@@ -178,7 +179,7 @@ def fetch_crate(code: CrateCode, registries: Sequence[Resolved], http: Http, des
             index=shown_address(index),
         )
     url = download_url(config["dl"], code.crate, code.version)
-    data = get(http, url, headers, ca_bundle)
+    data = get_answered(http, base, url, headers, ca_bundle)
     unpack(f"{code.crate}-{code.version}.tar.gz", data, dest)
     root = dest / f"{code.crate}-{code.version}"
     if not (root / "Cargo.toml").is_file():
