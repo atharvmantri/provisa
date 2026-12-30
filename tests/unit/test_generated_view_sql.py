@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from tests.unit.test_data_steward_domain_scope import _info, plane  # noqa: F401  (fixture)
+from tests.unit.test_data_steward_domain_scope import M, _info, plane  # noqa: F401  (fixture)
 from tests.unit.test_table_update_left_out import (  # noqa: F401  (fixtures)
     SPEC,
     SQL,
@@ -50,7 +50,7 @@ GENERATED = [
 
 @pytest.fixture(autouse=True)
 def _typed_views(monkeypatch):
-    from provisa.api.admin import _table_ops, schema_common, schema_mutation
+    from provisa.api.admin import _table_ops, schema_common, schema_mutation, schema_mutation_ops
 
     async def _typed(_conn: Any, _sql: str, columns: list) -> tuple[list, None]:
         return columns, None
@@ -62,6 +62,7 @@ def _typed_views(monkeypatch):
 
     # The save is what is tested: there is no store here to build a materialized view into.
     monkeypatch.setattr(schema_mutation, "_sync_view_mv", _unbuilt)
+    monkeypatch.setattr(schema_mutation_ops, "_sync_view_mv", _unbuilt)
     monkeypatch.setattr(schema_common, "activate_view_mv", _unbuilt)
 
 
@@ -146,3 +147,59 @@ async def test_the_update_view_command_is_refused_alike(editor, monkeypatch, sto
     assert refused.value.params["reason_code"] == f"schema.view_sql_from_{kind}"
     assert refused.value.params["reason"] == {"view": "orders", **named}
     assert await _row(editor) == before
+
+
+async def _registered_where_removed(editor, stored: dict[str, Any], **given: Any) -> Any:  # noqa: F811
+    """The view held as ``stored`` is removed, and a materialized view registered at its name."""
+    from provisa.api.mcp.table_edit import editor_input, read_table
+    from provisa.core.repositories import table as table_repo
+
+    table_id = editor.ids["orders"]
+    await _store(editor, {"view_sql": SQL, **stored})
+    info = _info("table_editor")
+    form = editor_input(info.context["request"], await read_table(table_id))
+    form.view_metrics = None
+    form.materialize = True
+    for name, value in given.items():
+        setattr(form, name, value)
+    async with editor.db.acquire() as conn:
+        assert await table_repo.delete(conn, table_id)
+    return await M().register_table(info, form)
+
+
+GONE = [
+    ({"view_metrics": SPEC}, {"view_metrics": SPEC}),
+    ({"golden_record": GOLDEN, "materialize": True, "cache_ttl": 300}, {"golden_record": GOLDEN}),
+]
+
+
+@pytest.mark.parametrize("sql", [OTHER, SQL])
+@pytest.mark.parametrize("stored, marked", GONE)
+async def test_a_removed_view_leaves_its_name_to_a_view_of_ones_own(editor, stored, marked, sql):  # noqa: F811
+    """Removed, a view composed of metrics and an adopted golden record are generated no more, so
+    what is registered at the name is its registrant's own, whatever its SQL, and is edited."""
+    answer = await _registered_where_removed(editor, stored, view_sql=sql)
+    assert answer.success is True, answer.message
+    row = await _row(editor)
+    assert (row["retired"], row["view_sql"]) == (False, sql)
+    assert {name: row[name] for name in marked} == dict.fromkeys(marked)
+    edited = "SELECT id, email, amount FROM sales.invoices WHERE amount > 2"
+    await _saved(editor, viewSql=edited)
+    assert (await _row(editor))["view_sql"] == edited
+
+
+@pytest.mark.parametrize(
+    "stored, kind",
+    [
+        ({"generated_kind": "entity_hub"}, "entities"),
+        ({"generated_kind": "library_documents"}, "library"),
+    ],
+)
+async def test_a_generators_own_name_is_not_taken_by_a_removal(editor, stored, kind):  # noqa: F811
+    """The entities and the library name their views themselves and write them at those names
+    again, over whatever is there, so a view of one's own is refused one, removed or not."""
+    answer = await _registered_where_removed(editor, stored, view_sql=OTHER)
+    assert (answer.success, answer.code) == (False, f"schema.view_sql_from_{kind}")
+    row = await _row(editor)
+    assert (row["retired"], row["view_sql"]) == (True, SQL)
+    assert row["generated_kind"] == stored["generated_kind"]
