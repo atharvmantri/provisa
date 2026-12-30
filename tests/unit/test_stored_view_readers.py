@@ -337,7 +337,8 @@ def _pg_changed_in_an_earlier_test(monkeypatch):
 async def test_the_model_is_not_behind_a_source_an_earlier_test_changed(
     _pg_changed_in_an_earlier_test, model
 ):
-    assert await model.sql("analyst", "SELECT id, customer_name FROM sales.customer") == STORED
+    rows = await model.sql("analyst", "SELECT id, customer_name FROM sales.customer")
+    assert rows == [(7, "Ada"), (8, "Bo")]  # a plain view: read live
 
 
 async def _read(model: _Model, language: str, role: str, what: str) -> list[tuple]:
