@@ -18,6 +18,7 @@ written out, by the back end every graph language shares, as the joins it stands
 
 # Requirements: REQ-2515
 
+from provisa.gql.pgq.names import NotInGraph
 from provisa.gql.pgq.written_out import mentions, plain_definition, refuse_left, rewrite
 
-__all__ = ["mentions", "plain_definition", "refuse_left", "rewrite"]
+__all__ = ["NotInGraph", "mentions", "plain_definition", "refuse_left", "rewrite"]

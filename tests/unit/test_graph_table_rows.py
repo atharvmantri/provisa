@@ -224,8 +224,9 @@ _SAME = {
     ),
     "a Class at the end of an edge": (
         "(n IS party)<-[IS placed_by]-(o) COLUMNS (n.name, o.id)",
-        f"SELECT c.name, o.id FROM {_O} o JOIN {_C} c ON o.customer_id = c.id WHERE 1 = 0",
-        "MATCH (n:Ontology:Party)<-[:PLACED_BY]-(o:Orders) RETURN n.name AS name, o.id AS id",
+        f"SELECT c.name, o.id FROM {_O} o JOIN {_C} c ON o.customer_id = c.id",
+        # Cypher reads a Class's own view, which no relationship ends at: the table is named.
+        "MATCH (n:Sales:Customers)<-[:PLACED_BY]-(o:Orders) RETURN n.name AS name, o.id AS id",
     ),
 }
 _RESTRICTED = {
@@ -256,7 +257,7 @@ async def test_it_answers_as_the_joins_by_hand_and_as_cypher(engine, serve, form
     # hop read either way within one table, or against its arrow, joins on more than their keys.
     st = serve(**_RESTRICTED[rights], capabilities=("full_results", "ignore_relationships"))
     assert answered == await _answer(engine, _cypher(cypher, st))
-    if "against" not in form and "at the end" not in form:
+    if "against" not in form:
         assert answered[1]
 
 

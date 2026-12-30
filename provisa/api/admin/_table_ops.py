@@ -536,7 +536,8 @@ def write_out_graph_tables(
         return _view_not_saved(input.table_name, f"The role {role_id!r} reads no graph.")
     ctx = surface.context
     try:
-        joins = pgq.plain_definition(input.view_sql, _build_label_map(ctx, role_id, state), ctx)
+        graph = _build_label_map(ctx, role_id, state)
+        joins = pgq.plain_definition(input.view_sql, graph, ctx, state.class_tables.values())
     except (GraphTableRefused, SqlglotError) as refused:
         return _view_not_saved(input.table_name, str(refused))
     if approved and joins != input.view_sql:

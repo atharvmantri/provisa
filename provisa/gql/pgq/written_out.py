@@ -24,9 +24,8 @@ joins written by hand are, and no engine is sent a graph.
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
@@ -34,8 +33,8 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import folded_identifier
 from provisa.compiler.names_table import context_names
+from provisa.compiler.ontology_classes import IN_CLASS
 from provisa.compiler.sql_rewrite import make_semantic_sql
-from provisa.compiler.sql_types import key_list
 from provisa.compiler.sql_validator import built_as_read
 from provisa.core import settings_registry
 from provisa.gql.expr_ast import Literal, Property, Variable
@@ -51,9 +50,8 @@ from provisa.gql.ir import (
 )
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.gql.pgq.matching import Edge, Match, Pattern, matches, read
-from provisa.gql.pgq.names import Names, refuse_other_graph
+from provisa.gql.pgq.names import Kind, Names, NotInGraph, Source, refuse_other_graph
 from provisa.gql.translator import cypher_to_sql
-from provisa.gql.translator_helpers import via_alias_for
 from provisa.gql.translator_union import attribute_type, union_type
 from provisa.transpiler.graph_table import GraphTableRefused, not_served
 from provisa.transpiler.sqlglot_nodes import GraphTable
@@ -78,23 +76,45 @@ def refuse_left(tree: exp.Expr) -> None:
         raise GraphTableRefused("write it as an item of FROM: FROM GRAPH_TABLE (...) AS name")
 
 
-def plain_definition(sql: str, graph: CypherLabelMap, ctx: CompilationContext) -> str:
+def plain_definition(
+    sql: str,
+    graph: CypherLabelMap,
+    ctx: CompilationContext,
+    classes: Iterable[dict[str, Any]],
+) -> str:
     """A view's definition with each GRAPH_TABLE in it as the joins it stands for over ``graph``, its
     author's, as :func:`rewrite` takes it. Who reads the view is governed on those joins, as on a
-    view that has them written by hand."""
+    view that has them written by hand.
+
+    Refused where one reads a table's rows as an ontology Class's: the Class's own rules are each
+    reader's, and the joins a definition is kept as name the table alone."""
     # REQ-913: admin-rule -- a view's definition is the administrator's, read once where it is saved.
     tree = sqlglot.parse_one(sql, read="postgres")
-    return tree.sql(dialect="postgres") if rewrite(tree, graph, ctx) else sql
+    if not rewrite(tree, graph, ctx, classes):
+        return sql
+    if any(IN_CLASS in table.meta for table in tree.find_all(exp.Table)):
+        not_served(
+            "an ontology Class at the end of an edge, or beside a table's label, in a view's "
+            "definition"
+        )
+    return tree.sql(dialect="postgres")
 
 
-def rewrite(tree: exp.Expr, graph: CypherLabelMap, ctx: CompilationContext) -> bool:
+def rewrite(
+    tree: exp.Expr,
+    graph: CypherLabelMap,
+    ctx: CompilationContext,
+    classes: Iterable[dict[str, Any]],
+) -> bool:
     """Replace each GRAPH_TABLE of ``tree`` by the derived table it stands for, in place; whether
-    there was any. ``graph`` and ``ctx``: the label map and the model of whoever reads it."""
+    there was any. ``graph`` and ``ctx``: the label map and the model of whoever reads it;
+    ``classes``: the model's Class tables. A table read for its rows in a Class says so
+    (``ontology_classes.IN_CLASS``), for the Class's rules to be put on it with its own."""
     found = list(tree.find_all(GraphTable))
     if not found:
         return False
     table_names = context_names(ctx)
-    names = Names(graph, _Addresses(table_names))
+    names = Names(graph, _Addresses(table_names), classes)
     for table in found:
         item = table.parent
         if not isinstance(item, (exp.Table, exp.Lateral)) or item.this is not table:
@@ -151,14 +171,9 @@ def _query(table: GraphTable, names: Names, ctx: CompilationContext) -> exp.Quer
     columns = _columns(table)
     reads = _reads(pattern, columns)
     limit = settings_registry.value("graph.union_limit")
-    ways = list(islice(matches(pattern, names), limit + 1))
-    if len(ways) > limit:
-        raise GraphTableRefused(
-            f"its pattern stands for more than {limit} joins, the limit graph.union_limit sets; "
-            "name the labels of its nodes and edges"
-        )
+    ways = matches(pattern, names, limit)
     held = _Properties(pattern, names, ways, reads)
-    selects = [_select(way, pattern, columns, held, names.graph, ctx) for way in ways]
+    selects = [_select(way, pattern, columns, held, names, ctx) for way in ways]
     if not selects:
         nothing = {of: held.null(of) for of in reads}
         return _projected(exp.select(), columns, [], nothing).where(exp.false())
@@ -236,15 +251,16 @@ class _Properties:
         self, pattern: Pattern, names: Names, ways: list[Match], reads: Mapping[Read, exp.Expr]
     ) -> None:
         self._names = names
+        self._labelled = pattern.nodes
         self._types: dict[Read, exp.DataType | None] = {}
         self._cast: set[Read] = set()
         self.reads = reads
         for of, identifier in reads.items():
             element = of[0]
             if element in pattern.nodes:
-                matched = list(dict.fromkeys(way.nodes[way.node(element)] for way in ways))
+                matched = list(dict.fromkeys(self._said(element, way) for way in ways))
                 labelled = pattern.nodes[element]
-                admitted = (matched or names.free_types()) if labelled is None else labelled
+                admitted = (matched or names.free_kinds()) if labelled is None else labelled
                 self._note_nodes(of, identifier, matched, admitted)
             else:
                 found = [way.edges[element].relationship for way in ways]
@@ -254,21 +270,31 @@ class _Properties:
                     of, identifier, found, (found or every) if named is None else named
                 )
 
+    def _said(self, element: str, way: Match) -> Kind:
+        """The node ``element`` of ``way`` by the labels it is written with."""
+        kind, labelled = way.nodes[way.node(element)], self._labelled[element]
+        return Kind(kind.table) if labelled is None else self._names.said(labelled, kind)
+
     def _note_nodes(
-        self, of: Read, identifier: exp.Expr, matched: list[str], admitted: list[str]
+        self, of: Read, identifier: exp.Expr, matched: list[Kind], admitted: list[Kind]
     ) -> None:
         graph = self._names.graph
 
-        def holding(types: list[str]) -> dict[str, str]:
-            read = {t: self._names.node_property(graph.nodes[t], identifier) for t in types}
-            return {t: prop for t, prop in read.items() if prop is not None}
+        def holding(kinds: list[Kind]) -> list[Source]:
+            read = [self._names.node_property(kind, identifier) for kind in kinds]
+            return list(dict.fromkeys(source for source in read if source is not None))
 
-        self._refuse_none(of, identifier, holding(admitted))
+        self._refuse_none(
+            of, identifier, holding(admitted), (graph.nodes[k.read].table_id for k in admitted)
+        )
         held = holding(matched) or holding(admitted)
         self._note(
             of,
-            [union_type(p, [t for t in held if held[t] == p], graph) for p in set(held.values())],
-            [dict(graph.nodes[t].property_types).get(prop) for t, prop in held.items()],
+            [
+                union_type(p, [s.node_type for s in held if s.prop == p], graph)
+                for p in {s.prop for s in held}
+            ],
+            [dict(graph.nodes[s.node_type].property_types).get(s.prop) for s in held],
         )
 
     def _note_edges(
@@ -282,7 +308,7 @@ class _Properties:
             read = [(rm, self._names.edge_property(rm, identifier)) for rm in rels]
             return [(rm, prop) for rm, prop in read if prop is not None]
 
-        self._refuse_none(of, identifier, holding(admitted))
+        self._refuse_none(of, identifier, holding(admitted), along=admitted)
         held = holding(matched) or holding(admitted)
         self._note(
             of,
@@ -291,9 +317,19 @@ class _Properties:
         )
 
     @staticmethod
-    def _refuse_none(of: Read, identifier: exp.Expr, held: Any) -> None:
+    def _refuse_none(
+        of: Read,
+        identifier: exp.Expr,
+        held: Any,
+        tables: Iterable[int] = (),
+        along: Iterable[RelationshipMapping] = (),
+    ) -> None:
         if not held:
-            raise GraphTableRefused(f"{of[0]} has no property {identifier.name}")
+            raise NotInGraph(
+                f"{of[0]} has no property {identifier.name}",
+                tables=tables,
+                relationships=(rm.rel_type for rm in along),
+            )
 
     def _note(self, of: Read, common: list[exp.DataType | None], registered: list) -> None:
         """Hold the one type of ``of``, None where its tables have none in common, and whether a
@@ -314,13 +350,15 @@ class _Properties:
         held = self._types.get(of)
         return exp.DataType.build("TEXT") if held is None else held.copy()
 
-    def property_in(self, of: Read, way: Match) -> str | None:
-        """The property of the graph ``of`` reads where the pattern matches as ``way``."""
+    def read_in(self, of: Read, way: Match) -> exp.Expr | None:
+        """What ``of`` reads where the pattern matches as ``way``, each column in it a property of
+        the graph; None where the element has none of its name."""
         name = self.reads[of]
         if of[0] in way.edges:
-            return self._names.edge_property(way.edges[of[0]].relationship, name)
-        nm = self._names.graph.nodes[way.nodes[way.node(of[0])]]
-        return self._names.node_property(nm, name)
+            prop = self._names.edge_property(way.edges[of[0]].relationship, name)
+            return None if prop is None else exp.column(prop, quoted=True)
+        source = self._names.node_property(self._said(of[0], way), name)
+        return None if source is None else self._names.value(way.nodes[way.node(of[0])], source)
 
 
 # ---- one way it matches ------------------------------------------------------------------------
@@ -331,10 +369,15 @@ def _select(
     pattern: Pattern,
     columns: list[exp.Alias],
     held: _Properties,
-    graph: CypherLabelMap,
+    names: Names,
     ctx: CompilationContext,
 ) -> exp.Select:
-    props = {of: held.property_in(of, way) for of in held.reads}
+    reads = {of: held.read_in(of, way) for of in held.reads}
+    #: Each property of the graph those are made of, by its element: the name it is answered under.
+    props: dict[tuple[str, str], str] = {}
+    for of, value in reads.items():
+        for column in [] if value is None else value.find_all(exp.Column):
+            props.setdefault((of[0], column.name), f"p{len(props)}")
     variables = {name: f"n{i}" for i, name in enumerate(way.nodes)}
     edges = {name: f"e{i}" for i, name in enumerate(way.edges)}
 
@@ -342,9 +385,8 @@ def _select(
         return Variable(edges[element] if element in edges else variables[way.node(element)])
 
     items = [
-        ReturnItem(Property(variable(of[0]), prop), alias=f"p{i}")
-        for i, (of, prop) in enumerate(props.items())
-        if prop is not None
+        ReturnItem(Property(variable(element), prop), alias=alias)
+        for (element, prop), alias in props.items()
     ]
     statement = CypherAST(
         pipeline=[MatchStep(_clauses(way, variables, edges))],
@@ -354,7 +396,7 @@ def _select(
         limit=None,
     )
     lowered, parameters, _elements = cypher_to_sql(
-        statement, _of_this_way(way, edges, graph), {}, answers=False
+        statement, _of_this_way(way, edges, names.graph), {}, answers=False
     )
     if (
         not isinstance(lowered, exp.Select)
@@ -366,54 +408,62 @@ def _select(
     # Held as a parse of its text would hold it, as the statement it goes into is.
     lowered = built_as_read(make_semantic_sql(lowered, ctx))
     values = {
-        of: held.null(of) if prop is None else held.value(of, made[f"p{i}"])
-        for i, (of, prop) in enumerate(props.items())
+        of: held.null(of)
+        if value is None
+        else held.value(
+            of,
+            value.transform(
+                lambda node, element=of[0]: (
+                    made[props[element, node.name]].copy() if isinstance(node, exp.Column) else node
+                )
+            ),
+        )
+        for of, value in reads.items()
     }
+    tables = {table.alias: table for table in lowered.find_all(exp.Table)}
     conditions = [_filled(c, values) for c in pattern.conditions]
     for name in way.no_loops:
         edge = way.edges[name]
         ends = variables[way.node(edge.source)], variables[way.node(edge.target)]
-        conditions.append(exp.not_(_a_loop(edge, edges[name], ends, graph)))
+        conditions.append(
+            exp.not_(_one_row(edge, f"{edges[name]}_loop", ends, tables[ends[0]], names.graph))
+        )
+    for name, kind in way.nodes.items():
+        if kind.table is not None and kind.of_class is not None:
+            tables[variables[name]].meta[IN_CLASS] = names.class_key(kind.of_class)
     return _projected(lowered, columns, conditions, values)
 
 
-def _a_loop(edge: Edge, name: str, ends: tuple[str, str], graph: CypherLabelMap) -> exp.Expr:
-    """That ``edge``, between nodes of one table, joins a row to itself. ``name`` and ``ends``: what
-    the statement written out names the edge and the rows at its source and target.
+def _one_row(
+    edge: Edge, name: str, ends: tuple[str, str], table: exp.Table, graph: CypherLabelMap
+) -> exp.Expr:
+    """That ``edge``, between nodes of one table, joins a row to itself: that some row of ``table``,
+    read under ``name``, has the primary key of both ``ends``, the names the rows at its source and
+    target are read under.
 
-    Told on one row, whose two keys are the same: of the ends, the one whose key may be another
-    row's too, since the row holding the other is then this one and no other. A relationship's
-    cardinality says which that is. A junction's row holds both keys, of one row where they name
-    the table's own key."""
-    rm = edge.relationship
-    node = graph.nodes[rm.source_label]
-    if rm.via is not None:
-        key = set(key_list(rm.join_source_column))
-        served = (
-            rm.join_source_column == rm.join_target_column
-            and node.key_readable
-            and bool(node.pk_columns)
-            and key >= set(node.pk_columns)
-        )
-        held, keys = via_alias_for(rm, name), (rm.via.source_reads, rm.via.target_reads)
-    else:
-        keys = (tuple(key_list(rm.source_read)), tuple(key_list(rm.target_read)))
-        served = set(keys[0] + keys[1]) <= set(node.properties.values())
-        held = ends[1] if rm.many else ends[0]
-    if not served or rm.source_expr is not None or rm.target_expr is not None:
+    Told by the primary key and by no key the edge joins on: another row may hold the same value of
+    one, and a row that is joined may hold none of the other. Told by a third read of the table, as
+    a role writes it by hand: a filter of a table by its own rows needs no relationship, and a
+    condition across the two ends does (REQ-603)."""
+    node = graph.nodes[edge.relationship.source_label]
+    if not (node.pk_columns and node.key_readable):
         raise GraphTableRefused(
-            f"the edge {rm.rel_type} joins a table to itself on a key this role cannot compare, so "
-            "read from either end a row joined to itself would be counted twice: give it an arrow"
+            f"the edge {edge.relationship.rel_type} joins a table to itself, and this role reads no "
+            "primary key of it to tell a row joined to itself, which read from either end would be "
+            "counted twice: give it an arrow"
         )
-    return exp.and_(
-        *(
-            exp.EQ(
-                this=exp.column(one, table=held, quoted=True),
-                expression=exp.column(other, table=held, quoted=True),
-            )
-            for one, other in zip(*keys, strict=True)
+    read = table.copy()
+    read.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
+    read.set("joins", None)
+    same = [
+        exp.EQ(
+            this=exp.column(node.read_as(key), table=name, quoted=True),
+            expression=exp.column(node.read_as(key), table=end, quoted=True),
         )
-    )
+        for end in ends
+        for key in node.pk_columns
+    ]
+    return exp.Exists(this=exp.select(exp.Literal.number(1)).from_(read).where(*same))
 
 
 def _projected(
@@ -463,7 +513,7 @@ def _clauses(
 
     def node(name: str) -> NodePattern:
         held = way.node(name)
-        return NodePattern(variables[held], [way.nodes[held]], {})
+        return NodePattern(variables[held], [way.nodes[held].read], {})
 
     clauses: list[MatchClause] = []
     matched: set[str] = set()

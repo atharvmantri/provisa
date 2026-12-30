@@ -3661,7 +3661,18 @@ async def _govern_anew(
         from provisa.api.rest.cypher_plan import GraphModel
 
         _model = GraphModel(state, role_id, ctx, view.statement, surface)
-        if pgq.rewrite(_parsed_input, _build_label_map(ctx, role_id, state, model=_model), ctx):
+        _graph = _build_label_map(ctx, role_id, state, model=_model)
+        try:
+            # Off the loop (REQ-1882): a pattern's every way is told and lowered here.
+            _written_out = await _off_loop(
+                pgq.rewrite, _parsed_input, _graph, ctx, state.class_tables.values()
+            )
+        except pgq.NotInGraph as refused:
+            # REQ-1386: recorded as the same read by hand is, with the tables the name is of.
+            _of = refused.tables_named(_governance().table_map, state.relationships)
+            await write_denial(sql, role_id, None, None, state, named=_of)
+            raise
+        if _written_out:
             _graphs_written_out = normalized_sql = _parsed_input.sql(dialect="postgres")
             if _metric_semantic_sql is not None:
                 _metric_semantic_sql = normalized_sql

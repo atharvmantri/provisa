@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
@@ -5829,7 +5830,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             register_left_out(input)
         else:
             _kept_metrics = keep_left_out(input, _stored)
-        _graph_refused = write_out_graph_tables(info, input)  # REQ-2515
+        _graph_refused = await asyncio.to_thread(write_out_graph_tables, info, input)  # REQ-2515
         if _graph_refused is not None:
             return _graph_refused
         _pivot_refused = await write_out_pivots(pool, input)  # REQ-2474

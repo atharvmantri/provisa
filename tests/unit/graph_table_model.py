@@ -22,7 +22,12 @@ from typing import Any
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.ontology_classes import class_tables, class_view_key, whole_body
+from provisa.compiler.ontology_classes import (
+    class_table_id,
+    class_tables,
+    class_view_key,
+    whole_body,
+)
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_types import SchemaInput
 from provisa.federation.replica_address import ReplicaRoutes
@@ -32,6 +37,9 @@ from tests.sql_text import lower_to_catalog_physical
 ROLE = "analyst"
 CUSTOMERS, PRODUCTS, ORDERS, PURCHASES, PEOPLE, CONTACTS, FRIENDSHIPS = 1, 2, 3, 4, 5, 6, 7
 _PARTY, _PARTY_NAME = 50, 51
+#: The tables grounded in the ontology Class ``party``, and the id a rule on it is held under.
+PARTY_TABLES = (CUSTOMERS, PEOPLE)
+PARTY = class_table_id(_PARTY)
 
 #: Table id -> (source, domain, name, its columns (name, type, alias), its rows).
 TABLES: dict[int, tuple[str, str, str, list[tuple[str, str, str | None]], list[tuple]]] = {
@@ -170,8 +178,11 @@ def rows_of(table_id: int) -> list[dict]:
     return [{(a or n): v for (n, _t, a), v in zip(columns, row, strict=True)} for row in rows]
 
 
-def tables(hidden: dict[int, set[str]] | None = None) -> list[dict]:
-    """The registry's rows; a column of ``hidden`` is served to nobody the tests act as."""
+def tables(
+    hidden: dict[int, set[str]] | None = None, keys: dict[int, set[str]] | None = None
+) -> list[dict]:
+    """The registry's rows; a column of ``hidden`` is served to nobody the tests act as. ``keys``:
+    the primary key of a table whose key is not its ``id``."""
     made = []
     for table_id, (source, domain, name, columns, _rows) in TABLES.items():
         made.append(
@@ -199,7 +210,7 @@ def tables(hidden: dict[int, set[str]] | None = None) -> list[dict]:
                         "writable_by": [ROLE] if (table_id, column) == (ORDERS, "id") else [],
                         "scope": "domain",
                         "native_filter_type": None,
-                        "is_primary_key": column == "id",
+                        "is_primary_key": column in (keys or {}).get(table_id, {"id"}),
                     }
                     for column, kind, alias in columns
                 ],
@@ -216,13 +227,18 @@ def state(
     masks: dict[tuple[int, str], dict] | None = None,
     capabilities: tuple[str, ...] = ("full_results",),
     relationships: list[dict] | None = None,
+    keys: dict[int, set[str]] | None = None,
+    properties: dict[str, list[tuple[int, str]]] | None = None,
 ) -> RoleState:
-    held = tables(hidden)
+    """``properties``: those of the Class ``party``, each with the columns bound to it."""
+    held = tables(hidden, keys)
+    bound = properties or {"name": [(CUSTOMERS, "name"), (PEOPLE, "name")]}
+    terms = {_PARTY_NAME + i: name for i, name in enumerate(bound)}
     classes, refused = class_tables(
         held,
-        {CUSTOMERS: _PARTY, PEOPLE: _PARTY},
-        {_PARTY: "party", _PARTY_NAME: "name"},
-        [(_PARTY_NAME, CUSTOMERS, "name"), (_PARTY_NAME, PEOPLE, "name")],
+        dict.fromkeys(PARTY_TABLES, _PARTY),
+        {_PARTY: "party", **terms},
+        [(term, *column) for term, name in terms.items() for column in bound[name]],
     )
     assert refused == {}
     for row in classes:

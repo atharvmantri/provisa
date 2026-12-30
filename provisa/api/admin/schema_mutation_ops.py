@@ -17,6 +17,7 @@ bodies live here as free functions to keep that module under the length gate.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
@@ -482,7 +483,7 @@ async def register_table(
     if _no_domain is not None:
         return _no_domain
     # REQ-2515: before a gate reads its tables
-    _graph_refused = write_out_graph_tables(info, input, approved=approved)
+    _graph_refused = await asyncio.to_thread(write_out_graph_tables, info, input, approved=approved)
     if _graph_refused is not None:
         return _graph_refused
     from provisa.api.admin._dbt_table_registration import read_through_warehouse
