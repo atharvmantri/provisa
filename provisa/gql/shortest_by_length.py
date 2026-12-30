@@ -415,6 +415,7 @@ def shortest_by_length(
     end_held: bool,
     *,
     between: bool = False,
+    by_limit: bool = False,
 ) -> tuple[exp.Expression, list[dict]] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The statement's rows of a shortest path search from ``ends[0]`` to ``ends[1]`` over
     ``rels`` (``backward``: the ids of those walked against their stored way), of ``hops`` (least,
@@ -423,7 +424,8 @@ def shortest_by_length(
     ``between``: the ends are of two labels, which this search alone answers. Its routes are every
     way through the relationships from the one label to the other, a hop limit past the longest
     being that one's; one with no route to write is refused by name, as is a search the statement
-    can neither write whole nor say it is short of (``_searched``).
+    can neither write whole nor say it is short of (``_searched``). ``by_limit``: the most hops are
+    the depth limit, not the pattern's, so a path past them is one the search is short of.
 
     None where the recursive walk answers it instead: a condition on the path or its
     relationships, which a longer path may meet and the shortest not; neither end narrowed; one
@@ -432,6 +434,7 @@ def shortest_by_length(
     from provisa.gql.path_functions import _far_alias, _reversed
 
     t = translator
+    limit = hops[1]
     (src_var, src_nm), (tgt_var, tgt_nm) = ends
     least, most = hops
     if function.lower() not in _FUNCTIONS or most < 1:
@@ -454,7 +457,8 @@ def shortest_by_length(
     back = [_reversed(r) for r in rels]
     if between:
         # Of the limit, what the routes can take; no more steps than can be written are followed.
-        ahead = _labels_by_step(src_nm.type_name, rels, min(most, _MOST_READS + 1))
+        steps_ahead = _MOST_READS + 1 if by_limit else min(most, _MOST_READS + 1)
+        ahead = _labels_by_step(src_nm.type_name, rels, steps_ahead)
         most = max((n for n, at in enumerate(ahead) if tgt_nm.type_name in at), default=0)
         if most < max(least, 1):
             raise _too_many_routes(function, src_nm, tgt_nm, 0, least)
@@ -516,7 +520,7 @@ def shortest_by_length(
 
     written = most
     if between:
-        written = _searched(search, steps_of, most)
+        written = _searched(search, steps_of, min(most, limit))
         if written < most and (written < max(least, 1) or not _tells_short(t)):
             raise _too_many_routes(function, src_nm, tgt_nm, written, least)
     elif not _fits(search, steps_of(most)):

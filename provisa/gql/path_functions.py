@@ -806,6 +806,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 against_walk,
                 tgt_held,
                 between=between,
+                by_limit=by_limit,
             )
             if by_length is not None:
                 return by_length
