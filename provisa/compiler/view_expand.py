@@ -26,6 +26,7 @@ from sqlglot.optimizer.scope import traverse_scope
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
+from provisa.compiler.ontology_classes import IN_CLASS
 from provisa.compiler.sql_rewrite import RULE_FREE
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.core.models import DERIVED_SOURCE_ID
@@ -42,6 +43,13 @@ VIEW_MARK = f"__view_{secrets.token_hex(8)}__"
 def marked_view(alias: str) -> str | None:
     """The view a derived table aliased ``alias`` expands, when the alias is a view mark."""
     return alias[len(VIEW_MARK) :] if alias.startswith(VIEW_MARK) else None
+
+
+def expanded_view(derived: exp.Subquery) -> str:
+    """The view ``derived`` -- a derived table expanded with ``mark`` -- was put in place of."""
+    view = marked_view(derived.this.args["from_"].this.alias)
+    assert view is not None  # _Expansion._finish
+    return view
 
 
 def without_marks(text: str) -> str:
@@ -422,6 +430,8 @@ class _Read:
     joins: list | None
     depth: int
     stands: bool  # sql_rewrite.RULE_FREE: its derived table stands as the reference did
+    # REQ-2515: ontology_classes.IN_CLASS: the Class whose rows of the view it reads, if one
+    in_class: str | None
 
 
 class _Expansion:
@@ -460,6 +470,7 @@ class _Expansion:
                 tbl.args.get("joins"),
                 depth,
                 bool(tbl.meta.get(RULE_FREE)),
+                tbl.meta.get(IN_CLASS),
             )
             self.pending.append(name)
             placeholder = exp.table_(name)
@@ -500,6 +511,8 @@ class _Expansion:
             sub.set("joins", read.joins)
         if read.stands:
             sub.meta[RULE_FREE] = True
+        if read.in_class is not None:
+            sub.meta[IN_CLASS] = read.in_class
 
     def expand(self, tree: exp.Expr, depth: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
         tree = self._rename(tree, depth)

@@ -508,7 +508,7 @@ def semantic_trees(
         if not ruled:
             return None
         held = tree.copy()
-        _hold_to_class_rules(held, ruled, state, gov)
+        _hold_to_class_rules(held, ruled, len(_class_reads(tree, ruled)), state, gov)
         return held, tree.copy()
     owned = _owned_reads(state)
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
@@ -537,7 +537,7 @@ def semantic_trees(
     if validated is None:
         validated = governed.copy()
     governed = governed.copy() if marked is None else marked
-    _hold_to_class_rules(governed, ruled, state, gov)
+    _hold_to_class_rules(governed, ruled, len(_class_reads(tree, ruled)), state, gov)
     return governed, validated
 
 
@@ -666,16 +666,32 @@ def _ruled_classes(tree: "exp.Expr", gov: "GovernanceContext") -> dict[str, int]
         class_id = view_table_id(view, gov.table_map)
         if class_id is None:
             raise PermissionError(f"[V001] {view!r} is not accessible to this role")
+        if any(masked == class_id for masked, _column in gov.masking_rules):
+            # A column's mask is its table's (REQ-2163): the model gives a Class none of its own,
+            # and one would not be read here, where the table's own columns are.
+            raise PermissionError(f"[V001] {view!r} is masked for this role: read it alone")
         if class_id in gov.rls_rules:
             ruled[view] = class_id
     return ruled
 
 
+def _class_reads(tree: "exp.Expr", ruled: Mapping[str, int]) -> "list[exp.Table | exp.Subquery]":
+    """Each item of ``tree`` read for its rows in a Class of ``ruled``: a table, or the derived table
+    a view was expanded to (``view_expand``)."""
+    import sqlglot.expressions as exp  # noqa: PLC0415
+
+    from provisa.compiler.ontology_classes import IN_CLASS  # noqa: PLC0415
+
+    items = tree.find_all(exp.Table, exp.Subquery)
+    return [item for item in items if item.meta.get(IN_CLASS) in ruled]
+
+
 def _hold_to_class_rules(
-    tree: "exp.Expr", ruled: Mapping[str, int], state: Any, gov: "GovernanceContext"
+    tree: "exp.Expr", ruled: Mapping[str, int], count: int, state: Any, gov: "GovernanceContext"
 ) -> None:  # REQ-2515
-    """Hold each table of ``tree`` read for its rows in a Class of ``ruled`` to the Class's row rule
-    too, beside the table's own, IN PLACE.
+    """Hold each table or view of ``tree`` read for its rows in a Class of ``ruled`` to the Class's
+    row rule too, beside its own, IN PLACE. ``count``: how many the statement reads so; ``tree`` is
+    refused where it holds another number of them.
 
     The rule is read over the Class's columns as the Class gives them on a row of the table: masked
     where the reader is served the column masked, null where it is not served it. It is governance's
@@ -688,7 +704,9 @@ def _hold_to_class_rules(
         _table_id_for_node,
         as_governance_own,
         exposed_names,
+        view_table_id,
     )
+    from provisa.compiler.view_expand import expanded_view  # noqa: PLC0415
     from provisa.compiler.write_admission import over_target  # noqa: PLC0415
 
     def on_the_row(node: exp.Expr, view: str, table_id: int, alias: str) -> exp.Expr:
@@ -707,13 +725,23 @@ def _hold_to_class_rules(
             column.set("table", exp.to_identifier(alias, quoted=True))
         return value
 
-    for table in [t for t in tree.find_all(exp.Table) if t.meta.get(IN_CLASS) in ruled]:
+    reads = _class_reads(tree, ruled)
+    if len(reads) != count:
+        raise PermissionError(
+            f"[V001] the row rules of {', '.join(sorted(ruled))} cannot be applied"
+        )
+    for table in reads:
         view = table.meta[IN_CLASS]
-        table_id = _table_id_for_node(table, gov)
+        table_id = (
+            view_table_id(expanded_view(table), gov.table_map)
+            if isinstance(table, exp.Subquery)
+            else _table_id_for_node(table, gov)
+        )
         select = table.find_ancestor(exp.Select)
         assert table_id is not None and select is not None  # an item of a pattern's own FROM
         class_id = ruled[view]
-        rule = over_target(gov, class_id, gov.rls_rules[class_id], table)
+        row = exp.table_(table.alias, quoted=True)  # over_target reads the row's name alone
+        rule = over_target(gov, class_id, gov.rls_rules[class_id], row)
         held = exp.paren(rule.transform(on_the_row, view, table_id, table.alias), copy=False)
         select.where(as_governance_own(held), copy=False)
 
