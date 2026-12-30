@@ -1350,11 +1350,15 @@ A filter the source cannot apply is refused with the code `data.row_level_filter
 
 #### Freshness
 
-Each row fetched by key has its own age. A query reuses a stored row while it is younger than the reader's TTL, which is the table's `cache_ttl` or the role's `role_ttl`, whichever is longer. An older row is fetched again, and only that row. A key the source no longer has is removed from the store.
+A row fetched by its key, or by a join on the key, has its own age. A query reuses a stored row while it is younger than the reader's TTL, which is the table's `cache_ttl` or the role's `role_ttl`, whichever is longer. An older row is fetched again, and only that row. A key the source no longer has is removed from the store.
+
+A join on any other column goes by value. With `JOIN orders o ON o.customer_id = c.id`, the first query that needs customer 5 fetches all of customer 5's orders, and their age is the age of that fetch. An order of customer 5 that is already stored, because a query asked for it by its key, does not stand in for the rest. Once the fetch is older than the TTL, all of customer 5's orders are fetched again and replaced together.
 
 Rows fetched by another filter share the age of that fetch. The same filter with the same values is answered from the store until the TTL passes; a different filter goes to the source, even when it selects some of the same rows. Fetching a filter again replaces all the rows it selects in one step, so a reader sees either the old set or the new one.
 
-On a Kafka or WebSocket source, or a table with `change_signal: debezium`, a change to a stored row has Provisa fetch that row again in the background. A change to a row nobody has asked for is ignored. Filters on other columns still go by the TTL. For any other source, use `change_signal: ttl`.
+On a Kafka source, or a table with `change_signal: debezium` or `change_signal: kafka`, a change to a stored row has Provisa fetch that row again in the background. Reads by key, and joins on the key, therefore keep using a stored row after its TTL has passed. A change to a row nobody has asked for is ignored. Because of that, joins and filters on other columns still go by the TTL.
+
+With any other change signal, every read goes by the TTL. That includes `change_signal: native` on MongoDB, Cosmos DB and PostgreSQL: Provisa takes from those feeds that the table changed, not which row.
 
 ### Hot replication
 
