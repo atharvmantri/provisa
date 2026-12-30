@@ -1242,10 +1242,12 @@ class _StreamedField:
 
     async def rows(self) -> AsyncGenerator[bytes, None]:
         """A list root's rows as part entries, written by the field writer batch by batch as the
-        cursor gives them (REQ-2399). A failure before the first batch is written is the
+        cursor gives them (REQ-2399). libpq's batches are 1,000 rows, and the store takes and gives
+        an entry at a time: what they wrote is joined up to the store's step, so a long list is a
+        few entries. A failure before the first batch is written is the
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
-        from provisa.cache.parts import Unanswered
+        from provisa.cache.parts import PART_BATCH_BYTES, Unanswered
         from provisa.executor.json_encoders import (
             _encoded,
             _encoders,
@@ -1284,20 +1286,25 @@ class _StreamedField:
                 entry = push(first, kinds) if first else b""
             except Exception as exc:
                 raise Unanswered(exc) from None  # refused as a buffered answer's encoding is
-            if entry:
-                yield entry
+            held, size = ([entry], len(entry)) if entry else ([], 0)
             async for batch in batches:
+                if size >= PART_BATCH_BYTES:
+                    yield b",".join(held)
+                    held, size = [], 0
                 if not batch:
                     continue
                 entry = push(batch, kinds)
                 if entry:
-                    yield entry
+                    held.append(entry)
+                    size += len(entry)
             tail, count, joined, truncated = _encoded(writer.finish)
         finally:
             await batches.aclose()  # the cursor is closed however the rows end
         entry = _part_entry(tail)
         if entry:
-            yield entry
+            held.append(entry)
+        if held:
+            yield b",".join(held)
         self.recorded(count, joined, truncated)
 
 
