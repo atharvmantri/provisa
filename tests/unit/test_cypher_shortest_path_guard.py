@@ -14,16 +14,20 @@ and its refusal of a path back to where it started."""
 # Requirements: REQ-603, REQ-348
 
 import itertools
+import sys
 
 import pytest
+import sqlglot
 
 from provisa.compiler import join_guard
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta
 from provisa.compiler.sql_validator import registered_joins, tables_outside_relationships
-from provisa.compiler.stage2 import GovernanceContext
+from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.cypher.parser import parse_cypher
+from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
+from provisa.transpiler.transpile import transpile
 from tests.unit.test_join_guard import _meta
 
 pytestmark = pytest.mark.unit
@@ -227,3 +231,41 @@ def test_a_longer_search_is_checked_in_proportion_to_its_steps(
     )
     six, twelve = (_traced(monkeypatch, query.format(hops)) for hops in (6, 12))
     assert twelve <= 5 * six
+
+
+def _compile_calls(query: str) -> int:
+    """How many Python functions run to compile ``query``: written as SQL, held to the
+    relationships, governed, and written for its engine."""
+    ctx, gov, lm = _model()
+    calls = 0
+
+    def counted(_frame, event, _arg):
+        nonlocal calls
+        calls += event == "call"
+
+    held = sys.getprofile()
+    sys.setprofile(counted)
+    try:
+        tree, _, graph_vars = cypher_to_sql(parse_cypher(query), lm, {})
+        refused = _guard(tree, ctx, gov)
+        written = apply_graph_rewrites(tree, graph_vars, lm).sql(dialect="postgres")
+        governed = apply_governance(sqlglot.parse_one(written, read="postgres"), gov)
+        transpile(governed, "postgres", generated=True)
+    finally:
+        sys.setprofile(held)
+    assert refused == []
+    return calls
+
+
+@pytest.mark.parametrize("function", ["shortestPath", "allShortestPaths"])
+@pytest.mark.parametrize(("ends", "hops"), [("a.id = 3", 5), ("a.id = 3 AND b.id = 1", 8)])
+def test_the_whole_compile_of_a_longer_search_follows_its_steps(function, ends, hops):
+    """Every stage, in calls and not seconds: twice the hops is no more than the reads grow by,
+    near the longest search by length, and a limit past it is the recursive walk's, whatever it is."""
+    query = (
+        f"MATCH p = {function}((a:Staff)-[:BOSS*..{{}}]-(b:Staff)) WHERE {ends} RETURN length(p)"
+    )
+    _compile_calls(query.format(2))  # what the process keeps from its first compile
+    once, twice, walk = (_compile_calls(query.format(n)) for n in (hops, 2 * hops, 5000))
+    assert twice <= 5 * once
+    assert walk <= twice
