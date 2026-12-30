@@ -715,8 +715,10 @@ async def _unbuild_outside_source(state, source, tables: list[dict]) -> None:
     """REQ-788: a replica of a table of a files source that reads a file not inside its source's
     path, by its pattern or through a link, is no copy of the table. A read of the table is refused
     by name where its server is started, but one served from a replica never gets there, and a
-    refresh that fails leaves the copy before it answering (REQ-860). Its record is marked as holding no replica, so a read asks for a build,
-    which is refused, and a pattern put right is built anew."""
+    refresh that fails leaves the copy before it answering (REQ-860). Its record is marked as
+    holding no replica, so a read asks for a build, which is refused, and a pattern put right is
+    built anew. So is one of a source with a folder that cannot be listed, which does not show
+    what its tables read; the other sources are built as before."""
     import asyncio
 
     from provisa.core.secrets import resolve_secrets
@@ -728,12 +730,12 @@ async def _unbuild_outside_source(state, source, tables: list[dict]) -> None:
     path = resolve_secrets(source.path or "")
     if not path:  # a source of mapping.storage_type names no path and takes no file pattern
         return
-    refused: dict[str, FileOutsideSourceGlob] = {}
+    refused: dict[str, FileOutsideSourceGlob | OSError] = {}
     for table in tables:
         name, file_glob = table["table_name"], table.get("file_glob")
         try:
             await asyncio.to_thread(require_table_inside, path, name, file_glob)
-        except FileOutsideSourceGlob as exc:
+        except (FileOutsideSourceGlob, OSError) as exc:
             refused[name] = exc
     if not refused or state.tenant_db is None:  # no tenant plane yet: nothing has been built
         return

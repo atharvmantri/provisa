@@ -349,12 +349,22 @@ def test_a_copy_of_a_pattern_outside_the_source_is_recorded_as_no_copy(folder, m
         {"table_name": "never_built", "file_glob": "../beside/*.csv"},
         {"table_name": "own", "file_glob": "a*.csv"},
     ]
-    asyncio.run(_unbuild_outside_source(state, _source(folder, "*.csv"), tables))
+    source = _source(folder, "*.csv")
+    asyncio.run(_unbuild_outside_source(state, source, tables))
     assert unbuilt == [
         ("drop", "drop", "lf"),
         ("drop", "drop", "out"),
         ("drop", "drop", "out", "eu"),
     ]
+
+    # A folder that cannot be listed stops neither the build nor the check of its other sources.
+    def _unlisted(_base):
+        raise PermissionError("sub")
+
+    unbuilt.clear()
+    monkeypatch.setattr("provisa.file_source.files_glob.local_tree", _unlisted)
+    asyncio.run(_unbuild_outside_source(state, source, [{"table_name": "a"}]))
+    assert unbuilt == [("drop", "drop", "a")]
 
 
 # --- a source registered before the config that adds a table to it --------------------------------
