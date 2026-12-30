@@ -81,10 +81,9 @@ async def _gain_credit_limit(conn, customer: int) -> None:
 
 
 async def _lose_phone(conn, users: int) -> None:
+    """The table is of the Class no more, so its phone and email are none of its attributes."""
     await conn.execute_core(
-        update(table_columns)
-        .where(table_columns.c.table_id == users, table_columns.c.column_name == "phone")
-        .values(retired=True)
+        update(registered_tables).where(registered_tables.c.id == users).values(class_term_id=None)
     )
 
 
@@ -146,7 +145,9 @@ async def test_what_the_adopter_set_stays(control_plane):
         assert not await views.sync(conn)
     assert "phone" not in columns
     assert "credit_limit" in columns
-    assert (columns["email"]["alias"], columns["email"]["masks"]) == ("mail", [mask])
+    assert columns["email"]["alias"] == "mail"
+    # Each entry also records who decided it and when.
+    assert [{**m, "why": None} for m in columns["email"]["masks"]] == [mask]
     assert columns["hub_key"]["is_primary_key"]
     assert (row["alias"], row["description"], row["mv_refresh_interval"]) == ("buyer", "Ours", 900)
     # Nothing of another column's is copied to one that is new.

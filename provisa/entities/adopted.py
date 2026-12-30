@@ -110,18 +110,22 @@ async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bo
     # its adopter left out is not known, so it is given none of them.
     known = set(offered if marker.columns is None else marker.columns)
 
+    said: list[tuple] = []  # told once, when the view is written, not by every model build after it
     named = {(c["alias"] or name): name for name, c in held.items()}
     gained = []
     for name in offered:
         if name in held or name in known:
             continue
         if name in named:
-            log.warning(
-                "adopted view %r is given no column %r of entity %r: its column %r has that name",
-                stored["table_name"],
-                name,
-                marker.entity,
-                named[name],
+            said.append(
+                (
+                    "adopted view %r is given no column %r of entity %r: its column %r has "
+                    "that name",
+                    stored["table_name"],
+                    name,
+                    marker.entity,
+                    named[name],
+                )
             )
             continue
         gained.append(name)
@@ -131,12 +135,15 @@ async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bo
         dependents, computed = await column_users(conn, table_id, name)
         if dependents or computed:
             kept.append(name)
-            log.warning(
-                "adopted view %r keeps column %r, which entity %r no longer has, empty: used by %s",
-                stored["table_name"],
-                name,
-                marker.entity,
-                ", ".join([f"{d.ref.kind} {d.label}" for d in dependents] + computed),
+            said.append(
+                (
+                    "adopted view %r keeps column %r, which entity %r no longer has, empty: "
+                    "used by %s",
+                    stored["table_name"],
+                    name,
+                    marker.entity,
+                    ", ".join([f"{d.ref.kind} {d.label}" for d in dependents] + computed),
+                )
             )
 
     sql = _with_kept(declared.sql, kept)
@@ -145,6 +152,8 @@ async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bo
     columns = [n for n in held if n in offered or n in kept] + gained
     if sql == stored["view_sql"] and recorded == marker.columns and columns == list(held):
         return False
+    for message in said:
+        log.warning(*message)
     stated = Table(
         source_id=stored["source_id"],
         domain_id=stored["domain_id"],

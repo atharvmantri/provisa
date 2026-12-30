@@ -392,13 +392,14 @@ async def test_a_form_edit_keeps_the_evidence_while_the_view_is_materialized(ado
 
 
 async def test_the_configuration_states_the_evidence(adopting):
+    made = _MADE.model_copy(update={"columns": ["hub_key"]})
     db = appmod.state.model_db
     assert db is not None
     async with db.acquire() as conn:
-        await table_repo.upsert(conn, _view(golden_record=_MADE))
+        await table_repo.upsert(conn, _view(golden_record=made))
         model = await store_model(conn)
     (written,) = [t for t in model["tables"] if t["table"] == "golden_party"]
-    assert written["golden_record"] == _MADE.model_dump()
+    assert written["golden_record"] == made.model_dump()
 
 
 def test_golden_records_are_a_materialized_view():
