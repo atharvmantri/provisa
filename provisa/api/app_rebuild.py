@@ -754,21 +754,30 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     of the source -- a native engine's attach holds the old server's catalog -- so the next read
     attaches the source anew, against the new server."""
     from provisa.api.admin.schema_common import restart_source_server
+    from provisa.api.model_reload import record_unattached
     from provisa.core.secrets import resolve_secrets
     from provisa.federation.served_tables import serve_glob_tables
+    from provisa.file_source.crawl import InvalidCrawl
+    from provisa.file_source.parquet_brotli import ParquetRefused
 
     if not serve_glob_tables(source.id, specs):
         return
     await restart_source_server(source)
     catalog = state.source_catalogs[source.id]
     state.federation_engine.drop_source(source.id, catalog_name=catalog)
-    state.federation_engine.register_source(
-        source,
-        resolve_secrets(source.password, credential=True) if source.password else "",
-        catalog_name=catalog,
-        # REQ-1914: the stamp the build read the store after, which its rows are of.
-        made_at=state._active_runtime().sources_at,
-    )
+    try:
+        state.federation_engine.register_source(
+            source,
+            resolve_secrets(source.password, credential=True) if source.password else "",
+            catalog_name=catalog,
+            # REQ-1914: the stamp the build read the store after, which its rows are of.
+            made_at=state._active_runtime().sources_at,
+        )
+    except (ParquetRefused, InvalidCrawl) as refused:
+        # CVE-2026-111497: one source's file or crawl does not stop the build. The source is left with no
+        # catalog, said on it as at a save, and a statement on it is refused by the same name.
+        log.error("source %r is not attached: %s", source.id, refused)
+        record_unattached(state, source.id, str(refused))
 
 
 def compile_model_metrics(  # REQ-2438

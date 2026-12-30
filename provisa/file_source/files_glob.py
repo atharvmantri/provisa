@@ -289,6 +289,21 @@ def _adapter_names(base: str, pattern: str) -> list[str]:
     ]
 
 
+def inside_of(base: str) -> Callable[[str], bool]:
+    """Whether a path is the local directory ``base`` or under it, once the symbolic links of
+    both are followed."""
+    import os
+
+    root = os.path.normcase(os.path.realpath(base))
+    under = root.rstrip(os.sep) + os.sep
+
+    def inside(path: str) -> bool:
+        real = os.path.normcase(os.path.realpath(path))
+        return real == root or real.startswith(under)
+
+    return inside
+
+
 def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
     """Every file ``pattern`` matches under the local directory ``base``, here
     (:mod:`glob`) or in the file adapter (:func:`_adapter_names`), and the directory it starts
@@ -296,11 +311,10 @@ def _require_no_link_out(base: str, file_glob: str, pattern: str) -> None:
     import glob as _glob
     import os
 
-    root = os.path.normcase(os.path.realpath(base))
+    inside = inside_of(base)
 
     def _inside(name: str) -> bool:
-        real = os.path.normcase(os.path.realpath(os.path.join(base, name)))
-        return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
+        return inside(os.path.join(base, name))
 
     for form in dict.fromkeys((pattern, pattern.replace("\\", "/"))):
         start = os.path.join("", *_fixed_part(form))
