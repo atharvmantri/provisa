@@ -18,7 +18,6 @@ signature, configuration keys and result columns (core/apoc_commands.yaml): ``gd
 
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import Any
 
@@ -155,10 +154,7 @@ async def graph_list(args: dict, state: Any, _role: str) -> list[dict]:
     name = args.get("graphName")
     held = await catalog.names(state)
     named = held if name in (None, "") else [n for n in held if n == name]
-    # Off the event loop: each is counted over the whole graph.
-    return [
-        await asyncio.to_thread(_listed, await catalog.get(state, n), degrees=True) for n in named
-    ]
+    return [_listed(await catalog.get(state, n), degrees=True) for n in named]
 
 
 async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
@@ -173,5 +169,5 @@ async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
     for name in names:
         held = await catalog.drop(state, name)
         if held is not None:
-            out.append(await asyncio.to_thread(_listed, held, degrees=False))
+            out.append(_listed(held, degrees=False))
     return out
