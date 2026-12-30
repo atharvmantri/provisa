@@ -33,7 +33,7 @@ def table(name, *cols):
 
 CONFIG = {
     "tables": [table("people", "id", "age"), table("knows", "id", "src_id", "dst_id")],
-    "limits": {"request_timeouts": {"bolt": 600, "http": 600}},
+    "server": {"limits": {"request_timeout": 400, "request_timeouts": {"bolt": 400}}},
     "relationships": [
         {
             "id": "knows",
@@ -100,14 +100,20 @@ RUNS = {
         "CALL gds.pageRank.stream('g', {maxIterations: 20}) YIELD nodeId, score "
         "RETURN nodeId, score ORDER BY score DESC LIMIT 20",
     ),
-    "bolt 3M": lambda b: bolt(b, "MATCH (k:Knows) RETURN k.id AS a, k.src_id AS b, k.dst_id AS c"),
-    "sql json 3M": lambda b: sql(b, "SELECT id, src_id, dst_id FROM sales.knows ORDER BY src_id"),
+    "bolt 3M": lambda b: bolt(
+        b, "MATCH (a:People)-[:KNOWS]->(b:People) RETURN a.id AS a, b.id AS b, b.age AS c"
+    ),
+    "closeness": lambda b: bolt(
+        b, "CALL gds.closeness.stream('g', {}) YIELD nodeId, score RETURN nodeId, score LIMIT 20"
+    ),
 }
 
 
 def stacks_of(log):
     tops: dict[str, int] = {}
-    for st in re.findall(r"Timeout \(.*?\n(.*?)(?=\nTimeout|\nGILGAP|\nINFO|\nWARN|\Z)", log, re.S):
+    for st in re.findall(
+        r"Timeout \(.*?\n(.*?)(?=\nTimeout|\nGILGAP|\nFULLGC|\nINFO|\nWARN|\Z)", log, re.S
+    ):
         for th in st.split("\n\n"):
             ls = [x.strip() for x in th.splitlines() if x.strip().startswith("File")]
             idle = r"in (wait|select|_worker|_tick|pong|accept|poll|recv|_recv)$"
@@ -162,7 +168,9 @@ def one(boot, name, limit, out):
         f"### limit={limit} {name}: {took:.1f}s -> {said}; idle Bolt connections lost {lost}/8; "
         f"/health slowest {slow[0]:.1f}s failures {len(bad)} {bad[:4]}"
     )
-    out += [x[:220] for x in log.splitlines() if "GILGAP" in x or "hild process" in x][:40]
+    out += [
+        x[:220] for x in log.splitlines() if "GILGAP" in x or "FULLGC" in x or "hild process" in x
+    ][:40]
     out += stacks_of(log)
     if "died" in log:
         time.sleep(40)
@@ -178,7 +186,7 @@ def test_probe(limit, monkeypatch):
         per_worker_http=True,
         app="tests.integration.zz_gil_main:app",
         extra_config=CONFIG,
-        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_BOLT_RECV_TIMEOUT": "600"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_BOLT_RECV_TIMEOUT": "900"},
     )
     boot.create_database()
     out: list[str] = []
