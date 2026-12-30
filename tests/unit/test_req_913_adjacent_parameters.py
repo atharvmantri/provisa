@@ -94,6 +94,11 @@ def test_every_reader_of_a_statements_tokens_reads_parameters_beside_each_other(
     assert statements.parse(sql) is not None
 
 
+def test_a_catalog_statement_text_of_two_statements_keeps_both():
+    tree = statements.parse("SELECT f($1,$2); SELECT $3,$4")
+    assert [s.sql("postgres") for s in tree.expressions] == ["SELECT F($1, $2)", "SELECT $3, $4"]
+
+
 def test_a_clause_out_of_order_is_still_refused_after_parameters():
     with pytest.raises(ParseError, match="ORDER BY cannot follow LIMIT"):
         refuse_out_of_order("SELECT a FROM t WHERE a IN ($1,$2) LIMIT 1 ORDER BY a")

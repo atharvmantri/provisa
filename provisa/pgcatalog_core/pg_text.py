@@ -70,6 +70,13 @@ class ProvisaPostgresTokenizer(Postgres.Tokenizer):  # type: ignore[name-defined
         )
 
 
+class PostgresText(Postgres):
+    """sqlglot's PostgreSQL on Provisa's tokenizer, for a reader that has no other Provisa dialect
+    (a code host's image). It is passed by class: sqlglot's ``postgres`` is not replaced here."""
+
+    Tokenizer = ProvisaPostgresTokenizer
+
+
 def pg_tokens(sql: str) -> list[Token]:
     """``sql``'s tokens, as PostgreSQL reads its text."""
     return ProvisaPostgresTokenizer(dialect=Postgres()).tokenize(sql)
