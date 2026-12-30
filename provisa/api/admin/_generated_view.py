@@ -63,6 +63,64 @@ def generator_of(row: Mapping[str, Any]) -> Generator | None:
     return Generator("metrics") if row["view_metrics"] else None
 
 
+#: The columns that say what generates a view (:func:`generator_of`).
+MARKERS = ("golden_record", "view_metrics", "generated_kind")
+
+_ADDRESS = ("source_id", "schema_name", "table_name")
+
+#: A file of an environment's model, by its path (:mod:`provisa.core.env_project`).
+_Files = dict[str, dict[str, Any]]
+
+
+def file_generator(body: Mapping[str, Any]) -> Generator | None:
+    """:func:`generator_of` of a table's file, which leaves out what is not set."""
+    return generator_of({marker: body.get(marker) for marker in MARKERS})
+
+
+def keeping_generated(incoming: _Files, current: _Files) -> tuple[_Files, _Files]:
+    """``incoming``, written outside this control plane, with each view ``current`` holds as
+    generated still so where its file no longer says it, its SQL the held one's; and those files
+    as they came, by path. Text written by hand does not decide that a view is generated no more.
+    A removed view is generated no more, as :func:`generated_sql_refusal` has it."""
+    came: _Files = {}
+    for path, held in current.items():
+        body = incoming.get(path)
+        if body is None or held.get("retired") or file_generator(held) is None:
+            continue
+        if file_generator(body) is None and all(body.get(k) == held.get(k) for k in _ADDRESS):
+            came[path] = body
+    kept = {
+        path: {
+            **body,
+            **{k: current[path][k] for k in (*MARKERS, "view_sql") if k in current[path]},
+        }
+        for path, body in came.items()
+    }
+    return {**incoming, **kept}, came
+
+
+async def replaced_definitions(conn: "Connection", came: _Files) -> list[str]:
+    """Of the files ``came`` (:func:`keeping_generated`), the views whose SQL in the file is not
+    the one the load stored for them, by name: the person who wrote it reads that it is not used."""
+    from provisa.core.repositories.glossary import table_label
+
+    named = []
+    for body in came.values():
+        row = (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.domain_id,
+                    registered_tables.c.table_name,
+                    registered_tables.c.alias,
+                    registered_tables.c.view_sql,
+                ).where(*(registered_tables.c[k] == body[k] for k in _ADDRESS))
+            )
+        ).one()
+        if row.view_sql != body.get("view_sql"):
+            named.append(table_label(row.domain_id, row.table_name, row.alias))
+    return sorted(named)
+
+
 def _refusal(view: str, by: Generator) -> MutationResult:
     params = {"view": view} if by.name is None else {"view": view, "entity": by.name}
     return MutationResult(

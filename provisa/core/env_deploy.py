@@ -218,6 +218,9 @@ class DeployReport:
     #: The generated views whose definition the load writes again, because the tree's is not what
     #: generates it here (REQ-2281, amended 2026-12-29), by name.
     regenerated: list[str] = field(default_factory=list)
+    #: The generated views whose file, written outside this control plane, gives SQL of its own
+    #: and no longer says they are generated: they stay generated, and that SQL is not used.
+    kept_generated: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> bool:
@@ -233,6 +236,7 @@ class DeployReport:
             "compared": self.compared,
             "conflicts": [c.as_dict() for c in self.conflicts],
             "regenerated": self.regenerated,
+            "kept_generated": self.kept_generated,
         }
 
 
@@ -316,11 +320,17 @@ async def _load(
     # REQ-1557: a tree a fetch or a caller brought is text a member may have written, and this
     # load writes the model as a whole, which the write seam does not hold to a person.
     _refuse_brought(org_id, ref, incoming, current)
+    from provisa.api.admin._generated_view import keeping_generated
+    from provisa.core.env_repo import written_here
+
+    kept, came = keeping_generated(incoming, current)
+    if came and written_here(org_id, ref):
+        came = {}  # this control plane's own commit: a generated view was replaced through a save
     return await land(
         conn,
         org_id,
         env,
-        incoming,
+        kept if came else incoming,
         current,
         ref,
         seed,
@@ -328,6 +338,7 @@ async def _load(
         apply=apply,
         agent_right=agent_right,
         view_right=view_right,
+        came=came,
     )
 
 
@@ -411,6 +422,7 @@ async def land(
     apply: bool,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    came: Mapping[str, dict[str, Any]] | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
     report what it does to ``current``, and -- when ``apply`` -- make it the environment's model.
@@ -418,6 +430,8 @@ async def land(
     A deploy, an undo, a redo and a pull hand it a commit's tree; a merge hands it the tree the
     merge produced (:mod:`provisa.core.env_merge`). Both trees are already narrowed to what this
     apply carries, and ``current`` is this environment's own projection read on this connection.
+    ``came``: the files of the views the caller kept generated, as they came
+    (:func:`provisa.api.admin._generated_view.keeping_generated`), for the report to name.
     """
     from provisa.core.env_conflicts import against_base
 
@@ -458,7 +472,10 @@ async def land(
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
+    from provisa.api.admin._generated_view import replaced_definitions
+
     regenerated: list[str] = []
+    kept_generated: list[str] = []
     try:
         # The check and the writes it judges are one transaction, a caller's own or this one, so
         # a refusal leaves nothing written whoever calls. A plan makes the same writes and takes
@@ -486,6 +503,7 @@ async def land(
                 await compiled.require(conn, saved=brought)
                 # Before the views are asked for: a definition written again is another query.
                 regenerated = await generated.settle(conn)
+                kept_generated = await replaced_definitions(conn, dict(came or {}))
                 if apply:
                     await _ask_for_views(conn, views, view_right)
             if not apply:
@@ -503,7 +521,9 @@ async def land(
                 for name, why in refused.broken.items()
             ]
         ) from refused
-    return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts, regenerated)
+    return DeployReport(
+        env or "prod", ref, seed, delta, base_sha, conflicts, regenerated, kept_generated
+    )
 
 
 async def _remove_parts_of_agents(

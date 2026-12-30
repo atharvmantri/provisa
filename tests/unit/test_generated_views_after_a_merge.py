@@ -20,25 +20,30 @@ import pytest
 from sqlalchemy import insert, select, update
 
 from provisa.core import env_merge
-from provisa.core.env_deploy import DeployError, deploy_tree
+from provisa.core.env_deploy import DeployError, deploy_tree, plan_deploy
 from provisa.core.env_files import kind_path
 from provisa.core.env_project import KIND_DIRS, project
+from provisa.core.env_repo import commit_files, ensure_repo
 from provisa.core.environments import org_schema
 from provisa.core.models import DERIVED_SOURCE_ID, Metric
 from provisa.core.repositories import metric as metric_repo
 from provisa.core.schema_org import registered_tables, sources
-from tests.unit.test_library_tags_stay_with_their_environment import (  # noqa: F401
-    DEV,
-    ORG,
-    envs,
-)
+from tests.unit.test_env_reference_doors import repository  # noqa: F401
 from tests.unit.test_metric_refused_at_save import _stock
+from tests.unit.test_source_setup_outcomes import DEV, ORG, envs  # noqa: F401
 
 STALE = "SELECT 1 AS revenue"
 
 
 def _revenue(expression: str = "SUM(orders.amount)") -> Metric:
     return Metric(name="revenue", expression=expression, visible_to=[])
+
+
+async def _stock_dev(dev, *held: Metric) -> None:
+    """:func:`_stock` in dev, whose schema the fixture lays out empty."""
+    async with dev.acquire() as conn:
+        await conn.execute_core(insert(sources).values(id="crm", type="postgresql"))
+    await _stock(dev, *held)
 
 
 async def _view(db, sql: str = STALE, **given) -> int:
@@ -100,7 +105,7 @@ async def test_a_view_is_generated_from_the_targets_own_metric(envs):  # noqa: F
     """A selection leaves the target's metric as it is, so the source's SQL is not the view's."""
     prod, dev = envs
     await _stock(prod, _revenue())
-    await _stock(dev, _revenue("AVG(orders.amount)"))
+    await _stock_dev(dev, _revenue("AVG(orders.amount)"))
     await _view(prod, "SELECT SUM(orders.amount) AS revenue FROM orders")
     path = await _path(prod, org_schema(ORG), "sales_figures")
     await env_merge.merge_model(prod, ORG, None, DEV, selection=[path])
@@ -136,7 +141,7 @@ async def test_a_deploy_writes_it_again_too(envs):  # noqa: F811
 async def test_a_load_that_leaves_a_view_without_its_metric_is_refused(envs):  # noqa: F811
     prod, dev = envs
     await _stock(prod)
-    await _stock(dev, _revenue())
+    await _stock_dev(dev, _revenue())
     await _view(dev)
     path = await _path(dev, org_schema(ORG, DEV), "revenue")
     for merge in (env_merge.plan_merge, env_merge.merge_model):
@@ -149,7 +154,7 @@ async def test_a_load_that_leaves_a_view_without_its_metric_is_refused(envs):  #
 async def test_a_view_that_could_not_be_generated_before_does_not_refuse_a_load(envs):  # noqa: F811
     prod, dev = envs
     await _stock(prod, _revenue())
-    await _stock(dev)
+    await _stock_dev(dev)
     await _view(dev, view_metrics={"metrics": ["lost"], "dimensions": [], "filters": []})
     await env_merge.merge_model(prod, ORG, None, DEV)
     assert await _sql(dev) == STALE
@@ -192,3 +197,63 @@ def test_a_selected_adopted_view_brings_its_entitys_term():
     }
     needed = env_merge.requirements(view, source[view], source)
     assert party in needed and order not in needed
+
+
+OWN = "SELECT amount AS revenue FROM orders"
+
+
+async def _unmarked_tree(prod, dev, sql: str) -> dict:
+    """dev holds the generated view; the tree is dev's with that view's file as ``sql`` alone."""
+    await _stock(prod, _revenue())
+    await _view(prod)
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    async with dev.acquire() as conn:
+        tree = await project(conn, org_schema(ORG, DEV))
+    path = await _path(dev, org_schema(ORG, DEV), "sales_figures")
+    tree[path] = {k: v for k, v in tree[path].items() if k != "view_metrics"} | {"view_sql": sql}
+    return tree
+
+
+async def _marked(db) -> bool:
+    async with db.acquire() as conn:
+        return bool(
+            (
+                await conn.execute_core(
+                    select(registered_tables.c.view_metrics).where(
+                        registered_tables.c.table_name == "sales_figures"
+                    )
+                )
+            ).scalar_one()
+        )
+
+
+async def test_a_commit_a_fetch_brought_does_not_end_a_views_generation(envs, repository):  # noqa: F811
+    """Its own SQL is not used, and both the plan and the load name the view."""
+    prod, dev = envs
+    tree = await _unmarked_tree(prod, dev, OWN)
+    generated = await _sql(dev)
+    plan = await plan_deploy(prod, ORG, DEV, tree, ref="0" * 40)
+    report = await deploy_tree(prod, ORG, DEV, tree, ref="0" * 40)
+    assert len(report.kept_generated) == 1 and "sales_figures" in report.kept_generated[0]
+    assert plan.as_dict()["kept_generated"] == report.kept_generated
+    assert await _sql(dev) == generated and await _marked(dev)
+
+
+async def test_a_fetched_file_with_the_generated_sql_is_not_named(envs, repository):  # noqa: F811
+    prod, dev = envs
+    tree = await _unmarked_tree(prod, dev, OWN)
+    [path] = [p for p, b in tree.items() if b.get("table_name") == "sales_figures"]
+    tree[path]["view_sql"] = await _sql(dev)
+    report = await deploy_tree(prod, ORG, DEV, tree, ref="0" * 40)
+    assert report.kept_generated == [] and await _marked(dev)
+
+
+async def test_a_commit_of_this_control_plane_ends_it(envs, repository):  # noqa: F811
+    """The view was removed and a person's own registered under its name: a save already judged."""
+    prod, dev = envs
+    tree = await _unmarked_tree(prod, dev, OWN)
+    own = commit_files(ensure_repo(ORG), "dev", {"a.yaml": "a: 1\n"}, "edit", None)
+    assert own
+    report = await deploy_tree(prod, ORG, DEV, tree, ref=own)
+    assert report.kept_generated == [] and report.regenerated == []
+    assert await _sql(dev) == OWN and not await _marked(dev)
