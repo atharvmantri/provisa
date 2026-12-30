@@ -151,6 +151,7 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
             kind="table",
             parameters=(SimpleNamespace(name="limit", required=False),),
             returns=_row("id"),
+            relation=None,
         )
         prepared = SimpleNamespace(
             source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
@@ -388,6 +389,7 @@ def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint
         kind="table",
         parameters=(SimpleNamespace(name="petId", required=True),),
         returns=_row("id"),
+        relation=None,
     )
     connector.dev_source("api-src").prepared.manifest.exports.append(by_id)
     table = _table(
@@ -425,7 +427,11 @@ def test_a_builtins_table_with_a_registered_column_its_code_does_not_serve_is_no
     connector = DuckDBCodeHostConnector(source_type)
     state = _state(source_type, connector)
     schedules = SimpleNamespace(
-        name="schedules", kind="table", parameters=(), returns=_row("id", "employee")
+        name="schedules",
+        kind="table",
+        parameters=(),
+        returns=_row("id", "employee"),
+        relation=None,
     )
     connector.dev_source("api-src").prepared.manifest.exports.append(schedules)
     table = _table(
@@ -454,7 +460,9 @@ def test_a_builtins_table_whose_row_holds_every_registered_column_is_attached(so
     ``pet_name``) is the same column of the sidecar's catalog, which names it in sql form."""
     connector = DuckDBCodeHostConnector(source_type)
     state = _state(source_type, connector)
-    pets = SimpleNamespace(name="pets", kind="table", parameters=(), returns=_row("id", "petName"))
+    pets = SimpleNamespace(
+        name="pets", kind="table", parameters=(), returns=_row("id", "petName"), relation=None
+    )
     connector.dev_source("api-src").prepared.manifest.exports.append(pets)
     table = _table(
         source_type,

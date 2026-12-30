@@ -1113,6 +1113,7 @@ export function RegisterTableForm({
           action={
             productsMode ? (
               <Button
+                data-changes="true"
                 onClick={() => void registerProducts()}
                 loading={registeringProducts}
                 disabled={!confirmable(productsPreview)}
@@ -1122,6 +1123,7 @@ export function RegisterTableForm({
               </Button>
             ) : authored ? (
               <Button
+                data-changes="true"
                 onClick={() => void handleSubmit()}
                 loading={defined?.saving}
                 data-testid="register-table-submit"
@@ -1130,6 +1132,7 @@ export function RegisterTableForm({
               </Button>
             ) : combine.combining ? (
               <Button
+                data-changes="true"
                 onClick={registerCombined}
                 loading={manyTables.registering}
                 disabled={!combine.registrable}
@@ -1139,6 +1142,7 @@ export function RegisterTableForm({
               </Button>
             ) : (
               <Button
+                data-changes="true"
                 onClick={registerTicked}
                 loading={manyTables.registering}
                 // Nothing ticked is nothing to register, and the label says so ("Register 0 tables").

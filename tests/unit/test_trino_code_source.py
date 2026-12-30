@@ -44,7 +44,7 @@ COLUMNS = [
 
 def _config() -> dict:
     found = tc.coordinator("trino.example", 8080, "lake/sales", "reader", "${secret:trino}")
-    return tc.configuration(found, tc.tables_of(COLUMNS))
+    return tc.configuration(found, tc.tables_of(COLUMNS, found.schema))
 
 
 def _context(**given) -> dict:
@@ -101,9 +101,59 @@ def test_the_tables_come_from_information_schema():
     assert "\"table_schema\" = 'sales'" in tc.columns_statement(named)
 
 
-def test_a_table_name_in_two_schemas_is_refused_by_name():
-    with pytest.raises(tc.ConfigRefused, match="orders are in more than one schema"):
-        tc.tables_of([("a", "orders", "id", "bigint"), ("b", "orders", "id", "bigint")])
+#: A catalog whose two schemas each hold an ``orders`` of their own columns (a tpch catalog's
+#: ``tiny.nation`` and ``sf1.nation``): REQ-2486 (4), a source naming only its catalog.
+TWO_SCHEMAS = [
+    ("a", "orders", "id", "bigint"),
+    ("a", "orders", "label", "varchar"),
+    ("b", "orders", "id", "bigint"),
+    ("b", "orders", "placed", "date"),
+]
+
+
+def _catalog_only() -> dict:
+    found = tc.coordinator("trino.example", 8080, "lake", "reader", "")
+    return tc.configuration(found, tc.tables_of(TWO_SCHEMAS, found.schema))
+
+
+def test_a_table_name_in_two_schemas_is_two_tables_each_of_its_own_columns():
+    tables = tc.tables_of(TWO_SCHEMAS, None)
+    assert list(tables) == ["a.orders", "b.orders"]
+    assert [c["name"] for c in tables["a.orders"]["columns"]] == ["id", "label"]
+    assert [c["name"] for c in tables["b.orders"]["columns"]] == ["id", "placed"]
+    assert (tables["b.orders"]["schema"], tables["b.orders"]["table"]) == ("b", "orders")
+
+
+def test_each_schema_s_table_is_read_from_its_own_schema():
+    config = _catalog_only()
+    context = {"filters": [], "order_by": [], "limit": None, "columns": ["id"]}
+    a = sqlglot.parse_one(tc.compiled_read(config, "a.orders", context), read="trino")
+    b = sqlglot.parse_one(tc.compiled_read(config, "b.orders", context), read="trino")
+    assert a.find(sqlglot.exp.Table).sql("trino") == '"lake"."a"."orders"'
+    assert b.find(sqlglot.exp.Table).sql("trino") == '"lake"."b"."orders"'
+
+
+def test_a_catalog_only_source_binds_each_table_to_its_schema_s_relation(tmp_path):
+    from provisa.codesource.names import name_tables
+    from provisa.codesource.table import table_export
+
+    tc.write_code(tmp_path, _catalog_only())
+    manifest = tc.TrinoCode.load(tmp_path).manifest()
+    assert {e.name: e.relation for e in manifest.exports} == {
+        "a.orders": ("a", "orders"),
+        "b.orders": ("b", "orders"),
+    }
+    names = name_tables(manifest)
+    assert [c["name"] for c in names["b.orders"]["columns"]] == ["id", "placed"]
+    registered = {"source_id": "t", "schema_name": "b", "table_name": "orders"}
+    assert table_export(manifest, registered).name == "b.orders"
+    assert table_export(manifest, {**registered, "schema_name": "c"}) is None
+
+
+def test_a_source_naming_its_schema_binds_no_table(tmp_path):
+    tc.write_code(tmp_path, _config())
+    manifest = tc.TrinoCode.load(tmp_path).manifest()
+    assert [(e.name, e.relation) for e in manifest.exports] == [("orders", None)]
 
 
 def test_the_code_declares_each_table_typed_as_trino_types_its_columns(tmp_path):

@@ -114,13 +114,13 @@ async def test_a_table_listed_from_the_spec_drifts_only_when_the_spec_changes(pa
     key = ("api", "default", "find_pets_by_status", "id")
     spec = _spec("findPetsByStatus")
     _load(parses.state, spec)
-    drifts, recorded = await column_drift.found([table], listing, {}, {})
+    drifts, recorded = await column_drift.found([table], listing, {}, {}, {"api": "openapi"})
     assert drifts == {} and set(recorded) == {key}
-    assert await column_drift.found([table], listing, {}, recorded) == ({}, {})
+    assert await column_drift.found([table], listing, {}, recorded, {"api": "openapi"}) == ({}, {})
     changed = _spec("findPetsByStatus")
     answer = changed["paths"]["/findPetsByStatus"]["get"]["responses"]["200"]
     items = answer["content"]["application/json"]["schema"]["items"]
     items["properties"]["id"] = {"type": "string"}
     _load(parses.state, changed)
-    drifts, _first = await column_drift.found([table], listing, {}, recorded)
+    drifts, _first = await column_drift.found([table], listing, {}, recorded, {"api": "openapi"})
     assert set(drifts) == {key}

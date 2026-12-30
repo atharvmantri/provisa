@@ -50,9 +50,7 @@ def _endpoint(query: str = CYPHER, typed=TYPED, table: str = "people"):
 
 
 def _config(query: str = CYPHER, typed=TYPED) -> dict:
-    return nc.configuration(
-        "neo", "http://h:7474/db/graph/tx/commit", None, [_endpoint(query, typed)]
-    )
+    return nc.configured("neo", "http://h:7474/db/graph/tx/commit", None, [_endpoint(query, typed)])
 
 
 def _read(config: dict | None = None, **context):
@@ -87,6 +85,98 @@ def test_neo4j_is_a_built_in_read_live_only_by_choice():
 # -- the code -----------------------------------------------------------------------------------
 
 
+def _row(**given) -> dict:
+    """The source's ``sources`` row, asking to be read live."""
+    return {
+        "host": "h",
+        "port": 7474,
+        "database": "graph",
+        "base_url": None,
+        "username": "",
+        "password_ref": "",
+        "federation_hints": {"reach": "scan"},
+        **given,
+    }
+
+
+def _table(name: str = "people", source_id: str = "neo", **given) -> dict:
+    kinds = {"name": "varchar(80)", "age": "bigint", "score": "double", "born": "date"}
+    columns = [{"column_name": n, "data_type": t} for n, t in kinds.items()]
+    held = {"source_id": source_id, "table_name": name, "query_template": CYPHER}
+    return {**held, "columns": columns, **given}
+
+
+def test_the_code_is_written_from_the_row_and_its_registered_tables():
+    tables = [_table(), _table("elsewhere", source_id="other")]
+    assert nc.configuration("neo", _row(), tables) == (_config(), {}, {})
+
+
+def test_a_table_the_code_cannot_serve_leaves_the_others_served():
+    odd = _table("odd", columns=[{"column_name": "x", "data_type": "uuid"}])
+    tables = [_table(), odd, _table("twice"), _table("twice"), _table("none", query_template=None)]
+    config, _, refused = nc.configuration("neo", _row(), tables)
+    assert list(config["tables"]) == ["people"]
+    assert set(refused) == {"odd", "twice", "none"}
+
+
+def test_the_address_is_the_one_the_api_caller_calls(monkeypatch):
+    """REQ-295: https where ``use_https`` says so, ``base_url`` verbatim, references resolved."""
+
+    def url(**given) -> str:
+        return nc.configuration("neo", _row(**given), [])[0]["url"]
+
+    https = {"reach": "scan", "use_https": "true"}
+    assert url(federation_hints=https) == "https://h:7474/db/graph/tx/commit"
+    monkeypatch.setenv("GRAPH_ADDRESS", "https://graph.example/")
+    assert url(base_url="${env:GRAPH_ADDRESS}") == "https://graph.example/db/graph/tx/commit"
+
+
+def test_a_username_given_as_a_reference_is_read_from_its_declared_secret():
+    """REQ-295: each part of the login is as entered, resolved at each call."""
+    row = _row(username="${env:GRAPH_USER}", password_ref="${secret:neo}")
+    config, secrets, _ = nc.configuration("neo", row, [])
+    assert config["auth"] == {
+        "type": "basic",
+        "username": {"$secret": "username"},
+        "password": {"$secret": "credential"},
+    }
+    assert secrets == {"credential": "${secret:neo}", "username": "${env:GRAPH_USER}"}
+
+
+@pytest.mark.parametrize(
+    ("hints", "refused"), [({"reach": "scan"}, True), ({}, False)], ids=["live", "copy"]
+)
+async def test_a_save_writes_no_code_and_refuses_a_typed_password_only_when_live(
+    monkeypatch, hints, refused
+):
+    from types import SimpleNamespace
+
+    from provisa.api import app
+    from provisa.api.admin._code_source_registration import record_code
+    from provisa.codesource import builtin
+    from provisa.federation.engine import build_duckdb_engine
+
+    engine = SimpleNamespace(engine=build_duckdb_engine())
+    monkeypatch.setattr(app.state, "federation_engine", engine, raising=False)
+
+    async def saved(password: str):
+        mapping: dict = {}
+        row = _row(username="neo", password_ref=password, federation_hints=hints)
+        reached = builtin.reached_of("neo4j", row)
+        said = await record_code("neo", "neo4j", mapping, None, base_url=None, reached=reached)
+        assert mapping == {}  # its code is written from its tables at the schema build
+        return said
+
+    assert await saved("${secret:neo}") is None
+    said = await saved("typed-value")
+    if refused:
+        assert said is not None and not said.success
+        assert said.code == "codesource.credential_not_reference"
+        assert "typed-value" not in said.message
+    else:
+        assert said is None
+
+
 def test_the_tables_are_the_registered_cypher_and_columns():
     config = _config()
     assert config["tables"] == {
@@ -98,7 +188,7 @@ def test_the_tables_are_the_registered_cypher_and_columns():
 
 
 def test_the_code_declares_each_table_with_its_columns_typed(tmp_path):
-    nc.write_code(tmp_path, "neo", _config())
+    nc.write_code(tmp_path, _config())
     code = nc.Neo4jCode.load(tmp_path)
     export = code.manifest().export("people")
     assert export.takes is not None
@@ -115,9 +205,10 @@ def test_the_code_declares_each_table_with_its_columns_typed(tmp_path):
 
 def test_a_password_is_written_as_its_declared_secret(tmp_path):
     auth = {"type": "basic", "username": "neo", "password": "${secret:neo}"}
-    config = {**_config(), "auth": auth}
-    assert nc.declared_secrets("neo", auth) == {"credential": "${secret:neo}"}
-    nc.write_code(tmp_path, "neo", config)
+    row = _row(username="neo", password_ref="${secret:neo}")
+    config, secrets, _ = nc.configuration("neo", row, [])
+    assert nc.declared_secrets("neo", auth) == secrets == {"credential": "${secret:neo}"}
+    nc.write_code(tmp_path, config)
     written = json.loads((tmp_path / nc.CONFIG_FILE).read_text())
     assert written["auth"] == {
         "type": "basic",
@@ -300,7 +391,7 @@ def test_a_read_with_no_context_is_refused():
 def test_the_worker_is_given_the_statement_its_parameters_and_a_mark(tmp_path):
     from provisa.neo4j.stop import MARK
 
-    nc.write_code(tmp_path, "neo", _config())
+    nc.write_code(tmp_path, _config())
     code = nc.Neo4jCode.load(tmp_path)
     given = {
         "filters": [{"column": "age", "op": "eq", "value": 3}],

@@ -29,6 +29,7 @@ from provisa.api_source.caller import answer_rows, call_api
 from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.codesource import services
 from provisa.codesource import worker as w
+from provisa.core.auth_models import ApiAuthBasic
 from provisa.neo4j import code_source as nc
 from provisa.neo4j.source import Neo4jSourceConfig, build_endpoint
 from provisa.neo4j.stop import MARK
@@ -197,6 +198,34 @@ def test_the_password_is_read_from_its_declared_secret(read):
         read(served, auth=auth).all_rows("people")
     sent = served.requests[0][1]["authorization"]
     assert sent == "Basic " + base64.b64encode(b"neo:s3cret").decode()
+
+
+def test_a_username_given_as_a_reference_is_read_from_its_declared_secret(read, monkeypatch):
+    monkeypatch.setenv("GRAPH_USER", "ada")
+    auth = {"type": "basic", "username": "${env:GRAPH_USER}", "password": "${secret:neo}"}
+    with neo4j_server() as served:
+        served.answer = lambda sent: answered(NAMES, [])
+        read(served, auth=auth).all_rows("people")
+    sent = served.requests[0][1]["authorization"]
+    assert sent == "Basic " + base64.b64encode(b"ada:s3cret").decode()
+
+
+@pytest.mark.parametrize("login", [True, False], ids=["wrong", "none"])
+def test_a_login_neo4j_does_not_take_is_told_as_the_api_caller_tells_it(read, login):
+    """REQ-295: in words naming the source, never the address or a part of the login."""
+    from provisa.neo4j.refusal import Neo4jLoginRefused
+
+    auth = {"type": "basic", "username": "neo", "password": "${secret:neo}"} if login else None
+    given = ApiAuthBasic(username="neo", password="s3cret") if login else None
+    with neo4j_server() as served:
+        served.answer = lambda sent: (401, {"errors": [{"code": "Neo.ClientError.Security"}]})
+        with pytest.raises(w.CodeFailed) as failed:
+            read(served, auth=auth).all_rows("people")
+        with pytest.raises(Neo4jLoginRefused) as python_failed:
+            asyncio.run(call_api(_endpoint(), {}, served.url, given))
+    assert str(python_failed.value) in str(failed.value)
+    for hidden in (served.url, "127.0.0.1", "s3cret"):
+        assert hidden not in str(failed.value)
 
 
 def test_a_failed_statement_is_told_as_the_api_caller_tells_it(read):

@@ -61,7 +61,7 @@ import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from provisa.core.column_lineage import hubs_read
 from provisa.core.schema_org import (
@@ -80,6 +80,7 @@ from provisa.compiler.sql_types import is_integer_type, is_value_kind_type
 from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
+from provisa.core.repositories.computed_column import ComputedRead, computed_reads
 from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.core.parameters import parameter_name
 from provisa.entities.model import (
@@ -207,7 +208,10 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
       its own tables). On a reference table its own Class term's groundings (its key, its name)
       are the entity's too.
 
-    A grounding of a term of another entity's closure is that entity's, never this one's."""
+    A grounding of a term of another entity's closure is that entity's, never this one's. A table
+    read from the hub of this entity, or of a kind of it, is neither kind of table, whatever its
+    class term is: golden records adopted under the entity's own name are of its Class (REQ-2141),
+    and are built from its sources (:func:`_own_hub_terms`)."""
     closure = set(await kind_of_closure(conn, term_id))
     others = await _other_entity_terms(conn, term_id) - closure
     classes = {
@@ -220,6 +224,7 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     }
     class_terms = {c for c in classes.values() if c is not None}
     own = {t for t, c in classes.items() if c in closure}
+    own -= await _built_from(conn, own, closure)
     refs = (
         await conn.execute_core(
             select(
@@ -259,11 +264,13 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     # groundings (each traced for the hubs it reads, term_groundings), which a start paid for
     # every entity declared.
     if not key_spaces:
+        related -= await _built_from(conn, related, closure)
         return on_own + await _groundings_on(conn, pairs, related)
     rows = await _groundings_on(conn, pairs, reference)
     related |= {
         g["table_id"] for g in rows if g["role"] == "identifier" and g["key_space"] in key_spaces
     }
+    related -= await _built_from(conn, related, closure)
     return on_own + [g for g in rows if g["table_id"] in related]
 
 
@@ -365,14 +372,39 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     # REQ-2281 (amended 2026-12-16): a library table holds no instances: its columns are no
     # grounding any entity reads or lists.
     library = await library_tables(conn, sorted({r.table_id for r in rows}))
+    computed = await computed_reads(conn, {r.table_id for r in rows})
     own_hub = await _own_hub_terms(conn, {r.table_id for r in rows})
     return [
-        _with_text_array(_withdrawn_unconfirmed(_without_retired_role(dict(r._mapping))))
+        _with_text_array(
+            _withdrawn_unconfirmed(
+                _without_retired_role(
+                    _as_computed(dict(r._mapping), computed.get((r.table_id, r.column_name)))
+                )
+            )
+        )
         for r in rows
         if r.table_id not in needing
         and r.table_id not in library
         and r.term_id not in own_hub.get(r.table_id, set())
     ]
+
+
+def _as_computed(row: dict, computed: "ComputedRead | None") -> dict:
+    """``row`` with ``formula``: for a computed column (REQ-2378) its expression over its table's
+    stored columns, which a build reads its value by, and the type of that value; None for a
+    stored column."""
+    if computed is None:
+        return {**row, "formula": None}
+    return {
+        **row,
+        "data_type": computed.data_type,
+        "formula": computed.expression,
+    }
+
+
+async def _built_from(conn: "Connection", table_ids: "set[int]", closure: "set[int]") -> set[int]:
+    """Those of ``table_ids`` that read the hub of an entity whose term is in ``closure``."""
+    return {t for t, terms in (await _own_hub_terms(conn, table_ids)).items() if terms & closure}
 
 
 async def _own_hub_terms(conn: "Connection", table_ids: "set[int]") -> dict[int, set[int]]:
@@ -632,6 +664,7 @@ def suggest(
     prose: bool = False,
     key_rank: int | None = None,
     key: bool = False,
+    attribute: bool = False,
 ) -> dict[str, Any] | None:
     """The role suggested for grounding ``row`` (a :func:`term_groundings` row) whose column a
     steward classified as identifier kind ``kind`` (None: none; for an integer column, only a
@@ -651,7 +684,9 @@ def suggest(
     column -- one typed as date, time, timestamp, interval, numeric, decimal, float, double, real
     or money, or whose name reads as a value-kind suffix (*_at, *_on, *_date, *_time, amount,
     count, quantity, total, price) -- is suggested nothing, never a name (REQ-2281 amended
-    2026-12-05)."""
+    2026-12-05). A text column the entity's Classes hold as an attribute (``attribute``) is
+    suggested a name only where its name says so: Attribute is its default (REQ-2281 amended
+    2026-12-27)."""
     if prose:
         return None
     data_type = row.get("data_type")
@@ -671,7 +706,7 @@ def suggest(
     # REQ-2281 (amended 2026-12-05): a value-kind data type is never a name.
     if is_value_kind_type(data_type):
         return None
-    if is_text(data_type):
+    if is_text(data_type) and (by_name == "name" or not attribute):
         return {"role": "name", "key_space": None}
     return None
 
@@ -699,7 +734,11 @@ async def table_keys(conn: "Connection", table_ids: list[int]) -> dict[int, tupl
     return {t: tuple(sorted(await _table_key(conn, t))) for t in table_ids}
 
 
-async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
+async def with_suggestions(
+    conn: "Connection", rows: list[dict], attributes: "set[tuple[int, str]] | None" = None
+) -> list[dict]:
+    """``rows`` with each one's suggested role. ``attributes`` are the columns the listed entity's
+    Classes hold as attributes (:func:`attribute_columns`), whose default is Attribute."""
     table_ids = sorted({r["table_id"] for r in rows})
     kinds = await accepted_kinds(conn, table_ids)
     numeric = await numeric_kinds(conn)
@@ -725,6 +764,7 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
                 prose=(r["table_id"], r["column_name"]) in prose,
                 key_rank=_rank_of(inferred[r["table_id"]], r["column_name"]),
                 key=r["column_name"] in keys[r["table_id"]],
+                attribute=(r["table_id"], r["column_name"]) in (attributes or ()),
             ),
         }
         for r in rows
@@ -955,6 +995,23 @@ async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     ]
 
 
+def canonical_roles(kind: str) -> tuple[str, ...]:
+    """The roles a canonical source of an entity of ``kind`` holds (REQ-2281): its authoritative
+    key for a keyed one, a name or an identifier for a resolved one."""
+    return (KEY_ROLE,) if kind == "keyed" else ("name", "identifier")
+
+
+async def canonical_columns(conn: "Connection", term_id: int, kind: str) -> set[tuple[int, str]]:
+    """The ``(table_id, column_name)`` that can be canonical sources of the entity of ``term_id``
+    now: each confirmed in one of :func:`canonical_roles`."""
+    roles = canonical_roles(kind)
+    return {
+        (g["table_id"], g["column_name"])
+        for g in await _confirmed(conn, term_id)
+        if g["role"] in roles
+    }
+
+
 @once
 async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
     """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the ``(table_id, column_name)`` of
@@ -986,22 +1043,22 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     Classes' tables (amended 2026-12-03, LOOKUP IS A KIND), of the column referencing it and with
     ``lookup`` set (:func:`provisa.entities.lookups.lookup_attributes`). A column that is one of the entity's own groundings (:func:`_confirmed`) is
     not also its attribute (amended 2026-12-07), nor is one a person set Not a source
-    (:func:`withdrawn_columns`, amended 2026-12-08)."""
+    (:func:`withdrawn_columns`, amended 2026-12-08), nor one of a table built from the entity's own
+    hub, such as its adopted golden records (:func:`_built_from`)."""
     from provisa.core.class_attributes import class_attribute_columns
 
     out: list[dict] = []
     held: set[tuple[int, str]] = {
         (g["table_id"], g["column_name"]) for g in await _confirmed(conn, term_id)
     } | await withdrawn_columns(conn, term_id)
-    found = [
-        (t, a)
-        for t in await kind_of_closure(conn, term_id)
-        for a in await class_attribute_columns(conn, t)
-    ]
+    closure = await kind_of_closure(conn, term_id)
+    found = [(t, a) for t in closure for a in await class_attribute_columns(conn, t)]
+    tables = {a.table_id for _, a in found}
     # REQ-2281 (amended 2026-12-08, 2026-12-09): no attribute comes from a parameterized table.
-    needing = await parameterized_tables(conn, sorted({a.table_id for _, a in found}))
+    left_out = set(await parameterized_tables(conn, sorted(tables)))
+    left_out |= await _built_from(conn, tables, set(closure))
     for t, a in found:
-        if a.table_id in needing or (a.table_id, a.column_name) in held:
+        if a.table_id in left_out or (a.table_id, a.column_name) in held:
             continue
         held.add((a.table_id, a.column_name))
         out.append(
@@ -1021,18 +1078,23 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
 
 async def _lookup_attributes(conn: "Connection", term_id: int) -> list[dict]:
     """The attributes lookup relationships feed the entity of ``term_id``, less those through a
-    column a person set Not a source or of a parameterized table."""
+    column a person set Not a source or of a parameterized table, and those joined to a table built
+    from the entity's own hub (:func:`_built_from`)."""
     from provisa.entities.lookups import lookup_attributes
 
+    closure = await kind_of_closure(conn, term_id)
     defined = (
         await conn.execute_core(
             select(registered_tables.c.id, registered_tables.c.class_term_id).where(
-                registered_tables.c.class_term_id.in_(await kind_of_closure(conn, term_id)),
+                registered_tables.c.class_term_id.in_(closure),
                 registered_tables.c.retired.is_(False),
             )
         )
     ).fetchall()
-    found = await lookup_attributes(conn, {r.id: r.class_term_id for r in defined})
+    built = await _built_from(conn, {r.id for r in defined}, set(closure))
+    found = await lookup_attributes(
+        conn, {r.id: r.class_term_id for r in defined if r.id not in built}
+    )
     withdrawn = await withdrawn_columns(conn, term_id)
     needing = await parameterized_tables(conn, sorted({a["table_id"] for a in found}))
     return [
@@ -1075,6 +1137,7 @@ async def _attribute_sources(
             "survivorship": chosen.get(a["attribute"], DEFAULT_ATTRIBUTE_SURVIVORSHIP),
             "separator": None,
             "text_array": False,
+            "formula": None,
         }
         for a in attributes
     ]
@@ -1150,6 +1213,7 @@ async def _identity_sources(conn: "Connection", closure: set[int], held: set[int
                 "survivorship": None,
                 "separator": None,
                 "text_array": False,
+                "formula": None,
             }
         )
     return out
@@ -1229,6 +1293,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "separator": g["separator"],
                     "text_array": g["text_array"],
                     "lookup": g["lookup"] if g["role"] == ATTRIBUTE_ROLE else None,
+                    # REQ-2378: the expression a computed column is read by, else None.
+                    "formula": g["formula"],
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
                     "suggested": suggested.get(g["table_id"], ()),
@@ -1341,12 +1407,34 @@ def check_role(role: str, key_space: str | None, separator: str | None = None) -
         )
 
 
-async def _refuse_kind_without_rules(conn: "Connection", term_id: int, kind: str) -> None:
+async def _give_kind_rules(
+    conn: "Connection", term_id: int, kind: str, stated: "list[str] | None"
+) -> None:
+    """REQ-2281 (amended 2026-12-27, ONE COLUMN'S RULES REACH EACH ENTITY IT FEEDS): each entity
+    the term feeds that has no rules for identifiers of ``kind`` takes the ones ``stated`` with the
+    role, else the ones the other entities it feeds hold, when those agree. An entity's own rules
+    are never changed. An entity left with none is refused by name."""
     from provisa.entities import store
 
-    for name in await entities_fed_by_term(conn, term_id):
-        entity = await store.entity_for_build(conn, name)
-        entity.rules_for("identifier", kind)  # refuses a kind the entity has no rules for
+    fed = [await store.entity_for_build(conn, n) for n in await entities_fed_by_term(conn, term_id)]
+    held = {e.identifier_rules[kind] for e in fed if kind in e.identifier_rules}
+    rules = stated if stated is not None else list(held.pop()) if len(held) == 1 else None
+    for entity in fed:
+        if entity.identifier_kind_rules(kind) is not None:
+            continue
+        if rules is None:
+            entity.rules_for("identifier", kind)  # refuses a kind the entity has no rules for
+        row = await store.get_entity(conn, entity.name)
+        assert row is not None  # entity_for_build refuses an entity that does not exist
+        normalization = row["normalization"]
+        await store.update_entity(
+            conn,
+            entity.name,
+            normalization={
+                **normalization,
+                "identifier": {**(normalization.get("identifier") or {}), kind: rules},
+            },
+        )
 
 
 async def confirm_role(
@@ -1357,12 +1445,14 @@ async def confirm_role(
     role: str,
     key_space: str | None,
     separator: str | None = None,
+    rules: "list[str] | None" = None,
     by: str | None,
 ) -> int:
     """Confirm the role of the column's grounding. Refused by name when the column is grounded to
     no term, is a foreign key of an entity the term feeds (:func:`foreign_keys`), or does not take
     the role by its type (:func:`refuse_by_type`), or an identifier's kind has no rules in an
-    entity the term feeds. Returns the term the column grounds."""
+    entity the term feeds, neither its own nor ``rules``, the ones stated with the role
+    (:func:`_give_kind_rules`). Returns the term the column grounds."""
     term_id = await _grounded_term(conn, table_id, column_name)
     if term_id is None:
         raise EntityRefused(
@@ -1382,7 +1472,7 @@ async def confirm_role(
         await refuse_prose(conn, table_id, column_name, role)
     if role == "identifier":
         assert key_space is not None
-        await _refuse_kind_without_rules(conn, term_id, key_space)
+        await _give_kind_rules(conn, term_id, key_space, rules)
     if role == KEY_ROLE:
         await _refuse_key_for_entities(conn, table_id, column_name, term_id)
     await refuse_last_role_change(conn, table_id, column_name, term_id, new_role=role)
@@ -1584,7 +1674,8 @@ async def remove_role(
     REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded as a withdrawn
     grounding (:data:`WITHDRAWN_ROLE`) replacing any confirmed role, not as the absence of one, so
     the column is never the entity's attribute and never feeds its build, even on a table of its
-    Class, until a role is confirmed again (:func:`confirm_role` replaces it). False when the
+    Class, until a role is confirmed again (:func:`confirm_role` replaces it) or Attribute is
+    chosen (:func:`keep_as_attribute` removes it). False when the
     column is grounded to no term: there is nothing to withdraw."""
     term_id = await _grounded_term(conn, table_id, column_name)
     if term_id is None:
@@ -1615,6 +1706,87 @@ async def remove_role(
         ],
     )
     return True
+
+
+async def attribute_columns(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
+    """REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE): the ``(table_id, column_name)`` of
+    each column the Classes of ``term_id``'s kind-of closure hold as an attribute: what a column
+    is until a person confirms a role for it or leaves it out."""
+    from provisa.core.class_attributes import class_attribute_columns
+
+    return {
+        (a.table_id, a.column_name)
+        for t in await kind_of_closure(conn, term_id)
+        for a in await class_attribute_columns(conn, t)
+    }
+
+
+def chooses_attribute(role: str, key_space: str | None, separator: str | None) -> bool:
+    """Whether a role payload is the choice Attribute, which takes no key space or separator."""
+    return role == ATTRIBUTE_ROLE and key_space is None and separator is None
+
+
+async def keep_as_attribute(conn: "Connection", table_id: int, column_name: str) -> int:
+    """REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE): make the column an attribute again:
+    whatever a person decided about it (a role, or left out) is removed, so its value is kept by
+    each entity its table's Class feeds and it matches nothing. Refused by name for a column its
+    table's Class holds as no attribute (a key, an identifier, a foreign identifier, or a table no
+    Class grounds), and for an entity's last name or identifier. Returns the term the column
+    grounds."""
+    term_id = await _grounded_term(conn, table_id, column_name)
+    if term_id is None:
+        raise EntityRefused(
+            f"Column {column_name!r} of table {table_id} is grounded to no term",
+            "entity.not_grounded",
+            tableId=table_id,
+            column=column_name,
+        )
+    class_term_id = (
+        await conn.execute_core(
+            select(registered_tables.c.class_term_id).where(registered_tables.c.id == table_id)
+        )
+    ).scalar_one()
+    if class_term_id is None or (table_id, column_name) not in await attribute_columns(
+        conn, class_term_id
+    ):
+        check_role(ATTRIBUTE_ROLE, None)
+    await refuse_parameterized(conn, table_id, column_name)
+    await refuse_library_table(conn, table_id, column_name)
+    await refuse_last_role_change(conn, table_id, column_name, term_id, new_role=None)
+    await conn.execute_core(
+        delete(entity_groundings).where(
+            (entity_groundings.c.table_id == table_id)
+            & (entity_groundings.c.column_name == column_name)
+        )
+    )
+    return term_id
+
+
+async def choose_role(
+    conn: "Connection",
+    table_id: int,
+    column_name: str,
+    *,
+    role: str,
+    key_space: str | None,
+    separator: str | None = None,
+    rules: "list[str] | None" = None,
+    by: str | None,
+) -> int:
+    """What a person chooses for a column: Attribute (:func:`keep_as_attribute`), or a role
+    confirmed (:func:`confirm_role`). Returns the term the column grounds."""
+    if chooses_attribute(role, key_space, separator):
+        return await keep_as_attribute(conn, table_id, column_name)
+    return await confirm_role(
+        conn,
+        table_id,
+        column_name,
+        role=role,
+        key_space=key_space,
+        separator=separator,
+        rules=rules,
+        by=by,
+    )
 
 
 async def move_grounding(
@@ -1652,7 +1824,10 @@ async def _data_type(conn: "Connection", table_id: int, column_name: str) -> str
             )
         )
     ).fetchone()
-    return None if row is None else row.data_type
+    if row is not None:
+        return row.data_type
+    computed = (await computed_reads(conn, {table_id})).get((table_id, column_name))  # REQ-2378
+    return None if computed is None else computed.data_type
 
 
 async def _is_table_key(conn: "Connection", table_id: int, column_name: str) -> bool:
@@ -1787,7 +1962,11 @@ async def refuse_alias_type(
             )
         )
     ).fetchone()
-    column = {} if row is None else dict(row._mapping)
+    column = (
+        {"data_type": await _data_type(conn, table_id, column_name)}  # REQ-2378: a computed one
+        if row is None
+        else dict(row._mapping)
+    )
     if is_text_array(column):
         if separator is not None:
             raise EntityRefused(
@@ -2009,6 +2188,15 @@ async def refuse_key_on_resolved(conn: "Connection", term_id: int) -> None:
         )
 
 
+async def holds_found_names(conn: "Connection", name: str) -> bool:
+    """REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): whether the names found in text of a type
+    are rows of entity ``name``: they are a source of it, so it needs no grounding."""
+    held = (
+        await conn.execute_core(select(entities.c.text_type).where(entities.c.name == name))
+    ).scalar()
+    return held is not None
+
+
 async def refuse_last_role_change(
     conn: "Connection", table_id: int, column_name: str, term_id: int, *, new_role: str | None
 ) -> None:
@@ -2032,6 +2220,8 @@ async def refuse_last_role_change(
             )
         return
     if new_role in MATCHED_ROLES:
+        return
+    if await holds_found_names(conn, entity):
         return
     matched = await _matched(conn, term_id)
     if [(g["table_id"], g["column_name"]) for g in matched] != [(table_id, column_name)]:

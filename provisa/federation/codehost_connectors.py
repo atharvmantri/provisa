@@ -435,6 +435,11 @@ class PgCodeHostConnector(CodeHost, Connector):
             "server_ddl_for_copy": server_ddl,
             "server": server,
             "remote_schema": schema,
+            # Its foreign tables are never ANALYZEd: postgres_fdw's ANALYZE asks the host
+            # pg_relation_size, a storage function it does not answer (the integration run:
+            # "Scalar Function with name pg_relation_size does not exist"), and would read the
+            # live remote whole to sample it.
+            "never_analyzed": True,
         }
 
 

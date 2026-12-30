@@ -92,6 +92,7 @@
       "failed": "失败",
       "unfinished": "未完成"
     },
+    "commandResult": "命令结果：{{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly 可以替您筛选和排序这些结果。",
@@ -110,6 +111,16 @@
     "editResend": "编辑并重新发送",
     "openInEditor": "在 {{language}} 编辑器中打开",
     "openQuery": "在其编辑器中打开查询",
-    "insertAtCursor": "在光标处插入"
+    "insertAtCursor": "在光标处插入",
+    "followUp": {
+      "label": "后续步骤",
+      "chart": "绘制图表",
+      "applyAll": "应用到全部数据",
+      "saveView": "保存为视图",
+      "run": "运行",
+      "explain": "解释",
+      "fix": "修复",
+      "dismiss": "隐藏建议"
+    }
   }
 }

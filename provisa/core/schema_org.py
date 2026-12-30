@@ -305,6 +305,7 @@ registered_tables = Table(
     Column("landing_filter", Text),
     # REQ-2224: what a read does with nothing landed (provisa.core.models.Table.read_wait).
     Column("read_wait", Integer),
+    Column("freshness_gate", Boolean),  # REQ-860: NULL = inherit source
     Column("gql_naming_convention", Text),
     Column("watermark_column", Text),
     Column("change_signal", Text),  # REQ-929: override source change signal; NULL = inherit
@@ -339,6 +340,9 @@ registered_tables = Table(
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
     Column("class_term_derived", Boolean, nullable=False, server_default=false()),
+    # REQ-2141 (A SQL ALIAS IS NO CLASS): the business name the table had before its alias was first
+    # edited, which names its Class; NULL = never edited, so its business name does (schema.sql).
+    Column("class_name", Text),
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a person took technical off this table of
     # a technical domain, bringing it back into the ontology; the removal sticks (schema.sql).
     Column("technical_removed", Boolean, nullable=False, server_default=false()),
@@ -614,6 +618,10 @@ agents = Table(
         server_default='[{"name": "answer", "does": "model"}]',
     ),
     Column("views", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2478: what its author declares of it as a command (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-2468: the sites its chat may be embedded in.
+    Column("sites", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
@@ -625,6 +633,42 @@ agent_setting_values = Table(
     Column("agent_name", Text, primary_key=True),
     Column("setting", Text, primary_key=True),
     Column("value", JSON, nullable=False),
+)
+
+# REQ-2471: what a person approved an agent to do without asking, in their own words, and the roles
+# they acted as when they gave it: the most it reaches. See the matching block in schema.sql.
+agent_approvals = Table(
+    "agent_approvals",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("agent_name", Text, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("roles", JSON, nullable=False),
+    Column("given_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2471: what an agent did by itself for a person, and what it asks them while they are away.
+agent_own_actions = Table(
+    "agent_own_actions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("agent_name", Text, nullable=False),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("trigger_id", Text),  # the trigger that started it; NULL in a conversation
+    Column("says", Text, nullable=False),  # what covered it, what it asks, or its closing word
+    # The change made or asked about: a command with its arguments, or a statement.
+    Column("command", Text),
+    Column("arguments", JSON(none_as_null=True)),
+    Column("statement", Text),
+    Column("reads", Text),  # the query of the rows the statement touches
+    # running | succeeded | failed | waiting | dismissed | said
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Column("earlier", JSON(none_as_null=True)),  # the rows as they were, as the person may see them
+    # How the role that read them reads their table: they are shown only to a read that is the same.
+    Column("read_as", Text),
+    Index("agent_own_actions_person", "user_id", "agent_name", "at"),
 )
 
 roles = Table(
@@ -1250,6 +1294,10 @@ entities = Table(
     # have read values from, kept after it stops feeding the entity, so a value of a retired hub
     # row is still judged by the column it came from: [{ref, table_id, column_name}].
     Column("value_sources", JSON, nullable=False, server_default="[]"),
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text whose
+    # names are its rows, and whether its term was created for the type (schema.sql).
+    Column("text_type", Text, unique=True),
+    Column("text_term", Boolean, nullable=False, server_default=false()),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
@@ -1841,6 +1889,31 @@ relationship_candidates = Table(
     ),
 )
 
+# REQ-2495: what a BI source's model proposes beside its relationships (relationship_candidates)
+# and its glossary terms (glossary_term_drafts): a backing table to register, or a metric. The
+# proposal as read is ``payload``; ``unresolved`` says why it cannot be accepted as it stands.
+# ``status``: suggested until a person accepts or rejects it (provisa/discovery/bi_proposals.py).
+bi_proposals = Table(
+    "bi_proposals",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_id", Text, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False),
+    Column("model", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("payload", JSON, nullable=False),
+    Column("unresolved", Text),
+    Column("status", Text, nullable=False, server_default="suggested"),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("source_id", "model", "kind", "name"),
+    CheckConstraint("kind IN ('table', 'metric')", name="bi_proposals_kind_check"),
+    CheckConstraint(
+        "status IN ('suggested', 'accepted', 'rejected')", name="bi_proposals_status_check"
+    ),
+)
+
 # REQ-2221: the connectors this organization offers: the model's ``connectors:`` block, promoted
 # with the model. path and build_command are the CLI's; the server keeps them and acts on neither.
 connectors = Table(
@@ -2067,6 +2140,8 @@ tracked_functions = Table(
     # REQ-1986: whether a source operation that reads rows is also exposed as a parameterized
     # table derived from it; NULL for a function that has no table form.
     Column("exposed_as_table", Boolean),
+    # REQ-2478: what its author declares of it (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 
@@ -2238,6 +2313,8 @@ tracked_webhooks = Table(
     Column("kind", Text, nullable=False, server_default="mutation"),
     # REQ-209, REQ-1924: each call is approved by the approval hook before the webhook is called.
     Column("requires_approval", Boolean, nullable=False, server_default=false()),
+    # REQ-2478: what its author declares of it (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 # REQ-1003, REQ-1004: the org's scheduled triggers. Model rows (REQ-1919): the org schema is the org,
@@ -2264,13 +2341,18 @@ scheduled_triggers = Table(
     # kind "command" (REQ-2054): the registered command it runs, as ``role``.
     Column("command", Text),
     Column("role", Text),
+    # kind "agent" (REQ-2471): the agent it starts, and the person it acts for, under the approval
+    # they gave it in advance.
+    Column("agent", Text),
+    Column("person", Text),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint(
         "(kind = 'sql' AND sql IS NOT NULL AND role IS NOT NULL)"
         " OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))"
-        " OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)",
+        " OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)"
+        " OR (kind = 'agent' AND agent IS NOT NULL AND person IS NOT NULL)",
         name="scheduled_triggers_kind_fields",
     ),
     CheckConstraint(
@@ -2679,6 +2761,16 @@ source_watchers = Table(
     Column("node_id", Text, primary_key=True),
     Column("confirmed", BigInteger, nullable=False),
     Column("checked_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-231: the mark of each table's last write through Provisa, by which every worker of a
+# deployment with no shared Redis finds that the rows it holds hot are from before it
+# (provisa/cache/write_marks.py).
+table_write_marks = Table(
+    "table_write_marks",
+    metadata,
+    Column("table_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("mark", Text, nullable=False),
 )
 
 # REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a Trino
@@ -3245,7 +3337,8 @@ graph_sessions = Table(
 # REQ-2446: STATE, not model -- the write statements that built each principal's graph session, one
 # row each in the order they ran (``id``: they are written under the session's exclusive lock),
 # appended by the statement and deleted when the session ends. ``params``: each parameter the
-# statement names, as the Cypher literal of the value it was run with (``provisa.cypher.script``).
+# statement names, as the Cypher literal of the value it was run with (``provisa.cypher.script``),
+# as JSON. Both encrypted at rest, as query_audit_log's text is (REQ-689).
 # Read and written only by ``provisa.api.graph_session``; never copied to another environment
 # (``env_classes``).
 graph_session_statements = Table(
@@ -3253,8 +3346,8 @@ graph_session_statements = Table(
     metadata,
     Column("id", BigInteger(), primary_key=True, autoincrement=True),
     Column("user_id", Text, nullable=False),
-    Column("statement", Text, nullable=False),
-    Column("params", JSON, nullable=False),
+    Column("statement", LargeBinary, nullable=False),
+    Column("params", LargeBinary, nullable=False),
     Index("idx_graph_session_statements_user", "user_id", "id"),
 )
 
@@ -3345,6 +3438,19 @@ role_llm_usage = Table(
     Column("bucket", DateTime(timezone=True), primary_key=True),  # the bucket's start, UTC
     Column("tokens", BigInteger(), nullable=False, server_default="0"),
     Column("usd", Float, nullable=False, server_default="0"),
+)
+
+
+# REQ-2478: what the calls of each command took together (core.command_hints).
+command_usage = Table(
+    "command_usage",
+    metadata,
+    Column("command", Text, primary_key=True),
+    Column("calls", BigInteger(), nullable=False),
+    Column("seconds", Float, nullable=False),
+    Column("model_calls", BigInteger(), nullable=False),  # those a model was used in
+    Column("priced_calls", BigInteger(), nullable=False),  # those whose cost is known
+    Column("usd", Float, nullable=False),
 )
 
 

@@ -16,13 +16,17 @@ live read runs again on every read, so a source is read live only when it asks t
 (``federation_hints.reach: scan``, :func:`provisa.codesource.languages.served_by_code`); a source
 that does not is a refreshed copy, read by the API caller as before, and has no code.
 
-THE CODE. :func:`write_code` writes the code's configuration (``neo4j_source.json``): the
-transaction endpoint the API caller posts to (``<base_url>/db/<database>/tx/commit``, the address
-as ``neo4j.persist.neo4j_config_from_source`` derives it, a reference in it resolved by the server
-as an OpenAPI source's address is), the credential its ``api_sources`` row holds (none today:
-``build_api_source`` gives none), and the tables: the source's registered ones (its
-``api_endpoints`` rows), each one's Cypher and its columns typed as registered. The code is written
-only from the control plane's rows, so every server sharing it writes the same code.
+THE CODE. :func:`configuration` gives the code's configuration (``neo4j_source.json``), written at
+each schema build where an engine attaches the source (builtin.write_from_tables) from its
+``sources`` row and its registered tables alone, so every server sharing them writes the same code:
+
+- the transaction endpoint the API caller posts to (``<base_url>/db/<database>/tx/commit``), the
+  address as ``neo4j.persist.neo4j_config_from_source`` derives it (``use_https`` included, REQ-295),
+  a reference in it resolved here, in the server;
+- the login the source's row holds (REQ-295), its password -- and its username where that is a
+  reference -- the declared secret it is read from at each call, never its value: a password given
+  as a value is refused by name (:func:`connection`);
+- each table's Cypher and its columns, typed as the API caller's endpoint types them.
 
 THE READS. A read's filters, order, limit and columns (its read context, REQ-2100) are compiled by
 :func:`compiled_read` into the table's Cypher wrapped as a subquery, ``CALL { <cypher> }``, with
@@ -66,6 +70,7 @@ if TYPE_CHECKING:
     from provisa.codesource.manifest import Manifest
     from provisa.codesource.worker import HostCommand
     from provisa.core.auth_models import ApiAuth
+    from provisa.neo4j.source import Neo4jSourceConfig
 
 #: The code's configuration: all a source's code directory holds.
 CONFIG_FILE = "neo4j_source.json"
@@ -73,6 +78,8 @@ CONFIG_FILE = "neo4j_source.json"
 CONFIG_FIELDS = ("source_id", "url", "auth", "tables")
 #: The context keys every read context gives (codehost.residual.read_context).
 CONTEXT_KEYS = ("filters", "order_by", "limit", "columns")
+#: The declared secret a username given as a reference is read from.
+USERNAME_SECRET = "username"
 #: The normalizer of a table its Cypher answers in the transaction API's row format.
 ROW_NORMALIZER = "neo4j_tabular"
 
@@ -89,7 +96,7 @@ class ReadRefused(ValueError):
 
 
 def _auth_dict(auth: ApiAuth | None) -> dict | None:
-    """The credential ``auth`` as the code is written with it: its kind and its parts as held."""
+    """The credential ``auth`` as the source holds it: its kind and its parts as entered."""
     from provisa.core.auth_models import ApiAuthBasic
 
     if auth is None:
@@ -99,16 +106,42 @@ def _auth_dict(auth: ApiAuth | None) -> dict | None:
     raise ConfigRefused(f"a Neo4j source's credential is basic, not {type(auth).__name__}")
 
 
-def _held(auth: dict | None, source: str) -> tuple[dict | None, dict[str, str]]:
-    from provisa.codesource.credentials import held_as_reference
+def _held(auth: dict | None, source_id: str) -> tuple[dict | None, dict[str, str]]:
+    """``auth`` as the code holds it and the ``secrets`` the source's mapping declares for it: the
+    password's reference, and the username's where it is one."""
+    from provisa.codesource.credentials import SECRET_KEY, held_as_reference
+    from provisa.codesource.services import is_reference
+    from provisa.core.secrets import resolve_secrets
 
-    return held_as_reference(auth, None if auth is None else "password", source)
+    source = f"the Neo4j source {source_id!r}"
+    held, secrets = held_as_reference(auth, None if auth is None else "password", source)
+    if held is None:
+        return None, secrets
+    username = held["username"]
+    if is_reference(username):
+        return (
+            {**held, "username": {SECRET_KEY: USERNAME_SECRET}},
+            {**secrets, USERNAME_SECRET: username},
+        )
+    return {**held, "username": resolve_secrets(username)}, secrets
 
 
 def declared_secrets(source_id: str, auth: dict | None) -> dict[str, str]:
-    """REQ-2267: the ``secrets`` the source's mapping declares for its credential, the reference
-    as configured; refused by name when the password is not a reference."""
-    return _held(auth, f"the Neo4j source {source_id!r}")[1]
+    """REQ-2267: the ``secrets`` the source's mapping declares for its login, each reference as
+    configured; refused by name when the password is not a reference."""
+    return _held(auth, source_id)[1]
+
+
+def connection(
+    source_id: str, host: str | None, port: int | None, username: str | None, password: str | None
+) -> dict[str, str]:
+    """The ``secrets`` a source's login declares, refused by name at its save
+    (builtin.SAVE_CHECKED_TYPES) for a password given as a value. Its address is checked as every
+    Neo4j source's is (``core.config_loader``, ``neo4j.source``)."""
+    from provisa.neo4j.persist import neo4j_auth
+
+    del host, port
+    return declared_secrets(source_id, _auth_dict(neo4j_auth(username, password)))
 
 
 def table_of(endpoint: ApiEndpoint) -> dict | None:
@@ -124,9 +157,7 @@ def table_of(endpoint: ApiEndpoint) -> dict | None:
     }
 
 
-def configuration(
-    source_id: str, url: str, auth: dict | None, endpoints: list[ApiEndpoint]
-) -> dict:
+def configured(source_id: str, url: str, auth: dict | None, endpoints: list[ApiEndpoint]) -> dict:
     """The code's configuration: the source, its transaction endpoint, the credential as
     configured (its reference, None where the source declares none) and each table its Cypher
     answers, by name."""
@@ -146,14 +177,12 @@ def _checked(config: dict) -> dict:
     return config
 
 
-def write_code(code_dir: Path, source_id: str, config: dict) -> Path:
+def write_code(code_dir: Path, config: dict) -> Path:
     """The code source's code in ``code_dir``: ``config``, which Provisa's Rust worker serves the
-    source from. Its password is written as the declared secret it is read from, never as a value
-    or a reference."""
+    source from (its login's secrets named as declared, never their values)."""
     _checked(config)
-    held, _ = _held(config["auth"], f"the Neo4j source {source_id!r}")
     code_dir.mkdir(parents=True, exist_ok=True)
-    (code_dir / CONFIG_FILE).write_text(json.dumps({**config, "auth": held}, sort_keys=True))
+    (code_dir / CONFIG_FILE).write_text(json.dumps(config, sort_keys=True))
     return code_dir
 
 
@@ -162,34 +191,71 @@ def load_config(code_dir: Path) -> dict:
     return _checked(json.loads((code_dir / CONFIG_FILE).read_text()))
 
 
-async def written_configuration(source_id: str, reached: Any, base_url: str | None) -> dict:
-    """REQ-2491: the configuration of the Neo4j source ``source_id``, of its row as ``reached``
-    gives it (its host, port and database) and its ``base_url`` (None where it gives none), its
-    credential and tables as the control plane holds them."""
-    from provisa.api.app import state
-    from provisa.api_source.loader import load_api_sources
-    from provisa.core.secrets_store import resolved_credential
+def _endpoints(
+    cfg: Neo4jSourceConfig, tables: list[dict]
+) -> tuple[list[ApiEndpoint], dict[str, str]]:
+    """The endpoint of each of ``tables`` (registered-table rows, ``state.tables``) of the source,
+    as its registration builds it (neo4j.persist), and the tables the code does not serve, each
+    with why, by name. One refused table leaves the others served."""
+    from provisa.api_source.models import ApiColumn
+    from provisa.api_source.persist import api_column_type
+    from provisa.neo4j.source import build_endpoint
+
+    found: dict[str, ApiEndpoint] = {}
+    refused: dict[str, str] = {}
+    for table in tables:
+        if table["source_id"] != cfg.source_id:
+            continue
+        name = table["table_name"]
+        if name in found or name in refused:
+            found.pop(name, None)
+            refused[name] = (
+                f"{name} is registered in more than one schema of the Neo4j source "
+                f"{cfg.source_id!r}: a table is named once in its source"
+            )
+            continue
+        query = table["query_template"]
+        if not query:
+            refused[name] = f"{name} has no Cypher that produces its rows"
+            continue
+        try:
+            columns = [
+                ApiColumn(name=c["column_name"], type=api_column_type(c["data_type"]))
+                for c in table["columns"]
+            ]
+        except ValueError as said:
+            refused[name] = f"{name}: {said}"
+            continue
+        found[name] = build_endpoint(cfg, name, query, columns)
+    return list(found.values()), dict(sorted(refused.items()))
+
+
+def configuration(
+    source_id: str, row: dict, tables: list[dict]
+) -> tuple[dict, dict[str, str], dict[str, str]]:
+    """The code's configuration from the source's ``sources`` row and its registered tables, the
+    ``secrets`` its mapping declares, and the tables it does not serve, each with why. Refused by
+    name for a password given as a value."""
+    from provisa.core.secrets import resolve_secrets
     from provisa.neo4j.persist import neo4j_config_from_source
+    from provisa.neo4j.source import tx_path
 
     cfg, api_source = neo4j_config_from_source(
         source_id=source_id,
-        host=reached.host,
-        port=reached.port,
-        database=reached.database,
-        base_url=base_url,
+        host=row["host"],
+        port=row["port"],
+        database=row["database"],
+        base_url=row["base_url"],
+        hints=row["federation_hints"],
+        username=row["username"],
+        password=row["password_ref"],
     )
-    pool = state.model_db
-    assert pool is not None, "the control plane is opened before a schema build writes code"
-    async with pool.acquire() as conn:
-        endpoints, api_sources = await load_api_sources(conn, {})
-    mine = [e for (sid, _), e in sorted(endpoints.items()) if sid == source_id]
-    held = api_sources.get(source_id)
-    auth = None if held is None else held.auth
+    auth, secrets = _held(None, source_id)
+    endpoints, refused = _endpoints(cfg, tables)
     # The address as the API caller calls it: a reference in it resolved here, as an OpenAPI
     # source's is (the worker is given PATH only).
-    address = await resolved_credential(api_source.base_url)
-    url = f"{address.rstrip('/')}/db/{cfg.database}/tx/commit"
-    return configuration(source_id, url, _auth_dict(auth), mine)
+    url = resolve_secrets(api_source.base_url).rstrip("/") + tx_path(cfg.database)
+    return configured(source_id, url, auth, endpoints), secrets, refused
 
 
 # -- the declarations -----------------------------------------------------------------------------

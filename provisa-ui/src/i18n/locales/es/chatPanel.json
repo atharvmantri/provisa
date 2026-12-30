@@ -92,6 +92,7 @@
       "failed": "Falló",
       "unfinished": "Sin terminar"
     },
+    "commandResult": "Resultado del comando: {{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly puede filtrar y ordenar estos resultados por usted.",
@@ -110,6 +111,16 @@
     "editResend": "Editar y reenviar",
     "openInEditor": "Abrir en el editor de {{language}}",
     "openQuery": "Abrir una consulta en su editor",
-    "insertAtCursor": "Insertar en el cursor"
+    "insertAtCursor": "Insertar en el cursor",
+    "followUp": {
+      "label": "Próximos pasos",
+      "chart": "Hacer un gráfico",
+      "applyAll": "Aplicar a todos los datos",
+      "saveView": "Guardar como vista",
+      "run": "Ejecutarla",
+      "explain": "Explicarla",
+      "fix": "Corregirlo",
+      "dismiss": "Ocultar sugerencias"
+    }
   }
 }

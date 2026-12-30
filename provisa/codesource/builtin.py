@@ -8,8 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL or OData
-(REQ-2192, amended 2026-11-29) source whose code is Provisa's own.
+"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
+(REQ-2192, amended 2026-11-29), Trino (REQ-2486), gRPC (REQ-2491) or Power BI (REQ-2495) source
+whose code is Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
@@ -51,7 +52,7 @@ import logging
 import os
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -85,48 +86,82 @@ def _provisa_environment() -> dict[str, str]:
 class Reached:
     """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
     Trino source's coordinator, catalog (``database``) and user, its password the reference the
-    row holds (``password_ref``), never its value. REQ-2491: a Neo4j source's host, port and
-    database, and its federation hints, which say whether it is read live
-    (``languages.served_by_code``)."""
+    row holds (``password_ref``), never its value. REQ-2491: its federation ``hints`` (a Pinot
+    source's broker address; a gRPC source's namespace, TLS and import paths)."""
 
     host: str
     port: int
     database: str
     username: str
     password: str
-    federation_hints: dict | None = None
+    hints: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def of_row(cls, row: dict, *, hinted: bool = False) -> Reached:
-        """Of a ``sources`` row (provisa/core/repositories/source.py); its federation hints too
-        when ``hinted`` (a type whose code is written only when the source asks for it)."""
+    def of_row(cls, row: dict) -> Reached:
+        """Of a ``sources`` row (provisa/core/repositories/source.py)."""
         return cls(
             row["host"],
             row["port"],
             row["database"],
             row["username"],
             row["password_ref"],
-            row["federation_hints"] if hinted else None,
+            dict(row["federation_hints"]),
         )
 
     @classmethod
     def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
-        return cls(source.host, source.port, source.database, source.username, source.password)
+        return cls(
+            source.host,
+            source.port,
+            source.database,
+            source.username,
+            source.password,
+            dict(source.federation_hints),
+        )
 
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
-#: port, database and user), not from a spec or endpoint ``path``. REQ-2491: a Neo4j source's
-#: host, port and database.
-REACHED_TYPES = frozenset({"trino", "neo4j"})
+#: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
+#: cluster, its TLS and defined tables from its mapping. REQ-2489: Redis. REQ-2491: a Druid broker,
+#: a Pinot controller, and a Prometheus server (its host or ``mapping.url``, its bearer token its
+#: password).
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "redis", "druid", "pinot", "prometheus"})
+#: REQ-2491: the built-in types whose code is written from their ``path`` and from where they are
+#: reached (a gRPC source's .proto, its ``host:port`` and its federation hints).
+ADDRESSED_TYPES = frozenset({"grpc_remote"})
+
+#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2489, REQ-2491: the built-in types an engine may
+#: read in place with a connector of its own (Trino's Elasticsearch, Redis, Druid, Pinot and
+#: Prometheus connectors), which wins over the built-in code where it exists: on such an engine a
+#: source of the type has no code written (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "redis", "druid", "pinot", "prometheus"})
+
+
+#: REQ-2491: the built-in types whose code is written from the source's row and its registered
+#: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
+#: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
+#: their paths and types are the ones its tables register (Cosmos DB, a Qdrant source's
+#: collections, a Neo4j source's Cypher where it asks to be read live, languages.served_by_code).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb", "qdrant", "neo4j"})
+
+
+def written_at_save(source_type: str) -> bool:
+    """Whether a source of ``source_type`` has its built-in code written when it is saved or a
+    configuration declaring it is applied: a built-in not of :data:`TABLE_WRITTEN_TYPES`."""
+    return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
+
+
+#: REQ-2491: the :data:`TABLE_WRITTEN_TYPES` types whose save is refused by name for what their
+#: module's ``connection`` refuses, where an engine attaches them. A Cosmos DB source's save checks
+#: nothing: one its code cannot be written for is read by its Python reader.
+SAVE_CHECKED_TYPES = frozenset({"qdrant", "neo4j"})
 
 
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path``."""
-    from provisa.codesource.languages import LIVE_BY_CHOICE_TYPES
-
-    if source_type in REACHED_TYPES:
-        return Reached.of_row(row, hinted=source_type in LIVE_BY_CHOICE_TYPES)
+    whose code is written from its ``path`` alone, or whose save checks nothing of it."""
+    if source_type in REACHED_TYPES | ADDRESSED_TYPES | SAVE_CHECKED_TYPES:
+        return Reached.of_row(row)
     return None
 
 
@@ -240,10 +275,40 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
     Python host."""
     module = module_of(source_type)
-    if source_type in ("trino", "neo4j"):  # REQ-2486, REQ-2491
-        code = (module.TrinoCode if source_type == "trino" else module.Neo4jCode).load(directory)
-        manifest = code.manifest()
-        return manifest, code.host_command(directory, manifest)
+    if source_type == "cosmosdb":  # REQ-2491
+        cosmos = module.CosmosCode.load(directory)
+        manifest = cosmos.manifest()
+        return manifest, cosmos.host_command(directory, manifest)
+    if source_type == "neo4j":  # REQ-2491
+        neo4j = module.Neo4jCode.load(directory)
+        manifest = neo4j.manifest()
+        return manifest, neo4j.host_command(directory, manifest)
+    if source_type == "qdrant":  # REQ-2491
+        qdrant = module.QdrantCode.load(directory)
+        manifest = qdrant.manifest()
+        return manifest, qdrant.host_command(directory, manifest)
+    if source_type in ("trino", "redis", "druid", "pinot"):  # REQ-2486, REQ-2489, REQ-2491
+        classes = {
+            "trino": "TrinoCode",
+            "redis": "RedisCode",
+            "druid": "DruidCode",
+            "pinot": "PinotCode",
+        }
+        reached = getattr(module, classes[source_type]).load(directory)
+        manifest = reached.manifest()
+        return manifest, reached.host_command(directory, manifest)
+    if source_type == "grpc_remote":  # REQ-2491
+        grpc = module.GrpcCode.load(directory)
+        manifest = grpc.manifest()
+        return manifest, grpc.host_command(directory, manifest)
+    if source_type == "prometheus":  # REQ-2491
+        prometheus = module.PrometheusCode.load(directory)
+        manifest = prometheus.manifest()
+        return manifest, prometheus.host_command(directory, manifest)
+    if source_type == "elasticsearch":  # REQ-2487
+        elastic = module.ElasticsearchCode.load(directory)
+        manifest = elastic.manifest()
+        return manifest, elastic.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -441,19 +506,118 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
-async def _neo4j_code(
-    directory: Path, source_id: str, reached: Reached | None, base_url: str | None
-) -> dict:
-    """REQ-2491: a Neo4j source's code, its tables its registered ones as the control plane holds
-    them; its declared secrets."""
-    from provisa.neo4j.code_source import declared_secrets, write_code, written_configuration
+def _grpc_code(directory: Path, path: str, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a gRPC source's code, from its .proto (``path``), its address and federation
+    hints (``reached``) and its method overrides (the mapping's); its declared secrets."""
+    from provisa.grpc_remote.code_source import (
+        METHOD_OVERRIDES,
+        Service,
+        configuration,
+        declared_secrets,
+        write_code,
+    )
 
     if reached is None:
-        raise ValueError("a Neo4j source's code is written from its host, port and database")
-    config = await written_configuration(source_id, reached, base_url)
-    secrets = declared_secrets(source_id, config["auth"])  # a literal refused before any write
-    write_code(directory, source_id, config)
+        raise ValueError("a gRPC source's code is written from its host and federation hints")
+    service = Service.of(reached.host, path, reached.hints)
+    overrides = mapping.get(METHOD_OVERRIDES, {})  # a source saved with none overrides no method
+    write_code(directory, configuration(service, overrides))
+    return declared_secrets()
+
+
+def _redis_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2489: a Redis source's code, its tables the ones its mapping declares and records
+    (redis.code_source.tables_of); its declared secrets. Nothing is read from Redis."""
+    from provisa.redis.code_source import configuration, declared_secrets, server, write_code
+
+    if reached is None:
+        raise ValueError("a Redis source's code is written from its host and port")
+    found = server(reached.host, reached.port, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before anything is written
+    write_code(directory, configuration(found, mapping))
     return secrets
+
+
+async def _prometheus_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a Prometheus source's code, its tables its server's metrics read with its token
+    (the reference's value, read now) and its mapping's declared tables; its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.prometheus.code_source import (
+        configuration,
+        declared_secrets,
+        discover,
+        server,
+        write_code,
+    )
+    from provisa.prometheus.source import endpoint_url
+
+    if reached is None:
+        raise ValueError("a Prometheus source's code is written from its host and port")
+    # The server's address as the Python client calls it: a reference in it resolved here, as an
+    # OpenAPI source's is (the worker is given PATH only).
+    url = await resolved_credential(endpoint_url(reached.host, reached.port, mapping))
+    found = server(url, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    token = None
+    if found.token is not None:
+        token = await resolved_credential(found.token)
+    write_code(directory, configuration(found, await discover(found, token, mapping)))
+    return secrets
+
+
+async def _pinot_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2491: a Pinot source's code, its tables read from its controller; its declared
+    secrets (none)."""
+    from provisa.pinot.code_source import configuration, connection, declared_secrets, discover
+    from provisa.pinot.code_source import write_code as write_pinot
+
+    if reached is None:
+        raise ValueError("a Pinot source's code is written from its host, port and hints")
+    conn = connection(reached.host, reached.port, reached.hints)
+    write_pinot(directory, configuration(conn, await discover(conn)))
+    return declared_secrets()
+
+
+async def _elasticsearch_code(directory: Path, reached: Reached | None, mapping: dict) -> dict:
+    """REQ-2487: an Elasticsearch source's code, its tables read from its index mappings with its
+    password (the reference's value, read now), its TLS and defined tables from its ``mapping``;
+    its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.elasticsearch.code_source import (
+        cluster,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("an Elasticsearch source's code is written from its host and port")
+    found = cluster(reached.host, reached.port, reached.username, reached.password, mapping)
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password, mapping)))
+    return secrets
+
+
+async def _druid_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2491: a Druid source's code, its tables read from its broker's INFORMATION_SCHEMA; its
+    declared secrets (none: Druid is read with no credential, as its Python client reads it)."""
+    from provisa.druid.code_source import (
+        broker,
+        configuration,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a Druid source's code is written from its broker's host and port")
+    found = broker(reached.host, reached.port)
+    write_code(directory, configuration(found, await discover(found)))
+    return declared_secrets(found)
 
 
 async def _generate(
@@ -469,11 +633,27 @@ async def _generate(
     """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
     source's capability settings, page bound and write settings are kept in ``mapping`` (in
     place). Whatever stops it is refused by name."""
+    if source_type in TABLE_WRITTEN_TYPES:
+        raise TypeError(
+            f"a {source_type} source's code is written from its registered tables "
+            "(write_from_tables), never from its save"
+        )
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
-        elif source_type == "neo4j":
-            secrets = await _neo4j_code(directory, source_id, reached, base_url)
+        elif source_type == "grpc_remote":
+            assert path is not None  # write refuses a source of a path type that names none
+            secrets = _grpc_code(directory, path, mapping, reached)
+        elif source_type == "redis":
+            secrets = _redis_code(directory, mapping, reached)
+        elif source_type == "prometheus":
+            secrets = await _prometheus_code(directory, mapping, reached)
+        elif source_type == "pinot":
+            secrets = await _pinot_code(directory, reached)
+        elif source_type == "elasticsearch":
+            secrets = await _elasticsearch_code(directory, reached, mapping)
+        elif source_type == "druid":
+            secrets = await _druid_code(directory, reached)
         elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             assert path is not None  # write refuses a source of a path type that names none
@@ -489,6 +669,15 @@ async def _generate(
             mapping["capabilities"] = config["capabilities"]
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
             mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
+        elif source_type == "powerbi":
+            # REQ-2495: the Power BI source's configuration is the source as saved.
+            from provisa.powerbi.code_source import configuration
+            from provisa.powerbi.code_source import write_code as write_powerbi
+
+            assert path is not None  # write refuses a source of a path type that names none
+            config = configuration(source_id, path, mapping)
+            secrets = module_of(source_type).declared_secrets(source_id, mapping["auth"])
+            write_powerbi(directory, source_id, config)
         else:
             assert path is not None  # write refuses a source of a path type that names none
             config = await _graphql_config(source_id, path, mapping, limits)
@@ -527,7 +716,12 @@ async def write(
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is"}.get(source_type, "endpoint is"),
+            + {
+                "openapi": "spec is",
+                "odata": "service is",
+                "grpc_remote": ".proto is",
+                "powerbi": "REST API is",
+            }.get(source_type, "endpoint is"),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)
@@ -538,6 +732,45 @@ async def write(
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
+
+
+def write_from_tables(
+    source_id: str, source_type: str, mapping: dict, row: dict, tables: list[dict], ctx: Context
+) -> bool:
+    """REQ-2491: the code of a source of a :data:`TABLE_WRITTEN_TYPES` type written from its
+    ``sources`` ``row`` and its registered ``tables`` (``state.tables`` rows), and recorded in
+    ``mapping`` (in place) as :func:`write` records a save's. The source's folder takes the code
+    in one step per file, only where it holds other code (processes sharing the folder may write
+    it at once, with the same bytes). Each table the code does not serve is logged by name.
+    Whether ``mapping`` changed. Refused by name (:class:`BundleRefused`) when the code cannot be
+    written from them."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
+
+    module = module_of(source_type)
+    staging = Path(mkdtemp("builtin-code-", ctx.org_id))
+    try:
+        try:
+            config, secrets, unserved = module.configuration(source_id, row, tables)
+            module.write_code(staging, config)
+        except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below
+            named = _refused(refused, source_id)
+            if named is refused:
+                raise  # already refused by name: raised as it is, never as its own cause
+            raise named from refused
+        generated = content_hash(staging)
+        directory = code_directory(ctx.org_id, source_id)
+        if content_hash(directory) != generated:
+            _replace_files(directory, staging)
+    finally:
+        shutil.rmtree(staging)
+    for table, why in unserved.items():
+        # One table the code cannot serve leaves the others served; it is not attached.
+        log.warning("source %r: table %r is not read live: %s", source_id, table, why)
+    recorded = {"code": {"kind": BUILTIN_KIND}, "secrets": secrets, "content_hash": generated}
+    changed = any(mapping.get(key) != value for key, value in recorded.items())
+    mapping.update(recorded)
+    return changed
 
 
 # -- a server whose folder does not hold the recorded code --------------------------------------------

@@ -500,11 +500,18 @@ def test_the_widget_list_is_whole():
     by_name = {w.name: w for w in WIDGETS}
     assert set(parts.RESULT_KINDS) == set(get_args(parts.ResultType))
     for type_, kind in parts.RESULT_KINDS.items():
-        assert [p.result_type for p in by_name[kind.widget].parameters if p.required] == [type_]
+        # A widget draws its result, or (a data widget, REQ-2465) a source of its own instead.
+        widget = by_name[kind.widget]
+        drawn = [p for p in widget.parameters if p.required or p.name in widget.drawn_from]
+        assert [p.result_type for p in drawn if p.type == "result"] == [type_]
+    # What names a part of the agent or of its page, and a filter's typed default, has no default
+    # of a type of value.
+    named = ("setting", "result", "source", "value", "filters", "list", "typed")
     for widget in WIDGETS:
+        assert set(widget.drawn_from) <= {p.name for p in widget.parameters}
         for p in widget.parameters:
-            typed = p.type not in ("setting", "result")
-            assert p.required or (typed and value_refusal(p.type, p.default, p.options) is None)
+            typed = p.type not in named
+            assert p.required or not typed or value_refusal(p.type, p.default, p.options) is None
             assert (p.type == "result") == (p.result_type is not None)
 
 
@@ -556,8 +563,14 @@ async def test_an_agent_saved_before_it_had_these_parts_still_reads(org):  # noq
 
 
 async def test_a_plain_page_is_drawn_from_the_contract_and_is_itself_a_layout(org):  # noqa: F811
-    await _save("sales_steward", **{**PARTS, "layout": []})
-    page = await _page()
+    """What the form starts a layout with. Saved without one, the agent has no page (REQ-2478)."""
+    parts = {**PARTS, "layout": []}
+    await _save("sales_steward", **parts)
+    with pytest.raises(ApiError) as none:
+        await _page()
+    assert (none.value.status_code, none.value.code) == (404, "agents.no_page")
+    body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **parts)
+    page = (await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body))["page"]
     assert page["page"] == "plain"
     assert [(b["widget"], b["parameters"].get("setting")) for b in page["layout"][:3]] == [
         ("setting", "within"),
@@ -579,7 +592,8 @@ async def test_the_page_beside_the_form_is_the_page_once_saved_and_nothing_is_ke
         body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **{**PARTS, **changed})
         return await agents_admin.preview_page(_request(role), "sales_desk", body)
 
-    for changed in ({}, {"layout": []}, {"views": ["chat"]}):
+    # Saved with no layout it has no page: the test above reads the one its form starts from.
+    for changed in ({}, {"views": ["chat"]}):
         seen = await _seen(**changed)
         if not changed:
             assert await _held(org) is None  # asked before anything is saved

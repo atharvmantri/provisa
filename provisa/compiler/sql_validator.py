@@ -14,7 +14,8 @@ Rules:
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
           engine's internals or its host filesystem, not governed data. Nor does a statement the
-          role wrote name a registered table's row type (row_types).
+          role wrote name a registered table's row type (row_types). Nor does a statement, or a
+          view it reads, hold a column form only DuckDB has (column_forms).
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
           of one of the product's own (transpiler.server_functions), or of ``fail`` with more
           than one argument, which names the error it raises.
@@ -58,6 +59,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
+from provisa.compiler.column_forms import column_forms
 from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope, shown_to
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
@@ -337,6 +339,10 @@ def _validate_sql(
 ) -> list[ValidationViolation]:
     # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
     written = built_as_read(sql.copy())
+    # REQ-039: named before a step below reads the columns such a form stands for.
+    refused_forms = column_forms(written)
+    if refused_forms:
+        return [ValidationViolation("V006", message) for message in refused_forms]
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     bind_fields(written, gov_ctx, structured=True)  # as stage 2 does: a field reads its column
     # As stage 2 does, next: each column is judged at the table its schema names (REQ-2204).
@@ -1528,7 +1534,8 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
     scope. A star standing as a select-list item is judged apart (:func:`_star_violation`); a
     whole-row ``t.*`` inside an expression (``to_jsonb(c.*)``) is judged here, as a column. In an
     administrator's view body only the select list is judged: its other clauses are the
-    administrator's (REQ-039, amended 2026-11-04)."""
+    administrator's (REQ-039, amended 2026-11-04) -- but for its FROM items, whose values the
+    select list reads (:func:`_in_from_item`, REQ-039 amended 2026-12-26)."""
     list_items = {id(e) for e in select.expressions}
     in_view = _in_view_body(select)
     return [
@@ -1536,8 +1543,27 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
         for col in _own_scope_nodes(select)
         if isinstance(col, exp.Column)
         and not (isinstance(col.this, exp.Star) and id(col) in list_items)
-        and (not in_view or _in_select_list(col, select))
+        and (not in_view or _in_select_list(col, select) or _in_from_item(col, select))
     ]
+
+
+#: Where in a FROM item an expression chooses which rows are read, its value read by no column.
+_ROW_CHOOSERS = frozenset({"on", "using", "match_condition", "sample"})
+
+
+def _in_from_item(col: exp.Column, select: exp.Select) -> bool:
+    """Whether ``col`` stands in one of ``select``'s FROM items, not in what chooses its rows (a
+    join's condition, a sample): a table function's argument, an UNNEST, a VALUES row, a LATERAL
+    item, a PIVOT or an UNPIVOT. Each turns what it reads into the columns the select list reads;
+    a PIVOT's FOR column chooses which column a value lands in, so a value told apart by it says
+    it, and a table function's row count says what its arguments are (REQ-039, amended
+    2026-12-26)."""
+    node: exp.Expr = col
+    while node.parent is not None and node.parent is not select:
+        if node.arg_key in _ROW_CHOOSERS:
+            return False
+        node = node.parent
+    return node.parent is select and node.arg_key in ("from_", "joins", "laterals")
 
 
 def _in_select_list(node: exp.Expr, select: exp.Select) -> bool:

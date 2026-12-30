@@ -37,6 +37,7 @@ from typing import cast
 import sqlglot
 
 from provisa.compiler.sql_literals import _NON_FINITE, UnencodableLiteral, literal_expr
+from provisa.compiler.join_groups import put_in_place
 from sqlglot import expressions as exp
 
 from provisa.core.ir_types import to_physical
@@ -80,6 +81,30 @@ def find_command_calls(tree: exp.Expression, command_names: frozenset[str]) -> l
         if isinstance(inner, exp.Anonymous) and called_name(inner, command_names) is not None:
             hits.append(tbl)
     return hits
+
+
+def refuse_agents_per_row(tree: exp.Expression, commands: dict[str, dict]) -> None:
+    """REQ-2478: an agent is asked once for a statement, never once for each of its rows, as an
+    external command is not (REQ-885). It is read in FROM with values the statement gives; a call
+    in an expression, or with a column of another relation, is refused."""
+    from provisa.agents.as_command import is_agent
+    from provisa.api.errors import ApiError
+
+    agents = frozenset(n for n, c in commands.items() if is_agent(c))
+    if not agents:
+        return
+    once = {id(t.this) for t in find_command_calls(tree, agents)}
+    for call in tree.find_all(exp.Anonymous):
+        name = called_name(call, agents)
+        if name is None or (id(call) in once and call.find(exp.Column) is None):
+            continue
+        raise ApiError(
+            400,
+            "agents.called_per_row",
+            f"The agent {name!r} is asked once, never once for each row: call it on its own or in "
+            f"FROM, with values and no column: SELECT * FROM {name}('...')",
+            name=name,
+        )
 
 
 def _table_alias(tbl: exp.Table, index: int) -> str:
@@ -251,5 +276,5 @@ async def localize_commands(
             source = _empty_source(alias, cols, types, dialect)
         else:
             source = _values_source(rows, alias, cols, types, dialect)
-        tbl.replace(source)
+        put_in_place(tbl, source)
     return True

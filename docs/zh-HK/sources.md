@@ -26,7 +26,7 @@
 
 ## 所有數據來源 {: #all-sources }
 
-Provisa 註冊了 **86** 種數據來源類型，即 Sources 表單所提供的類型。下方表格涵蓋全部 86 種；索引即為計數。
+Provisa 註冊了 **87** 種數據來源類型，即 Sources 表單所提供的類型。下方表格涵蓋全部 87 種；索引即為計數。
 
 | # | 群組 | 數據來源類型 |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa 註冊了 **86** 種數據來源類型，即 Sources 表單所提供的�
 | 52–56 | [檔案式](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [可觀測性與其他](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [企業 SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–80 | [API 數據來源](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker, SAP |
-| 81 | [GovData](#govdata) | `govdata` |
-| 82–83 | [數據品質檢查器](#data-quality-checkers) | `soda`, `great_expectations` |
-| 84 | [數據剖析器](#data-profiler) | `data_profiler` |
-| 85 | [Kaggle 數據集](#kaggle-datasets) | Kaggle（經 Sources 表單暫存；註冊為 `files` 數據來源；見 [Kaggle 數據集](#kaggle-datasets)） |
-| 86 | [Wikipedia](#wikipedia) | Wikipedia（註冊為爬取所指定頁面的 `files` 數據來源；見 [Wikipedia](#wikipedia)） |
+| 68–81 | [API 數據來源](#api-sources) | `openapi`, `odata`, [`powerbi`](#power-bi), [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker（見 [Looker](#looker)）, SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [數據品質檢查器](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [數據剖析器](#data-profiler) | `data_profiler` |
+| 86 | [Kaggle 數據集](#kaggle-datasets) | Kaggle（經 Sources 表單暫存；註冊為 `files` 數據來源；見 [Kaggle 數據集](#kaggle-datasets)） |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia（註冊為爬取所指定頁面的 `files` 數據來源；見 [Wikipedia](#wikipedia)） |
 
 Provisa 支援的每一種數據來源類型的參照。「直接驅動程式」指單一來源查詢原生地針對該數據來源執行（低於 100 毫秒）。「連接器名稱」是該數據來源參與多來源 JOIN 時所用的聯邦連接器。
 
@@ -208,7 +208,7 @@ MotherDuck 數據來源只由 DuckDB 和 Postgres 引擎提供服務。其他引
 
 | 數據來源類型 | 直接驅動程式 | 連接器名稱 | 方言 | 變更操作 | 備註 |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
-| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | 聯邦 | 經 clickhouse-connect（HTTP）讀取；TLS 時在 `federation_hints` 中設 `secure: "true"` |
+| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | 聯邦 | 經 clickhouse-connect（HTTP）讀取；TLS 時在 `federation_hints` 中設 `secure: "true"`；`native_port` 供 PostgreSQL 引擎以二進位方式附加 |
 | `druid` | — | druid | druid | 否 | — |
 | `exasol` | — | exasol | exasol | 否 | — |
 | `elasticsearch` | HTTP（原生引擎） | elasticsearch (Trino) | — | 否 | 在 Trino 上由連接器讀取，其屬性來自該類型的映射 DSL；在其他每個引擎上，Provisa 經 HTTP 讀取索引（Register Table 取得索引與映射，落地時用 scroll 讀取）並落地資料列 |
@@ -271,7 +271,7 @@ MotherDuck 數據來源只由 DuckDB 和 Postgres 引擎提供服務。其他引
 ```
 
 - `query` 一律是參數；`using`、`filter`、`limit`、`score_threshold` 和 `model` 為可選。`using`、`filter`、`limit` 或 `score_threshold` 中恰好為 `"@name"` 的值同樣是參數。
-- 每個參數都是該表格的參數（`query_arg`），被嚴格轉換為其宣告的類型，並作為 JSON 值放入請求，絕不放入其文字。`query` 的參數是 `array(double)`，且必填。
+- 每個參數都是該表格的參數（`query_arg`），被嚴格轉換為其宣告的類型，並作為 JSON 值放入請求，絕不放入其文字。查詢的參數是 `array(double)`，且必填。
 - 呼叫方像傳遞任何參數一樣傳遞它們：SQL 中為 `SELECT id, score, title FROM docs_search WHERE _nf_query_vector = '[0.1, 0.2, …]' AND _nf_lang = 'en'`，GraphQL 中為欄位參數。
 - 未給出的可選參數不做任何篩選：其條件從篩選器中省略。沒有 `limit` 時，搜尋傳回 Qdrant 的預設值，即 10 個點。
 - 篩選器由 Qdrant 在選出最近點之前套用，因此是精確的。語句中的其他條件之後才縮小搜尋傳回的點；不會取回更多。
@@ -312,6 +312,8 @@ WHERE s._nf_k = 3
 | 數據來源類型 | 機制 | 變更操作 |
 | ------------ | ----------- | ----------- |
 | `ingest` | 外部服務 POST JSON 事件；結果經具體化 | 否 |
+
+發往 `POST /data/ingest/{source_id}/{table}` 的請求帶有一個 JSON 物件或由它們組成的陣列。其中的事件要麼全部儲存，要麼全部不儲存：它們在一個交易中寫入，因此只要有一個無法儲存，就一個也不儲存，傳送方會收到錯誤並可以重新傳送該請求。不是 JSON 物件的項目會令請求以狀態 400 失敗，錯誤中會指出它的位置（由 1 開始計算）。不同請求的事件絕不會合併為一次寫入。
 
 ### 圖形與語意 {: #graph-semantic }
 
@@ -423,7 +425,54 @@ WHERE s._nf_k = 3
 
 #### Logs {: #logs }
 
-`logs` 數據來源把 Provisa 伺服器上的日誌檔案變成一張表。你以完整路徑或萬用字元（glob）指定檔案，並選擇其記錄所用的格式。每條記錄成為一個資料列。格式無法讀取的記錄會連同原始文字與原因一併保留，絕不丟棄。
+日誌會被讀入一張表，每條記錄一個資料列。可以在兩個地方設定日誌：
+
+- **已註冊數據來源的日誌** 在該數據來源上開啟，並成為它的另一張表。PostgreSQL 和 Snowflake 數據來源有這個開關。
+- **`logs` 數據來源** 從 Provisa 伺服器上的檔案讀取一份日誌。用於不屬於任何已註冊數據來源的日誌：應用程式、網頁伺服器或系統的日誌。
+
+**已註冊數據來源的日誌。** 在 Sources 表單中，開啟該數據來源的 Settings 分頁，並開啟 **Read this source's statement log**。該分頁隨後會顯示日誌的表、它有多少資料列、上次讀取的時間，以及上次讀取失敗時的原因。在設定檔中，日誌位於數據來源 `mapping` 之下的 `log`：
+
+```yaml
+sources:
+  - id: orders-pg
+    type: postgresql
+    # host, port, database, username, password
+    mapping:
+      log:
+        query:
+          on: true
+          glob: /var/log/postgresql/*.csv   # the files the server writes its log to
+  - id: warehouse
+    type: snowflake
+    # host, database, username, password, federation_hints
+    mapping:
+      log:
+        query:
+          on: true
+          credential:                       # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+| 數據來源 | 讀取 | 接受 |
+| --- | --- | --- |
+| `postgresql` | PostgreSQL 自己的日誌檔案：`.csv`、`.json` 或普通的 `.log`，由萬用字元中的檔案名稱或 `format` 判斷 | `glob`、`format`、`line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
+
+該表以 `<source>_query_log` 註冊在 `ops` 網域中，數據來源 id 中的連字號寫成底線：`orders-pg` 得出 `orders_pg_query_log`。它毋須另行指明就描述其數據來源。PostgreSQL 每 5 分鐘、Snowflake 每小時檢查一次其檔案或歷史中的新記錄；設定該表的 Cache TTL 可以改變這個間隔。你在表上設定的內容在日誌設定變更時保持不變。
+
+關閉後，日誌不再被讀取，表保留已有的資料列。再次開啟後，由停止的位置繼續讀取。該表不能單獨刪除；它會隨其數據來源一併刪除。
+
+`line_prefix` 是伺服器的 `log_line_prefix`，用於其普通日誌檔案；只有當檔案是普通格式時（按所選格式或檔案名稱判斷），表單才會詢問它。前綴中每個指名某項內容的部分（例如代表使用者的 `%u`）都會成為一個資料行。伺服器使用 PostgreSQL 的預設值 `%m [%p] ` 時可以省略。
+
+Snowflake 的歷史經由數據來源自己的連線、以數據來源的登入讀取。該登入需要存取 `SNOWFLAKE` 資料庫的 `ACCOUNT_USAGE` 結構描述。`credential` 為日誌提供它自己的登入，若你指名，還可帶有自己的 `warehouse` 和 `role`。它只用於讀取該日誌，別無他用，因此數據來源的登入可以不具備該權限。密碼必須是對密鑰的參照。
+
+Snowflake 歷史的重新整理由已讀取的最新 `END_TIME` 減去 45 分鐘處繼續，因為 Snowflake 可能在語句結束這麼久之後才把它加入檢視。讀取兩次的語句按其 `QUERY_ID` 只算一個資料列。如果檢視缺少 Provisa 讀取的某個資料行，重新整理會失敗並指出該資料行。
+
+儲存數據來源時會嘗試讀取一次 Snowflake 的歷史。即使日誌無法讀取，數據來源也會儲存，並有一則訊息說明原因。當該日誌匹配到另一份日誌正在讀取的檔案時，你也會收到一則訊息。
+
+**從檔案讀取的日誌。** `logs` 數據來源以完整路徑或萬用字元（glob）指定檔案，並指定其記錄所用的格式。格式無法讀取的記錄會連同原始文字與原因一併保留，絕不丟棄。
 
 ```yaml
 sources:
@@ -434,7 +483,7 @@ sources:
       format: macos_install
 ```
 
-mapping 接受四個鍵，其他任何鍵都會依名稱被拒絕：`glob` 與 `format`（皆為必填），以及只有 `regex` 格式接受的 `pattern` 與 `record_start`。
+檔案日誌接受 `glob` 和 `format`，以及只有 `regex` 格式接受的 `pattern` 和 `record_start`。對應不認識的鍵會被按名稱拒絕。
 
 ```yaml
     mapping:
@@ -444,11 +493,40 @@ mapping 接受四個鍵，其他任何鍵都會依名稱被拒絕：`glob` 與 `
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-在 Sources 表單中，Logs 數據來源在 File 之下顯示為「Log files」。**Preview** 按鈕會在儲存之前顯示萬用字元所匹配的檔案、格式給出的資料行，以及最新檔案的前 20 個資料列。
+一個 `logs` 數據來源只持有一份日誌。日誌清單（`logs`）和經由另一個數據來源讀取的日誌（`via`）會被按名稱拒絕，並指向持有該日誌的數據來源。
+
+**未註冊資料庫的日誌。** 這只能在設定檔中設定。以 `preset: postgresql` 代替格式，並在 `describes` 中指名該資料庫。預設說明哪些資料行存放語句、語句何時執行以及由誰執行。它接受上文所述的 `format` 和 `line_prefix`。
+
+```yaml
+    mapping:
+      preset: postgresql
+      glob: /var/log/billing/*.csv
+      describes: billing        # the id the database would be registered under
+```
+
+在 Sources 表單中，這樣的數據來源會顯示其日誌、它所描述的資料庫及其行前綴，並原樣儲存它們；其檔案和格式可以在那裏編輯。當有數據來源以該 id 註冊時，其面板會在分頁上方提供附加該日誌的選項。**Attach the log** 令它成為該數據來源自己的日誌：表保留其名稱、設定和資料列，日誌由已到達的位置繼續讀取，而該 `logs` 數據來源會被刪除。
+
+**已位於表中的日誌。** `kind`、`describes` 和資料行對應屬於表，因此任何數據來源的表都可以帶有它們，寫在設定檔中的 `log` 之下：
+
+```yaml
+tables:
+  - source_id: ops-pg
+    table: statement_history
+    log:
+      kind: query
+      describes: orders-pg
+      mapping:
+        statement_text: sql_text
+        executed_at: ran_at
+```
+
+在 Sources 表單中，Logs 數據來源在 File 之下顯示為「Log files」。表單會詢問檔案及其格式，並連結到每個已註冊的 PostgreSQL 或 Snowflake 數據來源，在那裏開啟該數據來源自己的日誌。如果你選擇 PostgreSQL 格式，表單會說明這是某個資料庫的日誌，並連結到已註冊的 PostgreSQL 數據來源以及新的數據來源。你仍然可以儲存：此時日誌是一張由其記錄組成的普通表，不描述任何資料庫。
+
+**Preview** 按鈕會在儲存之前顯示萬用字元所匹配的檔案、格式給出的資料行，以及最新檔案的前 20 個資料列。PostgreSQL 數據來源的日誌也有同樣的按鈕。
 
 **萬用字元。** 它必須是完整路徑；`~` 會被展開，相對路徑會被拒絕（「name the files by their full path」）。匹配使用 Python 的 `glob` 非遞迴模式，因此 `**` 的行為與 `*` 相同，只在一層目錄內匹配。只取一般檔案，依名稱排序。空檔案在有內容之前會被略過。 萬用字元可以引用環境變數，例如 `${env:LOG_DIR}/*.log`。資料來源按原樣保存該引用，並在每次讀取檔案時解析它；未設定的變數會被按名稱拒絕。
 
-**每個資料列自帶的資料行。** 這些資料行排在格式給出的資料行之前：
+**每個資料列自帶的資料行。** 在檔案日誌中，這些資料行排在格式給出的資料行之前：
 
 | 資料行 | 類型 | 內容 |
 | --- | --- | --- |
@@ -515,7 +593,7 @@ Register Table 畫面會列出這些資料行及其類型，並標出鍵。 讀�
 /home/me/app.log resolves to /home/me/app.log, outside the directories log files may be read from: /var/log
 ```
 
-儲存時的錯誤碼是 `schema.logs_path_refused`；預覽時是帶有 `logs.path_refused` 的 403。
+儲存時的錯誤碼是 `schema.logs_path_refused`，已註冊數據來源的日誌則是 `schema.log_path_refused`；預覽時是帶有 `logs.path_refused` 的 403。
 
 **託管（SaaS）拒絕。** 承載多個組織的部署不讀取自己的任何日誌檔案。在儲存、預覽與讀取時，所有路徑檢查都會首先拒絕，並給出「`<path>`: a server that holds many organizations reads no log file of its own」。這些檔案屬於伺服器，而不屬於任何一個組織，因此任何租戶都不得讀取。部署根據其多租戶狀態判斷自己是否承載多個組織。
 
@@ -898,7 +976,21 @@ Google 會拒絕 `gmail.metadata` 之下的搜尋，所以 `mail_content: header
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
 | 每個數據來源 | `userinfo.email` | `offline_access`、`User.Read` |
 
-對於組織形態，Microsoft 需要應用程式權限 `Mail.Read` 和 `User.Read.All`，行事曆和工作還需要 `Calendars.ReadWrite` 和 `Tasks.ReadWrite.All`。Google 的服務帳戶獲授權使用 `DELEGATED_SCOPES` 中的範圍，其中還包括目錄使用者和群組成員的讀取。
+對於組織形態，Microsoft 需要應用程式權限 `Mail.Read` 和 `User.Read.All`，行事曆和工作還需要 `Calendars.ReadWrite` 和 `Tasks.ReadWrite.All`。
+
+對於 Google，由超級管理員在管理控制台中授權服務帳戶的用戶端 ID，位置是 安全性 → 存取權和資料控制項 → API 控制項 → 管理全網域委派。輸入組織的數據來源所使用的範圍，以逗號分隔：
+
+| 用途 | 要授權的範圍 |
+| --- | --- |
+| 郵件，`mail_content: full` | `https://www.googleapis.com/auth/gmail.readonly` |
+| 郵件，`mail_content: headers` | `https://www.googleapis.com/auth/gmail.metadata` |
+| 行事曆 | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` 和 `https://www.googleapis.com/auth/calendar.events` |
+| 工作 | `https://www.googleapis.com/auth/tasks` |
+| `mailboxes: everyone` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `mailboxes: group` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+| 以同一服務帳戶讀取某位使用者 Google Drive（`gdrive_subject`）的檔案數據來源 | `https://www.googleapis.com/auth/drive.readonly` |
+
+Google 對每個範圍都作精確匹配。較寬的範圍不涵蓋較窄的範圍：如果只授權了 `https://www.googleapis.com/auth/drive`，要求 `drive.readonly` 的數據來源會被拒絕。新的授權最多可能需要 24 小時才會生效。
 
 **重新整理與新鮮度。** 這些數據來源所採用的探測類型是 `hash` 和 `none`，由它們的載入器提供變更符記：
 
@@ -1028,6 +1120,72 @@ WHERE t.columns @> jsonb_build_array(
 
 在其他目錄有品牌之前，你可以把它作為普通的 OpenAPI 數據來源新增，使用它自己的 base URL 和規格 URL。
 
+#### Looker {: #looker }
+
+Looker 是由 `openapi` 承載的品牌數據來源。它在 Sources 表單中顯示為 Looker，位於 Enterprise 之下。你讀取的是 Looker 所持有關於你的數據的資訊：它的 LookML 模型和 explore（及其欄位和聯結），以及它的 look 和儀表板。
+
+| 設定 | 值 |
+|---|---|
+| 基礎 URL | 你的 Looker 執行個體的位址，例如 `https://example.cloud.looker.com`，結尾不帶斜線 |
+| API 呼叫位址 | `<base URL>/api/4.0` |
+| 憑證 | 一對 API 金鑰：某個 Looker 使用者的用戶端 id 和用戶端密鑰 |
+| 憑證檢查方式 | `GET /api/4.0/user` |
+
+Provisa 在 `<base URL>/api/4.0/login` 以這對金鑰換取存取權杖，並在每次呼叫時傳送該權杖。規格是 Looker 為 API 4.0 發佈的規格。它隨 Provisa 一併提供，加入數據來源時不會去擷取。
+
+加入數據來源不會註冊任何表。與任何 OpenAPI 數據來源一樣，每個 `GET` 操作都是一張可供註冊的表，其他每個操作都是一條可供註冊的指令，你註冊需要的那些。
+
+Looker 回應的是這對金鑰所屬使用者可以看到的內容。要讀取 explore 欄位背後的 SQL，請給該使用者一個在該模型上具有 `see_lookml` 權限的角色。
+
+#### Power BI {: #power-bi }
+
+`powerbi` 數據來源讀取 Power BI 所持有關於你的數據的資訊：它的工作區，它的語義模型（及其表、資料行、量度和關係），它的報表和儀表板，以及它的活動記錄。它在 Sources 表單中顯示為 Power BI，位於 API 之下。它是內建的[程式碼數據來源](code-sources.md)。Provisa 在你儲存數據來源時撰寫其程式碼，程式碼屬於 Provisa 自己。
+
+| 設定 | 值 |
+|---|---|
+| `path` | Power BI REST API 根位址，`https://api.powerbi.com/v1.0/myorg` |
+| `fabric_url` | Fabric REST API 根位址，`https://api.fabric.microsoft.com/v1` |
+| `auth` | 服務主體：`type: oauth2_client_credentials`、`token_url`（`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`）、`client_id` 和 `client_secret` |
+| `workspaces` | 要讀取的工作區的 id |
+| `activity_days` | 讀取多少天的活動記錄，1 至 28 |
+
+用戶端密鑰必須是 `${secret:NAME}` 參照。以值的形式給出密鑰的數據來源在儲存時會被拒絕，而且密鑰絕不會寫入數據來源的程式碼。沒有工作區，或 `activity_days` 不在 1 至 28 之間的數據來源會被按名稱拒絕。Power BI 保留 28 天的活動。
+
+**它呼叫甚麼。** 服務主體以用戶端憑證授權登入兩次，一次用於 Power BI REST API，一次用於 Fabric REST API。然後數據來源呼叫：
+
+- 管理掃描器，每次呼叫最多 100 個工作區：`POST admin/workspaces/getInfo`，然後呼叫 `scanStatus` 直至掃描成功，再呼叫 `scanResult`。這會讀取工作區、其語義模型（含表、資料行、量度（其 DAX）和來源運算式）、其報表和儀表板；
+- 經由 Fabric 的 `getDefinition?format=TMSL` 讀取每個語義模型的 TMSL 定義。這會讀取它的關係，以及每個資料行的描述和來源資料行；
+- 活動記錄，`GET admin/activityevents`，在最近 `activity_days` 天內按 UTC 日逐日讀取。
+
+失敗的呼叫，或檢查 60 次後仍未完成的掃描，會被拒絕，並附上位址和 Power BI 的回應。對 API 的一次讀取在五分鐘內回應每張表的讀取。
+
+**它的表。** 每張表在被讀取時從 API 落地。
+
+| 表 | 鍵 | 存放 |
+|---|---|---|
+| `workspaces` | `id` | 每個工作區，及其類型、狀態、描述和容量 |
+| `semantic_models` | `id` | 每個語義模型，及其工作區、設定者、儲存模式和建立時間 |
+| `model_tables` | `semantic_model_id`、`name` | 每張模型表，及其來源運算式和其背後的資料庫表（`backing_server`、`backing_database`、`backing_schema`、`backing_table`），或在沒有時由 `unresolved` 說明原因 |
+| `model_columns` | `semantic_model_id`、`table_name`、`name` | 每個資料行，及其數據類型、描述和來源資料行 |
+| `measures` | `semantic_model_id`、`table_name`、`name` | 每個量度，其 DAX 在 `expression` 中 |
+| `relationships` | `semantic_model_id`、`name` | 每個關係，及其兩端、基數、交叉篩選以及是否作用中 |
+| `reports` | `id` | 每個報表，及其工作區、語義模型、類型，以及最後一次修改的時間和修改者 |
+| `dashboards` | `id` | 每個儀表板，及其工作區和是否唯讀 |
+| `activity_events` | `id` | 活動記錄的每個事件：時間、操作、Power BI 使用者（`user_id`）、項目以及是否成功 |
+
+每張帶有 `workspace_id` 的表都與 `workspaces` 相關聯，每張帶有 `semantic_model_id` 的表都與 `semantic_models` 相關聯；數據來源自己宣告這些關係。描述資料行被標記為散文。
+
+Provisa 在模型表的 Power Query M 運算式中尋找其背後的表。它尋找指名伺服器和資料庫的 `Sql.Database`、`PostgreSQL.Database`、`MySQL.Database` 或 `Oracle.Database` 呼叫，以及指名結構描述和項目的導覽步驟。參照模型共用運算式的步驟會透過該運算式讀取。原生查詢、檔案、網頁呼叫或其他任何內容都會令該表保持未解析，原因寫在 `unresolved` 中。
+
+**探索。** `POST /admin/discover/bi/{source_id}` 讀取數據來源的語義模型，並保留它們提出的建議，每項建議都等待由人接受或拒絕：
+
+- 每張模型表建議其背後的資料庫表，位於能連上該資料庫的已註冊數據來源上。在該表註冊之前，接受會被拒絕；
+- 每個兩端都是已註冊表的關係建議在它們之間建立關係，與其他候選關係一併列出；
+- 每個量度建議一個指標。對一個資料行作單一 `SUM`、`AVERAGE`、`MIN`、`MAX`、`COUNT`、`COUNTA` 或 `DISTINCTCOUNT`，或對一張表作 `COUNTROWS` 的量度，會被翻譯為針對其背後已註冊表的 SQL 彙總。接受它會儲存該指標，並保留 DAX 作為其定義。其他量度會連同其 DAX 和未被翻譯的原因一併保留，且不能被接受；
+- 每項描述建議一個詞彙表術語，作為草稿。
+
+`GET /admin/discover/bi/proposals` 列出背後表和指標的建議及其決定。`POST /admin/discover/bi/proposals/{id}/accept` 和 `.../reject` 對其中一項作出決定。再次讀取數據來源會更新仍在等待的建議，已決定的建議保持其決定。
+
 #### 以規格建立的數據來源上的排除項 {: #exclusions-on-a-specification-built-source }
 
 已發佈的 OpenAPI 規格描述遠端 API 接受的一切，包括其供應商已棄用的內容，以及部署絕不能送出的內容。OpenAPI 數據來源可以帶有排除項：規格中數據來源不提供的東西。
@@ -1133,7 +1291,7 @@ sources:
 
 數據來源的密碼絕不會與其連線設定的其餘部分存放在一起。控制平面的 `sources` 資料列帶有一個 `password_ref` 欄位，存放為密碼所輸入的內容：值本身，或是諸如 `${env:PG_PASSWORD}`、`${secret:SNOWFLAKE_KEY}` 之類的參照。它會在數據來源被撥接的那一刻，在發出請求所屬的機構內部解析。
 
-不含 `${…}` 的值按原樣使用。`${env:VAR}` 讀取部署的行程環境變數，不需要任何繫結。`${secret:NAME}` 指名某個機構所擁有的密鑰，因此它只在該機構自己的操作中解析：管理自省接縫，以及每個介面所觸及的查詢終端，都會建立這項繫結。
+不含 `${…}` 的值按原樣使用。`${env:VAR}` 讀取部署的行程環境變數，不需要任何繫結。`${secret:NAME}` 指名某個機構所擁有的密鑰，因此它只在該機構自己的操作中解析：管理自省入口，以及每個介面所觸及的查詢終端，都會建立這項繫結。
 
 無論數據來源是如何註冊的，該欄位存放的都是你輸入的內容：
 
@@ -1354,7 +1512,10 @@ sources:
     password: ${env:CLICKHOUSE_PASSWORD}
     federation_hints:
       secure: "true"              # optional — enables TLS on the HTTP interface
+      native_port: "9440"         # optional — ClickHouse's native protocol port (9000, 9440 with TLS)
 ```
+
+`port` 一定是 ClickHouse 的 HTTP 連接埠。PostgreSQL 引擎經由 pg_clickhouse 就地讀取 ClickHouse 數據來源。宣告了 `native_port` 時，它在該連接埠以 pg_clickhouse 的二進位驅動程式附加，該驅動程式會保持連線開啟。沒有宣告時，附加使用 `port` 上的 http 驅動程式，它為發往 ClickHouse 的每條語句開啟一個新連線。對每個外層資料列執行一次的子查詢會每個資料列傳送一條語句。在並行情況下，這些已關閉的連線可能會耗盡引擎主機的本機連接埠（對同一個 ClickHouse 位址每秒約 470 個新連線），之後讀取該數據來源會以 `Connection reset by peer` 失敗。對在 PostgreSQL 引擎上讀取的 ClickHouse 數據來源，請宣告 `native_port`。不是 1 至 65535 之間連接埠的值在儲存數據來源時會被拒絕，在任何其他數據來源類型上設定 `native_port` 也會被拒絕。
 
 註冊為具名數據來源，與把同一個倉庫選為聯邦引擎是彼此獨立的。在 DuckDB 引擎上的一個 Snowflake 數據來源，把副本落地到 DuckDB，不是落到 Snowflake。
 
@@ -1388,7 +1549,7 @@ sources:
 | `password` | 否 | `""` | 密碼；請用 `${env:VAR}` 或 `${secret:NAME}` 而非字面值（見下文） |
 | `path` | 否 | `null` | 檔案式與物件／湖數據來源的檔案路徑或雲端 URI |
 | `base_url` | 否 | `null` | OpenAPI 數據來源的基底 URL |
-| `pool_min` | 否 | `1` | 連線池最小大小 |
+| `pool_min` | 否 | `1` | 每個 worker 程序向此數據來源保持開啟的最少連線數 |
 | `pool_max` | 否 | `10` | 每個 worker 程序向此數據來源開啟的最多連線數；請參閱[到數據來源的連線](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | 否 | `false` | 經 PgBouncer 路由連線 |
 | `pgbouncer_port` | 否 | `6432` | PgBouncer 連接埠 |
@@ -1700,6 +1861,8 @@ auth:
 
 `assignments_source: claims` 自 JWT 宣告讀取角色指派。`assignments_source: provisa` 自 Provisa 自己的指派儲存區讀取。
 
+使用 `firebase` 時，把 Provisa 讀取關於某人的所有內容都放進帳戶的自訂宣告，以 Admin SDK 的 `set_custom_user_claims` 設定：`roles`、權利清單，以及資料列規則所比較的屬性。當 pgwire 或 Bolt 連線保持開啟時，以及當訂閱執行中而其角色來自宣告（`assignments_source: claims`）或設定了 `auth.directory` 時，Provisa 會再次讀取該帳戶。只存在於權杖中的宣告（例如傳給 `create_custom_token` 的，或由封鎖函式加入的）並不在帳戶上。此時連線或訂閱會結束，並要求此人重新登入。當帳戶上的某項宣告被更改或移除時，也是如此。
+
 ---
 
 ## 執行路由 {: #execution-routing }
@@ -1724,7 +1887,7 @@ Cypher 查詢必須在 `RETURN` 子句中使用屬性存取（`RETURN n.id AS id
 
 在 YAML 中宣告一個 `neo4j` 數據來源及其表。每張表需要一個 `query_template`（產生其資料列的 Cypher）與具型別的資料行。`query_template` 索引鍵在任何其他數據來源類型下都無效。
 
-數據來源需要 `host`、`port` 與 `database`。 資料列的取得方式，是向 `/db/<database>/tx/commit`（Neo4j HTTP 交易 API）POST `{"statements": [{"statement": <cypher>}]}`。`errors` 清單非空的回應會被視為失敗的查詢，而非空結果。
+數據來源需要 `host`、`port` 與 `database`。 設定 `federation_hints: {use_https: "true"}` 以透過 HTTPS 連線；若不設定，請求及其攜帶的登入憑據會經未加密的 http 傳送。資料列的取得方式，是向 `/db/<database>/tx/commit`（Neo4j HTTP 交易 API）POST `{"statements": [{"statement": <cypher>}]}`。`errors` 清單非空的回應會被視為失敗的查詢，而非空結果。
 
 每個資料行都需要 `data_type`。載入器會把設定類型映射為查詢時使用的 API 資料行類型：
 
@@ -1967,7 +2130,7 @@ sources:
   cache_ttl: 86400
 ```
 
-在設定檔中，需要自行寫明端點和每日重新整理。在 Sources 表單中，選擇 Wikidata 會自動填入這兩項。
+在設定檔中，需要自行寫明端點和每日重新整理。在 Sources 表單中，選擇 Wikidata 會自動填入這兩項。如需完整的設定，並與 GLEIF 和你自己的客戶聯結，請參閱[完整範例](entities-gleif-wikidata.md)。
 
 ## 連線範例 {: #connection-examples }
 

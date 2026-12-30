@@ -91,6 +91,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "events",
         draft: false,
+        computedColumns: [],
         columns: [
           { columnName: "event_id", isPrimaryKey: true },
           { columnName: "churn_flag" },
@@ -102,6 +103,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "alerts",
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "event_ref" }, { columnName: "note" }],
       },
     ],
@@ -287,6 +289,7 @@ const DETAIL_COMMON = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
   table_relationships: [],
   edges_rejected: [],
 } satisfies Partial<GlossaryTermDetail>;

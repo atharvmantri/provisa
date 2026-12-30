@@ -126,10 +126,10 @@ class Read:
         config = {
             "source_id": SOURCE,
             "url": f"{served.url}/db/{database}/tx/commit",
-            "auth": auth,
+            "auth": nc._held(auth, SOURCE)[0],  # noqa: SLF001 -- as configuration() holds it
             "tables": tables,
         }
-        nc.write_code(directory, SOURCE, config)
+        nc.write_code(directory, config)
         self.code = nc.Neo4jCode.load(directory)
         self.manifest = self.code.manifest()
         command = self.code.host_command(directory, self.manifest)

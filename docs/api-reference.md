@@ -805,8 +805,9 @@ Each `vector_models` entry can say how its service is asked for embeddings:
 | `batch_texts` | The most texts one request holds | `null`, the provider's own limit |
 | `batch_tokens` | The most tokens one request holds | `null`, the provider's own limit |
 | `concurrent_requests` | How many requests run at a time | `4` |
+| `price_per_million_tokens` | What the service charges, in USD per million input tokens. The registration form prices a table's first embedding run with it | `null`, no price and no cost shown |
 
-A value that is not a whole number above zero is refused with a `400`.
+A batch or request value that is not a whole number above zero is refused with a `400`, and so is a price below zero or one that is not a number.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -1572,7 +1573,7 @@ All endpoints are under `/admin/glossary` and need a configured org. Reading tak
 | `GET` | `/admin/glossary/approvable` | The defined, grounded drafts you may approve together |
 | `POST` | `/admin/glossary/approve` | Approve several such drafts together: `{"term_ids": [...]}`. One that isn't such a draft refuses the batch |
 | `GET` | `/admin/glossary/terms/{term_id}/impact` | What `action` (`approve`, `retire` with `successor`, or `bind` with `table_id` and optional `column_name`) would change, changing nothing |
-| `GET` | `/admin/glossary/stewardship` | The terms agents can see, the `grounded_pending` terms each waiting on one approval, and the approved terms that reach no data |
+| `GET` | `/admin/glossary/stewardship` | The terms AI can see, the `grounded_pending` terms each waiting on one approval, and the approved terms that reach no data |
 | `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Deprecate an approved term |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | Retire a term, moving its columns or tables to a successor |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | Clear a retirement or a curator's deprecation |
@@ -1710,7 +1711,7 @@ Response:
 search_terms(query, role=None, limit=25)
 ```
 
-Searches term names and definitions with a case-insensitive substring match, up to `limit` results, among the terms an agent may see: approved terms on a path to data, and defined drafts on a path that holds an approved term. Each result has `name`, `definition`, `status` (`approved` or `draft`), `grounding` (`grounded` or `grounded_pending`), physical refs (with `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` and `paths`. Each path runs from the term down to the first term holding a binding. A step is a named term, `{term_id, name, status}`, or an undefined term as an anonymous `{hop}`, distinct per term; the data end also lists its `bindings`.
+Searches term names and definitions with a case-insensitive substring match, up to `limit` results, among the terms AI may see: approved terms on a path to data, and defined drafts on a path that holds an approved term. Each result has `name`, `definition`, `status` (`approved` or `draft`), `grounding` (`grounded` or `grounded_pending`), physical refs (with `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` and `paths`. Each path runs from the term down to the first term holding a binding. A step is a named term, `{term_id, name, status}`, or an undefined term as an anonymous `{hop}`, distinct per term; the data end also lists its `bindings`.
 
 Use `search_terms` before writing SQL to find every physical field that represents a concept by name. For example, searching `"order date"` returns the term and all `order_dt`, `orderDate`, `ORDER_DATE` columns across every registered table.
 
@@ -1736,7 +1737,7 @@ Each tool takes a dataset defined by `sql` and runs it through the same governed
 
 The engine computes what it can over every row the role reads: `describe`'s counts, distinct counts, means, standard deviations, minimums and maximums, and each group's `n`, mean and variance for `compare`. A fitted model, `describe`'s quantiles and top values read at most `mcp.stats_max_rows` rows (Admin → Settings → Limits; 100,000 by default). Every answer that reads rows gives `rows_read`, `row_cap` and `truncated`, and a role's own row limit is reported under `warnings` as it is for `run_sql`.
 
-Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default. Access control is what limits what an agent can learn. To keep identities out of an agent's reach, grant its role only the columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals. See [Security](security.md#statistics-over-mcp).
+Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default. Access control is what limits what AI can learn. To keep identities out of its reach, grant the role it acts as only the columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals. See [Security](security.md#statistics-over-mcp).
 
 ### Metadata Export
 

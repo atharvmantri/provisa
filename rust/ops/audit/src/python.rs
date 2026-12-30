@@ -85,6 +85,7 @@ impl PyEvent {
             cache_age,
             cache_reads: cache_reads.map(Into::into),
             replicas: Vec::new(),
+            query_text: None,
         })
     }
 }
@@ -111,6 +112,9 @@ fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> P
     fields.set_item(intern!(py, "row_count"), event.rows)?;
     if let Some(region) = &event.region {
         fields.set_item(intern!(py, "region"), &**region)?;
+    }
+    if let Some(text) = &event.query_text {
+        fields.set_item(intern!(py, "query_text"), &**text)?;
     }
     if event.cache_age.is_some() || !event.replicas.is_empty() {
         let replicas: Vec<_> = event
@@ -231,15 +235,22 @@ impl PyQueue {
         self.0.take_dropped().into_iter().map(of).collect()
     }
 
+    /// How many records an adapter's requests dropped that `take_dropped` has not taken yet.
+    #[getter]
+    fn dropped(&self) -> u64 {
+        self.0.dropped()
+    }
+
     /// The writer's: `n` drained records are dealt with.
     fn settle(&self, n: u64) {
         self.0.settle(n);
     }
 
-    /// The records accepted and not yet settled.
+    /// The records accepted and not yet settled, with those an adapter's requests keep room for
+    /// (`Bounded::hold`): a writer ends only once they are in.
     #[getter]
     fn pending(&self) -> u64 {
-        self.0.progress().pending()
+        self.0.pending()
     }
 
     /// Waits until every record accepted before the call is settled. False on timeout.

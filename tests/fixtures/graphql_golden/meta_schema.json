@@ -1788,6 +1788,20 @@
        }
       },
       {
+       "name": "objectDomainId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "objectId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "objectKey",
        "type": {
         "kind": "SCALAR",
@@ -1803,6 +1817,34 @@
       },
       {
        "name": "productId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAllDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAnyDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readRoles",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readTermDomains",
        "type": {
         "kind": "SCALAR",
         "name": "String"
@@ -2192,6 +2234,13 @@
        }
       },
       {
+       "name": "deterministic",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "domainId",
        "type": {
         "kind": "SCALAR",
@@ -2213,6 +2262,13 @@
        }
       },
       {
+       "name": "idempotent",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "kind",
        "type": {
         "kind": "SCALAR",
@@ -2227,6 +2283,13 @@
        }
       },
       {
+       "name": "reachesOutside",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "returnSchema",
        "type": {
         "kind": "SCALAR",
@@ -2238,6 +2301,13 @@
        "type": {
         "kind": "SCALAR",
         "name": "String"
+       }
+      },
+      {
+       "name": "reversible",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
        }
       },
       {
@@ -2798,6 +2868,13 @@
        }
       },
       {
+       "name": "deterministic",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "domainId",
        "type": {
         "kind": "SCALAR",
@@ -2809,6 +2886,13 @@
        "type": {
         "kind": "SCALAR",
         "name": "Int"
+       }
+      },
+      {
+       "name": "idempotent",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
        }
       },
       {
@@ -2840,10 +2924,24 @@
        }
       },
       {
+       "name": "reachesOutside",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "returns",
        "type": {
         "kind": "SCALAR",
         "name": "String"
+       }
+      },
+      {
+       "name": "reversible",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
        }
       },
       {
@@ -6264,6 +6362,20 @@
        }
       },
       {
+       "name": "objectDomainId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "objectId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "objectKey",
        "type": {
         "kind": "SCALAR",
@@ -6272,6 +6384,34 @@
       },
       {
        "name": "objectType",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAllDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readAnyDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readRoles",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "readTermDomains",
        "type": {
         "kind": "SCALAR",
         "name": "String"

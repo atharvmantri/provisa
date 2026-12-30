@@ -289,6 +289,7 @@ HOSTS: dict[str, str] = {
     "api.cohere.com": _USER_SERVICE,
     "api.deepseek.com": _USER_SERVICE,
     "api.fabric.microsoft.com": _USER_SERVICE,
+    "api.powerbi.com": _USER_SERVICE,
     "api.fireworks.ai": _USER_SERVICE,
     "api.github.com": "API of a GitHub service the user connects (model remote, GraphQL brand, "
     "reference-library repository), "
@@ -352,6 +353,7 @@ HOSTS: dict[str, str] = {
     "www.uscis.gov": _DATASET,
     "www2.census.gov": _DATASET,
     # --- Namespaces, schemas and scopes. ---
+    "analysis.windows.net": _NAMESPACE,
     "docs.oasis-open.org": _NAMESPACE,
     "maven.apache.org": _NAMESPACE,
     "openlineage.io": _NAMESPACE,
@@ -381,6 +383,7 @@ HOSTS: dict[str, str] = {
     # --- Placeholders and examples. ---
     "amzn-s3-demo-bucket.s3.us-west-2.amazonaws.com": _PLACEHOLDER,
     "api.example.com": _PLACEHOLDER,
+    "app.example.com": _PLACEHOLDER,
     "cargo.example.com": _PLACEHOLDER,
     "catalog.example.com": _PLACEHOLDER,
     "ci.example.com": _PLACEHOLDER,

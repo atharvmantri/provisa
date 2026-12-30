@@ -64,11 +64,27 @@ async def record_code(
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
     from provisa.codesource.bundle import BundleRefused
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.builtin import SAVE_CHECKED_TYPES, TABLE_WRITTEN_TYPES
+    from provisa.codesource.languages import BUILTIN_RECORDED, BUILTIN_TYPES
     from provisa.codesource.source import CODE_SOURCE_TYPES, context_for, forget, prepare
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
+    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code is written from its registered tables
+    # where an engine attaches it (codesource.attach), never at its save: nothing is written or
+    # recorded here.
+    if source_type in TABLE_WRITTEN_TYPES:
+        if source_type in SAVE_CHECKED_TYPES:
+            return _table_written_refusal(source_id, source_type, reached)
+        return None
     if source_type in BUILTIN_TYPES:
+        from provisa.codesource.attach import reads_natively
+
+        if reads_natively(state, source_type):
+            # REQ-2486 (amended 2026-12-26): the engine's own in-place connector reads it, so no
+            # code is written for it and none recorded (REQ-2491: Druid and Pinot on Trino).
+            for recorded in BUILTIN_RECORDED:
+                mapping.pop(recorded, None)
+            return None
         return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None
@@ -103,6 +119,37 @@ async def record_code(
     return None
 
 
+def _table_written_refusal(
+    source_id: str, source_type: str, reached: "Reached | None"
+) -> "MutationResult | None":
+    """REQ-2491: a source of a SAVE_CHECKED_TYPES type, its built-in code written from its registered
+    tables where the bound engine attaches it, is refused at its save by name for what its type's
+    ``connection`` refuses -- rather than found unread at the schema build. On an engine reading it
+    with a native connector of its own nothing is checked: it is saved as it was. Nor is a Neo4j
+    source that does not ask to be read live, a copy with no code. No code is written here."""
+    from provisa.api.admin.types import MutationResult
+    from provisa.api.app import state
+    from provisa.codesource.attach import engine_attaches
+    from provisa.codesource.builtin import module_of
+    from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.languages import served_by_code
+
+    if not engine_attaches(state, source_type):
+        return None
+    assert reached is not None  # builtin.reached_of gives one for every SAVE_CHECKED_TYPES type
+    if not served_by_code(source_type, reached.hints):
+        return None
+    try:
+        module_of(source_type).connection(
+            source_id, reached.host, reached.port, reached.username, reached.password
+        )
+    except BundleRefused as refused:
+        return MutationResult(
+            success=False, message=str(refused), code=refused.code, params=refused.params
+        )
+    return None
+
+
 #: The code sources being pinned now, and those whose code was refused, by (org, env, source):
 #: each refused one with the code it was refused for, so a later build tries it again only once
 #: its code has changed.
@@ -121,16 +168,9 @@ async def _record_builtin(
     from provisa.api.app import state
     from provisa.codesource import builtin
     from provisa.codesource.bundle import BundleRefused
-    from provisa.codesource.languages import BUILTIN_RECORDED, served_by_code
     from provisa.codesource.source import context_for, forget, prepare
 
     forget(source_id)  # whatever was prepared for an earlier save of it
-    if reached is not None and not served_by_code(source_type, reached.federation_hints):
-        # REQ-2491 (4): a Neo4j source that does not ask to be read live is a refreshed copy and
-        # has no code; one that asked before and no longer does keeps no record of its code.
-        for recorded in BUILTIN_RECORDED:
-            mapping.pop(recorded, None)
-        return None
     try:
         ctx = await context_for(state)
         await builtin.write(

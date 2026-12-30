@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Group, NumberInput, Text } from "@mantine/core";
+import { PageLoading } from "../../components/PageLoading";
 import {
   TEXT_SCAN_HANDLINGS,
   TEXT_SCAN_PLACEMENTS,
@@ -67,6 +68,7 @@ export function TextScanLine() {
       )}
       {status?.can_scan && (
         <Button
+          data-changes="true"
           size="xs"
           variant="light"
           loading={scanning}
@@ -87,9 +89,8 @@ export function TextScanLine() {
 
 /**
  * REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
- * prose. Each type is a built-in text entity of its own (Person (from text) and the rest), handled
- * add, review or ignore, and optionally resolved against table-based entities; then the
- * placement and its budget. Value types are never listed. Read by anyone reaching the Entities
+ * prose. Each type (Person and the rest) is handled add, review or ignore, and optionally resolved
+ * against table-based entities; then the placement and its budget. Value types are never listed. Read by anyone reaching the Entities
  * domain, saved by the org's administrators.
  */
 export function TextScanSettingsForm() {
@@ -144,7 +145,7 @@ export function TextScanSettingsForm() {
     return problem ? (
       <Alert color="red">{problem}</Alert>
     ) : (
-      <Text>{t("entityTextScan.loading")}</Text>
+      <PageLoading message={t("entityTextScan.loading")} />
     );
   const readOnly = !held.can_edit;
   const entityOptions = held.entities.map((name) => ({ value: name, label: name }));

@@ -24,7 +24,7 @@ use chrono::NaiveDate;
 use hyper::body::Bytes;
 
 use crate::body;
-use crate::http::{Body, Client, Headers, Wording};
+use crate::http::{Answer, Body, Client, Headers, Wording};
 use crate::iso::{iso_date, iso_timestamp};
 use crate::openapi::{self, Read};
 use crate::python::{self, Raised};
@@ -67,10 +67,15 @@ impl Decoding {
     }
 }
 
-/// The credential the source declares, its password read from Provisa at each call.
+/// The login the source holds, each part named as a declared secret read from Provisa at each call.
 struct Auth {
-    username: String,
+    username: Username,
     password: String,
+}
+
+enum Username {
+    Given(String),
+    Secret(String),
 }
 
 struct Table {
@@ -103,8 +108,12 @@ impl Source {
                 let held = auth
                     .get("password")
                     .ok_or("a Neo4j source's credential gives its password")?;
+                let username = match auth.get("username") {
+                    Some(held @ Value::Map(_)) => Username::Secret(text(held, "$secret")?),
+                    _ => Username::Given(text(auth, "username")?),
+                };
                 Some(Auth {
-                    username: text(auth, "username")?,
+                    username,
                     password: text(held, "$secret")?,
                 })
             }
@@ -152,8 +161,12 @@ impl Source {
     async fn headers(&self, asked: &Asked) -> Result<Headers, Raised> {
         let mut headers = Headers::default();
         if let Some(Auth { username, password }) = &self.auth {
+            let username = match username {
+                Username::Given(name) => name.clone(),
+                Username::Secret(secret) => secret::get(secret, asked).await?,
+            };
             let password = secret::get(password, asked).await?;
-            headers.set("Authorization", body::basic(username, &password));
+            headers.set("Authorization", body::basic(&username, &password));
         }
         Ok(headers)
     }
@@ -224,6 +237,7 @@ impl Source {
             &no_params,
             &headers,
             Some(&body),
+            |answer| self.login_taken(answer),
         );
         let answer = match tokio::time::timeout(openapi::IN_ALL, call).await {
             Err(_) => return Err(self.out_of_time(name)), // `pending` ends the statement
@@ -264,6 +278,28 @@ impl Source {
             batches,
             warning: None,
         })
+    }
+
+    /// An answer refusing the login, told as neo4j/refusal.py's `login_refused` tells it (REQ-295):
+    /// the source named, never the address or a part of the login.
+    fn login_taken(&self, answer: &Answer) -> Result<(), Raised> {
+        if answer.status != 401 {
+            return Ok(());
+        }
+        let source = python::repr_text(self.source_id.as_bytes());
+        Err(Raised::new(
+            "Neo4jLoginRefused",
+            if self.auth.is_some() {
+                format!(
+                    "Neo4j refused the login of source {source}: correct it in the source's settings"
+                )
+            } else {
+                format!(
+                    "the Neo4j of source {source} asks for a login and the source has none: \
+                     add one in the source's settings"
+                )
+            },
+        ))
     }
 
     fn out_of_time(&self, name: &str) -> Raised {

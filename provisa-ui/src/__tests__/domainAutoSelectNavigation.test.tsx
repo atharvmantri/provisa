@@ -349,6 +349,7 @@ describe("Entities is a domain you can view (REQ-2281, amended 2026-12-20)", () 
             domains={SERVED}
             checkedDomains={new Set(["pet-store"])}
             onToggle={() => {}}
+            saves={false}
           />
         </Menu.Dropdown>
       </Menu>,

@@ -37,6 +37,8 @@ read through a ``gql_selection`` of the model's).
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from provisa.codesource.languages import ATTACHED_CODE_TYPES
@@ -67,6 +69,18 @@ def _connector(state: Any, source_type: str) -> Any:
     # code host; another opt-in reach of the type (a scan) is no attach of its code.
     found = reaches.get(source_type)
     return found if isinstance(found, CodeHost) else None
+
+
+def reads_natively(state: Any, source_type: str) -> bool:
+    """REQ-2486 (amended 2026-12-26): whether the bound engine reads ``source_type`` in place with
+    a connector of its own, which wins over its built-in code source: the source is saved, applied
+    and built with no code written (REQ-2491: Druid and Pinot on Trino). Only a type some engine
+    has such a connector for (builtin.NATIVE_READ_TYPES) is asked of the engine."""
+    from provisa.codesource.builtin import NATIVE_READ_TYPES
+
+    if source_type not in NATIVE_READ_TYPES:
+        return False
+    return state.federation_engine.engine.reads_natively(source_type)
 
 
 def engine_attaches(state: Any, source_type: str) -> bool:
@@ -105,12 +119,13 @@ def attached(state: Any, table: dict) -> bool:
     if not _connector(state, source_type).attaches_built:
         # An engine that cannot present the host's TLS identity (ClickHouse) lands a built source.
         return False
-    from provisa.codesource.manifest import manifest_from_json
+    from provisa.codesource.manifest import STREAM, TABLE, manifest_from_json
     from provisa.codesource.remote_sources import remote_of
+    from provisa.codesource.table import table_export
 
     # A function its kept manifest does not have is served by no pgwire catalog: it is landed.
-    exports = manifest_from_json(remote_of(mapping)["manifest"]).exports
-    if not any(e.name == export_of(table) for e in exports):
+    manifest = manifest_from_json(remote_of(mapping)["manifest"])
+    if table_export(manifest, table, (TABLE, STREAM)) is None:
         return False
     return answered_live(state, table)
 
@@ -167,7 +182,7 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
     (``graphql_remote.executor.with_registered_columns``). A parameter column is an input of the
     call, never a field of the row (REQ-1986)."""
     from provisa.codesource.manifest import Named
-    from provisa.codesource.table import export_of
+    from provisa.codesource.table import reads_table
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.parameters import is_parameter
 
@@ -177,7 +192,7 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
     return all(
         apply_sql_name(c["column_name"]) in held
         for t in state.tables
-        if t["source_id"] == source_id and export_of(t) == export.name
+        if t["source_id"] == source_id and reads_table(export, t)
         for c in t["columns"]
         if not is_parameter(c)
     )
@@ -194,7 +209,12 @@ def answered_live(state: Any, table: dict) -> bool:
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
     from provisa.codesource.fetch_cache import FETCH_CACHED_TYPES
+    from provisa.core.source_registry import is_live_only
 
+    if is_live_only(state.source_types[table["source_id"]]):
+        # REQ-2000, REQ-2491: a live-only table is never landed, whatever its TTL: its reads are
+        # always its source's.
+        return True
     if state.source_types[table["source_id"]] in FETCH_CACHED_TYPES:
         # REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): an attached built-in
         # read's TTL holds its pushed request's answer in the fetch cache; it lands nothing.
@@ -398,17 +418,22 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
     """Bring this server's folder to the recorded code of each built-in source of ``dev`` that
     nothing attaches: one with no registered table yet, or on an engine that attaches no code
     source. Such a source is still discovered, registered from and called by this server."""
-    from provisa.codesource.builtin import is_builtin
+    from provisa.codesource.builtin import TABLE_WRITTEN_TYPES, is_builtin
     from provisa.codesource.source import context_for
     from provisa.core.org_files import OrgFolderUnavailable
 
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
+    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code serves only an engine's attach, written
+    # from its tables at the build that attaches it: one nothing attaches is read by Provisa's own
+    # reader.
     unattached = {
         sid: row
         for sid, row in dev.items()
         if is_builtin(row["type"], row.get("mapping"))
+        and row["type"] not in TABLE_WRITTEN_TYPES
         and not (row["type"] in attached_types and sid in with_tables)
+        and not reads_natively(state, row["type"])  # REQ-2486: no code serves it here
     }
     if not unattached:
         return
@@ -422,25 +447,65 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
             log.exception("source %r: its built-in code could not be brought to its record", sid)
 
 
+def _records_registered(state: Any, source_id: str, source_type: str, mapping: dict) -> bool:
+    """REQ-2489: whether the Redis source ``source_id`` has a table registered from a key prefix
+    that its code does not serve yet; when it has, the tables to serve are recorded in
+    ``mapping`` (in place), its code to be written again from it."""
+    if source_type != "redis":
+        return False
+    from provisa.redis.code_source import SERVED_TABLES, served_tables
+
+    registered = [t for t in state.tables if t["source_id"] == source_id]
+    wanted = served_tables(mapping, registered)
+    if wanted is None:
+        return False
+    mapping[SERVED_TABLES] = wanted
+    return True
+
+
+@asynccontextmanager
+async def _address_vault(row: dict) -> AsyncIterator[None]:
+    """The org's vault bound while a source's code is written from its ``row``, where the address
+    it is reached at, or its user, names a secret of it: the code is given both resolved."""
+    from provisa.core.secrets_store import bound_to_request_org
+
+    if any("${secret:" in (row.get(key) or "") for key in ("host", "base_url", "username")):
+        async with bound_to_request_org():
+            yield
+    else:
+        yield
+
+
 async def _prepared_dev_source(
     state: Any, org_id: str, source_id: str, row: dict, ctx: Any, graphql_remote_config: Any
 ) -> Any:  # a provisa.codesource.source.Prepared
     """The dev-mode source ``source_id`` (its ``row`` of ``state.runtime_sources``) prepared, its
     code written first where it is a built-in whose code is not (:func:`_prepare_dev`), and
     generated again where this server's is not the recorded one (:func:`_restore_builtin`)."""
-    from provisa.codesource.builtin import is_builtin, written
-    from provisa.codesource.languages import BUILTIN_TYPES, LIVE_BY_CHOICE_TYPES
+    from provisa.codesource.builtin import (
+        TABLE_WRITTEN_TYPES,
+        is_builtin,
+        write_from_tables,
+        written,
+    )
+    from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.source import prepare as prepare_code
 
     source_type, mapping = row["type"], row["mapping"]
-    recorded = mapping.get("content_hash")
+    if source_type in TABLE_WRITTEN_TYPES:
+        # REQ-2491: its code is written from its row and its registered tables at each build
+        # where an engine attaches it, so a table registered or changed since is served. Its
+        # record is held in the registry's row (``mapping``, which the attach reads), never
+        # written to the model: every server writes the same code from the same rows, and a
+        # write would be the source's change (REQ-1914), refusing the attach it serves.
+        async with _address_vault(row):
+            write_from_tables(source_id, source_type, mapping, row, state.tables, ctx)
+        return await prepare_code(source_id, source_type, mapping, ctx)
+    registered_anew = _records_registered(state, source_id, source_type, mapping)  # REQ-2489
     if source_type in BUILTIN_TYPES and (
         not (mapping.get("code") or {}).get("kind")
         or (is_builtin(source_type, mapping) and not written(org_id, source_id))
-        # REQ-2491: a Neo4j source's code is its registered tables, which a registration since
-        # the last build may have changed: written again at each build from the control plane's
-        # rows, every server writing the same, and recorded when it differs.
-        or source_type in LIVE_BY_CHOICE_TYPES
+        or registered_anew
     ):
         # REQ-2267: config-declared built-in source not yet saved through the admin path,
         # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
@@ -450,6 +515,10 @@ async def _prepared_dev_source(
         # recorded code (below) or prepare refuses it.
         from provisa.codesource.builtin import reached_of
 
+        if registered_anew:
+            from provisa.codesource.source import forget
+
+            forget(source_id)  # REQ-2489: what was prepared for the code before its new tables
         await seed_config_declared_builtin(
             source_id,
             source_type,
@@ -460,23 +529,24 @@ async def _prepared_dev_source(
             base_url=row["base_url"],
             reached=reached_of(source_type, row),
         )
-        model_db = getattr(state, "model_db", None)
-        if model_db is not None and (
-            source_type not in LIVE_BY_CHOICE_TYPES or mapping.get("content_hash") != recorded
-        ):
-            from sqlalchemy import update as _sa_update
-
-            from provisa.core.schema_org import sources as _sources_t
-
-            async with model_db.acquire() as _conn:
-                await _conn.execute_core(
-                    _sa_update(_sources_t)
-                    .where(_sources_t.c.id == source_id)
-                    .values(mapping=mapping)
-                )
+        await _record_mapping(state, source_id, mapping)
     elif is_builtin(source_type, mapping):
         await _restore_builtin(source_id, row, ctx, graphql_remote_config)
     return await prepare_code(source_id, source_type, mapping, ctx)
+
+
+async def _record_mapping(state: Any, source_id: str, mapping: dict) -> None:
+    """The source's ``mapping`` as its built-in code was written for it, in the model store."""
+    model_db = getattr(state, "model_db", None)
+    if model_db is not None:
+        from sqlalchemy import update as _sa_update
+
+        from provisa.core.schema_org import sources as _sources_t
+
+        async with model_db.acquire() as _conn:
+            await _conn.execute_core(
+                _sa_update(_sources_t).where(_sources_t.c.id == source_id).values(mapping=mapping)
+            )
 
 
 def _drop_on_engine(state: Any, source_id: str) -> None:

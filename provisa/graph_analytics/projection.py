@@ -31,6 +31,7 @@ import networkx as nx
 
 from provisa.api.errors import ApiError
 from provisa.graph_analytics.catalog import ALL_NODES, ALL_RELATIONSHIPS, Projection
+from provisa.gql.label_map import SESSION_CATALOG
 from provisa.graph_analytics.node_numbers import ElementId, NodeId
 
 _PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -133,6 +134,15 @@ def caller_graph(state: Any, role: str) -> Any:
     from provisa.bolt.session import _bolt_label_map  # pyright: ignore[reportPrivateUsage]
 
     return _bolt_label_map(state.contexts[role], role, True, state)
+
+
+def caller_graph_now(state: Any, role: str) -> Any:
+    """The caller's graph as it is now: :func:`caller_graph` with the labels and relationship
+    types the caller's graph session holds, each a label or type like any other (REQ-2174)."""
+    from provisa.compiler import temp_tables
+    from provisa.ephemeral import seam
+
+    return seam.label_map(caller_graph(state, role), temp_tables.current())
 
 
 def _plain(value: Any) -> Any:
@@ -263,6 +273,35 @@ def _connect(graph: nx.MultiDiGraph, source: int, target: int, kind: str, orient
         graph.add_edge(target, source, type=kind)
 
 
+#: A node of the caller's graph session with no label: the label the session's map holds it under.
+_UNLABELED = ""
+
+
+def _nodes_read(label: str) -> str:
+    """The statement that reads the id of each node of ``label``; of the session's nodes with no
+    label, for the wildcard's."""
+    if label == _UNLABELED:
+        return "MATCH (n) WHERE size(labels(n)) = 0 RETURN id(n) AS id"
+    return f"MATCH (n:{quoted(label)}) RETURN id(n) AS id"
+
+
+def _end(label: str) -> str:
+    return f":{quoted(label)}" if label != _UNLABELED else ""
+
+
+def _reaches(caller: Any, end: str, labels: dict[str, str]) -> bool:
+    """Whether a node read under the type ``end`` may be a node of a projected label: one of its
+    own, or one of a label the caller's graph session gives a node of it too (REQ-2176)."""
+    node = caller.nodes[end]
+    if node.label in labels:
+        return True
+    shared = caller.shared_labels
+    projected = {caller.nodes[k].type_name for k in caller.nodes if caller.nodes[k].label in labels}
+    return bool(shared.get(node.type_name, frozenset()) & projected) or any(
+        node.type_name in shared.get(t, frozenset()) for t in projected
+    )
+
+
 async def project(
     state: Any,
     role: str,
@@ -272,22 +311,27 @@ async def project(
     configuration: Any,
 ) -> Projection:
     """``gds.graph.project``: every node of the projected labels and every relationship of the
-    projected types between two of them, each read as the caller."""
+    projected types between two of them, each read as the caller. A label or type of the caller's
+    graph session is one like any other (REQ-2174)."""
     procedure = "gds.graph.project"
     config = configured(procedure, configuration, PROJECT_CONFIG)
     if config["nodeProperties"]:
         raise _unprojected(procedure, "nodeProperties")
     if config["relationshipProperties"]:
         raise _unprojected(procedure, "relationshipProperties")
-    caller = caller_graph(state, role)
-    by_label = {n.label: n for n in caller.nodes.values()}
-    labels = _node_projection(node_projection, list(by_label))
+    caller = caller_graph_now(state, role)
+    known = list(dict.fromkeys(n.label for n in caller.nodes.values()))
+    if node_projection == "*":
+        labels = _node_projection(node_projection, known)
+    else:
+        # A node with no label is the wildcard's alone: no name names it.
+        labels = _node_projection(node_projection, [k for k in known if k != _UNLABELED])
     types = _relationship_projection(
         relationship_projection, {rm.rel_type for rm in caller.relationships.values()}
     )
     held: dict[int, tuple[str, ...]] = {}
     for label, projected in labels.items():
-        for row in await read(state, role, f"MATCH (n:{quoted(label)}) RETURN id(n) AS id", {}):
+        for row in await read(state, role, _nodes_read(label), {}):
             if projected not in held.setdefault(row["id"], ()):
                 held[row["id"]] = (*held[row["id"]], projected)
     graph = nx.MultiDiGraph()
@@ -295,24 +339,51 @@ async def project(
         (node, {"labels": carried, "properties": {}}) for node, carried in held.items()
     )
     orientations: dict[str, str] = {}
+    # Each (start label, type, end label) is read once, and which of the model and the caller's
+    # graph session map it: one read answers both.
+    reads: dict[tuple[str, str, str], tuple[bool, bool]] = {}
     for rm in caller.relationships.values():
         if rm.rel_type not in types:
             continue
-        # A relationship names its ends by their node types; the projection holds nodes by label,
-        # which for a domain's table is two ("Shop:Orders").
-        source_label = caller.nodes[rm.source_label].label
-        target_label = caller.nodes[rm.target_label].label
-        if source_label not in labels or target_label not in labels:
+        if not (
+            _reaches(caller, rm.source_label, labels) and _reaches(caller, rm.target_label, labels)
+        ):
             continue
-        kind, orientation = types[rm.rel_type]
+        # A relationship names its ends by their node types; a read names a node by its label,
+        # which for a domain's table is two ("Shop:Orders").
+        ends = (
+            caller.nodes[rm.source_label].label,
+            rm.rel_type,
+            caller.nodes[rm.target_label].label,
+        )
+        own = rm.via is not None and rm.via.catalog_name == SESSION_CATALOG
+        model, session = reads.get(ends, (False, False))
+        reads[ends] = (model or not own, session or own)
+    seen: set[int] = set()
+    for (source_label, rel_type, target_label), (model, own) in reads.items():
+        kind, orientation = types[rel_type]
         orientations[kind] = orientation
         cypher = (
-            f"MATCH (a:{quoted(source_label)})-[:{quoted(rm.rel_type)}]->"
-            f"(b:{quoted(target_label)}) RETURN id(a) AS source, id(b) AS target"
+            f"MATCH (a{_end(source_label)})-[{'r' if own else ''}:{quoted(rel_type)}]->"
+            f"(b{_end(target_label)}) RETURN id(a) AS source, id(b) AS target"
+            + (", r" if own else "")
         )
         for row in await read(state, role, cypher, {}):
-            if row["source"] in held and row["target"] in held:
-                _connect(graph, row["source"], row["target"], kind, orientation)
+            if row["source"] not in held or row["target"] not in held:
+                continue
+            if own:
+                # A relationship of the session (its id negative) is read under each label of a
+                # node of several, and held once. A read only the session maps answers the model's
+                # relationships too (an end of no label, a label the session gave model nodes):
+                # each is held where the model maps it.
+                rel_id = row["r"]["identity"]
+                if rel_id >= 0 and not model:
+                    continue
+                if rel_id < 0:
+                    if rel_id in seen:
+                        continue
+                    seen.add(rel_id)
+            _connect(graph, row["source"], row["target"], kind, orientation)
     for kind, _orientation in types.values():
         orientations.setdefault(kind, _orientation)
     return Projection(
@@ -320,11 +391,15 @@ async def project(
         graph=graph,
         projected={
             "nodeProjection": {
-                projected: {"label": label, "properties": {}} for label, projected in labels.items()
+                projected: {
+                    "label": "*" if projected == ALL_NODES else label,
+                    "properties": {},
+                }
+                for label, projected in labels.items()
             },
             "relationshipProjection": {
                 kind: {
-                    "type": source_type,
+                    "type": "*" if kind == ALL_RELATIONSHIPS else source_type,
                     "orientation": orientation,
                     "aggregation": "DEFAULT",
                     "properties": {},

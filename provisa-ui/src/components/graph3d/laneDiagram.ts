@@ -79,8 +79,9 @@ export interface LaneDiagram {
   /** The lines of what only refers to an entity: from the entity to the column holding its key, and
    * from a referring table to its columns. */
   refers: Set<string>;
-  /** How many entities the sections are told apart for. */
-  entities: number;
+  /** The names of the entities the sections are told apart for: not always the term in focus, whose
+   * graph may tell them apart for the broader entity it is a kind of. */
+  entities: string[];
   /** The whole graph read, where each node's facts are found (nodeFacts). */
   data: GraphData;
 }
@@ -242,7 +243,7 @@ export function laneDiagram(
     arcs,
     section,
     refers,
-    entities: told.length,
+    entities: told.map((id) => node(id).label),
     data,
   };
 }

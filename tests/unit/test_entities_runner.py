@@ -348,11 +348,12 @@ def test_a_rebuild_never_shows_a_reader_the_entity_without_its_rows(con, tmp_pat
     broker = get_broker(str(tmp_path / "store.duckdb"))
     store = BrokerStore(FakeRuntime(con), broker, reason="test")
     _run(_plan(), store, ScanBook(), Signals())
+    # In an order of their own: a table's rows are written in none.
     read = {
-        "crm": f"SELECT raw_value FROM {store_ref(store, link_table('crm'))}",
-        "billing": f"SELECT raw_value FROM {store_ref(store, link_table('billing'))}",
-        "hub": f"SELECT hub_key FROM {store_ref(store, hub_table('party'))}",
-        "values": f"SELECT role, value FROM {store_ref(store, values_table('party'))}",
+        "crm": f"SELECT raw_value FROM {store_ref(store, link_table('crm'))} ORDER BY ALL",
+        "billing": f"SELECT raw_value FROM {store_ref(store, link_table('billing'))} ORDER BY ALL",
+        "hub": f"SELECT hub_key FROM {store_ref(store, hub_table('party'))} ORDER BY ALL",
+        "values": f"SELECT role, value FROM {store_ref(store, values_table('party'))} ORDER BY ALL",
     }
     built = {name: broker.execute(sql) for name, sql in read.items()}
     assert all(built.values()), built

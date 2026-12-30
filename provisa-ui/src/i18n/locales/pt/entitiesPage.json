@@ -160,8 +160,8 @@
     "savedRequested_other": "Salvo. {{count}} alterações de papel foram enviadas aos stewards dos seus domínios.",
     "attributesTitle": "Atributos",
     "attributesIntro": "Do termo: as colunas das tabelas de suas classes, exceto chaves e identificadores, cada uma nomeada pela propriedade ancorada nela. O valor de cada atributo é escolhido por sua própria regra.",
-    "notASourceWithdrawn": "Não é fonte: retirada",
-    "notASourceGroup": "Não é fonte ({{count}})",
+    "notASourceWithdrawn": "Excluída",
+    "notASourceGroup": "Sem correspondência ({{count}})",
     "goldenTitle": "Registros mestres",
     "goldenHelp": "Um domínio adota os registros desta entidade como registros mestres ao materializá-los em uma visão própria. Esquemas estrela, produtos e relatórios usam essa visão.",
     "goldenNone": "Nenhum domínio adotou estes registros.",
@@ -237,7 +237,15 @@
       "suggested": "Sugestão: {{what}}",
       "aliasTarget": "{{entity}} (alias de {{name}})",
       "filterPlaceholder": "Filtrar nomes",
-      "noMatch": "Nenhum nome encontrado corresponde ao filtro."
+      "noMatch": "Nenhum nome encontrado corresponde ao filtro.",
+      "choiceTitle": "Escolher a entidade para {{type}}",
+      "choiceWhy": "Já existe um termo chamado \"{{name}}\", portanto estes nomes aguardam uma escolha.",
+      "choiceHelp": "Os nomes se tornam registros da entidade do termo existente ou de um termo separado. A escolha é feita uma vez e as varreduras seguintes a respeitam. Uma entidade fechada não aceita novos registros.",
+      "choiceLabel": "Termo",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), fechada",
+      "choiceSeparate": "Novo termo: {{name}}",
+      "chosen": "Os nomes deste tipo agora são registros de {{entity}}."
     },
     "definedTitle": "Definido em",
     "newTitle": "Nova entidade",
@@ -251,6 +259,10 @@
     "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário",
     "linkCount_many": "{{count}} de vínculos",
     "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
-    "goldenRelationships": "Relacionamentos criados com ela:"
+    "goldenRelationships": "Relacionamentos criados com ela:",
+    "definitionGenerated": "Gerada",
+    "textSource": "nomes encontrados no texto",
+    "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
+    "textHandling": "Como os nomes encontrados no texto são tratados"
   }
 }

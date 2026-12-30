@@ -92,6 +92,7 @@
       "failed": "Mislukt",
       "unfinished": "Niet afgerond"
     },
+    "commandResult": "Resultaat van de opdracht: {{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly kan deze resultaten voor u filteren en sorteren.",
@@ -110,6 +111,16 @@
     "editResend": "Bewerken en opnieuw verzenden",
     "openInEditor": "Openen in de {{language}}-editor",
     "openQuery": "Een query in zijn editor openen",
-    "insertAtCursor": "Invoegen bij de cursor"
+    "insertAtCursor": "Invoegen bij de cursor",
+    "followUp": {
+      "label": "Volgende stappen",
+      "chart": "Maak hier een grafiek van",
+      "applyAll": "Op alle gegevens toepassen",
+      "saveView": "Opslaan als view",
+      "run": "Uitvoeren",
+      "explain": "Uitleggen",
+      "fix": "Oplossen",
+      "dismiss": "Suggesties verbergen"
+    }
   }
 }

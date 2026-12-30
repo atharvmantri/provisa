@@ -121,7 +121,7 @@ const term = (
   ...extra,
 });
 
-// The terms Context Health's test counts: 3 visible to agents, 2 approved reaching data, 1
+// The terms Context Health's test counts: 3 visible to AI, 2 approved reaching data, 1
 // approved reaching none, 3 drafts.
 const TERMS = [
   term(1, "approved", "grounded", { agent_visible: true }),
@@ -201,7 +201,7 @@ describe("the term list filtered by its URL", () => {
     await waitFor(() => expect(listed()).toEqual([1, 2, 4]));
   });
 
-  it("narrows to the terms agents see from the list's own filter", async () => {
+  it("narrows to the terms AI sees from the list's own filter", async () => {
     await open("/context/ontology");
     await waitFor(() => expect(listed()).toEqual([1, 2, 3, 4, 5, 6, 7]));
     fireEvent.click(screen.getByTestId("glossary-agent-visible-only"));

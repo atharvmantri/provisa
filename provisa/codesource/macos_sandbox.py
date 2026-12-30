@@ -17,7 +17,8 @@ egress proxy on loopback and to the minted-token listener (REQ-2226). Its worker
 inherited already connected (REQ-2323), so it connects to no socket file. A host without
 ``sandbox-exec`` refuses the worker by name (:class:`SandboxUnavailable`). A code source's build
 runs under a profile of its own (:func:`build_profile`): it may also write its own directory and
-run the toolchain's programs, and connects nowhere."""
+run the toolchain's programs, and connects nowhere -- or, for a dependency install, only to the
+install proxy (provisa/codesource/sandbox.py, ``sandboxed_install``)."""
 
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations
@@ -105,12 +106,19 @@ def profile(
     return "\n".join(lines) + "\n"
 
 
-def build_profile(*, tools: Sequence[Path], read: Sequence[Path], write: Sequence[Path]) -> str:
+def build_profile(
+    *,
+    tools: Sequence[Path],
+    read: Sequence[Path],
+    write: Sequence[Path],
+    proxy_port: int | None = None,
+) -> str:
     """The sandbox profile for one run of a code source's build (go build, cargo build) or of a
     reader that starts one: it reads ``tools`` (the toolchain), ``read`` (the code, the module or
     crate cache) and ``write`` (the build's own directory); it writes only under ``write``; it runs
     programs only from ``tools`` and ``write`` (the compiler's own, a build script cargo compiled);
-    and it reaches no network."""
+    and it reaches no network but ``proxy_port`` on loopback, which only a dependency install is
+    given."""
     readable = [os.path.realpath(p) for p in (*tools, *read, *write)]
     runnable = [os.path.realpath(p) for p in (*tools, *write)]
     writable = [os.path.realpath(p) for p in write]
@@ -137,16 +145,26 @@ def build_profile(*, tools: Sequence[Path], read: Sequence[Path], write: Sequenc
         '  (global-name "com.apple.system.logger"))',
         "(allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata)",
     ]
+    if proxy_port is not None:
+        lines += [
+            "(allow system-socket)",
+            f'(allow network-outbound (remote ip "localhost:{proxy_port}"))',
+        ]
     return "\n".join(lines) + "\n"
 
 
 def confined_build_argv(
-    argv: Sequence[str], *, tools: Sequence[Path], read: Sequence[Path], write: Sequence[Path]
+    argv: Sequence[str],
+    *,
+    tools: Sequence[Path],
+    read: Sequence[Path],
+    write: Sequence[Path],
+    proxy_port: int | None = None,
 ) -> list[str]:
     """``argv`` run under the build's sandbox (:func:`build_profile`)."""
     if not SANDBOX_EXEC.is_file():
         raise SandboxUnavailable(f"{SANDBOX_EXEC} is not on this host")
-    text = build_profile(tools=tools, read=read, write=write)
+    text = build_profile(tools=tools, read=read, write=write, proxy_port=proxy_port)
     return [str(SANDBOX_EXEC), "-p", text, *argv]
 
 

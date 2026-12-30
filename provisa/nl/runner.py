@@ -46,7 +46,7 @@ from provisa.nl.answered import (
 )
 from provisa.nl.context_terms import NO_CONTEXT, QuestionContext, read_context
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
-from provisa.nl.paths import ConnectingPath, Unconnected
+from provisa.nl.paths import ConnectingPath, Unconnected, joinable_selection
 from provisa.nl.prompt import format_context
 from provisa.nl.loop import (
     CompileResult,
@@ -974,9 +974,9 @@ async def _generate_graphql_sql_from_nl(
         # REQ-913: the group-by checks read the compiled semantic tree, never its rendered text.
         sql = check_sql_tree(compiled["semantic_tree"])
         if not sql.valid:
-            return CompileResult(
-                valid=False, error=f"The query compiled to invalid SQL: {sql.error}"
-            )
+            # The model wrote GraphQL and never sees this SQL: the correction names the GraphQL
+            # to change, with the SQL check's own words after it (REQ-355).
+            return CompileResult(valid=False, error=_graphql_correction(query, sql.error))
         if check is not None:
             for target, statement, own in (
                 ("graphql", query, None),
@@ -1005,6 +1005,64 @@ async def _generate_graphql_sql_from_nl(
     return valid_query, compiled["semantic_sql"], compiled.get("compiled_cypher"), None
 
 
+def _graphql_correction(query: str, sql_error: str | None) -> str:  # REQ-355, REQ-464
+    """The correction for a GraphQL query whose compiled SQL fails its check, in GraphQL terms:
+    the root field the query wrote and what in it to change, then the SQL check's own error."""
+    from graphql import FieldNode, OperationDefinitionNode
+    from graphql import parse as gql_parse
+
+    operation = next(
+        d for d in gql_parse(query).definitions if isinstance(d, OperationDefinitionNode)
+    )
+    root = next(
+        s for s in operation.selection_set.selections if isinstance(s, FieldNode)
+    ).name.value
+    shape = (
+        " A group-by groups only by its root type's own columns, named in by: [...]; a related "
+        "type's fields go under nodes."
+        if root.endswith(("_group_by", "GroupBy"))
+        else ""
+    )
+    return (
+        f"The GraphQL root field {root} compiles to SQL this engine refuses: rewrite the GraphQL "
+        f"(no SQL is written by you).{shape} The compiled SQL failed with: {sql_error}"
+    )
+
+
+async def select_question_tables(
+    app_state: Any,
+    role: str,
+    question: str,
+    scope: "frozenset[str] | None",
+    ctx: Any,
+    label_map: "CypherLabelMap",
+    question_context: Any,
+) -> set[str]:
+    """The tables (type names) ``question`` names, as the job's one table selection chooses them
+    from the role's tables within ``scope``, read with ``question_context`` (REQ-2473); empty when
+    the reply names none. ``label_map`` is the role's narrowed to ``scope``. A table read only by
+    its argument, selected beside tables a path connects, is left out (REQ-603,
+    ``joinable_selection``). /query/nl/examples holds each example to the same selection."""
+    from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.security.rights import require_role
+
+    _, nodes, table_types, _ = _collect_nl_user_tables(
+        ctx, require_role(app_state.roles, role)["domain_access"], scope
+    )
+    config, api_keys = await _resolve_llm_org_ctx(app_state)
+    selected = await _run_table_selection(
+        nodes,
+        # A table named otherwise than the question says is chosen by its term.
+        "\n\n".join(p for p in (question, format_context(question_context, "sql")) if p),
+        lambda d: domain_to_sql_name(d) if d else "default",
+        table_types,
+        config=config,
+        api_keys=api_keys,
+    )
+    return joinable_selection(label_map, selected)
+
+
 def _question_paths(
     surface: Any,
     role: str,
@@ -1017,7 +1075,8 @@ def _question_paths(
     ``named_types`` (the tables the question names) in the role's graph narrowed to ``scope``,
     for each language's first prompt; Unconnected naming the tables no path connects; None when
     fewer than two tables are named, including a selection that named none (no path hint). ``schema``: the role's GraphQL schema as the job narrowed it
-    (None: the role has none)."""
+    (None: the role has none). A table read only by its argument, named beside tables a path
+    connects, is left out (``joinable_selection``)."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.nl.paths import paths_first
     from provisa.nl.scope import label_map_within
@@ -1026,7 +1085,7 @@ def _question_paths(
     return paths_first(
         label_map,
         schema,
-        sorted(named_types),
+        sorted(joinable_selection(label_map, named_types)),
         lambda domain_id: domain_to_sql_name(domain_id) if domain_id else "default",
     )
 
@@ -1158,38 +1217,28 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     if ctx is not None:
         from provisa.nl.scope import label_map_within
 
+        scoped_label_map = label_map_within(_build_cypher_label_map(ctx, role, app_state), scope)
         question_context = await read_context(
             app_state,
             role,
             nl_query,
             scope,
             ctx,
-            label_map_within(_build_cypher_label_map(ctx, role, app_state), scope),
+            scoped_label_map,
             {m.name for m in _metrics},
         )
-        from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
-        from provisa.compiler.naming import domain_to_sql_name
+        from provisa.api.data.endpoint_dev import _collect_nl_user_tables
 
         from provisa.security.rights import require_role
 
-        _all_tables, _u_nodes, _tbl_to_type, _ = _collect_nl_user_tables(
+        _all_tables, _u_nodes, _, _ = _collect_nl_user_tables(
             ctx, require_role(app_state.roles, role)["domain_access"], scope
         )
         sdl_tables = len({t.table_id for t in _all_tables})
 
-        def _sql_dom(d: str | None) -> str:
-            return domain_to_sql_name(d) if d else "default"
-
-        _shared_llm_config, _shared_llm_api_keys = await _resolve_llm_org_ctx(app_state)
         try:
-            shared_selected_types = await _run_table_selection(
-                _u_nodes,
-                # A table named otherwise than the question says is chosen by its term.
-                "\n\n".join(p for p in (nl_query, format_context(question_context, "sql")) if p),
-                _sql_dom,
-                _tbl_to_type,
-                config=_shared_llm_config,
-                api_keys=_shared_llm_api_keys,
+            shared_selected_types = await select_question_tables(
+                app_state, role, nl_query, scope, ctx, scoped_label_map, question_context
             )
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Shared table-selection LLM call has
         # an unbounded failure taxonomy (auth, rate limit, network); a failure must become each

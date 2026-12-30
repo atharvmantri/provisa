@@ -92,6 +92,7 @@
       "failed": "Fehlgeschlagen",
       "unfinished": "Nicht abgeschlossen"
     },
+    "commandResult": "Befehlsergebnis: {{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly kann diese Ergebnisse für Sie filtern und sortieren.",
@@ -110,6 +111,16 @@
     "editResend": "Bearbeiten und erneut senden",
     "openInEditor": "Im {{language}}-Editor öffnen",
     "openQuery": "Abfrage in ihrem Editor öffnen",
-    "insertAtCursor": "An der Cursorposition einfügen"
+    "insertAtCursor": "An der Cursorposition einfügen",
+    "followUp": {
+      "label": "Nächste Schritte",
+      "chart": "Als Diagramm zeigen",
+      "applyAll": "Auf alle Daten anwenden",
+      "saveView": "Als Sicht speichern",
+      "run": "Ausführen",
+      "explain": "Erklären",
+      "fix": "Beheben",
+      "dismiss": "Vorschläge ausblenden"
+    }
   }
 }

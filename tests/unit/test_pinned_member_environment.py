@@ -62,13 +62,28 @@ def http(monkeypatch, serve_deployment_org):
         *, multitenant: bool, source: str, pin: str | None, roles: tuple[str, ...] = ("analyst",)
     ) -> dict[str, Any]:
         serve_deployment_org("root" if multitenant else "acme")
+        # The runtimes below go in a copy of the registry's, put back when the test ends, before
+        # the org id is (monkeypatch undoes its attributes newest first, and every attribute before
+        # any item): the deployment org's own runtime, moved to this org's key just above, holds
+        # the deployment's cache store, and replaced in place it was lost to every later test of
+        # the worker.
+        monkeypatch.setattr(state.org_registry, "_runtimes", dict(state.org_registry._runtimes))
         for org in ("root", "acme"):
             for env, area in _AREA.items():
-                rt = OrgRuntime(org_id=org, env=env)
-                state.org_registry._runtimes[runtime_key(org, env)] = rt
-                rt.user_attributes = {_USER: {"area": area if org == "acme" else "ROOT-ORG"}}
-                rt.roles = _ROLES
-                rt.settings_overrides = {"derived_roles": _DECLARED[env]}
+                # The deployment's own runtime is the one served as "root" or "acme" here
+                # (serve_deployment_org): given the org's values, and put back at teardown,
+                # never replaced, so the tests after this one keep the deployment's stores.
+                key = runtime_key(org, env)
+                rt = state.org_registry._runtimes.get(key)
+                if rt is None:
+                    rt = OrgRuntime(org_id=org, env=env)
+                    monkeypatch.setitem(state.org_registry._runtimes, key, rt)
+                for name, value in (
+                    ("user_attributes", {_USER: {"area": area if org == "acme" else "ROOT-ORG"}}),
+                    ("roles", _ROLES),
+                    ("settings_overrides", {"derived_roles": _DECLARED[env]}),
+                ):
+                    monkeypatch.setattr(rt, name, value)
         monkeypatch.setattr(mw, "_loaded_roles", lambda: _ROLES)
         monkeypatch.setattr(mw, "_platform_roles", lambda: _ROLES)
         monkeypatch.setattr(mw, "_org_roles", AsyncMock(return_value=_ROLES))

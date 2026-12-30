@@ -18,7 +18,7 @@ its active exclusions, and the entities whose terms are broader than its own."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.entities import store
@@ -33,13 +33,7 @@ from provisa.entities.crosswalk_store import (
 )
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType, MentionSource
 from provisa.entities.model import ATTRIBUTE_ROLE, Entity, EntityRefused
-from provisa.entities.text.found import (
-    approved_values,
-    name_aliases,
-    names_given,
-    untold_values,
-    was_decided,
-)
+from provisa.entities.text.found import names_given
 
 if TYPE_CHECKING:
     from sqlglot import exp
@@ -116,12 +110,9 @@ class EntityPlan:
     exclusions: list[Exclusion]
     #: REQ-2281 (amended 2026-12-01): the entities whose terms this entity's term is a kind of.
     broader: tuple[str, ...] = field(default=())
-    #: REQ-2282: a built-in text entity's approved names, and (amended 2026-12-26) the names found
-    #: in text made rows of a table-based entity: (normalized, display), each resolved
-    #: as one name observation (``build.found_observations``).
+    #: REQ-2282: the names found in text that are its rows (``found.names_given``): (normalized,
+    #: display), each resolved as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
-    #: REQ-2281 (amended 2026-12-14): the normalized found names whose text was not recorded.
-    untold: tuple[str, ...] = ()
     #: REQ-2281 (amended 2026-12-08): the entity's alias lists.
     listed: tuple[ListedTable, ...] = ()
     #: REQ-2281 (amended 2026-12-03): the tables its attributes are looked up in, and the data
@@ -158,6 +149,7 @@ def _grounding(
     table_ref: "exp.Table",
     rules: dict[tuple[str, str], list[str]],
     lookup_ref: "exp.Table | None",
+    table_alias: str | None,
 ) -> Grounding:
     looked_up = row["lookup"]
     return Grounding(
@@ -184,6 +176,8 @@ def _grounding(
             key_column=looked_up["key_column"],
             column_name=looked_up["column_name"],
         ),
+        formula=row["formula"],
+        table_alias=table_alias,
     )
 
 
@@ -335,13 +329,13 @@ async def _given_names(conn: "Connection", entity: Entity) -> tuple[tuple[str, s
 async def load_plans(
     conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> list[EntityPlan]:
-    """Every entity in service, and each built-in text entity holding a name
-    (:func:`builtin_plans`), as a build reads it. ``table_node(row)`` is the table node the
+    """Every entity in service as a build reads it. ``table_node(row)`` is the table node the
     serving engine reads the row's table by (its source, schema and table; REQ-913)."""
-    from provisa.entities.groundings import entity_sources, kind_of_closure
+    from provisa.entities.groundings import entity_sources, kind_of_closure, table_aliases
 
     rules = await store.column_rules(conn)
     sources = await entity_sources(conn)
+    aliases = await table_aliases(conn, (c["table_id"] for c in sources))
     listed = await store.list_entities(conn)
     marked = await marked_tables(conn)
     mapped = await mapped_tables(conn, sources, table_node)
@@ -363,6 +357,7 @@ async def load_plans(
                     await table_node(c),
                     rules,
                     None if c["lookup"] is None else await table_node(c["lookup"]),
+                    aliases[c["table_id"]],
                 ),
             )
             for c in mine
@@ -403,25 +398,6 @@ async def load_plans(
                 crosswalked=crosswalked,
             )
         )
-    plans.extend(await builtin_plans(conn))
-    return plans
-
-
-async def builtin_plans(conn: "Connection") -> list[EntityPlan]:
-    """REQ-2282 (amended 2026-12-02): each built-in text entity holding an approved name, as a
-    build reads it: no groundings, its approved names its only observations, merged by the
-    normal build into one hub row per normalized name, a name that is an alias of another into
-    that one's (amended 2026-12-26). One whose names were all decided otherwise is built with none,
-    so its hub keeps none."""
-    from provisa.entities.text.builtin import TYPES
-
-    plans: list[EntityPlan] = []
-    for t in TYPES:
-        names = tuple(await approved_values(conn, t.entity))
-        if names or await was_decided(conn, t.entity):
-            untold = await untold_values(conn, t.entity)
-            entity = replace(t.as_entity(), aliases=await name_aliases(conn, t.entity))
-            plans.append(EntityPlan(t.term_id, entity, [], [], (), names, untold))
     return plans
 
 
@@ -514,7 +490,6 @@ async def load_edge_plan(
     from provisa.entities.graph import JunctionEnd, Typing
     from provisa.entities.groundings import entity_sources
     from provisa.entities.mention_edges import document_texts
-    from provisa.entities.text.builtin import TYPES
 
     derived = await derived_relationships(conn)
     types = types_in_force(derived)
@@ -572,8 +547,7 @@ async def load_edge_plan(
         )
     hub_exclusions = [
         Exclusion(hub_key=e["hub_key"])
-        # A mention names a built-in text entity's hub row too (REQ-2281 rule 13).
-        for n in [*sorted(named), *(t.entity for t in TYPES)]
+        for n in sorted(named)
         for e in await store.active_exclusions(conn, n)
         if e["domain_id"] is None
     ]

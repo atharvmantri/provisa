@@ -165,7 +165,10 @@ def node_properties_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyri
 
 def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The node ``alias`` reads, as RETURN n and an edge's startNode and endNode are: its
-    identity (node_identity), labels and properties."""
+    identity (node_identity), labels (a graph session's node's every one, labels_pair) and
+    properties."""
+    from provisa.gql.translator_union import labels_pair
+
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -177,6 +180,7 @@ def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore
             exp.Literal.string(nm.table_label),
             exp.Literal.string("properties"),
             node_properties_json(alias, nm),
+            *labels_pair(nm, alias),
         ],
     )
 
@@ -225,11 +229,8 @@ def path_edge_json(
         ),
         expression=tgt_id_cast,
     )
-    own_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        safe=True,
-        this=exp.DPipe(safe=True, this=src_id_cast.copy(), expression=exp.Literal.string("-")),
-        expression=tgt_id_cast.copy(),
-    )
+    # Its identity: two relationships of two types between the same rows are two (REQ-394).
+    own_id: exp.Expression = identity.copy()  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if via is not None and via[1].identity_column is not None:
         # REQ-2176: an edge of its own row is named by it, as a bare edge is.
         identity = via_column(via[0], via[1].identity_column)
@@ -814,11 +815,11 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 table=exp.Identifier(this=table_alias),
             )
             tbl_col.meta[LABELS_OF_STAR] = self._one_shape
+            # The node's mapping, whatever name the statement gives it.
+            tbl_col.meta[NODE_OF_STAR] = var_info[1]
             if alias or table_alias != expr_text or expr_text in self._split_carried:
                 # A node a WITH carries is a row of that WITH, beside what else it carries: named
                 # by its variable, it is the node (graph_rewriter) and not every column carried.
-                # The node's mapping rides on the star, for a name the RETURN gives it.
-                tbl_col.meta[NODE_OF_STAR] = var_info[1]
                 return exp.alias_(tbl_col, alias or expr_text)
             return tbl_col
         if expr_text in getattr(self, "_union_columns", {}):

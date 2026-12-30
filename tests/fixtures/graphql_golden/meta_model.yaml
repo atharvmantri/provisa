@@ -11262,6 +11262,14 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: object_domain_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: object_id
+    data_type: text
+    visible_to:
+    - viewer
   - name: object_key
     data_type: text
     visible_to:
@@ -11271,6 +11279,22 @@ tables:
     visible_to:
     - viewer
   - name: product_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_all_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_any_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_roles
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_term_domains
     data_type: text
     visible_to:
     - viewer
@@ -11444,11 +11468,35 @@ tables:
     data_type: integer
     visible_to:
     - viewer
+  - name: object_domain_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: object_id
+    data_type: text
+    visible_to:
+    - viewer
   - name: object_key
     data_type: text
     visible_to:
     - viewer
   - name: object_type
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_all_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_any_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_roles
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_term_domains
     data_type: text
     visible_to:
     - viewer
@@ -11707,6 +11755,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: deterministic
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: domain_id
     data_type: text
     visible_to:
@@ -11720,6 +11772,10 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: idempotent
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: kind
     data_type: text
     visible_to:
@@ -11728,12 +11784,20 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: reaches_outside
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: return_schema
     data_type: jsonb
     visible_to:
     - viewer
   - name: returns
     data_type: text
+    visible_to:
+    - viewer
+  - name: reversible
+    data_type: boolean
     visible_to:
     - viewer
   - name: schema_name
@@ -11769,6 +11833,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: deterministic
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: domain_id
     data_type: text
     visible_to:
@@ -11778,6 +11846,10 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: idempotent
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: inline_return_type
     data_type: jsonb
     visible_to:
@@ -11794,8 +11866,16 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: reaches_outside
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: returns
     data_type: text
+    visible_to:
+    - viewer
+  - name: reversible
+    data_type: boolean
     visible_to:
     - viewer
   - name: timeout_ms

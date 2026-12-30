@@ -8,13 +8,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import os
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -319,46 +322,176 @@ def _extras_step(steps, name):
     return next(s for s in steps if s.get("name") == name)
 
 
-def test_extras_keep_vcpkg_source_downloads_across_runs():
-    """vcpkg's thrift download from archive.apache.org timed out three times (dry run 47841488112,
-    parquet_fdw linux-arm64-pg17). The downloads are cached on their own, restored before the build
-    and saved after it even when it fails, so a tarball fetched once is never fetched again."""
-    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["extras"]["steps"]
-    names = [s.get("name") for s in steps]
-    ensure = _extras_step(steps, "Ensure vcpkg")
-    assert 'echo "VCPKG_DOWNLOADS=$HOME/vcpkg-downloads" >> "$GITHUB_ENV"' in ensure["run"]
+FETCH = REPO / "scripts/ci/vcpkg_fetch.sh"
+_ARROW = "https://archive.apache.org/dist/arrow/arrow-27.0.0/apache-arrow-27.0.0.tar.gz"
+_BYTES = b"arrow's source"
+_SHA = hashlib.sha512(_BYTES).hexdigest()
 
-    restore = _extras_step(steps, "Restore vcpkg source downloads")
-    save = _extras_step(steps, "Save vcpkg source downloads")
-    build = names.index("Build ${{ matrix.ext }}")
-    assert (
-        names.index("Ensure vcpkg")
-        < names.index(restore["name"])
-        < build
-        < names.index(save["name"])
+# curl: each call takes the next line of $STUB/curl: an exit code, or the body to write.
+_CURL = r"""#!/usr/bin/env bash
+echo "curl ${@: -1}" >> "$STUB/calls"
+n=$(grep -c '^curl' "$STUB/calls"); line="$(sed -n "${n}p" "$STUB/curl")"
+case "$line" in exit*) exit "${line#exit }" ;; esac
+while [ "$1" != -o ]; do shift; done
+printf '%s' "$line" > "$2"
+"""
+# gh: the held assets are the files of $STUB/held. "refuse-<command>" makes that command fail, and
+# "race" has another target hold the file while this one uploads it.
+_GH = r"""#!/usr/bin/env bash
+echo "gh $2" >> "$STUB/calls"
+[ "$1 $3" = "release vcpkg-sources" ] || exit 9
+[[ " $* " == *" --repo o/r "* ]] || exit 9
+[ ! -e "$STUB/refuse-$2" ] || exit 1
+case "$2" in
+  view) ls "$STUB/held" ;;
+  download)
+    while [ $# -gt 0 ]; do
+      case "$1" in --pattern) sha="$2" ;; --output) out="$2" ;; esac; shift
+    done
+    cp "$STUB/held/$sha" "$out" ;;
+  upload)
+    name="$(basename "$4")"
+    if [ -e "$STUB/race" ]; then cp "$4" "$STUB/held/$name"; fi
+    if [ -e "$STUB/held/$name" ]; then echo "already_exists" >&2; exit 1; fi
+    cp "$4" "$STUB/held/$name" ;;
+esac
+"""
+
+
+class _Fetch:
+    """vcpkg_fetch.sh run as vcpkg runs it, against a stand-in curl and gh."""
+
+    def __init__(self, tmp: Path):
+        self.stub = tmp
+        self.dst = tmp / "apache-arrow.tar.gz.123.part"
+        self.held = tmp / "held"
+        self.held.mkdir()
+        (tmp / "bin").mkdir()
+        for name, text in (("curl", _CURL), ("gh", _GH)):
+            (tmp / "bin" / name).write_text(text)
+            (tmp / "bin" / name).chmod(0o755)
+
+    def __call__(self, url: str = _ARROW, curl: tuple[str, ...] = ()) -> int:
+        (self.stub / "curl").write_text("".join(f"{line}\n" for line in curl))
+        (self.stub / "calls").write_text("")
+        env = {
+            **os.environ,
+            "PATH": f"{self.stub / 'bin'}:{os.environ['PATH']}",
+            "STUB": str(self.stub),
+            "GITHUB_REPOSITORY": "o/r",
+            "VCPKG_FETCH_LOG": str(self.stub / "log"),
+            "VCPKG_FETCH_PAUSE": "0",
+        }
+        run = subprocess.run(["bash", str(FETCH), url, _SHA, str(self.dst)], env=env, check=False)
+        return run.returncode
+
+    @property
+    def calls(self) -> list[str]:
+        return (self.stub / "calls").read_text().splitlines()
+
+    @property
+    def log(self) -> str:
+        return (self.stub / "log").read_text()
+
+
+@pytest.fixture
+def fetch(tmp_path):
+    return _Fetch(tmp_path)
+
+
+def test_a_held_source_never_asks_apache(fetch):
+    """archive.apache.org answered curl's error 35, which vcpkg does not try again: run 52559601953
+    lost parquet_fdw on linux-arm64-pg17 (arrow) and darwin-arm64-pg17 (thrift)."""
+    (fetch.held / _SHA).write_bytes(_BYTES)
+    assert fetch() == 0
+    assert fetch.dst.read_bytes() == _BYTES
+    assert fetch.calls == ["gh view", "gh download"]
+    assert f"held: {_ARROW}" in fetch.log
+
+
+def test_a_source_not_held_is_tried_again_and_then_held(fetch):
+    assert fetch(curl=("exit 35", "exit 35", _BYTES.decode())) == 0
+    assert fetch.dst.read_bytes() == _BYTES
+    assert (fetch.held / _SHA).read_bytes() == _BYTES
+    assert fetch.calls.count(f"curl {_ARROW}") == 3
+    assert f"now held: {_ARROW}" in fetch.log
+
+
+def test_a_site_that_never_answers_fails_and_holds_nothing(fetch):
+    assert fetch(curl=("exit 35",) * 9) == 1
+    assert list(fetch.held.iterdir()) == []
+    assert fetch.calls.count(f"curl {_ARROW}") == 5
+    assert f"FAIL: {_ARROW}" in fetch.log
+
+
+def test_a_file_with_another_sha512_is_never_held(fetch):
+    assert fetch(curl=("an error page",) * 9) == 1
+    assert list(fetch.held.iterdir()) == []
+
+
+def test_an_unreadable_set_is_a_failure_not_an_empty_set(fetch):
+    (fetch.stub / "refuse-view").touch()
+    assert fetch(curl=(_BYTES.decode(),)) == 1
+    assert f"curl {_ARROW}" not in fetch.calls
+    assert "FAIL: cannot read the held sources" in fetch.log
+
+
+def test_two_targets_holding_one_source_at_once(fetch):
+    (fetch.stub / "race").touch()
+    assert fetch(curl=(_BYTES.decode(),)) == 0
+    assert (fetch.held / _SHA).read_bytes() == _BYTES
+    assert "::warning" not in fetch.log
+
+
+def test_a_source_that_could_not_be_held_is_said(fetch):
+    (fetch.stub / "refuse-upload").touch()
+    assert fetch(curl=(_BYTES.decode(),)) == 0
+    assert "::warning title=vcpkg source not held::" in fetch.log
+
+
+def test_a_github_source_comes_from_github(fetch):
+    url = "https://github.com/facebook/zstd/archive/v1.5.7.tar.gz"
+    assert fetch(url, curl=("exit 35", _BYTES.decode())) == 0
+    assert fetch.calls == [f"curl {url}", f"curl {url}"]
+    assert list(fetch.held.iterdir()) == []
+
+
+def test_every_vcpkg_build_reads_the_held_sources():
+    """One held set for every target. The downloads were kept in the Actions cache per target, and
+    never saved: this workflow runs on release branches and tags, which save no cache."""
+    text = BUILD.read_text()
+    source = (
+        'export X_VCPKG_ASSET_SOURCES="x-script,'
+        'bash $ROOT/scripts/ci/vcpkg_fetch.sh {url} {sha512} {dst}"'
     )
+    assert text.index(source) < text.index('bash "$ROOT/scripts/build_pg_duckdb.sh"')
+    assert text.index(source) < text.index("\nvcpkg_install() {")
+    assert "vcpkg-downloads" not in WORKFLOW.read_text()
 
-    prefix = "vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-"
-    assert restore["uses"] == "actions/cache/restore@v4"
-    assert restore["with"]["restore-keys"].strip() == prefix
-    assert restore["with"]["path"] == save["with"]["path"]
-    assert "~/vcpkg-downloads" in restore["with"]["path"].split()
-    assert "!~/vcpkg-downloads/temp" in restore["with"]["path"].split()
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    (ensure,) = [s for s in jobs["sources"]["steps"] if "ensure-release" in s["uses"]]
+    assert f"STORE={ensure['with']['tag']}\n" in FETCH.read_text()
+    assert ensure["with"]["draft"] == "true"
+    for job in ("extras", "unix"):
+        assert "sources" in jobs[job]["needs"]
+        (build,) = [
+            s for s in jobs[job]["steps"] if "ci/build_pg_extensions.sh" in s.get("run", "")
+        ]
+        assert build["env"]["GH_TOKEN"] == "${{ github.token }}"
 
-    # Saved on a failed build too, under a key named by the files present, and only when that set
-    # differs from the one restored: a run that downloads nothing new writes no cache entry.
-    key = _extras_step(steps, "Name the vcpkg source downloads")
-    assert key["id"] == "vcpkg-downloads-key"
-    assert key["if"] == "always()"
-    assert key["env"]["PREFIX"] == prefix
-    assert "LC_ALL=C sort" in key["run"]
-    assert save["uses"] == "actions/cache/save@v4"
-    assert save["with"]["key"] == "${{ steps.vcpkg-downloads-key.outputs.key }}"
-    assert save["if"] == (
-        "always() && github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/')"
-        " && steps.vcpkg-downloads-key.outputs.key"
-        " != steps.vcpkg-downloads.outputs.cache-matched-key"
-    )
+
+def test_a_proof_run_reads_and_saves_no_cache_and_builds_no_bundle():
+    """A restored vcpkg tree already holds arrow built: the proof would download nothing."""
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    steps = jobs["extras"]["steps"]
+    cached = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/")]
+    assert len(cached) == 4
+    assert all("!inputs.apache_blocked" in s["if"] for s in cached)
+    block = _extras_step(steps, "Block Apache's download sites (proof run)")
+    assert block["if"] == "inputs.apache_blocked"
+    assert steps.index(block) < steps.index(_extras_step(steps, "Build ${{ matrix.ext }}"))
+    for job in ("unix", "windows"):
+        assert "!inputs.apache_blocked" in jobs[job]["if"]
 
 
 def _gnu_find_exec_plus_error(exec_args: list[str]) -> str | None:

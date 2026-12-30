@@ -375,6 +375,15 @@ def _table(table: exp.Table, dialect: str) -> exp.Expr:
 SAID = "provisa_said_json_type"
 
 
+def _of_json_items(to: exp.DataType) -> bool:
+    """Whether ``to`` is a list of a json type."""
+    return (
+        to.this == exp.DataType.Type.ARRAY
+        and len(to.expressions) == 1
+        and to.expressions[0].is_type("json", "jsonb")
+    )
+
+
 def _cast(node: exp.Cast, dialect: str) -> exp.Expr:
     """A cast to a json type as the engine reads one: Trino's cast of text is a json string, and
     ClickHouse holds json as its text."""
@@ -1069,6 +1078,11 @@ def lowered(
                     raise NoForm("jsonb_out")
             elif json_is_text and node.is_type("json", "jsonb"):
                 return _cast(node, dialect)
+            elif dialect in _OF[_T] and _of_json_items(node.to):
+                # A list of json values (a list of Cypher maps, gql.translator._answer_maps):
+                # Trino's json, item by item.
+                listed = exp.DataType.build("JSON", dialect=_T)
+                return exp.cast(node.this, exp.DataType.build("ARRAY", expressions=[listed]))
         if on_duckdb and isinstance(node, exp.Filter):
             answered = _filtered(node, rewrite)
             if answered is not None:

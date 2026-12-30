@@ -11,7 +11,7 @@ use ops_pgexec::Failure;
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, judged, pending, record, Client, Fault, Judged, Limits, Pending, Ready, Short, Source, Why};
+use crate::core::{bind, judged, pending, record, Client, Fault, Hold, Judged, Limits, Pending, Ready, Short, Source, Why};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -76,18 +76,18 @@ impl Inputs for Variables<'_, '_> {
 impl Adapter {
     /// Answers `request`, head and body, when its plan is kept: an answer of few rows whole, to be
     /// sent, and one of many as they are read, all but its end sent to `client` here. `dialled` is
-    /// the address the client at `from` reached.
+    /// the address the client at `from` reached, over `scheme`.
     pub async fn answer<C: Client>(
         &self,
         request: &[u8],
-        (from, dialled): (SocketAddr, SocketAddr),
+        (from, dialled, scheme): (SocketAddr, SocketAddr, &str),
         close: bool,
         client: &mut C,
     ) -> Outcome {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return self.pass(Why::Unpublished) };
-        let Some(ask) = Ask::read(request) else { return self.pass(Why::Unread) };
-        let answers = front.answers(ask.surface);
+        let Some(ask) = Ask::read(request).map(|ask| ask.over(scheme)) else { return self.pass(Why::Unread) };
+        let answers = front.answers(&ask);
         let stopping = pin!(self.stopping.notified());
         let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
         let mut sending = Sending::new(Http::new(&front, answers, ask.headers.origin, close));
@@ -97,14 +97,16 @@ impl Adapter {
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
                 org,
-                line: front.access_log.then_some(LogLine {
+                line: front.access_log.then(|| LogLine {
                     client: from,
-                    path: ask.surface.path(),
+                    method: if ask.got { "GET" } else { "POST" },
+                    target: ask.target.into(),
                     status: 200,
                 }),
                 trace: tracer.map(|tracer| {
                     let (host, agent) = (ask.headers.host.map(Into::into), ask.headers.agent.map(Into::into));
-                    (tracer, Seen { client: from, dialled, host, agent, at, took: Duration::ZERO, reads, rows, cached })
+                    let string = ask.target.split_once('?').map(|(_, string)| string.into());
+                    (tracer, Seen { client: from, dialled, host, agent, string, at, took: Duration::ZERO, reads, rows, cached })
                 }),
                 started,
             }),
@@ -232,7 +234,22 @@ impl Adapter {
             .ok_or(Short::Python(Why::Value))?;
         // Whether a row limit cut the answer is said in its head, once every row is read: one that
         // may be cut is held whole. Python keeps none whose rows may pass a batch.
-        let mut source = Source::new(front.batch_rows, fields.iter().any(|field| field.cut_at.is_some()));
+        let may_cut = fields.iter().any(|field| field.cut_at.is_some());
+        let mut source = Source::new(front.batch_rows, may_cut);
+        // Rows sent before the records are handed over are recorded whatever becomes of the audit
+        // queue meanwhile: an answer a list may begin before its last row is read keeps room for
+        // each of its records first, and is Python's when the queue keeps none (nothing is sent).
+        // By field, then the request's.
+        let mut rooms: Vec<Option<Box<dyn Hold>>> = Vec::new();
+        if !may_cut && fields.iter().any(|field| field.run.is_list()) {
+            let recorders = fields.iter().map(|field| field.recorder.as_deref()).chain([plan.served.recorder.as_deref()]);
+            for recorder in recorders {
+                rooms.push(match recorder {
+                    Some(recorder) => Some(recorder.hold().ok_or(Short::Python(Why::Unrecorded))?),
+                    None => None,
+                });
+            }
+        }
         // Python's own path reads every value root (an aggregate's map, a `_by_pk` row) before it
         // writes anything of the answer, in the document's order, and only then each list
         // (endpoint._answer_of_parts): a value root's failure is the request's, however many rows
@@ -274,7 +291,7 @@ impl Adapter {
                 ran.push(Ran { stats, elapsed, rows: said.rows, joined: said.joined });
             }
             reads[at] = Some(read.duration);
-            owed.push((field.recorder.as_deref(), read));
+            owed.push((at, field.recorder.as_deref(), read));
         }
         source.hold(holds);
         sending.text.extend_from_slice(b"{\"data\":{");
@@ -335,7 +352,7 @@ impl Adapter {
                 ran.push(Ran { stats, elapsed, rows, joined });
             }
             reads[at] = Some(read.duration);
-            owed.push((field.recorder.as_deref(), read));
+            owed.push((at, field.recorder.as_deref(), read));
             if !whole {
                 break;
             }
@@ -344,11 +361,17 @@ impl Adapter {
         // first field not read, so each stays beside its own statement.
         let reads: Vec<Duration> = reads.into_iter().map_while(|read| read).collect();
         source.done();
-        let request = Pending { replicas, ..pending(&caller, started, 200, Some(rows)) };
-        owed.push((plan.served.recorder.as_deref(), request));
+        let recorder = plan.served.recorder.as_deref();
+        // A value written in the text is bound in the read kept for another text: the request's
+        // record holds the text it was sent.
+        let query_text = recorder.map(|_| ask.body.query.as_ref().into());
+        let request = Pending { replicas, query_text, ..pending(&caller, started, 200, Some(rows)) };
+        owed.push((fields.len(), recorder, request));
         let recording = Instant::now();
-        for (recorder, pending) in owed {
-            if let Some(recorder) = recorder {
+        for (at, recorder, pending) in owed {
+            if let Some(held) = rooms.get_mut(at).and_then(Option::take) {
+                held.record(pending);
+            } else if let Some(recorder) = recorder {
                 match record(recorder, pending) {
                     Ok(()) => {}
                     Err(Short::Python(_)) if sending.begun => whole = false,
@@ -457,7 +480,164 @@ pub(crate) type Caller = crate::core::Caller<Served>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ops_bind::{Bind, Binder, Coerce, Slot, Style, Template, Written};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    use ops_bind::{Bind, Binder, Bound, Coerce, Slot, Style, Template, Written};
+    use ops_pgexec::Cancelled;
+    use ops_plans::{Destination, Epochs, ModelVersion, Room};
+    use tokio::sync::mpsc;
+
+    use crate::core::{Cancel, Hold, Part, Recorder, Run, Started, Statements, Teller, Texts, Untold};
+    use crate::front::{Answers, Field, Org, Written as Pieces};
+    use crate::rate::Rates;
+
+    /// The audit queue as a request sees it: closed once the client has been sent part of the
+    /// answer, as when the writer is let go or stops while rows are on their way.
+    #[derive(Default)]
+    struct Audit {
+        closed: AtomicBool,
+        records: Mutex<Vec<Pending>>,
+    }
+
+    struct Recording(Arc<Audit>);
+
+    impl Recorder for Recording {
+        fn record(&self, record: Pending) -> bool {
+            if self.0.closed.load(Ordering::SeqCst) {
+                return false;
+            }
+            self.0.records.lock().unwrap().push(record);
+            true
+        }
+
+        fn hold(&self) -> Option<Box<dyn Hold>> {
+            let open = !self.0.closed.load(Ordering::SeqCst);
+            open.then(|| Box::new(Recording(self.0.clone())) as Box<dyn Hold>)
+        }
+    }
+
+    impl Hold for Recording {
+        fn record(self: Box<Self>, record: Pending) {
+            self.0.records.lock().unwrap().push(record);
+        }
+    }
+
+    /// Two rows Python's driver gives, the first of them past a part of an answer.
+    struct Rows;
+
+    struct Ended;
+
+    impl Cancel for Ended {
+        fn cancel(&self, _why: Cancelled) {}
+
+        fn untaken(&self) -> bool {
+            false
+        }
+    }
+
+    impl Statements for Rows {
+        fn ready(self: Arc<Self>, _bound: Bound) -> Option<Ready> {
+            let (give, parts) = mpsc::channel(2);
+            let mut first = b"[".to_vec();
+            first.resize(70_000, b' ');
+            give.try_send(Part::Text(first, 2)).unwrap();
+            let (warnings, joined) = (Vec::new(), Vec::new());
+            give.try_send(Part::Done { text: b"1,2]".to_vec(), read: 2, rows: 2, warnings, joined }).unwrap();
+            Some(Box::new(move |asking| Some(Started { parts, run: Box::new(Ended), taken_by: asking.until }.reading())))
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+    }
+
+    /// Takes everything, and closes the audit queue at the first part it is sent.
+    struct Closing(Arc<Audit>, Vec<u8>);
+
+    impl Client for Closing {
+        async fn left(&mut self) {
+            std::future::pending::<()>().await;
+        }
+
+        async fn send(&mut self, bytes: &[u8]) -> bool {
+            self.1.extend_from_slice(bytes);
+            self.0.closed.store(true, Ordering::SeqCst);
+            true
+        }
+    }
+
+    struct Silent;
+
+    impl Teller for Silent {
+        fn told(&self, _failure: Untold) -> Option<String> {
+            None
+        }
+    }
+
+    fn epochs() -> Epochs {
+        let model = ModelVersion { boot: "b".into(), schema: 1 };
+        Epochs { model, governance: 1, replicas: 1, hot: 1, views: 1, sources: 1, engine: 1 }
+    }
+
+    #[tokio::test]
+    async fn rows_sent_before_the_audit_queue_closes_are_recorded() {
+        let audit = Arc::new(Audit::default());
+        let recorder = || Some(Arc::new(Recording(audit.clone())) as Arc<dyn Recorder>);
+        let written = Written::new(&["SELECT 1"], &[], Style::Dollar, 0, None, None).unwrap();
+        let field = Field {
+            open: (*b"\"a\":").into(),
+            template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
+            run: Run { statements: Arc::new(Rows), encoder: Arc::new(Texts { list: true }) },
+            cut_at: None,
+            replicas: Vec::new(),
+            recorder: recorder(),
+            stats: None,
+        };
+        let plan = Kept {
+            epochs: Arc::new(epochs()),
+            valid_until: None,
+            destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
+            role_limit_ms: None,
+            served: Served { reads: Reads::Fields(vec![field]), rate: None, recorder: recorder(), tracer: None, sessions: None },
+            bytes: 0,
+        };
+        let body = r#"{"query":"{ a { id } }"}"#;
+        let request = format!(
+            "POST /data/graphql HTTP/1.1\r\nHost: a.example\r\nX-Provisa-Role: r\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let org = Arc::new(Org::new("o".into(), Room { entries: 16, bytes: 1 << 20 }));
+        org.publish(&epochs());
+        assert!(org.keep(&Ask::read(request.as_bytes()).unwrap(), "r", Vec::new(), plan));
+        let pieces = || Pieces { own: Arc::new([]), to_origin: Arc::new([]) };
+        let answers = Answers { timeout: Duration::from_secs(5), headers: pieces(), hit: pieces(), warned: pieces() };
+        let adapter = Adapter::new("s", Arc::new(Silent));
+        adapter.publish(Some(Front {
+            secured: None,
+            home: "o".into(),
+            orgs: HashMap::from([("o".into(), (org, 0))]),
+            anonymous: "nobody".into(),
+            answers: std::array::from_fn(|_| answers.clone()),
+            dated: false,
+            batch_rows: 1,
+            access_log: false,
+            rates: Arc::new(Rates::default()),
+        }));
+
+        let mut client = Closing(audit.clone(), Vec::new());
+        let at: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let Outcome::Answer(answer) = adapter.answer(request.as_bytes(), (at, at, "http"), false, &mut client).await else {
+            panic!("the adapter answered");
+        };
+        assert!(!client.1.is_empty(), "part of the answer was sent first");
+        assert!(answer.whole);
+        let records = audit.records.lock().unwrap();
+        assert_eq!(records.iter().map(|record| record.rows).collect::<Vec<_>>(), [Some(2), Some(2)]);
+        assert_eq!(records[1].query_text.as_deref(), Some("{ a { id } }"));
+    }
 
     #[test]
     fn a_value_written_in_the_text_is_bound_as_its_own() {

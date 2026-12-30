@@ -31,7 +31,9 @@ as ``cafile``, by the install. The
 install's configuration (an ``.npmrc`` for every runtime, a Git configuration for Git
 dependencies) is written into that install's own directory and removed after it, whether it
 succeeded or not; the install runs with a HOME of its own and none of the process's environment
-but its PATH, so no other credential reaches it. Nothing installed keeps a credential.
+but its PATH, so no other credential reaches it, in the code-source sandbox
+(:func:`provisa.codesource.install.confined_runner`), where no file outside the hashed copy and the
+toolchain is read. Nothing installed keeps a credential.
 """
 
 # Requirements: REQ-1984, REQ-2088, REQ-2323
@@ -59,9 +61,9 @@ from provisa.codesource.install import (
     Runner,
     UploadCode,
     get,
+    get_answered,
     gitconfig,
     http_get,
-    run_command,
 )
 from provisa.core.package_registries import NPM, Resolved
 
@@ -207,10 +209,8 @@ def fetch_npm(
             f"{base} gives {code.package}@{code.version} no tarball integrity to check",
             package=code.package,
         )
-    # The credential goes only to the registry's own host.
-    same_host = registry is not None and urlsplit(tarball).netloc == urlsplit(base).netloc
-    auth = {"Authorization": headers["Authorization"]} if same_host else {}
-    data = get(http, tarball, auth, ca_bundle)
+    signed = {} if registry is None else {"Authorization": headers["Authorization"]}
+    data = get_answered(http, base, tarball, signed, ca_bundle)
     if not _integrity_ok(data, integrity):
         raise BundleRefused(
             "integrity_mismatch",
@@ -377,12 +377,18 @@ def _npm_cli(node: Path) -> Path:
     raise BundleRefused("no_npm", f"no npm beside {node}", node=str(node))
 
 
+def tools(runtime: str, executable: Path) -> list[Path]:
+    """What the runtime's install reads of this server: the runtime itself, and Node's npm."""
+    real = Path(os.path.realpath(executable))
+    return [real, _npm_cli(executable).parent.parent] if runtime == "node" else [real]
+
+
 def _install(
     root: Path,
     runtime: str,
     executable: Path,
     registries: Sequence[Resolved],
-    run: Runner,
+    run: Runner | None,
     scratch_in: Path,
 ) -> None:
     """Install ``root``'s dependencies with configuration written into an isolated directory of
@@ -417,6 +423,9 @@ def _install(
             **({"DENO_CERT": str(cafile)} if cafile is not None else {}),
             **shared.trust_environment(cafile),
         }
+        run = run or shared.confined_runner(
+            tools=tools(runtime, executable), registries=registries, write=[root, home]
+        )
         try:
             run(install_command(runtime, executable), root, env)
         finally:
@@ -435,11 +444,11 @@ def ensure_installed(
     bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
-    run: Runner = run_command,
+    run: Runner | None = None,
 ) -> Installed:
     """The source's bundle, installed and cached by content hash
     (:func:`provisa.codesource.install.ensure_installed`), with ``lockfile`` -- given beside the
-    code -- put into it first."""
+    code -- put into it first. ``run`` replaces the runtime's sandboxed run (a test's)."""
     if runtime not in LOCKFILES:
         raise BundleRefused("unknown_runtime", f"{runtime!r} is not a runtime", runtime=runtime)
 

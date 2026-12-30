@@ -69,8 +69,18 @@ A question about an answer already given, or about what data there is, is answer
 _CONTRACT = {
     "ask": [],
     "results": [
-        {"name": "answer", "type": "rows", "description": "The rows that answer the question."},
-        {"name": "summary", "type": "text", "description": "What the rows say, in plain words."},
+        {
+            "name": "answer",
+            "type": "rows",
+            "description": "The rows that answer the question.",
+            "source": None,
+        },
+        {
+            "name": "summary",
+            "type": "text",
+            "description": "What the rows say, in plain words.",
+            "source": None,
+        },
     ],
 }
 
@@ -113,16 +123,25 @@ _LAYOUT = [
 ]
 
 
+def _granted_to(roles: Iterable[str]) -> list[str]:
+    """Those of ``roles`` a grant can name. A runtime's roles hold beside them the ephemeral role a
+    set of held roles acts as (REQ-1620), which is never listed: its members reach the agent."""
+    from provisa.security.rights import is_meta_role_id
+
+    return [role for role in roles if not is_meta_role_id(role)]
+
+
 def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
     """The agent as a stored one is read, over ``domains`` and granted to ``roles``."""
     return {
         "name": NAME,
         "domain_id": DOMAIN,
-        "roles": list(roles),
+        "roles": _granted_to(roles),
         "purpose": _PURPOSE,
         "contract": _CONTRACT,
         "other_domains": [d for d in domains if d != DOMAIN],
         "commands": [],
+        "hints": {},
         "instructions": _INSTRUCTIONS,
         "skills": [],
         "settings": _SETTINGS,
@@ -133,12 +152,14 @@ def definition(domains: Iterable[str], roles: Iterable[str]) -> dict[str, Any]:
         "views": ["results", "chat"],
         "opening_message": None,
         "suggested_questions": [],
+        # REQ-2468: no application's page embeds its chat.
+        "sites": [],
     }
 
 
 def ref(roles: Iterable[str]) -> tuple[str, str, tuple[str, ...]]:
     """The agent as an entitlement list can name it (``repositories.agent.refs``)."""
-    return NAME, DOMAIN, tuple(roles)
+    return NAME, DOMAIN, tuple(_granted_to(roles))
 
 
 async def _shipped(conn: "Connection", roles: Iterable[str]) -> dict[str, Any]:

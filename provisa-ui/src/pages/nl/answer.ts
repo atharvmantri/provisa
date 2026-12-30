@@ -12,9 +12,13 @@
 // it opens as a chart, and what that chart draws.
 
 import { toPascal } from "../../naming";
+import { isNumber } from "../sql/sortGroup";
 
-export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
-export type Target = (typeof TARGETS)[number];
+// The languages are the chat format's (@provisa/agent-react), which states each step's queries in them.
+export {
+  QUERY_LANGUAGES as TARGETS,
+  type QueryLanguage as Target,
+} from "../../../packages/agent-react/src/index";
 
 /** The server's word for a language the question has no form in. */
 export const NOT_APPLICABLE = "NOT_APPLICABLE";
@@ -47,11 +51,6 @@ export interface ChartShape {
   category: string;
   measure: string;
 }
-
-/** An exact decimal arrives as text ("5.60"), so a number is read from either form. */
-const DECIMAL = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
-const isNumber = (v: unknown) =>
-  typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && DECIMAL.test(v);
 
 /** Whether a column's name ends in one of the words: `id`, `pet_id`, `p.id`, `Pet ID` and `petId`, never `paid`. */
 const endsInWord = (...words: string[]) => {
@@ -126,35 +125,4 @@ export function withCategory(
     ? shape.category
     : (measures.find((m) => m !== category) as string);
   return { measure, category };
-}
-
-export interface Bar {
-  /** Where the bar starts along the track and how long it is, in percent of it. */
-  start: number;
-  length: number;
-}
-
-/** Each value's bar on one scale that always holds zero; a missing value has none. */
-export function barsOf(values: readonly unknown[]): (Bar | null)[] {
-  const numbers = values.map((v) => (v === null || v === undefined ? null : Number(v)));
-  const known = numbers.filter((n): n is number => n !== null);
-  const low = Math.min(0, ...known);
-  const span = Math.max(0, ...known) - low;
-  return numbers.map((n) =>
-    n === null
-      ? null
-      : span === 0
-        ? { start: 0, length: 0 }
-        : { start: ((Math.min(n, 0) - low) / span) * 100, length: (Math.abs(n) / span) * 100 },
-  );
-}
-
-/** The rows shown from the start of a long result. */
-export const TOP_LIMIT = 100;
-
-/** Cypher/GraphQL group-by rows carry nested maps and lists (a `nodes` collection, a related
- *  entity map); String() renders those as "[object Object]", so they are serialized instead. */
-export function formatCell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  return typeof v === "object" ? JSON.stringify(v) : String(v);
 }

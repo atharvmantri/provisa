@@ -109,8 +109,10 @@ def from_engine(error: Exception) -> PostgresError | None:
     """The PostgreSQL error a ``raising`` call raised; None for any other engine error, for one
     whose only mark is in the statement the engine's message repeats, and for one cut before its
     end. An error told already (``security.source_errors``) has no mark: its SQLSTATE is its own
-    (:func:`postgres_error`)."""
-    return raised_in(str(error))
+    (:func:`postgres_error`). Of pyexasol's error, Exasol's message alone: its verbose text adds
+    the statement, whose marks a form wrote and did not raise."""
+    exasol = exasol_error(error)
+    return raised_in(str(error) if exasol is None else exasol.message)
 
 
 def raised_in(said: str) -> PostgresError | None:
@@ -137,7 +139,7 @@ _POSTGRES_OF_EXASOL = {
 }
 
 
-def _exasol_error(error: BaseException):
+def exasol_error(error: BaseException):
     """pyexasol's error Exasol answered a request with, carrying its sqlCode and text; None for
     any other error."""
     from pyexasol.exceptions import ExaRequestError
@@ -150,12 +152,9 @@ def driver_sqlstate(error: BaseException) -> str | None:
     asyncpg's and psycopg 3's error name it ``sqlstate``; psycopg2's (the pg engine's driver,
     provisa.federation.pg_runtime) names it ``pgcode`` and repeats it on its diagnostics;
     pyexasol's (under Exasol's websocket DBAPI driver, whose own error is empty) names Exasol's
-    sqlCode ``code``, read as PostgreSQL's code for it."""
-    exasol = _exasol_error(error)
-    if exasol is not None:
-        # An Exasol code with no PostgreSQL counterpart listed is reported as the code Exasol
-        # stated, never replaced by a guess (REQ-2167; maintainer's accepted option 2026-12-04).
-        return _POSTGRES_OF_EXASOL.get(exasol.code, exasol.code)
+    sqlCode ``code``, read as PostgreSQL's code for it. An error ``security.source_errors`` told
+    names its SQLSTATE ``sqlstate``, before any code its driver's held: pyexasol's of a form's raise
+    is told under the form's SQLSTATE."""
     detail = getattr(error, "diag", None)
     for code in (
         getattr(error, "sqlstate", None),
@@ -164,13 +163,18 @@ def driver_sqlstate(error: BaseException) -> str | None:
     ):
         if isinstance(code, str) and len(code) == 5:
             return code
+    exasol = exasol_error(error)
+    if exasol is not None:
+        # An Exasol code with no PostgreSQL counterpart listed is reported as the code Exasol
+        # stated, never replaced by a guess (REQ-2167; maintainer's accepted option 2026-12-04).
+        return _POSTGRES_OF_EXASOL.get(exasol.code, exasol.code)
     return None
 
 
 def _driver_message(error: BaseException) -> str:
     """The text the driver's error carries: Exasol's own (pyexasol's verbose str adds the
     connection's details), PostgreSQL's primary message, else the error's."""
-    exasol = _exasol_error(error)
+    exasol = exasol_error(error)
     if exasol is not None:
         return exasol.message
     detail = getattr(error, "diag", None)
@@ -178,8 +182,31 @@ def _driver_message(error: BaseException) -> str:
 
 
 def postgres_error(error: Exception) -> PostgresError | None:
-    """PostgreSQL's own error, as a statement it ran raised it; None for anything else. Each
-    error of the chain is read once: an error re-raised from itself is its own cause
+    """PostgreSQL's own error, as a statement it ran raised it; None for anything else."""
+    driver = _driver_error(error)
+    if driver is None:
+        return None
+    raised, sqlstate = driver
+    return PostgresError(sqlstate, _driver_message(raised))
+
+
+def driver_context(error: Exception) -> str | None:
+    """The context of the driver's error under ``error``: where in which routine PostgreSQL raised
+    it (its ErrorResponse's W field); None where it raised it in no routine, or for an error that
+    is no database's. psycopg's and psycopg2's error carry it on their diagnostics, asyncpg's on
+    itself."""
+    driver = _driver_error(error)
+    if driver is None:
+        return None
+    raised, _ = driver
+    detail = getattr(raised, "diag", None)
+    return getattr(raised if detail is None else detail, "context", None)
+
+
+def _driver_error(error: Exception) -> tuple[BaseException, str] | None:
+    """The error of ``error``'s chain that carries a SQLSTATE itself, and that SQLSTATE
+    (:func:`driver_sqlstate`).
+    Each error of the chain is read once: an error re-raised from itself is its own cause
     (trino_flight's engine_error returns a non-ADBC error unchanged), and walking that looped
     until the request's deadline (functions run 47455860441)."""
     seen: list[BaseException] = []
@@ -188,6 +215,6 @@ def postgres_error(error: Exception) -> PostgresError | None:
         seen.append(cause)
         sqlstate = driver_sqlstate(cause)
         if sqlstate is not None:
-            return PostgresError(sqlstate, _driver_message(cause))
+            return cause, sqlstate
         cause = cause.__cause__ or cause.__context__
     return None

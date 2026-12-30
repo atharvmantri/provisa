@@ -157,15 +157,18 @@ export function ViewDefinitionForm({
 
   return (
     <PanelBody data-testid="view-definition-form">
-      <SegmentedControl
-        value={mode}
-        onChange={(v) => setMode(v as DefinitionMode)}
-        data={[
-          { label: t("viewDefinitionForm.modeSql"), value: "sql" },
-          { label: t("viewDefinitionForm.modeMetrics"), value: "metrics" },
-        ]}
-        data-testid="view-definition-mode"
-      />
+      {/* REQ-2281: a metric view's SQL is generated from its metrics, so it is never given SQL. */}
+      {!editing?.viewMetrics && (
+        <SegmentedControl
+          value={mode}
+          onChange={(v) => setMode(v as DefinitionMode)}
+          data={[
+            { label: t("viewDefinitionForm.modeSql"), value: "sql" },
+            { label: t("viewDefinitionForm.modeMetrics"), value: "metrics" },
+          ]}
+          data-testid="view-definition-mode"
+        />
+      )}
 
       {mode === "sql" ? (
         <FormLayout data-testid="view-definition-sql-panel">

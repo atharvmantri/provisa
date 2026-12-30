@@ -39,6 +39,8 @@ import {
 } from "../hooks/useMcpChat";
 import { useSpeechToText } from "../hooks/useSpeechToText";
 import { insertAtCaret } from "../lib/insertAtCaret";
+import { followUpChips } from "../lib/followUps";
+import { ChatFollowUps } from "./ChatFollowUps";
 import { ChatMessageList } from "./ChatMessageList";
 import { personName, type ChatAuthor } from "./chatAuthor";
 import { WRAP } from "./chatWrap";
@@ -52,6 +54,7 @@ export function ChatConversation({
   answeredBy,
   placeholder,
   suggestions: starters,
+  followUps = [],
   offered = null,
   onOfferDone,
   opening,
@@ -68,6 +71,8 @@ export function ChatConversation({
   placeholder: string;
   /** REQ-1806: questions to start from, shown until the first message. */
   suggestions: string[];
+  /** REQ-2434: the follow-up chips of the last answer, each its text; none, no row. */
+  followUps?: string[];
   /** REQ-2432: the request a Polly hint offers, shown as a suggestion (the first of them, before
       the first message) until it is chosen or the person sends something else; never sent for
       them. */
@@ -103,6 +108,8 @@ export function ChatConversation({
     detach,
     draft,
     setDraft,
+    followUpsHiddenFor,
+    setFollowUpsHiddenFor,
     promptHistory,
     say,
     stop,
@@ -212,6 +219,18 @@ export function ChatConversation({
     box.focus();
     box.setSelectionRange(caret, caret);
   }, [draft]);
+
+  // REQ-2434 (amended 2026-12-21): the follow-up row sits on the input while it is empty and no
+  // answer is being made. Typing or pasting into the empty input, or its x, hides it until the next
+  // answer: the answer it was hidden for is its last message.
+  const followUpRowRef = useRef<HTMLDivElement>(null);
+  const lastMessage = messages[messages.length - 1];
+  const showFollowUps =
+    followUps.length > 0 && !busy && draft === "" && followUpsHiddenFor !== lastMessage;
+  const chooseFollowUp = (text: string) => {
+    caretAfterInsert.current = text.length;
+    setDraft(text);
+  };
 
   // REQ-2433, EDIT AND RESEND: the question goes back in the prompt box, which takes focus with the
   // caret at its end.
@@ -340,6 +359,7 @@ export function ChatConversation({
                 {editing?.id === item.id ? (
                   <Textarea
                     data-testid="chat-panel-queued-editor"
+                    data-changes="true"
                     aria-label={t("chatPanel.queuedEdit")}
                     size="xs"
                     autosize
@@ -412,12 +432,25 @@ export function ChatConversation({
         </Stack>
       )}
 
+      {showFollowUps && (
+        <ChatFollowUps
+          items={followUps}
+          rowRef={followUpRowRef}
+          onChoose={chooseFollowUp}
+          onDismiss={() => {
+            setFollowUpsHiddenFor(lastMessage);
+            textareaRef.current?.focus();
+          }}
+          onBack={() => textareaRef.current?.focus()}
+        />
+      )}
       <Textarea
         ref={textareaRef}
         className={flashPrompt ? "chat-panel-textarea-flash" : undefined}
         placeholder={placeholder}
         value={draft}
         onChange={(e) => {
+          if (draft === "" && showFollowUps) setFollowUpsHiddenFor(lastMessage);
           const value = e.currentTarget.value;
           setDraft(value);
           // REQ-2433: emptied, the box no longer holds the question put back by Edit and resend.
@@ -427,6 +460,18 @@ export function ChatConversation({
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             onSend();
+            return;
+          }
+          // REQ-2434: from the empty input, Left and Right go onto the follow-up chips; Up and
+          // Down stay the prompt history's.
+          if (
+            showFollowUps &&
+            (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+            !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)
+          ) {
+            const chips = followUpChips(followUpRowRef.current);
+            e.preventDefault();
+            chips[e.key === "ArrowRight" ? 0 : chips.length - 1].focus();
             return;
           }
           promptHistory.onKeyDown(e);

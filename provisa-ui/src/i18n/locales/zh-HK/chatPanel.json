@@ -92,6 +92,7 @@
       "failed": "失敗",
       "unfinished": "未完成"
     },
+    "commandResult": "指令結果：{{name}}",
     "hint": {
       "reshape": {
         "tip": "Polly 可以替你篩選和排序這些結果。",
@@ -110,6 +111,16 @@
     "editResend": "編輯並重新傳送",
     "openInEditor": "在 {{language}} 編輯器中開啟",
     "openQuery": "在其編輯器中開啟查詢",
-    "insertAtCursor": "在游標處插入"
+    "insertAtCursor": "在游標處插入",
+    "followUp": {
+      "label": "後續步驟",
+      "chart": "繪製圖表",
+      "applyAll": "套用到全部資料",
+      "saveView": "儲存為檢視",
+      "run": "執行",
+      "explain": "解釋",
+      "fix": "修正",
+      "dismiss": "隱藏建議"
+    }
   }
 }

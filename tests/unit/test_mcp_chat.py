@@ -1305,7 +1305,7 @@ class TestTextBesideAToolCallIsNotShown:
         events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
         assert [e["text"] for e in events if e["type"] == "text"] == [_ANSWER]
         resent = holder["client"].messages.calls[1]["messages"][-2]["content"]
-        assert resent[0].text == _NARRATION
+        assert resent[0]["text"] == _NARRATION
 
     async def test_anthropic_beside_a_client_tool(self, monkeypatch):
         resp = SimpleNamespace(
