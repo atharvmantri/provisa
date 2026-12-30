@@ -232,7 +232,8 @@
     "environments": {
       "in_use": "{{env}} est encore référencé par {{count}} élément(s). Retirez ou modifiez chacun, puis supprimez de nouveau.",
       "owner_not_member": "{{user}} a créé l'environnement {{env}} mais n'est pas membre de {{org}} ; agir dans celui-ci en tant que propriétaire exige d'en être membre.",
-      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}."
+      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}.",
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "L'environnement démarre. Il sera prêt dans environ cinq minutes.",
@@ -641,7 +642,9 @@
       "view_sql_from_entities": "Le SQL de la vue '{{view}}' est généré à partir des entités de l'organisation : modifiez l'entité ou créez votre propre vue qui la lit",
       "view_sql_from_library": "Le SQL de la vue '{{view}}' est généré à partir de la bibliothèque de référence : modifiez ses documents ou créez votre propre vue qui la lit",
       "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
-      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter"
+      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter",
+      "materialize_view_required": "Matérialiser la vue {{view}} exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit : {{domains}}",
+      "metric_rewrites_materialized": "Modifier la métrique {{metric}} changerait la requête des vues matérialisées {{views}}, ce qui exige le droit 'materialize_view' dans chaque domaine auquel elles appartiennent ou qu'elles lisent."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -767,6 +770,8 @@
       "undefined_variable_property": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestion}} ? {{owner}} est liée à :{{label}}, qui a une propriété {{variable}}.",
       "undefined_variable_properties": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestions}} ? Chacune est liée à un libellé ayant une propriété {{variable}}.",
       "non_finite_number": "La réponse contient un nombre que JSON ne peut pas représenter : {{column}} vaut {{value}}.",
+      "nested_too_deep": "La requête est trop profondément imbriquée pour que ce moteur la planifie. Chaque saut d'un chemin ajoute un niveau : donnez au chemin une limite de sauts, ou une limite plus basse.",
+      "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation.",
       "try_cast_needs_postgres_16": "toInteger, toFloat et toBoolean d'une valeur qui peut ne pas se convertir nécessitent PostgreSQL 16 ou ultérieur sur ce moteur.",
       "relationship_unread": "Une relation n’a pas pu être lue, ses arêtes ne sont donc pas affichées : {{statement}} : {{reason}}",
       "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé."
@@ -1033,7 +1038,8 @@
     "import": {
       "include_outside_upload": "{{path}} est hors du projet téléversé ; un projet ne lit que ses propres fichiers.",
       "filter_value_refused": "{{value}} ne peut pas être une valeur dans un filtre d'autorisation : une valeur est une chaîne, un nombre, true, false, null, une liste de ceux-ci ou une variable de session.",
-      "filter_operator_refused": "{{operator}} n'est pas un opérateur avec lequel un filtre d'autorisation peut être converti."
+      "filter_operator_refused": "{{operator}} n'est pas un opérateur avec lequel un filtre d'autorisation peut être converti.",
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     },
     "relationship": {
       "name_taken": "Le nom « {{name}} » est pris par la relation « {{held_by}} ». Nommez celle-ci autrement.",
@@ -1266,6 +1272,9 @@
       "term_not_offered": "Aucun terme en service que vous pouvez choisir ne se nomme {{type}}.",
       "separate_taken": "Un terme nommé {{name}} existe déjà.",
       "bad_choice": "Choisissez un terme existant, ou un terme distinct, pour un type de nom trouvé dans le texte."
+    },
+    "config": {
+      "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
     }
   }
 }

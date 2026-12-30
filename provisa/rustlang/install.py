@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -197,9 +198,28 @@ def fetch(code: Code, registries: Sequence[Resolved], http: Http, dest: Path) ->
     return shared.fetch_kept(code, registries, dest)
 
 
+def _check_pinned(lock: Path) -> None:
+    """Refuse a Cargo.lock's crate fetched over the network that nothing pins
+    (:func:`provisa.codesource.install.refuse_unpinned`): one of a registry with no checksum, or
+    a Git one at no whole commit. A crate with no source is the code's own (a path or a workspace's member) and has none by
+    design."""
+    for package in tomllib.loads(lock.read_text()).get("package", []):
+        source = package.get("source")
+        if source is None:
+            continue
+        name = f"{package['name']} {package['version']}"
+        remedy = "Write the lockfile again with cargo generate-lockfile."
+        if source.startswith("git+"):
+            if not shared.full_commit(source.partition("#")[2]):
+                shared.refuse_unpinned("Cargo.lock", name, "names no whole Git commit", remedy)
+        elif not package.get("checksum"):
+            shared.refuse_unpinned("Cargo.lock", name, "has no checksum", remedy)
+
+
 def check_lockfile(crate: Path, toolchain: str, code: Path) -> dict:
     """The crate's Cargo.toml; a crate that depends on others carries the Cargo.lock they are
-    checked against, in the code (its root ``code``)."""
+    checked against, in the code (its root ``code``), and every crate it takes from a registry has
+    its checksum there (:func:`_check_pinned`)."""
     manifest = crate_manifest(crate, toolchain)
     depends = any(
         manifest.get(section) for section in ("dependencies", "build-dependencies")
@@ -207,7 +227,10 @@ def check_lockfile(crate: Path, toolchain: str, code: Path) -> dict:
         isinstance(t, dict) and (t.get("dependencies") or t.get("build-dependencies"))
         for t in (manifest.get("target") or {}).values()
     )
-    if depends and not build.lock_of(crate, code).is_file():
+    lock = build.lock_of(crate, code)
+    if lock.is_file():
+        _check_pinned(lock)
+    elif depends:
         raise BundleRefused(
             "lockfile_missing",
             "the crate's Cargo.toml depends on other crates and it carries no Cargo.lock: add one "

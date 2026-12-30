@@ -62,6 +62,33 @@ _CLICKHOUSE = [
 
 _SWAPPED = "s.trips AS t(fare, id)"
 _ROWS: list[tuple[str, list[int]]] = [
+    # A derived table with no name: the rule gives it one of its own.
+    (
+        "id IN (SELECT id FROM (SELECT id, name FROM s.zones) WHERE EXISTS"
+        " (SELECT 1 FROM s.zones AS y(k, n) WHERE y.k = 1 AND name = 'b'))",
+        [2],
+    ),
+    (
+        "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS fare FROM s.zones z) WHERE EXISTS"
+        " (SELECT 1 FROM s.trips AS t(a, b) WHERE t.a = fare AND t.b > 15))",
+        [2],
+    ),
+    (
+        "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS name FROM s.zones z) WHERE EXISTS"
+        " (SELECT 1 FROM s.zones AS y(a, b) WHERE y.a = name AND y.b = 'b'))",
+        [2],
+    ),
+    (
+        "id IN (SELECT q.a FROM (SELECT * FROM (SELECT id FROM s.trips), s.zones z) AS q(a, b, n)"
+        " WHERE q.b = 1)",
+        [1, 2, 3, 10, 20],
+    ),
+    # A name a nearer relation goes by too.
+    (
+        "id IN (SELECT z.id FROM s.zones z WHERE EXISTS (SELECT 1 FROM s.trips AS t(x, y),"
+        " (SELECT 2 AS q) AS z WHERE t.x = z.q AND name = 'b'))",
+        [2],
+    ),
     # A name a USING join merges, read inside a query over a listed table.
     (
         "id IN (SELECT a.id FROM s.trips a JOIN s.zones z USING (id) WHERE EXISTS"
@@ -500,15 +527,6 @@ _ORDERED_BY_AN_EXPRESSION = [
 #: Each names something not known to be one column.
 _REFUSED = [
     *_ORDERED_BY_AN_EXPRESSION,
-    # Read of a derived table with no name to qualify by.
-    "id IN (SELECT id FROM (SELECT id, name FROM s.zones) WHERE EXISTS"
-    " (SELECT 1 FROM s.zones AS y(k, n) WHERE y.k = 1 AND name = 'b'))",
-    "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS fare FROM s.zones z) WHERE EXISTS"
-    " (SELECT 1 FROM s.trips AS t(a, b) WHERE t.a = fare AND t.b > 15))",
-    "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS name FROM s.zones z) WHERE EXISTS"
-    " (SELECT 1 FROM s.zones AS y(a, b) WHERE y.a = name AND y.b = 'b'))",
-    "id IN (SELECT q.a FROM (SELECT * FROM (SELECT id FROM s.trips), s.zones z) AS q(a, b, n)"
-    " WHERE q.b = 1)",
     # A join in parentheses.
     "id NOT IN (SELECT g.fare FROM (s.trips AS t(fare, id) CROSS JOIN (SELECT 1 AS one) AS o)"
     " AS g WHERE g.id > 15)",
@@ -550,9 +568,6 @@ _REFUSED = [
     # A star of a relation outside its SELECT.
     "id IN (SELECT t.id FROM s.trips AS t WHERE EXISTS (SELECT 1 FROM s.trips AS t(i, f),"
     " LATERAL (SELECT t.*) AS q(a, b) WHERE q.b = 20))",
-    # A name a nearer relation goes by too.
-    "id IN (SELECT z.id FROM s.zones z WHERE EXISTS (SELECT 1 FROM s.trips AS t(x, y),"
-    " (SELECT 2 AS q) AS z WHERE t.x = z.q AND name = 'b'))",
     # A derived table PostgreSQL shows no other item of its FROM.
     "id IN (SELECT t.i FROM s.trips AS t(i, f), (SELECT z.id AS q FROM s.zones z"
     " WHERE z.id = t.i) AS l WHERE l.q = t.i)",

@@ -115,9 +115,6 @@ reasons:
     defect: 'psycopg.errors.InvalidTextRepresentation: Conversion Error: Type VARCHAR with value ''{#x01,#x02,#x03,#x04,#x05,#x06,#x07'
   psycopg-dataerror-malformed-array-no-after-dimen:
     defect: 'psycopg.DataError: malformed array: no ''…'' after dimension information'
-  struct-error-unpack-from-requires-a-buffer-of-at:
-    defect: 'struct.error: unpack_from requires a buffer of at least N bytes for unpacking N bytes at
-      offset N (actual buffer size is'
   psycopg-errors-internalerror-not-implemented-err:
     defect: 'psycopg.errors.InternalError_: Not implemented Error: Prepared parameters are only supported
       for the last statement, ple'
@@ -278,8 +275,6 @@ reasons:
     defect: 'AssertionError: assert [''…''] == [True]'
   assert-n-3:
     defect: 'assert [''…''] == [{''…'': N}]'
-  psycopg-dataerror-unknown-jsonb-binary-format-n:
-    defect: 'psycopg.DataError: unknown jsonb binary format: N'
   psycopg-errors-internalerror-a-str-value-cannot:
     defect: 'psycopg.errors.InternalError_: a str value cannot be written as a postgres literal: it holds
       a NUL character'
@@ -336,11 +331,6 @@ reasons:
     defect: assert ['…', '…'\x06'…'\x01'…'\x0..., '…', ...]
   assert-x06-x01-b:
     defect: assert ['…', '…'\x06'…'\x01'…'\... b'…', ...]
-  valueerror-bytes-is-not-a-n-char-string:
-    defect: 'ValueError: bytes is not a N-char string'
-  psycopg-errors-invalidtextrepresentation-convers-11:
-    defect: 'psycopg.errors.InvalidTextRepresentation: Conversion Error: Unimplemented type for cast (VARCHAR[]
-      -> UUID)'
 expected:
   tests.crdb.test_no_crdb::test_tpc_on_pg_connection: failed-on-setup-with
   tests.pool.test_pool::test_configure: assertionerror-assert
@@ -597,9 +587,7 @@ expected:
   tests.test_copy::test_copy_to_leaks[rows-0-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_to_leaks[rows-1-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_read_rows[names-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy::test_read_rows[names-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy::test_read_rows[oids-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy::test_read_rows[oids-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy::test_rowlen_mismatch[False-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[False-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[True-0]: psycopg-errors-featurenotsupported-drop-table-is
@@ -670,9 +658,7 @@ expected:
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-0-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-1-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_read_rows[asyncio-names-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy_async::test_read_rows[asyncio-names-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy_async::test_read_rows[asyncio-oids-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy_async::test_read_rows[asyncio-oids-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy_async::test_rowlen_mismatch[asyncio-False-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-False-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-True-0]: psycopg-errors-featurenotsupported-drop-table-is
@@ -1814,9 +1800,7 @@ expected:
   tests.types.test_array::test_load_after_close['2020-01-01 00:00Z'::timestamptz-want3-1]: psycopg-errors-invalidtextrepresentation-convers-4
   tests.types.test_array::test_load_array_no_comma_separator: assertionerror-assert-n-n-n-n-n-n-n-n-n
   tests.types.test_array::test_load_list_int[want0-{10,20,-30}-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.types.test_array::test_load_list_int[want0-{10,20,-30}-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.types.test_array::test_load_list_int[want1-{10,null,30}-0]: psycopg-errors-invalidtextrepresentation-convers-3
-  tests.types.test_array::test_load_list_int[want1-{10,null,30}-1]: psycopg-errors-invalidtextrepresentation-convers-3
   tests.types.test_array::test_load_list_int[want2-{{10,20},{30,40}}-0]: psycopg-errors-invalidtextrepresentation-convers-3
   tests.types.test_array::test_load_list_int[want2-{{10,20},{30,40}}-1]: psycopg-errors-invalidtextrepresentation-convers-3
   tests.types.test_array::test_load_list_str[want0-{{{{{{a}}}}}}-0]: assertionerror-assert-6
@@ -2353,14 +2337,6 @@ expected:
   tests.types.test_json::test_load_array[1-jsonb-null]: assertionerror-assert-none-6
   tests.types.test_json::test_load_array[1-jsonb-true]: assertionerror-assert-true
   'tests.types.test_json::test_load_array[1-jsonb-{"a": 100}]': assert-n-3
-  tests.types.test_json::test_load_copy[1-jsonb-"\\u00e0\\u20ac"]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-"te'xt"]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-123.45]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-123]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-["a", 100]]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-null]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-true]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  'tests.types.test_json::test_load_copy[1-jsonb-{"a": 100}]': psycopg-dataerror-unknown-jsonb-binary-format-n
   tests.types.test_json::test_wrapper_regtype[b-Json]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_json::test_wrapper_regtype[b-Jsonb]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_json::test_wrapper_regtype[s-Json]: assert-false-is-true
@@ -2975,8 +2951,3 @@ expected:
   tests.types.test_string::test_text_array_ascii[1-b]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_string::test_text_array_ascii[1-s]: assert-x06-x01-b
   tests.types.test_string::test_text_array_ascii[1-t]: assert-x06-x01-b
-  tests.types.test_uuid::test_uuid_load[01234567-89ab-cdef-0123-456789abcdef-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[0123456789abcdef0123456789abcdef-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[12345678-1234-5678-1234-567812345679-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[12345678123456781234567812345679-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[{a0eebc99-9c0b4ef8-bb6d6bb9-bd380a11}-1]: psycopg-errors-invalidtextrepresentation-convers-11

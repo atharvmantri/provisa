@@ -1542,6 +1542,9 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
         for sid in sorted(sources)
         if read_through_its_server(engine, state.source_types.get(sid, "")) and sid not in kept
     ]
+    from provisa.federation.bundled_duckdb import refuse_brotli_on_engine
+
+    await refuse_brotli_on_engine(state, [sid for sid in sources if sid not in kept])
     if not served:
         return
     backend = engine.backend
@@ -8919,6 +8922,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     adapter keeps (:func:`_kept_compiled`)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    from provisa.core.parameter_binding import refused_by_plain_name
     from provisa.core.statement_warnings import collecting
     from provisa.pgwire import request_prekey
 
@@ -8960,7 +8964,8 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             return await _capped(plan, state)
 
     await _wake_before_governing(state)
-    with collecting() as found, request_prekey.recording(pending):
+    named = refused_by_plain_name(statement.cypher)  # REQ-2518
+    with collecting() as found, request_prekey.recording(pending), named:
         if compiled is not None:
             prepared = _prepare_compiled_stage(compiled, role_id, state, sql)
             if prepared is not compiled:
@@ -8999,20 +9004,21 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     plan.warnings = list(found)
     if plan.route_when_missed is not None:
         plan.route_when_missed = functools.partial(
-            _routed_when_missed, plan.route_when_missed, view, plan.warnings
+            _routed_when_missed, plan.route_when_missed, view, plan.warnings, statement.cypher
         )
     return await _capped(plan, state)
 
 
 async def _routed_when_missed(
-    route: Callable[[], Awaitable[_Plan]], view: ModelView, governed: list[Any]
+    route: Callable[[], Awaitable[_Plan]], view: ModelView, governed: list[Any], cypher: bool
 ) -> _Plan:
     """A held statement routed by ``route``, in the work bound to the model ``view`` it was
     governed on (a role removed since is refused, REQ-1386); ``governed``: the warnings its
-    governance found."""
+    governance found; ``cypher``: it was written in Cypher (``EntryStatement.cypher``)."""
+    from provisa.core.parameter_binding import refused_by_plain_name
     from provisa.core.statement_warnings import collecting
 
-    with collecting() as found, view.reading():
+    with collecting() as found, view.reading(), refused_by_plain_name(cypher):
         plan = await route()
         with _dropped_if_failed(lambda: plan.scratch, view.state):  # REQ-1986
             plan.refuse_moved()

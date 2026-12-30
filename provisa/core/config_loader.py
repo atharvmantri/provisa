@@ -634,8 +634,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.api.app import state
     from provisa.codesource.attach import reads_natively
 
-    # REQ-2491: a Cosmos DB or Qdrant source's code is written by the schema build where an engine
-    # attaches it, from its registered tables, never at the apply.
+    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code is written by the schema build where an
+    # engine attaches it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources
@@ -2054,7 +2054,7 @@ async def _rule_naming(
     catalogs = {
         **state.source_catalogs,
         **{
-            sid: catalog_name_for_source(state, row["type"], sid)
+            sid: catalog_name_for_source(state, row["type"], sid, row["federation_hints"])
             for sid, row in sources.items()
             if row.get("type")
         },
