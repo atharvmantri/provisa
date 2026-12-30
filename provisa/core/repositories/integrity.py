@@ -584,6 +584,12 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
     return {name for _, name in said}, metric_names
 
 
+def tables_in_sql(sql: str) -> set[Said]:
+    """The tables a SQL text names, each with what qualifies it (:meth:`TableNames.include`).
+    ``ValueError`` for text that does not parse."""
+    return _said_in_sql(sql)[0]
+
+
 def _said_in_sql(sql: str) -> tuple[set[Said], set[str]]:
     """:func:`names_in_sql`, each relation with what qualifies it."""
     try:
