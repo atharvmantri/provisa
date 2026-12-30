@@ -298,6 +298,15 @@ def test_a_sample_is_kept_where_a_column_is_cast_back():
             "SELECT b.id FROM ch.s.bad AS b JOIN (SELECT 1 AS id) AS m ON m.id = b.id",
             'SELECT "id" FROM "s"."bad"',
         ),
+        (
+            "SELECT g.id FROM ((SELECT b.id, b.m FROM ch.s.bad AS b) AS b "
+            "JOIN (SELECT 1 AS k) AS k ON k.k = b.id) AS g",
+            'SELECT "id" FROM "s"."bad"',
+        ),
+        ("SELECT t.a FROM ch.s.bad AS t(a)", 'SELECT "id" FROM "s"."bad"'),
+        ("SELECT t.a FROM ch.s.bad AS t(a, b)", 'SELECT "id", "ts" FROM "s"."bad"'),
+        ("SELECT t.a FROM ch.s.bad AS t(a) WHERE t.ts = 1", 'SELECT "id", "ts" FROM "s"."bad"'),
+        ("SELECT count(b.*) FROM ch.s.bad AS b", 'SELECT "id" FROM "s"."bad"'),
         ("SELECT count(*) FROM ch.s.bad AS b", 'SELECT "id" FROM "s"."bad"'),
     ],
 )
@@ -332,6 +341,15 @@ def test_every_column_a_natural_joins_derived_table_gives_is_read(outputs, zones
 def test_columns_in_a_function_reads_every_column(zones):
     plain, rewritten = _answered(f"SELECT struct_pack(*COLUMNS(*)) FROM {zones} WHERE z.id = 2")
     assert rewritten == plain == [({"id": 2, "kind": "b"},)]
+
+
+@pytest.mark.parametrize("zones", ["ch.s.zones AS z", _ZONES])
+@pytest.mark.parametrize(
+    "columns", ["*", "'id|kind'", "['id', 'kind']", "lambda c: c <> 'x'", "z.*"]
+)
+def test_a_count_of_columns_reads_every_column(columns, zones):
+    plain, rewritten = _answered(f"SELECT count(COLUMNS({columns})) FROM {zones}")
+    assert rewritten == plain == [(3, 3)]
 
 
 @pytest.mark.parametrize(

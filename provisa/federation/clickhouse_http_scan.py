@@ -471,12 +471,12 @@ def _columns_read(
     if any(j.method.upper() == "NATURAL" for j in joins):
         return None
     for star in scope.find_all(exp.Star, exp.Columns):
-        of = star.this if isinstance(star, exp.Columns) else None
-        if (
-            star.parent_select is select
-            and not isinstance(star.parent, (exp.Count, exp.Column))  # count(*); t.*, read below
-            and not (isinstance(of, exp.Column) and isinstance(of.this, exp.Star))  # COLUMNS(t.*)
-        ):
+        if isinstance(star, exp.Star):
+            narrow = isinstance(star.parent, (exp.Count, exp.Column))  # count(*); t.*, read below
+        else:
+            of = star.this
+            narrow = isinstance(of, exp.Column) and isinstance(of.this, exp.Star)  # COLUMNS(t.*)
+        if not narrow and star.parent_select is select:
             return None
     names = {item.alias_or_name.lower(), *(a.name.lower() for a in _names_read_by(item))}
     held = {name.lower() for name in columns}
@@ -493,6 +493,8 @@ def _columns_read(
             continue
         # ``c``, ``t.c``, and a field of a struct column: ``c.f``, ``t.c.f``, ``s.t.c.f``.
         parts = [part.name.lower() for part in column.parts if not isinstance(part, exp.Star)]
+        if isinstance(column.this, exp.Star) and isinstance(column.parent, exp.Count):
+            continue  # count(t.*) counts rows, as count(*) does
         if isinstance(column.this, exp.Star) and ours(column, column.table.lower()):
             return None
         first = parts[0]
@@ -512,23 +514,36 @@ def _columns_read(
     return read
 
 
+def _named_by_position(node: exp.Expr | None) -> bool:
+    """Whether a parenthesised join that ``node``, the parent of a FROM item, is of or stands in
+    goes by a column list, ``(a JOIN b ON ..) AS g(x, y)``."""
+    while isinstance(node, exp.Join):
+        # The item a join is written on stands beside it: that item's list names only its own.
+        holder = node.parent
+        node = holder.parent if isinstance(holder, (exp.Table, exp.Subquery)) else holder
+    return isinstance(node, exp.Subquery) and any(
+        alias.args.get("columns") for alias in _names_read_by(node)
+    )
+
+
 def _needed_columns(tree: exp.Expr, tbl: exp.Table, rel: ClickHouseRelation) -> list[str]:
     every = [name for name, _ in rel.columns]
-    if any(alias.args.get("columns") for alias in _names_read_by(tbl)):
-        return every  # AS t(a, b) names the columns by position
-    read = _columns_read(tree, tbl, every)
+    if _named_by_position(tbl.parent):
+        return every
+    listed = tbl.alias_column_names  # AS t(a, b): the first columns, by position
+    read = _columns_read(tree, tbl, [*listed, *every[len(listed) :]])
     if read is None:
         return every
-    # e.g. count(*): Parquet needs at least one column
-    return [name for name in every if name.lower() in read] or every[:1]
+    needed = every[: len(listed)] + [n for n in every[len(listed) :] if n.lower() in read]
+    return needed or every[:1]  # e.g. count(*): Parquet needs at least one column
 
 
 def _read_through(tbl: exp.Table) -> ReadThrough | None:
     """The governed relation that reads ``tbl``, where the names and rows of the statement around
     it are the table's own: None when a level of it goes by a column list, which names its columns
-    by position, or is sampled, or when it stands in a join that goes by an alias."""
+    by position, or is sampled, or when it stands in a join that goes by such a list."""
     through = relation_of(tbl)
-    if through is None or len(_names_read_by(through.relation)) > 1:
+    if through is None or _named_by_position(through.relation.parent):
         return None
     node: exp.Expr | None = tbl
     while node is not through.relation:
