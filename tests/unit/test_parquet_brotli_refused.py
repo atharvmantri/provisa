@@ -90,7 +90,7 @@ def test_the_check_opens_only_files_inside_the_source(tmp_path, monkeypatch, sch
     refuse_brotli(_files(f"{scheme}{folder}"), same_host=True)
     assert sorted(Path(name).name for name in opened) == ["a.parquet", "same.parquet"]
     (folder / link).symlink_to(outside if link.endswith(".parquet") else outside.parent)
-    with pytest.raises(ParquetNotChecked, match="it is outside") as refused:
+    with pytest.raises(ParquetNotChecked, match="it is a link that leads out") as refused:
         refuse_brotli(_files(f"{scheme}{folder}"), same_host=True)
     assert link in refused.value.params["file"]
     assert all(Path(name).parent == folder for name in opened)
@@ -209,6 +209,28 @@ def test_a_link_out_that_is_not_named_parquet_stops_no_other_table(tmp_path):
     _write(folder / "a.parquet", "zstd")
     (folder / "lf.csv").symlink_to(_write(tmp_path / "beside" / "b.parquet", "brotli"))
     refuse_brotli(_files(folder), same_host=True)
+
+
+@pytest.mark.parametrize("at", ["ld", "sub/ld"])
+def test_a_folder_reached_through_a_link_out_is_refused_by_the_link_alone(tmp_path, at):
+    folder, beside = tmp_path / "drop", tmp_path / "beside"
+    (folder / "sub").mkdir(parents=True)
+    _write(beside / "deep" / "held.parquet", "zstd")
+    (folder / at).symlink_to(beside)
+    with pytest.raises(ParquetNotChecked) as refused:
+        refuse_brotli(_files(folder), same_host=True)
+    assert refused.value.params["file"] == str(folder / at)
+    assert "leads out of the source's folder" in str(refused.value)
+    (beside / "deep" / "held.parquet").unlink()
+    (beside / "deep").chmod(0)
+    try:
+        with pytest.raises(ParquetNotChecked, match="cannot be listed") as refused:
+            refuse_brotli(_files(folder), same_host=True)
+    finally:
+        (beside / "deep").chmod(0o755)
+    for told in (str(refused.value), *refused.value.params.values()):
+        assert "deep" not in told and "held" not in told
+    assert str(folder / at) in str(refused.value)
 
 
 def test_a_file_already_read_is_not_opened_again_whatever_it_is(tmp_path, monkeypatch):

@@ -41,7 +41,7 @@ import subprocess  # noqa: S404 - launches the pinned first-party pgwire bundle 
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from collections.abc import Hashable, Iterator
+from collections.abc import Collection, Hashable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -1496,6 +1496,8 @@ class ConnectorReplica:  # REQ-954/955/956
         # The local folder, or one file, a files source's server was given: its path's links
         # followed when the server's model was written. None for a remote one.
         self._reads_from: str | None = None
+        # The links out of a files source's folder that its server was started without.
+        self._withheld: frozenset[str] = frozenset()
         # The server's catalog, prepared once per server off any request (:meth:`await_catalog`).
         self._prepare_catalog = prepare_catalog if prepare_catalog is not None else _prepare_catalog
         self._catalog_ready = False
@@ -1560,6 +1562,11 @@ class ConnectorReplica:  # REQ-954/955/956
             # The server runs from its own state directory, the bundle's code linked in: the
             # shared bundle is never written to (one model and one adapter state per server).
             run_dir = server_state_dir(bundle_dir, self._spec.version, *self._key)
+            if self.source_type == "files":
+                from provisa.file_source.files_glob import links_out
+
+                # Before the model, which leaves out each link that is there when it is written.
+                self._withheld = links_out(_rs(self._source.path) or "")
             model = build_model_json(self._source, state_dir=run_dir)  # REQ-955 (config)
             if self.source_type == "files":
                 operand = model["schemas"][0]["operand"]
@@ -1613,6 +1620,28 @@ class ConnectorReplica:  # REQ-954/955/956
         from provisa.file_source.parquet_brotli import refuse_brotli
 
         refuse_brotli(self._source, same_host=True, directory=directory)
+
+    def _require_tables_inside(self, tables: Collection[str]) -> None:
+        """Refuse by name each of ``tables`` of a files source that is reached through a link that
+        leads out of its folder by now (REQ-788), or whose pattern is not inside it: the rule an
+        attach is held to. One walk of the local folder for them all; no remote is listed. A
+        running server is asked of where it reads from."""
+        if self.source_type != "files" or not tables:
+            return
+        path = _rs(self._source.path)
+        if not path:  # a source of mapping.storage_type names no path and serves no glob table
+            return
+        from provisa.federation.served_tables import served_glob_tables
+        from provisa.file_source.files_glob import require_tables_inside
+
+        globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(self._source.id)}
+        running = self._server is not None
+        require_tables_inside(
+            path,
+            {name: globs.get(name) for name in sorted(tables)},
+            directory=self._reads_from if running else None,
+            withheld=self._withheld if running else None,
+        )
 
     def start(self) -> None:
         """Start the server if it is not running; does not wait for it to listen."""
@@ -1694,13 +1723,16 @@ class ConnectorReplica:  # REQ-954/955/956
             connect=self._connect,
         )
 
-    def require_serving(self) -> None:
+    def require_serving(self, tables: Collection[str] = ()) -> None:
         """Raise if a server was started for the source and cannot be read through yet: not
         accepting connections (``SourceStillStartingError``), exited (``ServerExited``, with its
         log's end), or listening with its catalog still being prepared (:meth:`await_catalog`).
         A files source with a Brotli Parquet file is refused by name, its server started or not
-        (``ParquetRefused``). Starts no server and waits for nothing."""
+        (``ParquetRefused``), and so is each of ``tables``, those of the source a statement reads,
+        that is not inside its path (``FileOutsideSourceGlob``). Starts no server and waits for
+        nothing."""
         self._refuse_brotli()
+        self._require_tables_inside(tables)
         server = self._server
         if server is None:
             return
@@ -2061,11 +2093,14 @@ def use_catalog_of(source: Any) -> None:
 STATEMENT_START_WAIT_SECONDS = 20
 
 
-def await_serving(source_id: str, source_type: str, timeout: float) -> None:
-    """Return once the server this process started for the source serves, waiting at most
-    ``timeout`` seconds; past it ``SourceStillStartingError`` names the source, and a server that
-    exited is ``ServerExited`` with its log's end. A type with no server of its own, or a source
-    no server was started for, is answered at once: the engine's attach starts it."""
+def await_serving(
+    source_id: str, source_type: str, timeout: float, tables: Collection[str]
+) -> None:
+    """Return once the server this process started for the source serves ``tables``, those of the
+    source a statement reads, waiting at most ``timeout`` seconds; past it
+    ``SourceStillStartingError`` names the source, and a server that exited is ``ServerExited``
+    with its log's end. A type with no server of its own, or a source no server was started for,
+    is answered at once: the engine's attach starts it."""
     if source_type not in types_with("pgwire_replica"):
         return
     from provisa.core.org_scope import source_key
@@ -2078,7 +2113,7 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
     deadline = time.monotonic() + timeout
     while True:
         try:
-            replica.require_serving()
+            replica.require_serving(tables)
             return
         except SourceStillStartingError:
             if time.monotonic() >= deadline:

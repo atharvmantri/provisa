@@ -1492,15 +1492,19 @@ def _direct_terminal_serves(decision: Any, state: Any) -> bool:
     return source_id != "provisa-admin" and state.source_pools.has(source_id)
 
 
-async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None:
+async def _await_source_servers(decision: Any, sources: Any, state: Any, tree: Any) -> None:
     """A statement the engine computes over a source read through its own server (a files, a
     SaaS or an AskAmerica adapter) runs once that server serves. The engine attaches its sources
     first -- which starts a server not yet started -- then the statement waits for any still
     starting, at most ``STATEMENT_START_WAIT_SECONDS`` in all; past that it is refused naming the
     source and that it is starting (503), never handed to the engine naming a relation it could
-    not attach (a binder error), and never left to run out its request."""
+    not attach (a binder error), and never left to run out its request. ``tree`` is the routed
+    catalog-physical statement, read here for the tables it reads of each such source."""
     import asyncio
 
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.naming import lowered_catalog
     from provisa.transpiler.router import Route
 
     if decision.route != Route.ENGINE:
@@ -1531,9 +1535,13 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
     if attach is not None:
         await attach(state)
     deadline = asyncio.get_running_loop().time() + STATEMENT_START_WAIT_SECONDS
+    read: dict[str, set[str]] = {}
+    for table in tree.find_all(exp.Table):
+        read.setdefault(table.catalog, set()).add(table.name)
     for source_id, source_type in served:
         remaining = max(0.0, deadline - asyncio.get_running_loop().time())
-        await asyncio.to_thread(await_serving, source_id, source_type, remaining)
+        tables = read.get(lowered_catalog(state.source_catalogs, source_id), set())
+        await asyncio.to_thread(await_serving, source_id, source_type, remaining, tables)
     # What the attach above left unattached because a server was still starting is attached now
     # that each serves, before the statement names it.
     attach_started = getattr(backend, "attach_started", None)
@@ -5692,7 +5700,7 @@ async def route_governed(
         # REQ-2236: SQL a client wrote. REQ-913: the physical statement as its tree.
         return state.federation_engine.physical_tree(_tree, generated=False)
 
-    await _await_source_servers(decision, _sources, state)
+    await _await_source_servers(decision, _sources, state, _qualified)
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 
@@ -10313,7 +10321,7 @@ async def _route_compiled(
     # which the reverse compiler does not have (it mis-translated a reshaped junction table).
     # Row-level materialization (REQ-1865) is the sanctioned mechanism for neo4j read performance
     # instead. A single-source neo4j query now always falls through to Route.ENGINE.
-    await _await_source_servers(decision, sources, state)
+    await _await_source_servers(decision, sources, state, _exec_tree)
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
 

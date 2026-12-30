@@ -484,11 +484,14 @@ def local_tree(base: str) -> Iterator[tuple[str, bool | None]]:
                 yield name, False
 
 
-def _local_folder(source_path: str) -> str | None:
+def _local_folder(source_path: str, directory: str | None = None) -> str | None:
     """The local directory a files source's tables are found under; None for a remote path, one
-    that names one file, and one that is not there."""
+    that names one file, and one that is not there. ``directory``: see
+    :func:`require_tables_inside`."""
     import os
 
+    if directory is not None:
+        return directory if os.path.isdir(directory) else None
     if not source_path:
         return None
     base = split_source_path(source_path)[0] or "."
@@ -531,23 +534,61 @@ def require_table_inside(source_path: str, table_name: str, file_glob: str | Non
     file the file adapter found: :class:`TableOutsideSource` is raised when its name is that of a
     file reached through a link that leads out, and of no file inside. The adapter itself is not
     given such a file (:func:`adapter_glob`), so a name both have is the one inside."""
+    require_tables_inside(source_path, {table_name: file_glob})
+
+
+def require_tables_inside(
+    source_path: str,
+    tables: Mapping[str, str | None],
+    *,
+    directory: str | None = None,
+    withheld: frozenset[str] | None = None,
+) -> None:
+    """:func:`require_table_inside` for each of ``tables``, a table's name and its ``file_glob``;
+    the source's folder is walked once for those without one.
+
+    ``directory`` and ``withheld`` are of a running file adapter: the local folder, or one file, it
+    was given for the source's path, which is what it reads wherever a link in the path has been
+    led since; and the links out it was started without (:func:`links_out`)."""
+    require = None
+    for name, file_glob in tables.items():
+        if file_glob:
+            require_inside(source_path, file_glob, directory=directory)
+            continue
+        if require is None:
+            require = found_tables_check(source_path, directory=directory, withheld=withheld)
+        require(name)
+
+
+def links_out(source_path: str) -> frozenset[str]:
+    """The links under a files source's local folder that lead out of it."""
+    base = _local_folder(source_path)
+    return frozenset(name for name, out in local_tree(base) if out) if base else frozenset()
+
+
+def found_tables_check(
+    source_path: str, *, directory: str | None = None, withheld: frozenset[str] | None = None
+) -> Callable[[str], None]:
+    """What raises :class:`TableOutsideSource` for the name of a table with no ``file_glob``, by
+    one walk of the source's folder, made here. ``directory`` and ``withheld``: see
+    :func:`require_tables_inside`. A name that a link and a file inside both have is the file's
+    only where the adapter was started without the link."""
     import os
 
-    if file_glob:
-        require_inside(source_path, file_glob)
-        return
-    base = _local_folder(source_path)
-    if base is None:
-        return
-    tree = list(local_tree(base))
-    for name, out in tree:
-        if not out or not _is_table_of(
-            table_name, name, folder=os.path.isdir(os.path.join(base, name))
-        ):
-            continue
-        if any(_is_table_of(table_name, file) for file, led_out in tree if led_out is False):
-            return
-        raise TableOutsideSource(table_name, name)
+    base = _local_folder(source_path, directory)
+    tree = [] if base is None else list(local_tree(base))
+    links = [(name, os.path.isdir(os.path.join(base or "", name))) for name, out in tree if out]
+    files = [name for name, out in tree if out is False]
+
+    def require(table_name: str) -> None:
+        for name, folder in links:
+            if not _is_table_of(table_name, name, folder=folder):
+                continue
+            apart = withheld is None or name in withheld
+            if not (apart and any(_is_table_of(table_name, file) for file in files)):
+                raise TableOutsideSource(table_name, name)
+
+    return require
 
 
 def adapter_glob(source_path: str) -> str | None:
@@ -697,18 +738,21 @@ def _files_inside(base: str, file_glob: str, storage_options: StorageOptions) ->
     return files
 
 
-def require_inside(source_path: str, file_glob: str) -> None:
+def require_inside(source_path: str, file_glob: str, *, directory: str | None = None) -> None:
     """Raise :class:`FileOutsideSourceGlob` when ``file_glob`` is not inside ``source_path``: by
     its text for any source, and for a local one by its symbolic links, by the one file the path
-    names and by the files the path's own glob matches. No remote is listed."""
+    names and by the files the path's own glob matches. No remote is listed. ``directory``: see
+    :func:`require_tables_inside`."""
+    import os
+
     pattern = inside_pattern(file_glob)
     if _is_uri(source_path) and not source_path.startswith("file://"):
         return
-    if names_one_file(source_path):
+    if names_one_file(source_path) if directory is None else os.path.isfile(directory):
         if not _matches_the_file(source_path, pattern):
             raise FilePatternOutsideSource(file_glob)
         return
-    base = pattern_base(source_path)
+    base = pattern_base(source_path) if directory is None else directory
     local = remote_fs(base, None)[1] if _is_uri(base) else base
     _require_no_link_out(local, file_glob, pattern)
     _require_in_source_glob(local, source_path, file_glob, pattern)

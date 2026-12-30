@@ -1683,21 +1683,29 @@ def _serve(monkeypatch, source_id: str, replica) -> None:
 def test_a_statement_reading_a_starting_source_is_refused_as_starting(monkeypatch):
     _serve(monkeypatch, "test-askamerica", _replica_with_server(healthy=False, exit_code=None))
     with pytest.raises(pr.SourceStillStartingError, match="STARTING: 'test-askamerica'"):
-        pr.await_serving("test-askamerica", "govdata", 0)
+        pr.await_serving("test-askamerica", "govdata", 0, ())
 
 
 def test_a_statement_reading_a_source_whose_server_exited_is_told_why(monkeypatch):
     _serve(monkeypatch, "test-askamerica", _replica_with_server(healthy=False, exit_code=3))
     with pytest.raises(pr.ServerExited, match=r"(?s)exited with code 3.*the log's end") as raised:
-        pr.await_serving("test-askamerica", "govdata", 0)
+        pr.await_serving("test-askamerica", "govdata", 0, ())
     assert "aa-key" not in str(raised.value)
 
 
 def test_a_serving_source_and_a_source_with_no_server_yet_are_not_refused(monkeypatch):
     _serve(monkeypatch, "test-askamerica", _replica_with_server(healthy=True, exit_code=None))
-    pr.await_serving("test-askamerica", "govdata", 0)
-    pr.await_serving("never-started", "govdata", 0)
-    pr.await_serving("some-pg", "postgresql", 0)
+    pr.await_serving("test-askamerica", "govdata", 0, ())
+    pr.await_serving("never-started", "govdata", 0, ())
+    pr.await_serving("some-pg", "postgresql", 0, ())
+
+
+#: A routed statement, by the catalogs of the sources ``_pipeline_state`` holds.
+_READS = sqlglot.parse_one(
+    'SELECT * FROM "c_lake"."lake"."ld__a" JOIN "c_lake"."lake"."b" ON TRUE '
+    'JOIN "c_pg"."public"."c" ON TRUE',
+    read="postgres",
+)
 
 
 def _pipeline_state(attached: list[str], kept_sources: frozenset[str] = frozenset()):
@@ -1707,6 +1715,7 @@ def _pipeline_state(attached: list[str], kept_sources: frozenset[str] = frozense
     backend = SimpleNamespace(_attached_runtime=_attached_runtime)
     return SimpleNamespace(
         source_types={"test-askamerica": "govdata", "lake": "files", "pg": "postgresql"},
+        source_catalogs={"test-askamerica": "c_askamerica", "lake": "c_lake", "pg": "c_pg"},
         federation_engine=SimpleNamespace(engine=SimpleNamespace(backend=backend)),
         replica_routes=SimpleNamespace(kept_sources=kept_sources),
     )
@@ -1719,16 +1728,32 @@ async def test_the_pipeline_waits_only_for_a_served_source_of_a_statement_the_en
     from provisa.transpiler.router import Route
 
     asked: list[tuple[str, str]] = []
-    monkeypatch.setattr(pr, "await_serving", lambda sid, stype, _t: asked.append((sid, stype)))
+    monkeypatch.setattr(
+        pr, "await_serving", lambda sid, stype, _t, _tables: asked.append((sid, stype))
+    )
     attached: list[str] = []
     state = _pipeline_state(attached)
     sources = {"test-askamerica", "lake", "pg"}
-    await _pipeline._await_source_servers(stand_in_plan(route=Route.DIRECT), sources, state)
+    await _pipeline._await_source_servers(stand_in_plan(route=Route.DIRECT), sources, state, _READS)
     assert asked == [] and attached == []
-    await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), sources, state)
+    await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), sources, state, _READS)
     # The engine attaches first (which starts a server not yet started), then the statement waits.
     assert attached == ["walked"]
     assert asked == [("lake", "files"), ("test-askamerica", "govdata")]
+
+
+async def test_a_served_source_is_asked_of_the_tables_the_statement_reads(monkeypatch):
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import Route
+
+    asked: dict[str, set[str]] = {}
+    monkeypatch.setattr(
+        pr, "await_serving", lambda sid, _st, _t, tables: asked.update({sid: set(tables)})
+    )
+    await _pipeline._await_source_servers(
+        stand_in_plan(route=Route.ENGINE), {"lake", "test-askamerica"}, _pipeline_state([]), _READS
+    )
+    assert asked == {"lake": {"ld__a", "b"}, "test-askamerica": set()}
 
 
 async def test_a_source_read_from_its_landed_replicas_alone_is_not_waited_for(monkeypatch):
@@ -1738,10 +1763,12 @@ async def test_a_source_read_from_its_landed_replicas_alone_is_not_waited_for(mo
     from provisa.transpiler.router import Route
 
     asked: list[tuple[str, str]] = []
-    monkeypatch.setattr(pr, "await_serving", lambda sid, stype, _t: asked.append((sid, stype)))
+    monkeypatch.setattr(
+        pr, "await_serving", lambda sid, stype, _t, _tables: asked.append((sid, stype))
+    )
     state = _pipeline_state([], kept_sources=frozenset({"lake"}))
     await _pipeline._await_source_servers(
-        stand_in_plan(route=Route.ENGINE), {"test-askamerica", "lake"}, state
+        stand_in_plan(route=Route.ENGINE), {"test-askamerica", "lake"}, state, _READS
     )
     assert asked == [("test-askamerica", "govdata")]
 
@@ -1756,7 +1783,9 @@ async def test_a_source_the_engine_reads_with_a_connector_of_its_own_is_not_wait
     from provisa.transpiler.router import Route
 
     asked: list[tuple[str, str]] = []
-    monkeypatch.setattr(pr, "await_serving", lambda sid, stype, _t: asked.append((sid, stype)))
+    monkeypatch.setattr(
+        pr, "await_serving", lambda sid, stype, _t, _tables: asked.append((sid, stype))
+    )
     for served_by_bundle, expected in ((False, []), (True, [("logs", "splunk")])):
         asked.clear()
         splunk = SimpleNamespace(reads_in_place=True, served_by_bundle=served_by_bundle)
@@ -1765,7 +1794,9 @@ async def test_a_source_the_engine_reads_with_a_connector_of_its_own_is_not_wait
         engine = state.federation_engine.engine
         engine.connectors = {"splunk": splunk}
         engine.connector_for = lambda _type: splunk
-        await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), {"logs"}, state)
+        await _pipeline._await_source_servers(
+            stand_in_plan(route=Route.ENGINE), {"logs"}, state, _READS
+        )
         assert asked == expected
 
 
@@ -1778,14 +1809,18 @@ async def test_the_engine_attaches_again_once_the_statement_has_waited_for_its_s
     from provisa.transpiler.router import Route
 
     events: list[object] = []
-    monkeypatch.setattr(pr, "await_serving", lambda sid, _st, _t: events.append(("served", sid)))
+    monkeypatch.setattr(
+        pr, "await_serving", lambda sid, _st, _t, _tables: events.append(("served", sid))
+    )
     state = _pipeline_state(events)
 
     async def _attach_started(_state, source_ids):
         events.append(("attach_started", sorted(source_ids)))
 
     state.federation_engine.engine.backend.attach_started = _attach_started
-    await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), {"lake", "pg"}, state)
+    await _pipeline._await_source_servers(
+        stand_in_plan(route=Route.ENGINE), {"lake", "pg"}, state, _READS
+    )
     assert events == ["walked", ("served", "lake"), ("attach_started", ["lake"])]
 
 
@@ -1804,7 +1839,9 @@ async def test_a_statement_on_a_source_still_starting_past_the_wait_is_refused_n
     state = _pipeline_state([])
     state.source_types[source_id] = stype
     with pytest.raises(pr.SourceStillStartingError, match=f"STARTING: '{source_id}'"):
-        await _pipeline._await_source_servers(stand_in_plan(route=Route.ENGINE), {source_id}, state)
+        await _pipeline._await_source_servers(
+            stand_in_plan(route=Route.ENGINE), {source_id}, state, _READS
+        )
 
 
 def test_a_server_that_comes_up_within_the_wait_is_read(monkeypatch):
@@ -1812,13 +1849,13 @@ def test_a_server_that_comes_up_within_the_wait_is_read(monkeypatch):
     _serve(monkeypatch, "lake", replica)
     calls = {"n": 0}
 
-    def _require_serving():
+    def _require_serving(_tables):
         calls["n"] += 1
         if calls["n"] < 3:
             raise pr.SourceStillStartingError("lake")
 
     monkeypatch.setattr(replica, "require_serving", _require_serving)
-    pr.await_serving("lake", "files", 5)
+    pr.await_serving("lake", "files", 5, ())
     assert calls["n"] == 3
 
 
@@ -1998,10 +2035,10 @@ def test_a_statement_on_the_source_starts_the_preparation(monkeypatch):
     )
     _serve(monkeypatch, "test-askamerica", replica)
     with pytest.raises(pr.SourceStillStartingError):
-        pr.await_serving("test-askamerica", "govdata", 0)
+        pr.await_serving("test-askamerica", "govdata", 0, ())
     assert replica._catalog_wanted
     answered.set()
-    pr.await_serving("test-askamerica", "govdata", 5)  # the SQL page's rerun
+    pr.await_serving("test-askamerica", "govdata", 5, ())  # the SQL page's rerun
     assert len(asked) == 1
 
 

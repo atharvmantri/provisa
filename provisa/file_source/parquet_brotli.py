@@ -124,15 +124,29 @@ def _matcher(pattern: str | None) -> re.Pattern[str] | None:
     return re.compile("".join(out), re.IGNORECASE)
 
 
-def _local_files(root: str) -> Iterator[tuple[str, str]]:
+def _link_out(root: str, path: str, inside: Callable[[str], bool]) -> str | None:
+    """The link on the way from ``root`` to ``path`` that leads out of it; None when none does."""
+    at = root
+    for part in os.path.relpath(path, root).split(os.sep):
+        at = os.path.join(at, part)
+        if not inside(at):
+            return at
+    return None
+
+
+def _local_files(root: str, inside: Callable[[str], bool]) -> Iterator[tuple[str, str]]:
     """Every file under ``root`` (or ``root`` itself, a file), with its path relative to it; links
-    are followed once each. A directory that cannot be listed raises."""
+    are followed once each. A directory that cannot be listed raises, naming the link alone when
+    it is reached through one that leads out."""
     if not os.path.isdir(root):
         yield root, os.path.basename(root)
         return
 
     def unlisted(error: OSError) -> None:
-        raise error
+        link = _link_out(root, error.filename, inside)
+        if link is None:
+            raise error
+        raise PermissionError(f"what the link {link!r} leads to cannot be listed") from None
 
     seen: set[str] = set()
     for folder, folders, names in os.walk(root, onerror=unlisted, followlinks=True):
@@ -166,8 +180,8 @@ def _opened(file: str) -> Any:
 
 def _linked_out() -> Any:
     """In place of opening a file a symbolic link of the source's folder leads out to: the adapter
-    would follow the link, so the file is refused, and it is not opened to say so."""
-    raise PermissionError("a link leads to it from inside the source's folder, and it is outside")
+    would follow the link, so the link is refused, and the file is not opened to say so."""
+    raise PermissionError("it is a link that leads out of the source's folder")
 
 
 def _s3(config: Mapping[str, Any]) -> tuple[Any, str]:
@@ -190,22 +204,24 @@ def _s3(config: Mapping[str, Any]) -> tuple[Any, str]:
 def _parquet_files(
     source: Any, mapping: Mapping[str, Any], directory: str, matches: re.Pattern[str] | None
 ) -> Iterator[tuple[str, str, Callable[[], Any]]]:
-    """Each file the adapter would find for ``source`` that may be Parquet: its path, what it is
-    now (its size and times, or what its store says of it), and how it is opened, which gives None
-    for one that is not Parquet."""
+    """Each file the adapter would find for ``source`` that may be Parquet: its path (the
+    link's, for one behind a link that leads out), what it is now (its size and times, or what its
+    store says of it), and how it is opened, which gives None for one that is not Parquet."""
     from provisa.file_source.cloud_drive import drive_storage_options
     from provisa.file_source.files_glob import inside_of, remote_fs
 
     storage = mapping.get("storage_type")
     if not storage and "://" not in directory:
         inside = cache(inside_of(directory))  # asked of each folder once, and of each link
-        for file, relative in _local_files(directory):
+        for file, relative in _local_files(directory, inside):
             if matches is not None and not matches.fullmatch(relative):
                 continue
             folder = file if file == directory else os.path.dirname(file)
             if not inside(folder) or (os.path.islink(file) and not inside(file)):
                 if _named_parquet(file):
-                    yield file, "", _linked_out
+                    link = _link_out(directory, file, inside)
+                    assert link is not None, "a file outside the folder it was found under"
+                    yield link, "", _linked_out
                 continue
             if not _named_parquet(file) and not os.path.isfile(file):
                 continue  # a pipe, or a link to nothing

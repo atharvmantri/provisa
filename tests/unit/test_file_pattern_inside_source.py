@@ -629,11 +629,131 @@ def test_the_listing_and_the_save_leave_out_a_table_reached_through_a_link_out(l
     monkeypatch.setattr("provisa.core.repositories.source.get", _get)
     listed = [SimpleNamespace(name=n) for n in ("a", "lf", "ld__ledger", "lf_2")]
     assert [t.name for t in asyncio.run(tables_inside(None, "drop", listed))] == ["a", "lf_2"]
+    assert asyncio.run(tables_inside(None, "drop", [])) == []
     model = SimpleNamespace(table_name="lf", source_id="drop", schema_name="drop", file_glob=None)
     refused = asyncio.run(table_outside_source_glob_refusal(None, model))
     assert refused is not None and refused.code == "schema.file_outside_source_glob"
     model.table_name = "a"
     assert asyncio.run(table_outside_source_glob_refusal(None, model)) is None
+
+
+def _walks_counted(monkeypatch) -> list[str]:
+    from provisa.file_source import files_glob
+
+    walked: list[str] = []
+    walk = files_glob.local_tree
+
+    def _counted(base):
+        walked.append(base)
+        return walk(base)
+
+    monkeypatch.setattr(files_glob, "local_tree", _counted)
+    return walked
+
+
+def test_a_listing_walks_the_folder_once_however_many_tables_it_has(linked, monkeypatch):
+    from provisa.api.admin._file_glob import tables_inside
+
+    async def _get(_conn, sid):
+        return {"id": sid, "type": "files", "path": str(linked), "mapping": {}}
+
+    monkeypatch.setattr("provisa.core.repositories.source.get", _get)
+    walked = _walks_counted(monkeypatch)
+    listed = [SimpleNamespace(name=n) for n in ("a", "lf", *(f"t_{i}" for i in range(50)))]
+    kept = asyncio.run(tables_inside(None, "drop", listed))
+    assert len(kept) == 51
+    assert walked == [str(linked)]
+
+
+def _running(source, monkeypatch, tmp_path):
+    """The replica of ``source`` with a server started for it: a process that never exits."""
+    from provisa.federation import pgwire_replica as pr
+
+    monkeypatch.setattr(pr, "server_state_dir", lambda *_a: tmp_path / "state")
+    (tmp_path / "bundle" / "bin").mkdir(parents=True)
+    process = SimpleNamespace(poll=lambda: None, terminate=lambda: None, pid=0)
+    replica = pr.ConnectorReplica(
+        source,
+        resolver=SimpleNamespace(resolve=lambda _spec: tmp_path / "bundle"),  # type: ignore[arg-type]
+        spawn=lambda *_a, **_k: process,
+        health_check=lambda *_a: True,
+        port_is_free=lambda _port: True,
+        prepare_catalog=lambda *_a: None,
+    )
+    replica.start()
+    monkeypatch.setattr(replica, "await_catalog", lambda *_a: None)
+    return replica
+
+
+def _led_out(path):
+    """``path`` replaced by a link to the folder beside its source's, or to a file of it."""
+    beside = path.parent.parent / "beside"
+    if path.is_dir():
+        for held in path.iterdir():
+            held.unlink()
+        path.rmdir()
+        path.symlink_to(beside)
+    else:
+        path.unlink()
+        path.symlink_to(beside / "c.csv")
+
+
+def test_a_statement_is_asked_of_its_own_tables_on_a_running_server(folder, monkeypatch, tmp_path):
+    from provisa.federation import served_tables
+
+    source = _source(folder, "a*.csv")
+    monkeypatch.setattr(served_tables, "served_glob_tables", lambda _id: source.file_glob_tables)
+    for name in ("lf.csv", "a_2.csv"):
+        (folder / name).write_text(_ROWS)
+    replica = _running(source, monkeypatch, tmp_path)
+    every = {"a", "lf", "sub__b", "t"}
+    replica.require_serving(every)
+    for name in ("lf.csv", "sub", "a_2.csv"):
+        _led_out(folder / name)
+    replica.require_serving({"a"})
+    replica.require_serving()
+    for table, link in {"lf": "lf.csv", "sub__b": "sub", "t": "a_2.csv"}.items():
+        with pytest.raises(FileOutsideSourceGlob, match=f"'{link}' is a link that leads out"):
+            replica.require_serving({"a", table})
+    walked = _walks_counted(monkeypatch)
+    replica.require_serving({"a", "b", "c"})
+    assert len(walked) == 1
+
+
+def test_a_running_server_is_asked_of_the_folder_it_was_given(folder, monkeypatch, tmp_path):
+    """The source's own path is a link, led to another folder since."""
+    (folder / "lf.csv").write_text(_ROWS)
+    other = tmp_path / "other"
+    other.mkdir()
+    named = tmp_path / "named"
+    named.symlink_to(folder)
+    source = _source(named, "*")
+    source.file_glob_tables = []
+    replica = _running(source, monkeypatch, tmp_path)
+    named.unlink()
+    named.symlink_to(other)
+    replica.require_serving({"lf"})
+    _led_out(folder / "lf.csv")
+    with pytest.raises(TableOutsideSource, match="lf.csv"):
+        replica.require_serving({"lf"})
+
+
+def test_a_name_a_file_and_a_link_out_share_is_the_files_only_if_the_server_began_so(
+    folder, monkeypatch, tmp_path
+):
+    """A server is started without the links out that are there; one that arrives it follows."""
+    for name in ("lf.csv", "l_f.csv", "g_h.csv"):
+        (folder / name).write_text(_ROWS)
+    (folder / "gh.csv").symlink_to(folder.parent / "beside" / "c.csv")
+    source = _source(folder, "*")
+    source.file_glob_tables = []
+    replica = _running(source, monkeypatch, tmp_path)
+    replica.require_serving({"lf", "g_h"})
+    _led_out(folder / "lf.csv")
+    replica.require_serving({"g_h"})
+    with pytest.raises(TableOutsideSource, match="'lf.csv'"):
+        replica.require_serving({"lf"})
+    require_table_inside(str(folder), "lf", None)  # a server started now is not given the link
 
 
 def test_the_config_load_refuses_a_table_reached_through_a_link_out(linked, monkeypatch):

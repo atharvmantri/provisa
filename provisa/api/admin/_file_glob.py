@@ -136,16 +136,17 @@ async def tables_inside(conn: Any, source_id: str, listed: list[Any]) -> list[An
     from provisa.core import org_files
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
-    from provisa.file_source.files_glob import TableOutsideSource, require_table_inside
+    from provisa.file_source.files_glob import TableOutsideSource, found_tables_check
 
     source = await source_repo.get(conn, source_id)
-    if source is None or not source["path"]:
+    if source is None or not source["path"] or not listed:
         return listed
     path = org_files.resolve_path(resolve_secrets(source["path"]))
+    require = found_tables_check(path)
     kept = []
     for table in listed:
         try:
-            require_table_inside(path, table.name, None)
+            require(table.name)
         except TableOutsideSource:
             continue
         kept.append(table)

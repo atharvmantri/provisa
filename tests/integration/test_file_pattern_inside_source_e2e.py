@@ -46,6 +46,8 @@ _HEADERS = {"X-Provisa-Role": _ROLE}
 _ORG = "file_pattern_inside"
 #: A folder's name, which Calcite would read as a reference with a default in its model's text.
 _DOLLAR = "in${n-n:side}"
+#: How often the file adapter of the source ``renewed`` reads its files again.
+_REFRESH_SECONDS = 2
 
 
 def _config(folder: Path) -> dict:
@@ -67,6 +69,12 @@ def _config(folder: Path) -> dict:
             {"id": "linked", "type": "files", "path": str(folder.parent / "link.csv")},
             {"id": "narrow", "type": "files", "path": str(folder.parent / "shared" / "pub*.csv")},
             {"id": "dollar", "type": "files", "path": str(folder.parent / _DOLLAR)},
+            {
+                "id": "renewed",
+                "type": "files",
+                "path": str(folder.parent / "renewed"),
+                "mapping": {"refresh_interval": f"{_REFRESH_SECONDS} seconds"},
+            },
         ],
         "tables": [],
         "relationships": [],
@@ -95,6 +103,12 @@ def served(request):
         (folder / "ld").mkdir()
         (folder / "ld" / "ledger.csv").write_text("id,amount\n6,60\n")
         (beside / "ledger.csv").write_text("id,amount\n777,7770\n")
+        renewed = work / "renewed"
+        (renewed / "ld").mkdir(parents=True)
+        (renewed / "a_1.csv").write_text("id,amount\n1,10\n")
+        (renewed / "a_2.csv").write_text("id,amount\n2,20\n")
+        (renewed / "lf.csv").write_text("id,amount\n5,50\n")
+        (renewed / "ld" / "ledger.csv").write_text("id,amount\n6,60\n")
         shared, dollar = work / "shared", work / _DOLLAR
         shared.mkdir()
         dollar.mkdir()
@@ -147,15 +161,15 @@ def _preview(srv, pattern: str, source: str = "inbox") -> dict:
     )
 
 
-def _offered(srv) -> set[str]:
-    """The tables the Register Table form lists for the folder's source, once its server lists."""
+def _offered(srv, source: str = "inbox") -> set[str]:
+    """The tables the Register Table form lists for a source, once its server lists."""
     deadline = time.monotonic() + 120
     while True:
         body = _gql(
             srv,
             "query($s: String!, $n: String!) "
             "{ availableTables(sourceId: $s, schemaName: $n) { name } }",
-            {"s": "inbox", "n": "inbox"},
+            {"s": source, "n": source},
         )
         names = {t["name"] for t in (body.get("data") or {}).get("availableTables") or []}
         if names:
@@ -164,7 +178,9 @@ def _offered(srv) -> set[str]:
         time.sleep(2)
 
 
-def _save(srv, tables: dict[str, tuple[str | None, dict]]) -> dict[str, dict]:
+def _save(
+    srv, tables: dict[str, tuple[str | None, dict]], source: str = "inbox"
+) -> dict[str, dict]:
     columns = [
         {"name": "id", "visibleTo": [_ROLE], "dataType": "integer", "isPrimaryKey": True},
         {"name": "amount", "visibleTo": [_ROLE], "dataType": "integer"},
@@ -176,9 +192,9 @@ def _save(srv, tables: dict[str, tuple[str | None, dict]]) -> dict[str, dict]:
         {
             "i": [
                 {
-                    "sourceId": "inbox",
+                    "sourceId": source,
                     "domainId": "ops",
-                    "schemaName": "inbox",
+                    "schemaName": source,
                     "tableName": name,
                     **({} if pattern is None else {"fileGlob": pattern}),
                     "discover": False,
@@ -355,6 +371,48 @@ def test_a_table_without_a_pattern_reads_no_file_a_link_leads_out_to(served):
     (folder / "lf.csv").write_text("id,amount\n8,80\n")
     srv.restart()
     _wait_ids(srv, "lf", [8])
+
+
+def test_a_source_read_again_while_it_runs_reads_only_files_inside_it(served):
+    """The file adapter of a source with a ``refresh_interval`` reads its files again as it runs."""
+    srv, beside = served
+    folder = beside.parent / "renewed"
+    assert _offered(srv, "renewed") >= {"a_1", "a_2", "lf", "ld__ledger"}
+    saved = _save(
+        srv,
+        {
+            "a_1": (None, {}),
+            "lf": (None, {}),
+            "ld__ledger": (None, {}),
+            "several": ("a_*.csv", {}),
+        },
+        "renewed",
+    )
+    assert all(o["success"] for o in saved.values()), saved
+    for name, ids in {"a_1": [1], "lf": [5], "ld_ledger": [6], "several": [1, 2]}.items():
+        _wait_ids(srv, name, ids)
+    # What it reads again is what is there now.
+    (folder / "a_1.csv").write_text("id,amount\n11,110\n")
+    _wait_ids(srv, "a_1", [11])
+
+    (folder / "lf.csv").unlink()
+    (folder / "ld" / "ledger.csv").unlink()
+    (folder / "ld").rmdir()
+    (folder / "a_2.csv").unlink()
+    for name, leads_to in {
+        "lf.csv": beside / "ledger.csv",
+        "ld": beside,
+        "a_2.csv": beside / "ledger.csv",
+    }.items():
+        (folder / name).symlink_to(leads_to)
+    deadline = time.monotonic() + 10 * _REFRESH_SECONDS
+    while time.monotonic() < deadline:
+        for name in ("lf", "ld_ledger", "several"):
+            ids, text = _ids(srv, name)
+            assert ids is None, (name, text)
+            assert "is a link that leads out of it" in text, (name, text)
+        assert _ids(srv, "a_1")[0] == [11]
+        time.sleep(1)
 
 
 def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
