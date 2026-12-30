@@ -406,6 +406,33 @@ def test_cypher_does_not_know_the_stored_name(compiled, graph):
     assert "_nf_" not in bound.sql
 
 
+@pytest.mark.parametrize("condition", ["n.name = 'a'", "n._nf_employee_id = 3"])
+def test_cypher_the_refusal_for_no_value_names_the_plain_name(compiled, graph, condition):
+    from provisa.core.parameters import missing_parameters
+
+    given = _course(compiled, graph, condition).nf_args
+    columns = next(t["columns"] for t in TABLES if t["id"] == COURSE)
+    missing = missing_parameters(columns, given, lambda _c: False)
+    assert missing == ["employee_id"]
+    assert "_nf_" not in str(ParameterRequired("course_by_employee", missing))
+
+
+def test_cypher_a_code_source_is_given_the_input_and_the_condition(graph):
+    """REQ-2100: the input by the parameter, and the condition on the return column of that name
+    through the function's read context."""
+    from provisa.codehost import residual
+
+    sql, _ = _translated(
+        graph, "course_by_employee", "WHERE n.employeeId = 3 RETURN n.name AS name"
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert residual.nf_given(tree, "course_by_employee") == {"employee_id": 3}
+    context = residual.read_context(tree, "course_by_employee", ["id", "name", "employee_id"])
+    assert [(f["column"], f["op"], f["value"]) for f in context["filters"]] == [
+        ("employee_id", "eq", 3)
+    ]
+
+
 def test_cypher_a_column_the_role_may_not_see_is_not_read_by_the_condition():
     tables = [dict(t, columns=[dict(c) for c in t["columns"]]) for t in TABLES]
     (hidden,) = [
