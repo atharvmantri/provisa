@@ -16,7 +16,6 @@ SQL is saved as on any view, and a view of one's own takes any SQL."""
 
 from __future__ import annotations
 
-import types
 from typing import Any
 
 import pytest
@@ -155,8 +154,11 @@ def store(monkeypatch):
     """The engine's store, whose schema a materialized view is registered in: the views' own."""
     from provisa.api import app as appmod
 
-    engine = types.SimpleNamespace(materialize_store_target=lambda _org: ("mat_store", "public"))
-    monkeypatch.setattr(appmod.state, "federation_engine", engine, raising=False)
+    monkeypatch.setattr(
+        appmod.state.federation_engine,
+        "materialize_store_target",
+        lambda _org: ("mat_store", "public"),
+    )
 
 
 async def _registered_where_removed(editor, stored: dict[str, Any], **given: Any) -> Any:  # noqa: F811
