@@ -2710,12 +2710,12 @@ def _function_columns(item: exp.Expr) -> Columns:  # pyright: ignore[reportPriva
     if names_its_column(item):
         numbered = any(n.args.get(k) for n in (item, of) for k in ("ordinality", "offset"))
         if isinstance(of, exp.GenerateSeries):
-            return Columns((frozenset({_alias_of(item), "generate_series"}),), not numbered)
+            return Columns((frozenset({_alias_of(item).lower(), "generate_series"}),), not numbered)
         held = of.expressions[0]
         scalars = isinstance(held, exp.Array) and all(
             isinstance(e, exp.Literal) for e in held.expressions
         )
-        return Columns((frozenset({_alias_of(item), "unnest"}),), scalars and not numbered)
+        return Columns((frozenset({_alias_of(item).lower(), "unnest"}),), scalars and not numbered)
     if isinstance(of, (exp.Func, exp.Anonymous)):
         return _named_so(*RECORD_FUNCTION_COLUMNS.get(pg_call_name(of), ()), whole=False)
     return UNKNOWN
