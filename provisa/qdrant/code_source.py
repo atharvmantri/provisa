@@ -240,9 +240,10 @@ def tables_of(source_id: str, tables: list[dict]) -> tuple[dict[str, dict], dict
             continue
         name = table["table_name"]
         if held:
+            # REQ-2006: a held org's source is read at the address its check resolved.
             refused[name] = (
-                "its source is held to the address its check resolved (REQ-2006), which the "
-                "worker does not connect at"
+                "its source is held to the address its check resolved, which the worker does not "
+                "connect at"
             )
             continue
         if name in found or name in refused:
