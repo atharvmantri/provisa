@@ -73,6 +73,24 @@ def _command(name: str, kind: str) -> dict[str, Any]:
     }
 
 
+#: A query command that takes a relation, which is read before its service is called: none is
+#: there to answer it.
+_TAKES_A_RELATION = {
+    "name": "score",
+    "source_id": "",
+    "schema": "public",
+    "function_name": "score",
+    "returns": "",
+    "kind": "query",
+    "impl_kind": "http",
+    "binding": {"url": "http://127.0.0.1:9/score"},
+    "domain_id": "sales",
+    "visible_to": ["org_admin"],
+    "arguments": [{"name": "input", "type": "String", "arg_kind": "result_set"}],
+    "output_columns": [{"name": "done", "type": "integer"}],
+}
+
+
 class Neo4j:
     """A stand-in for a Neo4j server's HTTP transactional API: what it was sent, in order."""
 
@@ -154,7 +172,11 @@ def server(postgres):  # noqa: F811
         _DB,
         env={"PROVISA_DEFAULT_ROW_LIMIT": "1000"},
         setup=_SETUP,
-        functions=[_command("count_up", "mutation"), _command("count_read", "query")],
+        functions=[
+            _command("count_up", "mutation"),
+            _command("count_read", "query"),
+            _TAKES_A_RELATION,
+        ],
         relationships=[
             {
                 "id": "trip-order",
@@ -364,6 +386,73 @@ def test_a_query_that_calls_a_command_that_is_no_query_runs_nothing(
     assert neo4j.calls == []
     held = _sent(server, "/data/cypher/session", {}, method="GET")[1]
     assert "Gizmo" in json.dumps(held)
+
+
+_COUNTS_UP = "SELECT * FROM count_up(1)"
+_READS = "SELECT id FROM sales.orders"
+_SCORES = "MATCH (n:Orders) CALL score($s) YIELD done RETURN id(n) AS id"
+_COUNTS = "MATCH (n:Orders) CALL count_up($i) YIELD done RETURN id(n) AS id"
+_ENDS = "MATCH (n:Orders) RETURN id(n) AS source, id(n) AS target"
+
+
+def _projects(node: str, parameters: str, ends: str = _ENDS) -> str:
+    return (
+        f'CALL gds.graph.project.cypher("g", "{node}", "{ends}", {{parameters: {parameters}}}) '
+        "YIELD graphName MATCH (n:Orders) RETURN n"
+    )
+
+
+@pytest.mark.parametrize("path", ["/data/neo4j-export", "/data/neo4j-export/script"])
+@pytest.mark.parametrize(
+    ("query", "params", "code"),
+    [
+        (_projects(_SCORES, f"{{s: '{_COUNTS_UP}'}}"), {}, "cypher.export_runs_command"),
+        (_projects(_SCORES, "{s: $s}"), {"s": _COUNTS_UP}, "cypher.export_runs_command"),
+        (_projects(_SCORES, "$p"), {"p": {"s": _COUNTS_UP}}, "cypher.export_runs_command"),
+        # The name is bound to a query that reads outside the projection.
+        (
+            _projects(_SCORES, f"{{s: '{_COUNTS_UP}'}}"),
+            {"s": _READS},
+            "cypher.export_runs_command",
+        ),
+        (
+            _projects(_ENDS.replace("AS source", "AS id"), "{s: $s}", _SCORES),
+            {"s": _COUNTS_UP},
+            "cypher.export_runs_command",
+        ),
+        (_projects("CALL score", "{input: $s}"), {"s": _COUNTS_UP}, "cypher.export_runs_command"),
+        (_projects(_COUNTS, "{i: 1}"), {}, "cypher.export_runs_command"),
+        (_projects("CALL count_up($i)", "{i: 1}"), {}, "cypher.export_runs_command"),
+        # What it would run is not known, so it is refused as a call that cannot be made.
+        (_projects(_SCORES, "{}"), {"s": _READS}, "cypher.command_call_refused"),
+        (_projects("CALL count_read($i)", "{}"), {"i": 1}, "cypher.command_call_refused"),
+        (
+            "MATCH (n:Orders) CALL score($s) YIELD done RETURN n",
+            {},
+            "cypher.command_call_refused",
+        ),
+    ],
+)
+def test_a_statement_handed_to_a_projection_runs_nothing(
+    server, neo4j, session, counted, path, query, params, code
+):
+    before = counted()
+    asked = _query(query, **params)
+    if not path.endswith("script"):
+        asked |= {**_LOGIN, "url": neo4j.url}
+    status, said = _sent(server, path, asked)
+    assert counted() == before, said
+    assert (status, said["code"]) == (400, code), said
+    assert neo4j.calls == []
+
+
+def test_a_projection_with_parameters_of_its_own_is_exported(server, neo4j, session, counted):
+    before = counted()
+    node = "MATCH (n:Orders) CALL count_read($i) YIELD done RETURN id(n) AS id"
+    asked = _query(_projects(node, "{i: $j}"), i="unread", j=1)
+    status, said = _export(server, neo4j, asked)
+    assert (status, said["imported"]) == (200, 3), said
+    assert counted() > before
 
 
 @pytest.mark.parametrize(
