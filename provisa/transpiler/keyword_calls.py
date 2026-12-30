@@ -163,22 +163,14 @@ def _captures(name: str, select: exp.Expr) -> bool:
     )
 
 
-def _name(node: exp.Expr) -> str:
-    """PostgreSQL's name of the keyword ``node`` as a result: by the call it was written as, else
-    by its own."""
-    return node.meta.get(CALLED_AS) or _KEYWORDS[type(node)]
-
-
 def _duckdb_sql(self: Any, node: exp.Expr) -> str:
-    _, call = _DUCKDB_CALLS[type(node)]
+    name, call = _DUCKDB_CALLS[type(node)]
     written: exp.Expr = exp.Anonymous(this=call)
     if isinstance(node, exp.CurrentDate) and node.this is not None:
         return self.currentdate_sql(node)  # of a zone: read from the CurrentTimestamp it writes
     if node.args.get("sysdate"):
         written = exp.AtTimeZone(this=written, zone=exp.Literal.string("UTC"))
-    if _is_a_result(node):
-        written = exp.alias_(written, _name(node), quoted=True)
-    return self.sql(written)
+    return self.sql(exp.alias_(written, name, quoted=True) if _is_a_result(node) else written)
 
 
 #: The DuckDB generator's writers of the keywords.
@@ -283,7 +275,7 @@ def as_calls(tree: exp.Expr, dialect: str, prune: Callable[[exp.Expr], bool]) ->
             continue
         call = (_oracle(word) if dialect == "oracle" else None) or exp.Anonymous(this=word)
         if _is_a_result(node):
-            call = exp.alias_(call, _name(node), quoted=True)
+            call = exp.alias_(call, _KEYWORDS[type(node)], quoted=True)
         if node is tree:
             return call
         node.replace(call)

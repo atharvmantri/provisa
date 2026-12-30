@@ -141,6 +141,15 @@ def test_two_results_of_one_name_are_not_given_it(dialect):
     assert third.alias == "char_length"
 
 
+@pytest.mark.parametrize("dialect", ["duckdb", "oracle", "clickhouse", "trino"])
+@pytest.mark.parametrize("items", ["now(), b AS now", "now(), b AS now, now()"])
+def test_a_clock_is_not_named_as_another_result(dialect, items):
+    """The writers of the keywords as calls name one too: by the keyword, never by the name given
+    to another result."""
+    written = sqlglot.parse_one(_written(f"SELECT {items} FROM t", dialect), read=dialect)
+    assert [item.alias.lower() for item in written.selects].count("now") == 1
+
+
 def test_a_name_inside_another_call_names_no_result():
     said = "SELECT greatest(now(), b), upper(a) FROM t WHERE c < now()"
     written = sqlglot.parse_one(transpile(said, "postgres", generated=False), read="postgres")
