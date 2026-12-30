@@ -211,7 +211,7 @@ The input is the engine's batches as cells (section 3), and for each column what
 
 Python reads the batches in one of two ways `[code]`:
 
-- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. The encoder reads libpq's own result, and no Python row is built.
+- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. For the source, the encoder reads libpq's own result and no Python row is built. The same holds for an engine read of at most 65,536 rows with no date-time with a zone. Any other engine read comes from the driver as Python rows, a batch at a time, and those are packed.
 - **From the result `_execute_plan` holds**, for every other read: another source or engine, the response cache, a list held to the row limit, a role whose own time limit is the tighter one, a replica or an engine to wait for. An Arrow result goes to the encoder as its batches.
 
 The batches are kept until the answer is packed. If the encoder leaves one to Python, the rows are built from the same batches and the statement is not run again. The answer is still held whole until it is pulled.
@@ -232,13 +232,13 @@ The encoder alone, before and after, on the maintainer's Mac with other work run
 
 For a batch, "before" is Python's whole path from the batch: its values, the node shapes, the numbers put in and the packing. Finding the numbers is in neither. Served reads have the gain of the first two lines when packed from rows, and of the last two when packed from Arrow batches.
 
-A whole read over Bolt, before and after job 4, on the maintainer's Mac with other work running `[measured]`. One signed-in connection, three values to a row, or a node with three properties. Processor time is the server process's, per read; memory is its peak above what it held before the read. For 1 and 100 rows it is the mean of 200 reads, whose memory does not rise by 1 MB:
+A whole read over Bolt, before and after job 4, on the maintainer's Mac with other work running `[measured]`. One signed-in connection, three values to a row, or a node with three properties. Processor time is the server process's, per read; memory is its peak while the 1,000,000 rows were read, and in brackets how far that was above what it held just before. What it held before varied from 174 MB to 798 MB. For 1 and 100 rows the time is the mean of 200 reads, whose memory does not rise by 1 MB:
 
 | Read | 1 row, before | after | 100 rows, before | after | 1,000,000 rows, before | after | Memory, before | after |
 |---|---|---|---|---|---|---|---|---|
-| Values, a PostgreSQL source | 1.15 ms | 1.08 ms | 1.45 ms | 1.08 ms | 5.01 s | 0.32 s | 652 MB | 97 MB |
-| Nodes, a PostgreSQL source | 1.96 ms | 2.00 ms | 4.02 ms | 2.48 ms | 49.5 s | 32.4 s | 2,067 MB | 1,026 MB |
-| Values, the PostgreSQL engine over two sources | 2.31 ms | 2.09 ms | 9.13 ms | 7.15 ms | 5.25 s | 1.04 s | 1,018 MB | 421 MB |
+| Values, a PostgreSQL source | 1.15 ms | 1.08 ms | 1.45 ms | 1.08 ms | 5.01 s | 0.32 s | 1,371 MB (652) | 844 MB (97) |
+| Nodes, a PostgreSQL source | 1.96 ms | 2.00 ms | 4.02 ms | 2.48 ms | 49.5 s | 32.4 s | 2,602 MB (2,067) | 1,823 MB (1,026) |
+| Values, the PostgreSQL engine over two sources | 2.31 ms | 2.09 ms | 9.13 ms | 7.15 ms | 5.25 s | 1.04 s | 1,192 MB (1,018) | 600 MB (421) |
 
 The 1,000,000 nodes were new, so both times include giving each its number in the control plane.
 

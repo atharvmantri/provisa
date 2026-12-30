@@ -9,8 +9,8 @@
 # permission from the copyright holder.
 
 """A Cypher read's answer packed for Bolt from the engine's own batches (REQ-2194, REQ-2404): each
-batch goes to the PackStream encoder with the numbers of its nodes and relationships, and no row,
-node or dictionary is built of it.
+batch goes to the PackStream encoder with the numbers of its nodes and relationships, and no node
+or dictionary is built of it, nor a row where the batch is libpq's own result or Arrow.
 
 What the encoder cannot tell from a cell is Python's to write (docs/arch/bolt-adapter-design.md,
 section 7): :func:`read` then gives the rows of the same batches, never a second run of the
@@ -268,7 +268,9 @@ def _answered(names: list[str], records: Records) -> list[str]:
 
 def _reads_batches(plan: Any, state: Any) -> bool:
     """Whether ``plan``'s rows are read from their cursor (``open_plan_rows``), a PostgreSQL
-    source's or the PostgreSQL engine's, whose batches the encoder reads from libpq's own result.
+    source's or the PostgreSQL engine's. The encoder reads the source's batches from libpq's own
+    result, and so the engine's where it lends its connection (``runtime.lends``) and no column is an
+    instant (:func:`_at_offsets`); any other batch of the engine's is its driver's rows.
     Only where that terminal does all the buffered one does for the same plan: a landing, the
     response cache, a tier's ceiling, a role's own time limit, a replica to wait for and an engine
     to wake are the buffered terminal's (``_execute_plan``)."""
@@ -290,6 +292,8 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     # A list held to the row limit may have been cut: the buffered terminal looks and says so.
     if plan.writes_tables or plan.audit is None or plan.list_limit is not None:
         return False
+    if not plan.reads_its_source and answers.asks_residency(plan):
+        return False
     # The deadline a role's own time limit sets is the buffered terminal's, when it is the
     # tighter one, and so is that of a statement of no request.
     outer = request_deadline.current()
@@ -301,7 +305,7 @@ def _reads_batches(plan: Any, state: Any) -> bool:
         return state.federation_engine.dialect == "postgres" and NON_FINITE not in plan.physical_sql
     if plan.route != Route.DIRECT or NON_FINITE in plan.sql:
         return False
-    if getattr(state, "foreign_regions", None):  # asked of a DIRECT read before it runs (REQ-1661)
+    if state.foreign_regions:  # asked of a DIRECT read before it runs (REQ-1661)
         return False
     pools = state.source_pools
     return pools.has(plan.source_id) and isinstance(
@@ -343,8 +347,10 @@ async def _from_cursor(
                 if packer is not None:
                     packer.add(row_batches([batches[-1]], kinds))
     except BaseException as exc:
-        # As the buffered terminal records one that ended anywhere before its answer (REQ-2410).
-        await finalize_audit(plan, failed_status(exc), state)
+        # As the buffered terminal records one: a failure is the statement's outcome, and one cut
+        # short is where the log holds that it started (REQ-2410).
+        if isinstance(exc, Exception) or plan.audit.start is not None:
+            await finalize_audit(plan, failed_status(exc), state)
         raise
     count = sum(map(len, batches))
     annotate_request(db__row_count=count)  # REQ-1910

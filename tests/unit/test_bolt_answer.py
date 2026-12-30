@@ -38,6 +38,7 @@ from tests.unit.test_http_graphql_adapter import (
     _connect,
     _launched,
     _send,
+    _set,
 )
 
 _DATABASE = "provisa_bolt_answer"
@@ -47,13 +48,17 @@ _SETUP = ";".join(
     [
         _TRIPS_TABLE,
         _PARCELS_TABLE,
-        # A whole number past 64 bits has no form in Bolt: it ends the connection.
+        # A whole number past 64 bits is public.vast's.
         "UPDATE public.parcels SET worth = id * 1000000000000 WHERE worth IS NOT NULL",
         "ALTER TABLE public.trips ADD paid money",
         "UPDATE public.trips SET paid = 12.5 WHERE id = 1",
         "CREATE TABLE public.boxes (id integer PRIMARY KEY, tags text[], seen timestamptz[])",
         "INSERT INTO public.boxes VALUES (1, '{a,NULL,\"b c\"}', '{2024-07-01 00:00:00+00,NULL}'), "
         "(2, NULL, '{}')",
+        "CREATE TABLE public.vast (id integer PRIMARY KEY, held numeric(25, 0))",
+        "INSERT INTO public.vast VALUES (1, 1234567890123456789012345)",
+        "CREATE VIEW public.slow AS SELECT n AS id FROM generate_series(1, 1) n "
+        "WHERE pg_sleep(4)::text IS NOT NULL",
         "CREATE TABLE public.many AS SELECT n AS id, n * 1.5 AS score, 'row ' || n AS label "
         "FROM generate_series(1, 2500) n",
         "ALTER TABLE public.many ADD PRIMARY KEY (id)",
@@ -129,7 +134,14 @@ def server(postgres, rides_database):
         },
         setup=_SETUP,
         columns=({"name": "paid", "data_type": "money"},),
-        tables=(parcels, boxes, many, rides),
+        tables=(
+            parcels,
+            boxes,
+            many,
+            rides,
+            _table("fares-pg", "vast", {"id": "integer", "held": "decimal(25,0)"}),
+            _table("fares-pg", "slow", {"id": "integer"}),
+        ),
         app="tests.bolt_answer_main:app",
         federation_engine="pg",
         sources=[
@@ -259,6 +271,8 @@ _EITHER = [
     "MATCH (p:Parcels) RETURN p.tags AS tags, p.held AS held, p.id AS id ORDER BY id",
     "MATCH (t:Trips) RETURN collect(t.id) AS ids",
     "MATCH (t:Trips) RETURN collect(t) AS ts",
+    # A list held to a role's row limit, which says so.
+    "MATCH (m:Many) RETURN collect(m.id) AS ids",
     "MATCH (t:Trips) RETURN duration({days: t.id}) AS d ORDER BY t.id",
     "MATCH (t:Trips) RETURN point({x: t.id, y: 2}) AS p ORDER BY t.id",
     "MATCH (t:Trips) RETURN labels(t) AS l, keys(t) AS k ORDER BY t.id",
@@ -328,6 +342,70 @@ def test_the_audit_record_is_the_same(server, query):
         _both(server, client, query)
         before, after = records.take(2)
     assert before == after
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (b:Boxes) RETURN b ORDER BY b.id",
+        "MATCH (p:Parcels) RETURN p ORDER BY p.id",
+        "MATCH p = (t:Trips)-[r]->(d:Rides) RETURN p, t, r, d ORDER BY t.id",
+    ],
+)
+def test_nodes_and_relationships_first_seen_get_the_same_numbers(server, postgres, query):
+    """Each way starts with none registered, and leaves the same ones, in the same order."""
+    left = []
+    with (
+        psycopg.connect(postgres.dsn(_DATABASE), autocommit=True) as conn,
+        Client(server, "org_admin", (5, 4)) as client,
+    ):
+        (schema,) = conn.execute(
+            "SELECT table_schema FROM information_schema.tables WHERE table_name = 'node_ids'"
+        ).fetchone()
+        for rows in (False, True):
+            conn.execute(
+                f'TRUNCATE "{schema}".node_ids, "{schema}".rel_ids RESTART IDENTITY'.encode()
+            )
+            _from_rows(server, rows)
+            answer = client.asked(query)
+            left.append(
+                [answer]
+                + [
+                    conn.execute(f'SELECT * FROM "{schema}".{of} ORDER BY id'.encode()).fetchall()
+                    for of in ("node_ids", "rel_ids")
+                ]
+            )
+        _from_rows(server, False)
+    from_batches, from_rows = left
+    assert from_batches[1], "none registered"
+    assert from_batches == from_rows
+
+
+@pytest.mark.parametrize("rows", [True, False], ids=["from rows", "from batches"])
+def test_a_whole_number_past_64_bits_ends_the_connection_at_its_record(server, rows):
+    """It has no form in Bolt: the same end by either path, after the RUN succeeded."""
+    _from_rows(server, rows)
+    with Client(server, "org_admin", (5, 4)) as client:
+        (ran,) = client.said(msg.RUN, "MATCH (v:Vast) RETURN v", {}, {})
+        assert ran[1] == msg.SUCCESS
+        with pytest.raises(AssertionError, match="the server closed the connection"):
+            client.said(msg.PULL, {"n": -1})
+    _from_rows(server, False)
+
+
+def test_a_read_its_deadline_ends_is_answered_and_recorded_the_same(server):
+    with Client(server, "analyst", (5, 4)) as client:
+        records = Records(server)
+        _set(server, limits__request_timeout=2)
+        try:
+            before, after, how = _both(server, client, "MATCH (s:Slow) RETURN s.id AS id")
+        finally:
+            _set(server, limits__request_timeout=None)
+        recorded = records.take(2)
+    assert b"TransactionTimedOut" in before[0]
+    assert before == after
+    assert how == {"cursor": 1}
+    assert recorded[0] == recorded[1]
 
 
 def test_an_answer_cut_at_the_row_limit_says_so(server):
