@@ -352,6 +352,32 @@ def test_the_row_limits_cut_is_settled_once_by_the_rows_read(monkeypatch):
         assert _until(lambda: served.audited == [(200, 3)])
 
 
+def test_a_batch_read_after_do_get_returned_is_numbered_in_the_requests_org():
+    from provisa.api.flight.cypher_stream import CypherStream
+    from provisa.core.request_context import current_org
+
+    orgs: list[str | None] = []
+
+    def number(rows: list[dict]) -> list[dict]:
+        orgs.append(current_org.get())
+        return rows
+
+    source = _Source(lambda: iter([[(1,)], [(2,)]]), ["i"])
+    token = current_org.set("acme")
+    try:
+        stream = CypherStream(
+            source.stream(),
+            {},
+            number=number,
+            whole_numbers=frozenset({"i"}),
+            at_end=lambda _read: orgs.append(current_org.get()),
+        )
+    finally:
+        current_org.reset(token)
+    assert [b.to_pylist() for b in stream] == [[{"i": 1}], [{"i": 2}]]
+    assert orgs == ["acme"] * 3
+
+
 # -- the schema -------------------------------------------------------------------------------------
 
 
