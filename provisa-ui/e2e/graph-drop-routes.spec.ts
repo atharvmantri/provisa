@@ -10,7 +10,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./coverage";
-import { withBody } from "./response-body";
+import { refusedStatements, withBody } from "./response-body";
 
 /**
  * REQ-1586 (amended 2026-12-30): a label dropped further than one relationship away is joined by the
@@ -45,6 +45,7 @@ async function dropOn(page: Page, held: string, dropped: string): Promise<string
   await page.getByTestId(`graph-label-${dropped}`).dragTo(page.locator(".gf-frame").first());
   const { response, text } = await joined;
   expect(response.status(), text.slice(0, 400)).toBe(200);
+  expect(refusedStatements(text), queryOf(response.request())).toEqual([]);
   return queryOf(response.request());
 }
 
@@ -90,7 +91,7 @@ for (const width of [1280, 1900]) {
       }
       await route.fulfill({ response: answer, json: schema });
     });
-    await page.route("**/data/cypher", async (route) => {
+    await page.route(/\/data\/cypher(\?|$)/, async (route) => {
       const query = queryOf(route.request());
       if (!query.includes("OPTIONAL MATCH")) {
         before = query;
@@ -104,6 +105,7 @@ for (const width of [1280, 1900]) {
     await dropOn(page, PETS, EMPLOYEES);
     const notice = page.getByTestId("graph-frame-drop-notice");
     await expect(notice).toContainText(`(${PETS})-[:`);
+    await expect(page.getByTestId("graph-frame-error")).toHaveCount(0);
     await testInfo.attach(`drop-routes-${width}.png`, {
       body: await page.screenshot(),
       contentType: "image/png",
