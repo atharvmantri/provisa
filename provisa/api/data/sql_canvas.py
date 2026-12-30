@@ -42,6 +42,7 @@ from provisa.compiler.sql_validator import READ, relationship_keys
 from provisa.compiler.stage2 import context_table_map
 from provisa.compiler.table_paths import Route, joinables
 from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 DIALECT = "postgres"
 METRICS_SCHEMA = "metrics"
@@ -147,7 +148,7 @@ def _first_statement(sql: str) -> tuple[int, int, list[Token]]:
     """The first statement of ``sql`` (a batch draws its first): its text span and tokens."""
     held: list[Token] = []
     depth = 0
-    for tok in sqlglot.tokenize(sql, read=DIALECT):
+    for tok in pg_tokens(sql):
         depth += _nesting(tok)
         if tok.token_type == TokenType.SEMICOLON and depth == 0:
             if held:

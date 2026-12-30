@@ -20,6 +20,8 @@ mod elasticsearch;
 #[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
+mod grpc;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod http;
@@ -33,6 +35,8 @@ mod pinot;
 mod prometheus;
 #[cfg(unix)]
 mod python;
+#[cfg(unix)]
+mod redis;
 #[cfg(unix)]
 mod rows;
 #[cfg(unix)]
