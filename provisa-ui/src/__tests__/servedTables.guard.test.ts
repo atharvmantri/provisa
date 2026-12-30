@@ -149,14 +149,16 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "components/graph/frame/use-auto-impute.ts": ["useEffect"],
   // A query.
   "components/graph/frame/use-overlay-navigation.ts": ["_fetchNeighbors"],
-  // An export.
-  "components/graph/graph-export.ts": ["exportToNeo4j"],
+  // Sends the drawn graph to the person's own Neo4j, or reads it as a Cypher script (REQ-713).
+  "components/graph/graph-export.ts": ["_post"],
   // An export.
   "components/graph/sparqlExport.ts": ["fetchSparqlExport"],
   // A query.
   "components/graph/useSparqlExplorer.ts": ["askTriples"],
   // A translated query.
   "components/graph3d/ontologyCypher.ts": ["cypherAsSparql"],
+  // Counts that a demo visit ran a query (REQ-2006).
+  "lib/demoVisit.ts": ["noteQueryRun"],
   // Wakes the engine.
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.

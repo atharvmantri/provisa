@@ -27,6 +27,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.pgcatalog_core.pg17 import RELATIONS
+from provisa.pgcatalog_core.pg_text import PostgresText
 
 PG_CATALOG = "pg_catalog"
 INFORMATION_SCHEMA = "information_schema"
@@ -42,7 +43,7 @@ Place = Callable[[tuple[str, str], exp.TableAlias], exp.Expr | None]
 
 def parse(sql: str) -> exp.Expr:
     """A client's statement, read as PostgreSQL writes it."""
-    return sqlglot.parse_one(sql, read="postgres")
+    return sqlglot.parse_one(sql, read=PostgresText)
 
 
 def relation_of(db: str, name: str) -> tuple[str, str] | None:

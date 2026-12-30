@@ -34,11 +34,12 @@ renumber it. Children -- a table's columns, a term's edges -- are replaced withi
 because the file is the whole statement of what they are.
 """
 
-# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281
+# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281,
+# REQ-2516
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -91,6 +92,11 @@ def _rights_in_two_rules(rules: list[dict[str, Any]]) -> list[str]:  # REQ-2188
 #: REQ-2465: asks the person a load is made by for the right to define the agent it names, in the
 #: domains it is changed in, and raises the refusal of one who does not hold it.
 AgentChangeRight = Callable[[str, frozenset[str]], None]
+
+#: REQ-2516: asks the person a load is made by for the right to materialize the views it brings in
+#: materialized or gives another query, each by its name with the domains the right is asked in, and
+#: raises the refusal of one who does not hold it.
+MaterializeRight = Callable[[Mapping[str, set[str]]], None]
 
 
 class DeployError(Exception):
@@ -254,6 +260,7 @@ async def deploy_tree(
     seed: bool = False,
     base_sha: str | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     """Make ``tree`` the model of ``env``. One transaction: it holds whole or not at all.
 
@@ -262,11 +269,21 @@ async def deploy_tree(
     this connection inside this transaction, BEFORE the apply, because afterwards the environment
     holds the incoming model and there is nothing left to notice.
 
-    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`).
+    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`), and
+    ``view_right`` for the views it materializes (:func:`_ask_for_views`).
     """
     async with db.acquire() as conn, conn.transaction():
         return await _load(
-            conn, org_id, env, tree, ref, seed, base_sha, apply=True, agent_right=agent_right
+            conn,
+            org_id,
+            env,
+            tree,
+            ref,
+            seed,
+            base_sha,
+            apply=True,
+            agent_right=agent_right,
+            view_right=view_right,
         )
 
 
@@ -281,6 +298,7 @@ async def _load(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
@@ -300,7 +318,29 @@ async def _load(
         base_sha,
         apply=apply,
         agent_right=agent_right,
+        view_right=view_right,
     )
+
+
+async def _ask_for_views(
+    conn: "Connection",
+    held: Mapping[tuple[str, str, str], Mapping[str, Any]],
+    view_right: MaterializeRight | None,
+) -> None:  # REQ-2516
+    """Ask for the right to materialize each view this load brought in materialized or gave another
+    query. A load that did and was handed nobody's right is a defect of its caller; either way a
+    refusal takes back what the load wrote, in whose transaction it is asked."""
+    from provisa.api.admin.materialize_right import views_loaded
+
+    where = await views_loaded(conn, held)
+    if not where:
+        return
+    if view_right is None:
+        raise RuntimeError(
+            f"a load that materializes {', '.join(sorted(where))} was not handed its caller's "
+            "right to materialize views"
+        )
+    view_right(where)
 
 
 def _ask_for_agents(
@@ -361,6 +401,7 @@ async def land(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
     report what it does to ``current``, and -- when ``apply`` -- make it the environment's model.
@@ -405,7 +446,9 @@ async def land(
     # REQ-2438: the metrics are compiled as the environment's next build compiles them, over its
     # own rows once written; one the load brings or breaks refuses it whole.
     from provisa.api.admin._metric_compile import MetricCheck
+    from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
+    from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
     try:
@@ -414,11 +457,20 @@ async def land(
         async with conn.transaction():
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
+                views = await views_held(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
             await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
+                # REQ-2219: a removed agent leaves the lists that name it. A load that writes the
+                # roles writes their own lists as the tree states them; one that leaves the
+                # environment's roles as they are (REQ-1539) takes the agent out of theirs.
+                for path in (p for p in delta.removed if table_of(p) == "agents"):
+                    await drop_agent(conn, _name_of(path)[0], set_by=model_change.actor())
+                    if "roles" not in scope:
+                        await drop_agent_from_role_defaults(conn, _name_of(path)[0])
                 await compiled.require(conn, saved=brought)
+                await _ask_for_views(conn, views, view_right)
     except MetricNotCompiled as refused:
         raise DeployError(
             [

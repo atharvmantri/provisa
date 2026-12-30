@@ -54,6 +54,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.agents import approvals, as_command, chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
 from provisa.agents.contract import IMAGE_COLUMNS, image_of
@@ -78,7 +79,6 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.admin.improvement_requests import ANONYMOUS
 from provisa.api.mcp import (
     code_upload,
     improvement_tools,
@@ -90,7 +90,7 @@ from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
-from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, Guide, about, whole
 from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
@@ -1013,7 +1013,7 @@ _TOOLS: list[Any] = [
             'semantic table.column references (e.g. "SUM(orders.amount) - SUM(orders.refunds)") '
             "— must parse under sqlglot and contain at least one aggregate function, or this "
             "fails. Fill in `ai_context` with what the metric MEANS and when to use it, not just "
-            "a repeat of the expression — it's the definition text other agents (and you, later) "
+            "a repeat of the expression — it's the definition text other AI clients (and you, later) "
             "read to select this metric by meaning. `visible_to` defaults to every role if "
             "omitted. `public` lists the metric in every domain, not only the domains it reads."
         ),
@@ -1740,7 +1740,7 @@ _GUIDANCE = (
     "same turn 'to be sure' or 'to do it properly' — if you notice partway through that an "
     "earlier step in THIS turn was done correctly, that is not a reason to redo it; only redo a "
     "step that actually failed or returned something wrong.\n\n"
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "If asked to find, add, connect, or register a new data source, or a new table from an "
     "existing source: first check search_catalog/list_schemas to avoid proposing a duplicate. "
     "Then, for a topical data request (e.g. 'find me inflation data'), check this org's "
@@ -1753,11 +1753,11 @@ _GUIDANCE = (
     "tool errors because the token cannot be read, just tell them to enter it in that setting "
     "(Admin > Settings > Security), as the token itself or a reference to a secret they "
     "created, then retry. "
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "Only once GovData and Kaggle have both been checked and neither has a "
     "match, fall back to web_search/web_fetch to find real connection "
     "details (API base URL, auth scheme, official docs) for a brand-new external source. "
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "If more than one candidate was found (multiple GovData subjects, multiple Kaggle datasets, or a mix "
     "of both), you do not yet know which one the user wants — ask via present_choice (mode="
     "'single') listing each candidate, and WAIT for their answer. Then propose that ONE chosen "
@@ -5118,7 +5118,7 @@ def _asker(request: Any) -> str | None:
     if person is not None:
         return person
     caller = getattr(getattr(request.state, "identity", None), "user_id", None)
-    return caller if caller == ANONYMOUS else None
+    return caller if is_unsecured_user(caller) else None
 
 
 def _event_usage(event: dict) -> Any:

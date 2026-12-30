@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from provisa.api.mcp.prompt_guide import CUT, about
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, about
 
 FIELDS = "visible fields"
 
@@ -88,9 +88,7 @@ PAGES: dict[str, PollyPage] = {
         "in /tables?table=<id>&profile=latest&profileView=terrain; review=constraints or "
         "review=classifications (with table: the review of its latest run's proposed constraints "
         "or suggested classifications); suggestions=<table id> (the product suggestions naming "
-        "that table)"
-        + about("registerTable", "registerEntity")
-        + ". + Model (tables-model-toggle) "
+        "that table)" + about(TABLE_EDITOR) + ". + Model (tables-model-toggle) "
         "opens the entity/fact form; "
         "its drop down (tables-model-menu) offers tables-model-entity-fact, tables-model-star "
         "and tables-model-vault, the Star Schema and Data Vault wizards, stepped with wizard-next "
@@ -157,7 +155,7 @@ PAGES: dict[str, PollyPage] = {
     "/notebook": PollyPage("Notebook tab", "state.cells, added unrun for the user to press Run"),
     "/science": PollyPage("redirects to /python"),
     "/explore": PollyPage(
-        "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
+        "the MCP explorer: a separate chat, not yours, in which an assistant answers with the governed "
         "MCP tools under the active role; the tool calls of its last answer are listed as badges, "
         "and a run_sql call's badge shows its statement and its explain"
         + about(EXPLORE)
@@ -165,7 +163,7 @@ PAGES: dict[str, PollyPage] = {
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
         "state.code" + CUT,
-        "state.mcpQuestion, a question for its agent, put in its input unsent: the user presses "
+        "state.mcpQuestion, a question for its assistant, put in its input unsent: the user presses "
         "Send, so tell them it waits there; state.mcpConnect true opens its Connect Claude "
         "Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "
@@ -204,7 +202,7 @@ PAGES: dict[str, PollyPage] = {
     "/commands": PollyPage(
         "commands. A system command (provisa.<name>, marked System) has a definition no one "
         "edits"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; a holder of table_registration changes the roles it is granted to with its "
         "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
         "and Use default roles returns it to the roles it ships granted to"
@@ -216,7 +214,7 @@ PAGES: dict[str, PollyPage] = {
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
         '({"password": "${secret:NAME}"}), and a secret field given in settings is '
-        "refused" + about("registerTable") + ". So are table edits: "
+        "refused" + about(TABLE_EDITOR) + ". So are table edits: "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
@@ -253,7 +251,7 @@ PAGES: dict[str, PollyPage] = {
         + CUT
         + ". A term "
         "that is an entity has term-open-entity, which opens its panel on /context/entities"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; "
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
@@ -419,7 +417,7 @@ PAGES: dict[str, PollyPage] = {
         "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
         "entity-edge-relationship-<id> linking to the relationship that states it (none: "
         "entity-edges-empty)"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + ". A steward of the entity has entity-refresh-<name> and "
         "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "

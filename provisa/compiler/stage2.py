@@ -12,7 +12,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Callable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Callable, Container, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextvars import ContextVar
 import dataclasses
@@ -47,9 +47,11 @@ from provisa.compiler.governed_relation import (
     keep_each_read,
     names_read_of,
 )
+from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.rls import (
     UNRESOLVED,
     AnyCaseNames,
+    InOrder,
     Rule,
     all_of,
     answering_names,
@@ -82,6 +84,7 @@ from provisa.security.masking import mask_expression
 from provisa.transpiler.node_names import pg_call_name
 
 if TYPE_CHECKING:
+    from provisa.security.rights import TagRowColumns
     from provisa.compiler.row_limit import RowLimit
 
 
@@ -208,9 +211,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # REQ-2219: the person's mask over this role's schema, when it narrows anything
     # (compiler/entitlement_rule.py); None when nothing is narrowed.
     entitlement_mask: Any = None
-    # REQ-2465: per relation whose rows may name an agent (the tags relations), the domains the role
-    # defines agents in, whose agents it reads though the person's mask leaves them out.
-    agent_rows: dict[int, frozenset[str]] = field(default_factory=dict)
+    # REQ-2465: per relation whose rows may name an agent (the tags relations), the names of its
+    # columns of the object, and the domains the role defines agents in, whose agents it reads though
+    # the person's mask leaves them out.
+    agent_rows: dict[int, tuple[TagRowColumns, frozenset[str]]] = field(default_factory=dict)
     # Per table, its registered primary key's columns (CompilationContext.pk_columns): the key a
     # write that reads beyond its target matches its rows by (REQ-039).
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
@@ -538,10 +542,12 @@ def _holds(column: str, value: str) -> exp.Expr:  # pyright: ignore[reportPrivat
     return exp.GT(this=found, expression=exp.Literal.number(0))
 
 
-def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2208
+def tag_row_predicate(  # REQ-2208
+    role: dict, readable_in: frozenset[str] | None, columns: TagRowColumns
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """Which rows of a tags relation (security.rights.TAG_ROW_VIEWS) ``role`` reads, as the tag
     admin reads assignments (api.admin.schema_query._readable_assignments), from the relation's
-    read columns (api._meta_views._tag_instances_sql).
+    read columns (api._meta_views._tag_instances_sql) and those ``columns`` names.
 
     Within ``readable_in`` (None: domains gate nothing): every domain of ``read_all_domains`` (a
     table's, a relationship's two tables', a command's, a product's, the domains a row rule decides
@@ -553,7 +559,7 @@ def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Exp
     reads no role's or metric's tag but by those rights: its members are not in its role."""
     from provisa.security.rights import Capability, has_capability, is_meta_role_id
 
-    kind = exp.column("object_kind")
+    kind = exp.column(columns.kind)
     terms: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     if readable_in is not None:
         stripped: exp.Expr = exp.column("read_all_domains")  # pyright: ignore[reportPrivateImportUsage]
@@ -598,7 +604,9 @@ def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Exp
             not_agent = exp.Or(this=not_agent, expression=_holds("read_roles", r))
         if defines_agents and readable_in:
             within = [exp.Literal.string(d) for d in sorted(readable_in)]
-            not_agent = exp.Or(this=not_agent, expression=_in_list(exp.column("domain_id"), within))
+            not_agent = exp.Or(
+                this=not_agent, expression=_in_list(exp.column(columns.domain), within)
+            )
         terms.append(exp.paren(not_agent))
     return exp.and_(*terms, copy=False)
 
@@ -610,18 +618,15 @@ def library_row_predicate(  # REQ-2208
     whose document it reads, as a library document is read (``read_document_domains``, the
     glossary's rule), and of a relation whose rows may name an object, a row naming one
     (``object_key`` set) only where it reads the tag on that object (:func:`tag_row_predicate`)."""
-    from provisa.security.rights import LIBRARY_ROW_VIEWS, META_DOMAIN_ID
+    from provisa.security.rights import LIBRARY_ROW_VIEWS, META_DOMAIN_ID, TagRowColumns
 
     terms: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     if readable_in is not None:
         terms.append(_readable_term_predicate("read_document_domains", frozenset(readable_in)))
     if LIBRARY_ROW_VIEWS[(META_DOMAIN_ID, relation)]:
         no_object = exp.Is(this=exp.column("object_key"), expression=exp.Null())
-        terms.append(
-            exp.paren(
-                exp.Or(this=no_object, expression=exp.paren(tag_row_predicate(role, readable_in)))
-            )
-        )
+        object_rows = tag_row_predicate(role, readable_in, TagRowColumns())
+        terms.append(exp.paren(exp.Or(this=no_object, expression=exp.paren(object_rows))))
     if not terms:
         return exp.true()
     return exp.and_(*terms, copy=False)
@@ -1162,7 +1167,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     )
 
     from provisa.transpiler.metadata_settings import in_scope
-    from provisa.transpiler.metadata_views import NEUTRAL_VIEW_NAMES, SCOPE_COLUMN
+    from provisa.transpiler.metadata_views import NEUTRAL_VIEW_NAMES
 
     _has_view_gov = has_capability(role, Capability.VIEW_GOVERNANCE)
     gov.can_write = has_capability(role, Capability.WRITE)
@@ -1188,14 +1193,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         # all_columns
         gov.all_columns[table_id] = [
             (c["column_name"], c.get("data_type", "varchar"))
-            for c in cols
-            # A column the relation a statement reads does not hold is not expanded from `*`: a
-            # remote table's reference column, or an API parameter (a native filter column, an
-            # input the payload never carries -- REQ-301).
-            if (table_id, c["column_name"]) not in ctx.columns_outside_relation
-            and not c.get("native_filter_type")
-            # REQ-2190: a catalog view's scope is meta's, no column of PostgreSQL's relation.
-            and c["column_name"] != SCOPE_COLUMN
+            for c in columns_held(table_id, cols, ctx.columns_outside_relation)
         ]
         gov.parameter_columns[table_id] = [
             (c["column_name"], c.get("data_type", "varchar"))
@@ -1516,17 +1514,12 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             )
 
     # REQ-2208 (THE TAGS REPORT): a tag on an object is read where the tag admin reads it.
-    from provisa.security.rights import TAG_ROW_VIEWS
+    from provisa.security.rights import TAG_ROW_VIEWS, TagRowColumns
 
-    tag_relations = {
-        tm.table_id: tm
-        for tm in ctx.tables.values()
-        if (getattr(tm, "domain_id", None), getattr(tm, "table_name", "")) in TAG_ROW_VIEWS
-    }
-    if tag_relations:
-        tag_rows = tag_row_predicate(role, readable_in)
-        for tid in tag_relations:
-            _and_rule(gov, tid, tag_rows.copy())
+    for tm in ctx.tables.values():
+        key = (getattr(tm, "domain_id", ""), getattr(tm, "table_name", ""))
+        if key in TAG_ROW_VIEWS:
+            _and_rule(gov, tm.table_id, tag_row_predicate(role, readable_in, TAG_ROW_VIEWS[key]))
 
     # REQ-2465: what is left of the agents' rows is narrowed to the person's own agents where their
     # mask is (compiler.entitlement_rule), except the rows of agents the role may define.
@@ -1537,13 +1530,16 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     # where the tag on the object it names is.
     from provisa.security.rights import LIBRARY_ROW_VIEWS
 
-    names_objects = {*TAG_ROW_VIEWS, *(k for k, named in LIBRARY_ROW_VIEWS.items() if named)}
+    names_objects = {
+        **TAG_ROW_VIEWS,
+        **{k: TagRowColumns() for k, named in LIBRARY_ROW_VIEWS.items() if named},
+    }
     for tm in ctx.tables.values():
-        key = (getattr(tm, "domain_id", None), getattr(tm, "table_name", ""))
+        key = (getattr(tm, "domain_id", ""), getattr(tm, "table_name", ""))
         if key in LIBRARY_ROW_VIEWS:
             _and_rule(gov, tm.table_id, library_row_predicate(role, readable_in, key[1]))
         if agents_defined_in is not None and key in names_objects:
-            gov.agent_rows[tm.table_id] = agents_defined_in
+            gov.agent_rows[tm.table_id] = (names_objects[key], agents_defined_in)
 
     # REQ-2153: a listed name is the reader's only for a domain it does not reach -- what it reaches
     # is in registered_tables_meta / table_columns_meta -- by the same WHERE-injection.
@@ -2330,8 +2326,10 @@ def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceCo
                 stored.append(exp.alias_(_extracted(read_from, keys), physical, quoted=True))
             else:
                 stored.append(_source_column(gov_ctx, tid, physical, alias))
-        read = exp.select(*stored).from_(_plain(node, alias))
-        node.replace(_derived(read, alias))
+        base = _plain(node, alias)
+        base.set("joins", None)
+        read = exp.select(*stored).from_(base)
+        put_in_place(node, _derived(read, alias))
 
 
 def _same_table(node: exp.Table, tbl: exp.Table) -> bool:
@@ -3860,6 +3858,14 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
     return plain
 
 
+def rule_as_applied(rule: Rule, gov_ctx: GovernanceContext) -> Rule:  # REQ-039, REQ-1366
+    """A copy of ``rule`` with each table it reads named against the model and in full, whether it
+    reached ``gov_ctx`` named or as its author wrote it."""
+    if written_as_said(rule):
+        rule = _named_rule(rule, gov_ctx)
+    return rule_in_full(rule, gov_ctx)
+
+
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
     those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. Every
@@ -3871,9 +3877,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     :func:`_name_rule_tables`)."""
     from provisa.compiler.naming import apply_sql_name
 
-    if written_as_said(rule):
-        rule = _named_rule(rule, gov_ctx)
-    rule = rule_in_full(rule, gov_ctx)
+    rule = rule_as_applied(rule, gov_ctx)
     # REQ-1676: each qualifier, and each bare name (a whole row of the table), as written.
     names = own_names(names_held(gov_ctx.table_map, tid), rule)
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
@@ -3916,8 +3920,42 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             *physical,
             *(gov_ctx.published_name.get((tid, name), apply_sql_name(name)) for name in physical),
         },
+        columns_in_order(gov_ctx),
     )
     return mark_read_now(applied)
+
+
+def columns_held(
+    table_id: int, columns: Iterable[dict], outside: Container[tuple[int, str]]
+) -> list[dict]:  # REQ-263
+    """Of ``columns``, those registered for table ``table_id``, the ones the relation a statement
+    reads holds, in registered order: what a ``*`` gives, and what a row rule's column alias list
+    names by place, where the rule is saved (``rls_validate``) and where it is applied. Not held:
+    a remote table's reference column (``outside``, ``columns_outside_relation``), and an API
+    parameter (a native filter column, an input the payload never carries -- REQ-301)."""
+    from provisa.transpiler.metadata_views import SCOPE_COLUMN
+
+    return [
+        c
+        for c in columns
+        if (table_id, c["column_name"]) not in outside
+        and not c.get("native_filter_type")
+        # REQ-2190: a catalog view's scope is meta's, no column of PostgreSQL's relation.
+        and c["column_name"] != SCOPE_COLUMN
+    ]
+
+
+def columns_in_order(gov_ctx: GovernanceContext) -> InOrder:  # REQ-263
+    """The stored columns of each table a rule reads, in the order the model registers them: what
+    a column alias list in the rule names, by place."""
+
+    def in_order(table: exp.Table) -> list[str] | None:
+        tid = _table_id_for_node(table, gov_ctx)
+        if tid is None or tid not in gov_ctx.all_columns:
+            return None
+        return [name for name, _ in gov_ctx.all_columns[tid]]
+
+    return in_order
 
 
 def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
