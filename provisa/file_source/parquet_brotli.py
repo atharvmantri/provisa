@@ -200,10 +200,14 @@ def _field(source: Any, name: str) -> Any:
     return source[name] if isinstance(source, Mapping) else getattr(source, name)
 
 
+#: The source types the file adapter reads files of.
+CHECKED_TYPES = frozenset({"files", "parquet", "csv"})
+
+
 def refuse_brotli(source: Any, *, same_host: bool) -> None:
     """Raise :class:`ParquetRefused` if the file adapter would read a Parquet file of ``source``
-    that has a Brotli column, or one whose codecs cannot be read. ``source`` is a files, parquet or
-    csv source, a model or its row.
+    that has a Brotli column, or one whose codecs cannot be read. ``source`` is one of
+    ``CHECKED_TYPES``, a model or its row.
 
     ``same_host``: the adapter runs on this host, so a local path missing here holds no file for
     it. An engine's own host may hold files at a path this process does not see."""
