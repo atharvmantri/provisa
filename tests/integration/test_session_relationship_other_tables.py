@@ -199,7 +199,9 @@ def test_a_model_type_between_other_tables_is_kept_in_the_session(server, held, 
     assert run(server, _HOPS, _WRITER) == both
     assert run(server, "MATCH (n)-[:HAS]->(x) RETURN n.name AS n, x.name AS x", _WRITER) == both
     assert run(server, "MATCH (m:Makers) RETURN count(m) AS n", _WRITER) == [(2,)]
-    walk = "MATCH (m:Makers {id: 1})-[:HAS*1..2]->(x) RETURN x.name AS x"
+    # By its domain and table: (m:Makers) alone is not taken for a model's start while the session
+    # holds anything (path_functions._on_model), whatever the relationship.
+    walk = "MATCH (m:Sales:Makers {id: 1})-[:HAS*1..2]->(x) RETURN x.name AS x"
     assert run(server, walk, _WRITER) == [("parts-1",), ("towns-1",)]
     # A role that reads no town reads nothing of it, in the same principal's session.
     assert run(server, _HOPS, _NO_TOWNS) == both[:1]
