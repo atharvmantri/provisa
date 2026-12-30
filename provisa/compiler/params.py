@@ -132,10 +132,10 @@ def _token_char_spans(sql: str) -> list[tuple[int, int]] | None:
     literal (the parser-differential where governance/params were toggled by text the engine treats as
     a string). Returns None if the SQL cannot be tokenized — the caller then FAILS SAFE (an
     unconfirmable directive is not honored)."""
-    import sqlglot
+    from provisa.pgcatalog_core.pg_text import pg_tokens
 
     try:
-        toks = sqlglot.tokenize(sql, read="postgres")
+        toks = pg_tokens(sql)
     except Exception:
         return None
     return [(t.start, t.end) for t in toks]
