@@ -426,31 +426,31 @@ RUNTIMES: dict[str, RuntimePin] = {
     # Each sum is the one PyPI publishes for the file.
     "pyarrow": RuntimePin(
         "pyarrow",
-        "24.0.0",
+        "26.0.1",
         "https://files.pythonhosted.org/packages/{filename}",
         {
             DARWIN_ARM64: Asset(
-                "b4/a9/9686d9f07837f91f775e8932659192e02c74f9d8920524b480b85212cc68/"
-                "pyarrow-24.0.0-cp312-cp312-macosx_12_0_arm64.whl",
-                "6233c9ed9ab9d1db47de57d9753256d9dcffbf42db341576099f0fd9f6bf4810",
+                "61/81/dc5814d61f8c956363e81bcaba61b4712a5d227324d40c766b3858160711/"
+                "pyarrow-26.0.1-cp312-cp312-macosx_12_0_arm64.whl",
+                "217497a51fd41abb74502ba2f4900872e0944c226945c02ee8a1cb4f81df3392",
                 "pyarrow/__init__.py",
             ),
             LINUX_X64: Asset(
-                "b3/7a/829f7d9dfd37c207206081d6dad474d81dde29952401f07f2ba507814818/"
-                "pyarrow-24.0.0-cp312-cp312-manylinux_2_28_x86_64.whl",
-                "6165461f55ef6314f026de6638d661188e3455d3ec49834556a0ebbdbace18bb",
+                "d3/79/e2fc9b1317b7a21e7bcd57eb035cac3fe72f47af3efe2ec3b4dea9a08a04/"
+                "pyarrow-26.0.1-cp312-cp312-manylinux_2_28_x86_64.whl",
+                "c718bf97a92a6dea97fd1062c3b9f9e2e83cb9cc926e752289fa4ffff41738f9",
                 "pyarrow/__init__.py",
             ),
             LINUX_ARM64: Asset(
-                "7c/3b/926382efe8ce27ba729071d3566ade6dfb86bdf112f366000196b2f5780a/"
-                "pyarrow-24.0.0-cp312-cp312-manylinux_2_28_aarch64.whl",
-                "1617043b99bd33e5318ae18eb2919af09c71322ef1ca46566cdafc6e6712fb66",
+                "ab/7e/da9831bfcaaa908ae6d5d049c04c2233a5a7e216d6b961e22861056ef3fd/"
+                "pyarrow-26.0.1-cp312-cp312-manylinux_2_28_aarch64.whl",
+                "6c18167774fb599d42444b7ac558a893d49e750fb14232b538955e6f0d1d51ea",
                 "pyarrow/__init__.py",
             ),
             WINDOWS_X64: Asset(
-                "66/1c/e3e72c8014ad2743ca64a701652c733cc5cbcee15c0463a32a8c55518d9e/"
-                "pyarrow-24.0.0-cp312-cp312-win_amd64.whl",
-                "295f0a7f2e242dabd513737cf076007dc5b2d59237e3eca37b05c0c6446f3826",
+                "30/61/d94decccacb4dd40a4ebeed0ff3b2cea8f0b680f50184ea7eb0264db779b/"
+                "pyarrow-26.0.1-cp312-cp312-win_amd64.whl",
+                "9379f0d1056cad6866c4697aec83a15830202ec7e0bd52f8bd508b316260fa61",
                 "pyarrow/__init__.py",
             ),
         },
