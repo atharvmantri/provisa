@@ -30,6 +30,8 @@ mod openapi;
 #[cfg(unix)]
 mod pinot;
 #[cfg(unix)]
+mod prometheus;
+#[cfg(unix)]
 mod python;
 #[cfg(unix)]
 mod rows;

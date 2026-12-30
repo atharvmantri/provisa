@@ -360,6 +360,7 @@ _REMOTE_READ = {
     ("api_source/openapi_endpoint.py", "held_key_fetches"): _OFFERS,
     ("api_source/openapi_endpoint.py", "hold_key_fetches"): _OFFERS,
     ("api_source/openapi_endpoint.py", "spec_key_fetches"): _OFFERS,
+    ("core/config_loader.py", "_rule_naming"): _OFFERS,
     ("events/app_wiring.py", "build_adapter_loaders"): _OFFERS,
     ("events/source_loader.py", "_load"): _HANDS,
     ("events/source_loader.py", "_request"): _HANDS,
