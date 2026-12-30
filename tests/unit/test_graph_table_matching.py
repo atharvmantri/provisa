@@ -30,7 +30,7 @@ from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.graph_table import GraphTableRefused
 from tests.unit import graph_table_model as model
-from tests.unit.graph_table_model import CUSTOMERS, PARTY, PEOPLE, ROLE
+from tests.unit.graph_table_model import CUSTOMERS, ORDERS, PARTY, PEOPLE, ROLE
 from tests.unit.test_graph_table_rows import _answer, _author, _graph, _saved
 
 #: People some of whom have no manager, share a manager, or are paid what another's manager is
@@ -62,7 +62,8 @@ def engine():
 @pytest.fixture
 def serve(monkeypatch):
     def served(**rights):
-        st = model.state(relationships=[*model.RELATIONSHIPS, _CODES], **rights)
+        rights.setdefault("relationships", [*model.RELATIONSHIPS, _CODES])
+        st = model.state(**rights)
         monkeypatch.setattr(app_mod, "state", st)
         return st
 
@@ -105,12 +106,15 @@ async def test_an_edge_read_either_way_is_refused_where_no_key_tells_its_ends_ap
 
 @pytest.mark.asyncio
 async def test_a_masked_key_does_not_shorten_an_edge_read_either_way(engine, serve):
-    """The key is compared as a registered join compares it, whatever a role is shown of it."""
+    """The key is compared as a registered join compares it, whatever a role is shown of it, and
+    where no other relationship of the table is registered on it."""
     body = "(a IS people)-[IS codes]-(b IS people) COLUMNS (a.name, b.name AS other)"
     serve()
     whole = await _rows(engine, body)
-    serve(masks={(PEOPLE, ROLE): {"id": _constant(0, "integer")}})
-    assert whole and await _rows(engine, body) == whole
+    masks = {(PEOPLE, ROLE): {"id": _constant(0, "integer")}}
+    for relationships in ([*model.RELATIONSHIPS, _CODES], [_CODES]):
+        serve(masks=masks, relationships=relationships)
+        assert whole and await _rows(engine, body) == whole
 
 
 # --- the search for the ways a pattern matches ----------------------------------------------------
@@ -253,6 +257,37 @@ async def test_a_rule_on_a_class_holds_only_the_rows_read_as_the_classes(engine,
     assert await _rows(engine, f"{_PLACED} COLUMNS (n.name)") == []
     by_table = f"{_PLACED.replace('party', 'sales.customers')} COLUMNS (o.id)"
     assert await _rows(engine, by_table) == [(100,), (101,), (102,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key",
+    [
+        {"masks": {(CUSTOMERS, ROLE): {"id": _constant(0, "integer")}}},
+        {"hidden": {CUSTOMERS: {"id"}}},
+        {"hidden": {ORDERS: {"cust_no"}}},
+        {},
+    ],
+    ids=["its key masked", "its key hidden", "the other key hidden", "neither"],
+)
+async def test_a_rule_on_a_class_leaves_the_edge_its_keys(engine, serve, key):
+    """The rule takes out its own rows and no other, whatever the role is shown of the keys the
+    edge joins on: refused with it as without it, where it is."""
+
+    async def found() -> list[tuple] | str:
+        try:
+            return await _rows(engine, f"{_PLACED} COLUMNS (n.name, o.id)")
+        except (GraphTableRefused, GovernanceRefused) as refused:
+            return str(refused)
+
+    serve(**key)
+    whole = await found()
+    serve(**key, rules={PARTY: "name <> 'Bo'"})
+    held = await found()
+    if isinstance(whole, str):
+        assert held == whole
+    else:
+        assert whole and held == [row for row in whole if row[0] != "Bo"]
 
 
 def test_a_view_is_not_saved_over_a_classs_rows_of_one_table(serve):

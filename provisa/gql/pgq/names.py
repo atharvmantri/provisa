@@ -86,7 +86,7 @@ class NotInGraph(GraphTableRefused):
             if self.label and self.label in (parts[-len(self.label) :], parts[:-1]):
                 found.add(table_id)
         for rel in relationships:
-            if (rel["alias"] or rel["computed_cypher_alias"]).lower() in self.relationships:
+            if (rel.get("alias") or rel["computed_cypher_alias"]).lower() in self.relationships:
                 ends = rel["source_table_id"], rel["target_table_id"], rel.get("via_table_id")
                 found |= {t for t in ends if t is not None}
         return sorted(found)
