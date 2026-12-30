@@ -307,7 +307,7 @@ def test_cypher_the_shared_name_binds_the_parameter_and_keeps_the_condition(
     assert bound.nf_args == {"employee_id": 3}
     # The rows returned meet the condition as written; a code source reads it so (REQ-2100).
     column = "3" if given is None else "$1"
-    assert bound.sql.endswith(f"WHERE n.employee_id = {column}")
+    assert bound.sql.endswith(f'WHERE n."employee_id" = {column}')
 
 
 def test_cypher_the_shared_name_binds_from_a_pattern_map(compiled, graph):
@@ -319,7 +319,7 @@ def test_cypher_the_shared_name_binds_from_a_pattern_map(compiled, graph):
     sql = tree.sql(dialect="postgres")
     bound = bind_parameters(sql, [], ctx.native_filter_columns[COURSE]).bound({})
     assert bound.nf_args == {"employee_id": 3}
-    assert "n.employee_id = 3" in bound.sql
+    assert 'n."employee_id" = 3' in bound.sql
 
 
 @pytest.mark.parametrize(
@@ -333,7 +333,7 @@ def test_cypher_the_shared_name_binds_from_a_pattern_map(compiled, graph):
 def test_cypher_two_values_of_the_shared_name_read_both(compiled, graph, condition):
     bound = _course(compiled, graph, condition)
     assert sorted(a["employee_id"] for _t, a in bound.reads.values()) == [3, 4]
-    assert "n.employee_id" in bound.sql
+    assert 'n."employee_id"' in bound.sql
 
 
 @pytest.mark.parametrize(
@@ -366,7 +366,7 @@ def test_cypher_returning_the_shared_name_reads_the_column(compiled, graph):
         graph, "course_by_employee", "RETURN n.employeeId AS e, n.employeeId = 3 AS same"
     )
     assert "_nf_" not in sql
-    assert "n.employee_id AS e" in sql
+    assert 'n."employee_id" AS e' in sql
 
 
 def test_cypher_a_carried_node_reads_the_column(graph):
@@ -376,6 +376,27 @@ def test_cypher_a_carried_node_reads_the_column(graph):
         "course_by_employee",
         "WHERE n.employeeId = 3 WITH n WHERE n.employeeId > 2 RETURN n.name AS name",
     )
+    assert sql.count("_nf_employee_id") == 1
+
+
+def test_cypher_an_optional_match_gives_the_shared_name_its_value(compiled, graph):
+    """The condition decides which rows match; the parameter's half gives the call its value."""
+    _, ctx = compiled
+    pet, course = _label(graph, "get_pet_by_id"), _label(graph, "course_by_employee")
+    cypher = (
+        f"MATCH (p:{pet}) WHERE p.petId = 1 OPTIONAL MATCH (n:{course}) WHERE n.employeeId = 3 "
+        "RETURN p.name AS pet, n.name AS course"
+    )
+    tree, _, _ = cypher_to_sql(parse_cypher(cypher), graph, {})
+    types = {**ctx.native_filter_columns[PET], **ctx.native_filter_columns[COURSE]}
+    bound = bind_parameters(tree.sql(dialect="postgres"), [], types).bound({})
+    assert [a for _t, a in bound.reads.values()] == [{"petId": 1}, {"employee_id": 3}]
+    assert 'ON n."employee_id" = 3' in bound.sql
+
+
+def test_cypher_an_item_named_as_the_node_is_not_the_node(graph):
+    condition = "n.employeeId = 3 AND any(n IN [{employeeId: 9}] WHERE n.employeeId = 9)"
+    sql, _ = _translated(graph, "course_by_employee", f"WHERE {condition} RETURN n.name AS name")
     assert sql.count("_nf_employee_id") == 1
 
 
@@ -424,7 +445,7 @@ def test_cypher_a_real_columns_parameter_keeps_its_comparators(compiled, graph, 
     types = ctx.native_filter_columns[ORDERS]
     bound = bind_parameters(sql, [], types, real={"_nf_customer_id": "customer_id"}).bound({})
     assert bound.nf_args == args
-    assert "n.customer_id" in bound.sql
+    assert 'n."customer_id"' in bound.sql
 
 
 def test_cypher_written_from_sql_names_a_parameter_plainly(compiled, graph):
@@ -459,7 +480,7 @@ def test_sql_the_shared_name_is_the_column(compiled):
 def test_graphql_the_shared_name_is_the_argument_and_the_column_filters_apart(compiled):
     schema, ctx = compiled
     field = _field(schema, "course_by_employee")
-    query = f'{{ {field}(employee_id: "3", where: {{employeeId: {{gt: 1}}}}) {{ name }} }}'
+    query = f'{{ {field}(_employee_id: "3", where: {{employeeId: {{gt: 1}}}}) {{ name }} }}'
     (one,) = compile_query(parse_query(schema, query, ctx=ctx), ctx)
     assert one.api_args == {"employee_id": "3"}
 
