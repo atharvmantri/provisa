@@ -1,0 +1,430 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7c1f5a92-3e64-4d0b-9b57-2a8e6d41f3c0
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A star over each join form an engine takes is the columns its reader is served (REQ-039): ``*``
+stands for the side a SEMI or ANTI join keeps, ``x.*`` for ``x`` on either side of it, and so does a
+name read there. Each view goes through the pipeline and runs on DuckDB, on DuckDB with its
+ClickHouse tables read over HTTP, and on ClickHouse (chdb), over two databases that differ only in
+what the reader is not served."""
+
+# Requirements: REQ-039, REQ-603
+
+from __future__ import annotations
+
+import re
+from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlparse
+
+import duckdb
+import pytest
+import sqlglot
+import sqlglot.expressions as exp
+from chdb.session import Session
+from graphql import parse
+
+import provisa.api.app as app_mod
+from provisa.compiler.directives import NO_CACHE_HINT
+from provisa.compiler.rls import RLSContext, as_rule
+from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_rewrite import lowered_to_physical
+from provisa.compiler.stage2 import KEY_MARK, GovernanceContext
+from provisa.cypher.parser import parse_cypher
+from provisa.federation.clickhouse_http_scan import ClickHouseRelation
+from provisa.gql.label_map import CypherLabelMap
+from provisa.gql.translator import cypher_to_sql
+from provisa.pgwire import _pipeline
+from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler import transpile
+from tests.sql_text import apply_governance, clickhouse_rewrite, entry_statement
+from tests.unit.test_cte_shadows_table import _col, _meta, _Routed, _routed, _table
+from tests.unit.test_governed_sql_engine_internals import _state
+
+_EV, _ZONES, _SAID = 1, 2, 3
+_MASK = MaskingRule(mask_type=MaskType.constant, value="***")
+#: What the reader is not served, in each of the two databases.
+_HIDDEN = {"first": ("S1-one", "S2-one", "P-one"), "second": ("S1-two", "S2-two", "P-two")}
+
+_DDL = {
+    "ev": [("id", "INT", "Int32"), ("ssn", "VARCHAR", "String"), ("pay", "VARCHAR", "String")],
+    "zones": [("id", "INT", "Int32"), ("kind", "VARCHAR", "String")],
+}
+
+
+def _filled(database: str, schema: str, of: int, engine: str) -> list[str]:
+    one, two, pay = _HIDDEN[database]
+    rows = {
+        "ev": f"(1, '{one}', '{pay}'), (2, '{two}', '{pay}')",
+        "zones": "(1, 'a'), (2, 'b'), (3, 'c')",
+    }
+    return [f"CREATE {'DATABASE' if engine else 'SCHEMA'} {schema}{engine}"] + [
+        statement
+        for name, columns in _DDL.items()
+        for statement in (
+            f"CREATE TABLE {schema}.{name}({', '.join(f'{c[0]} {c[of]}' for c in columns)}){engine}",
+            f"INSERT INTO {schema}.{name} VALUES {rows[name]}",
+        )
+    ]
+
+
+_OVER_HTTP = {
+    ("pg", "s", name): ClickHouseRelation(
+        "http://ch.example:8123", "s", name, tuple((c[0], c[2]) for c in columns), ()
+    )
+    for name, columns in _DDL.items()
+}
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """``ev``, its ``ssn`` hidden and its ``pay`` masked; ``zones``; and ``said``, a view of the
+    body a test gives it."""
+
+    def served(body: str, rule: str | None = None):
+        state = _state(["*"])
+        state.contexts["analyst"].tables = {
+            name: _meta(tid, name, name)
+            for tid, name in ((_EV, "ev"), (_ZONES, "zones"), (_SAID, "said"))
+        }
+        state.tables = [
+            _table(
+                _EV,
+                "ev",
+                [_col("id"), _col("ssn", "varchar", "owner"), _col("pay", "varchar")],
+            ),
+            _table(_ZONES, "zones", [_col("id"), _col("kind", "varchar")]),
+            _table(
+                _SAID, "said", [_col("id")] + [_col(n, "varchar") for n in ("ssn", "pay", "kind")]
+            ),
+        ]
+        state.view_sql_map = {"s.said": body}
+        state.masking_rules = {(_EV, "analyst"): {"pay": (_MASK, "varchar")}}
+        state.roles["analyst"]["capabilities"] = ["full_results", "ignore_relationships"]
+        state.role_build_inputs = {"withdrawn_tables": []}
+        if rule is not None:
+            state.rls_contexts = {"analyst": RLSContext(rules={_EV: as_rule(rule)})}
+        monkeypatch.setattr(app_mod, "state", state, raising=False)
+        return state
+
+    return served
+
+
+@pytest.fixture
+def clickhouse():
+    """chdb's engine is one per process: its database is dropped when the test ends."""
+    with Session() as engine:
+
+        def answer(text: str, database: str) -> list[str]:
+            engine.query("DROP DATABASE IF EXISTS s")
+            for statement in _filled(database, "s", 2, " ENGINE = Memory"):
+                engine.query(statement)
+            return sorted(engine.query(text, "TabSeparated").bytes().decode().splitlines())
+
+        try:
+            yield answer
+        finally:
+            engine.query("DROP DATABASE IF EXISTS s")
+
+
+def _on_duckdb(text: str, database: str) -> list[tuple] | None:
+    """The rows of ``text``; None where DuckDB shows it no such relation or column."""
+    with duckdb.connect() as con:
+        con.execute("ATTACH ':memory:' AS pg")
+        for schema in ("pg.s", "s"):
+            for statement in _filled(database, schema, 1, ""):
+                con.execute(statement)
+        try:
+            return sorted(con.execute(text).fetchall(), key=repr)
+        except duckdb.BinderException:
+            return None
+
+
+def _over_http(text: str) -> str:
+    """``text`` with each ClickHouse read answered by the query its URL carries."""
+    rewritten = clickhouse_rewrite(text, None, _OVER_HTTP, deadline_s=None)
+    assert rewritten is not None
+
+    def read(url: re.Match[str]) -> str:
+        query = parse_qs(urlparse(url[1]).query)["query"][0]
+        return f"({query.removesuffix(' FORMAT Parquet')})"
+
+    return re.sub(r"read_parquet\('([^']+)'\)", read, rewritten, flags=re.I)
+
+
+async def _texts(sql: str = "SELECT * FROM s.said v") -> tuple[str, str]:
+    """``sql`` as DuckDB and as ClickHouse is sent it."""
+    routed = await _routed(sql)
+    governed = await _pipeline.govern_statement(sql, "analyst")
+    return (
+        transpile.written(transpile.duckdb_lowered(routed, generated=False), "duckdb"),
+        transpile.transpile(
+            lowered_to_physical(governed.tree.copy(), governed.ctx), "clickhouse", generated=False
+        ),
+    )
+
+
+async def _answers(clickhouse) -> dict[str, list]:
+    """What each engine answers for the view, the same over both databases."""
+    duck, click = await _texts()
+    answers = {
+        database: {
+            "duckdb": _on_duckdb(duck, database),
+            "http": _on_duckdb(_over_http(duck), database),
+            "clickhouse": clickhouse(click, database),
+        }
+        for database in _HIDDEN
+    }
+    said = repr(answers)
+    assert not [value for values in _HIDDEN.values() for value in values if value in said]
+    assert answers["first"] == answers["second"]
+    assert answers["first"]["duckdb"] == answers["first"]["http"]
+    return answers["first"]
+
+
+_SEMI = "z.id = e.id"
+_ANTI = "z.id = e.id + 1"
+_EV_ROWS = {_SEMI: [(1, "***"), (2, "***")], _ANTI: [(2, "***")]}
+_ZONES_ROWS = {_SEMI: [(1, "a"), (2, "b")], _ANTI: [(1, "a")]}
+#: Each join, its condition, and whether it keeps the rows of what it joins.
+_JOINS = [
+    (f"{side}{kind}", on, side == "RIGHT ")
+    for kind, on in (("SEMI", _SEMI), ("ANTI", _ANTI))
+    for side in ("", "LEFT ", "RIGHT ")
+]
+
+
+def _written(rows: list[tuple]) -> list[str]:
+    return ["\t".join(map(str, row)) for row in rows]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ev_first", [True, False], ids=["ev-first", "ev-joined"])
+@pytest.mark.parametrize(("join", "on", "keeps_joined"), _JOINS, ids=[j[0] for j in _JOINS])
+@pytest.mark.parametrize(
+    "wrapped", ["{}", "SELECT * FROM ({}) d", "WITH d AS ({}) SELECT * FROM d"]
+)
+async def test_a_star_is_the_side_the_join_keeps(
+    model, clickhouse, join, on, keeps_joined, ev_first, wrapped
+):
+    left, right = ("s.ev e", "s.zones z") if ev_first else ("s.zones z", "s.ev e")
+    model(wrapped.format(f"SELECT * FROM {left} {join} JOIN {right} ON {on}"))
+    rows = (_ZONES_ROWS if keeps_joined is ev_first else _EV_ROWS)[on]
+    assert await _answers(clickhouse) == {
+        "duckdb": rows,
+        "http": rows,
+        "clickhouse": _written(rows),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ev_first", [True, False], ids=["ev-first", "ev-joined"])
+@pytest.mark.parametrize(("join", "on", "keeps_joined"), _JOINS, ids=[j[0] for j in _JOINS])
+async def test_a_star_of_one_relation_is_its_served_columns_on_either_side(
+    model, clickhouse, join, on, keeps_joined, ev_first
+):
+    left, right = ("s.ev e", "s.zones z") if ev_first else ("s.zones z", "s.ev e")
+    model(f"SELECT e.* FROM {left} {join} JOIN {right} ON {on}")
+    answers = await _answers(clickhouse)
+    if keeps_joined is ev_first:  # DuckDB shows nothing of the side it does not keep
+        assert answers["duckdb"] is None
+        assert all(len(row.split("\t")) == 2 for row in answers["clickhouse"])
+    else:
+        assert answers["duckdb"] == _EV_ROWS[on]
+        assert answers["clickhouse"] == _written(_EV_ROWS[on])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["ssn", "upper(ssn)", "e.*, z.id", "z.id, e.*", "*, 1 AS c"])
+@pytest.mark.parametrize("join", ["SEMI", "LEFT SEMI", "RIGHT SEMI"])
+async def test_a_name_read_past_the_join_is_judged(model, clickhouse, join, read):
+    model(f"SELECT {read} FROM s.zones z {join} JOIN s.ev e ON {_SEMI}")
+    answers = await _answers(clickhouse)
+    assert len(answers["clickhouse"]) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["e", "e AS w", "CAST(e AS varchar)", "to_json(e)", "hash(e)"])
+async def test_a_whole_row_past_the_join_is_its_served_columns(model, read):
+    model(f"SELECT {read} FROM s.zones z RIGHT SEMI JOIN s.ev e ON {_SEMI}")
+    try:
+        text, _ = await _texts()
+    except PermissionError as refused:
+        assert "V003" in str(refused)
+        return
+    first, second = (_on_duckdb(text, database) for database in _HIDDEN)
+    assert first == second and first is not None
+
+
+@pytest.mark.asyncio
+async def test_a_name_both_sides_have_is_the_kept_sides(model, clickhouse):
+    """``ssn`` is a served column of what the join drops and a hidden one of what it keeps."""
+    model(
+        f"SELECT ssn FROM (SELECT id, kind AS ssn FROM s.zones) z RIGHT SEMI JOIN s.ev e ON {_SEMI}"
+    )
+    assert await _answers(clickhouse) == {
+        "duckdb": [(None,), (None,)],
+        "http": [(None,), (None,)],
+        "clickhouse": ["\\N", "\\N"],
+    }
+
+
+#: Every other join form, the relations of which a star covers alike: DuckDB's rows.
+_KEEPING_BOTH = [
+    "s.ev e JOIN s.zones z ON z.id = e.id",
+    "s.ev e LEFT JOIN s.zones z ON z.id = e.id",
+    "s.zones z RIGHT JOIN s.ev e ON z.id = e.id",
+    "s.ev e FULL JOIN s.zones z ON z.id = e.id",
+    "s.ev e CROSS JOIN s.zones z",
+    "s.ev e, s.zones z",
+    "s.ev e ASOF JOIN s.zones z ON e.id >= z.id",
+    "s.ev e POSITIONAL JOIN s.zones z",
+    "(s.ev e JOIN s.zones z ON z.id = e.id)",
+    "s.zones z CROSS JOIN LATERAL (SELECT * FROM s.ev l WHERE l.id = z.id) e",
+    "s.zones z LEFT JOIN LATERAL (SELECT * FROM s.ev l WHERE l.id = z.id) e ON true",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("star", ["*", "e.*"])
+@pytest.mark.parametrize("source", _KEEPING_BOTH)
+async def test_a_star_over_every_other_join_is_the_served_columns(model, source, star):
+    model(f"SELECT {star} FROM {source}")
+    text, _ = await _texts()
+    first, second = (_on_duckdb(text, database) for database in _HIDDEN)
+    assert first == second and first
+    assert {len(row) for row in first} == {4 if star == "*" else 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("join", ["JOIN s.zones z USING (id)", "NATURAL JOIN s.zones z"])
+async def test_a_star_over_a_merging_join_is_refused(model, join):
+    model(f"SELECT * FROM s.ev e {join}")
+    with pytest.raises(PermissionError, match="V006"):
+        await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
+
+
+@pytest.mark.asyncio
+async def test_a_semi_join_merges_no_column(model, clickhouse):
+    model("SELECT * FROM s.zones z SEMI JOIN s.ev e USING (id)")
+    rows = _ZONES_ROWS[_SEMI]
+    assert await _answers(clickhouse) == {
+        "duckdb": rows,
+        "http": rows,
+        "clickhouse": _written(rows),
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_row_rule_holds_past_the_join(model, clickhouse):
+    model("SELECT * FROM s.zones z LEFT SEMI JOIN s.ev e ON z.id = e.id", "ssn LIKE 'S1%'")
+    assert (await _answers(clickhouse))["clickhouse"] == ["1\ta"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("star", "rows"),
+    [
+        ("* EXCLUDE (id)", [("a",), ("b",)]),
+        ("* REPLACE (id + 10 AS id)", [(11, "a"), (12, "b")]),
+        ("* RENAME (kind AS pay)", [(1, "a"), (2, "b")]),
+    ],
+)
+async def test_a_star_keeps_what_it_says_of_its_columns(model, star, rows):
+    model(f"SELECT {star} FROM s.zones z SEMI JOIN s.ev e ON {_SEMI}")
+    text, _ = await _texts()
+    assert _on_duckdb(text, "first") == rows
+
+
+@pytest.mark.asyncio
+async def test_a_star_puts_no_hidden_column_in_anothers_place(model):
+    model(f"SELECT * REPLACE (ssn AS pay) FROM s.zones z RIGHT SEMI JOIN s.ev e ON {_SEMI}")
+    text, _ = await _texts()
+    assert _on_duckdb(text, "first") == [(1, None), (2, None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["s.zones", "(SELECT id, kind FROM s.zones)"])
+async def test_a_star_of_one_relation_puts_no_hidden_column_in_anothers_place(
+    model, clickhouse, source
+):
+    model(f"SELECT z.* REPLACE (ssn AS id) FROM {source} z SEMI JOIN s.ev e ON {_SEMI}")
+    assert (await _answers(clickhouse))["clickhouse"] == ["\\N\ta", "\\N\tb"]
+
+
+@pytest.mark.asyncio
+async def test_a_star_that_picks_columns_of_what_is_not_known_is_refused(model):
+    model("SELECT * EXCLUDE (id) FROM s.ev e JOIN (SELECT id, kind FROM s.zones) z ON z.id = e.id")
+    with pytest.raises(PermissionError, match="V006"):
+        await _pipeline.govern_statement("SELECT * FROM s.said v", "analyst")
+
+
+# -- the key of a relationship the role is not served ------------------------------------------------
+
+
+@pytest.mark.parametrize("star", ["*", "e.*", "z.*"])
+@pytest.mark.parametrize("join", ["SEMI", "LEFT SEMI", "RIGHT SEMI", "ANTI", "RIGHT ANTI"])
+def test_a_star_past_the_join_carries_no_key(join, star):
+    served = GovernanceContext()
+    served.table_map = {"s.ev": _EV, "s.zones": _ZONES}
+    served.all_columns = {
+        _EV: [("id", "integer"), ("ssn", "varchar")],
+        _ZONES: [("id", "integer"), ("kind", "varchar")],
+    }
+    served.visible_columns = {_EV: frozenset({"id"}), _ZONES: frozenset({"id"})}
+    served.join_keys = {(_EV, _ZONES, "ssn", "kind"), (_ZONES, _EV, "kind", "ssn")}
+    governed = apply_governance(
+        f"SELECT {star} FROM s.ev e {join} JOIN s.zones z ON e.ssn = z.kind", served
+    )
+    assert KEY_MARK in governed
+    tree = sqlglot.parse_one(governed, read="postgres")
+    assert isinstance(tree, exp.Select)
+    assert [e.alias_or_name for e in tree.expressions] == ["id"]
+
+
+# -- each protocol reads the view ------------------------------------------------------------------
+
+
+async def _compiled(statement, *, sdl_joins: bool) -> str:
+    """``statement``, as a compiled surface hands it to the pipeline, as DuckDB is sent it."""
+    got: list[exp.Expr] = []
+
+    async def routing(tree, *_args, **_kwargs):
+        got.append(tree.copy())
+        raise _Routed
+
+    with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=routing)):
+        with pytest.raises(_Routed):
+            await _pipeline._govern_and_route_compiled(
+                statement, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=sdl_joins
+            )
+    return transpile.written(transpile.duckdb_lowered(got[0], generated=False), "duckdb")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["sql", "graphql", "cypher"])
+async def test_each_protocol_reads_the_served_columns_of_the_view(model, protocol):
+    """HTTP and pgwire hand the pipeline SQL; GraphQL and Cypher what they compile to."""
+    state = model(f"SELECT e.*, ssn AS kind FROM s.zones z RIGHT SEMI JOIN s.ev e ON {_SEMI}")
+    ctx = state.contexts["analyst"]
+    if protocol == "sql":
+        text = (await _texts("SELECT v.id, v.pay, v.kind FROM s.said v"))[0]
+    elif protocol == "graphql":
+        (compiled,) = compile_query(parse("{ said { id pay kind } }"), ctx)
+        text = await _compiled(compiled.pipeline_statement(), sdl_joins=True)
+    else:
+        labels = CypherLabelMap.from_schema(ctx, ["*"], all_tables=state.tables)
+        sql, _, _ = cypher_to_sql(
+            parse_cypher("MATCH (v:Said) RETURN v.id AS id, v.pay AS pay, v.kind AS kind"),
+            labels,
+            {},
+        )
+        text = await _compiled(entry_statement(sql.sql(dialect="postgres")), sdl_joins=False)
+    assert "ssn" in text  # the view's body is what is read
+    for database in _HIDDEN:
+        assert _on_duckdb(text, database) == [(1, "***", None), (2, "***", None)]

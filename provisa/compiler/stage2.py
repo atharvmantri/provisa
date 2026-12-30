@@ -29,6 +29,7 @@ from provisa.compiler.cte_utils import (
     ctes_read,
     folded,
     folded_identifier,
+    gives_columns,
     is_write_target,
     keep_reads,
     lead_with,
@@ -2513,13 +2514,18 @@ def _govern_relations(
 def _from_items(select: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
     """The FROM items of ``select`` (a SELECT, or a write's FROM/USING), a parenthesised join's
     items included."""
-    items: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     pending: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     from_ = select.args.get("from_")
     if from_ is not None:
         pending.append(from_.this)
     pending.extend(j.this for j in select.args.get("joins") or [])
     pending.extend(select.args.get("using") or [])
+    return _with_joined(pending)
+
+
+def _with_joined(pending: list[exp.Expr]) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items ``pending``, each with those joined on it or in its parentheses."""
+    items: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     while pending:
         item = pending.pop(0)
         items.append(item)
@@ -2538,10 +2544,49 @@ def _is_group(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsa
     )
 
 
-def _items_shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The FROM items of ``select`` that ``node``, which stands in it, may read
-    (``cte_utils.shown_to``); for ``select`` itself, those its ``*`` stands for."""
-    return [item for item in _from_items(select) if shown_to(item, node)]
+class _Shown(NamedTuple):  # REQ-039
+    """The FROM items of a SELECT for a node in it: those every engine shows it, and those of the
+    side a SEMI or ANTI join it stands past does not keep, which ClickHouse shows it by name and by
+    ``*`` and DuckDB does not."""
+
+    kept: list[exp.Expr]  # pyright: ignore[reportPrivateImportUsage]
+    dropped: list[exp.Expr]  # pyright: ignore[reportPrivateImportUsage]
+
+
+def _items_shown(select: exp.Select, node: exp.Expr) -> _Shown:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items of ``select`` as ``node``, which stands in it, is shown them. For ``select``
+    itself, its ``*`` stands for those kept: the one rule for reading a star and for reducing it."""
+    items = _from_items(select)
+    lost = {
+        id(item)
+        for holder in (select, *items)
+        for n, join in enumerate(holder.args.get("joins") or [])
+        if not gives_columns(join) and not _stands_in(node, join)
+        for item in _side_dropped(holder, n, node)
+    }
+    return _Shown([i for i in items if id(i) not in lost], [i for i in items if id(i) in lost])
+
+
+def _side_dropped(holder: exp.Expr, at: int, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items of the side that the SEMI or ANTI join at ``at`` of those written on
+    ``holder``, a SELECT or a FROM item, does not keep: what it joins, or, of a RIGHT one, what
+    stands before it, back to a comma. None of those where ``node`` stands among them."""
+    joins = holder.args["joins"]
+    if (joins[at].args.get("side") or "").upper() != "RIGHT":
+        return _with_joined([joins[at].this])
+    comma = max((n for n, join in enumerate(joins[:at]) if is_comma(join)), default=None)
+    before = joins[:at] if comma is None else joins[comma:at]
+    if any(_stands_in(node, join) for join in before):
+        return []
+    side = _with_joined([join.this for join in before])
+    if comma is not None:
+        return side
+    if isinstance(holder, exp.Select):
+        first = holder.args["from_"].this
+        return [] if _stands_in(node, first) else _with_joined([first]) + side
+    if _stands_in(node, holder) and not any(_stands_in(node, join) for join in joins):
+        return []
+    return [holder, *(_with_joined([holder.this]) if _is_group(holder) else []), *side]
 
 
 def _alias_of(item: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
@@ -2561,7 +2606,8 @@ def _alike(item: exp.Expr, alias: str) -> bool:  # pyright: ignore[reportPrivate
 class _Scope(NamedTuple):  # REQ-039
     """One SELECT around a reference: its FROM items the reference may read, as PostgreSQL shows
     them to it, and those beside them it may not (a derived table does not see the items it stands
-    among unless it is LATERAL, and then those before it; a CTE's body sees none of its SELECT's).
+    among unless it is LATERAL, and then those before it; a CTE's body sees none of its SELECT's;
+    past a SEMI or ANTI join only ClickHouse shows the side it does not keep).
     ``within``: the joins of that SELECT the reference stands in."""
 
     select: exp.Select
@@ -2581,7 +2627,9 @@ def _scopes(node: exp.Expr) -> list[_Scope]:  # pyright: ignore[reportPrivateImp
         if isinstance(parent, exp.Join):
             joins.append(parent)
         if isinstance(parent, exp.Select):
-            past, items = _read_in_condition(_items_shown(parent, node), joins, left_by)
+            shown = _items_shown(parent, node)
+            past, items = _read_in_condition(shown.kept, joins, left_by)
+            past = past + shown.dropped
             within = None  # the item ``node`` is in; not what the statement hangs on one
             in_from = below.arg_key in ("from_", "joins")
             for i, item in enumerate(items if in_from else ()):
@@ -2589,14 +2637,15 @@ def _scopes(node: exp.Expr) -> list[_Scope]:  # pyright: ignore[reportPrivateImp
                 if child is not None and child.arg_key not in _HUNG_ON and not _is_group(item):
                     within = i
             if below.arg_key == "with_":
-                scopes.append(_Scope(parent, [], items, joins))
+                scopes.append(_Scope(parent, [], items + shown.dropped, joins))
             elif within is None:
                 scopes.append(_Scope(parent, items, past, joins))
             elif not scopes or isinstance(items[within], exp.Lateral):
                 # A function's arguments see the items before it too.
-                scopes.append(_Scope(parent, items[:within], items[within + 1 :], joins))
+                beside = items[within + 1 :] + shown.dropped
+                scopes.append(_Scope(parent, items[:within], beside, joins))
             else:
-                beside = items[:within] + items[within + 1 :]
+                beside = items[:within] + items[within + 1 :] + shown.dropped
                 scopes.append(_Scope(parent, [], beside, joins))
             joins = []
         left_by[id(parent)] = below
@@ -2734,8 +2783,17 @@ def _items_starred(select: exp.Expr, star: exp.Expr) -> list[exp.Expr] | None:  
     if form.args.get("ilike"):
         return None
     of = _folded(star.args.get("table")) if isinstance(star, exp.Column) else ""
-    covered = [i for i in _items_shown(select, select) if not of or _alias_of(i) == of]
+    covered = _items_covered(_items_shown(select, select), of)
     return None if of and not covered else covered
+
+
+def _items_covered(shown: _Shown, of: str) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The items a star of a SELECT that shows it ``shown`` stands for: ``*`` for those its joins
+    keep, ``of.*`` for the one of that name, whichever side of a join it is on."""
+    if not of:
+        return shown.kept
+    kept = [i for i in shown.kept if _alias_of(i) == of]
+    return kept or [i for i in shown.dropped if _alias_of(i) == of]
 
 
 #: While :func:`bind_fields` reads a tree it does not change, the output columns of each query in
@@ -3339,7 +3397,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     # And whether one joined after the condition ``col`` stands in, or a row ``col`` names, was.
     unsure = later = row = False
     while scope is not None:
-        items = _items_shown(scope, col)
+        items = _items_shown(scope, col).kept
         if qualifier:
             for item in items:
                 alias = item.args.get("alias")
@@ -3613,6 +3671,9 @@ def _needs_qualifier(col: exp.Column, found: _Found) -> bool:
     """Whether the unqualified ``col``, written as its relation exposes it, could be read as
     anything else than what it is bound to."""
     out = found.out
+    named = col.parent if isinstance(col.parent, exp.Alias) else col
+    if isinstance(named.parent, exp.Star) and named.arg_key in ("except_", "rename"):
+        return False  # a column a star leaves out or renames, which no engine reads elsewhere
     for item in found.nearer:
         if _has_column(item, out):
             return True
@@ -4103,21 +4164,45 @@ def _column_before_row(
 
 
 def _star_columns(
-    relation: _Relation, gov_ctx: GovernanceContext, *, final: bool
+    relation: _Relation,
+    gov_ctx: GovernanceContext,
+    options: dict[str, list[exp.Expr]],  # pyright: ignore[reportPrivateImportUsage]
+    *,
+    final: bool,
 ) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """A star's columns of ``relation``: the served ones, each as the answer reads it."""
+    """A star's columns of ``relation``: the served ones, each as the answer reads it, less those
+    the star's ``options`` leave out (``EXCLUDE``), each they replace or rename as they say."""
+    of = ("", relation.alias.lower())
+    left_out = {name for table, name in map(_starred_name, options["except_"]) if table in of}
+    replaced = {e.alias.lower(): e for e in options["replace"]}
+    renamed = {
+        name: e.args["alias"]
+        for e in options["rename"]
+        for table, name in [_starred_name(e.this)]
+        if table in of
+    }
     result: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for out, physical in relation.columns:
-        if physical in relation.hidden:
+        if physical in relation.hidden or out.lower() in left_out:
+            continue
+        if out.lower() in replaced:
+            result.append(replaced[out.lower()].copy())
             continue
         col = exp.column(out, table=relation.alias, quoted=True)
         read = _answer_read(col, relation, physical, gov_ctx) if final else col
-        if read is col:
-            result.append(col)
-        else:
+        if read is not col:
             read.meta[_GOVERNED] = True
-            result.append(exp.alias_(read, out, quoted=True))
+        if out.lower() in renamed:
+            result.append(exp.Alias(this=read, alias=renamed[out.lower()].copy()))
+        else:
+            result.append(col if read is col else exp.alias_(read, out, quoted=True))
     return result
+
+
+def _star_options(star: exp.Expr) -> dict[str, list[exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]
+    """The columns the star ``star`` says it leaves out, replaces and renames."""
+    form = star if isinstance(star, exp.Star) else star.this
+    return {option: form.args.get(option) or [] for option in ("except_", "replace", "rename")}
 
 
 def _answer_read(
@@ -4139,11 +4224,16 @@ def _answer_read(
 
 
 def _merging_joins(select: exp.Select) -> bool:
+    """Whether a join of ``select`` gives a column of both its sides once. A SEMI or ANTI join
+    gives those of one side alone."""
     items = _from_items(select)
     return any(
-        j.args.get("using")
-        or (j.args.get("method") or "").upper() == "NATURAL"
-        or j.args.get("kind") == "NATURAL"
+        gives_columns(j)
+        and (
+            j.args.get("using")
+            or (j.args.get("method") or "").upper() == "NATURAL"
+            or j.args.get("kind") == "NATURAL"
+        )
         for holder in (select, *items)
         for j in holder.args.get("joins") or []
     ) or any(map(_is_group, items))
@@ -4158,7 +4248,8 @@ def _expand_stars(
     """A select-list star over a governed relation that carries a private column (a key, or a
     column hidden from the reader in a view body) is the relation's served columns; so is one in
     the statement's answer over a relation a read of which converts a column (REQ-1961). Any other
-    star is left as written: the relations it covers expose only what the role is served."""
+    star is left as written: the relations it covers expose only what the role is served. A ``*``
+    past a SEMI or ANTI join either side of which carries one is the columns of the side kept."""
     for select in list(tree.find_all(exp.Select)):
         if _inside_governed(select):
             continue
@@ -4168,20 +4259,16 @@ def _expand_stars(
             for e in select.expressions
         ):
             continue
-        items = _items_shown(select, select)
+        shown = _items_shown(select, select)
         expanded: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         changed = False
         for expr in select.expressions:
+            unkept: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
             if isinstance(expr, exp.Star):
-                covered = items
+                covered, unkept = shown
             elif isinstance(expr, exp.Column) and isinstance(expr.this, exp.Star):
                 qualifier = _folded(expr.args.get("table"))
-                covered = [
-                    i
-                    for i in items
-                    if i.args.get("alias") is not None
-                    and _folded(i.args["alias"].this) == qualifier
-                ]
+                covered = _items_covered(shown, qualifier)
                 if not covered:
                     # An item of a statement around this one (``LATERAL (SELECT x.*)``).
                     outer = _item_named(expr, qualifier)
@@ -4190,7 +4277,10 @@ def _expand_stars(
                 expanded.append(expr)
                 continue
             relations = [_relation(i) for i in covered]
-            private = any(r is not None and _private_columns(r) for r in relations)
+            private = any(
+                r is not None and _private_columns(r)
+                for r in (*relations, *(_relation(i) for i in unkept))
+            )
             converts = final and any(
                 r is not None
                 and any(
@@ -4211,19 +4301,35 @@ def _expand_stars(
                 expanded.append(expr)
                 continue
             changed = True
+            options = _star_options(expr)
+            form = expr if isinstance(expr, exp.Star) else expr.this
+            if form.args.get("ilike") or (
+                any(options.values()) and len(covered) > 1 and None in relations
+            ):
+                raise PermissionError(
+                    "[V006] a star that picks, leaves out, replaces or renames columns beside a "
+                    "governed relation is not supported here: name the columns"
+                )
             for item, relation in zip(covered, relations):
                 if relation is not None:
-                    expanded.extend(_star_columns(relation, gov_ctx, final=final))
-                elif item.args.get("alias") is not None:
-                    expanded.append(
-                        exp.Column(this=exp.Star(), table=item.args["alias"].this.copy())
-                    )
+                    columns = _star_columns(relation, gov_ctx, options, final=final)
+                    if shown.dropped:
+                        # ClickHouse names a column both sides of the join have ``e.id``.
+                        columns = [
+                            exp.alias_(c, c.name, quoted=True) if type(c) is exp.Column else c
+                            for c in columns
+                        ]
+                    expanded.extend(columns)
+                elif (said := _said_of(item)) is not None:
+                    expanded.append(exp.Column(this=form.copy(), table=said.copy()))
                 else:
                     raise PermissionError(
                         "[V006] a star over an unaliased relation beside a governed one is not "
                         "supported: alias it or name the columns"
                     )
         if changed:
+            if not expanded:  # never a SELECT of nothing
+                raise PermissionError("[V003] no column of the star is visible to this role")
             select.set("expressions", expanded)
 
 
@@ -4262,9 +4368,9 @@ def _judge_view_selects(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivat
         if _inside_governed(select) or not _in_view_body(select):
             continue
         for expr in list(select.expressions):
-            for col in (
-                list(expr.find_all(exp.Column)) if not isinstance(expr, exp.Column) else [expr]
-            ):
+            # A star names columns too: what it puts in another's place (``z.* REPLACE (ssn AS id)``).
+            alone = isinstance(expr, exp.Column) and not _is_star(expr)
+            for col in [expr] if alone else list(expr.find_all(exp.Column)):
                 if col.find_ancestor(exp.Select) is not select or col.meta.get(_GOVERNED):
                     continue
                 bound = col.meta.get(_BOUND)
