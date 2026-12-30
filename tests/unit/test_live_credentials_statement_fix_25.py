@@ -142,12 +142,12 @@ def test_a_stretch_of_slowed_reads_is_no_cost_of_the_text(monkeypatch):
     longer = len(_prose_equals(20_000))
     redact = redaction.redact
     slowed: list[int] = []
-    shorter: list[float] = []
+    shorter: list[float] = []  # the last is the length compared; one before it warms up
 
     def contended(text: str, org: str) -> str:
         if len(slowed) < 3 and (slowed or len(text) == longer):
             slowed.append(len(text))
-            until = time.thread_time() + 50 * min(shorter)
+            until = time.thread_time() + 50 * shorter[-1]
             while time.thread_time() < until:
                 pass
             return redact(text, org)
