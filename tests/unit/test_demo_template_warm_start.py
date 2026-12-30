@@ -316,7 +316,6 @@ _NOT_ORG_SCHEMA_DDL = {
     "api/mcp/statement_changes.py": "names CREATE VIEW in a docstring; judges a statement, runs none",
     "api/metadata_export/unity_catalog.py": "exported text for Unity Catalog",
     "api/org_runtime.py": "names CREATE VIEW in a comment",
-    "api/rest/graph_tools_router.py": "a Cypher index statement",
     "codehost/pgcatalog.py": "an in-process DuckDB catalog",
     "compiler/definitions.py": "names statements it classes",
     "ephemeral/indexes.py": "a session's scratch store",
