@@ -558,7 +558,8 @@ def _trail_of(items: list[Any], trail: Trail) -> Any:  # pyright: ignore[reportP
 
 def _trail_with(before: Any, item: Any, trail: Trail) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The trail ``before`` with the hop's ``item`` taken: after it, or before it (``prepend``)."""
-    one = exp.Array(value_constructor=False, expressions=[item])
+    # Typed as the walk's first step types it: Trino's JSON_OBJECT is text, a list of it no JSON list.
+    one = _json_list([item])
     if trail == "prepend":
         return exp.ArrayConcat(null_propagation=False, this=one, expressions=[before])
     return exp.ArrayConcat(null_propagation=False, this=before, expressions=[one])

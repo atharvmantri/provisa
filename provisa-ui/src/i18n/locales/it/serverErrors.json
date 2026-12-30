@@ -762,6 +762,7 @@
       "undefined_variable_property": "{{clause}} legge {{variable}}, che nulla nell'istruzione vincola: una variabile è vincolata da un pattern MATCH, WITH, UNWIND o CALL. Vincolate qui: {{bound}}. Intendevi {{suggestion}}? {{owner}} è vincolata a :{{label}}, che ha una proprietà {{variable}}.",
       "undefined_variable_properties": "{{clause}} legge {{variable}}, che nulla nell'istruzione vincola: una variabile è vincolata da un pattern MATCH, WITH, UNWIND o CALL. Vincolate qui: {{bound}}. Intendevi {{suggestions}}? Ciascuna è vincolata a un'etichetta con una proprietà {{variable}}.",
       "non_finite_number": "La risposta contiene un numero che JSON non può rappresentare: {{column}} vale {{value}}.",
+      "too_many_stages": "La query ha più fasi di quante questo motore ne esegua in una query. Ogni salto di un percorso aggiunge fasi: dai al percorso un limite di salti più basso o indica meno tipi di relazione.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean di un valore che potrebbe non convertirsi richiedono PostgreSQL 16 o successivo su questo motore.",
       "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}",
       "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato."

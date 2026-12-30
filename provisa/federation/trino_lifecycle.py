@@ -31,6 +31,7 @@ from typing import Any
 import trino
 
 from provisa.core.environments import active_org_schema
+from provisa.core.read_refusal import ReadRefused
 
 log = logging.getLogger(__name__)
 
@@ -589,6 +590,34 @@ async def reload_catalog(state: Any, catalog: str, ops_views: list) -> dict:
         errors.append(str(exc))
 
     return {"success": not errors, "errors": errors}
+
+
+class TooManyStages(ReadRefused):  # REQ-778, REQ-603
+    """A statement of more stages than Trino runs in one query (``query.max-stage-count``). It
+    writes a CTE out wherever it is read, so each hop of a path search adds stages."""
+
+    code = "cypher.too_many_stages"
+    status = 400
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The query has more stages than this engine runs in one query. Each hop of a path adds "
+            "stages: give the path a lower hop limit, or name fewer relationship types"
+        )
+        self.params = {}
+
+
+def refusal_of(exc: Exception) -> ReadRefused | None:
+    """What Trino cannot answer because of what it is, by the driver's error or the one a read
+    through the proxy raises."""
+    from provisa.executor.errors import FederationError
+
+    if (
+        isinstance(exc, (trino.exceptions.TrinoQueryError, FederationError))
+        and exc.error_name == "QUERY_HAS_TOO_MANY_STAGES"
+    ):
+        return TooManyStages()
+    return None
 
 
 # -- error classification (was cypher/neo4j `trino.exceptions` isinstance checks) --------------

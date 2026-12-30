@@ -225,6 +225,7 @@ def test_an_integer_divided_by_zero_is_the_engines_refusal(terms):
 
 def _backend(name: str):
     from provisa.federation import (
+        backend,
         bigquery_backend,
         clickhouse_backend,
         databricks_backend,
@@ -245,6 +246,7 @@ def _backend(name: str):
         "fabric": mssql_warehouse_backend.FabricBackend,
         "synapse": mssql_warehouse_backend.SynapseBackend,
         "sqlalchemy": sqlalchemy_backend.SqlAlchemyBackend,
+        "trino": backend.TrinoBackend,
     }[name](None)
 
 
@@ -335,6 +337,36 @@ def test_a_null_on_failure_cast_on_a_postgresql_older_than_16_is_refused_by_name
         _backend("pg").refusal_of(psycopg2.errors.UndefinedFunction("function f() does not exist"))
         is None
     )
+
+
+def _too_many_stages() -> list[Exception]:
+    """Trino's own error for it, from the driver and from a read through the Flight proxy."""
+    import trino.exceptions
+
+    from provisa.executor.errors import FederationError
+
+    said = {
+        "errorType": "USER_ERROR",
+        "errorName": "QUERY_HAS_TOO_MANY_STAGES",
+        "message": "Number of stages in the query (187) exceeds the allowed maximum (150)",
+    }
+    driver = trino.exceptions.TrinoUserError(said, "q")
+    return [driver, FederationError.from_engine_error(driver)]
+
+
+@pytest.mark.parametrize("error", _too_many_stages(), ids=["driver", "proxy"])
+def test_a_query_of_more_stages_than_trino_runs_is_refused_by_name(monkeypatch, error):
+    from provisa.bolt.run_failure import client_failure
+    from provisa.federation.trino_lifecycle import TooManyStages
+
+    with pytest.raises(TooManyStages) as refused:
+        _run(monkeypatch, error, "trino")
+
+    assert (refused.value.code, refused.value.status) == ("cypher.too_many_stages", 400)
+    assert "give the path a lower hop limit" in str(refused.value)
+    answered = client_failure(error, _backend("trino"))
+    assert answered is not None and answered[1] == str(refused.value)
+    assert _backend("trino").refusal_of(ValueError("not the engine's")) is None
 
 
 def _run(monkeypatch, error: BaseException, engine: str):

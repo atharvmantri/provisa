@@ -248,11 +248,23 @@ async def test_a_longer_hop_limit_is_answered_on_every_engine(server, func, hops
     step again wherever it is read answers a longer limit too."""
     staff = (await _labels(server))["staff"]
     far = " AND b.id = 1" if ends == "both" else ""
-    body = await _cypher(
-        server,
+    query = (
         f"{_on_the_engine(server)}MATCH p = {func}((a:{staff})-[:BOSS*..{hops}]->(b:{staff}))\n"
-        f"WHERE a.id = 3{far}\nRETURN b.name AS boss, length(p) AS hops ORDER BY hops",
+        f"WHERE a.id = 3{far}\nRETURN b.name AS boss, length(p) AS hops ORDER BY hops"
     )
+    if server.engine == "trino" and hops == 10:
+        # REQ-778: more stages than Trino runs in one query, said by name.
+        async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
+            resp = await client.post(
+                "/data/cypher",
+                json={"query": query, "params": {}},
+                headers={"X-Provisa-Role": "org_admin"},
+            )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["code"] == "cypher.too_many_stages"
+        assert "lower hop limit" in resp.json()["detail"]
+        return
+    body = await _cypher(server, query)
     reached = [("Ana", 2)] if ends == "both" else [("Ben", 1), ("Ana", 2)]
     assert [(r["boss"], r["hops"]) for r in body["rows"]] == reached
 
@@ -271,6 +283,25 @@ async def test_every_pair_of_ends_has_its_shortest_path(server, func, hops):
         ("Ben", "Ana", 1),
         ("Cy", "Ben", 1),
         ("Cy", "Ana", 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["shortestPath((a:{s})-[:BOSS*]->(b:{s}))", "(a:{s})-[:BOSS*..3]->(b:{s})"],
+    ids=["shortest", "any"],
+)
+async def test_a_recursive_walks_path_is_its_nodes_in_order_on_every_engine(server, pattern):
+    """REQ-348: the path's own nodes, a list each step of the walk adds to, from the engine."""
+    staff = (await _labels(server))["staff"]
+    body = await _cypher(
+        server,
+        f"{_on_the_engine(server)}MATCH p = {pattern.format(s=staff)}\n"
+        "WHERE b.id = 1 RETURN a.name AS who, [n IN nodes(p) | n.name] AS names ORDER BY who",
+    )
+    assert [(r["who"], r["names"]) for r in body["rows"]] == [
+        ("Ben", ["Ben", "Ana"]),
+        ("Cy", ["Cy", "Ben", "Ana"]),
     ]
 
 
