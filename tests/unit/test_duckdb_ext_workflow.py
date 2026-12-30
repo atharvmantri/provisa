@@ -5,8 +5,9 @@
 # found in the LICENSE file in the root directory of this source tree.
 """build-duckdb-extensions.yml publishes provisa-duckdb-ext as one platform-tagged wheel per mirrored
 platform, each holding only that platform's extensions (maintainer decision 2026-11-06). The wheels
-are attached to the release draft under the publish input; PyPI gets them from build-dmg.yml's
-publish-pypi (this workflow is also a reusable one, and PyPI refuses a reusable workflow's token)."""
+are attached to the release draft under the publish input; a release's reach PyPI from build-dmg.yml's
+publish-pypi (this workflow is also a reusable one, and PyPI refuses a reusable workflow's token). A
+dispatch with the pypi input uploads them ahead of a release."""
 
 from __future__ import annotations
 
@@ -136,11 +137,9 @@ def test_each_wheels_size_is_checked_before_attaching():
 def test_the_wheels_are_attached_here_and_published_to_pypi_by_the_orchestrator():
     job = _jobs()["wheel"]
     assert "id-token" not in job["permissions"]
-    assert all(
-        "pypi-publish" not in line
-        for line in WORKFLOW.read_text().splitlines()
-        if not line.lstrip().startswith("#")
-    )
+    # The pypi job uploads ahead of a release, under its own input alone
+    # (test_a_dispatch_alone_can_upload_the_wheels_to_pypi_before_a_release).
+    assert [name for name, j in _jobs().items() if "pypi-publish" in str(j)] == ["pypi"]
     attach = _steps("wheel")["Attach the wheels, SBOM and CVE report to the draft release"]
     assert attach["uses"] == "./.github/actions/attach-release-assets"
     assert attach["if"] == "inputs.publish"
@@ -164,15 +163,49 @@ def test_the_wheels_are_attached_here_and_published_to_pypi_by_the_orchestrator(
     assert "provisa-duckdb-ext-wheels-sha256" in staged
 
 
-def test_the_mirror_carries_crypto_community_and_the_patched_postgres_scanner():
-    # The core extensions come from the third-party duckdb-extension-* wheels (REQ-1142 amendment,
-    # TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0): nothing here installs or packs them. Provisa's
-    # patched postgres_scanner replaces that wheel's build and rides in the last part.
+def test_the_mirror_carries_every_extension_and_crypto_first():
     steps = _steps("mirror")
     run = steps["Mirror + prove-load DuckDB extensions"]["run"]
     assert run.startswith("uv run --no-sync python scripts/ci/mirror_duckdb_extensions.py ")
-    assert "duckdb-extension-" not in WORKFLOW.read_text()
-    assert _collect().PRIORITY[0] == "crypto" and _collect().PRIORITY[-1] == "postgres_scanner"
+    assert _collect().PRIORITY[0] == "crypto"
+
+
+def test_the_jobs_that_build_the_wheels_stage_none():
+    # The wheels of a new DuckDB are on no index until these jobs have built them: a setup step
+    # that staged them first could never build the first ones.
+    setup = "./.github/actions/setup-python"
+    (mirror,) = [s for s in _jobs()["mirror"]["steps"] if s.get("uses") == setup]
+    actions = REPO / ".github" / "actions"
+    prime = yaml.safe_load((actions / "duckdb-ext-wheels" / "action.yml").read_text())
+    (primed,) = [s for s in prime["runs"]["steps"] if s.get("uses") == setup]
+    assert mirror["with"]["stage"] == primed["with"]["stage"] == "false"
+
+    action = yaml.safe_load((actions / "setup-python" / "action.yml").read_text())
+    assert action["inputs"]["stage"]["default"] == "true"  # every other job stages them
+    staging = [s for s in action["runs"]["steps"] if "DuckDB extensions" in s.get("name", "")]
+    assert len(staging) == 3
+    assert all("inputs.stage == 'true'" in s["if"] for s in staging)
+
+
+def test_a_dispatch_alone_can_upload_the_wheels_to_pypi_before_a_release():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    triggers = workflow[True]
+    assert triggers["workflow_dispatch"]["inputs"]["pypi"]["default"] is False
+    # PyPI refuses a reusable workflow's token, so a release's call cannot ask for it.
+    assert "pypi" not in triggers["workflow_call"]["inputs"]
+    job = workflow["jobs"]["pypi"]
+    assert job["needs"] == "wheel" and "inputs.pypi == true" in job["if"]
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    names = [s["name"] for s in job["steps"]]
+    assert names.index("Check each wheel against its recorded SHA-256") < names.index(
+        "Publish to PyPI"
+    )
+    publish = job["steps"][-1]
+    assert publish["uses"].startswith("pypa/gh-action-pypi-publish@")
+    # A version PyPI already holds fails, never passed over with the old files left in place.
+    assert "skip-existing" not in publish["with"]
+    holders = [n for n, j in workflow["jobs"].items() if "id-token" in (j.get("permissions") or {})]
+    assert holders == ["pypi"]
 
 
 def test_the_release_and_its_locator_name_the_same_version_and_nothing_pins_a_part():

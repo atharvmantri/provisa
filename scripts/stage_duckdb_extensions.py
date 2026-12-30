@@ -26,7 +26,7 @@ from pathlib import Path
 
 from provisa.federation.duckdb_extensions import (
     BundledExtensionsMissing,
-    CORE_EXTENSION_WHEELS,
+    CORE_EXTENSIONS,
     DRIVER_EXTENSION,
     EXT_PACKAGE,
     EXT_PACKAGE_RELEASE,
@@ -67,9 +67,9 @@ def install_statements(extension: str, *, from_community: bool) -> list[str]:
 
 
 def wanted() -> dict[str, bool]:
-    """name -> from the community registry: the core wheels' extensions, what the connectors declare.
+    """name -> from the community registry: the core extensions, what the connectors declare.
     The extensions Provisa builds patched are not among them: install_patched stages those."""
-    extensions = dict.fromkeys(CORE_EXTENSION_WHEELS, False)
+    extensions = dict.fromkeys(CORE_EXTENSIONS, False)
     extensions.update(dict.fromkeys(EXTENSION_REPOSITORIES, False))
     extensions.update(dict.fromkeys(CUSTOM_CONNECTOR_EXTENSIONS, False))
     for connector in duckdb_extension_connectors():
