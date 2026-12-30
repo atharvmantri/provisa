@@ -57,10 +57,12 @@ def _written(served, form: str, prefix: str, dialect: str) -> tuple[str, str]:
     return said[0], said[1]
 
 
-def _statements(prefix: str, kinds: dict[str, str], more: str = "") -> list[str]:
+def _statements(
+    prefix: str, kinds: dict[str, str], more: str = "", holder: str = "SCHEMA"
+) -> list[str]:
     """What makes the model's tables, by the names SQL serves them under, with their rows."""
     made = [
-        f'CREATE SCHEMA "{prefix}{d}"' for d in dict.fromkeys(t[1] for t in model.TABLES.values())
+        f'CREATE {holder} "{prefix}{d}"' for d in dict.fromkeys(t[1] for t in model.TABLES.values())
     ]
     for table_id, (_source, domain, name, columns, _rows) in model.TABLES.items():
         table = f'"{prefix}{domain}".{name}'
@@ -134,7 +136,7 @@ def test_on_clickhouse(served):
     prefix = f"g{uuid.uuid4().hex[:8]}_"
     kinds = {"integer": "Nullable(Int32)", "varchar": "Nullable(String)"}
     try:
-        for statement in _statements(prefix, kinds, " ENGINE = Memory"):
+        for statement in _statements(prefix, kinds, " ENGINE = Memory", "DATABASE"):
             client.command(statement)
         _same(lambda sql: client.query(sql).result_rows, served, prefix, "clickhouse")
     finally:

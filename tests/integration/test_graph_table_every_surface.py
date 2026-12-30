@@ -244,6 +244,17 @@ def test_a_bound_value_is_bound_once_where_the_pattern_matches_two_ways(server):
         assert [r["id"] for r in rows] == ids
 
 
+def test_the_extended_protocol_is_given_the_same_refusal(server):
+    import psycopg
+
+    said = (
+        "SELECT * FROM GRAPH_TABLE (provisa_graph MATCH (c IS customers WHERE c.id = $1)"
+        "-[]->{1,2}(d) COLUMNS (c.id))"
+    )
+    with pytest.raises(psycopg.errors.FeatureNotSupported, match="GRAPH_TABLE: .*quantifier"):
+        _pgwire(server, "owner", said, 1, cursors=psycopg.RawCursor)
+
+
 @pytest.mark.parametrize("surface", _SURFACES)
 def test_what_the_role_may_not_read_is_refused_by_name_on_each(server, surface):
     read = _SURFACES[surface]

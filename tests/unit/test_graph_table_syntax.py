@@ -19,6 +19,7 @@ import pytest
 
 import provisa.transpiler.semantic_dialect  # noqa: F401 - teaches the parser the statement
 from provisa.compiler.definitions import NotAvailableHere, refuse_definition, refuse_definition_text
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.graph_table import GraphTableRefused
 from provisa.transpiler.sqlglot_nodes import GraphTable
 from tests.sql_text import statement_tree
@@ -87,6 +88,16 @@ def test_a_part_that_is_not_served_is_refused_by_its_name(form):
         statement_tree(f"SELECT * FROM GRAPH_TABLE (g MATCH {pattern} COLUMNS (a.x)) AS q")
     assert str(refused.value).startswith("GRAPH_TABLE: ")
     assert named in str(refused.value)
+
+
+def test_each_step_that_reads_the_clients_statement_is_given_the_refusal():
+    """pgwire's steps share one read of a statement: the first to ask does not use the refusal up."""
+    statement = ClientStatement(
+        "SELECT * FROM GRAPH_TABLE (g MATCH (a)-[]->{1,3}(b) COLUMNS (a.x))"
+    )
+    for step in (statement.tree, statement.error, statement.required):
+        with pytest.raises(GraphTableRefused, match="quantifier"):
+            step()
 
 
 @pytest.mark.parametrize("verb", ["CREATE", "DROP", "ALTER"])
