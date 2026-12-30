@@ -60,16 +60,19 @@ def _engine_errors() -> dict[str, type[Exception]]:
     # DuckDB names a transaction's error "TransactionContext Error" and raises it as a
     # TransactionException (a database name already used by another database in the transaction).
     errors["transactioncontext"] = duckdb.TransactionException
+    # What an extension throws in its own words, a kind DuckDB has no exception for.
+    errors["invalid"] = duckdb.Error
     return errors
 
 
 def engine_error(error: OSError) -> Exception:
     """The exception DuckDB raises for the error its Arrow reader raised as ``error``; ``error``
-    itself where its message names no kind DuckDB has an exception for."""
+    itself where its message names no kind DuckDB has an exception for. An extension's own error
+    ("Invalid Error: ...") is told in its words alone, as DuckDB raises it."""
     message = str(error)
     kind, sep, _ = message.partition(" Error: ")
     raised = _engine_errors().get(kind.replace(" ", "").lower()) if sep else None
-    return error if raised is None else raised(message)
+    return error if raised is None else raised(message.removeprefix("Invalid Error: "))
 
 
 def escape_likes(tree: exp.Expr) -> exp.Expr:

@@ -20,6 +20,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import delete, func, insert, select, update
 
+from provisa.api.admin._platform_guard import (
+    is_unsecured,
+    is_unsecured_user,
+    refuse_token_for_another_env,
+)
 from provisa.api.errors import ApiError
 from provisa.auth.models import verified_email
 from provisa.auth.scram_store import write_verifier
@@ -40,6 +45,7 @@ from provisa.core.org_invite import (
 )
 from provisa.core.org_membership import (
     JOINED_VIA_INVITE,
+    clear_auto_join_suppression,
     membership_values,
 )
 from provisa.core.secrets import resolve_secrets
@@ -229,6 +235,7 @@ async def acknowledge_join(body: AcknowledgeJoinRequest, request: Request):
     identity = getattr(request.state, "identity", None)
     if identity is None:
         raise ApiError(401, "auth.required", "Authentication required")
+    refuse_token_for_another_env(request)
     assert state.admin_db is not None
     await acknowledge_membership(state.admin_db, identity.user_id, body.org_id)
     return {"org_id": body.org_id, "acknowledged": True}
@@ -431,6 +438,7 @@ async def claim_bootstrap(request: Request):  # REQ-1290
     identity = getattr(request.state, "identity", None)
     if identity is None:
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    refuse_token_for_another_env(request)
 
     # Bootstrap mode needs the platform plane for its singleton lock — the middleware asserts the
     # same. A missing admin_db here is a wiring fault, not a state to paper over.
@@ -592,7 +600,7 @@ async def _auto_join_offers(request: Request) -> list[dict]:
     if not state.multitenancy:
         return []
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         return []
     email = verified_email(identity)
     if not email:
@@ -650,6 +658,7 @@ async def accept_auto_join(request: Request, body: AcceptAutoJoinBody):  # REQ-1
     from provisa.api.auto_join import join_org_automatically
     from provisa.core.org_membership import suppress_auto_join
 
+    refuse_token_for_another_env(request)
     offers = await _auto_join_offers(request)
     chosen = next((o for o in offers if o["org_id"] == body.org_id), None)
     if chosen is None:
@@ -678,6 +687,7 @@ async def decline_auto_join(request: Request):  # REQ-1568
     from provisa.api.app import state
     from provisa.core.org_membership import suppress_auto_join
 
+    refuse_token_for_another_env(request)
     offers = await _auto_join_offers(request)
     identity = request.state.identity
     admin_db = state.admin_db
@@ -736,14 +746,13 @@ async def register(body: RegisterRequest, request: Request):
     # deployment's users: it needs user_management, as creating one at /admin/users does. Being
     # signed in alone creates nothing.
     identity = getattr(request.state, "identity", None)
-    authenticated = (
-        identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous"
-    )
+    authenticated = identity is not None and not is_unsecured(identity)
     if authenticated:
         from provisa.api.admin.capabilities import require_capability_request
         from provisa.core.request_context import current_org
         from provisa.security.rights import Capability
 
+        refuse_token_for_another_env(request)  # as creating one at /admin/users does
         right = Capability.USER_MANAGEMENT.value
         # A right is held in an org. On a deployment of many, a request that names none acts in
         # none (/auth/ is served without one), so its caller holds user_management nowhere.
@@ -888,10 +897,11 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(
             401, "auth.redeem_auth_required", "Authentication required to redeem an invite"
         )
+    refuse_token_for_another_env(request)
     user_id = identity.user_id
 
     import datetime
@@ -972,6 +982,8 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
         )
         assert role_rt.model_db is not None
         await seat_redeemed_roles(role_rt.model_db, user_id, role_id)
+        # REQ-1306: an invitation outranks an earlier departure from the org.
+        await clear_auto_join_suppression(admin_db, user_id, invite["org_id"])
         await _record_redeemed(invite["org_id"], pinned_env, user_id)
         # REQ-1599: an invitation is the other way platform_admin is conferred, and a new administrator
         # is owed the sandbox org the same as the claimant is.
@@ -1005,8 +1017,9 @@ async def delete_sandbox_account(request: Request):
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
-    if user_id in (None, "anonymous"):
+    if user_id is None or is_unsecured_user(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    refuse_token_for_another_env(request)
 
     admin_db = state.admin_db
     assert admin_db is not None
@@ -1060,8 +1073,11 @@ async def update_profile(body: ProfileUpdate, request: Request):
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    # REQ-1503: the profile is the account's, which a token issued for another environment than
+    # prod does not reach.
+    refuse_token_for_another_env(request)
 
     def _norm(v: str | None) -> str | None:
         if v is None:
@@ -1114,8 +1130,11 @@ async def delete_account(request: Request, confirm: str | None = None):
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
-    if user_id in (None, "anonymous"):
+    if user_id is None or is_unsecured_user(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+    # REQ-1503: the account leaves every org with it, which a token issued for another
+    # environment than prod does not reach, as setting one's own password and leaving one org.
+    refuse_token_for_another_env(request)
     if confirm != user_id:
         raise ApiError(
             400,

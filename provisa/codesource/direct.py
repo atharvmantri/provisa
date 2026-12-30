@@ -139,8 +139,10 @@ class CodeDriver(RegistryDriver):  # REQ-2100
 
 
 def code_rows(data: Any) -> list[tuple]:  # a pyarrow Table or RecordBatch
-    """The rows of a code source's answer, each value as pyarrow reads it."""
-    return list(zip(*(c.to_pylist() for c in data.columns)))
+    """The rows of a code source's answer, each value as the IR holds it (``column_values``)."""
+    from provisa.core.ir_arrow import column_values
+
+    return list(zip(*(column_values(c) for c in data.columns)))
 
 
 def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound values
@@ -260,19 +262,19 @@ class _Read:
         from provisa.codesource.table import (
             CodeTableRefused,
             call_arguments,
-            export_of,
             landed_context,
+            table_export,
         )
         from provisa.codesource.worker import ABSENT
 
         name = table["table_name"]
-        function = export_of(table)
-        export = next(
-            (e for e in prepared.manifest.exports if e.name == function and e.kind == "table"),
-            None,
-        )
+        export = table_export(prepared.manifest, table)
         if export is None:
-            raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
+            raise CodeTableRefused(
+                name,
+                f"its source's code has no @table function {name!r} of schema "
+                f"{table['schema_name']!r}",
+            )
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
         given = residual.nf_given(tree, name)

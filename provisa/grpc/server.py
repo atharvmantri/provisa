@@ -210,8 +210,11 @@ def _status_for_exception(exc: BaseException) -> grpc.StatusCode:
 
 def _audit_status(exc: BaseException) -> int:
     """The status a failed stream's audit row records: a stream ended at its tier ceiling is the
-    tier's refusal (402, REQ-1044); any other failure is the server's (500)."""
-    return 402 if getattr(exc, "status_code", None) == 402 else 500
+    tier's refusal (402, REQ-1044), a refusal a refusal (403, REQ-1386); any other failure is the
+    server's (500)."""
+    from provisa.audit.pipeline import failed_status
+
+    return failed_status(exc)
 
 
 async def _record_closed(plan: Any, rows: int, state: Any) -> None:

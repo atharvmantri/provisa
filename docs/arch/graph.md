@@ -44,7 +44,9 @@ The ids live in the control plane and the nodes in their own sources, so `node_n
 - Compared with another node's id, the labels and keys are compared.
 - Used any other way (`ORDER BY`, `<`, arithmetic), the nodes it can be are read as the calling role and registered, and their ids are joined to the statement. On a large label this reads every key, so filter the nodes first.
 
-The `WHERE` of a `SET` or `DELETE` on a model table follows the same rules, except in the last case. There the nodes the condition holds for are read as the calling role, and the write names them by key.
+The `WHERE` of a `SET` or `DELETE` on a model table follows the same rules, except in the last case. There the nodes the condition holds for are read as the calling role, and the write names them by key. Lists take this path too. A write's engine has no lambda, so a `WHERE` with `any(x IN ...)`, `[x IN ... WHERE ...]` or `reduce` reads its nodes first and writes them by key. Each list variable is renamed before that: in `any(name IN $names WHERE name = n.name)`, `name` is the item, not the column.
+
+`MATCH (a:A), (b:B) WHERE ... CREATE (a)-[:T]->(b)`, for a type a junction table backs, reads its ends as the calling role, with that role's row rules and masks. Patterns that no shared variable or condition relates are each read on their own, with the conditions that name only them, and the junction gets one row per combination. An end matched with no label is refused, because its table is unknown; so are an `OPTIONAL MATCH` and a `WITH` before the `CREATE`.
 
 In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `elementId(n)` or the node itself. Any other integer is refused by name, because a table's key can be the id of a different node.
 
@@ -92,6 +94,6 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 ## In the Graph Explorer
 
-The browser computes some measures itself, over the nodes and edges a frame displays. Every node carries `degIn`, `degOut`, `degTotal` and `degreeCentrality`, shown in the inspector and available for sizing nodes. The frame's statistics view adds counts, density, the most connected nodes, connected components and path lengths.
+The browser computes some measures itself, over the nodes and edges a frame displays. Every node carries `degIn`, `degOut`, `degTotal` and `degreeCentrality`, shown in the inspector and available for sizing nodes. It also carries `componentNo`, the number of the connected component it is in. Component 1 has the most nodes, and direction is ignored. The frame's statistics view adds counts, density, the most connected nodes, connected components and path lengths.
 
-The **group** picker in a frame's header gathers nodes into hulls by any attribute they carry, including their domain and the clusters computed over the model's relationships. Click a hull to collapse it to a single node, and click that node to open it again. Grouping changes the drawing only.
+The **group** picker in a frame's header gathers nodes into hulls by any attribute they carry, including their domain and the clusters computed over the model's relationships. Click a hull to collapse it to a single node, and click that node to open it again. To outline each disconnected part of a graph, group by `componentNo`. It is listed when the frame holds more than one part. Grouping changes the drawing only.

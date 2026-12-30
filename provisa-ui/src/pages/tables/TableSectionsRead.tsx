@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { freshnessGuaranteeText, offersFreshnessGuarantee } from "./freshnessGuarantee";
 import { ttlText } from "../../components/form/cacheTtl";
 import { Alert, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -299,6 +300,14 @@ export function LoadRead({ table, source }: { table: RegisteredTable; source?: S
             label: t("landingScope.readWaitLabel"),
             value: readWaitText(t, table.readWait ?? null),
           },
+          ...(!liveOnly && offersFreshnessGuarantee(table, source)
+            ? [
+                {
+                  label: t("sourceFormFieldsExtended.freshnessGate"),
+                  value: freshnessGuaranteeText(t, table.freshnessGate ?? null, source),
+                },
+              ]
+            : []),
           {
             label: t("landingScope.readFilter"),
             value: table.landingFilter ? <code>{table.landingFilter}</code> : null,

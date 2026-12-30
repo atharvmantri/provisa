@@ -289,7 +289,7 @@ def test_the_save_path_refuses_a_held_orgs_env_reference(monkeypatch):
     from provisa.api.admin import redaction_router
     from provisa.api.errors import ApiError
 
-    monkeypatch.setattr(redaction_router, "require_org_settings", lambda _r: None)
+    monkeypatch.setattr(redaction_router, "require_org_wide_settings", _admitted)
     monkeypatch.setattr(redaction_router, "require_active_org_id", lambda _r: "held-org")
     monkeypatch.setattr(redaction_router, "held", lambda org: org == "held-org")
     body = redaction_router.RulesBody(
@@ -306,7 +306,7 @@ def test_the_save_path_refuses_a_catastrophic_pattern_by_name(monkeypatch):
     from provisa.api.admin import redaction_router
     from provisa.api.errors import ApiError
 
-    monkeypatch.setattr(redaction_router, "require_org_settings", lambda _r: None)
+    monkeypatch.setattr(redaction_router, "require_org_wide_settings", _admitted)
     monkeypatch.setattr(redaction_router, "require_active_org_id", lambda _r: "org-a")
     monkeypatch.setattr(redaction_router, "held", lambda _org: False)
     body = redaction_router.RulesBody(
@@ -316,3 +316,7 @@ def test_the_save_path_refuses_a_catastrophic_pattern_by_name(monkeypatch):
         asyncio.run(redaction_router.put_org_redaction(body, SimpleNamespace()))  # type: ignore[arg-type]
     assert caught.value.code == "redaction.pattern_backtracks"
     assert caught.value.params["rule"] == "bad"
+
+
+async def _admitted(_request) -> None:
+    """require_org_wide_settings, admitting the caller."""

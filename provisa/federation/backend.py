@@ -57,10 +57,14 @@ _PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)
 
 class SourceNotAttached(RuntimeError):
     """A statement reads a table the engine could not attach: the table, its source and why, in
-    place of the engine's own "table does not exist", which says none of them."""
+    place of the engine's own "table does not exist", which says none of them. ``moved_on``: the
+    cause is the source's connection rows, which this worker reads again (``attach_connection``)."""
 
-    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
+    def __init__(
+        self, engine: str, source_id: str, table: str, cause: str, *, moved_on: bool = False
+    ) -> None:
         self.source_id = source_id
+        self.moved_on = moved_on
         self.table = table
         said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
         super().__init__(
@@ -119,6 +123,10 @@ class EngineBackend:
     #: REQ-1494: whether the engine holds Provisa's fake functions (provisa_digest and the rest).
     #: A statement reading a faked column is refused, by the column's name, on one that does not.
     computes_fakes = False
+
+    #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
+    #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
+    keeps_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).

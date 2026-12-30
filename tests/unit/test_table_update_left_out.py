@@ -50,6 +50,7 @@ TABLE_SETTINGS: dict[str, Any] = {
     "unique_constraints": [{"name": "uq", "columns": ["email"]}],
     "landing_filter": "amount > 0",
     "read_wait": 7,
+    "freshness_gate": True,
     "log": {"kind": "usage", "describes": None, "mapping": {}},
     "load_protected": False,
     "off_peak_window": "01:00-05:00",

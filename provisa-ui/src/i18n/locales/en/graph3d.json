@@ -161,6 +161,7 @@
     "grounding_grounded": "Grounded",
     "grounding_grounded_pending": "Grounded, via a draft",
     "section_source": "Sources",
+    "section_sourceOf": "Sources of {{entity}}",
     "section_reference": "Refers to this entity",
     "section_referenceMany": "Refers to an entity",
     "section_other": "Other",

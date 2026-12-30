@@ -10,6 +10,8 @@
 #[cfg(unix)]
 mod body;
 #[cfg(unix)]
+mod cosmosdb;
+#[cfg(unix)]
 mod document;
 #[cfg(unix)]
 mod druid;
@@ -18,17 +20,25 @@ mod elasticsearch;
 #[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
+mod grpc;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod http;
 #[cfg(unix)]
 mod key;
 #[cfg(unix)]
-mod qdrant;
-#[cfg(unix)]
 mod openapi;
 #[cfg(unix)]
+mod pinot;
+#[cfg(unix)]
+mod prometheus;
+#[cfg(unix)]
 mod python;
+#[cfg(unix)]
+mod qdrant;
+#[cfg(unix)]
+mod redis;
 #[cfg(unix)]
 mod rows;
 #[cfg(unix)]

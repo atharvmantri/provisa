@@ -405,7 +405,9 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
     if select is None:
         return empty
     names = {read.alias_or_name, read.name}
-    alone = not select.args.get("joins")
+    # A table of a parenthesised join has its parentheses about it, inside the SELECT.
+    grouped = isinstance(read.find_ancestor(exp.Subquery, exp.Select), exp.Subquery)
+    alone = not (grouped or select.args.get("joins"))
 
     def own(column: exp.Expr) -> str | None:
         """The table's column ``column`` names: qualified by the table, or bare in a SELECT that
@@ -463,15 +465,28 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
             count = skip = None  # a limit that is no literal: none is given
         if isinstance(count, int) and isinstance(skip, int):
             limit = count + skip
-    if any(isinstance(s, exp.Star) for s in select.expressions) or any(
-        isinstance(c, exp.Column) and isinstance(c.this, exp.Star) and c.table in names
-        for c in select.expressions
+    joins = [] if alone else list(tree.find_all(exp.Join))
+    if (
+        any(isinstance(s, exp.Star) for s in select.expressions)
+        or any(
+            isinstance(c, exp.Column)
+            and isinstance(c.this, exp.Star)
+            and (grouped or c.table in names)
+            for c in select.expressions
+        )
+        or any(join.method == "NATURAL" for join in joins)  # by every column both sides have
     ):
         read_columns = declared
     else:
         named = {name for c in tree.find_all(exp.Column) if (name := own(c)) is not None}
         if not alone:
-            named |= {c.name for c in tree.find_all(exp.Column) if c.table in names}
+            # A joined table's column may be bare, qualified by a group's alias, or a USING's.
+            named |= {
+                c.name
+                for c in tree.find_all(exp.Column)
+                if grouped or not c.table or c.table in names
+            }
+            named |= {key.name for join in joins for key in join.args.get("using") or []}
         read_columns = [c for c in declared if c in named]
     return {"filters": filters, "order_by": order_by, "limit": limit, "columns": read_columns}
 
@@ -716,7 +731,13 @@ def answer_reads(
         for read in reads:
             alias = read.alias_or_name
             relation_node = exp.Table(this=exp.to_identifier(relation))
-            read.replace(exp.alias_(relation_node, alias, table=True))
+            named = exp.alias_(relation_node, alias, table=True)
+            # The joins the parser hangs on a table, as the first of a parenthesised join, are the
+            # statement's: moved, not copied, for a table among them is read here too.
+            joins = read.args.get("joins")
+            read.set("joins", None)
+            read.replace(named)
+            named.set("joins", joins)
     for column in tree.find_all(exp.Column):
         # A column the statement qualifies by its table's schema or catalog is the table's.
         column.set("db", None)

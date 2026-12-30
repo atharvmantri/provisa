@@ -244,3 +244,59 @@ def test_a_part_is_read_through_the_code_only_where_every_condition_is_sent_exac
     sql, through_code
 ):
     assert qc.reads_part(TABLE, _part(sql)) is through_code
+
+
+# -- the save (REQ-2491): written from its tables, as a Cosmos DB source's is ----------------------
+
+
+def test_qdrant_and_cosmosdb_code_is_written_from_their_tables_never_at_a_save():
+    from provisa.codesource import builtin
+
+    assert builtin.TABLE_WRITTEN_TYPES == {"cosmosdb", "qdrant"}
+    for source_type in builtin.TABLE_WRITTEN_TYPES:
+        assert source_type in builtin.BUILTIN_TYPES
+        assert not builtin.written_at_save(source_type)
+
+
+async def _saved(monkeypatch, source_type: str, host: str, password: str):
+    from types import SimpleNamespace
+
+    from provisa.api import app
+    from provisa.api.admin._code_source_registration import record_code
+    from provisa.codesource import builtin
+    from provisa.federation.engine import build_duckdb_engine
+
+    engine = SimpleNamespace(engine=build_duckdb_engine())
+    monkeypatch.setattr(app, "state", SimpleNamespace(federation_engine=engine))
+    row = {
+        "host": host,
+        "port": 0,
+        "database": "",
+        "username": "",
+        "password_ref": password,
+        "federation_hints": {},
+    }
+    mapping: dict = {}
+    refused = await record_code(
+        "vec",
+        source_type,
+        mapping,
+        None,
+        base_url=None,
+        reached=builtin.reached_of(source_type, row),
+    )
+    assert mapping == {}  # nothing is written or recorded at the save
+    return refused
+
+
+async def test_a_qdrant_save_is_refused_by_name_for_a_host_that_is_no_url(monkeypatch):
+    refused = await _saved(monkeypatch, "qdrant", "qdrant.internal", "")
+    assert refused is not None and not refused.success
+    assert refused.code == "codesource.qdrant_host_not_url"
+    assert await _saved(monkeypatch, "qdrant", "http://qdrant.internal", "plain-key") is None
+
+
+async def test_a_cosmosdb_save_is_not_checked_for_its_code(monkeypatch):
+    """A Cosmos DB source its code cannot be written for (a key given as a value) is saved, and
+    read by its Python reader."""
+    assert await _saved(monkeypatch, "cosmosdb", "https://acct.example", "plain-key") is None

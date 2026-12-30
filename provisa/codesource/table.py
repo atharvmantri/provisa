@@ -72,6 +72,34 @@ def export_of(table: Any) -> str:  # a Table model or a state.tables row
     return _get(table, "table_name")
 
 
+def reads_table(export: Any, table: Any) -> bool:  # an Export; a Table model or a row
+    """Whether ``export`` is the function the registered ``table`` reads: the one bound to its
+    schema and name (REQ-2486, ``@relation``), else the unbound one of its name."""
+    if export.relation is not None:
+        return export.relation == (_get(table, "schema_name"), _get(table, "table_name"))
+    return export.name == export_of(table)
+
+
+def table_export(manifest: Any, table: Any, kinds: tuple[str, ...] = ("table",)) -> Any:
+    """The export of ``manifest`` of one of ``kinds`` that the registered ``table`` reads
+    (:func:`reads_table`); None where none does. Two that read it are refused by name."""
+    found = [e for e in manifest.exports if e.kind in kinds and reads_table(e, table)]
+    if len(found) > 1:
+        raise CodeTableRefused(
+            _get(table, "table_name"),
+            f"its source's code has two functions reading it: {sorted(e.name for e in found)}",
+        )
+    return found[0] if found else None
+
+
+def _no_function(table: Any) -> CodeTableRefused:
+    return CodeTableRefused(
+        _get(table, "table_name"),
+        f"its source's code has no @table function {export_of(table)!r} of schema "
+        f"{_get(table, 'schema_name')!r}",
+    )
+
+
 def supplied_by(manifest: Any, table: Any) -> "SuppliedTags":  # a Manifest; a Table model
     """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s ``@table``
     function names in its metadata (``@table tags=a,b,c``), as its source supplies them: the
@@ -79,12 +107,9 @@ def supplied_by(manifest: Any, table: Any) -> "SuppliedTags":  # a Manifest; a T
     code reads is refused by name."""
     from provisa.core.registration_tags import SuppliedTags
 
-    function = export_of(table)
-    export = next((e for e in manifest.exports if e.name == function and e.kind == "table"), None)
+    export = table_export(manifest, table)
     if export is None:
-        raise CodeTableRefused(
-            _get(table, "table_name"), f"its source's code has no @table function {function!r}"
-        )
+        raise _no_function(table)
     return SuppliedTags(table=export.tags)
 
 
@@ -163,7 +188,6 @@ def check_table(table: Any, manifest: Any = None) -> None:  # a Table model or a
     from provisa.core.parameters import parameter_name
 
     name = _get(table, "table_name")
-    function = export_of(table)
     if _get(table, "query_template"):
         raise CodeTableRefused(name, "a code table is its function; it has no query")
     columns = list(_get(table, "columns") or [])
@@ -179,9 +203,10 @@ def check_table(table: Any, manifest: Any = None) -> None:  # a Table model or a
         raise CodeTableRefused(name, f"the columns {untyped} have no data type")
     if manifest is None:
         return
-    export = next((e for e in manifest.exports if e.name == function), None)
-    if export is None or export.kind != "table":
-        raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
+    export = table_export(manifest, table)
+    if export is None:
+        raise _no_function(table)
+    function = export.name
     declared = {parameter_name(c): c for c in columns if _get(c, "native_filter_type") == QUERY_ARG}
     # REQ-2100: the function's parameters are its inputs' fields.
     wanted = {p.name: p for p in export.parameters}
@@ -290,12 +315,9 @@ async def read_each(
     if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
     prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
-    function = export_of(table)
-    export = next(
-        (e for e in prepared.manifest.exports if e.name == function and e.kind == "table"), None
-    )
+    export = table_export(prepared.manifest, table)
     if export is None:
-        raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
+        raise _no_function(table)
     calls = [call_arguments(table, export, given) for given in argument_sets]
     outputs = _outputs(c for c in table["columns"] if c["native_filter_type"] is None)
     columns = landed_columns(state, table["columns"])
@@ -309,7 +331,11 @@ async def read_each(
         context = landed_context(prepared.manifest, export)
         sent = table_of(
             worker.batches_each(
-                function, calls, schema=schema_text(schema), takes=export.takes, context=context
+                export.name,
+                calls,
+                schema=schema_text(schema),
+                takes=export.takes,
+                context=context,
             ),
             schema,
         )
@@ -361,7 +387,7 @@ def _loaded(
     schema = row_schema(prepared.manifest, export).append(pa.field(loader.KEY, pa.utf8()))
     answered = table_of(
         worker.batches_each(
-            export_of(table),
+            export.name,
             calls,
             schema=schema_text(schema),
             keyed=True,
@@ -389,12 +415,9 @@ async def read_whole(
             name, "it is read under the arguments of each statement: it has no whole table"
         )
     prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
-    function = export_of(table)
-    export = next(
-        (e for e in prepared.manifest.exports if e.name == function and e.kind == "table"), None
-    )
+    export = table_export(prepared.manifest, table)
     if export is None:
-        raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
+        raise _no_function(table)
     outputs = _outputs(registered)
     lands = [(o.name, o.data_type) for o in outputs] if columns is None else columns
     schema = row_schema(prepared.manifest, export)
@@ -403,7 +426,7 @@ async def read_whole(
     def _run() -> CodeRead:
         sent = table_of(
             worker.batches(
-                function,
+                export.name,
                 "table",
                 [],
                 [],

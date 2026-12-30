@@ -2299,8 +2299,10 @@ class ProvisaFlightServer(
                 if tee is not None:
                     res = tee.rows(res)
                 raw_rows = [dict(zip(res.column_names, row, strict=False)) for row in res.rows]
-            except Exception:
-                self._finalize_audit(plan, 500)  # REQ-074/REQ-1386
+            except Exception as exc:
+                from provisa.audit.pipeline import failed_status
+
+                self._finalize_audit(plan, failed_status(exc))  # REQ-074/REQ-1386
                 raise
             finally:
                 if _permits is not None:
@@ -2686,8 +2688,10 @@ class ProvisaFlightServer(
                 return self._license_stream(table, role_id, plan.warnings)  # REQ-1137
             else:
                 raise _flight_error(f"Route {plan.route!r} is not supported for SQL via Flight")
-        except Exception:
-            self._finalize_audit(plan, 500)
+        except Exception as exc:
+            from provisa.audit.pipeline import failed_status
+
+            self._finalize_audit(plan, failed_status(exc))  # REQ-1386: a refusal is a 403
             raise
 
     async def _native_read_in_slot(self, plan, params: list):  # REQ-1905
@@ -2888,6 +2892,8 @@ class ProvisaFlightServer(
                 stream_within_deadline(_pulled_in_temp_session(batch_gen)),
                 plan.warnings,
             )  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        except Exception:
-            self._finalize_audit(plan, 500)
+        except Exception as exc:
+            from provisa.audit.pipeline import failed_status
+
+            self._finalize_audit(plan, failed_status(exc))  # REQ-1386: a refusal is a 403
             raise

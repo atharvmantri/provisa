@@ -63,6 +63,8 @@ import { LiveView } from "./LiveView";
 import { useDrawnPage } from "./useDrawnPage";
 import { LANGUAGE_NAMES } from "./languages";
 import { ImageSourceFields } from "./ImageSourceFields";
+import { RolesField } from "./RolesField";
+import { StepsFields } from "./StepsFields";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
@@ -73,6 +75,7 @@ import {
   resultsFor,
   retyped,
   startValue,
+  withChosen,
 } from "./agentDraft";
 
 export interface AgentFieldChoices {
@@ -84,16 +87,13 @@ export interface AgentFieldChoices {
   roleNodes: readonly RoleNode[];
 }
 
+const same = (id: string) => ({ id, label: id });
+
 interface FieldsProps {
   agent: AgentDefinition;
   onChange: (change: Partial<AgentDefinition>) => void;
   choices: AgentFieldChoices;
 }
-
-const same = (id: string) => ({ id, label: id });
-/** The choices with what is already chosen among them, so nothing chosen is hidden. */
-const withChosen = (choices: string[], chosen: string[]) =>
-  [...new Set([...choices, ...chosen])].map(same);
 
 /** What an agent must have to exist: its name, domain and roles. */
 export function AgentEssentials({
@@ -129,15 +129,12 @@ export function AgentEssentials({
           data-testid="agent-domain"
         />
       </FormField>
-      <FormField size="medium" hint={t("agents.rolesHint")}>
-        <MultiSelect
-          label={t("agents.roles")}
-          required
-          options={withChosen(choices.roles, agent.roles)}
-          value={agent.roles}
-          onChange={(roles) => onChange({ roles })}
-        />
-      </FormField>
+      <RolesField
+        value={agent.roles}
+        onChange={(roles) => onChange({ roles })}
+        choices={choices.roles}
+        roles={choices.roleNodes}
+      />
     </>
   );
 }
@@ -216,6 +213,16 @@ function DefinitionFields(props: FieldsProps) {
           value={agent.suggestedQuestions.join("\n")}
           onChange={(e) => onChange({ suggestedQuestions: e.currentTarget.value.split("\n") })}
           data-testid="agent-suggested-questions"
+        />
+      </FormField>
+      <FormField size="long" help={t("agents.sitesHelp")} docs="embedded-agents/">
+        <Textarea
+          label={t("agents.sites")}
+          autosize
+          minRows={2}
+          value={agent.sites.join("\n")}
+          onChange={(e) => onChange({ sites: e.currentTarget.value.split("\n") })}
+          data-testid="agent-sites"
         />
       </FormField>
     </>
@@ -963,6 +970,9 @@ export function AgentFields(props: FieldsProps) {
     <>
       <FormSection id="command">
         <DefinitionFields {...props} />
+      </FormSection>
+      <FormSection id="steps">
+        <StepsFields agent={props.agent} onChange={props.onChange} />
       </FormSection>
       <FormSection id="instructions">
         <InstructionFields {...props} />

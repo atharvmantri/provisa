@@ -217,6 +217,9 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "favorites",
         # REQ-2465: each person's own values for the settings of this environment's agents.
         "agent_setting_values",
+        # REQ-2471: what each person approved this environment's agents to do, and what they did.
+        "agent_approvals",
+        "agent_own_actions",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",
@@ -283,6 +286,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "object_versions",
         # REQ-1914: the workers reading this environment's model.
         "source_watchers",
+        # REQ-231: the writes made in this environment, as its own workers find them.
+        "table_write_marks",
         # REQ-1914: what this environment's engine catalogs were made of.
         "engine_attaches",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.

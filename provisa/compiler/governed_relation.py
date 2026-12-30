@@ -49,6 +49,53 @@ OWN_IDENTIFIER = trusted_mark("provisa_own")
 #: hold: what a source answers it with is its own relation, so a CTE or a temporary table the role
 #: gives that name is refused (``sql_rewrite.refuse_ungoverned_reads``, REQ-039).
 RULE_NAME = trusted_mark("provisa_rule_name")  # REQ-039: keyed
+#: The mark on each query of a rule governance applies: what it reads is read as it is now, whatever
+#: time the statement reads its own relations at (REQ-1893).
+READ_NOW = trusted_mark("provisa_read_now")  # REQ-039: keyed
+#: The mark on the whole condition of a rule governance applies, so what the rule compares a
+#: relation's values with is read from the tree, with no query in it as well (REQ-1893, REQ-2401).
+RULE_CONDITION = trusted_mark("provisa_rule_condition")  # REQ-039: keyed
+#: The mark on a rule's query whose views were replaced by their definitions: the ids of the
+#: registered tables it reads through them, and the views' own. A definition names a table by its
+#: catalog-physical name, which the reader's names need not hold (REQ-1366).
+READS_THROUGH_VIEWS = trusted_mark("provisa_reads_through_views")  # REQ-039: keyed
+
+
+def mark_read_now(rule: exp.Expr) -> exp.Expr:  # REQ-1893
+    """``rule``, an expression governance puts into a statement, with each query in it marked
+    (:data:`READ_NOW`), in place. The query is marked, not the tables it reads: lowering names a
+    table anew and a view is replaced by its definition, both inside the query. The condition
+    itself is marked too (:data:`RULE_CONDITION`)."""
+    for query in rule.find_all(exp.Query):
+        query.meta[READ_NOW] = True
+    rule.meta[RULE_CONDITION] = True
+    return rule
+
+
+def rule_conditions(tree: exp.Expr) -> list[exp.Expr]:  # REQ-1893, REQ-2401
+    """Each condition of a rule governance applied in ``tree`` (:func:`mark_read_now`)."""
+    return [node for node in tree.walk() if node.meta.get(RULE_CONDITION)]
+
+
+def rule_queries(tree: exp.Expr) -> list[exp.Query]:  # REQ-1893
+    """Each query of a rule governance applied in ``tree`` (:func:`mark_read_now`), the outermost
+    of each only."""
+    return [
+        q for q in tree.find_all(exp.Query) if q.meta.get(READ_NOW) and not _within_rule(q.parent)
+    ]
+
+
+def reads_now(table: exp.Expr) -> bool:  # REQ-1893
+    """Whether ``table`` is read by a rule governance applies (:func:`mark_read_now`)."""
+    return _within_rule(table)
+
+
+def _within_rule(node: exp.Expr | None) -> bool:
+    while node is not None:
+        if node.meta.get(READ_NOW):
+            return True
+        node = node.parent
+    return False
 
 
 def mark_own_names(tree: exp.Expr) -> None:

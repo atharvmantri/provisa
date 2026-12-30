@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 from graphql import get_named_type, is_list_type, parse
 
-from provisa.api.http_graphql import _Binding
+from provisa.api.http_graphql import Binding
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.params import recorded_uses
 from provisa.compiler.sql_gen import compile_query
@@ -138,11 +138,11 @@ def test_a_kept_plan_holds_no_constant_of_another_value(env, column, op, many, f
 
 def _bound(
     ctx: Any, query: str, variables: dict[str, Any], *, as_sent: bool = False
-) -> tuple[list[Any], _Binding]:
+) -> tuple[list[Any], Binding]:
     """What the adapter binds of a read on PostgreSQL, or, ``as_sent``, on a SQLite file."""
     compiled = compile_query(parse(query), ctx, variables)
     request = SimpleNamespace(query=query, variables=variables)
-    return compiled, _Binding.of(request, ctx, compiled, as_sent=as_sent)
+    return compiled, Binding.of(request, ctx, compiled, as_sent=as_sent)
 
 
 def test_a_default_read_and_bound_is_not_another_texts(env):

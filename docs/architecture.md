@@ -634,24 +634,46 @@ The vendor field accepts any `aisuite`-compatible vendor (`anthropic`, `openai`,
 
 ### Reading an unstructured PDF
 
-A PDF with bookmarks, heading numbers that run in sequence, or headings set clearly apart from the body text is read by the reference library's rules alone. A PDF with none of these is read by position, and its sections are guesses. For such a PDF the org's model can decide how the document is read.
+This section covers plain text (`.txt`) documents as well as PDFs.
 
-The model is shown a sample of the document's lines, each with its style (size, bold, italic, font, numbering) and position, and the reading rules. It answers with the PDF's reading profile:
+A PDF with bookmarks, heading numbers that run in sequence, or headings set clearly apart from the body text is read by the reference library's rules alone. Plain text is read by the same rules, with the cues it can carry: a short line standing alone, all capitals, a line underlined by a row of `=` or `-`, a line ending in a colon over an indented block, and blank lines between blocks. A document with none of these is read by position, and its sections are guesses. For such a document the org's model can decide how it is read.
 
-- the pages its table of contents runs over, or none;
-- the pages its index runs over, or none;
-- the style that marks each heading level, for example level 1 bold, 14 pt, all capitals, and level 2 numbered 1.2, bold.
+The model is shown a sample of the document's lines and the reading rules, and answers with the document's reading profile:
 
-The rules then apply that profile to every line. The table of contents and the index are left out of the sections and passages, as they are in any other document. A profile that does not fit the document is not used, and the rules read the PDF alone: one whose table of contents or index runs past the last page, whose table of contents and index overlap, whose heading level is the body text's style, or that leaves out every page.
+- where its table of contents runs, or none;
+- where its index runs, or none;
+- what marks each heading level.
 
-The profile is kept with the document by its content, so an unchanged file is never sent again and its sections stay the same across rescans. A steward may correct the profile. The correction is checked the same way and replaces the model's profile until the file changes.
+A PDF and plain text differ in how the profile places these:
+
+| | PDF | Plain text |
+|---|---|---|
+| Each sampled line carries | its page, text, style (size, bold, italic, font, capitals), heading number, and whether it stands alone | its line number, text, cues, word count, whether it opens a block, and heading number |
+| Table of contents and index are placed by | page | line |
+| A heading level is marked by | size, bold, italic, all capitals, heading number, font | all capitals, heading number, underline (`=` or `-`), standing alone, a colon over an indented block, most words |
+
+For example, a PDF's level 1 may be bold, 14 pt, all capitals, and its level 2 numbered 1.2, bold. A plain text's level 1 may be all capitals underlined by `=`, and its level 2 numbered 1.2.
+
+The rules then apply that profile to every line. The table of contents and the index are left out of the sections and passages, as they are in any other document. A profile that does not fit the document is not used, and the rules read the document alone. A profile does not fit when:
+
+- a heading level names a cue the format does not carry, such as a font size in plain text;
+- it places its table of contents or index by page in plain text, or by line in a PDF;
+- its table of contents or index runs past the document's end;
+- its table of contents and index overlap;
+- it names no table of contents, no index and no heading level;
+- it leaves out every page or line;
+- a heading level has the body text's style, with no heading number to tell it apart;
+- no line of the document has a heading level's style;
+- it makes more than a third of the body's lines headings.
+
+The profile is kept with the document by its content, so an unchanged file is never sent again and its sections stay the same across rescans. A steward may correct the profile on the document's detail panel: a PDF's correction gives pages and type styles, a plain text's gives lines and text cues. The correction is checked the same way and replaces the model's profile until the file changes.
 
 Two settings on **Admin → AI Models** turn it on:
 
 - a model for `library_pdf_structure`, which has no default;
 - **Read the structure of unstructured PDFs and plain text with this model** (`library.pdf_structure_by_model` in `PUT /admin/ai-models`), off by default.
 
-The model is asked only about a PDF the rules find no structure in, and only while both are set. Otherwise the rules read the document alone.
+The model is asked only about a PDF or plain text the rules find no structure in, and only while both are set. Otherwise the rules read the document alone. Every other format is read by the rules alone. A named model whose vendor has no key fails the document's indexing with the reason, and so does a failed model call: the rules do not read it instead.
 
 ## Per-Org Encrypted Secrets
 
@@ -706,7 +728,7 @@ Four background loops start during app lifespan (`api/app.py`):
 | --------- | ---------- | --------- |
 | MV refresh loop | 30 s | Polls `get_due_for_refresh()`, executes CTAS or DELETE+INSERT on stale MVs |
 | Hot replication evaluation | `replication.hot_interval` | Promotes a table whose statement count passed its threshold and requests its replica; demotes one that fell below half. Runs in the one process holding the scheduler lock |
-| Hot table loader | Configurable | Loads small reference tables into in-memory cache for sub-millisecond access |
+| Hot table refresh | `hot_tables.refresh_interval` | Reads each table held in memory again from its source, and drops any it cannot read. Runs in every worker, over that worker's own rows |
 | API source poller | Per-source interval | Re-fetches and re-caches remote REST/GraphQL/gRPC sources |
 
 ### Hot Tables and Replicated-When-Busy Tables
@@ -718,6 +740,12 @@ Four background loops start during app lifespan (`api/app.py`):
 | Cold | Remote source | Default | 50–500 ms |
 
 A table lives in at most one of the two: a table the hot tier manages is not replicated for being busy.
+
+A small table the engine reads is answered from memory by default. The first statement the engine runs over a table with no more than `hot_tables.auto_threshold` rows (1,000 by default), or over a relationship's target table that small, for example joined to a table of another source, loads it whole into the memory of the worker that served the read. Later statements the engine runs there are answered from those rows. A statement that goes straight to its own source loads nothing, and reads the current rows from that source even while the table is in memory.
+
+- **A write through Provisa** shows in the next read on every worker. The write changes a mark kept for the table in the shared Redis, or in the control plane when the deployment has no shared Redis or the platform has several regions. A worker checks the mark before it answers from memory, and reads the source when the mark has changed. The check is one round trip to that store for each statement answered from a table held in memory.
+- **A change made at the source outside Provisa** shows after the refresh interval, `hot_tables.refresh_interval` (the default materialized view lifetime, 300 seconds, when unset).
+- **To turn it off for one table**, set `hot: false` on the table in the config file. `hot: true` loads the table when the server starts and answers every read of it from memory. No table is held past `hot_tables.max_rows` (the size limit above when unset) or `hot_tables.max_bytes`.
 
 ## Metadata Import (Hasura v2 / DDN)
 

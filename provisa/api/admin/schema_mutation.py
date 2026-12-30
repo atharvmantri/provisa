@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.rebuild_trace import passes_on
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -69,10 +70,11 @@ from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
-from provisa.security.rights import ALL_DOMAINS
+from provisa.security.rights import ALL_DOMAINS, TAG_CURATING_RIGHTS, tag_right
 from provisa.api.admin._logs_source import logs_notes
-from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+from provisa.api.admin._metric_compile import MetricCheck, metric_refusal, table_save_reads
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
 from provisa.compiler.metric_expand import MetricNotCompiled
@@ -156,6 +158,7 @@ from provisa.api.admin._landing_ttl import (  # REQ-1907, REQ-826
 )
 from provisa.api.admin._table_ops import _build_columns_for_input, column_field_refusal
 from provisa.api.admin._query_api_registration import (  # REQ-2138
+    follow_source_edit,
     refresh_sparql_api_source,
     sparql_source_refusal,
 )
@@ -598,7 +601,7 @@ async def _change_product_status(
     require_capability(info, "data_product_rw")
     identity = getattr(info.context["request"].state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    by = None if user_id is None or user_id == "anonymous" else str(user_id)
+    by = None if user_id is None or is_unsecured_user(user_id) else str(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         conn = cast("Connection", conn)
@@ -635,7 +638,7 @@ def _writer_id(info: StrawberryInfo) -> str | None:
     from provisa.api.admin.capabilities import _identity_from_info
 
     user_id = getattr(_identity_from_info(info), "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _owner_refusal(refused: Any, kind: str, object_id: str) -> MutationResult:
@@ -2076,22 +2079,6 @@ def _assignment_target_problem(model) -> "MutationResult | None":  # REQ-1377
     return None
 
 
-#: REQ-1634, REQ-2145, REQ-2208: the right that edits each object curated outside the table
-#: registry, so the one who may change it tags it: a data product, a glossary term, a library
-#: document and its sections, a row rule and a role.
-_CURATING_RIGHT = {
-    "product": "data_product_rw",
-    "term": "glossary_rw",
-    "document": "glossary_rw",
-    "section": "glossary_rw",
-    "rls_rule": "masking_config",
-    "role": "user_management",
-    "agent": "agent_rw",  # REQ-2465
-    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
-    "domain": "org_settings",
-}
-
-
 def _require_tag_editor(info: StrawberryInfo, object_type: str | None = None) -> None:  # REQ-1944
     """The surface gate for tag definitions and assignments: a table editor, or a holder of
     sensitive_data (whose reach the per-tag checks then narrow); for an assignment on a data
@@ -2099,8 +2086,8 @@ def _require_tag_editor(info: StrawberryInfo, object_type: str | None = None) ->
     it. Admits the caller to ask; what the edit then needs is decided once the tag is known."""
     from provisa.api.admin.capabilities import has_capability
 
-    if object_type in _CURATING_RIGHT:
-        require_capability(info, _CURATING_RIGHT[object_type])
+    if object_type in TAG_CURATING_RIGHTS:
+        require_capability(info, TAG_CURATING_RIGHTS[object_type])
         return
     if not has_capability(info, SENSITIVE_DATA):
         require_capability(info, "table_registration")
@@ -2594,7 +2581,7 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
             success=False, message=str(exc), code=exc.code, params={"tag": model.tag_id}
         )
     known = [e["name"] for e in await entity_store.list_entities(conn)]
-    # REQ-2282 (amended 2026-12-02): a scan may be narrowed to a built-in text entity.
+    # REQ-2282 (amended 2026-12-02): a scan may be narrowed to a type of name found in text.
     known.extend(t.entity for t in builtin_text_types)
     known.extend(
         r.name
@@ -3484,7 +3471,9 @@ async def _set_table_withdrawn(
 
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
-    is written from it (Trino, Elasticsearch); None for another."""
+    is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, checked at
+    its save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -3493,6 +3482,7 @@ def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reac
         "database": input.database,
         "username": input.username,
         "password_ref": password_ref,
+        "federation_hints": _federation_hints_from_input(input),
     }
     return reached_of(input.type, row)
 
@@ -4458,6 +4448,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _code_refusal is not None:
                 return _code_refusal
+            _hints = _federation_hints_from_input(input)
+            _kept = {name: existing[name] for name in source_repo.KEPT_ON_FORM_EDIT}
+            if input.type == "neo4j":  # REQ-295: the address the form shows is the one it saves
+                from provisa.neo4j.persist import edited_address
+
+                _kept["base_url"], _hints = edited_address(existing, input.host, input.port, _hints)
             model = SourceModel(
                 id=input.id,
                 type=SourceTypeEnum(input.type),
@@ -4469,7 +4465,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 path=input.path,
                 description=input.description,
                 mapping=_stored_mapping,
-                federation_hints=_federation_hints_from_input(input),
+                federation_hints=_hints,
                 change_signal=input.change_signal,
                 load_protected=input.load_protected,  # REQ-1141
                 off_peak_window=input.off_peak_window,  # REQ-1141
@@ -4486,7 +4482,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 cdc=await stored_cdc(info, input),  # REQ-1951
                 # REQ-1919: the settings the form does not carry are kept as the store holds them;
                 # writing a default over one would change it without anyone choosing to.
-                **{name: existing[name] for name in source_repo.KEPT_ON_FORM_EDIT},
+                **_kept,
             )
             if carried(input.gql_naming_convention):
                 model.gql_naming_convention = stored_convention(input.gql_naming_convention)
@@ -4511,12 +4507,25 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         async def _save() -> MutationResult:
             """Store the source, and have this worker and the engine follow it."""
             from provisa.core import config_stamp
+            from provisa.quickbooks.settings import InvalidQuickBooksSource
 
             async with pool.acquire() as conn:
-                await source_repo.upsert(cast("Connection", conn), model)
-                if input.allowed_domains is not None:
-                    await source_repo.update_values(
-                        conn, input.id, {"allowed_domains": input.allowed_domains}
+                try:
+                    # One transaction: a source is never stored at one address with its tables
+                    # still read, and its login sent, at another.
+                    async with conn.transaction():
+                        await source_repo.upsert(cast("Connection", conn), model)
+                        if input.allowed_domains is not None:
+                            await source_repo.update_values(
+                                conn, input.id, {"allowed_domains": input.allowed_domains}
+                            )
+                        await follow_source_edit(cast("Connection", conn), model)
+                except InvalidQuickBooksSource as invalid:  # REQ-2197: nothing was stored
+                    return MutationResult(
+                        success=False,
+                        message=str(invalid),
+                        code="quickbooks.source_invalid",
+                        params={"source": input.id},
                     )
                 _stored_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
 
@@ -5347,9 +5356,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 assert model.term_id is not None
                 await _require_term_tagger(info, cast("Connection", conn), model.term_id)
             if tag_row is None:
-                require_capability(
-                    info, _CURATING_RIGHT.get(model.object_type, "table_registration")
-                )
+                require_capability(info, tag_right(model.object_type))
             else:
                 # REQ-1943: removing a sensitive tag from a column stops it being sensitive.
                 await _require_tag_assignment_right(
@@ -5563,6 +5570,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def register_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
+        """Register a source's table, or create a view (viewSql), with any computed columns
+        (computedColumns)."""
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
         _no_domain = table_domain_refusal(
             input.domain_id, input.table_name, input.alias, input.columns
@@ -5748,8 +5757,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     async def update_table(
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-016, REQ-020, REQ-155, REQ-156
-        """Update an existing table's alias, description, and column metadata. A setting left out
-        is kept as stored; null, or an empty list, clears it."""
+        """Update an existing table or view: its alias, description, column metadata, computed
+        columns (computedColumns: add, change or remove one) and a view's SQL (viewSql). A setting
+        left out is kept as stored; null, or an empty list, clears it."""
         from provisa.api.admin._hiding_guard import (
             governance_sets,
             refuse_governance_sets,
@@ -5869,7 +5879,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)
                 async with _conn.transaction():
-                    _compiled = await MetricCheck.begin(_conn)  # REQ-2438
+                    # REQ-2438: the metrics that read the table, by its names before and after.
+                    _compiled = await MetricCheck.begin(
+                        _conn,
+                        await table_save_reads(
+                            _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                        ),
+                    )
                     from provisa.api.admin.domain_guard import (
                         require_current_domain,
                         require_move_rules,
@@ -6036,6 +6052,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model.row_materialize,
                             model.replicate,
                             model.load_protected,
+                            model.freshness_gate,
                         ),
                     )
                     if _ttl_refusal is not None:
@@ -6169,6 +6186,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=str(_shape),
                                 code=_shape.code,
                                 params=dict(_shape.params),
+                            )
+                        )
+                    except ViewCallsAgent as _calls:
+                        # REQ-2478: a view calls no agent; refused at save, naming both.
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False,
+                                message=str(_calls),
+                                code=_calls.code,
+                                params=dict(_calls.params),
                             )
                         )
                     except table_repo.ViewLoopRefused as _loop:
@@ -7455,6 +7482,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.row_materialize,
                     registered_tables.c.replicate,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             _t_row = _t.fetchone()
@@ -7471,6 +7499,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         _t_row.row_materialize,
                         _t_row.replicate,
                         _t_row.load_protected,
+                        _t_row.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -7649,6 +7678,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     registered_tables.c.materialize,
                     registered_tables.c.row_materialize,
                     registered_tables.c.load_protected,
+                    registered_tables.c.freshness_gate,
                 ).where(registered_tables.c.id == table_id)
             )
             row = _row.fetchone()
@@ -7672,6 +7702,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     row.row_materialize,
                     replicate,
                     row.load_protected,
+                    row.freshness_gate,
                 ),
             )
             if _refusal is not None:
@@ -8424,6 +8455,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 # Enabling a SQL trigger sets it running as its role, so it is the same act
                 # as saving one. Disabling one runs nothing and needs no role.
                 require_trigger_role(info.context["request"], held["role"])
+            if enabled and held["kind"] == "agent":
+                # Enabling an agent trigger sets it acting as its person: the same act as saving
+                # one, on a table their role reads (REQ-2471, review 5).
+                refused = _ops.agent_trigger_table_refusal(info.context["request"], held)
+                if refused is not None:
+                    return refused
             await trigger_repo.set_enabled(conn, task_id, enabled)
         await _ops.reschedule_org_triggers()
 
@@ -8470,9 +8507,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Create a trigger -- on a cron schedule, or (REQ-2054) on a table's change or event --
-        running a webhook, a SQL statement or a command, and register it live (REQ-1003/1004)."""
+        running a webhook, a SQL statement or a command, or starting an agent for the caller
+        (REQ-2471), and register it live (REQ-1003/1004)."""
         require_capability(info, "query_development")  # REQ-1327: a trigger runs a statement
         return await _ops.create_scheduled_task_op(
             info.context["request"],
@@ -8487,6 +8526,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
         )
 
     @strawberry.mutation
@@ -8504,6 +8544,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Give one of the org's triggers a new definition -- checked as a new one is -- and
         register it live; whether it is enabled stays as it was."""
@@ -8521,6 +8562,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
             replace=True,
         )
 

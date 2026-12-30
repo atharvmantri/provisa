@@ -12,14 +12,16 @@
 // agent's answer and for a source a data widget reads itself.
 
 import { useState } from "react";
-import { Group, SegmentedControl, Stack, Text } from "@mantine/core";
+import { createPortal } from "react-dom";
+import { SegmentedControl, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { AgentResultValue } from "../../hooks/useMcpChat";
 import { AnswerChart } from "../../pages/nl/AnswerChart";
 import { ChartPickers } from "../../pages/nl/ChartPickers";
 import { ResultTable } from "../../pages/nl/ResultTable";
-import { chartColumns, chartShape, opensAsChart, type ChartShape } from "../../pages/nl/answer";
+import { chartColumns, chartShape, opensAsChart } from "../../pages/nl/answer";
 import { TOP_LIMIT } from "../../pages/nl/bars";
+import type { ChartChoice } from "./pageValues";
 import "../../pages/nl/nl.css";
 
 export type RowsResult = Extract<AgentResultValue, { type: "rows" }>;
@@ -39,11 +41,31 @@ export function PartOfRows({ result }: { result: AgentResultValue }) {
 
 /** Rows as a chart. `tableSwitch`: the reader has a table of them too, which is what rows a chart
  *  does not suit open as; without it they are a chart wherever one can be drawn. */
-export function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSwitch: boolean }) {
+export function RowsChart({
+  result,
+  tableSwitch,
+  controls,
+  kept = { view: null, shape: null },
+  onChoose,
+}: {
+  result: RowsResult;
+  tableSwitch: boolean;
+  /** Where its card's heading row holds controls, which the switch is drawn in; null only until the
+   *  card is first in the page. */
+  controls: HTMLElement | null;
+  /** What the reader chose when they last saw it. */
+  kept?: ChartChoice;
+  onChoose?: (choice: ChartChoice) => void;
+}) {
   const { t } = useTranslation();
-  const [chosen, setChosen] = useState<ChartShape | null>(null);
-  // The reader's choice is of these columns: other ones open as they suit.
-  const [view, setView] = useState<{ of: string; as: "chart" | "table" } | null>(null);
+  // The view chosen is of these columns: other ones open as they suit.
+  const [choice, setChoice] = useState(kept);
+  const { shape: chosen, view } = choice;
+  const choose = (change: Partial<ChartChoice>) => {
+    const next = { ...choice, ...change };
+    setChoice(next);
+    onChoose?.(next);
+  };
   const rows = { columns: result.columns, rows: result.value };
   const columns = chartColumns(rows);
   const of = result.columns.join("\n");
@@ -63,38 +85,43 @@ export function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSw
     columns.measures.includes(chosen.measure) &&
     columns.categories.includes(chosen.category);
   const shape = columns === null ? null : holds ? chosen : chartShape(columns);
-  const switched = tableSwitch && rows.rows.length > 0;
+  // Offered only where there is a chart to switch to.
+  const switched = tableSwitch && columns !== null && rows.rows.length > 0;
   return (
     <Stack gap="sm">
-      {(switched || columns === null) && (
-        <Group gap="xs" justify="flex-end">
-          {columns === null && rows.rows.length > 0 && (
-            <Text size="xs" c="dimmed" data-testid="agent-no-chart">
-              {t("nlPage.chartNeeds")}
-            </Text>
-          )}
-          {switched && (
-            <SegmentedControl
-              size="xs"
-              aria-label={t("nlPage.answerView")}
-              value={as}
-              onChange={(v) => setView({ of, as: v as "chart" | "table" })}
-              data={[
-                { value: "chart", label: t("nlPage.chart"), disabled: columns === null },
-                { value: "table", label: t("nlPage.table") },
-              ]}
-              data-testid="agent-answer-view"
-            />
-          )}
-        </Group>
-      )}
+      {switched &&
+        controls !== null &&
+        createPortal(
+          <SegmentedControl
+            ms="auto"
+            size="xs"
+            aria-label={t("nlPage.answerView")}
+            value={as}
+            onChange={(v) => choose({ view: { of, as: v as "chart" | "table" } })}
+            data={[
+              { value: "chart", label: t("nlPage.chart") },
+              { value: "table", label: t("nlPage.table") },
+            ]}
+            data-testid="agent-answer-view"
+          />,
+          controls,
+        )}
       {as === "chart" && columns !== null && shape !== null ? (
         <>
-          <ChartPickers columns={columns} shape={shape} onChange={setChosen} />
+          <ChartPickers
+            columns={columns}
+            shape={shape}
+            onChange={(next) => choose({ shape: next })}
+          />
           <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
         </>
       ) : (
-        <ResultTable result={rows} />
+        <ResultTable
+          result={rows}
+          madeBy={result.made_by}
+          kept={choice.table}
+          onChoose={(table) => choose({ table })}
+        />
       )}
       <PartOfRows result={result} />
     </Stack>

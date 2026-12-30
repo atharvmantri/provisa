@@ -40,13 +40,18 @@ function whole(view: EditorView) {
   return { from: 0, to: doc.length, text: doc.toString() };
 }
 
-/** Under the end of what was asked about, while it is drawn; under the editor itself while that
- *  spot is scrolled out of the editor's drawn range (coordsAtPos answers null there). */
+/** Under the end of what was asked about, while it is in view; at the edge of the editor's view it
+ *  is scrolled past while it is not. CodeMirror draws text well past its view, so it gives a place
+ *  for a spot nobody sees; for one it has not drawn, none, and the box goes under the editor. */
 function selectionAnchor(view: EditorView, pos: number): InlineAnchor {
   return {
     rect: () => {
       if (!view.dom.isConnected) return null;
-      return view.coordsAtPos(pos) ?? view.dom.getBoundingClientRect();
+      const seen = view.scrollDOM.getBoundingClientRect();
+      const at = view.coordsAtPos(pos);
+      if (at === null) return seen;
+      const inView = (y: number) => Math.min(Math.max(y, seen.top), seen.bottom);
+      return { left: at.left, top: inView(at.top), bottom: inView(at.bottom) };
     },
   };
 }

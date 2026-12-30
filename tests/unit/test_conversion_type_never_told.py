@@ -27,6 +27,7 @@ import pytest
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import told
+from provisa.transpiler.bind_style import BoundStatement
 from tests.embedded_pg import own_database
 from tests.unit.test_duckdb_conversion_error_words import (  # noqa: F401  # fixtures
     _HELD,
@@ -248,7 +249,7 @@ def raising(monkeypatch):
     raised where DuckDB's own would be, under the driver's telling of it."""
 
     def made(engine: str) -> None:
-        def write(self: DuckDBDriver, args: tuple) -> None:
+        def write(self: DuckDBDriver, statement: BoundStatement, args: tuple) -> None:
             with self._opened_to_write() as conn:
                 (note,) = conn.execute(
                     "SELECT note FROM public.people WHERE note IS NOT NULL"

@@ -178,11 +178,11 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
         .catch((e) => setProblem(e instanceof Error ? e.message : String(e))),
     [entity.name],
   );
+  // A refresh may be the first to build the records the views read.
+  const refreshed = entity.scan.built_at;
   useEffect(() => {
     void load();
-  }, [load]);
-  // The view reads the entity's hub, which its first refresh builds.
-  const built = entity.scan.built_at !== null;
+  }, [load, refreshed]);
   return (
     <PanelSection
       title={t("entitiesPage.goldenTitle")}
@@ -196,7 +196,7 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
       )}
       {golden !== null && golden.views.length === 0 && golden.hidden_count === 0 && (
         <Text c="dimmed" fz="sm" data-testid="entity-golden-empty">
-          {t(built ? "entitiesPage.goldenNone" : "entitiesPage.goldenNotBuilt")}
+          {t(golden.built ? "entitiesPage.goldenNone" : "entitiesPage.goldenNotBuilt")}
         </Text>
       )}
       {golden !== null && golden.views.length > 0 && (
@@ -238,7 +238,7 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
           {t("entitiesPage.hiddenSources", { count: golden.hidden_count })}
         </Text>
       )}
-      {golden !== null && built && (
+      {golden !== null && golden.built && (
         <AdoptGoldenRecords entity={entity.name} domains={golden.domains} onAdopted={load} />
       )}
     </PanelSection>

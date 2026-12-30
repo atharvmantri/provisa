@@ -48,6 +48,7 @@ from provisa.security.rights import (
     writes_table,
 )
 from provisa.compiler.type_map import GraphQLFloat, registered_graphql_type
+from provisa.compiler.stated_edges import junction_read
 from provisa.compiler.sql_types import (
     is_integer_type,
     is_json_type,
@@ -74,8 +75,9 @@ def _lookup_column_type(
 ) -> str:
     """Look up a column's the engine data type.
 
-    Checks compile-time column_types first; falls back to schema_service
-    live the engine query when catalog/schema/table are provided.
+    Checks compile-time column_types first, then the table's computed columns (REQ-2378), whose
+    type is their expression's; falls back to schema_service live the engine query when
+    catalog/schema/table are provided.
     """
     from provisa.compiler.schema_gen import SchemaInput
 
@@ -84,6 +86,17 @@ def _lookup_column_type(
     for meta in col_metas:
         if meta.column_name == column_name:
             return meta.data_type
+    row = next(t for t in si.tables if t["id"] == table_id)
+    computed = row.get("computed_columns") or []
+    if any(c["name"] == column_name for c in computed):
+        from provisa.compiler.computed_expand import types_of
+
+        # The model alone tells it: no engine's catalog holds a computed column, and a source an
+        # engine reads only landed (a GraphQL API on Trino) has no catalog there to ask. An
+        # expression whose inputs do not tell its type (type_of is None) is compared as text, as
+        # any column of no known type is.
+        stored = [{"column_name": m.column_name, "data_type": m.data_type} for m in col_metas]
+        return types_of(row["table_name"], computed, stored)[column_name] or "varchar"
     if catalog and schema and table:
         from provisa.compiler import schema_service
 
@@ -515,7 +528,7 @@ def _register_relationship_joins(
             continue
         # REQ-1586: a junction-backed edge is only traversable when the junction table is visible;
         # without it there is no join path at all, so the edge is not registered.
-        if rel.get("via_table_id") and rel["via_table_id"] not in table_lookup:
+        if not junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue
 
         src_info = table_lookup[src_id]
@@ -1033,7 +1046,10 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.nested_columns = _nested_columns(si, physical_map)
     ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
-    ctx.read_columns = _columns_of_subtypes(si, physical_map, lambda s: s.base == "text")
+    # Money too: an engine may hold it in its source's text form (transpiler.pg_money).
+    ctx.read_columns = _columns_of_subtypes(
+        si, physical_map, lambda s: s.base == "text" or s.semantics == "money"
+    )
     ctx.instant_columns = _instant_columns(si, physical_map)
 
     _register_relationship_joins(si, ctx, table_lookup, physical_map, marked)
@@ -1172,7 +1188,7 @@ def _register_left_out_fields(  # REQ-2426
         if src_id not in table_lookup or rel.get("target_function_name"):
             continue
         via_id = rel.get("via_table_id")
-        if tgt_id in table_lookup and (not via_id or via_id in table_lookup):
+        if tgt_id in table_lookup and junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue  # followed: _register_relationship_joins registered it
         if tgt_id not in rows or (via_id and via_id not in rows):
             continue  # an end outside the registry: no table it could reach

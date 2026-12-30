@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin._platform_guard import _require_right, is_unsecured_user
 from provisa.api.admin.column_rules_router import rebuild_if, term_ref_ruled
 from provisa.api.admin.entities_router import _is_steward as _is_entity_steward
 from provisa.api.admin.entities_router import _servable as _entity_model_servable
@@ -37,9 +37,12 @@ from provisa.api.admin.entities_router import _unservable as _entity_model_unser
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.core import relationship_consistency
+from provisa.core.glossary import NARROWING_EDGE_TYPES, TERM_EDGE_MEANINGS
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import metric as metric_repo
 from provisa.entities.groundings import entity_of_term
+from provisa.entities.store import get_entity
+from provisa.entities.text.builtin import definition_generated
 from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
@@ -164,7 +167,7 @@ def _caller_id(request: Request) -> str | None:
     """The acting user id, or ``None`` when no authenticated identity resolved (dev / no-auth)."""
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _view_scope(request: Request, selected: "list[str] | None") -> frozenset[str] | None:
@@ -435,6 +438,11 @@ async def get_term(request: Request, term_id: int) -> dict:
         # REQ-2281 (amended 2026-12-01): the entity the term is (Open entity), and whether the
         # caller may make it one (Make an entity: table registration in the Entities domain).
         term["entity"] = await entity_of_term(_conn, term_id)
+        # REQ-2282 (amended 2026-12-27): its definition is the one generated for the names found in
+        # text it was made for, until a steward edits it.
+        term["definition_generated"] = term["entity"] is not None and definition_generated(
+            await get_entity(_conn, term["entity"])
+        )
         term["can_make_entity"] = _is_entity_steward(request)
         metrics = await metric_repo.list_all(_conn)
         # REQ-1387 (amended 2026-12-19): the metrics grounding the term, read for their rights.
@@ -903,6 +911,11 @@ def relationship_prompt(terms: list[dict], already: list[dict] | None = None) ->
             )
             + "\n\n"
         )
+    other_types = ", ".join(
+        f"{name} ({meaning})"
+        for name, meaning in TERM_EDGE_MEANINGS.items()
+        if name not in (*NARROWING_EDGE_TYPES, "RELATED_TO")
+    )
     term_lines = "\n".join(
         f"- {t['name']} [{_term_role(t)}]" + (f": {t['definition']}" if t["definition"] else "")
         for t in terms
@@ -914,17 +927,13 @@ def relationship_prompt(terms: list[dict], already: list[dict] | None = None) ->
         "relationships.\n\n"
         "Grounding types. These connect a term to data, so prefer them wherever one fits. "
         "Apply each test with the from term as X and the to term as Y:\n"
-        "- KIND_OF: every X is a Y.\n"
-        "- PART_OF: a Y has an X. A property that describes a concept is PART_OF that concept "
+        f"- KIND_OF: {TERM_EDGE_MEANINGS['KIND_OF']}.\n"
+        f"- PART_OF: {TERM_EDGE_MEANINGS['PART_OF']}. A property that describes a concept is PART_OF that concept "
         "(shift start PART_OF shift coverage), never RELATED_TO it.\n"
-        "- VALID_VALUE_OF: X is one of Y's allowed values.\n\n"
-        "Other types, each only when its own meaning holds: SYNONYM_OF (interchangeable terms), "
-        "DERIVED_FROM (X is computed or sourced from Y), REPLACES (X supersedes the deprecated Y), "
-        "PREFERRED_TERM_FOR (X is the preferred term over the discouraged Y), TRANSLATION_OF "
-        "(X is a language or locale translation of Y), ANTONYM_OF (X is the semantic opposite "
-        "of Y).\n\n"
-        "RELATED_TO is the last resort: two distinct topics that go together, neither a kind, "
-        "a part nor a value of the other (cake and candles). It does not ground. Propose it only "
+        f"- VALID_VALUE_OF: {TERM_EDGE_MEANINGS['VALID_VALUE_OF']}.\n\n"
+        f"Other types, each only when its own meaning holds: {other_types}.\n\n"
+        f"RELATED_TO is the last resort: {TERM_EDGE_MEANINGS['RELATED_TO']} "
+        "(cake and candles). It does not ground. Propose it only "
         "when two terms clearly go together and no type above fits. For every RELATED_TO, add a "
         '"resolve" object: the pair may want resolving by one new term, and you name candidates '
         "for it in each shape that fits, tightest first:\n"

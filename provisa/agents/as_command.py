@@ -36,9 +36,10 @@ binds; and one that is at work already is refused, naming the circle. A failure 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Coroutine, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import replace
 from datetime import date, datetime
@@ -73,6 +74,11 @@ _ARGUMENT_TYPES = {
 #: The agents at work in this call, the one that was started first.
 _AT_WORK: ContextVar[tuple[str, ...]] = ContextVar("provisa_agents_at_work", default=())
 
+#: The agent whose turn makes the call being served and the commands it names; None outside one.
+_NAMING: ContextVar[tuple[str, frozenset[str]] | None] = ContextVar(
+    "provisa_agent_naming", default=None
+)
+
 
 def is_agent(command: Mapping[str, Any]) -> bool:
     return command.get("impl_kind") == AGENT
@@ -88,10 +94,66 @@ def _described(agent: Mapping[str, Any], contract: AgentContract) -> str:
     return f"{said} {RESULT}: which of its results the call returns, the first unless named: {results}."
 
 
-def command_of(agent: Mapping[str, Any]) -> dict[str, Any]:
+def deterministic(agent: Mapping[str, Any], commands: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether the stored ``agent`` gives the same answer for the same ask over the same data
+    (REQ-2479): its plan is fixed, every command it calls is declared deterministic among
+    ``commands`` (the registered commands by name), and every query declares the order of its
+    rows. It is never declared: it follows from the steps."""
+    from pydantic import TypeAdapter
+
+    from provisa.agents.plan import CommandStep, PlanStep, QueryStep, is_fixed
+    from provisa.core.command_hints import declared
+
+    steps = TypeAdapter(list[PlanStep]).validate_python(agent["plan"])
+    if not is_fixed(steps):
+        return False
+    for step in steps:
+        if isinstance(step, CommandStep):
+            command = commands.get(step.command)
+            if command is None or declared(command)["deterministic"] is not True:
+                return False
+        if isinstance(step, QueryStep) and not _query_deterministic(step.sql, commands):
+            return False
+    return True
+
+
+def _query_deterministic(sql: str, commands: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether ``sql`` gives the same rows in the same order over the same data: it declares their
+    order, reads no clock and draws nothing at random, and calls only functions and commands
+    declared deterministic (a call Provisa does not know, it cannot say of)."""
+    import sqlglot
+    from sqlglot import exp
+
+    from provisa.agents.plan import DIALECT
+    from provisa.core.command_hints import declared
+
+    varies = (
+        exp.Rand,
+        exp.Uuid,
+        exp.CurrentTimestamp,
+        exp.CurrentDate,
+        exp.CurrentTime,
+        exp.CurrentDatetime,
+        exp.Localtimestamp,
+    )
+    tree = sqlglot.parse_one(sql, read=DIALECT)
+    if tree.args.get("order") is None or tree.find(*varies) is not None:
+        return False
+    for call in tree.find_all(exp.Anonymous):
+        command = commands.get(call.name)
+        if command is None or declared(command)["deterministic"] is not True:
+            return False
+    return True
+
+
+def command_of(
+    agent: Mapping[str, Any], commands: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
     """The stored agent as a registered command reads: its typed ask as the arguments, those a call
     may leave out after those it may not, and last the name of the result wanted. It declares no
-    columns: the result asked for has them. A setting left out is the caller's own value."""
+    columns: the result asked for has them. A setting left out is the caller's own value.
+    ``commands``, the registered commands by name, say whether its plan is deterministic
+    (:func:`deterministic`)."""
     from provisa.core.command_hints import CommandHints
     from provisa.core.models import Function, FunctionArgument
 
@@ -121,7 +183,9 @@ def command_of(agent: Mapping[str, Any]) -> dict[str, Any]:
         visible_to=list(agent["roles"]),
         domain_id=agent["domain_id"],
         description=_described(agent, contract),
-        hints=CommandHints.model_validate({**agent["hints"], "deterministic": False}),
+        hints=CommandHints.model_validate(
+            {**agent["hints"], "deterministic": deterministic(agent, commands)}
+        ),
         kind="query",  # called as a command it changes nothing: nobody is there to confirm
     )
     return {
@@ -142,6 +206,60 @@ def withheld(state: Any, role_id: str, command: Mapping[str, Any]) -> bool:
     from provisa.entitlements.runtime import bound_request, reaches_agent
 
     return bound_request() is None or not reaches_agent(state, role_id, command[AGENT])
+
+
+# -- what an agent's turn may call -----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def naming(agent: str, commands: Iterable[str]) -> Iterator[None]:
+    """The block is a call ``agent``'s turn makes: of a deployment's commands and agents it reaches
+    only the ``commands`` the agent names (REQ-2478)."""
+    token = _NAMING.set((agent, frozenset(commands)))
+    try:
+        yield
+    finally:
+        _NAMING.reset(token)
+
+
+@contextlib.contextmanager
+def as_itself() -> Iterator[None]:
+    """The block runs a command that was admitted: what it calls in turn is its own doing, not the
+    turn's that called it."""
+    token = _NAMING.set(None)
+    try:
+        yield
+    finally:
+        _NAMING.reset(token)
+
+
+def not_named(agent: str, commands: Collection[str], command: dict) -> str | None:
+    """Why ``agent``'s turn may not call ``command`` when it names ``commands``, or None when it
+    may. A command Provisa ships is held to the same rule (an agent names it like any other); the
+    catalog reads the turn's own tools make run as the turn's own (``chat._turns_own_tool``)."""
+    name = command["name"]
+    if name in commands:
+        return None
+    return f"the agent {agent!r} calls only the commands it names, and it does not name {name!r}"
+
+
+def refuse_unnamed(command: dict) -> None:
+    """Refuse ``command`` by name where the call is one an agent's turn makes and the agent does not
+    name it (:func:`naming`)."""
+    at = _NAMING.get()
+    if at is None:
+        return
+    why = not_named(*at, command)
+    if why is not None:
+        from provisa.api.errors import ApiError
+
+        raise ApiError(
+            403,
+            "agents.command_not_named",
+            f"Refused: {why}",
+            agent=at[0],
+            name=command["name"],
+        )
 
 
 # -- one call --------------------------------------------------------------------------------------
@@ -180,7 +298,7 @@ def _as_declared(type_: str, value: Any) -> Any:
     return value
 
 
-def _asked(
+def asked_of(
     contract: AgentContract, name: str, given: Mapping[str, Any], domains: Iterable[str]
 ) -> dict[str, Any]:
     """The values of the contract's ask that ``given`` carries, each checked against it."""
@@ -231,6 +349,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     from provisa.agents.chat_page import CalledTurn
     from provisa.api.admin.agents_admin import agent_at_mcp_address
     from provisa.api.data_change_commands import caller_request
+    from provisa.api.mcp import standing_approval
     from provisa.api.mcp.chat import run_chat
     from provisa.api.mcp.polly_helpers import shared_budget
     from provisa.security import selected_domains
@@ -246,7 +365,7 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     question = args.get(QUESTION)
     if not isinstance(question, str) or not question.strip():
         raise _refused(name, f"it needs a {QUESTION!r}")
-    asked = _asked(contract, name, args, served.domains)
+    asked = asked_of(contract, name, args, served.domains)
     own = {}
     for setting in settings:
         value = _as_declared(setting.type, args.get(setting.name))
@@ -269,14 +388,18 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
         # admin route is open to it (polly_person.person_of), as for any caller with none.
         request=None,
         domains=sorted(scope),
-        agent=CalledTurn(served),
+        agent=CalledTurn(served, asked={QUESTION: question, **asked}),
         budget=shared_budget(),
     )
     token = _AT_WORK.set((*at_work, name))
     try:
-        said, version = await _answer(name, turn)
+        said, version = await _within_the_start(name, _answer(name, turn))
     finally:
         _AT_WORK.reset(token)
+    if standing_approval.in_unattended_run():
+        # REQ-2471: a statement may take its rows from this answer, and no step of the run is left
+        # before it is made: what the run is held to is read again before they are given to it.
+        await standing_approval.still_acts(state)
     if not contract.results:
         if not said:
             raise _failed(name, "it said nothing")
@@ -284,6 +407,25 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
     if version is None:
         raise _failed(name, said or "it returned none of its results")
     return _rows(result, version["results"][result.name]["value"])
+
+
+async def _within_the_start[T](name: str, answer: Coroutine[Any, Any, T]) -> T:
+    """``answer``, ended when the deadline bound now passes: the start's, or what is left of it in
+    a call of the chain (REQ-2478). Its turn is closed then, which stops the tool calls it has at
+    work (``polly_lookups``). Work no request times runs as long as it takes."""
+    from provisa.core import request_deadline
+
+    dl = request_deadline.current()
+    if dl is None:
+        return await answer
+    timer: asyncio.Timeout | None = None  # set as the timer is entered
+    try:
+        async with request_deadline.timing_out(dl) as timer:
+            return await answer
+    except TimeoutError:
+        if timer is None or not timer.expired():
+            raise  # a timeout of its own, not the start's
+        raise _failed(name, str(dl.expired_error())) from None
 
 
 async def _answer(name: str, turn: Any) -> tuple[str, dict[str, Any] | None]:

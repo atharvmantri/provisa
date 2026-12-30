@@ -126,7 +126,7 @@ def base(tmp_path: Path) -> oci.Registry:
     return registry, digest
 
 
-NAMES = {"rates": {"columns": [], "parameters": [], "takes": []}}
+NAMES = {"rates": {"columns": [], "parameters": [], "takes": [], "relation": None}}
 MANIFEST = {"exports": [{"name": "rates", "handler": None}], "types": {}, "requires": []}
 FRONT = [
     "-I",

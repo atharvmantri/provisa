@@ -32,7 +32,7 @@ stricter result holds -- hidden over masked, masked over plain:
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 #: Marks a mask entry a column rule added to a column's list (REQ-2278); the column's own entries
@@ -62,7 +62,7 @@ class ColumnRule:
     key: Key
     role_id: str
     action: Literal["hide", "mask"]
-    mask: dict | None = None
+    mask: dict | None = field(default=None, hash=False)  # a dict has no hash
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "ColumnRule":

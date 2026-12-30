@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import type { AgentBlock } from "../../../api/agents";
 import { removeStored } from "../../../lib/browserStorage";
-import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 
 const idb = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("idb-keyval", () => ({
@@ -44,6 +44,7 @@ vi.mock("../../../context/AuthContext", async (original) => ({
 }));
 
 import { AgentPage } from "../../AgentPage";
+import { pageKey, viewKey } from "../agentPage";
 
 const OFFER = {
   name: "profitability",
@@ -55,6 +56,7 @@ const OFFER = {
   suggestedQuestions: ["Why did the west fall?"],
   chatPage: true,
   uri: "provisa://acme/finance/agents/profitability",
+  mcpAddress: "https://acme/mcp/agents/profitability",
   shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown>): AgentBlock => ({
@@ -140,8 +142,7 @@ function rows(at: number, values: Record<string, unknown>) {
 }
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
-  if (url.endsWith("/admin/mcp/chat/status")) return json({ configured: true, reason: "" });
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
+  if (url.includes("/admin/mcp/chat/status?agent=")) return json({ configured: true, reason: "" });
   if (url.endsWith("/admin/agent-definitions/profitability/pin")) {
     pinned.push(JSON.parse(init!.body as string));
     layout = [...layout, ADDED];
@@ -191,7 +192,8 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
 }
 
 beforeEach(() => {
-  removeStored("agents.view.profitability");
+  removeStored(viewKey("profitability"));
+  removeStored(pageKey("profitability"));
   idb.clear();
   reads = [];
   refuse = null;
@@ -235,6 +237,24 @@ describe("a profitability agent with data widgets", () => {
     expect(screen.getByTestId("agent-reset")).toBeDisabled();
   });
 
+  it("switches a chart of its own to a table in the row of its heading", async () => {
+    const own = block("chart", {
+      source: source("query", { sql: "SELECT region, profit FROM finance.profit" }),
+      filters: {},
+      label: "Profit by region",
+      table_switch: true,
+    });
+    layout = [...LAYOUT, own];
+    open();
+    const drawn = within(await screen.findByTestId(`agent-widget-${LAYOUT.length}`));
+    await drawn.findByTestId("agent-answer-view");
+    const head = within(drawn.getByRole("heading", { name: "Profit by region" }).parentElement!);
+    fireEvent.click(head.getByLabelText("Table"));
+    expect(drawn.getByRole("cell", { name: "all" })).toBeInTheDocument();
+    fireEvent.click(head.getByLabelText("Chart"));
+    expect(drawn.queryByRole("cell", { name: "all" })).not.toBeInTheDocument();
+  });
+
   it("reads again with a page value the person sets", async () => {
     open();
     await drawnFor("east");
@@ -243,6 +263,24 @@ describe("a profitability agent with data widgets", () => {
     await drawnFor("west");
     expect(reads.at(-1)!.values).toEqual({ region: "west", product: null });
     expect(chats).toEqual([]);
+  });
+
+  it("opens again with the page values it was left with, until it is reset", async () => {
+    const first = open();
+    await drawnFor("east");
+    fireEvent.click(screen.getByTestId("agent-value-region"));
+    fireEvent.click(await screen.findByRole("option", { name: "west", hidden: true }));
+    await drawnFor("west");
+    first.unmount();
+    const second = open();
+    expect(await screen.findByTestId("agent-value-region")).toHaveValue("west");
+    await drawnFor("west");
+    fireEvent.click(screen.getByTestId("agent-reset"));
+    await drawnFor("east");
+    second.unmount();
+    open();
+    expect(await screen.findByTestId("agent-value-region")).toHaveValue("east");
+    await drawnFor("east");
   });
 
   it("reads once for a typed value, when it is left, not for each key", async () => {

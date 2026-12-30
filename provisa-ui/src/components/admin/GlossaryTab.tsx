@@ -752,12 +752,14 @@ export function GlossaryTab() {
                     {t("findTerms.menuItem")}
                   </Menu.Item>
                   <Menu.Item
+                    data-changes="true"
                     onClick={() => void bulk.generateRelationships()}
                     data-testid="glossary-bulk-relationships-btn"
                   >
                     {t("glossaryTab.bulkGenerateRelationships")}
                   </Menu.Item>
                   <Menu.Item
+                    data-changes="true"
                     onClick={() => void bulk.generateDefinitions()}
                     data-testid="glossary-bulk-definitions-btn"
                   >
@@ -1124,6 +1126,7 @@ export function GlossaryTab() {
               onCancel={() => setApproveOpen(false)}
               action={
                 <Button
+                  data-changes="true"
                   color="teal"
                   leftSection={<BadgeCheck size={14} />}
                   onClick={() => {

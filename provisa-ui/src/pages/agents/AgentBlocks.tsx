@@ -12,7 +12,7 @@
 // (provisa/agents/contract.py, WIDGETS), drawn in rows at whole, half or third width. The page, the
 // Chat view's results and the live view beside the agent's form all draw these.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type Key, type ReactNode } from "react";
 import { Alert, Badge, Box, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type {
@@ -44,13 +44,19 @@ import {
 } from "../../components/agent-widgets/DataWidgets";
 import { GraphWidget, RecordWidget } from "../../components/agent-widgets/EntityWidgets";
 import type { PageValues } from "../../components/agent-widgets/pageValues";
-import { sourceOf } from "../../components/agent-widgets/pageValues";
+import {
+  chartKept,
+  tableKept,
+  type ChartChoices,
+  sourceOf,
+} from "../../components/agent-widgets/pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
+import { SideFold } from "../../components/collapsible/SideFold";
 import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
 import "../nl/nl.css";
 import "./agents.css";
-import { madeFor, readable } from "./agentPage";
+import { type Typed, madeFor, readable } from "./agentPage";
 import {
   DomainsBlock,
   GuidanceBlock,
@@ -77,6 +83,10 @@ export interface AgentBlocksOf {
   /** Nothing can be asked now: an answer is being made, or the page is only shown. */
   held: boolean;
   onAsk: (question: string) => void;
+  /** The question being written, which stays through a change of view. */
+  typed: Typed;
+  onTyped: (typed: Typed) => void;
+  charts: ChartChoices | null;
   onSetting: (name: string, value: AgentValue) => void;
   /** The domains asked within; null, every one the agent offers. */
   domains: string[] | null;
@@ -96,6 +106,8 @@ export interface AgentBlocksOf {
 export interface BlockProps {
   block: AgentBlock;
   of: AgentBlocksOf;
+  /** It shares a row with the block before it, so it closes to the side. */
+  beside?: boolean;
 }
 
 /** What the shipped agent's results are called (provisa/agents/ask_your_data.py). */
@@ -104,13 +116,17 @@ const SHIPPED: Readonly<Record<string, string>> = {
   summary: "agents.summary",
 };
 
-/** A result in its card, marked while the person has not seen what changed in it. */
+/** A result in its card, marked while the person has not seen what changed in it. What it draws may
+ *  put controls at the right end of the card's heading row. */
 function ResultCard({
   block,
   of,
   children,
-}: BlockProps & { children: (result: AgentResultValue) => ReactNode }) {
+}: BlockProps & {
+  children: (result: AgentResultValue, controls: HTMLElement | null) => ReactNode;
+}) {
   const { t } = useTranslation();
+  const [controls, setControls] = useState<HTMLElement | null>(null);
   const name = String(block.parameters.result);
   const result = of.version?.results[name];
   const changed = of.changed.has(name);
@@ -138,9 +154,10 @@ function ResultCard({
             {t("agents.changed")}
           </Badge>
         )}
+        <div ref={setControls} style={{ display: "contents" }} />
       </Group>
       {result ? (
-        children(result)
+        children(result, controls)
       ) : (
         <Text size="sm" c="dimmed">
           {t("agents.nothingYet")}
@@ -320,7 +337,11 @@ function TableBlock(props: BlockProps) {
     <ResultCard {...props}>
       {(r) => (
         <>
-          <ResultTable result={{ columns: (r as RowsResult).columns, rows: r.value }} />
+          <ResultTable
+            result={{ columns: (r as RowsResult).columns, rows: r.value }}
+            madeBy={r.made_by}
+            {...tableKept(props.of, props.block)}
+          />
           <PartOfRows result={r} />
         </>
       )}
@@ -336,10 +357,12 @@ function NumberBlock(props: BlockProps) {
 function ChartBlock(props: BlockProps) {
   return (
     <ResultCard {...props}>
-      {(r) => (
+      {(r, controls) => (
         <RowsChart
           result={r as RowsResult}
+          controls={controls}
           tableSwitch={props.block.parameters.table_switch === true}
+          {...chartKept(props.of, props.block)}
         />
       )}
     </ResultCard>
@@ -392,9 +415,22 @@ function EstimatesBlock(props: BlockProps) {
 function Folded({
   block,
   of,
+  beside = false,
   title,
   children,
 }: BlockProps & { title: string; children: ReactNode }) {
+  if (beside)
+    return (
+      <SideFold
+        id={`agents.${of.offer.name}`}
+        value={block.widget}
+        title={title}
+        defaultOpen={block.parameters.expanded === true}
+        testId={`agent-${block.widget}`}
+      >
+        {children}
+      </SideFold>
+    );
   return (
     <Collapsibles id={`agents.${of.offer.name}`}>
       <CollapsibleItem
@@ -422,7 +458,7 @@ function QueriesBlock({ block, of }: BlockProps) {
 
 /** How it was answered: the generator's own account of a query it wrote, and in a line each what
  *  any other result came from. */
-function ExplanationBlock({ block, of }: BlockProps) {
+function ExplanationBlock({ block, of, beside }: BlockProps) {
   const { t } = useTranslation();
   if (of.version === null) return null;
   const results = Object.entries(of.version.results);
@@ -432,7 +468,7 @@ function ExplanationBlock({ block, of }: BlockProps) {
   const how = [...accounts.values()];
   const others = results.filter(([, r]) => !r.made_by?.detail?.how);
   return (
-    <Folded block={block} of={of} title={t("agents.how")}>
+    <Folded block={block} of={of} beside={beside} title={t("agents.how")}>
       {how.map((h, i) => (
         <HowAnswered key={i} how={h} />
       ))}
@@ -521,22 +557,49 @@ const PRESENTS_RESULTS = new Set([
 export const resultBlocks = (layout: AgentBlock[]): AgentBlock[] =>
   layout.filter((b) => PRESENTS_RESULTS.has(b.widget) && sourceOf(b) === null);
 
+/** Each half block that begins a row whose other half is the explanation, with that explanation. */
+function besides(blocks: AgentBlock[]): Map<AgentBlock, AgentBlock> {
+  const pairs = new Map<AgentBlock, AgentBlock>();
+  let first: AgentBlock | null = null;
+  for (const block of blocks) {
+    if (block.width !== "half") first = null;
+    else if (first === null) first = block;
+    else {
+      if (block.widget === "explanation") pairs.set(first, block);
+      first = null;
+    }
+  }
+  return pairs;
+}
+
 export function AgentBlocks({ blocks, of }: { blocks: AgentBlock[]; of: AgentBlocksOf }) {
   const { t } = useTranslation();
   const inBox = blocks.filter((b) => drawnInBox(b, blocks));
+  const pairs = besides(blocks.filter((b) => !inBox.includes(b)));
+  const seconds = new Set(pairs.values());
+  const draw = (block: AgentBlock, key: Key, beside = false) => {
+    const Draw = BLOCKS[block.widget];
+    return (
+      <div key={key} data-width={block.width} data-widget={block.widget}>
+        {Draw ? (
+          <Draw block={block} of={of} inBox={inBox} beside={beside} />
+        ) : (
+          <Alert color="yellow">{t("agents.unknownWidget", { widget: block.widget })}</Alert>
+        )}
+      </div>
+    );
+  };
   return (
     <div className="agent-blocks-room">
       <div className="agent-blocks" data-testid="agent-blocks">
         {blocks.map((block, i) => {
-          if (inBox.includes(block)) return null;
-          const Draw = BLOCKS[block.widget];
+          if (inBox.includes(block) || seconds.has(block)) return null;
+          const second = pairs.get(block);
+          if (second === undefined) return draw(block, i);
           return (
-            <div key={i} data-width={block.width} data-widget={block.widget}>
-              {Draw ? (
-                <Draw block={block} of={of} inBox={inBox} />
-              ) : (
-                <Alert color="yellow">{t("agents.unknownWidget", { widget: block.widget })}</Alert>
-              )}
+            <div key={i} className="agent-beside">
+              {draw(block, "first")}
+              {draw(second, "second", true)}
             </div>
           );
         })}
