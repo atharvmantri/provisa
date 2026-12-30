@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 chdb = pytest.importorskip("chdb")
 
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime  # noqa: E402
-from tests.bound_statements import ch_authored  # noqa: E402
+from tests.bound_statements import ch, ch_authored  # noqa: E402
 
 _FILES = Path(__file__).parent.parent.parent / "demo" / "files"
 
@@ -306,7 +306,7 @@ async def test_a_time_is_read_back_to_the_microsecond_whatever_its_scale():
 
     rt = ClickHouseFederationRuntime.embedded()
     try:
-        sql = ch_authored(
+        sql = ch(
             "SELECT CAST('10:20:30' AS Time64(0)) AS s, CAST('10:20:30.120' AS Time64(3)) AS ms,"
             " CAST('10:20:30.120001' AS Time64(6)) AS us,"
             " CAST('23:59:59.000001999' AS Time64(9)) AS ns"
