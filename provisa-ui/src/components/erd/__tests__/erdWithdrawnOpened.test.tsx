@@ -208,7 +208,7 @@ describe("an ERD opened on a withdrawn item", () => {
 describe("an ERD whose reads are still out", () => {
   it("shows the page's own loading state, not a bare spinner at the top left", async () => {
     reads.loading = true;
-    render(<ErdView page="entities" selected={null} />);
+    render(<ErdView page="tables" />);
     expect(await screen.findByTestId("page-loading")).toBeInTheDocument();
     expect(screen.queryByTestId("erd-view")).toBeNull();
   });
