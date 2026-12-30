@@ -34,6 +34,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
+from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.result_shape import _pg_column_name, name_as_postgres
 from provisa.core.pg_enum import SourceEnum
 from provisa.pgwire.cast_types import record_text
@@ -1092,11 +1093,12 @@ def _server_state(tree: exp.Expr, extra: Mapping) -> exp.Expr:
             and table.alias.startswith("_")
         ):
             relation = views[table.name]
-            table.replace(
+            put_in_place(
+                table,
                 exp.Subquery(
                     this=_with_rows(relation, table.name, extra[relation]),
                     alias=table.args.get("alias"),
-                )
+                ),
             )
     return tree
 
