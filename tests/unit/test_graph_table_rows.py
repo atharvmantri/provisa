@@ -369,7 +369,7 @@ async def test_no_rule_is_passed_by_a_condition_of_the_pattern(engine, serve):
         ),
         ({"domain_access": ("sales",)}, "(p IS people) COLUMNS (p.name)", "people"),
         ({"domain_access": ("sales",)}, "(p IS hr) COLUMNS (p.name)", "hr"),
-        ({"domain_access": ("sales",)}, "(p IS party) COLUMNS (p.name)", "party"),
+        ({"domain_access": ("crm",)}, "(p IS party) COLUMNS (p.name)", "party"),
         (
             {"domain_access": ("sales",)},
             "(o IS orders)-[IS taken_by]->(p) COLUMNS (p.name)",
@@ -408,7 +408,7 @@ async def test_a_name_withheld_is_refused_as_a_name_that_is_not_there(serve):
             await _pipeline._govern_and_route(_graph(body.format(name)), ROLE)
         return str(refused.value).replace(name, "?")
 
-    few = {"domain_access": ("sales",)}
+    few = {"domain_access": ("crm",)}
     label = "(p IS {0}) COLUMNS (p.name)"
     absent = await refusal(few, label, "nope")
     for withheld in ("people", "hr", "party", "hr.people"):
@@ -416,6 +416,18 @@ async def test_a_name_withheld_is_refused_as_a_name_that_is_not_there(serve):
     hidden = {"hidden": {PEOPLE: {"salary"}}}
     column = "(p IS people) COLUMNS (p.{0})"
     assert await refusal(hidden, column, "salary") == await refusal(hidden, column, "nope")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("domain", "found"), [("sales", ["Ada", "Bo", "Cy"]), ("hr", ["Di", "Ed", "Fay"])]
+)
+async def test_a_class_finds_the_rows_of_its_tables_the_role_may_read(engine, serve, domain, found):
+    st = serve(domain_access=(domain,))
+    answered = await _answer(engine, _graph("(p IS party) COLUMNS (p.name)"))
+    assert answered == (["name"], [(name,) for name in found])
+    cypher = "MATCH (p:Ontology:Party) RETURN p.name AS name"
+    assert answered == await _answer(engine, _cypher(cypher, st))
 
 
 @pytest.mark.asyncio
