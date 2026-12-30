@@ -100357,7 +100357,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: constraint
   target: 2027-Q1
-  description: 'A TAG REACHES WHAT IS BENEATH IT. Maintainer 2026-12-30: "back to tag propagation - it also occurs to me that their are hiearchical dynamic propagation - like PII - should that also be a tag property."; "meaning technical or pii on a container - or going up to an ontology term - propagates to the columns."; "any term or concept that grounds to a column and/or table propagates tags throught that hierarchy"; "its a simple rule". A tag has the setting Propagates to columns. On, the tag holds for everything beneath the container (domain, table) or the term (Property, Class or Concept) it is put on, down to the columns, at any depth and for what is added later. It is worked out when tags are read and never written on the columns. It is on for pii and technical; natural_language keeps doing what it does today; every other tag is off until its definer turns it on. Everything else a tag does today stays as it is.'
+  description: 'A TAG REACHES WHAT IS BENEATH IT. Maintainer 2026-12-30: "back to tag propagation - it also occurs to me that their are hiearchical dynamic propagation - like PII - should that also be a tag property."; "meaning technical or pii on a container - or going up to an ontology term - propagates to the columns."; "any term or concept that grounds to a column and/or table propagates tags throught that hierarchy"; "its a simple rule". A tag has the setting Propagates to columns. On, the tag holds for everything beneath the container (domain, table) or the term (Property, Class or Concept) it is put on, down to the columns, at any depth and for what is added later. It is worked out when tags are read and never written on the columns. It is on for pii and technical; natural_language joins the rule through its column types, below; every other tag is off until its definer turns it on. Everything else a tag does today stays as it is. (Amended 2026-12-30, maintainer: "natural_language - adds another wrinkle - a tag data_type.") A tag that names the column types it fits (REQ-1375, A TAG STATES THE COLUMN TYPES IT FITS) reaches the columns of those types and passes over the rest; one that names none reaches every column. natural_language has Propagates to columns on and text as its column types, in place of the special case in the code.'
   use_case: A steward marks a table, a business term or a whole concept as personal data once, and every column under it is protected, those added later as well.
   scenario: 'Given pii is put on the Concept personal details, whose narrower term email grounds to the column customers.email, on the Class Patient, which grounds to the table patients, and on the table payments
 
@@ -100372,6 +100372,15 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
 
     Then it carries pii as well
+
+
+    Given natural_language is put on the table notes, whose columns are body of type text and created of type date
+
+
+    When the tags of its columns are read
+
+
+    Then body carries natural_language and created does not
 
     '
   related_reqs:
