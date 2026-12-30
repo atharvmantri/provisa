@@ -240,7 +240,7 @@ A whole read over Bolt, before and after job 4, on the maintainer's Mac with oth
 | Nodes, a PostgreSQL source | 1.96 ms | 2.00 ms | 4.02 ms | 2.48 ms | 49.5 s | 32.4 s | 2,602 MB (2,067) | 1,823 MB (1,026) |
 | Values, the PostgreSQL engine over two sources | 2.31 ms | 2.09 ms | 9.13 ms | 7.15 ms | 5.25 s | 1.04 s | 1,192 MB (1,018) | 600 MB (421) |
 
-The 1,000,000 nodes were new, so both times include giving each its number in the control plane.
+The 1,000,000 nodes were new, so both times include giving each its number in the control plane. Read again with their numbers given, they took 33.6 s before and 13.1 s after, with peaks of 3,111 MB (746) and 1,996 MB (522). Most of what is left is looking up the numbers. One row is no faster: a second run of the one-node read took 1.35 ms before and 2.09 ms after, where the first run showed no difference.
 
 ## 8. Warnings, audit and metering
 
