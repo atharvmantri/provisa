@@ -432,6 +432,16 @@ def test_a_search_that_stops_short_of_the_data_fails_by_name(monkeypatch, where:
     assert sorted(r["b"] for r in _rows(con, query)) == ([4] if where else [1, 2, 3, 4])
 
 
+@pytest.mark.parametrize("where", ["AND b.id = 4", ""])
+def test_a_search_cut_by_the_depth_limit_fails_by_name(monkeypatch, where: str) -> None:
+    monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", "3")
+    _, long = _chain(7)
+    with pytest.raises(PathDepthExceeded, match=r"exceeded the maximum depth 3$"):
+        _rows(long, _ZIGZAG.format(where))
+    _, short = _chain(2)
+    assert [r["b"] for r in _rows(short, _ZIGZAG.format(where))] == ([] if where else [1])
+
+
 def test_a_search_that_found_the_pair_or_every_node_is_whole(monkeypatch) -> None:
     monkeypatch.setattr(shortest_by_length, "_MOST_READS", 9)
     _, long = _chain(7)
