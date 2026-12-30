@@ -22,15 +22,14 @@ import os
 
 import pytest
 
-from tests.integration.cypher_export_harness import DUCKDB_LIMIT, export, flight_read
+from tests.integration.cypher_export_harness import DUCKDB_LIMIT, WIDTH, export, flight_read
 
 pytestmark = [pytest.mark.integration]
 
 _PG = (os.environ.get("PG_HOST", "localhost"), int(os.environ.get("PG_PORT", "5432")))
 _MB = 1024 * 1024
-_WIDTH = 1280  # bytes a row
 #: The smaller size is already more than the engine of the copy may hold, so it spills too.
-_ROWS = 4 * DUCKDB_LIMIT // (3 * _WIDTH)
+_ROWS = 4 * DUCKDB_LIMIT // (3 * WIDTH)
 #: What the server may hold over what it held before the export, its engine's own cap aside.
 _LIMIT = 320 * _MB
 #: How far the peaks of the two sizes may stand apart: an allocator's slack, not the rows.
@@ -42,7 +41,7 @@ _MARGIN = 96 * _MB
 )
 def test_a_sorted_export_is_held_to_a_memory_limit_whatever_its_size(copied, route):
     small, large = (
-        export(_PG, rows, width=_WIDTH, copied=copied, limit=_LIMIT, read=flight_read)
+        export(_PG, rows, copied=copied, limit=_LIMIT, read=flight_read)
         for rows in (_ROWS, 4 * _ROWS)
     )
     print(small, large, sep="\n")

@@ -18,7 +18,6 @@ over what it held before the export."""
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 import urllib.request
@@ -37,11 +36,13 @@ from tests.integration.worker_boot_harness import WorkerBoot, _config
 ROLE = "exporter"
 MASK = "***"
 _MB = 1024 * 1024
-#: What the engine that holds the copy may take before it spills (engine.duckdb_memory_limit).
-#: DuckDB sorts on a thread per core and refuses a sort it has too little memory for: measured
-#: 2026-12-30 over 10,000,000 rows, 2 threads sorted in 256 MB, 4 in 512 MB and 12 in 1024 MB;
-#: 4 were refused 256 MB, 12 were refused 768 MB and one was refused 128 MB.
-DUCKDB_LIMIT = 96 * _MB * (os.cpu_count() or 1)
+#: What the engine that holds the copy may take before it spills (engine.duckdb_memory_limit), on
+#: the two threads of two_engine_threads_app. DuckDB refuses a sort it has too little memory a
+#: thread for: over 10,000,000 rows of the width below, 2 threads sorted in 256 MB and 4 were
+#: refused it (measured 2026-12-30).
+DUCKDB_LIMIT = 256 * _MB
+#: Bytes a row, about.
+WIDTH = 384
 
 #: One client's read: (the server's Flight port, the statement, called with each batch).
 Read = Callable[[WorkerBoot, str, Callable[[pa.RecordBatch], None]], None]
@@ -95,6 +96,7 @@ def _boot(pg: tuple[str, int], copied: bool) -> WorkerBoot:
     sources = _config(host, port, "unused")["sources"]
     boot = WorkerBoot(
         1,
+        app="tests.integration.two_engine_threads_app:app",
         pg_host=host,
         pg_port=port,
         extra_config={
@@ -129,8 +131,8 @@ def _boot(pg: tuple[str, int], copied: bool) -> WorkerBoot:
     return boot
 
 
-def _fill(boot: WorkerBoot, rows: int, width: int) -> None:
-    """``rows`` rows of about ``width`` bytes, one in ten under a region the role's rule leaves out. The
+def _fill(boot: WorkerBoot, rows: int) -> None:
+    """``rows`` rows of about :data:`WIDTH` bytes, one in ten under a region the role's rule leaves out. The
     sort key is unique, is not in the order of the rows, and has no index."""
     engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:
@@ -146,7 +148,7 @@ def _fill(boot: WorkerBoot, rows: int, width: int) -> None:
                 "CASE WHEN i % 10 = 0 THEN 'closed' ELSE 'open' END, 'u' || i || '@x', "
                 "repeat(md5(i::text), :repeats) FROM generate_series(1, :rows) i"
             ),
-            {"rows": rows, "repeats": width // 32},
+            {"rows": rows, "repeats": WIDTH // 32},
         )
         conn.execute(sa.text("ANALYZE public.items"))
     engine.dispose()
@@ -296,10 +298,8 @@ def flight_read(boot: WorkerBoot, cypher: str, take: Callable[[pa.RecordBatch], 
         client.close()
 
 
-def export(
-    pg: tuple[str, int], rows: int, *, width: int, copied: bool, limit: int, read: Read
-) -> Export:
-    """The whole table of ``rows`` rows of ``width`` bytes, sorted, from PostgreSQL or (``copied``) from its DuckDB
+def export(pg: tuple[str, int], rows: int, *, copied: bool, limit: int, read: Read) -> Export:
+    """The whole table of ``rows`` rows, sorted, from PostgreSQL or (``copied``) from its DuckDB
     copy, with the server held to ``limit`` bytes over what it held before (the engine of the copy may
     take :data:`DUCKDB_LIMIT` more)."""
     if copied:
@@ -307,7 +307,7 @@ def export(
     boot = _boot(pg, copied)
     boot.create_database()
     try:
-        _fill(boot, rows, width)
+        _fill(boot, rows)
         boot.start()
         boot.wait_all_ready(timeout=300)
         label = _label(boot)
