@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -244,3 +246,24 @@ class TestCreateExtensions:
         assert set(OWN_SCHEMA) == {"pg_analytics"}
         for schema in OWN_SCHEMA.values():
             assert not schema.startswith("pg_"), schema
+
+
+@pytest.mark.parametrize("extended", [True, False], ids=["first install", "newer version"])
+def test_the_command_asks_for_a_restart_before_create(monkeypatch, capsys, extended):
+    """The files are replaced under a server that keeps the pg_duckdb it started with, so a newer
+    version needs the restart as a first install does (REQ-1873)."""
+    import argparse
+
+    from provisa import cli
+    from provisa.pg_extensions import external_install
+
+    installed = SimpleNamespace(extensions=["pg_duckdb"], needs_preload=["pg_duckdb"])
+    monkeypatch.setitem(sys.modules, "provisa_pg_ext", SimpleNamespace(ext_root=lambda: Path("/")))
+    monkeypatch.setattr(external_install, "install", lambda *_a: installed)
+    monkeypatch.setattr(external_install, "apply_preload", lambda *_a: extended)
+    args = argparse.Namespace(docker="pg", create=False, user="u", database="d", json=False)
+    monkeypatch.setattr(cli, "_wants_json", lambda _args: False)
+    assert cli._cmd_pg_ext_install(args) == 0
+    said = capsys.readouterr().out
+    assert "restart it, then run again with --create" in said
+    assert ("was extended" in said) is extended
