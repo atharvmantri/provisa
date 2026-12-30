@@ -25,6 +25,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.result_shape import UnnamedCall, _pg_function_name, _pg_spelled_name
+from provisa.transpiler.transpile import transpile
 
 _HEAD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:[([]|$)")
 
@@ -212,6 +213,17 @@ def test_written_calls_named_as_before(node: exp.Func) -> None:
 def test_postgres_names(item: str, name: str) -> None:
     (select,) = sqlglot.parse_one(f"SELECT {item}", read="postgres").selects
     assert _pg_function_name(select)[0] == name
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "clickhouse", "trino"])
+def test_the_clock_of_pg_catalog_is_written_as_the_clock(dialect: str) -> None:
+    """A call of no arguments built by its name is the node its call as written is, by its name."""
+    built = exp.func("now", dialect="postgres")
+    assert type(built) is exp.CurrentTimestamp
+    assert _pg_function_name(built)[0] == "now"
+    assert transpile("SELECT pg_catalog.now() AS v", dialect, generated=False) == transpile(
+        "SELECT now() AS v", dialect, generated=False
+    )
 
 
 def test_name_comes_from_the_probe_not_the_values() -> None:

@@ -35,6 +35,7 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import cte_in_scope, relations_of
 from provisa.compiler.result_shape import NAMED_AROUND
+from provisa.core.domain_policy import trusted_mark
 from provisa.mv.item_columns import gives_one_column
 
 
@@ -49,7 +50,7 @@ def expands_items(read_sources: Collection[str], state: Any) -> bool:
 
 
 #: The meta key of an alias :func:`named_items` gave.
-_GIVEN = "provisa_name_given"
+_GIVEN = trusted_mark("provisa_name_given")  # REQ-039: keyed, as every trusted mark is
 
 #: What Provisa's own forms name a column on an engine, where PostgreSQL's name is another: a
 #: range's constructor is written as a CASE there, a money's arithmetic as a numeric's.
@@ -152,7 +153,7 @@ _LONGEST = 63
 #: The name of the definition where its columns are named outside it, and of its column at a place.
 _WITHIN, _AT = NAMED_AROUND, "__provisa_at_{}"
 #: The meta key of a select's place among those of the definition, while its items are named.
-_PLACE = "provisa_place"
+_PLACE = trusted_mark("provisa_place")  # REQ-039: keyed
 
 #: The names a relation of the model has its columns by, published and stored; None: not known.
 ColumnsOf = Callable[[exp.Table], Collection[str] | None]
