@@ -630,6 +630,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     # save when it is set, so the stored definition is kept.
     view_sql_withheld: str | None = None
     view_metrics: ViewMetricsType | None = None  # REQ-1318: metric-composed view spec
+    # REQ-2281: what writes the view's SQL, which is changed there; null for a view of one's own.
+    generated_from: ViewGeneratorType | None = None
     # REQ-1443: the data-quality contract this table's rows are the scan results of, verbatim.
     dq_contract: str | None = None
     # REQ-1934: the Data Profiler source this table is a member of.
@@ -2104,6 +2106,12 @@ class ViewMetricsType:  # REQ-1318: declarative metric-composed view spec (persi
     metrics: list[str]
     dimensions: list[str]
     filters: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class ViewGeneratorType:  # REQ-2281: what generates a view's SQL (_generated_view.Generator)
+    kind: str  # entity, entities, library or metrics
+    entity: str | None = None  # the entity an adopted golden record is made from
 
 
 @strawberry.input
