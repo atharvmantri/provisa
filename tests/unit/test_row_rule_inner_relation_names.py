@@ -131,6 +131,32 @@ _RULES = {
         "WHERE id = public.orders.id)",
         [2],
     ),
+    # The join that merges the name need not be the nearest one to the relation.
+    "a bare name using merges around a group": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 1 AS k) k JOIN archive.orders a "
+        "ON true) USING (id) WHERE id = public.orders.id)",
+        [2],
+    ),
+    "a bare name using merges around a cross join": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 1 AS k) k CROSS JOIN archive.orders a) "
+        "USING (id) WHERE id = public.orders.id)",
+        [2],
+    ),
+    "a bare name a natural join merges around a cross join": (
+        "EXISTS (SELECT 1 FROM public.cells z NATURAL JOIN ((SELECT 1 AS k) k CROSS JOIN "
+        "archive.orders a) WHERE id = public.orders.id)",
+        [2],
+    ),
+    "a bare name using merges around a join, no parentheses": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN (SELECT 1 AS k) k JOIN archive.orders a "
+        "ON true USING (id) WHERE id = public.orders.id)",
+        [2],
+    ),
+    "a bare name using merges around a natural join that does not": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 1 AS k) k NATURAL JOIN "
+        "archive.orders a) USING (id) WHERE id = public.orders.id)",
+        [2],
+    ),
     "an output an order by names": (
         "public.orders.id = (SELECT z.id FROM public.cells z JOIN archive.orders a ON true "
         "ORDER BY id LIMIT 1)",
@@ -191,6 +217,21 @@ _REFUSED = {
     "a bare name a natural join does not merge": (
         "EXISTS (SELECT 1 FROM public.cells z, (SELECT 1 AS n) k NATURAL JOIN archive.orders a "
         "WHERE id = 1)",
+        "id",
+    ),
+    "a bare name in the on of a join inside the one that merges it": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN (archive.orders a JOIN public.cells c "
+        "ON id = 1) USING (id))",
+        "id",
+    ),
+    "a bare name in an aliased group a using joins": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 1 AS k) k JOIN (archive.orders a JOIN "
+        "public.cells c ON id = 1) g ON true) USING (id))",
+        "id",
+    ),
+    "a bare name two relations of a group hold, using around it": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN (archive.orders a JOIN public.cells c ON true) "
+        "USING (id) WHERE id = 1)",
         "id",
     ),
     "a bare name grouped by": (
