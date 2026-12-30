@@ -355,16 +355,16 @@ def _files_inside(base: str, file_glob: str, storage_options: StorageOptions) ->
     from fsspec.implementations.local import LocalFileSystem
 
     pattern = inside_pattern(file_glob)
-    files = _glob_paths(base, pattern, storage_options)
     if not _is_uri(base):
         _require_no_link_out(base, file_glob, pattern)
-        return files
+        return _glob_paths(base, pattern, storage_options)
     fs, root = remote_fs(base, storage_options)
     if isinstance(fs, LocalFileSystem):
         _require_no_link_out(root, file_glob, pattern)
-    else:
-        paths = [f.split("://", 1)[1] for f in files]
-        _require_remote_inside(fs, root, file_glob, pattern, paths)
+        return _glob_paths(base, pattern, storage_options)
+    files = _glob_paths(base, pattern, storage_options)
+    paths = [f.split("://", 1)[1] for f in files]
+    _require_remote_inside(fs, root, file_glob, pattern, paths)
     return files
 
 
