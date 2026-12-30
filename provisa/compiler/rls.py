@@ -206,8 +206,8 @@ def server_call_problem(said: str) -> str:  # REQ-1366
     )
 
 
-def _within(node: exp.Expr, items: Mapping[int, str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``node`` is, or stands in, one of the FROM items ``items`` holds."""
+def _within(node: exp.Expr, items: Collection[int]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is, or stands in, one of the FROM items whose ids ``items`` holds."""
     holder: exp.Expr | None = node  # pyright: ignore[reportPrivateImportUsage]
     while holder is not None:
         if id(holder) in items:
@@ -812,20 +812,28 @@ def _refuse_held_twice(
 
 
 def _merged_by_its_join(item: exp.Expr, column: exp.Column, columns_of: ColumnsOf) -> bool:
-    """Whether the join that joins ``item`` makes its column of ``column``'s name one with that of
-    a relation before it."""
-    join = item.find_ancestor(exp.Join, exp.Select)
-    if not isinstance(join, exp.Join) or join.parent is None:
-        return False
+    """Whether a join ``item`` stands in makes its column of ``column``'s name one with that of a
+    relation before it: the nearest whose other side holds the name too. A join ``column`` itself
+    stands in, and so every one around that, merges nothing for it."""
     name = folded_identifier(column.this)
-    if name in [folded_identifier(each) for each in join.args.get("using") or []]:
-        return True
-    if (join.args.get("method") or "").upper() != "NATURAL":
-        return False
+    join = item.find_ancestor(exp.Join, exp.Select)
+    while isinstance(join, exp.Join) and not _within(column, {id(join)}):
+        if name in [folded_identifier(each) for each in join.args.get("using") or []]:
+            return True
+        if _held_before(join, column, columns_of):
+            return (join.args.get("method") or "").upper() == "NATURAL"
+        join = join.find_ancestor(exp.Join, exp.Select)
+    return False
+
+
+def _held_before(join: exp.Join, column: exp.Column, columns_of: ColumnsOf) -> bool:
+    """Whether a relation ``join`` joins its item to holds ``column``'s name."""
+    node = join.parent
+    assert node is not None  # a JOIN is always one of its FROM item's or its query's
     joined = {id(relation) for relation in relations_given(join.this)}
     return any(
         relation_gives(relation, column, columns_of)
-        for relation in _shown_to_a_join(join.parent, join, in_its_item=False, lateral=False)
+        for relation in _shown_to_a_join(node, join, in_its_item=False, lateral=False)
         if id(relation) not in joined
     )
 
