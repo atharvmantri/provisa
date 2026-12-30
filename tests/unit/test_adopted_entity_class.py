@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 7f37df83-0c87-4db6-84da-275afa19b982
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -21,7 +22,13 @@ from sqlalchemy import insert, select, update
 from provisa.core.models import DERIVED_SOURCE_ID, Column, EntityBlockConfig, GoldenRecord, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
-from provisa.core.schema_org import entities, glossary_terms, registered_tables, sources
+from provisa.core.schema_org import (
+    entities,
+    glossary_term_refs,
+    glossary_terms,
+    registered_tables,
+    sources,
+)
 from provisa.entities import declared, golden, groundings, store
 from tests.unit.test_entity_owned_properties import _conn, _ground, _table, _term
 
@@ -324,3 +331,71 @@ async def test_a_view_registered_before_its_entity_is_declared_is_of_its_class(c
         assert await _class(conn, view) is None
         await declared.declare(conn, "party", EntityBlockConfig())
         assert await _class(conn, view) == party
+
+
+async def _refs(conn, table_id: int) -> dict[str, int]:
+    rows = await conn.execute_core(
+        select(glossary_term_refs.c.column_name, glossary_term_refs.c.term_id).where(
+            glossary_term_refs.c.table_id == table_id
+        )
+    )
+    return {r.column_name: r.term_id for r in rows.fetchall()}
+
+
+@pytest.mark.asyncio
+async def test_a_column_a_person_moved_to_another_term_stays_there(control_plane):
+    """REQ-2248: removing the view takes only the refs on its entity's term."""
+    async with _conn(control_plane) as conn:
+        party = await _party(conn)
+        view = await table_repo.upsert(conn, await _party_view(conn))
+        legal = await _term(conn, "legal name")
+        await conn.execute_core(
+            update(glossary_term_refs)
+            .where(
+                glossary_term_refs.c.table_id == view,
+                glossary_term_refs.c.column_name == "display_name",
+            )
+            .values(term_id=legal)
+        )
+        before = await _refs(conn, view)
+        assert before["display_name"] == legal and party in before.values()
+        await table_repo.delete(conn, view)
+        assert await _refs(conn, view) == {"display_name": legal}
+        assert await table_repo.restore(conn, view)
+        assert await _refs(conn, view) == before
+
+
+@pytest.mark.asyncio
+async def test_its_class_is_the_systems_after_a_configuration_is_written_and_loaded(
+    control_plane, monkeypatch
+):
+    """Written to a configuration and loaded again, the view leaves the Class when it is removed."""
+    from provisa.core.store_config import store_model, with_store_model
+    from tests.unit.test_entities_in_config import ENTITY, _apply, _raw
+    from tests.unit.test_entities_in_config import _store as _configured
+    from tests.unit.test_entities_in_config import _table as _declared
+
+    raw = _raw(ENTITY)
+    raw["tables"][0] = {
+        **_declared("sales", "customers", ["full_name", "email", "tier", "city"]),
+        "class_term": "customer",
+    }
+    async with _configured(control_plane, monkeypatch) as conn:
+        await _apply(conn, raw)
+        if (
+            await conn.execute_core(select(sources.c.id).where(sources.c.id == DERIVED_SOURCE_ID))
+        ).first() is None:
+            await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        party = entity["term_id"]
+        adopted = await _party_view(conn)
+        view = await table_repo.upsert(conn, adopted.model_copy(update={"domain_id": "sales"}))
+        assert await _class(conn, view) == party
+        model = await store_model(conn)
+        [written] = [t for t in model["tables"] if t["table"] == "golden_party"]
+        assert "class_term" not in written
+        await _apply(conn, with_store_model(raw, model))
+        assert await _class(conn, view) == party
+        await table_repo.delete(conn, view)
+        assert await _class(conn, view) is None
