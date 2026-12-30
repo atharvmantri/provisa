@@ -2757,12 +2757,15 @@ def _sql_pre_key(
     wire_formats: list[int] | None,
 ) -> Any:
     """The pre-key of a SQL request (``request_prekey``), or None for a statement on a session's
-    temporary table."""
+    temporary table, or one with a GRAPH_TABLE (REQ-2515): the tables it reads are not in its text,
+    so whether their window is open (REQ-2066) and which domains it reaches are told as it is
+    governed, each time. Its rows are still answered from the response cache, by its joins."""
     from provisa.compiler import temp_tables
     from provisa.core.request_context import session_vars_for
+    from provisa.gql import pgq
     from provisa.pgwire import request_prekey
 
-    if temp_tables.action_of(sql) is not None:
+    if temp_tables.action_of(sql) is not None or pgq.mentions(sql):
         return None
     view = ModelView(state, role_id, sql)
     _session_vars = session_vars if session_vars is not None else session_vars_for(view.role)

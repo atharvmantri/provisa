@@ -299,6 +299,18 @@ async def test_it_stands_where_a_table_does(engine, serve, said, by_hand):
     assert answered[1] and answered == await _answer(engine, by_hand)
 
 
+def test_a_repeat_is_governed_again_before_the_response_cache_answers_it(serve):
+    """REQ-1897's pre-key answers a repeat by its text, which names no table a GRAPH_TABLE reads:
+    neither its load window (REQ-2066) nor the domains selected would be judged."""
+    st = serve()
+
+    def pre_key(sql: str):
+        return _pipeline._sql_pre_key(st, sql, ROLE, {}, None, None, None)
+
+    assert pre_key("SELECT name FROM crm.customers") is not None
+    assert pre_key(_graph("(n) COLUMNS (n.name)")) is None
+
+
 @pytest.mark.asyncio
 async def test_a_write_takes_the_rows_it_answers(serve):
     """The rows an INSERT takes are the joins', so what a write is admitted on is the joins."""
