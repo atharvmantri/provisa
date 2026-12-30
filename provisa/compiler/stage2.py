@@ -12,7 +12,15 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Container,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -51,6 +59,7 @@ from provisa.compiler.governed_relation import (
 from provisa.compiler.rls import (
     UNRESOLVED,
     AnyCaseNames,
+    InOrder,
     Rule,
     all_of,
     answering_names,
@@ -1171,7 +1180,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     )
 
     from provisa.transpiler.metadata_settings import in_scope
-    from provisa.transpiler.metadata_views import NEUTRAL_VIEW_NAMES, SCOPE_COLUMN
+    from provisa.transpiler.metadata_views import NEUTRAL_VIEW_NAMES
 
     _has_view_gov = has_capability(role, Capability.VIEW_GOVERNANCE)
     gov.can_write = has_capability(role, Capability.WRITE)
@@ -1197,14 +1206,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         # all_columns
         gov.all_columns[table_id] = [
             (c["column_name"], c.get("data_type", "varchar"))
-            for c in cols
-            # A column the relation a statement reads does not hold is not expanded from `*`: a
-            # remote table's reference column, or an API parameter (a native filter column, an
-            # input the payload never carries -- REQ-301).
-            if (table_id, c["column_name"]) not in ctx.columns_outside_relation
-            and not c.get("native_filter_type")
-            # REQ-2190: a catalog view's scope is meta's, no column of PostgreSQL's relation.
-            and c["column_name"] != SCOPE_COLUMN
+            for c in columns_held(table_id, cols, ctx.columns_outside_relation)
         ]
         gov.parameter_columns[table_id] = [
             (c["column_name"], c.get("data_type", "varchar"))
@@ -3882,6 +3884,14 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
     return plain
 
 
+def rule_as_applied(rule: Rule, gov_ctx: GovernanceContext) -> Rule:  # REQ-039, REQ-1366
+    """A copy of ``rule`` with each table it reads named against the model and in full, whether it
+    reached ``gov_ctx`` named or as its author wrote it."""
+    if written_as_said(rule):
+        rule = _named_rule(rule, gov_ctx)
+    return rule_in_full(rule, gov_ctx)
+
+
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
     those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. Every
@@ -3893,9 +3903,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     :func:`_name_rule_tables`)."""
     from provisa.compiler.naming import apply_sql_name
 
-    if written_as_said(rule):
-        rule = _named_rule(rule, gov_ctx)
-    rule = rule_in_full(rule, gov_ctx)
+    rule = rule_as_applied(rule, gov_ctx)
     # REQ-1676: each qualifier, and each bare name (a whole row of the table), as written.
     names = own_names(names_held(gov_ctx.table_map, tid), rule)
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
@@ -3938,8 +3946,42 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             *physical,
             *(gov_ctx.published_name.get((tid, name), apply_sql_name(name)) for name in physical),
         },
+        columns_in_order(gov_ctx),
     )
     return mark_read_now(applied)
+
+
+def columns_held(
+    table_id: int, columns: Iterable[dict], outside: Container[tuple[int, str]]
+) -> list[dict]:  # REQ-263
+    """Of ``columns``, those registered for table ``table_id``, the ones the relation a statement
+    reads holds, in registered order: what a ``*`` gives, and what a row rule's column alias list
+    names by place, where the rule is saved (``rls_validate``) and where it is applied. Not held:
+    a remote table's reference column (``outside``, ``columns_outside_relation``), and an API
+    parameter (a native filter column, an input the payload never carries -- REQ-301)."""
+    from provisa.transpiler.metadata_views import SCOPE_COLUMN
+
+    return [
+        c
+        for c in columns
+        if (table_id, c["column_name"]) not in outside
+        and not c.get("native_filter_type")
+        # REQ-2190: a catalog view's scope is meta's, no column of PostgreSQL's relation.
+        and c["column_name"] != SCOPE_COLUMN
+    ]
+
+
+def columns_in_order(gov_ctx: GovernanceContext) -> InOrder:  # REQ-263
+    """The stored columns of each table a rule reads, in the order the model registers them: what
+    a column alias list in the rule names, by place."""
+
+    def in_order(table: exp.Table) -> list[str] | None:
+        tid = _table_id_for_node(table, gov_ctx)
+        if tid is None or tid not in gov_ctx.all_columns:
+            return None
+        return [name for name, _ in gov_ctx.all_columns[tid]]
+
+    return in_order
 
 
 def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:

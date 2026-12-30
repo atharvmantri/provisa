@@ -2895,6 +2895,12 @@ def _lowered(
         from provisa.transpiler.polyfill.instants import refuse_past_range
 
         refuse_past_range(said, tree)
+        # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
+        # read by place before any step reads its columns by name.
+        from provisa.transpiler.clickhouse_column_lists import placed
+
+        tree = placed(tree)
+        said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
     # From here each step's mention test reads what the steps before it wrote (REQ-913:
