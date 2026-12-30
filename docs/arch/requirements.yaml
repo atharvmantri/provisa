@@ -65701,18 +65701,8 @@
   feature: connector-catalog-files-and-lake
   priority: MAY
   type: structural
-  description: The files connector's Calcite operand builder (provisa/federation/pgwire_replica.py, _files_operand)
-    shall pass through an optional `mapping.refresh_interval` (a duration string such as "5 minutes",
-    matching Calcite FileSchema's own RefreshInterval.parse format) as the `refreshInterval` operand key.
-    Unlike `executionEngine`/`recursive` above, this has no default. It is omitted from the operand
-    entirely unless a source's mapping sets it, so FileSchema's own null-check (`if (refreshInterval !=
-    null)`) leaves its background periodic- refresh thread (startPeriodicRefresh/refreshAllTables) off
-    for the common case of a static files source. When set, the underlying JVM's own FileSchema layer
-    polls the directory on that interval and refreshes its table cache without a Provisa-side stop_endpoint
-    call.
-  use_case: A files source pointed at a directory that changes on its own on disk (external ETL writing
-    new files, a mounted network share, etc.) needs its Calcite-side table cache to pick up changes without
-    an admin manually deleting/recreating or refreshing the source.
+  description: The files connector's Calcite operand builder (provisa/federation/pgwire_replica.py, _files_operand) shall pass through an optional `mapping.refresh_interval` (a duration string such as "5 minutes", matching Calcite FileSchema's own RefreshInterval.parse format) as the `refreshInterval` operand key. Unlike `executionEngine`/`recursive` above, this has no default. It is omitted from the operand entirely unless a source's mapping sets it, so FileSchema's own null-check (`if (refreshInterval != null)`) leaves its background periodic- refresh thread (startPeriodicRefresh/refreshAllTables) off for the common case of a static files source. When set, the underlying JVM's own FileSchema layer polls the directory on that interval and refreshes its table cache without a Provisa-side stop_endpoint call. (Amended 2026-12-30, CVE-2026-111497, A BROTLI PARQUET FILE IS REFUSED ON THE CALCITE PATH.) While the pinned Calcite engine release holds a DuckDB with an unfixed Brotli decoder, Provisa checks each Parquet file of a source read through it (a files source, and files or Parquet on Trino). A source with a Brotli column is refused as a whole, naming the file and the column, and so is one with a file that cannot be checked. The check goes when an engine release with a fixed decoder is adopted.
+  use_case: A files source pointed at a directory that changes on its own on disk (external ETL writing new files, a mounted network share, etc.) needs its Calcite-side table cache to pick up changes without an admin manually deleting/recreating or refreshing the source.
   code:
   - provisa/federation/pgwire_replica.py
   scenario: 'Given a files source with mapping.refresh_interval set to "5 minutes"
@@ -69557,11 +69547,8 @@
   feature: installation-python-package
   priority: SHOULD
   type: infrastructure
-  description: 'An end-user-facing script (scripts/install-pg-ext.sh or similar) that stages provisa_pg_ext''s bundled FDW/extension binaries into an OPERATOR-SUPPLIED, external Postgres instance: the same manual sequence performed live this session (pip install provisa-pg-ext; docker cp the platform-matched lib/*.so + share/extension/* files into the target''s pg_config --pkglibdir/--sharedir; ALTER SYSTEM SET shared_preload_libraries for pg_duckdb; restart; CREATE EXTENSION). Today _stage_bundled_extensions() (provisa/core/control_plane_pg.py:47) only stages into Provisa''s OWN embedded pgserver instance. There is no equivalent path for a customer''s own Postgres (Docker, RDS-with-filesystem-access, bare-metal, etc.), which is the common real-world "point Provisa at your existing Postgres" deployment shape.'
-  use_case: Every operator who wants live FDW-attach reach (postgres_fdw/pg_duckdb and, once REQ-1869/1870
-    land, mongo_fdw/pg_clickhouse) against their OWN Postgres today has to hand-copy files and run ALTER
-    SYSTEM manually, exactly as this session did by hand against perf-postgresql-1. A packaged script turns that into a one-command operation and is the natural companion to REQ-1872's startup probe (probe
-    reports what's missing; this script is how an operator fixes it, for both Docker and bare-metal Postgres).
+  description: 'An end-user-facing script (scripts/install-pg-ext.sh or similar) that stages provisa_pg_ext''s bundled FDW/extension binaries into an OPERATOR-SUPPLIED, external Postgres instance: the same manual sequence performed live this session (pip install provisa-pg-ext; docker cp the platform-matched lib/*.so + share/extension/* files into the target''s pg_config --pkglibdir/--sharedir; ALTER SYSTEM SET shared_preload_libraries for pg_duckdb; restart; CREATE EXTENSION). Today _stage_bundled_extensions() (provisa/core/control_plane_pg.py:47) only stages into Provisa''s OWN embedded pgserver instance. There is no equivalent path for a customer''s own Postgres (Docker, RDS-with-filesystem-access, bare-metal, etc.), which is the common real-world "point Provisa at your existing Postgres" deployment shape. (Amended 2026-12-30, AN INSTALLED EXTENSION IS UPDATED.) `provisa pg-ext install --create` updates an extension the database already has to the version just installed, and asks for the restart of PostgreSQL first where the extension needs one. Its JSON output always lists `needs_restart_for`.'
+  use_case: Every operator who wants live FDW-attach reach (postgres_fdw/pg_duckdb and, once REQ-1869/1870 land, mongo_fdw/pg_clickhouse) against their OWN Postgres today has to hand-copy files and run ALTER SYSTEM manually, exactly as this session did by hand against perf-postgresql-1. A packaged script turns that into a one-command operation and is the natural companion to REQ-1872's startup probe (probe reports what's missing; this script is how an operator fixes it, for both Docker and bare-metal Postgres).
   code:
   - scripts/ci/build_pg_extensions.sh
   - provisa/core/control_plane_pg.py
@@ -79737,34 +79724,8 @@
   feature: connector-catalog-files-and-lake
   priority: MAY
   type: behavioral
-  description: 'A files source may declare an HTML crawl, and Wikipedia is a source type carried by it. (1) THE CRAWL. A files
-    source whose mapping carries a crawl reads web pages before it looks for files: the file adapter follows links from the
-    start pages, and each HTML table and each linked data file (CSV, TSV, Excel, JSON, Parquet) lands in the source''s
-    directory as an ordinary file, which is then a table of the source like any other. Adding the source registers nothing;
-    a steward registers the tables wanted (REQ-316). The crawl''s settings are the adapter''s own and every one can be
-    stated: start pages, link depth, page limit, delay between requests, how long a crawl is kept, the name the crawl gives
-    itself, the part of a page that is read, parts left out of it, which links are followed, link patterns left out, which
-    tables are read with the fewest and most rows, data file types and size limits. A setting the adapter does not read is
-    refused by name. Every engine''s files connector is given the same crawl (REQ-1730). (2) LINKS ARE CHOSEN BY WHAT THE
-    PAGE SAYS THEY ARE. A link is followed for what the link element itself carries -- its classes and attributes, which
-    the site''s markup states -- and for where it sits in the page, never for a name in its address: such a name differs in
-    every language edition and also occurs in ordinary titles (maintainer ruling 2026-10-08). A pattern over addresses
-    remains a setting for other sites and is empty by default. (3) WIKIPEDIA. Wikipedia is in the source pick list. Its
-    setup names the pages to start from (titles or addresses of the chosen language edition), the language edition, link
-    depth (default 1), page limit (default 25) and a contact sent with each request. Only links in the article''s own text,
-    lists and data tables are followed: navigation, information and navigation boxes, notes, citations, categories, file
-    pages, other wikis, external sites and pages not yet written are not. Only tables marked as data tables become tables.
-    (4) SEE ALSO IS A CHOICE. Links in an article''s See also section are looser than links in its text, so following them
-    is an option of the setup, off by default (maintainer ruling 2026-10-08). The section is identified by its heading,
-    which is the one name the brand uses: an edition has no other mark for it. Provisa knows the heading of the common
-    editions and asks nothing about them; only for another edition does the setup ask what that edition calls the
-    section, in the operator''s terms -- its title as a page shows it -- or the operator follows those links. The setup
-    asks for no credential (REQ-1923), and the crawl''s own settings, which all have defaults, are folded away until
-    wanted (maintainer ruling 2026-10-08: the setup must be clear to someone who does not know how a page is built). (5) THE SOURCE SAYS WHAT IT CRAWLS. The crawl is
-    written into the source in full when it is created or edited, and its files land in a directory of the source''s own
-    under the data directory unless the operator names one.'
-  use_case: An analyst adds Wikipedia with the page List of tallest buildings, registers its table of buildings, and
-    joins it to the company's property table by city without copying anything by hand.
+  description: 'A files source may declare an HTML crawl, and Wikipedia is a source type carried by it. (1) THE CRAWL. A files source whose mapping carries a crawl reads web pages before it looks for files: the file adapter follows links from the start pages, and each HTML table and each linked data file (CSV, TSV, Excel, JSON, Parquet) lands in the source''s directory as an ordinary file, which is then a table of the source like any other. Adding the source registers nothing; a steward registers the tables wanted (REQ-316). The crawl''s settings are the adapter''s own and every one can be stated: start pages, link depth, page limit, delay between requests, how long a crawl is kept, the name the crawl gives itself, the part of a page that is read, parts left out of it, which links are followed, link patterns left out, which tables are read with the fewest and most rows, data file types and size limits. A setting the adapter does not read is refused by name. Every engine''s files connector is given the same crawl (REQ-1730). (2) LINKS ARE CHOSEN BY WHAT THE PAGE SAYS THEY ARE. A link is followed for what the link element itself carries -- its classes and attributes, which the site''s markup states -- and for where it sits in the page, never for a name in its address: such a name differs in every language edition and also occurs in ordinary titles (maintainer ruling 2026-10-08). A pattern over addresses remains a setting for other sites and is empty by default. (3) WIKIPEDIA. Wikipedia is in the source pick list. Its setup names the pages to start from (titles or addresses of the chosen language edition), the language edition, link depth (default 1), page limit (default 25) and a contact sent with each request. Only links in the article''s own text, lists and data tables are followed: navigation, information and navigation boxes, notes, citations, categories, file pages, other wikis, external sites and pages not yet written are not. Only tables marked as data tables become tables. (4) SEE ALSO IS A CHOICE. Links in an article''s See also section are looser than links in its text, so following them is an option of the setup, off by default (maintainer ruling 2026-10-08). The section is identified by its heading, which is the one name the brand uses: an edition has no other mark for it. Provisa knows the heading of the common editions and asks nothing about them; only for another edition does the setup ask what that edition calls the section, in the operator''s terms -- its title as a page shows it -- or the operator follows those links. The setup asks for no credential (REQ-1923), and the crawl''s own settings, which all have defaults, are folded away until wanted (maintainer ruling 2026-10-08: the setup must be clear to someone who does not know how a page is built). (5) THE SOURCE SAYS WHAT IT CRAWLS. The crawl is written into the source in full when it is created or edited, and its files land in a directory of the source''s own under the data directory unless the operator names one. (Amended 2026-12-30, CVE-2026-111497, A CRAWL COLLECTS NO PARQUET.) Parquet is not among the file types a web crawl may collect; a source that lists it is refused until it is removed, and no other source is affected.'
+  use_case: An analyst adds Wikipedia with the page List of tallest buildings, registers its table of buildings, and joins it to the company's property table by city without copying anything by hand.
   code:
   - provisa/file_source/crawl.py
   - provisa/file_source/wikipedia.py
