@@ -41,7 +41,8 @@ _FORMS = [form for form in _SAME if form != "an ontology Class"]
 def served():
     st = model.state()
     ctx = st.contexts[model.ROLE]
-    return CypherLabelMap.from_schema(ctx, ["*"], all_tables=st.tables), ctx
+    graph = CypherLabelMap.from_schema(ctx, ["*"], all_tables=st.tables)
+    return graph, ctx, st.class_tables.values()
 
 
 def _written(served, form: str, prefix: str, dialect: str) -> tuple[str, str]:
@@ -90,7 +91,7 @@ def _same(rows: Any, served, prefix: str, dialect: str) -> None:
         graph, by_hand = _written(served, form, prefix, dialect)
         answered = _in_order(rows(graph))
         assert answered == _in_order(rows(by_hand)), form
-        assert answered or "against" in form or "at the end" in form, form
+        assert answered or "against" in form, form
 
 
 _SQL_KINDS = {"integer": "integer", "varchar": "varchar"}
