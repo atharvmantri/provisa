@@ -32,13 +32,6 @@ on:
           as the releases their pins name, before mirroring. Once per pin or patch change.
         type: boolean
         default: false
-      pypi:
-        description: >-
-          Upload the wheels to PyPI, for a DuckDB or extension change that must be on the index
-          before a release: a checkout and every CI job stage from it. A version PyPI already
-          holds fails the upload.
-        type: boolean
-        default: false
   # A release dry run builds the wheels in its own run (release-prebuilt.yml, duckdb-extensions):
   # its app image takes them from the run's provisa-duckdb-ext-wheels artifact, since a dry run
   # publishes nothing to the Pages index (run 45030695628). It never attaches (publish: false).
@@ -372,12 +365,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Nothing is staged: the extensions of a new DuckDB are on no index until this workflow has
-      # built them, and the mirror installs into its own scratch directory.
       - name: Set up Python
         uses: ./.github/actions/setup-python
-        with:
-          stage: "false"
 
       # packaging/duckdb-ext/pyproject.toml is the source of truth for the DuckDB version these blobs
       # are built for. The root lock resolves duckdb through the PUBLISHED provisa-duckdb-ext, so a
@@ -405,9 +394,10 @@ jobs:
           RUSTC="$(rustc --print sysroot)/bin/rustc"
           echo "PROVISA_DRIVER_RUSTC=docker run --rm --user $(id -u):$(id -g) -v $HOME:$HOME:ro -v $PWD:$PWD -v /tmp:/tmp -w $PWD $IMAGE $RUSTC" >> "$GITHUB_ENV"
 
-      # The core ones from DuckDB's core repository, community from its community one; crypto and airport from Query.Farm's (query_farm,
-      # https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from nowhere else), kept in DuckDB's
-      # repositories/query_farm/ layout so the runtime LOADs it offline from the staged copy.
+      # The core ones from DuckDB's core repository, community from its community one; crypto and airport
+      # from Query.Farm's (query_farm, https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from
+      # nowhere else), kept in DuckDB's repositories/query_farm/ layout so the runtime LOADs it offline
+      # from the staged copy.
       - name: Mirror + prove-load DuckDB extensions
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -573,36 +563,3 @@ jobs:
           path: dist-ext/
           # A release publishes its dry run's: kept while it waits on its known issues.
           retention-days: 5
-
-  # PyPI outside a release, under the pypi input alone. Only a dispatch of this workflow can: PyPI
-  # refuses a trusted-publisher token issued to a reusable workflow, and workflow_call has no such
-  # input. A release uploads its own run's wheels (build-dmg.yml publish-pypi), skipping these.
-  pypi:
-    name: Publish provisa-duckdb-ext to PyPI
-    needs: wheel
-    if: ${{ inputs.pypi == true && !cancelled() && needs.wheel.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: scripts/ci
-
-      - name: Download the wheels and their recorded SHA-256
-        uses: actions/download-artifact@v4
-        with:
-          pattern: "{provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
-          path: staged/
-
-      - name: Check each wheel against its recorded SHA-256
-        run: python3 scripts/ci/stage_local_registries.py collect --staged staged --out dist
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          packages-dir: dist/
-          attestations: true

@@ -94,8 +94,6 @@ runs:
     - name: Set up Python for the mirror
       if: inputs.phase == 'prime' && steps.cache.outputs.cache-hit != 'true'
       uses: ./.github/actions/setup-python
-      with:
-        stage: "false"
 
     - name: Mirror the DuckDB extensions and build the wheels
       if: inputs.phase == 'prime' && steps.cache.outputs.cache-hit != 'true'

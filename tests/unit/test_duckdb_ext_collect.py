@@ -137,7 +137,7 @@ def test_each_part_holds_only_its_own_extensions(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(collect, "_DEST", dest)
     version = collect._pinned_duckdb_version()
     mirror = _sized_mirror(
-        tmp_path, version, {"mssql": 5, "bigquery": 5, "mongo": 5, "firebird": 5}
+        tmp_path, version, {"mssql": 5, "bigquery": 5, "airport": 5, "firebird": 5}
     )
 
     assert collect.main(mirror, "linux-x64", 1, budget=100_000) == 0
@@ -148,10 +148,10 @@ def test_each_part_holds_only_its_own_extensions(tmp_path, monkeypatch, capsys):
     ]
     assert collect.main(mirror, "linux-x64", 2, budget=100_000) == 0
     assert sorted(p.name for p in packed.glob("*.duckdb_extension")) == [
+        "airport.duckdb_extension",
         "firebird.duckdb_extension",
-        "mongo.duckdb_extension",
     ]
-    assert "not mirrored: airport" in capsys.readouterr().out
+    assert "not mirrored: provisa_driver" in capsys.readouterr().out
 
 
 def test_a_part_past_its_budget_stops_the_build_by_name(tmp_path, monkeypatch, capsys):
@@ -204,7 +204,6 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "mssql",
         "snowflake",
         "bigquery",
-        "mongo",
         "airport",
         "firebird",
         "provisa_driver",
@@ -224,7 +223,6 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "mssql": 21582592,
         "snowflake": 16935125,
         "bigquery": 33378505,
-        "mongo": 20775300,  # its 2.0.0 build: it has none for 2.0.1
         "firebird": 17226126,
         "crypto": 6428067,
         "airport": 31076484,
