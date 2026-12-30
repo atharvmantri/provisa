@@ -119,6 +119,8 @@ BUILTIN_TYPES: dict[str, str] = {
     "powerbi": "provisa.powerbi.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2491: a remote gRPC service, read live through Provisa's Rust worker.
+    "grpc_remote": "provisa.grpc_remote.code_source",
     # REQ-2489: a Redis server, read live through Provisa's Rust worker on an engine with no
     # native Redis connector of its own (attach.reads_natively).
     "redis": "provisa.redis.code_source",

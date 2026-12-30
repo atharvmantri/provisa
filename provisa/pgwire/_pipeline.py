@@ -39,6 +39,7 @@ from collections.abc import (
     Coroutine,
     Iterator,
     Mapping,
+    Sequence,
 )
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
@@ -7889,11 +7890,12 @@ async def store_executed_result(plan: _Plan, state: Any, result: QueryResult) ->
 @dataclass
 class PlanRows:  # REQ-2399
     """A read's rows as its cursor gives them: its columns, then its batches, each pulled only
-    when the one before it has been taken. Its audit row is written when the batches end."""
+    when the one before it has been taken: Python rows, or a PostgreSQL read's as libpq holds them
+    (``PgRows``). Its audit row is written when the batches end."""
 
     column_names: list[str]
     column_types: list[str] | None
-    batches: AsyncIterator[list[tuple]]
+    batches: AsyncIterator[Sequence[tuple]]
     # DirectResultStream.libpq_columns, on the DIRECT route.
     libpq_columns: list[tuple[int, Any]] | None = None
 
@@ -8058,7 +8060,6 @@ async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") 
     commercial plugin ends past it (``LivePermits.wrap_stream``), or with session settings, is
     read by the engine's stream instead."""
     from provisa.federation.live_concurrency import acquire_plan_permits
-    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
     try:
@@ -8082,13 +8083,6 @@ async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") 
             await finalize_audit(plan, failed_status(exc), state)
         raise
 
-    async def _fetched() -> AsyncIterator[list[tuple]]:
-        while True:
-            batch = await cursor.fetch(_STREAM_BATCH_ROWS)
-            if not batch:
-                return
-            yield batch
-
     async def _close() -> None:
         try:
             await cursor.close()
@@ -8098,9 +8092,20 @@ async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") 
     return PlanRows(
         list(cursor.column_names),
         cursor.column_types,
-        _drained(plan, state, _fetched(), _close),
+        _drained(plan, state, _cursor_batches(cursor), _close),
         cursor.libpq_columns,
     )
+
+
+async def _cursor_batches(cursor: Any) -> AsyncIterator[Sequence[tuple]]:  # REQ-2194
+    """The batches of ``cursor``, a ``DirectResultStream``: as libpq holds them (``PgRows``) when
+    the encoders read every one of its columns there, so no Python row is built of them; else
+    Python rows."""
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    fetch = cursor.fetch if cursor.libpq_columns is None else cursor.fetch_raw
+    while batch := await fetch(_STREAM_BATCH_ROWS):
+        yield batch
 
 
 async def _thread_batches(batches: Iterator[list[tuple]]) -> AsyncIterator[list[tuple]]:
@@ -8114,7 +8119,6 @@ async def _thread_batches(batches: Iterator[list[tuple]]) -> AsyncIterator[list[
 
 async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     from provisa.federation.live_concurrency import acquire_plan_permits
-    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
     permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
     try:
@@ -8136,13 +8140,6 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await finalize_audit(plan, failed_status(exc), state)
         raise
 
-    async def _fetched() -> AsyncIterator[list[tuple]]:
-        while True:
-            batch = await cursor.fetch(_STREAM_BATCH_ROWS)
-            if not batch:
-                return
-            yield batch
-
     async def _close() -> None:
         try:
             await cursor.close()
@@ -8152,14 +8149,16 @@ async def _direct_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     return PlanRows(
         list(cursor.column_names),
         cursor.column_types,
-        _drained(plan, state, _output_capped(plan, permits, cursor, _fetched()), _close),
+        _drained(
+            plan, state, _output_capped(plan, permits, cursor, _cursor_batches(cursor)), _close
+        ),
         cursor.libpq_columns,
     )
 
 
 async def _output_capped(
-    plan: _Plan, permits: Any, cursor: Any, batches: AsyncIterator[list[tuple]]
-) -> AsyncIterator[list[tuple]]:
+    plan: _Plan, permits: Any, cursor: Any, batches: AsyncIterator[Any]
+) -> AsyncIterator[Any]:
     """``batches`` past the plan's output-row tier ceiling (REQ-1044), as every terminal that
     streams a plan is: through its permits' ``wrap_stream``, whose commercial plugin ends the
     stream with the tier refusal at the row past the ceiling. The cursor's batches are async, the
@@ -8171,9 +8170,9 @@ async def _output_capped(
         return
     from provisa.executor.result import StreamingQueryResult
 
-    handed: list[list[tuple] | None] = []
+    handed: list[Any] = []
 
-    def _handed() -> Iterator[list[tuple]]:
+    def _handed() -> Iterator[Any]:
         while True:
             if not handed:
                 raise RuntimeError("the output ceiling pulled a batch before it was fetched")
@@ -8201,9 +8200,9 @@ async def _output_capped(
 async def _drained(
     plan: _Plan,
     state: Any,
-    batches: AsyncIterator[list[tuple]],
+    batches: AsyncIterator[Sequence[tuple]],
     close: Callable[[], Any],
-) -> AsyncIterator[list[tuple]]:
+) -> AsyncIterator[Sequence[tuple]]:
     """``batches`` passed on as they come; at their end the row limit's cut is settled
     (REQ-1949) and the statement's audit row written (REQ-074/REQ-1386), as at the pipeline
     terminal. The cursor is closed however the stream ends."""

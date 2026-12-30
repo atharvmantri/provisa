@@ -169,14 +169,22 @@ def degree(graph: nx.MultiDiGraph, orientation: str) -> dict[int, float]:
     return {node: float(count) for node, count in counted()}
 
 
+#: The most nodes and relationships one call of scipy's search visits, over all of its rows. It holds
+#: the interpreter until it returns, so that no other thread of the worker runs: a quarter of a
+#: second at this many. 128 rows of 3,000,000 relationships held it for 10 s, and uvicorn's
+#: supervisor kills a worker that does not answer (docker-compose.app.yml).
+_VISITED_AT_ONCE = 10_000_000
+
+
 def _distances(graph: nx.MultiDiGraph, nodes: list[int]) -> Iterator[np.ndarray]:
     """The relationships on the shortest path from each node (a row) to each (a column), infinite
     where there is none; some rows at a time, all of them being too many to hold."""
     if not nodes:
         return
     a = nx.to_scipy_sparse_array(graph, nodelist=nodes, dtype=float, format="csr")
-    for first in range(0, len(nodes), 128):
-        rows = np.arange(first, min(first + 128, len(nodes)))
+    at_once = min(128, max(1, _VISITED_AT_ONCE // (len(nodes) + a.nnz)))
+    for first in range(0, len(nodes), at_once):
+        rows = np.arange(first, min(first + at_once, len(nodes)))
         yield csgraph.dijkstra(a, unweighted=True, indices=rows)
 
 
