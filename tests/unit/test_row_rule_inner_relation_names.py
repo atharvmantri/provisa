@@ -17,14 +17,17 @@ DuckDB, and a rule that saves is read."""
 
 from __future__ import annotations
 
+import re
+
 import duckdb
 import pytest
 
+from provisa.compiler.rls import RuleNameUnanswered
 from provisa.compiler.rls_validate import validate_rls_predicate
 from provisa.compiler.stage2 import GovernanceContext, _own_rule
 from provisa.core.env_changes import LOG_ROW
 from provisa.transpiler.transpile import transpile
-from tests.governed_pg import governed_database
+from tests.governed_pg import Refused, governed_database
 from tests.sql_text import apply_governance
 from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_write_rule_binds_its_target import _gov as _bound_gov
@@ -101,6 +104,98 @@ _RULES = {
         "EXISTS (SELECT 1 FROM public.orders JOIN public.cells z JOIN public.cells m "
         "ON public.orders.id = 2 ON true)",
         [2],
+    ),
+    "two schemas in one from, neither joined to the row": (
+        "EXISTS (SELECT 1 FROM public.orders, archive.orders "
+        "WHERE public.orders.id = 1 AND archive.orders.id = 3)",
+        [1, 2],
+    ),
+    # A bare name two relations hold is one column where a join merges it, or an output's.
+    "a bare name using merges": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN archive.orders a USING (id) "
+        "WHERE id = public.orders.id)",
+        [2],
+    ),
+    "a bare name a full join using merges": (
+        "EXISTS (SELECT 1 FROM public.cells z FULL JOIN archive.orders a USING (id) "
+        "WHERE id = public.orders.id AND id = 1)",
+        [1],
+    ),
+    "a bare name a natural join merges": (
+        "EXISTS (SELECT 1 FROM public.cells z NATURAL JOIN archive.orders a "
+        "WHERE id = public.orders.id)",
+        [2],
+    ),
+    "a bare name using merges in a group": (
+        "EXISTS (SELECT 1 FROM (public.cells z JOIN archive.orders a USING (id)) "
+        "WHERE id = public.orders.id)",
+        [2],
+    ),
+    "an output an order by names": (
+        "public.orders.id = (SELECT z.id FROM public.cells z JOIN archive.orders a ON true "
+        "ORDER BY id LIMIT 1)",
+        [1],
+    ),
+    "an output a union orders by": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN archive.orders a ON true WHERE "
+        "public.orders.id = (SELECT c.id FROM public.cells c UNION SELECT 1 ORDER BY id LIMIT 1))",
+        [1],
+    ),
+}
+#: Each rule PostgreSQL refuses for a name of two relations, and the name.
+_REFUSED = {
+    "one alias twice": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN archive.orders z ON true WHERE z.id = 1)",
+        "z",
+    ),
+    "one alias twice, by a comma": (
+        "EXISTS (SELECT 1 FROM archive.orders z, public.cells z WHERE z.id = public.orders.id)",
+        "z",
+    ),
+    "one alias twice, not read": (
+        "NOT EXISTS (SELECT 1 FROM archive.orders z, public.cells z WHERE 1 = 2)",
+        "z",
+    ),
+    "one table twice": ("EXISTS (SELECT 1 FROM public.cells JOIN public.cells ON true)", "cells"),
+    "a table beside an alias of its name": (
+        "EXISTS (SELECT 1 FROM public.orders, public.cells orders WHERE public.orders.id = 1)",
+        "orders",
+    ),
+    "a table beside a cte of its name": (
+        "EXISTS (WITH orders AS (SELECT 1 AS id) SELECT 1 FROM orders, public.orders "
+        "WHERE public.orders.id = 1)",
+        "orders",
+    ),
+    "one alias twice in a group with one": (
+        "EXISTS (SELECT 1 FROM (public.cells z JOIN archive.orders z ON true) g)",
+        "z",
+    ),
+    "a name of two tables, in an on": (
+        "EXISTS (SELECT 1 FROM public.orders JOIN archive.orders ON archive.orders.id <> orders.id)",
+        "orders",
+    ),
+    "a name of two tables, in a query deeper": (
+        "EXISTS (SELECT 1 FROM public.orders, archive.orders WHERE EXISTS "
+        "(SELECT 1 FROM public.cells z WHERE z.id = orders.id))",
+        "orders",
+    ),
+    "a bare name of two": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN archive.orders a ON true WHERE id = 1)",
+        "id",
+    ),
+    "a bare name using merges past a comma": (
+        "EXISTS (SELECT 1 FROM public.cells z, archive.orders a JOIN public.cells c USING (id) "
+        "WHERE id = 1)",
+        "id",
+    ),
+    "a bare name a natural join does not merge": (
+        "EXISTS (SELECT 1 FROM public.cells z, (SELECT 1 AS n) k NATURAL JOIN archive.orders a "
+        "WHERE id = 1)",
+        "id",
+    ),
+    "a bare name grouped by": (
+        "EXISTS (SELECT z.id AS id FROM public.cells z JOIN archive.orders a ON true GROUP BY id)",
+        "id",
     ),
 }
 _CASES = pytest.mark.parametrize(("rule", "ids"), list(_RULES.values()), ids=list(_RULES))
@@ -186,8 +281,7 @@ def test_a_write_touches_the_rows_a_read_returns(pg, rule, ids, alias):
         assert _duckdb(governed, "SELECT * FROM public.orders") == after, governed
 
 
-@_CASES
-def test_the_rule_saves(rule, ids):
+def _saved(rule: str) -> str | None:
     registry = [
         {
             "id": tid,
@@ -199,7 +293,27 @@ def test_the_rule_saves(rule, ids):
         }
         for name, tid in _IDS.items()
     ]
-    assert validate_rls_predicate(rule, registry[:1], registry, naming=PLAIN_NAMING) is None
+    return validate_rls_predicate(rule, registry[:1], registry, naming=PLAIN_NAMING)
+
+
+@_CASES
+def test_the_rule_saves(rule, ids):
+    assert _saved(rule) is None
+
+
+@pytest.mark.parametrize(("rule", "name"), list(_REFUSED.values()), ids=list(_REFUSED))
+def test_a_name_of_two_relations_is_refused_as_postgresql_refuses_it(pg, rule, name):
+    with pytest.raises(Refused, match="Ambiguous|DuplicateAlias"):
+        pg.answer(f"SELECT id FROM public.orders WHERE {rule}", _ROWS)
+    why = f"Row rule: '{name}' (names more than one relation|is a column of '.*' and of)"
+    assert re.match(why, _saved(rule) or "")
+    for statement in (
+        "SELECT id FROM public.orders",
+        "DELETE FROM public.orders",
+        "UPDATE public.orders SET note = 'x'",
+    ):
+        with pytest.raises(RuleNameUnanswered, match=why):
+            apply_governance(statement, _gov(rule), session_vars={})
 
 
 @pytest.mark.parametrize("dialect", ["postgres", "duckdb", "trino", "clickhouse"])
@@ -213,15 +327,17 @@ def test_each_relation_of_the_rule_is_read_by_a_name_of_its_own(dialect):
     assert "_provisa_rule_1.id = _provisa_source.id" in text
 
 
-def test_a_member_of_an_aliased_group_is_told_from_a_nearer_one_of_its_name():
+def test_a_member_of_an_aliased_group_is_told_from_a_nearer_one_of_its_name(pg):
     """The members of a join group under an alias keep their names, except one another relation
     around its column would answer."""
     rule = (
-        "EXISTS (SELECT 1 FROM ((SELECT 1 AS id) m JOIN archive.orders ON m.id = archive.orders.id "
-        "AND EXISTS (SELECT 1 FROM ((SELECT 2 AS id) k JOIN public.cells orders "
-        "ON orders.id = k.id AND archive.orders.id = 1) h)) g)"
+        "EXISTS (SELECT 1 FROM ((SELECT 2 AS id) m JOIN archive.orders ON m.id = archive.orders.id "
+        "AND EXISTS (SELECT 1 FROM ((SELECT 1 AS id) k JOIN public.cells orders ON orders.id = k.id "
+        "JOIN (SELECT 1 AS o WHERE archive.orders.id = 2) d ON true) h)) g)"
     )
     applied = _own_rule(_gov(rule), 1, _gov(rule).rls_rules[1], "r").sql(dialect="postgres")
     statement = f"SELECT r.id FROM public.orders AS r WHERE {applied}"
     assert '"archive"."orders" AS "_provisa_rule_' in applied, applied
-    assert _duckdb(statement) == [], statement
+    want = pg.answer(f"SELECT id FROM public.orders WHERE {rule}", _ROWS)
+    assert want == [(1,), (2,)]
+    assert (sorted(pg.answer(statement, _ROWS)), _duckdb(statement)) == (want, want), statement

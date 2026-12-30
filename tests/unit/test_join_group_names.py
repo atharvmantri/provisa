@@ -302,12 +302,32 @@ _ROW_TWO = {
         " ON m.zone_id = trips.id) g"
     ),
     "aliased group, where": "(s.kinds m CROSS JOIN s.zones trips) g WHERE s.trips.id = 2",
+    "names apart by letter case, where": (
+        '(s.zones "Trips" JOIN s.kinds trips ON "Trips".id = 4 AND trips.zone_id = 5)'
+        ' WHERE s.trips.id = 2 AND "Trips".id < trips.zone_id'
+    ),
+    "names apart by letter case in an aliased group, where": (
+        '(s.zones "M" JOIN s.kinds m ON "M".id = 4 AND m.zone_id = 5) g WHERE s.trips.id = 2'
+    ),
 }
+# A query that reads the row by its schema beside a zone of its name.
+_IN_A_QUERY = "EXISTS (SELECT 1 FROM s.zones trips WHERE s.trips.id = 2)"
 _IN_THE_GROUPS_ON = {
     "group": "(s.kinds m JOIN s.zones trips ON s.trips.id = 2 AND m.zone_id = trips.id)",
     "group second": (
         "s.zones k JOIN (s.kinds m JOIN s.zones trips ON s.trips.id = 2 AND m.zone_id = trips.id)"
         " ON k.id = m.zone_id"
+    ),
+    "names apart by letter case": (
+        '(s.zones "Trips" JOIN s.kinds trips ON "Trips".id = 4 AND trips.zone_id = 5'
+        " AND s.trips.id = 2) g"
+    ),
+    "names apart by letter case, neither the row's": (
+        '(s.zones "M" JOIN s.kinds m ON "M".id = m.zone_id AND m.zone_id = 1 AND s.trips.id = 2) g'
+    ),
+    "a query in the on, its table beside": (
+        "s.trips JOIN (s.kinds q JOIN s.kinds b ON q.zone_id = b.zone_id"
+        f" AND {_IN_A_QUERY}) ON true"
     ),
 }
 
@@ -343,6 +363,78 @@ async def test_the_row_named_by_schema_in_a_groups_condition_is_refused(monkeypa
     for write in ("DELETE FROM s.trips", "UPDATE s.trips SET fare = 0"):
         with pytest.raises(RuleNameUnanswered, match=why):
             _governed_write(write, rule)
+
+
+# --- the row beside a relation of its name, with no name a group does not give ------------------ #
+
+_BESIDE = {
+    "a derived table, by schema": (
+        "EXISTS (SELECT 1 FROM s.trips JOIN"
+        " (SELECT z.id FROM s.zones z WHERE s.trips.id = 2) q ON true)"
+    ),
+    "a derived table, a zone named trips": (
+        "EXISTS (SELECT 1 FROM s.zones trips JOIN"
+        " (SELECT m.zone_id FROM s.kinds m WHERE trips.id = 2) q ON true)"
+    ),
+    "a derived table after a comma": (
+        "EXISTS (SELECT 1 FROM s.trips, (SELECT z.id FROM s.zones z WHERE trips.id = 2) q)"
+    ),
+    "an on after a comma": (
+        "EXISTS (SELECT 1 FROM s.trips, s.zones a JOIN s.zones b ON b.id = a.id AND trips.id = 2)"
+    ),
+    "a derived table in a group": (
+        "EXISTS (SELECT 1 FROM s.trips JOIN (s.kinds m JOIN (SELECT z.id FROM s.zones z"
+        " WHERE z.id = trips.id AND z.id = 2) k ON m.zone_id = k.id) ON true)"
+    ),
+    "a query in an on, no parentheses": (
+        "EXISTS (SELECT 1 FROM s.trips, s.kinds q JOIN s.kinds b ON q.zone_id = b.zone_id"
+        f" AND {_IN_A_QUERY})"
+    ),
+    "a query in a where": f"EXISTS (SELECT 1 FROM s.trips x WHERE x.id = 1 AND {_IN_A_QUERY})",
+}
+#: The rules ClickHouse takes; the others hold a correlated query in a join, which it does not.
+_ON_CLICKHOUSE = ["an on after a comma", "a query in a where"]
+
+
+@pytest.mark.parametrize("name", _BESIDE)
+async def test_the_row_beside_a_relation_of_its_name_is_read_and_written(
+    monkeypatch, pg, clickhouse, written, name
+):
+    rule = _BESIDE[name]
+    assert pg(f"{_READ} WHERE {rule}") == [(2,)]
+    physical = await source._physical(monkeypatch, _READ, rule)
+    assert pg(source._written(physical.copy(), "postgres")) == [(2,)]
+    assert engines._duckdb(source._written(physical.copy(), "duckdb")) == [(2,)]
+    text = source._written(physical.copy(), "clickhouse")
+    if name in _ON_CLICKHOUSE:
+        assert clickhouse(text) == [(2,)]
+    else:
+        with pytest.raises(RuntimeError, match="NOT_IMPLEMENTED"):
+            clickhouse(text)
+    for write, after in (
+        ("DELETE FROM s.trips", [(1, 10), (3, 30), (5, 2)]),
+        ("UPDATE s.trips SET fare = 0", [(1, 10), (2, 0), (3, 30), (5, 2)]),
+    ):
+        physical = _governed_write(write, rule)
+        assert written(source._written(physical.copy(), "postgres")) == after
+        assert engines._duckdb(source._written(physical.copy(), "duckdb"), _TRIPS) == after
+
+
+async def test_a_table_under_an_alias_does_not_answer_the_name_of_one_around_it(
+    monkeypatch, pg, clickhouse, written
+):
+    rule = (
+        "(SELECT count(*) FROM s.trips WHERE EXISTS"
+        " (SELECT 1 FROM s.trips v WHERE trips.id = 2)) > 1"
+    )
+    assert pg(f"{_READ} WHERE {rule}") == []
+    read = engines._reads(await source._physical(monkeypatch, _READ, rule), pg, clickhouse)
+    assert read == {"postgres": [], "duckdb": [], "clickhouse": []}
+    for write in ("DELETE FROM s.trips", "UPDATE s.trips SET fare = 0"):
+        physical = _governed_write(write, rule)
+        every = pg(_TRIPS)
+        assert written(source._written(physical.copy(), "postgres")) == every
+        assert engines._duckdb(source._written(physical.copy(), "duckdb"), _TRIPS) == every
 
 
 # --- a condition after a comma, on ClickHouse --------------------------------------------------- #
