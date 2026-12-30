@@ -11,7 +11,7 @@
 """A materialized view's columns start with their sources' masks and hidden roles, stored as the
 view's own, and stay as its owner leaves them (REQ-1922)."""
 
-# Requirements: REQ-1922, REQ-2059, REQ-2278, REQ-2281, REQ-2378
+# Requirements: REQ-1922, REQ-2059, REQ-2180, REQ-2278, REQ-2281, REQ-2378
 
 from __future__ import annotations
 
@@ -192,6 +192,36 @@ async def test_a_tag_rule_reaching_a_source_is_written_out_on_the_view(conn):
     await _load(conn, raw)
     assert await _reads(conn, "mail", "email", "reader") == "a***"
     assert await _reads(conn, "mail", "email", "steward") == "abc"
+
+
+@pytest.mark.parametrize("expression", ["region", "email", "upper(region)"])
+async def test_a_role_offered_synthetic_data_of_a_source_starts_completely_masked(conn, expression):
+    """REQ-2180: the offer's role reads no real value of the source, whatever the column's own
+    masks give it; every other role reads the column as its own list says."""
+    from provisa.core import model_change
+    from provisa.core.models import DataProduct
+    from provisa.core.repositories import data_product as product_repo
+    from provisa.core.schema_org import data_product_offers, data_product_tables
+
+    source = _table("customers", _column("region"), _column("email", _masked(PARTIAL)))
+    await _load(conn, _raw([source], []))
+    customers = select(registered_tables.c.id).where(registered_tables.c.table_name == "customers")
+    table_id = (await conn.execute_core(customers)).scalar_one()
+    async with model_change.scope("test"):
+        product = DataProduct(id="c360", domain_id="sales", name="C360", created_by="o1")
+        await product_repo.upsert(conn, product)
+        await conn.execute_core(
+            insert(data_product_tables).values(product_id="c360", table_id=table_id)
+        )
+        await conn.execute_core(
+            update(data_product_offers)
+            .where(data_product_offers.c.product_id == "c360")
+            .values(data_level="synthetic", role_id="reader")
+        )
+    view = _view("mail", f"SELECT {expression} AS x FROM sales.customers", _column("x"))
+    await _load(conn, _raw([source], [view]))
+    assert await _reads(conn, "mail", "x", "reader") == "****"
+    assert await _reads(conn, "mail", "x", "steward") == "abc"
 
 
 async def test_a_computed_source_column_passes_its_inputs_masks_on(conn):
