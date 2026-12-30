@@ -15,6 +15,7 @@
     "edit": "Bewerken",
     "editNamed": "{{name}} bewerken",
     "copyAddress": "Het MCP-adres kopiëren",
+    "mcpAddress": "MCP-adres",
     "helpUse": "Elke agent heeft een chatpagina, tenzij de eigenaren daarvan hebben afgezien, en een adres waarmee elke MCP-client verbinding kan maken. Via een agent bereikt u alleen de gegevens die uw eigen rollen al bereiken.",
     "helpViews": "Het is één gesprek in twee weergaven. Resultaten toont de huidige stand van wat de agent bijhoudt. Chat toont het hele gesprek, met de resultaten zoals ze bij elke update waren.",
     "helpUpdates": "Alleen een update van de agent verandert de resultaten; een zijvraag laat ze zoals ze zijn. Open in Chat een eerdere update om de resultaten daarvan weer actueel te maken.",

@@ -988,12 +988,7 @@ class EngineRuntime:  # REQ-825, REQ-840
             from provisa.federation.row_materialize_cdc import handle_row_materialize_cdc
 
             return await handle_row_materialize_cdc(
-                self._state,
-                schema=schema,
-                table=table,
-                pk_columns=pk_columns,
-                events=events,
-                node=node,
+                self._state, pk_columns=pk_columns, events=events, node=node
             )
         return await self._backend.apply_cdc_events(
             self._state,

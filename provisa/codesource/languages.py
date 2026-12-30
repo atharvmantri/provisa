@@ -100,7 +100,13 @@ BUILTIN_KIND = "builtin"
 #: What a source's ``mapping`` records of its pinned code.
 CONTENT_HASH = "content_hash"
 #: What the ``mapping`` of a built-in source records of the code Provisa wrote for it.
-BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH)
+#: REQ-2489: ``served_tables``, the tables a Redis source's code serves as its schema build
+#: registered them (provisa.redis.code_source.SERVED_TABLES), recorded by that build, not a person.
+BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH, "served_tables")
+#: REQ-2489: the built-in types whose code is written again as tables are registered on them (a
+#: Redis source's key prefixes), where they are reached unchanged: such a write of their record
+#: alone is no change of the source (core.object_version).
+TABLES_RECORDED_TYPES = ("redis",)
 
 #: REQ-2267: the source types saved as built-in code sources, each its module: its ``ENTRY``,
 #: ``write_code`` and ``declared_secrets``. Their code runs as Python code does.
@@ -113,6 +119,15 @@ BUILTIN_TYPES: dict[str, str] = {
     "powerbi": "provisa.powerbi.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2489: a Redis server, read live through Provisa's Rust worker on an engine with no
+    # native Redis connector of its own (attach.reads_natively).
+    "redis": "provisa.redis.code_source",
+    # REQ-2491: a Prometheus server, read live through Provisa's Rust worker where the engine has
+    # no Prometheus connector of its own (REQ-2486 amendment 2026-12-26).
+    "prometheus": "provisa.prometheus.code_source",
+    # REQ-2491: an Apache Pinot cluster, read live through Provisa's Rust worker where the engine
+    # has no Pinot connector of its own (REQ-2486, amended 2026-12-26).
+    "pinot": "provisa.pinot.code_source",
     # REQ-2491: Azure Cosmos DB for NoSQL, read live through Provisa's Rust worker; its code is
     # written from the source's registered tables where an engine attaches it (codesource.attach),
     # never at its save.
