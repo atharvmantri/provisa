@@ -10,7 +10,7 @@
 
 """A Bolt read's answer packed from the engine's batches (provisa/bolt/answer.py) is, byte for byte,
 the one packed from its rows, with the same notifications and audit record, for each role, on a
-PostgreSQL source and on the PostgreSQL engine (REQ-2404, REQ-2194)."""
+PostgreSQL source and on the PostgreSQL and DuckDB engines (REQ-2404, REQ-2194)."""
 
 # Requirements: REQ-2194, REQ-2404, REQ-394
 
@@ -109,8 +109,13 @@ def rides_database(postgres):
         yield name
 
 
+@pytest.fixture(scope="module", params=["pg", "duckdb"])
+def engine(request) -> str:
+    return request.param
+
+
 @pytest.fixture(scope="module")
-def server(postgres, rides_database):
+def server(postgres, rides_database, engine):
     sales = _config("127.0.0.1", postgres.port, _DATABASE)["sources"][0]
     parcels = _table("fares-pg", "parcels", _PARCELS_COLUMNS)
     many = _table(
@@ -127,11 +132,15 @@ def server(postgres, rides_database):
     with _launched(
         postgres,
         _DATABASE,
-        env={
-            "PROVISA_ENGINE": "pg",
-            "PROVISA_ENGINE_URL": postgres.dsn(_DATABASE),
-            "PROVISA_MATERIALIZE_URL": postgres.dsn(_DATABASE),
-        },
+        env=(
+            {
+                "PROVISA_ENGINE": "pg",
+                "PROVISA_ENGINE_URL": postgres.dsn(_DATABASE),
+                "PROVISA_MATERIALIZE_URL": postgres.dsn(_DATABASE),
+            }
+            if engine == "pg"
+            else {"PROVISA_ENGINE": "duckdb"}
+        ),
         setup=_SETUP,
         columns=({"name": "paid", "data_type": "money"},),
         tables=(
@@ -143,7 +152,7 @@ def server(postgres, rides_database):
             _table("fares-pg", "slow", {"id": "integer"}),
         ),
         app="tests.bolt_answer_main:app",
-        federation_engine="pg",
+        federation_engine=engine,
         sources=[
             sales,
             {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"},
@@ -286,9 +295,16 @@ _EITHER = [
 ]
 
 
+def _packed_by(engine: str, query: str) -> dict[str, int]:
+    """How an answer is made of batches: from a cursor, but for DuckDB's of two sources."""
+    return (
+        {"packed": 1} if engine == "duckdb" and ":Rides)" in query else {"cursor": 1, "packed": 1}
+    )
+
+
 @pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
 @pytest.mark.parametrize("role", _ROLES)
-def test_an_answer_from_batches_is_the_one_from_rows(server, role, version):
+def test_an_answer_from_batches_is_the_one_from_rows(server, engine, role, version):
     wrong = []
     with Client(server, role, version) as client:
         for query in _PACKED:
@@ -296,7 +312,7 @@ def test_an_answer_from_batches_is_the_one_from_rows(server, role, version):
             if before != after or not isinstance(after[0], dict):
                 print(server.log_text()[-3000:])
                 wrong.append((query, before, after))
-            elif how != {"cursor": 1, "packed": 1}:
+            elif how != _packed_by(engine, query):
                 wrong.append((query, how))
         for query in _EITHER:
             before, after, _how = _both(server, client, query)
@@ -405,6 +421,74 @@ def test_a_read_its_deadline_ends_is_answered_and_recorded_the_same(server):
     assert b"TransactionTimedOut" in before[0]
     assert before == after
     assert how == {"cursor": 1}
+    assert recorded[0] == recorded[1]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "RETURN time('12:34:56.5+02:00') AS t, [time('01:00:00-05:30'), null] AS ts",
+        "MATCH (t:Trips) WHERE t.id = 1 "
+        "RETURN time('12:34:56.5+02:00') AS t, [time('01:00:00-05:30'), null] AS ts",
+        "MATCH (t:Trips)-[r]->(d:Rides) WHERE t.id = 1 "
+        "RETURN time('12:34:56.5+02:00') AS t, [time('01:00:00-05:30'), null] AS ts",
+    ],
+    ids=["of no table", "of a source", "of two sources"],
+)
+@pytest.mark.parametrize("version", [(5, 4), (4, 4)], ids=["bolt5", "bolt4"])
+def test_a_time_with_an_offset_is_a_time(server, query, version):
+    with Client(server, "org_admin", version) as client:
+        before, after, how = _both(server, client, query)
+    assert before == after
+    assert how["packed"] == 1
+    (record,) = after[1]
+    at, times = unpack(record[2:])[0], unpack(record[2:])[1]
+    assert at.isoformat() == "12:34:56.500000+02:00"
+    assert [t and t.isoformat() for t in times] == ["01:00:00-05:30", None]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (m:Many) RETURN collect(m.id) AS ids",
+        "MATCH (m:Many), (d:Rides) WHERE d.id = 1 RETURN collect(m.id) AS ids",
+    ],
+    ids=["of a source", "of two sources"],
+)
+def test_a_list_held_to_the_row_limit_says_so(server, query):
+    with Client(server, "analyst", (5, 4)) as client:
+        records = Records(server)
+        before, after, how = _both(server, client, query)
+        recorded = records.take(2)
+    assert before == after
+    assert how["packed"] == 1
+    told, (record,) = after
+    assert len(unpack(record[2:])[0]) == 100
+    assert [n["title"] for n in told["notifications"]] == ["statement.list_at_ceiling"]
+    assert recorded[0] == recorded[1]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (t:Trips) RETURN t.id AS id",
+        "MATCH (t:Trips) RETURN t",
+        "MATCH (t:Trips)-[r]->(d:Rides) RETURN t.id AS id, d.zone AS zone",
+    ],
+)
+def test_an_answer_cut_at_a_row_cap_below_its_size_is_the_one_from_rows(server, engine, query):
+    with Client(server, "analyst", (5, 4)) as client:
+        records = Records(server)
+        _set(server, limits__default_row_limit=2)
+        try:
+            before, after, how = _both(server, client, query)
+        finally:
+            _set(server, limits__default_row_limit=None)
+        recorded = records.take(2)
+    assert before == after
+    assert how == _packed_by(engine, query)
+    assert len(after[1]) == 2
+    assert [n["title"] for n in after[0]["notifications"]] == ["statement.rows_cut"]
     assert recorded[0] == recorded[1]
 
 
