@@ -256,12 +256,15 @@ def test_rows_landed_by_a_join_replace_carried_keys_and_keep_the_rest(store_con)
 
     from provisa.federation.store_connection import replace_joined_rows_duckdb_native
 
-    cols = [("id", "bigint"), ("s", "text")]
+    from datetime import datetime
+
+    cols = [("id", "bigint"), ("s", "text"), ("_row_cached_at", "timestamp")]
     land_duckdb_native(
         store_con, catalog="mat_store", schema="mat", table="pets", columns=cols, rows=[]
     )
 
-    def _up(data):
+    def _up(data, day, asked):
+        at = datetime(2026, 1, day)
         return replace_joined_rows_duckdb_native(
             store_con,
             catalog="mat_store",
@@ -271,14 +274,22 @@ def test_rows_landed_by_a_join_replace_carried_keys_and_keep_the_rest(store_con)
             pk_columns=["id"],
             by="id",
             values=[2],
-            data=data,
+            parts=[data.append_column("_row_cached_at", pa.array([at] * data.num_rows))],
+            asked=asked,
             recorded=[],
-            fetched_at=None,
+            fetched_at=at,
         )
 
-    assert _up(pa.table({"id": [1, 2, 3], "s": ["a", "b", "c"]})) == 3
-    assert _up(pa.table({"s": ["b2", "d"], "id": [2, 4]})) == 2  # columns bind by name
+    assert _up(pa.table({"id": [1, 2, 3], "s": ["a", "b", "c"]}), 2, [(2,)]) == []
+    # columns bind by name
+    assert _up(pa.table({"s": ["b2", "d"], "id": [2, 4]}), 3, [(2,)]) == []
     assert _rows(store_con) == [(1, "a"), (2, "b2"), (3, "c"), (4, "d")]
+    # An older fetch changes nothing of what a newer one landed, and does not take it away.
+    assert _up(pa.table({"id": [4, 5], "s": ["old", "e"]}), 2, []) == []
+    assert _rows(store_con) == [(1, "a"), (2, "b2"), (3, "c"), (4, "d"), (5, "e")]
+    # A row a newer one did not return is answered, to be asked for by key.
+    assert _up(pa.table({"id": [1], "s": ["a2"]}), 4, []) == [(2,)]
+    assert _rows(store_con)[0] == (1, "a")
 
 
 def test_land_joined_rows_stamps_and_lands_through_the_broker(tmp_path):
@@ -324,6 +335,8 @@ def test_land_joined_rows_stamps_and_lands_through_the_broker(tmp_path):
             ["event_id"],
             [("event_id", "bigint"), ("order_id", "bigint"), ("channel", "text")],
             pa.table({"event_id": [1, 2], "order_id": [10, 10]}),
+            [],
+            [],
             by="order_id",
             values=[10],
             recorded=[],

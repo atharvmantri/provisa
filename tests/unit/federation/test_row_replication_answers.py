@@ -17,6 +17,7 @@ join pushdown, then the statement itself on the store."""
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -25,12 +26,16 @@ import duckdb
 import pyarrow as pa
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
 import provisa.federation.query_residency as qr
+from provisa.api.errors import RowLevelFilterRequired
 from provisa.compiler.pk_bounds import FilterBound, PkBound
+from provisa.compiler.sql_literals import literal_expr
 from provisa.core.models import Column, Source, Table
 from provisa.federation import store_writer
 from provisa.federation.replica_address import ReplicaAddress, replica_table_name
+from provisa.pgwire import _pipeline
 from provisa.transpiler.bind_style import BoundStatement
 from tests.bound_statements import Binds
 
@@ -40,6 +45,21 @@ _REPLICA = replica_table_name("shop", "sales", "orders")
 _ITEMS_REPLICA = replica_table_name("shop", "sales", "items")
 _ITEMS = [(1, 42), (2, 43), (3, 43), (4, 44), (5, 50)]
 _ORDERS = [(42, 5, 10), (43, 5, 200), (44, 5, 300), (50, 6, 20), (51, 6, 400)]
+
+
+def _sorted(rows: list[tuple]) -> list[tuple]:
+    return sorted((tuple(row) for row in rows), key=repr)
+
+
+def _with_values(tree: exp.Expr, params: list | None) -> exp.Expr:
+    """``tree`` with each parameter written as the value it is given."""
+
+    def value(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Parameter):
+            return exp.convert((params or [])[int(node.this.this) - 1])
+        return node
+
+    return tree.transform(value)
 
 
 class _DuckStore:
@@ -107,6 +127,10 @@ class _Shop:
         self.source_db.executemany("INSERT INTO sales.orders VALUES (?, ?, ?)", _ORDERS)
         self.source_db.execute("CREATE TABLE sales.items (id INTEGER, order_id INTEGER)")
         self.source_db.executemany("INSERT INTO sales.items VALUES (?, ?)", _ITEMS)
+        self.source_db.execute("CREATE TABLE sales.customers (id INTEGER, name VARCHAR(9))")
+        self.source_db.execute(
+            "INSERT INTO sales.customers VALUES (5, 'five'), (6, 'six'), (7, 'seven')"
+        )
         store.execute(f"CREATE TABLE {store.name('customers')} (id INTEGER, name VARCHAR(9))")
         store.execute(
             f"INSERT INTO {store.name('customers')} VALUES (5, 'five'), (6, 'six'), (7, 'seven')"
@@ -184,7 +208,12 @@ class _Shop:
         async def _load_keys(_loader, _source, table, columns, keys, **_k):
             shop.fetches.append(f"{columns} {sorted(keys)}")
             wanted = " OR ".join(
-                "(" + " AND ".join(f"{c} = {v}" for c, v in zip(columns, key, strict=True)) + ")"
+                "("
+                + " AND ".join(
+                    f"{c} = {literal_expr(v).sql(dialect='duckdb')}"
+                    for c, v in zip(columns, key, strict=True)
+                )
+                + ")"
                 for key in keys
             )
             return shop.rows_of(f"SELECT * FROM sales.{table.table_name} WHERE {wanted}")
@@ -202,8 +231,15 @@ class _Shop:
 
         def _stream(_pools, _source_id, statement):
             shop.fetches.append("filter")
-            return statement.text
+            # Written for PostgreSQL; the source here is a DuckDB one.
+            (asked,) = sqlglot.transpile(statement.text, read="postgres", write="duckdb")
+            return asked
 
+        monkeypatch.setattr(
+            _pipeline,
+            "_row_materialize_tables_in_memory",
+            lambda _state: {"orders": shop.table, "items": shop.items},
+        )
         monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _sources)
         monkeypatch.setattr("provisa.federation.registry_view.registered_tables", _tables)
         monkeypatch.setattr("provisa.federation.strategy.engine_attaches_source", lambda *_a: False)
@@ -216,6 +252,12 @@ class _Shop:
         monkeypatch.setattr(SourceRowLoader, "load_keys", _load_keys)
         monkeypatch.setattr("provisa.federation.replica_source.DirectTableSource", _Reader)
         monkeypatch.setattr("provisa.executor.direct.open_direct_stream", _stream)
+
+    def keyed_by(self, data_type: str, key: str) -> None:
+        """The orders' key is of ``data_type`` and one order, of customer 5, has the key ``key``."""
+        self.source_db.execute(f"ALTER TABLE sales.orders ALTER id TYPE {data_type} USING NULL")
+        self.source_db.execute(f"INSERT INTO sales.orders VALUES ({key}, 5, 10)")
+        self.table.columns[0].data_type = data_type
 
     def rows_of(self, sql: str) -> list[dict]:
         cur = self.source_db.execute(sql)
@@ -236,6 +278,44 @@ class _Shop:
         tree = sqlglot.parse_one(sql, read=self.store.dialect)
         await qr.pushdown_row_materialize(self.state, tree, reader_role=None)
         return [r[0] for r in self.store.execute(tree.sql(dialect=self.store.dialect))[1]]
+
+    def cold(self) -> None:
+        """Nothing is replicated, and nothing is recorded as fetched."""
+        for name in (_REPLICA, _ITEMS_REPLICA):
+            for held in (name, f"{name}__filters"):
+                self.store.execute(f"DROP TABLE IF EXISTS {self.store.name(held)}")
+            store_writer.forget_ensured("main", name)
+        self.fetches.clear()
+
+    async def planned(self, sql: str, params: list | None = None) -> list[tuple]:
+        """What ``sql``, over the tables' registered names, answers as the read path serves it:
+        its bounds are taken by planning, never given."""
+        tree = sqlglot.parse_one(sql, read="postgres")
+        bounds = _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(tree, self.state), params)
+        await qr.ensure_rows_resident(self.state, bounds, reader_role=None)
+        stored = {
+            "customers": self.store.name("customers"),
+            "orders": self.store.name(_REPLICA),
+            "items": self.store.name(_ITEMS_REPLICA),
+        }
+
+        tree = _with_values(tree, params)
+        for node in list(tree.find_all(exp.Table)):
+            if node.name in stored:
+                held = exp.to_table(stored[node.name], dialect=self.store.dialect)
+                held.set("alias", exp.TableAlias(this=exp.to_identifier(node.alias_or_name)))
+                held.set("joins", node.args.get("joins"))
+                node.replace(held)
+        await qr.pushdown_row_materialize(self.state, tree, reader_role=None)
+        return _sorted(self.store.execute(tree.sql(dialect=self.store.dialect))[1])
+
+    def of_the_source(self, sql: str, params: list | None = None) -> list[tuple]:
+        """What the source itself answers ``sql`` with."""
+        tree = _with_values(sqlglot.parse_one(sql, read="postgres"), params)
+        for node in tree.find_all(exp.Table):
+            if node.name in ("customers", "orders", "items"):
+                node.set("db", exp.to_identifier("sales"))
+        return _sorted(self.source_db.execute(tree.sql(dialect="duckdb")).fetchall())
 
     async def by_key(self, *ids: int) -> list[int]:
         bound = PkBound("shop", "sales", "orders", ("id",), tuple((i,) for i in ids))
@@ -528,3 +608,252 @@ async def test_a_change_event_refreshes_only_the_rows_already_cached(shop, monke
     await qr.ensure_rows_resident(shop.state, [bound], reader_role=None)
     assert await _changed(42, 43) == {"cached": 1, "dropped": 1}
     assert [e["payload"] for e in posted] == [{"keys": [[42]]}]
+
+
+# -- what planning takes for a bound (REQ-1865, REQ-1915) -------------------------------------------
+
+#: Conditions a read may carry in its ON or its WHERE: key reads, lists of mixed values, filters,
+#: and the ones a row the join did not match answers too.
+_CONDITIONS = [
+    "o.id = 42",
+    "o.id IN (42, abs(-43))",
+    "o.id IN (42, -43)",
+    "o.id IN (42, NULL)",
+    "o.id IN (42, $1)",
+    "o.id IN ($1, $2)",
+    "o.id IN (42, c.id)",
+    "o.id = 42 OR o.id = 43",
+    "(o.id = 42 OR o.id = abs(-43))",
+    "NOT o.id = 42",
+    "o.id NOT IN (42, 43)",
+    "o.id IS NULL",
+    "o.amount IS NULL",
+    "o.amount IS NOT NULL",
+    "NOT o.amount IS NOT NULL",
+    "NOT o.amount IS NULL",
+    "o.amount BETWEEN SYMMETRIC 300 AND 100",
+    "o.amount > 100",
+    "(o.id = 42 OR o.id IS NULL)",
+    "(o.amount > 100 AND o.id IS NOT NULL)",
+    "c.id = 5",
+]
+_PARAMS = [44, None]
+_SIDES = ["JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN"]
+_ON = "o.customer_id = c.id"
+
+
+def _generated(items: str) -> list[str]:
+    """Statements over ``items`` (``{on}``: the join's condition), each condition in the ON, alone
+    and beside the join's own, and in the WHERE, and a few in both."""
+    on_and_where = [(_ON, "")]
+    on_and_where += [(_ON, f"WHERE {c}") for c in _CONDITIONS]
+    on_and_where += [(f"{_ON} AND {c}", "") for c in _CONDITIONS]
+    on_and_where += [(c, "") for c in _CONDITIONS]
+    on_and_where += [
+        (f"{_ON} AND {c}", f"WHERE {w}")
+        for c, w in itertools.product(
+            ("o.amount > 100", "o.id = 42", "o.amount > c.id"),
+            ("o.id IS NULL", "o.amount IS NULL", "o.id = 42", "o.id IN (43, $1)", "o.amount > 10"),
+        )
+    ]
+    return [
+        f"SELECT c.id AS cid, o.id AS oid, o.amount FROM {items.format(on=on)} {where}"
+        for on, where in on_and_where
+    ]
+
+
+@pytest.fixture
+def rows_with_nulls(tmp_path, monkeypatch):
+    """The shop on one store (planning is the same for each), its source holding an order of no
+    customer, one of a customer that is not there, and one of no amount."""
+    store_writer.dispose_shared_stores()
+    shop = _Shop(_DuckStore(tmp_path), monkeypatch)
+    shop.source_db.execute(
+        "INSERT INTO sales.orders VALUES (52, NULL, 70), (53, 5, NULL), (54, 9, 30)"
+    )
+    yield shop
+    store_writer.dispose_shared_stores()
+
+
+@pytest.mark.parametrize("side", _SIDES)
+@pytest.mark.parametrize(
+    "items",
+    [
+        "customers c {side} orders o ON {{on}}",
+        "orders o {side} customers c ON {{on}}",
+        "customers c {side} orders o ON {{on}} RIGHT JOIN customers n ON n.id = c.id",
+        "customers n LEFT JOIN customers c ON c.id = n.id {side} orders o ON {{on}}",
+        "customers n LEFT JOIN (orders o {side} customers c ON {{on}}) ON n.id = o.customer_id",
+    ],
+    ids=["joined", "read-first", "then-a-right-join", "after-a-left-join", "in-a-group"],
+)
+async def test_every_read_that_is_planned_answers_as_its_source(rows_with_nulls, items, side):
+    """Each on a store that holds nothing yet, so a row planning left out is missing. A read it
+    finds no bound for is refused, as an unfiltered one is."""
+    shop = rows_with_nulls
+    wrong = []
+    for sql in _generated(items.format(side=side)):
+        shop.cold()
+        try:
+            answer = await shop.planned(sql, _PARAMS)
+        except RowLevelFilterRequired:
+            continue
+        except Exception as failed:
+            wrong.append(f"{sql}: {type(failed).__name__}: {str(failed)[:200]}")
+            continue
+        expected = shop.of_the_source(sql, _PARAMS)
+        if answer != expected:
+            wrong.append(f"{sql}: {answer}, and the source {expected}")
+    assert not wrong, f"{len(wrong)} wrong:\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize(
+    ("sql", "fetches"),
+    [
+        ("SELECT o.id FROM orders o WHERE o.id = 42", ["['id'] [(42,)]"]),
+        ("SELECT id FROM orders WHERE id = 42 AND amount > 1", ["['id'] [(42,)]"]),
+        ("SELECT o.id FROM orders o WHERE o.id IN (42, $1)", ["['id'] [(42,), (44,)]"]),
+        ("SELECT o.id FROM orders o WHERE o.id IN (42, $2)", ["['id'] [(42,)]"]),
+        ("SELECT o.id FROM orders o WHERE o.id = 42 OR o.id = 43", ["['id'] [(42,), (43,)]"]),
+        (
+            "SELECT o.id FROM orders o LEFT JOIN customers c ON c.id = o.customer_id "
+            "WHERE o.id = 42",
+            ["['id'] [(42,)]"],
+        ),
+        ("SELECT c.id, o.id FROM customers c LEFT JOIN orders o ON o.id = 42", ["['id'] [(42,)]"]),
+        (
+            "SELECT c.id, o.id FROM customers c LEFT JOIN orders o "
+            "ON o.customer_id = c.id AND o.id = 42",
+            ["['id'] [(42,)]"],
+        ),
+        (
+            "SELECT c.id, o.id FROM customers c RIGHT JOIN orders o ON o.customer_id = c.id "
+            "WHERE o.id = 42",
+            ["['id'] [(42,)]"],
+        ),
+        (
+            "SELECT c.id, o.id FROM orders o RIGHT JOIN customers c "
+            "ON o.customer_id = c.id AND o.id = 42",
+            ["['id'] [(42,)]"],
+        ),
+        ("SELECT o.id FROM orders o WHERE o.id IN (42, -43)", ["filter"]),
+        ("SELECT o.id FROM orders o WHERE o.amount IS NOT NULL", ["filter"]),
+        ("SELECT o.id FROM orders o WHERE CAST(o.id AS TEXT) <> '' AND o.amount > 9", ["filter"]),
+        (
+            "SELECT o.id FROM customers c JOIN orders o ON o.customer_id = c.id WHERE c.id = 5",
+            ["['customer_id'] [(5,)]"],
+        ),
+        (
+            "SELECT c.id, o.id FROM customers c LEFT JOIN orders o ON o.customer_id = c.id "
+            "WHERE c.id = 5",
+            ["['customer_id'] [(5,)]"],
+        ),
+    ],
+)
+async def test_a_bounded_read_fetches_what_it_names_alone(rows_with_nulls, sql, fetches):
+    shop = rows_with_nulls
+    assert await shop.planned(sql, _PARAMS) == shop.of_the_source(sql, _PARAMS)
+    # A key read joined on another column may ask again by it: the key's own fetch comes first.
+    assert shop.fetches[: len(fetches)] == fetches
+    if " JOIN " not in sql:
+        assert shop.fetches == fetches
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT o.id FROM orders o WHERE o.id IN (42, abs(-43))",
+        "SELECT o.id FROM orders o LEFT JOIN customers c ON c.id = o.customer_id AND o.id = 42",
+        "SELECT o.id FROM orders o LEFT JOIN customers c ON c.id = o.customer_id AND o.amount > 9",
+        "SELECT o.id FROM customers c RIGHT JOIN orders o ON o.customer_id = c.id",
+        "SELECT o.id FROM customers c FULL JOIN orders o ON o.customer_id = c.id",
+        "SELECT o.id FROM customers c FULL JOIN orders o ON o.id = 42",
+        # The name another relation is read by is not this one's.
+        "SELECT o.id FROM orders o JOIN customers orders ON orders.id = 5",
+        "SELECT o.id FROM orders o JOIN items orders ON orders.id = 1",
+        # A column that names no relation may be another's.
+        "SELECT o.id FROM customers c JOIN orders o ON o.customer_id = amount",
+        # A condition round a read, or in a query beside it, is not the read's own.
+        "WITH w AS (SELECT o.id FROM orders o) SELECT w.id FROM w WHERE w.id = 42",
+        "SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM customers c WHERE o.id = 42)",
+        "SELECT o.id FROM orders o WHERE NOT o.id = abs(-42)",
+    ],
+)
+async def test_a_condition_that_is_no_bound_leaves_the_read_unbound(rows_with_nulls, sql):
+    with pytest.raises(RowLevelFilterRequired):
+        await rows_with_nulls.planned(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH w AS (SELECT o.id FROM customers c JOIN orders o ON o.customer_id = c.id) "
+        "SELECT w.id FROM w",
+        "SELECT c.id FROM customers c WHERE c.id = 5 AND 5 <= "
+        "(SELECT count(*) FROM customers c JOIN orders o ON o.customer_id = c.id)",
+        "SELECT q.oid FROM customers c JOIN (SELECT c.id AS cid, o.id AS oid FROM customers c "
+        "JOIN orders o ON o.customer_id = c.id) q ON q.cid <> c.id WHERE c.id = 6",
+        "SELECT o.id FROM orders o WHERE o.id = '42'",
+        "SELECT o.id FROM orders o WHERE o.id IN (42, '43')",
+        "SELECT c.id, y.id FROM customers c LEFT JOIN orders o JOIN customers y "
+        "ON y.id = o.customer_id ON o.customer_id = c.id WHERE y.id = 5",
+        "SELECT a.id, b.id FROM orders a JOIN orders b ON b.id = 43 WHERE a.id = 42",
+        "SELECT o.id FROM orders o WHERE o.id = 42 AND "
+        "NOT EXISTS (SELECT 1 FROM orders p WHERE p.id IN (43, 44) AND p.id = o.id)",
+    ],
+)
+async def test_a_read_of_another_shape_answers_as_its_source_or_is_refused(rows_with_nulls, sql):
+    shop = rows_with_nulls
+    try:
+        answer = await shop.planned(sql)
+    except RowLevelFilterRequired:
+        return
+    assert answer == shop.of_the_source(sql)
+
+
+@pytest.mark.parametrize(
+    ("data_type", "held", "asked"),
+    [
+        ("integer", "42", "42"),
+        ("bigint", "42", 42),
+        ("decimal(10,2)", "0.1", 0.1),
+        ("decimal(10,2)", "0.1", "0.1"),
+        ("double", "0.1", 0.1),
+        ("varchar", "'42'", "42"),
+        ("boolean", "true", True),
+        ("date", "'2024-01-01'", "2024-01-01"),
+    ],
+)
+async def test_a_key_of_any_type_is_read_by_a_literal_and_by_a_parameter(
+    shop, data_type, held, asked
+):
+    await _read_by_its_key(shop, data_type, held, asked)
+
+
+@pytest.mark.parametrize(
+    ("data_type", "held", "asked"),
+    [
+        ("uuid", "'6f1c0c9e-8a3e-4a9e-9d5b-000000000001'", "6F1C0C9E-8a3e-4a9e-9d5b-000000000001"),
+        ("timestamp", "'2024-01-01 00:00:00'", "2024-01-01"),
+        ("timestamp", "'2024-01-01 01:02:03.5'", "2024-01-01 01:02:03.5"),
+        ("timestamptz", "'2024-01-01 00:00:00+00'", "2024-01-01 02:00:00+02"),
+    ],
+)
+async def test_a_key_of_a_type_sqlite_has_not_is_read_by_either(
+    rows_with_nulls, data_type, held, asked
+):
+    """On DuckDB: SQLite compares the text it holds such a value as."""
+    await _read_by_its_key(rows_with_nulls, data_type, held, asked)
+
+
+async def _read_by_its_key(shop, data_type: str, held: str, asked) -> None:
+    shop.keyed_by(data_type, held)
+    literal = exp.convert(asked).sql(dialect="postgres")
+    for sql, params in (
+        (f"SELECT o.amount FROM orders o WHERE o.id = {literal}", None),
+        ("SELECT o.amount FROM orders o WHERE o.id = $1", [asked]),
+    ):
+        shop.cold()
+        for _ in ("fetched", "held"):
+            assert await shop.planned(sql, params) == [(10,)]
+        assert len(shop.fetches) == 1 and shop.fetches[0].startswith("['id']")
