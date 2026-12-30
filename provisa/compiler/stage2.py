@@ -3928,9 +3928,8 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             if of and not (seen and _joined_by(found.scope, col)):
                 continue
         if _hidden_argument(col, found):
-            null = exp.Null()
-            null.meta[_GOVERNED] = True
-            _field_read(col).replace(null)
+            read = _field_read(col)
+            read.replace(_no_value(read))
             continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
@@ -4273,16 +4272,31 @@ def _judge_view_selects(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivat
                 relation, out = bound
                 if relation.physical[out] not in relation.hidden:
                     continue
-                null = exp.Null()
-                null.meta[_GOVERNED] = True
                 # A field of it (``(x.addr).city``) is NULL whole: an untyped NULL has no field.
                 read = _field_read(col)
+                null = _no_value(read)
                 if read is expr:
                     named = col if read is col or read.is_star else read
                     quoted = isinstance(named, exp.Column) and bool(named.this.quoted)
                     expr.replace(exp.alias_(null, named.name, quoted=quoted))
                 else:
                     read.replace(null)
+
+
+#: PostgreSQL's functions of one value of any type, which it refuses an untyped NULL.
+_OF_ANY_TYPE = frozenset({"to_json", "to_jsonb"})
+
+
+def _no_value(read: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """The NULL that ``read``, of a column hidden from the reader, is written as where it stands."""
+    around = read.parent
+    while isinstance(around, exp.Paren):
+        around = around.parent
+    null: exp.Expr = exp.Null()  # pyright: ignore[reportPrivateImportUsage]
+    if isinstance(around, exp.Func) and pg_call_name(around) in _OF_ANY_TYPE:
+        null = exp.cast(null, "text")
+    null.meta[_GOVERNED] = True
+    return null
 
 
 def _field_read(col: exp.Column) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]

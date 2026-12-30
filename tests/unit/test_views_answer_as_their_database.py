@@ -186,6 +186,26 @@ async def test_a_registered_view_withholds_the_rows_its_filter_does(
     assert run(T.written(tree, kind)) == rows
 
 
+def _of_any_type(engine: tuple[str, Run], function: str) -> None:
+    size = f"(SELECT length({function}(title)::text))"
+    ordered = (
+        "SELECT (SELECT v.n FROM (VALUES (1), (2)) v(n), (SELECT 'own' AS \"TITLE\") z "
+        f"ORDER BY {size} * v.n, 1 LIMIT 1) AS a FROM s.dept title"
+    )
+    assert _is_as_stored(engine, ordered) == [(1,), (1,)]
+    shown = f"SELECT x.id, {function}((title))::text AS a FROM s.dept x"
+    rows = _run(engine, _governed(_view(shown), _title_hidden()))
+    assert sorted(rows) == [(1, None), (2, None)]
+
+
+def test_a_function_of_any_type_takes_a_hidden_column_as_no_value(engine):
+    _of_any_type(engine, "to_json")
+
+
+def test_so_does_the_one_postgres_alone_has(on_postgres):
+    _of_any_type(("postgres", on_postgres), "to_jsonb")
+
+
 # --- a function that names its column itself ---------------------------------------------------------
 
 _GIVEN = """('["q"]')"""
