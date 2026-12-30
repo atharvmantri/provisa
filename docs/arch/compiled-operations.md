@@ -538,10 +538,28 @@ The adapter of section 7 answered `POST /data/graphql` alone. The maintainer ask
 | The reply | holds what is written until it can no longer be taken back, then sends it in frames the front writes | `core/out.rs` |
 | The audit record | hands each record to the queue once every statement is read: before the first byte of an answer held whole, after the bytes already sent of one streamed as its rows are read | `core/record.rs` |
 | Metering | counts the bytes of each org's answers for Python's meter (`Meter`) | `core/record.rs` |
+| The call from a thread | runs a read for a front whose connections each have a thread of Python's, as pgwire's and Bolt's do (below) | `core/call.rs` |
 
 `[code]` `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL, and that no other file of the crate defines five of the core's names again: `struct Running`, `struct Source`, `async fn record(`, `struct Limits` and `fn off_the_loop`. `core::tests` serves a kept read through a front of the test's own, which names a statement by its text, takes values by their place and frames its reply as length-prefixed parts.
 
 The Python half of the core is `provisa/api/kept_reads.py` `[code]`. Whether any front's read may be kept is decided there, by the deployment, the org, the plan, its route and its row bound. It decides which records a served request owes: `owed` passes a record on or drops it. It also runs the statements of a source whose Python driver runs them, through the front's `Reader`. GraphQL's request, its variables and its fields' text stay in `provisa/api/http_graphql.py`.
+
+### The call from a thread
+
+No front calls it yet. pgwire and Bolt are to. `[code]`
+
+`Call::answer` is called by a connection's thread, which has let go of the GIL. It judges the replicas, keeps room for the audit record, binds, and hands the statement to one event loop of the worker's own (`provisa-calls`), started by the first call. The loop only moves rows. The thread encodes them itself with the front's `RowEncoder`, which says where each row ends, so a long answer holds up no other.
+
+`Answering::take(n)` gives at most `n` rows, whole messages, and what is left of the answer.
+
+| Rule | How it holds |
+|---|---|
+| Rows left | The statement's connection stays lent and the source is held back. After the last encoded row the call waits for the next, so `rest` is None exactly when no row is left |
+| The end | The connection is given back before the last rows are. It is given back too when the answer is dropped, at the deadline and at a `Stop`, though nobody takes a row |
+| `Stop` | Ends the call from any thread, whatever runs the statement. A stopped read is never given to Python to run again |
+| The row limit | The kept statement asks for one row more than the limit. That row is never given, and `cut` is said with the last rows only when it came (REQ-1949) |
+| A failure | Before the first rows it is the call's (`Short`), and Python words and records it. After them the rows already read are given first, then the failure |
+| The audit record | One for each answer, in the queue before its last rows are given: the rows given, status 200, or 500 for one that failed. An answer the limit cut is recorded by the recorder of `RowLimit`, whose constant part says so. A dropped answer is recorded with the rows given, as Python records a stream its client leaves |
 
 ### What a front gives
 
