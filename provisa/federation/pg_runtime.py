@@ -402,6 +402,21 @@ def _stated_bound(statement: BoundStatement) -> int | None:
     return None
 
 
+def _of_one_row(statement: BoundStatement) -> bool:
+    """Whether ``statement`` aggregates the whole of what it reads: an aggregate of its own in what
+    it selects, and no GROUP BY, which PostgreSQL answers with one row at most."""
+    tree = statement.lowered
+    if not isinstance(tree, exp.Select) or tree.args.get("group") is not None:
+        return False
+    # Neither a window's aggregate nor a subquery's makes one row of the rows read.
+    return any(
+        isinstance(node, exp.AggFunc)
+        for selected in tree.expressions
+        for node in selected.walk(prune=lambda n: isinstance(n, (exp.Window, exp.Query)))
+        if not isinstance(node, (exp.Window, exp.Query))
+    )
+
+
 def _csv_to_stdout(tree: exp.Expr) -> exp.Expr:
     """``COPY (tree) TO STDOUT WITH (FORMAT csv, HEADER)`` (REQ-1195)."""
     return exp.Copy(
@@ -2486,11 +2501,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     def lends(self, statement: BoundStatement) -> bool:
         """Whether ``statement`` is read through the pool that lends its connections to the
         compiled adapter too (:meth:`lent_read`): one statement whose tree states it returns at
-        most one batch (the read :meth:`run_sync` reads whole) and that names no in-place
+        most one batch (the read :meth:`run_sync` reads whole), by its LIMIT or as an aggregate of
+        everything it reads (:func:`_of_one_row`), and that names no in-place
         Databricks view, which is pointed at its table's snapshot before each statement
         (:meth:`refresh_live_relations`)."""
         most = _stated_bound(statement)
-        if most is None or most > _STREAM_BATCH_ROWS:
+        if (most is None or most > _STREAM_BATCH_ROWS) and not _of_one_row(statement):
             return False
         with self._dbx_lock:
             lowered = statement.text.lower()

@@ -24,16 +24,33 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
+import duckdb
 import psutil
 import psycopg
 import pytest
+import sqlglot
 
+from provisa.api import http_sql, kept_reads
+from provisa.api.data import endpoint_dev
+from provisa.api.json_response import dumps
+from provisa.executor.drivers.duckdb_arrow import (
+    LOSSLESS_ARROW,
+    engine_rows,
+    written_as_its_rows,
+)
+from provisa.executor.json_encoders import _encoders, arrow_batches
+from provisa.executor.result import QueryResult
+from provisa.federation.pg_runtime import _of_one_row
+from provisa.transpiler.router import CODE_SOURCES, Route
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
+from tests.helpers import stand_in_plan
 from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
 from tests.unit import test_http_graphql_adapter as graphql
+from tests.unit.test_duckdb_arrow_rows import _SHAPES, _VALUES
+from tests.unit.test_duckdb_engine_reads_kept import _MORE_VALUES
 from tests.unit.test_http_graphql_adapter import (
     _PYTHONS,
     Answer,
@@ -338,6 +355,46 @@ def test_a_kept_aggregate_is_answered_and_recorded_as_python_does(on, name, role
     assert "errors" not in json.loads(answer.body), answer
 
 
+#: A value of each kind the engines hold, as SQL says it.
+_KINDS = {
+    "smallint": "CAST(id AS smallint)",
+    "bigint": "CAST(9007199254740993 AS bigint)",
+    "integer past 64 bits": "CAST(id AS numeric) * 100000000000000000000",
+    "numeric": "CAST('1.500' AS numeric(12,3))",
+    "unsized numeric": "SUM(fare) OVER ()",
+    "real": "CAST(0.1 AS real)",
+    "a large real": "CAST(1e30 AS real)",
+    "a whole double": "CAST(3 AS double precision)",
+    "a large double": "CAST(1e16 AS double precision)",
+    "a small double": "CAST(0.00001 AS double precision)",
+    "interval": "CAST('1 year 2 months 3 days 04:05:06.5' AS interval)",
+    "time": "CAST('08:30:00.250' AS time)",
+    "timestamp": "CAST('2024-01-01 10:00:00.120' AS timestamp)",
+    "date": "CAST('2024-01-01' AS date)",
+    "boolean": "id > 2",
+    "text of a number": "CAST(id AS varchar)",
+    "a count": "COUNT(*) OVER ()",
+    "a sum of integers": "SUM(id) OVER ()",
+    "a sum of bigints": "SUM(meter) OVER ()",
+    "an average": "AVG(id) OVER ()",
+    "null": "NULL",
+    "an array": "ARRAY[id, 2]",
+    "an array of text": "ARRAY['a', NULL]",
+}
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_each_kind_of_value_is_written_as_python_writes_it(on, kind):
+    """Kept or not, no later answer differs from Python's own."""
+    sql = f"SELECT id, {_KINDS[kind]} AS v FROM sales.trips ORDER BY id"
+    pythons = _ask(on.boot, sql, **_PYTHONS)
+    for _ in range(4):
+        assert _ask(on.boot, sql) == pythons
+    served = _state(on.boot)["served"]
+    assert _ask(on.boot, sql) == pythons
+    print(f"{on.engine}: {kind}: kept: {_state(on.boot)['served'] > served}: {pythons.body!r}")
+
+
 def test_a_parameters_other_values_are_answered_from_the_same_read(on):
     sql, _ = READS["a bound number"]
     _stays_kept(on.boot, sql, [1])
@@ -455,6 +512,71 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(on):
         _until(lambda: _ask(on.boot, _JOINED, [1]).status == 200)
     finally:
         _set(on.boot, limits__request_timeout=None)
+
+
+@pytest.mark.parametrize("exact", [True, False], ids=["exact decimals", "decimals as numbers"])
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("kind", [*_VALUES, *_MORE_VALUES])
+async def test_an_engines_columns_are_written_as_a_data_route_writes_its_rows(kind, shape, exact):
+    """``graphql.open_statement`` of DuckDB's Arrow columns, or of its rows, against Python's own
+    writing of the same rows (``endpoint_dev``, ``json_response.dumps``)."""
+    con = duckdb.connect()
+    try:
+        con.execute(LOSSLESS_ARROW)
+        value = {**_VALUES, **_MORE_VALUES}[kind]
+        relation = con.sql(f"SELECT {_SHAPES[shape].format(v=value)} AS v FROM range(2)")
+        kinds = [str(column[1]) for column in relation.description]
+        batches = list(relation.to_arrow_reader(1024))
+    finally:
+        con.close()
+    rows = [engine_rows(batch) for batch in batches]
+    result = QueryResult(
+        rows=[row for batch in rows for row in batch], column_names=["v"], column_types=kinds
+    )
+    pythons = dumps(
+        [{"v": row[0]} for row in await endpoint_dev._typed_rows(result)], exact_decimals=exact
+    )
+    integers = await endpoint_dev._written_integers(result)
+    jsons = await endpoint_dev._json_columns(result)
+    sources = [_encoders().RowBatches(rows, kinds)]
+    if written_as_its_rows(batches[0].schema):
+        sources.append(arrow_batches(batches))
+    for source in sources:
+        writer = _encoders().graphql.open_statement([("v", integers[0], jsons[0])], exact)
+        assert writer.push(source) + writer.finish()[0] == pythons
+
+
+@pytest.mark.parametrize(
+    "sql, one",
+    [
+        ("SELECT count(*), sum(a) FROM t", True),
+        ("SELECT coalesce(json_agg(a ORDER BY a), '[]') FROM t", True),
+        ("SELECT a FROM t", False),
+        ("SELECT sum(a) OVER () FROM t", False),
+        ("SELECT (SELECT max(a) FROM u) FROM t", False),
+        ("SELECT count(*) FROM t GROUP BY a", False),
+    ],
+)
+def test_an_aggregate_of_all_it_reads_is_one_row(sql, one):
+    lowered = sqlglot.parse_one(sql, read="postgres")
+    assert _of_one_row(cast("Any", SimpleNamespace(lowered=lowered))) is one
+
+
+def test_an_engine_read_is_kept_for_sql_and_no_other_statement_front(monkeypatch):
+    """A read refused of GraphQL is refused of SQL: one of a code source's (REQ-2267)."""
+    monkeypatch.setattr("provisa.pgwire._pipeline.wakes_engine", lambda state: False)
+    plan = stand_in_plan(
+        route=Route.ENGINE, shared=True, replicas_by_facts=[], sources=["code"], source_id=None
+    )
+    state = SimpleNamespace(
+        source_types={"code": next(iter(CODE_SOURCES))},
+        federation_engine=SimpleNamespace(kept_line=lambda: None),
+    )
+    with pytest.raises(kept_reads.Pythons, match="its route is"):
+        http_sql._check_plan(plan, None, state)
+    result = SimpleNamespace(libpq_columns=None)
+    with pytest.raises(kept_reads.Pythons, match="a code source's sidecar"):
+        http_sql._check_plan(plan, result, state, engines=True)
 
 
 def test_the_processors_time_a_kept_read_takes(on, capsys):
