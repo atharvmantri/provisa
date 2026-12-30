@@ -17,6 +17,7 @@ itself (shortest_path_graphs), over generated graphs."""
 
 # Requirements: REQ-603, REQ-348
 
+import dataclasses
 import functools
 import itertools
 from collections import Counter
@@ -47,10 +48,23 @@ def _worlds() -> list[tuple[Graph, duckdb.DuckDBPyConnection]]:
     return [(graph, graph.tables()) for graph in map(generated, range(4))]
 
 
-def _hold(function: str, query: str, pairs: list, right_of: Callable) -> None:
+@functools.cache
+def _worlds_of_single_links() -> list[tuple[Graph, duckdb.DuckDBPyConnection]]:
+    """The same graphs with no two links of one type from one person to the same other: a walk
+    takes such a pair for one relationship, and has no path that takes both."""
+    single = [
+        dataclasses.replace(graph, links=tuple(dict.fromkeys(graph.links)))
+        for graph, _ in _worlds()
+    ]
+    return [(graph, graph.tables()) for graph in single]
+
+
+def _hold(
+    function: str, query: str, pairs: list, right_of: Callable, worlds: Callable = _worlds
+) -> None:
     sql, _ = sql_of(query)
     assert "RECURSIVE" in sql, sql
-    for graph, con in _worlds():
+    for graph, con in worlds():
         got = answered(con, query, sql=sql)
         for pair in pairs:
             right = right_of(graph, *pair)
@@ -120,6 +134,7 @@ def test_a_condition_on_the_path_is_met_before_the_shortest_is_chosen(
         _query(function, "*..4", "right", f"WHERE {ends} AND {condition}"),
         list(itertools.product(starts, targets)),
         lambda graph, a, b: graph.shortest_kept(a, b, (), "right", 4, _CONDITIONS[condition]),
+        _worlds_of_single_links,
     )
 
 

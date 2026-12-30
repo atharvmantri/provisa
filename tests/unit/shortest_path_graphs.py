@@ -255,7 +255,9 @@ def answered(
     if sql is None:
         sql, values = sql_of(query)
     out: dict[tuple[int, int], Counter[Path]] = defaultdict(Counter)
-    for start, end, length, path in con.execute(sql, values or []).fetchall():
+    for start, end, length, path, *cut in con.execute(sql, values or []).fetchall():
+        # A walk with no hop limit says beside each row whether the depth limit cut it (REQ-2135).
+        assert cut in ([], [0], [False]), cut
         held = json.loads(path)
         nodes = tuple((n["label"], n["properties"]["id"]) for n in held["nodes"])
         kinds = tuple(e["type"] for e in held["edges"])
