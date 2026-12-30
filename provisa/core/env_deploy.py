@@ -27,6 +27,10 @@ deploy is the CREATION (REQ-1539) -- the projected ``roles`` are a description o
 not an instruction about who may act here, and a deploy that applied them would carry a private
 control plane's self-granted rights into whatever loaded the branch.
 
+A TABLE UNDER ANOTHER ALIAS IS RENAMED. A registered table is one source, schema and table name, and
+its path follows its alias and its domain; one the tree holds at another path than the environment
+does keeps its row and what is on it (:mod:`provisa.core.env_identity`).
+
 IDENTITY IS THE PATH, and root entities keep the surrogate they already have. A registered table
 whose file is unchanged must not be deleted and re-inserted under a new serial: rows outside this
 module's scope reference it, and a deploy is a statement about the model rather than an instruction to
@@ -34,11 +38,12 @@ renumber it. Children -- a table's columns, a term's edges -- are replaced withi
 because the file is the whole statement of what they are.
 """
 
-# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281
+# Requirements: REQ-1489, REQ-1491, REQ-1496, REQ-1524, REQ-1526, REQ-1539, REQ-1556, REQ-2281,
+# REQ-2516
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -91,6 +96,11 @@ def _rights_in_two_rules(rules: list[dict[str, Any]]) -> list[str]:  # REQ-2188
 #: REQ-2465: asks the person a load is made by for the right to define the agent it names, in the
 #: domains it is changed in, and raises the refusal of one who does not hold it.
 AgentChangeRight = Callable[[str, frozenset[str]], None]
+
+#: REQ-2516: asks the person a load is made by for the right to materialize the views it brings in
+#: materialized or gives another query, each by its name with the domains the right is asked in, and
+#: raises the refusal of one who does not hold it.
+MaterializeRight = Callable[[Mapping[str, set[str]]], None]
 
 
 class DeployError(Exception):
@@ -254,6 +264,7 @@ async def deploy_tree(
     seed: bool = False,
     base_sha: str | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     """Make ``tree`` the model of ``env``. One transaction: it holds whole or not at all.
 
@@ -262,11 +273,21 @@ async def deploy_tree(
     this connection inside this transaction, BEFORE the apply, because afterwards the environment
     holds the incoming model and there is nothing left to notice.
 
-    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`).
+    ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`), and
+    ``view_right`` for the views it materializes (:func:`_ask_for_views`).
     """
     async with db.acquire() as conn, conn.transaction():
         return await _load(
-            conn, org_id, env, tree, ref, seed, base_sha, apply=True, agent_right=agent_right
+            conn,
+            org_id,
+            env,
+            tree,
+            ref,
+            seed,
+            base_sha,
+            apply=True,
+            agent_right=agent_right,
+            view_right=view_right,
         )
 
 
@@ -281,14 +302,18 @@ async def _load(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
     incoming = {p: b for p, b in tree.items() if in_scope(p, scope)}
     current = {p: b for p, b in (await project(conn, schema)).items() if in_scope(p, scope)}
+    from provisa.core.env_identity import readdressed, renames  # it imports this module
+
     # REQ-1557: a tree a fetch or a caller brought is text a member may have written, and this
     # load writes the model as a whole, which the write seam does not hold to a person.
-    _refuse_brought(org_id, ref, incoming, current)
+    held = readdressed(current, renames(incoming, current), incoming)
+    _refuse_brought(org_id, ref, incoming, held)
     return await land(
         conn,
         org_id,
@@ -300,7 +325,29 @@ async def _load(
         base_sha,
         apply=apply,
         agent_right=agent_right,
+        view_right=view_right,
     )
+
+
+async def _ask_for_views(
+    conn: "Connection",
+    held: Mapping[tuple[str, str, str], Mapping[str, Any]],
+    view_right: MaterializeRight | None,
+) -> None:  # REQ-2516
+    """Ask for the right to materialize each view this load brought in materialized or gave another
+    query. A load that did and was handed nobody's right is a defect of its caller; either way a
+    refusal takes back what the load wrote, in whose transaction it is asked."""
+    from provisa.api.admin.materialize_right import views_loaded
+
+    where = await views_loaded(conn, held)
+    if not where:
+        return
+    if view_right is None:
+        raise RuntimeError(
+            f"a load that materializes {', '.join(sorted(where))} was not handed its caller's "
+            "right to materialize views"
+        )
+    view_right(where)
 
 
 def _ask_for_agents(
@@ -361,6 +408,7 @@ async def land(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
     report what it does to ``current``, and -- when ``apply`` -- make it the environment's model.
@@ -370,9 +418,12 @@ async def land(
     apply carries, and ``current`` is this environment's own projection read on this connection.
     """
     from provisa.core.env_conflicts import against_base
+    from provisa.core.env_identity import readdressed, renames  # it imports this module
 
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
+    # Asked first: it refuses a load that renames a table to where it cannot be (DeployError).
+    whole = _retiring_what_it_lacks(incoming, current, ref)
 
     # REQ-1556: which of this environment's own work the incoming tree carries away. Asked against
     # the commit the two lines last shared, because ``current`` alone cannot say whether an object
@@ -380,10 +431,14 @@ async def land(
     # fast-forward pull, where nothing diverged, the second is a local edit no commit ever holds.
     conflicts = against_base(org_id, base_sha, incoming, current) if base_sha else []
 
-    delta = _diff(current, incoming)
-    incoming = _retiring_what_it_lacks(incoming, current, ref)
+    delta = _diff(current, incoming, renames(incoming, current))
+    incoming = whole
+    moves = renames(incoming, current)
+    current = readdressed(current, moves, incoming)
     rows = _decompose(
-        incoming, await _existing_ids(conn, schema), await _roles_after(conn, schema, incoming)
+        incoming,
+        _moved_ids(await _existing_ids(conn, schema), moves),
+        await _roles_after(conn, schema, incoming),
     )
     if "roles" not in scope:
         # REQ-2208: a load that leaves the environment's roles as they are (REQ-1539) leaves the
@@ -405,6 +460,7 @@ async def land(
     # REQ-2438: the metrics are compiled as the environment's next build compiles them, over its
     # own rows once written; one the load brings or breaks refuses it whole.
     from provisa.api.admin._metric_compile import MetricCheck
+    from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
@@ -415,6 +471,7 @@ async def land(
         async with conn.transaction():
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
+                views = await views_held(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
             await _resync_sequences(conn, ordered, schema)
@@ -427,6 +484,7 @@ async def land(
                     if "roles" not in scope:
                         await drop_agent_from_role_defaults(conn, _name_of(path)[0])
                 await compiled.require(conn, saved=brought)
+                await _ask_for_views(conn, views, view_right)
     except MetricNotCompiled as refused:
         raise DeployError(
             [
@@ -491,14 +549,23 @@ def _retiring_what_it_lacks(
     )
 
 
-def _diff(current: dict[str, dict], incoming: dict[str, dict]) -> DeployDelta:
+def _diff(
+    current: dict[str, dict], incoming: dict[str, dict], moves: Mapping[str, str]
+) -> DeployDelta:
+    """What the load does, by path. A table it renames (``moves``) is changed, at its new path, and
+    so is each file that referred to it by the old one: nothing is removed."""
     delta = DeployDelta()
+    renamed = set(moves.values())
+    current = {
+        **{p: b for p, b in current.items() if p not in moves},
+        **{new: current[old] for old, new in moves.items()},
+    }
     for path in sorted(set(current) | set(incoming)):
         if path not in current:
             delta.added.append(path)
         elif path not in incoming:
             delta.removed.append(path)
-        elif current[path] != incoming[path]:
+        elif path in renamed or current[path] != incoming[path]:
             delta.changed.append(path)
         else:
             delta.unchanged += 1
@@ -625,6 +692,24 @@ async def _existing_ids(conn: "Connection", schema: str) -> dict[str, dict[str, 
     }
 
 
+def _moved_ids(
+    existing: dict[str, dict[str, int]], moves: Mapping[str, str]
+) -> dict[str, dict[str, int]]:
+    """``existing`` with each table a load renames, and the row rules on it, addressed where the
+    load holds it: they keep their surrogates."""
+
+    def rule(key: str) -> str:
+        owner, *rest = key.split("|")  # a path holds no "|": its segments are quoted
+        kind, _, path = owner.partition(":")
+        return "|".join((f"{kind}:{moves.get(path, path)}" if kind == "table" else owner, *rest))
+
+    return {
+        **existing,
+        "registered_tables": {moves.get(p, p): i for p, i in existing["registered_tables"].items()},
+        "rls_rules": {rule(k): i for k, i in existing["rls_rules"].items()},
+    }
+
+
 async def _role_tags_here(conn: "Connection", schema: str) -> list[dict[str, Any]]:  # REQ-2208
     """The tags on this environment's roles, as rows to write back, less their serials."""
     table = _scoped(org.tag_assignments, schema)
@@ -673,6 +758,19 @@ async def _roles_after(
     return frozenset(row[0] for row in result.fetchall())
 
 
+def _registered_twice(tree: dict[str, dict[str, Any]], table_paths: list[str]) -> list[str]:
+    """Each table two files of the tree register: what a text merge of two renames leaves."""
+    from provisa.core.env_identity import registration  # it imports this module
+
+    first: dict[tuple[str, str, str], str] = {}
+    problems: list[str] = []
+    for path in table_paths:
+        held = registration(path, tree[path])
+        if held is not None and first.setdefault(held, path) != path:
+            problems.append(f"{first[held]!r} and {path!r} both register {'.'.join(held)!r}")
+    return problems
+
+
 def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, and the inverse of
     # a projection is only readable when its kinds are read in the same order the projection wrote
     # them; splitting it into per-kind helpers would hide that correspondence without removing a
@@ -701,6 +799,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     table_paths = sorted(p for p in tree if table_of(p) == "registered_tables")
     term_paths = sorted(p for p in tree if table_of(p) == "glossary_terms")
     table_id = {p: ids.of("registered_tables", p) for p in table_paths}
+    problems.extend(_registered_twice(tree, table_paths))
     term_id = {p: ids.of("glossary_terms", _name_of(p)[0]) for p in term_paths}
 
     known_sources = {_name_of(p)[0] for p in tree if table_of(p) == "sources"}

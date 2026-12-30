@@ -49,7 +49,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
-from provisa.compiler.cte_utils import cte_in_scope, is_a_group, physical_tables
+from provisa.compiler.cte_utils import (
+    RULE_NAME_AS_JUDGED,
+    cte_in_scope,
+    is_a_group,
+    physical_tables,
+)
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
@@ -2588,7 +2593,17 @@ def reader_rows(
     stored_table.set("alias", exp.TableAlias(this=exp.to_identifier(held)))
     read = exp.select(*items).from_(stored_table)
     where = all_of(filters)
-    return read if where is None else read.where(where)
+    return _read_as_stored(read if where is None else read.where(where), held)
+
+
+def _read_as_stored(read: exp.Select, held: str) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]
+    """``read``, each column in it of the stored rows (under ``held``) marked as named by the name
+    they hold it under, so the lowering of published names reads none as the column another of the
+    view's is published by the name of (REQ-039, REQ-2131)."""
+    for column in read.find_all(exp.Column):
+        if column.table == held:
+            column.meta[RULE_NAME_AS_JUDGED] = True
+    return read
 
 
 def filters_rows(definition: str, gov: "GovernanceContext") -> bool:

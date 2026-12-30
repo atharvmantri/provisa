@@ -36,6 +36,8 @@ mod prometheus;
 #[cfg(unix)]
 mod python;
 #[cfg(unix)]
+mod qdrant;
+#[cfg(unix)]
 mod redis;
 #[cfg(unix)]
 mod rows;

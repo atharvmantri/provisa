@@ -309,12 +309,14 @@ async def sync(conn: "Connection") -> bool:
     table already registered is left as it is, and stays registered when the domain's last
     document leaves it: emptied, it keeps the grant, masks and row rules its stewards gave it.
     Each is recorded as generated, by its kind (REQ-1443, amended 2026-12-23), one registered
-    before the record was kept included. True when a registration or a record was added."""
+    before the record was kept included. One whose definition is not the one generated now, as a
+    configuration file or another environment's model may bring, is given it (:func:`_regenerate`).
+    True when a registration, a record or a definition was written."""
     from provisa.core.repositories import table as table_repo
 
     wanted = await domains_needing_tables(conn)
+    changed = await _regenerate(conn)
     held = await registered(conn)
-    changed = False
     recorded = await _recorded_generated(conn, held.values())
     for (kind, _), table_id in sorted(held.items()):
         if table_id not in recorded:
@@ -330,6 +332,33 @@ async def sync(conn: "Connection") -> bool:
                 if kind == SECTIONS:
                     await _tag_body(conn, table_id)
                 changed = True
+    return changed
+
+
+async def _regenerate(conn: "Connection") -> bool:
+    """REQ-2281 (amended 2026-12-29, A GENERATED VIEW'S SQL IS NOT EDITED): write the definition of
+    each table recorded as the library's again where it differs, and nothing else of it: its
+    grants, masks and row rules are its stewards', and a removed one stays removed. A person's view
+    carries no such record. True when one was written."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            select(rt.c.id, rt.c.domain_id, rt.c.table_name, rt.c.view_sql, rt.c.generated_kind)
+            .where(rt.c.generated_kind.in_((DOCUMENTS, SECTIONS)))
+            .order_by(rt.c.id)
+        )
+    ).all()
+    changed = False
+    for row in rows:
+        # A table is named for its domain: one of another name is a definition for another domain.
+        if row.table_name != table_name(row.generated_kind, row.domain_id):
+            continue
+        sql = view_sql(row.generated_kind, row.domain_id)
+        if row.view_sql != sql:
+            await table_repo.update_values(conn, row.id, {"view_sql": sql})
+            changed = True
     return changed
 
 

@@ -1008,9 +1008,11 @@ async def _read_live_parts(
     """The live-only tables an engine-answered statement reads, each read live for it
     (``federation.live_only``), by the name the statement gives it: the cache rewrites of those
     landed, and the rows of those inlined (a TTL of 0, REQ-1986). Each part is cut from the
-    governed statement's tree lowered to its physical names (REQ-913), never from its text."""
+    governed statement's tree lowered to its physical names (REQ-913), never from its text. A part
+    the engine reads through the table's attached code source (REQ-2491, ``attach_reads``) is left
+    in the statement for the engine to read there."""
     from provisa.api.data.materialization import mat_live_part, statement_reads
-    from provisa.federation.live_only import cut, live_only_tables
+    from provisa.federation.live_only import attach_reads, cut, live_only_tables
 
     tables = live_only_tables(state, table_ids)
     if not tables:
@@ -1023,7 +1025,10 @@ async def _read_live_parts(
     rewrites: dict = {}
     inline: dict = {}
     for table in tables:
-        await mat_live_part(reads[table["id"]], cut(physical, table), state, rewrites, inline)
+        part = cut(physical, table)
+        if attach_reads(state, part):
+            continue
+        await mat_live_part(reads[table["id"]], part, state, rewrites, inline)
     return rewrites, inline
 
 
@@ -1537,6 +1542,9 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
         for sid in sorted(sources)
         if read_through_its_server(engine, state.source_types.get(sid, "")) and sid not in kept
     ]
+    from provisa.federation.bundled_duckdb import refuse_brotli_on_engine
+
+    await refuse_brotli_on_engine(state, [sid for sid in sources if sid not in kept])
     if not served:
         return
     backend = engine.backend
@@ -6095,24 +6103,25 @@ def _pk_bounds_inputs(semantic: Any, state: Any) -> tuple[tuple[Any, ...], ...]:
     """What ``_pk_bounds`` derives from the statement (``semantic``, its governed tree: read,
     never changed, REQ-913) and the registry, before any bound value is
     looked at: one entry per reference the statement makes to a row-level table
-    (``_row_materialize_tables_in_memory``) that a key must bind — ``(table, name as written, the
-    reference alone, the predicates of the SELECT that names it)``. Omitted, because no key need
-    bind them: the target of an INSERT/UPDATE/DELETE/MERGE (written at the source, not read from
-    the replica) and a reference bound by key pushdown.
+    (``_row_materialize_tables_in_memory``) that a key must bind — ``(table, the name its
+    conditions read it by, those conditions, whether an unqualified column in them is its own)``.
+    Omitted, because no key need bind them: the target of an INSERT/UPDATE/DELETE/MERGE (written at
+    the source, not read from the replica) and a reference bound by key pushdown.
 
     Key pushdown (REQ-1865, ``query_residency.pushdown_row_materialize``) binds a reference when
     all of these hold, which are exactly the conditions under which that mechanism fetches its
-    rows: the statement is a SELECT; the reference is the target of a JOIN; that JOIN is the only
-    one naming the table; its ON is a single column-to-column equality between one column of the
-    table and a column of another relation (``_join_key_column``); and the table's primary key is
-    a single column."""
+    rows: the statement is a SELECT; the reference is the target of one of its own JOINs, which
+    reads only the rows its ON names (``pk_bounds.pushes_key_down``: a RIGHT or a FULL JOIN reads
+    them all); that JOIN is the only one naming the table; its ON is a single column-to-column
+    equality between one column of the table and a column of another relation, named by it
+    (``_join_key_column``); and the table's primary key is a single column."""
     row_tables = _row_materialize_tables_in_memory(state)
     if not row_tables:
         return ()
     import sqlglot.expressions as exp
 
     from provisa.compiler.governed_relation import base_table, relation_of
-    from provisa.compiler.pk_bounds import scope_predicates
+    from provisa.compiler.pk_bounds import pushes_key_down, reads_alone, scope_predicates
     from provisa.federation.query_residency import join_key_column
 
     ast: exp.Expr = semantic
@@ -6142,32 +6151,43 @@ def _pk_bounds_inputs(semantic: Any, state: Any) -> tuple[tuple[Any, ...], ...]:
         )
         if (
             join is not None
-            and isinstance(ast, exp.Select)
+            and pushes_key_down(join, ast)
             and joined[table.table_name] == 1
             and sum(1 for c in table.columns if c.is_primary_key) == 1
-            and join_key_column(join) is not None
+            and (key := join_key_column(join)) is not None
+            and key[1].table  # one that names no relation may be the table's own
         ):
             continue  # bound by key pushdown
-        select = node.find_ancestor(exp.Select)
-        relations = list(select.find_all(exp.Table)) if select is not None else [ref]
         predicates = scope_predicates(node)
-        if relation is not None:
-            sole = len(relations) == 1
-            predicates = [
-                *relation.predicates,
-                *(relation.over_table(p, sole=sole) for p in predicates),
-            ]
-        reads.append(
-            (
-                table,
-                ref.name,
-                exp.select("1").from_(ref.copy()),
-                predicates,
-                frozenset({ref.alias_or_name, ref.name}),
-                len(relations) == 1,
-            )
-        )
+        if relation is None:
+            reads.append((table, ref.alias_or_name, predicates, reads_alone(node)))
+            continue
+        # Each condition of the relation's own is the table's, and names it.
+        over = [*relation.predicates, *_over_table(relation, predicates)]
+        reads.append((table, relation.under, over, False))
     return tuple(reads)
+
+
+def _over_table(relation: Any, terms: list[Any]) -> list[Any]:
+    """``terms``, conditions read where a governed relation stands, over the table it reads
+    (REQ-039). An unqualified column is the relation's when it exposes one of that name, and
+    another's when it does not, whatever the table holds. A term that reads a column the relation
+    serves masked or computed is left out whole: its value is not the table's, so what the term
+    names is not known."""
+    import sqlglot.expressions as exp
+
+    exposed = {name.lower() for name in relation.columns}
+    over: list[Any] = []
+    for term in terms:
+        term = term.copy()
+        columns = [c for c in term.find_all(exp.Column) if not isinstance(c.this, exp.Star)]
+        for column in columns:
+            if not column.table and column.name.lower() in exposed:
+                column.set("table", exp.to_identifier(relation.alias, quoted=True))
+        own = [c for c in columns if c.table == relation.alias]
+        if all(relation.column(c.name) is not None for c in own):
+            over.append(relation.over_table(term, sole=False))
+    return over
 
 
 def _pk_bounds(inputs: tuple[tuple[Any, ...], ...], params: list[Any] | None) -> tuple[Any, ...]:
@@ -6178,9 +6198,10 @@ def _pk_bounds(inputs: tuple[tuple[Any, ...], ...], params: list[Any] | None) ->
     Each reference to a row-level table resolves, in this order, to:
 
     - a KEY bound (``PkBound``), when the SELECT that names it carries, as a top-level AND term of
-      its own WHERE or of one of its JOIN ... ON conditions, a predicate giving concrete values for
-      the table's primary key: ``key = value``, ``key IN (values)``, or an OR made only of such
-      equalities on the one key column, each value a literal or a bound parameter (a composite key
+      its own WHERE or of one of its JOIN ... ON conditions, and one its rows must meet to be in the
+      answer (``pk_bounds.scope_predicates``), a predicate giving concrete values for the table's
+      primary key: ``key = value``, ``key IN (values)``, or an OR made only of such equalities on
+      the one key column, every value a literal or a bound parameter (a composite key
       needs one value per column) -- the cheapest read, with per-row freshness. A reference whose
       key a join pushes down (``_pk_bounds_inputs``) needs no bound at all;
     - else a FILTER bound (``FilterBound``), when such a term is any predicate reading only the
@@ -6195,23 +6216,21 @@ def _pk_bounds(inputs: tuple[tuple[Any, ...], ...], params: list[Any] | None) ->
         return ()
     from dataclasses import replace
 
-    from provisa.compiler.pk_bounds import extract_filter_bound, extract_pk_bounds
+    from provisa.compiler.pk_bounds import extract_filter_bound, extract_key_bound
 
     bounds: dict[str, Any] = {}
     filters: dict[tuple[str, str], Any] = {}
-    for table, name, reference, predicates, aliases, sole_table in inputs:
-        found = extract_pk_bounds(reference, {name: table}, params, predicates)
-        if found and found[0].values:
+    for table, name, predicates, sole_table in inputs:
+        found = extract_key_bound(table, name, predicates, params, sole_table=sole_table)
+        if found is not None:
             seen = bounds.get(table.table_name)
             bounds[table.table_name] = (
-                found[0]
+                found
                 if seen is None
-                else replace(seen, values=tuple(dict.fromkeys(seen.values + found[0].values)))
+                else replace(seen, values=tuple(dict.fromkeys(seen.values + found.values)))
             )
             continue
-        filtered = extract_filter_bound(
-            table, set(aliases), predicates, params, sole_table=sole_table
-        )
+        filtered = extract_filter_bound(table, name, predicates, params, sole_table=sole_table)
         if filtered is None:
             from provisa.api.errors import RowLevelFilterRequired
 
@@ -6261,7 +6280,7 @@ def _kept_pk_bounds(
     """``_resolve_pk_bounds`` for a governed statement (``semantic``, its tree). The
     row_materialize tables are a function of the registry and the bound engine and the statement,
     so what is derived from them is kept in the statement's ``memo``; only the bound values differ
-    between executions. extract_pk_bounds reads the tree and never rewrites it."""
+    between executions. Taking the bounds reads the tree and never rewrites it."""
     kept = memo.get("pk_bounds_inputs")
     if kept is None or kept[0] is not state.tables or kept[1] is not state.federation_engine:
         kept = (state.tables, state.federation_engine, _pk_bounds_inputs(semantic, state))
@@ -8864,6 +8883,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     adapter keeps (:func:`_kept_compiled`)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    from provisa.core.parameter_binding import refused_by_plain_name
     from provisa.core.statement_warnings import collecting
     from provisa.pgwire import request_prekey
 
@@ -8905,7 +8925,8 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             return await _capped(plan, state)
 
     await _wake_before_governing(state)
-    with collecting() as found, request_prekey.recording(pending):
+    named = refused_by_plain_name(statement.cypher)  # REQ-2518
+    with collecting() as found, request_prekey.recording(pending), named:
         if compiled is not None:
             prepared = _prepare_compiled_stage(compiled, role_id, state, sql)
             if prepared is not compiled:
@@ -8944,20 +8965,21 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     plan.warnings = list(found)
     if plan.route_when_missed is not None:
         plan.route_when_missed = functools.partial(
-            _routed_when_missed, plan.route_when_missed, view, plan.warnings
+            _routed_when_missed, plan.route_when_missed, view, plan.warnings, statement.cypher
         )
     return await _capped(plan, state)
 
 
 async def _routed_when_missed(
-    route: Callable[[], Awaitable[_Plan]], view: ModelView, governed: list[Any]
+    route: Callable[[], Awaitable[_Plan]], view: ModelView, governed: list[Any], cypher: bool
 ) -> _Plan:
     """A held statement routed by ``route``, in the work bound to the model ``view`` it was
     governed on (a role removed since is refused, REQ-1386); ``governed``: the warnings its
-    governance found."""
+    governance found; ``cypher``: it was written in Cypher (``EntryStatement.cypher``)."""
+    from provisa.core.parameter_binding import refused_by_plain_name
     from provisa.core.statement_warnings import collecting
 
-    with collecting() as found, view.reading():
+    with collecting() as found, view.reading(), refused_by_plain_name(cypher):
         plan = await route()
         with _dropped_if_failed(lambda: plan.scratch, view.state):  # REQ-1986
             plan.refuse_moved()
