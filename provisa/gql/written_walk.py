@@ -55,9 +55,11 @@ _TRAIL = "__trail"
 #: Of a hop's row: whether it takes its relationship against its stored direction, and a member of
 #: that relationship's object.
 _BACK, _MEMBER = "__back", "__rel_"
-#: What the meta of a relation says that is a table's rows as they are, for an engine to read in
-#: place: held apart, a hop from one node would read the whole table (with_walk).
-IN_PLACE = "read_in_place"
+#: What the meta of a relation says of how an engine reads it. True: once, held apart, as the rows
+#: of a hop that others go on from are; an engine that reads each hop inside the next plans them all
+#: as one nested query, at a cost out of proportion to the hops. False: where it is named, as a
+#: table's rows are; held apart, a hop from one node would read the whole table (with_walks).
+HELD = "held"
 #: The column a walk's relation holds the nodes it took in: this module's, and a recursion's.
 WALKED_NODES = (NODES, "nodes")
 
@@ -110,7 +112,7 @@ def _read_once(shared: dict[str, Any], hops: list[Any]) -> list[tuple[str, Any]]
             if column.table == table.alias
         }
         row = exp.select(*(_col(c, "_row") for c in sorted(columns))).from_(shared[name])
-        row.meta[IN_PLACE] = True
+        row.meta[HELD] = False
         relations.append((name, row))
     return relations
 
@@ -136,11 +138,16 @@ def same_key(nm: "NodeMapping", alias: str, side: str, walk: str) -> list[exp.Ex
     ]
 
 
-def with_walk[Q: exp.Query](query: Q, name: str, walk: Any) -> Q:
-    """``query`` with ``walk``, a walk's relation, in its WITH as ``name``: one that is a table's
-    rows as they are, read where it is named (IN_PLACE)."""
-    in_place = False if walk.meta.get(IN_PLACE) else None
-    return query.with_(name, as_=walk, materialized=in_place)
+def with_walks[Q: exp.Query](query: Q, walks: "list[tuple[str, Any]]") -> Q:
+    """``query`` with each of ``walks``, a walk's relation by its name, in its WITH: held apart, or
+    read where it is named, as the walk says (HELD). ``query`` is copied once, not once for each."""
+    if not walks:
+        return query
+    query = query.copy()
+    for name, walk in walks:
+        held = walk.meta.get(HELD)
+        query = query.with_(name, as_=walk.copy(), materialized=held, copy=False)
+    return query
 
 
 def reads_itself(name: str, walk: Any) -> bool:
@@ -502,6 +509,10 @@ def written_walk(
         relations += [(named(hop, at), reached(hop, at)) for at in sorted(standing[hop])]
     if relations and not (least == 0 and start.type_name in ends):
         relations = _seeded_in_place(relations)
+    gone_on_from = {t.name for _, r in relations for t in r.find_all(exp.Table) if not t.db}
+    for relation, rows in relations:
+        if relation in gone_on_from:
+            rows.meta[HELD] = True
     relations = [*_read_once(shared, [r for _, r in relations]), *relations]
     held = {n for n, _ in relations}
     reaching: dict[str, Any] = {}

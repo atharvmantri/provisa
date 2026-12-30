@@ -12,8 +12,9 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Callable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
 from contextvars import ContextVar
 import dataclasses
 from dataclasses import dataclass, field
@@ -2653,19 +2654,34 @@ def _items_starred(select: exp.Expr, star: exp.Expr) -> list[exp.Expr] | None:  
     return None if of and not covered else covered
 
 
-#: While :func:`bind_fields` reads a tree it does not change, the output columns of each query in
-#: it, by the query's id: a CTE every reference of a wide statement asks about is read once.
-_QUERY_COLUMNS: ContextVar[dict[int, Columns] | None] = ContextVar("_QUERY_COLUMNS", default=None)
+#: While a pass reads a tree it does not change (:func:`_columns_kept`), the output columns of each
+#: query in it, by the query's id and whether its tables' own names were asked for (``names_of``): a
+#: CTE every reference of a wide statement asks about is read once.
+_QUERY_COLUMNS: ContextVar[dict[tuple[int, bool], Columns] | None] = ContextVar(
+    "_QUERY_COLUMNS", default=None
+)
+
+
+@contextmanager
+def _columns_kept() -> Iterator[dict[tuple[int, bool], Columns]]:
+    """What :data:`_QUERY_COLUMNS` keeps for a pass, which clears it where it changes the tree."""
+    kept: dict[tuple[int, bool], Columns] = {}
+    token = _QUERY_COLUMNS.set(kept)
+    try:
+        yield kept
+    finally:
+        _QUERY_COLUMNS.reset(token)
 
 
 def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
     """The output columns of ``query`` (see :func:`_item_columns`), a write's what it returns."""
     read = _QUERY_COLUMNS.get()
-    if read is None or names_of is None:
+    if read is None:
         return _read_query_columns(query, names_of)
-    if id(query) not in read:
-        read[id(query)] = _read_query_columns(query, names_of)
-    return read[id(query)]
+    asked = (id(query), names_of is None)
+    if asked not in read:
+        read[asked] = _read_query_columns(query, names_of)
+    return read[asked]
 
 
 def _read_query_columns(query: exp.Expr, names_of: _NamesOf | None) -> Columns:  # pyright: ignore[reportPrivateImportUsage]
@@ -3150,11 +3166,8 @@ def bind_fields(
         renamed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
         return name.lower() in held or any(c.name.lower() == name.lower() for c in renamed or [])
 
-    token = _QUERY_COLUMNS.set({})
-    try:
+    with _columns_kept():
         _bind_fields(tree, gov_ctx, structured, holds, table_id)
-    finally:
-        _QUERY_COLUMNS.reset(token)
 
 
 def _bind_fields(
@@ -3520,18 +3533,19 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
     under the relation's alias where the name alone could be read as another column. A bare
     select-list column renamed keeps the name it was written with as its output name."""
     bound: list[tuple[exp.Column, _Found]] = []
-    for col in list(tree.find_all(exp.Column)):
-        col.meta.pop(_BOUND, None)
-        if _inside_governed(col) or col.meta.get(_GOVERNED):
-            continue
-        found = _resolve(col, gov_ctx)
-        if found is None:
-            _refuse_unserved(col, gov_ctx)
-            continue
-        if _names_a_row(col, found):
-            continue
-        col.meta[_BOUND] = (found.relation, found.out)
-        bound.append((col, found))
+    with _columns_kept():
+        for col in list(tree.find_all(exp.Column)):
+            col.meta.pop(_BOUND, None)
+            if _inside_governed(col) or col.meta.get(_GOVERNED):
+                continue
+            found = _resolve(col, gov_ctx)
+            if found is None:
+                _refuse_unserved(col, gov_ctx)
+                continue
+            if _names_a_row(col, found):
+                continue
+            col.meta[_BOUND] = (found.relation, found.out)
+            bound.append((col, found))
     # Whose statement it is, and no right of theirs: a stored view is built as this identity
     # (mv/governed_build.py), so a statement of any other builds none.
     stored = gov_ctx.role_id == region_admin.ROLE
@@ -3551,12 +3565,14 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
     alone_there = {
         id(c) for c, f in bound if not f.nearer and _alias_of(f.item).lower() != ITEMS_NAME
     }
-    for col in list(tree.find_all(exp.Column)):
-        if col.args.get("table") is None or id(col) in alone_there or _inside_governed(col):
-            continue
-        item = _misread(col, stored=stored)
-        if item is not None:
-            _own_alias(tree, item, stored=stored)
+    with _columns_kept() as kept:
+        for col in list(tree.find_all(exp.Column)):
+            if col.args.get("table") is None or id(col) in alone_there or _inside_governed(col):
+                continue
+            item = _misread(col, stored=stored)
+            if item is not None:
+                _own_alias(tree, item, stored=stored)
+                kept.clear()  # the tree changed
 
 
 def _whole_row(relation: _Relation) -> exp.Subquery:

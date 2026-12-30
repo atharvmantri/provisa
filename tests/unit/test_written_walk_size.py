@@ -143,15 +143,46 @@ def test_a_table_the_hops_read_is_named_once(s):
     assert len(pets) <= 2  # and the statement's own read of the end
 
 
+def test_a_hop_others_go_on_from_is_held(s):
+    """An engine that reads each hop inside the next plans every hop as one nested query, at a cost
+    out of proportion to the hops: DuckDB planned five of the demo's for five seconds."""
+    tree = sqlglot.parse_one(s.sql(_NAMED.format(4)), read="postgres")
+    walks = {c.alias: c for c in tree.find_all(exp.CTE) if c.alias.startswith("_traverse_")}
+    hops = {n: c for n, c in walks.items() if c.args.get("materialized") is not False}
+    gone_on_from = {
+        t.name for c in hops.values() for t in c.find_all(exp.Table) if t.name in hops
+    } - {n for n, c in hops.items() if n.endswith("_n")}
+    held = {n for n, c in hops.items() if c.args.get("materialized")}
+    assert held
+    assert held <= gone_on_from
+
+
+def test_what_a_query_gives_is_read_once_for_the_references_to_it(monkeypatch):
+    gov = _one_table()
+    read = []
+    for columns in (1, 40):
+        given = ", ".join(f"w.id AS c{i}" for i in range(columns))
+        tree = sqlglot.parse_one(
+            f"WITH w AS (SELECT p.id FROM s.person AS p) SELECT {given} FROM w, w AS v",
+            read="postgres",
+        )
+        with monkeypatch.context() as patch:
+            calls = _calls(patch, stage2, "_read_query_columns")
+            stage2._bind_references(tree, gov)
+            read.append(sum(calls.values()))
+    assert read[0] == read[1] > 0
+
+
 @pytest.mark.parametrize("dialect", ["trino", "clickhouse", "bigquery"])
 def test_an_engine_with_no_such_words_is_not_sent_them(dialect):
-    said = "WITH a AS NOT MATERIALIZED (SELECT x FROM t) SELECT a.x, b.x FROM a JOIN a AS b ON true"
-    assert "MATERIALIZED" not in transpile(said, dialect, generated=True)
-    for kept in ("postgres", "duckdb"):
-        assert "AS NOT MATERIALIZED (" in transpile(said, kept, generated=True)
-    assert "MATERIALIZED" not in transpile(
-        said, "postgres", generated=True, engine_kind="greenplum"
-    )
+    for words in ("NOT MATERIALIZED", "MATERIALIZED"):
+        said = f"WITH a AS {words} (SELECT x FROM t) SELECT a.x, b.x FROM a JOIN a AS b ON true"
+        assert "MATERIALIZED" not in transpile(said, dialect, generated=True)
+        for kept in ("postgres", "duckdb"):
+            assert f"AS {words} (" in transpile(said, kept, generated=True)
+        assert "MATERIALIZED" not in transpile(
+            said, "postgres", generated=True, engine_kind="greenplum"
+        )
 
 
 def test_a_node_a_walk_holds_is_the_json_it_is_in_its_relationship():

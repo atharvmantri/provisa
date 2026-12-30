@@ -2853,19 +2853,18 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
-#: The dialects whose WITH takes PostgreSQL's NOT MATERIALIZED, and the products of one of them
+#: The dialects whose WITH takes PostgreSQL's [NOT] MATERIALIZED, and the products of one of them
 #: whose does not.
-_READS_IN_PLACE = frozenset({"postgres", "duckdb", "sqlite"})
-_HOLDS_EVERY_WITH = frozenset({"greenplum", "opengauss"})
+_SAYS_MATERIALIZED = frozenset({"postgres", "duckdb", "sqlite"})
+_SAYS_IT_NOT = frozenset({"greenplum", "opengauss"})
 
 
-def _without_in_place(said: str, tree: exp.Expr) -> exp.Expr:
-    """``tree`` with no WITH query marked NOT MATERIALIZED, for an engine whose grammar has no such
-    words: how a query is computed, never what it answers."""
+def _without_materialized(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` with no WITH query marked MATERIALIZED or NOT, for an engine whose grammar has no
+    such words: how a query is computed, never what it answers."""
     if "materialized" in said.lower():
         for cte in tree.find_all(exp.CTE):
-            if cte.args.get("materialized") is False:
-                cte.set("materialized", None)
+            cte.set("materialized", None)
     return tree
 
 
@@ -2945,8 +2944,8 @@ def _lowered(
     # too (materialize_exec.py's `build_table`, `quoted_name(..., quote=True)`) so both sides of
     # the seam agree on always-quoted.
     identify = identifies(target_dialect, quote_identifiers)
-    if target_dialect not in _READS_IN_PLACE or engine_kind in _HOLDS_EVERY_WITH:
-        tree = _without_in_place(said, tree)
+    if target_dialect not in _SAYS_MATERIALIZED or engine_kind in _SAYS_IT_NOT:
+        tree = _without_materialized(said, tree)
     if target_dialect in ("trino", "athena") and isinstance(tree, (exp.Insert, exp.Update)):
         # REQ-1981: Trino's INSERT and UPDATE grammar has no target alias (``UPDATE t AS x SET``
         # is a syntax error, verified live on Athena); a DIRECT write reaches here with the
