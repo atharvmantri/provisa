@@ -467,7 +467,8 @@ class TestTheCredential:
             **brand.credential_auth(setup, client_id="cid-login-test", client_secret="sec")
         )
         async with httpx.AsyncClient(transport=_transport(seen)) as client:
-            api = LookerApi(brand.base_url(setup), auth_headers(auth), client)
+            at = brand.base_url(setup)
+            api = LookerApi(at, auth_headers(auth, to=at), client)
             assert [m["name"] for m in await api.paged("/lookml_models")][0] == "ecommerce"
         assert str(logins[0].url) == f"{BASE}/login"
         form = dict(httpx.QueryParams(logins[0].content.decode()))

@@ -129,5 +129,5 @@ async def read(state: Any, source_id: str) -> tuple[BIModel, ...]:
     async with state.model_db.acquire() as conn:
         at = await stored(conn, source_id)
     async with client() as http:
-        api = LookerApi(at.base_url, auth_headers(at.auth), http)
+        api = LookerApi(at.base_url, auth_headers(at.auth, to=at.base_url), http)
         return bi_models(await metadata.fetch(api), source_id)

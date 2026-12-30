@@ -47,14 +47,15 @@ class LookerRefused(RuntimeError):
 Headers = Callable[[], Awaitable[dict[str, str]]]
 
 
-def auth_headers(auth: Any) -> Headers:
-    """The headers a call carries for ``auth`` (core.auth_models.ApiAuth), as the OpenAPI source's
-    own calls apply it: the token grant is a blocking call, made off the event loop."""
+def auth_headers(auth: Any, *, to: str) -> Headers:
+    """The headers a call to the instance at ``to`` carries for ``auth``
+    (core.auth_models.ApiAuth), as the OpenAPI source's own calls apply it: the token grant is a
+    blocking call, made off the event loop."""
     from provisa.api_source.caller import _apply_auth
 
     async def headers() -> dict[str, str]:
         applied: dict[str, str] = {}
-        await asyncio.to_thread(_apply_auth, auth, applied, {})
+        await asyncio.to_thread(_apply_auth, auth, applied, {}, to=to)
         return applied
 
     return headers
