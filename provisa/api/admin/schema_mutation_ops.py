@@ -891,6 +891,11 @@ async def register_table(
                     if isinstance(_paging, MutationResult):
                         raise TableSaveRefused(_paging)
                     model.pagination = _paging
+                from provisa.api.admin._generated_view import generated_sql_refusal
+
+                _generated_refusal = await generated_sql_refusal(_conn, model)  # REQ-2281
+                if _generated_refusal is not None:
+                    raise TableSaveRefused(_generated_refusal)
                 from provisa.api.admin._hiding_guard import stored_table, table_hiding_refusal
                 from provisa.api.admin.capabilities import acting_role_of
                 from provisa.security.default_grant import with_read_grant
@@ -1310,6 +1315,9 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
                 registered_tables.c.table_name,
                 registered_tables.c.alias,
                 registered_tables.c.view_sql,
+                registered_tables.c.view_metrics,
+                registered_tables.c.golden_record,
+                registered_tables.c.generated_kind,
             ).where(registered_tables.c.id == table_id)
         )
         row = _res.fetchone()
@@ -1330,6 +1338,11 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
         return MutationResult(
             success=False, message="Table has no view_sql", code="schema.no_view_sql"
         )
+    from provisa.api.admin._generated_view import deploy_refusal
+
+    generated = deploy_refusal(row._mapping)  # REQ-2281
+    if generated is not None:
+        return generated
 
     view_sql = row.view_sql
     view_name = row.alias or row.table_name

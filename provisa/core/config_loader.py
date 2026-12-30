@@ -618,13 +618,13 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
     and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
     from provisa.codesource.attach import graphql_remote_limits, seed_config_declared_builtin
-    from provisa.codesource.builtin import Reached, REACHED_TYPES
+    from provisa.codesource.builtin import ADDRESSED_TYPES, Reached, REACHED_TYPES
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486, REQ-2487: where a source of a reached type (Trino, Elasticsearch) is
-        reached; None for another."""
-        if source_type in REACHED_TYPES:
+        """REQ-2486, REQ-2487, REQ-2491: where a source of a reached or addressed type (Trino,
+        Elasticsearch, gRPC) is reached; None for another."""
+        if source_type in REACHED_TYPES | ADDRESSED_TYPES:
             return Reached.of_source(src)
         return None
 
@@ -634,8 +634,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.api.app import state
     from provisa.codesource.attach import reads_natively
 
-    # REQ-2491: a Cosmos DB source's code is written by the schema build where an engine attaches
-    # it, from its registered tables, never at the apply.
+    # REQ-2491: a Cosmos DB or Qdrant source's code is written by the schema build where an engine
+    # attaches it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources

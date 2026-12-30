@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
-(REQ-2192, amended 2026-11-29) or Power BI (REQ-2495) source whose code is Provisa's own.
+(REQ-2192, amended 2026-11-29), Trino (REQ-2486), gRPC (REQ-2491) or Power BI (REQ-2495) source
+whose code is Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
@@ -86,7 +87,7 @@ class Reached:
     """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
     Trino source's coordinator, catalog (``database``) and user, its password the reference the
     row holds (``password_ref``), never its value. REQ-2491: its federation ``hints`` (a Pinot
-    source's broker address)."""
+    source's broker address; a gRPC source's namespace, TLS and import paths)."""
 
     host: str
     port: int
@@ -125,6 +126,9 @@ class Reached:
 #: a Pinot controller, and a Prometheus server (its host or ``mapping.url``, its bearer token its
 #: password).
 REACHED_TYPES = frozenset({"trino", "elasticsearch", "redis", "druid", "pinot", "prometheus"})
+#: REQ-2491: the built-in types whose code is written from their ``path`` and from where they are
+#: reached (a gRPC source's .proto, its ``host:port`` and its federation hints).
+ADDRESSED_TYPES = frozenset({"grpc_remote"})
 
 #: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2489, REQ-2491: the built-in types an engine may
 #: read in place with a connector of its own (Trino's Elasticsearch, Redis, Druid, Pinot and
@@ -136,8 +140,9 @@ NATIVE_READ_TYPES = frozenset({"elasticsearch", "redis", "druid", "pinot", "prom
 #: REQ-2491: the built-in types whose code is written from the source's row and its registered
 #: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
 #: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
-#: their paths and types are the ones its tables register (Cosmos DB).
-TABLE_WRITTEN_TYPES = frozenset({"cosmosdb"})
+#: their paths and types are the ones its tables register (Cosmos DB, a Qdrant source's
+#: collections).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb", "qdrant"})
 
 
 def written_at_save(source_type: str) -> bool:
@@ -146,10 +151,16 @@ def written_at_save(source_type: str) -> bool:
     return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
 
 
+#: REQ-2491: the :data:`TABLE_WRITTEN_TYPES` types whose save is refused by name for what their
+#: module's ``connection`` refuses, where an engine attaches them. A Cosmos DB source's save checks
+#: nothing: one its code cannot be written for is read by its Python reader.
+SAVE_CHECKED_TYPES = frozenset({"qdrant"})
+
+
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path``."""
-    if source_type in REACHED_TYPES:
+    whose code is written from its ``path`` alone, or whose save checks nothing of it."""
+    if source_type in REACHED_TYPES | ADDRESSED_TYPES | SAVE_CHECKED_TYPES:
         return Reached.of_row(row)
     return None
 
@@ -268,6 +279,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         cosmos = module.CosmosCode.load(directory)
         manifest = cosmos.manifest()
         return manifest, cosmos.host_command(directory, manifest)
+    if source_type == "qdrant":  # REQ-2491
+        qdrant = module.QdrantCode.load(directory)
+        manifest = qdrant.manifest()
+        return manifest, qdrant.host_command(directory, manifest)
     if source_type in ("trino", "redis", "druid", "pinot"):  # REQ-2486, REQ-2489, REQ-2491
         classes = {
             "trino": "TrinoCode",
@@ -278,6 +293,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         reached = getattr(module, classes[source_type]).load(directory)
         manifest = reached.manifest()
         return manifest, reached.host_command(directory, manifest)
+    if source_type == "grpc_remote":  # REQ-2491
+        grpc = module.GrpcCode.load(directory)
+        manifest = grpc.manifest()
+        return manifest, grpc.host_command(directory, manifest)
     if source_type == "prometheus":  # REQ-2491
         prometheus = module.PrometheusCode.load(directory)
         manifest = prometheus.manifest()
@@ -483,6 +502,25 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+def _grpc_code(directory: Path, path: str, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a gRPC source's code, from its .proto (``path``), its address and federation
+    hints (``reached``) and its method overrides (the mapping's); its declared secrets."""
+    from provisa.grpc_remote.code_source import (
+        METHOD_OVERRIDES,
+        Service,
+        configuration,
+        declared_secrets,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a gRPC source's code is written from its host and federation hints")
+    service = Service.of(reached.host, path, reached.hints)
+    overrides = mapping.get(METHOD_OVERRIDES, {})  # a source saved with none overrides no method
+    write_code(directory, configuration(service, overrides))
+    return declared_secrets()
+
+
 def _redis_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
     """REQ-2489: a Redis source's code, its tables the ones its mapping declares and records
     (redis.code_source.tables_of); its declared secrets. Nothing is read from Redis."""
@@ -599,6 +637,9 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "grpc_remote":
+            assert path is not None  # write refuses a source of a path type that names none
+            secrets = _grpc_code(directory, path, mapping, reached)
         elif source_type == "redis":
             secrets = _redis_code(directory, mapping, reached)
         elif source_type == "prometheus":
@@ -671,9 +712,12 @@ async def write(
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is", "powerbi": "REST API is"}.get(
-                source_type, "endpoint is"
-            ),
+            + {
+                "openapi": "spec is",
+                "odata": "service is",
+                "grpc_remote": ".proto is",
+                "powerbi": "REST API is",
+            }.get(source_type, "endpoint is"),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)

@@ -3472,7 +3472,8 @@ async def _set_table_withdrawn(
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
     is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
-    federation hints); None for another."""
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, checked at
+    its save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -5941,6 +5942,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 params={"table": model.table_name},
                             )
                         )
+                    from provisa.api.admin._generated_view import generated_sql_refusal
+
+                    _generated_refusal = await generated_sql_refusal(_conn, model)  # REQ-2281
+                    if _generated_refusal is not None:
+                        raise TableSaveRefused(_generated_refusal)
                     from provisa.api.admin._query_api_registration import pipeline_table_refusal
 
                     _pipeline_refusal = await pipeline_table_refusal(_conn, model)  # REQ-1980

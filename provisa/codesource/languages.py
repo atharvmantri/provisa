@@ -119,6 +119,8 @@ BUILTIN_TYPES: dict[str, str] = {
     "powerbi": "provisa.powerbi.code_source",
     # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
     "trino": "provisa.trino_source.code_source",
+    # REQ-2491: a remote gRPC service, read live through Provisa's Rust worker.
+    "grpc_remote": "provisa.grpc_remote.code_source",
     # REQ-2489: a Redis server, read live through Provisa's Rust worker on an engine with no
     # native Redis connector of its own (attach.reads_natively).
     "redis": "provisa.redis.code_source",
@@ -138,6 +140,10 @@ BUILTIN_TYPES: dict[str, str] = {
     # REQ-2491: an Apache Druid broker, read live through Provisa's Rust worker where the engine
     # has no Druid connector of its own (REQ-2486, amended 2026-12-26).
     "druid": "provisa.druid.code_source",
+    # REQ-2491: a Qdrant source's collection tables, read live through Provisa's Rust worker; its
+    # code is written from the source's registered tables where an engine attaches it
+    # (codesource.attach), never at its save.
+    "qdrant": "provisa.qdrant.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach

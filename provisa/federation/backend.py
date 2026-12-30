@@ -1089,10 +1089,18 @@ class EngineBackend:
         if self.engine.native_store != "duckdb":
             return None
         try:
-            mechanism = self.engine.connector_for_source(source).mechanism
+            connector = self.engine.connector_for_source(source)
         except UnreachableSource:
             return None  # only its own reader reads it
-        if mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+        if connector.mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+            return None
+        from provisa.codesource.builtin import TABLE_WRITTEN_TYPES
+        from provisa.federation.codehost_connectors import CodeHost
+
+        source_type = getattr(source.type, "value", source.type)
+        if isinstance(connector, CodeHost) and source_type in TABLE_WRITTEN_TYPES:
+            # REQ-2489, REQ-2491: its code is written from its registered tables at the schema
+            # build, so a table not registered yet has no attach: only its own reader reads it.
             return None
         from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
