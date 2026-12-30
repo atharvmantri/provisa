@@ -1480,8 +1480,13 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
 
         kept["log"] = TableLog.model_validate(kept["log"])
     # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
-    # longer materialized is no golden record.
-    if stored["golden_record"] is not None and table.view_sql and table.materialize:
+    # longer materialized is no golden record, nor is one registered where one was removed.
+    if (
+        stored["golden_record"] is not None
+        and not stored["retired"]
+        and table.view_sql
+        and table.materialize
+    ):
         from provisa.core.models import GoldenRecord
 
         kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])

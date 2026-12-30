@@ -78,7 +78,11 @@ async def generated_sql_refusal(conn: "Connection", model: "Table") -> MutationR
     """Why this save of ``model`` may not be made, or None: it is a registered view whose SQL is
     generated, and the save gives it other SQL. A view composed of metrics takes another choice of
     them. An adopted golden record is a materialized view, and one no longer materialized would
-    follow its entity no more, so it stays one."""
+    follow its entity no more, so it stays one.
+
+    A removed view of either kind is generated no more: what is registered at its name is a view
+    of its registrant's own. The entities and the library name their views themselves and write
+    them at those names again, over whatever is there, so theirs are refused removed or not."""
     row = (
         await conn.execute_core(
             select(
@@ -88,6 +92,7 @@ async def generated_sql_refusal(conn: "Connection", model: "Table") -> MutationR
                 registered_tables.c.view_metrics,
                 registered_tables.c.golden_record,
                 registered_tables.c.generated_kind,
+                registered_tables.c.retired,
             ).where(
                 registered_tables.c.source_id == model.source_id,
                 registered_tables.c.schema_name == model.schema_name,
@@ -98,7 +103,7 @@ async def generated_sql_refusal(conn: "Connection", model: "Table") -> MutationR
     if row is None:
         return None
     by = generator_of(row._mapping)
-    if by is None:
+    if by is None or (row.retired and by.kind in ("entity", "metrics")):
         return None
     view = row.alias or row.table_name
     if by.kind == "metrics" and model.view_metrics is not None:
