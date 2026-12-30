@@ -179,8 +179,9 @@ class _Plan:
     # (``direct_engine_kind``, :func:`_engine_product`): its JSON forms can be its own
     # (``json_member.PRODUCT_FORMS``). None where the dialect is one product's.
     product: str | None = None
-    # REQ-913: the governed statement ``sql`` was written from, on a DIRECT plan: what the
-    # terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``.
+    # REQ-913: the governed statement a routed read's plan was made from: on a DIRECT plan, what
+    # the terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``;
+    # on either route, where a kept read finds the values of the caller's session (REQ-2404).
     governed_tree: Any = field(default=None, repr=False)
     # the engine-specific: catalog-qualified postgres SQL (pre-transpile, for NF args extraction)
     exec_sql: str | None = field(default=None)
@@ -475,7 +476,7 @@ class _Plan:
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
-    # REQ-2404: a DIRECT read's own audit record and span attributes, opened again for another
+    # REQ-2404: a routed read's own audit record and span attributes, opened again for another
     # request its plan answers (``pgwire.served_plan``): the governed statement, its role and its
     # memo are the plan's, the acting principal and the text the caller's. None: not answered
     # again.
@@ -5873,6 +5874,7 @@ async def route_governed(
             dialect=state.federation_engine.dialect,
             product=_engine_product(state),
             exec_params=exec_params,
+            governed_tree=governed.tree,
             physical_sql=physical_sql,
             physical_tree=physical_tree,
             stored_views=_stored,
@@ -5909,6 +5911,9 @@ async def route_governed(
                 {"retry_policy": "NONE"}
                 if _no_retry(state, _sources, writes=_is_mutation)
                 else None
+            ),
+            audit_again=functools.partial(
+                _audit_again, sql, role_id, _parsed_input, gov_ctx, governed.memo, governed.tree
             ),
         )
     else:
