@@ -160,8 +160,8 @@
     "savedRequested_other": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
     "attributesTitle": "מאפיינים",
     "attributesIntro": "מהמונח: העמודות של טבלאות המחלקות שלו מלבד מפתחות ומזהים, כל אחת בשם התכונה המעוגנת בה. הערך של כל מאפיין נבחר לפי הכלל שלו.",
-    "notASourceWithdrawn": "לא מקור: נמשך",
-    "notASourceGroup": "לא מקור ({{count}})",
+    "notASourceWithdrawn": "הושמט",
+    "notASourceGroup": "ללא התאמה ({{count}})",
     "goldenTitle": "רשומות זהב",
     "goldenHelp": "תחום מאמץ את הרשומות של ישות זו כרשומות זהב על ידי מימושן כתצוגה שבבעלותו. סכמות כוכב, מוצרים ודוחות משתמשים בתצוגה זו.",
     "goldenNone": "אף תחום לא אימץ רשומות אלה.",
@@ -237,7 +237,15 @@
       "suggested": "הצעה: {{what}}",
       "aliasTarget": "{{entity}} (כינוי של {{name}})",
       "filterPlaceholder": "סינון שמות",
-      "noMatch": "אין שם שנמצא התואם את הסינון."
+      "noMatch": "אין שם שנמצא התואם את הסינון.",
+      "choiceTitle": "בחירת הישות עבור {{type}}",
+      "choiceWhy": "מונח בשם \"{{name}}\" כבר קיים, ולכן השמות האלה ממתינים לבחירה.",
+      "choiceHelp": "השמות הופכים לרשומות של הישות של המונח הקיים, או של מונח נפרד. הבחירה נעשית פעם אחת והסריקות הבאות פועלות לפיה. ישות סגורה אינה מקבלת רשומות חדשות.",
+      "choiceLabel": "מונח",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}}), סגורה",
+      "choiceSeparate": "מונח חדש: {{name}}",
+      "chosen": "שמות מסוג זה הם כעת רשומות של {{entity}}."
     },
     "definedTitle": "מוגדר ב",
     "newTitle": "ישות חדשה",
@@ -251,6 +259,10 @@
     "pickCreateNamed": "יצירת המונח \"{{name}}\" במילון",
     "linkCount_two": "{{count}} קישורים",
     "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
-    "goldenRelationships": "קשרים שנוצרו איתה:"
+    "goldenRelationships": "קשרים שנוצרו איתה:",
+    "definitionGenerated": "נוצרה אוטומטית",
+    "textSource": "שמות שנמצאו בטקסט",
+    "textSourceOf": "שמות שנמצאו בטקסט שנסרק הם רשומות של ישות זו: {{type}}.",
+    "textHandling": "הטיפול בשמות שנמצאו בטקסט"
   }
 }

@@ -67,7 +67,7 @@ export async function answerWith(page: Page, answer: Answer): Promise<void> {
     { type: "text", text: "Answered." },
     { type: "done" },
   ];
-  await page.route("**/admin/mcp/chat/status", (route) =>
+  await page.route("**/admin/mcp/chat/status*", (route) =>
     route.fulfill({ json: { configured: true, reason: "" } }),
   );
   await page.route("**/admin/mcp/chat", (route) =>

@@ -235,6 +235,7 @@ def _may_be_promoted(column: dict) -> bool:
         load_protected=None,
         change_signal=None,
         cache_ttl=None,
+        freshness_gate=None,  # REQ-860: its source's guarantee
         columns=[registry_column("id", "integer"), registry_column("ratio", **column)],
         row_materialize=False,
         region=None,

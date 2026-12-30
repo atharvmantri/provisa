@@ -84,7 +84,7 @@ class _Desk:
         async with self.db.acquire() as conn:
             stored = await agent_repo.list_all(conn)
         kept = {n: f for n, f in self.state.tracked_functions.items() if not as_command.is_agent(f)}
-        self.state.tracked_functions = kept | {a["name"]: command_of(a) for a in stored}
+        self.state.tracked_functions = kept | {a["name"]: command_of(a, kept) for a in stored}
 
 
 @pytest.fixture
@@ -148,7 +148,7 @@ def test_its_typed_ask_is_its_arguments_and_the_first_result_the_default():
         {"name": "depth", "type": "number", "setter": "person", "default": 3},
         {"name": "house", "type": "text", "setter": "definer", "default": "x"},
     ]
-    command = command_of(_stored(contract={**CONTRACT, "ask": ASK}, settings=settings))
+    command = command_of(_stored(contract={**CONTRACT, "ask": ASK}, settings=settings), {})
     arguments = [(a["name"], a["type"], a.get("default", "required")) for a in command["arguments"]]
     assert arguments == [
         ("question", "text", "required"),
@@ -522,7 +522,7 @@ def test_a_statement_asks_it_never_once_per_row(sql):
 
     from provisa.executor.command_localize import refuse_agents_per_row
 
-    commands = {"sales_desk": command_of(_stored())}
+    commands = {"sales_desk": command_of(_stored(), {})}
     with pytest.raises(ApiError, match="'sales_desk' is asked once") as refused:
         refuse_agents_per_row(sqlglot.parse_one(sql, read="postgres"), commands)
     assert refused.value.code == "agents.called_per_row"
@@ -535,7 +535,7 @@ def test_a_from_with_values_asks_it_once():
 
     sql = "SELECT * FROM sales.orders o JOIN sales_desk('Why?') AS s ON s.region = o.region"
     refuse_agents_per_row(
-        sqlglot.parse_one(sql, read="postgres"), {"sales_desk": command_of(_stored())}
+        sqlglot.parse_one(sql, read="postgres"), {"sales_desk": command_of(_stored(), {})}
     )
 
 
@@ -563,7 +563,7 @@ def _function(**over: Any) -> dict[str, Any]:
 
 def test_an_agent_always_may_vary_and_declares_the_other_hints():
     hints = {"idempotent": True, "reachesOutside": False}
-    assert command_hints.declared(command_of(_stored(hints=hints))) == {
+    assert command_hints.declared(command_of(_stored(hints=hints), {})) == {
         "deterministic": False,
         "idempotent": True,
         "reversible": None,

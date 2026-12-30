@@ -55,6 +55,8 @@ import { GroundingRolesFields } from "../../components/entities/GroundingRolesFi
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
 import {
+  ATTRIBUTE,
+  ATTRIBUTE_CHOICE,
   UNDECIDED,
   cleanChoice,
   groundingKey,
@@ -150,12 +152,16 @@ export function EntityEditForm({
   const shownRules = Object.fromEntries(kinds.map((k) => [k, rulesOf(k)]));
   const required = useKindRulesRequired(kinds, shownRules);
 
-  // A canonical source is a name or identifier grounding. One in a domain the steward cannot
-  // reach is kept in its place, unnamed.
+  // A canonical source is a name or identifier grounding (a keyed entity's, its authoritative key),
+  // by the roles as chosen here: one save sets a column's role and makes it canonical. One in a
+  // domain the steward cannot reach is kept in its place, unnamed.
+  const canonicalRoles = entity.kind === "keyed" ? ["key"] : ["name", "identifier"];
+  const takesCanonical = (choice: GroundingChoice) =>
+    canonicalRoles.includes(roleChoice(choice)?.role ?? "");
   const shown = new Set(entity.groundings.map((g) => groundingKey(g)));
   const canonicalOptions = [
     ...entity.groundings
-      .filter((g) => g.role === "name" || g.role === "identifier")
+      .filter((g) => takesCanonical(choices[groundingKey(g)]))
       .map((g) => ({ id: groundingKey(g), label: placeOf(g) })),
     ...entity.canonical
       .filter((c) => !shown.has(groundingKey(c)))
@@ -165,6 +171,8 @@ export function EntityEditForm({
         disabled: true,
       })),
   ];
+  // A column whose role is changed to another is canonical no more.
+  const picked = canonical.filter((key) => canonicalOptions.some((o) => o.id === key));
   const places = new Map(
     [...entity.groundings, ...entity.canonical].map((c) => [
       groundingKey(c),
@@ -198,6 +206,8 @@ export function EntityEditForm({
         await updateEntity(entity.name, { normalization });
       }
       let requested = 0;
+      // A role sent for approval is not held yet, so its column can not be canonical yet either.
+      const awaiting = new Set<string>();
       for (const g of entity.groundings) {
         const key = groundingKey(g);
         const next = choices[key];
@@ -207,8 +217,15 @@ export function EntityEditForm({
         if (next === null) {
           await withdrawGroundingRole(g.table_id, g.column_name);
         } else {
-          const done = await confirmGroundingRole(g.table_id, g.column_name, cleanChoice(next));
-          if (done.requested !== undefined) requested += 1;
+          const done = await confirmGroundingRole(
+            g.table_id,
+            g.column_name,
+            next === ATTRIBUTE ? ATTRIBUTE_CHOICE : cleanChoice(next),
+          );
+          if (done.requested !== undefined) {
+            requested += 1;
+            if (!takesCanonical(held[key])) awaiting.add(key);
+          }
         }
       }
       await updateEntity(entity.name, {
@@ -221,7 +238,7 @@ export function EntityEditForm({
         // A field cleared while typing changes no limit.
         ...(typeof blockLimit === "number" ? { block_size_limit: blockLimit } : {}),
         // Every key picked is an option, and every option is a place.
-        canonical: canonical.map((key) => places.get(key)!),
+        canonical: picked.filter((key) => !awaiting.has(key)).map((key) => places.get(key)!),
         closed,
         attribute_survivorship: attributeRules,
         alias_lists: aliasLists.map(aliasListInput),
@@ -372,7 +389,7 @@ export function EntityEditForm({
             label={t("entitiesPage.canonicalTitle")}
             ariaLabel={t("entitiesPage.canonicalTitle")}
             options={canonicalOptions}
-            value={canonical}
+            value={picked}
             onChange={setCanonical}
           />
         </FormField>

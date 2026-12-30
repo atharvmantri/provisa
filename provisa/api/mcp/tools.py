@@ -534,9 +534,8 @@ async def delete_glossary_term(
 async def add_glossary_term_edge(
     state: Any, role: str, request: Any, term_id: int, to_term_id: int, rel_type: str
 ) -> dict:  # REQ-1835
-    """Connect two ontology terms with a typed relationship (e.g. 'broader', 'narrower',
-    'synonym' — check existing edges via list_glossary_terms/get_term for the vocabulary this
-    org already uses). This is also how a draft (not-yet-grounded) term is finalized without
+    """Connect two ontology terms with a typed relationship, one of
+    :data:`provisa.core.glossary.TERM_EDGE_TYPES`. This is also how a draft (not-yet-grounded) term is finalized without
     waiting for a column to land on it: connect it to an already-live term and it becomes live
     through that edge."""
     require_role(role, state)
@@ -1167,8 +1166,16 @@ async def run_sql(
     redirect: bool = False,
     redirect_format: str | None = None,
     params: list | None = None,
+    live: bool = False,
+    answered: Callable[[Any, Any], None] | None = None,
 ) -> dict:
     """Route SQL through _govern_and_route under ``role`` and execute it.
+
+    ``answered``: told each statement's plan and result once it has run (``execute_sql_batch``):
+    the count of the rows a write changed is on its result (REQ-2471).
+
+    ``live`` (REQ-2471): read from the source itself, as a write is routed, never from a copy
+    (``core.read_live``): a read that cannot be is refused (``ReadNotLive``).
 
     ``params``: the values of the statement's ``$N`` placeholders, bound apart from the text
     (``execute_sql_batch``); a channel post's resolved parameters (REQ-2411).
@@ -1200,9 +1207,28 @@ async def run_sql(
         role=role,
     )
     # raises PermissionError / ValueError
-    result = await execute_sql_batch(
-        sql, role, state, deliver=delivery, buffered=True, params=params
-    )
+    if live:
+        from provisa.core.read_live import reading_live, refuse_a_copy
+
+        def told(plan: Any, result: Any) -> None:
+            refuse_a_copy(plan, result)
+            assert answered is not None
+            answered(plan, result)
+
+        with reading_live():
+            result = await execute_sql_batch(
+                sql,
+                role,
+                state,
+                deliver=delivery,
+                buffered=True,
+                params=params,
+                answered=refuse_a_copy if answered is None else told,
+            )
+    else:
+        result = await execute_sql_batch(
+            sql, role, state, deliver=delivery, buffered=True, params=params, answered=answered
+        )
     if result.redirect is not None:
         return {
             "columns": [],

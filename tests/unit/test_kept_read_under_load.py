@@ -165,7 +165,7 @@ def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeyp
     """It may be decided by what was known before, and its source's kept reads have ended by then."""
     serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
     monkeypatch.setattr(serving, "_open", True)
-    monkeypatch.setattr(serving, "_answers_at", lambda _state, _path: None)
+    monkeypatch.setattr(serving, "_answers_at", lambda _state, _path, _media=None: None)
     monkeypatch.setattr("provisa.auth.wiring.resolve_default_org_id", lambda _config: "acme")
     front: list[object] = []
     monkeypatch.setattr(serving, "_built", lambda *of: front.append(of))  # None: goes no further
@@ -177,8 +177,8 @@ def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeyp
         return len(front)
 
     def begun() -> http_graphql.Begun:
-        asked = http_graphql._Asked("/data/sql", [], b"{}")
-        now = model_epochs.current(), model_epochs.sources_current()
+        asked = http_graphql._Asked("http", "/data/sql", [], b"{}")
+        now = model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
         return http_graphql.Begun(*now, asked, secured=False, records=[])
 
     assert keep(begun()) == 1
@@ -186,3 +186,68 @@ def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeyp
     model_epochs.sources_moved("acme", {"sales-pg"})
     assert keep(observed) == 0
     assert keep(begun()) == 1
+
+
+def test_a_glossary_changed_before_the_first_look_ends_the_reads_kept_under_the_old(monkeypatch):
+    """A SPARQL read may be kept before the thread that tends the adapter first looks: a glossary
+    that has moved by then ends it, as it would at any later look (REQ-2404)."""
+    import asyncio
+    import contextlib
+
+    serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
+    monkeypatch.setattr(serving, "_orgs", {"acme": [object()]})  # a read of acme is kept
+    assert serving.glossary_holds("acme", "planned under")
+    monkeypatch.setattr(
+        "provisa.core.repositories.glossary_version.glossary_version",
+        lambda _conn: asyncio.sleep(0, "moved since"),
+    )
+    monkeypatch.setattr(
+        "provisa.api.middleware.response_headers.request_headers", lambda _state, _path: ()
+    )
+
+    @contextlib.asynccontextmanager
+    async def acquire():
+        yield None
+
+    state = SimpleNamespace(admin_db=None, model_db=SimpleNamespace(acquire=acquire))
+    assert serving._unannounced is None  # the first look
+    before = model_epochs.current()
+    asyncio.run(serving._look(state))
+    assert serving._glossaries == {"acme": "moved since"}  # read, not "unread"
+    assert model_epochs.current() != before
+
+
+def test_a_glossary_read_that_does_not_answer_ends_the_reads_kept(monkeypatch):
+    """Unknown is not unchanged: a look whose read of an org's glossary does not answer ends the
+    reads kept there, as one that fails does, so none is served past the interval
+    docs/arch/compiled-operations.md promises (REQ-2404)."""
+    import asyncio
+    import contextlib
+
+    from provisa.api import kept_reads
+
+    serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
+    monkeypatch.setattr(serving, "_orgs", {"acme": [object()]})  # a read of acme is kept
+    assert serving.glossary_holds("acme", "planned under")
+
+    async def never(_conn: object) -> object:
+        await asyncio.Event().wait()  # the control plane does not answer
+
+    monkeypatch.setattr("provisa.core.repositories.glossary_version.glossary_version", never)
+    monkeypatch.setattr(
+        "provisa.api.middleware.response_headers.request_headers", lambda _state, _path: ()
+    )
+
+    @contextlib.asynccontextmanager
+    async def acquire():
+        yield None
+
+    state = SimpleNamespace(admin_db=None, model_db=SimpleNamespace(acquire=acquire))
+    before = model_epochs.current()
+
+    async def looked() -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(serving._look(state), 10 * kept_reads.TEND_S)
+
+    asyncio.run(looked())
+    assert model_epochs.current() != before

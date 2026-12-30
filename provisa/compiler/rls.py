@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
@@ -43,6 +43,10 @@ from provisa.compiler.cte_utils import (
 )
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
+
+#: The stored columns the model registers for a table of a rule, in registered order; None where
+#: it registers no such table.
+InOrder = Callable[[exp.Table], Sequence[str] | None]
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
@@ -207,9 +211,8 @@ def _function_problem(said: str) -> str:
 
 
 def reshaped(rule: Rule) -> list[str]:  # REQ-1366
-    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. Written for postgres
-    one is dropped, and the rule would read the rows it reshapes as they are: refused by name,
-    never dropped."""
+    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. PostgreSQL has
+    neither, and a rule is applied where it cannot be written: refused by name."""
     return [
         f"reads {item.sql(dialect='snowflake')!r}, a "
         f"{'UNPIVOT' if pivot.args.get('unpivot') else 'PIVOT'}, which a rule cannot read"
@@ -1197,6 +1200,7 @@ def _qualified_predicate(
                 col.set("catalog", None)
             if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
                 col.meta[SAID] = _said(col)
+                refuse_row_shadowed(col, alias)
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)
@@ -1229,6 +1233,7 @@ def qualified_filter(
     model_only: Mapping[str, str] | None = None,
     answers_of: ColumnsOf = unregistered,
     served: Collection[str] | None = None,
+    in_order: InOrder = unregistered,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -1245,10 +1250,16 @@ def qualified_filter(
     :class:`AnyCaseNames`). Both judge the rule as it will
     be written: every identifier quoted as written, and each column of a subquery of the rule
     marked (:data:`RULE_NAME_AS_JUDGED`) so the published-name lowering leaves it as judged.
+    A table read through a column alias list is read by its stored columns, ``in_order`` those
+    the model registers for each table (:func:`rule_column_lists.read_by_place`), and each name of
+    such a rule is read as PostgreSQL folds it (:func:`rule_column_lists.names_written_out`).
     A save judges a rule here too (``rls_validate.validate_rls_predicate``), so a rule that
     saves applies (REQ-1676).
     """
+    from provisa.compiler.rule_column_lists import names_written_out, read_by_place
+
     refuse_unresolved_tables(rule)
+    rule = names_written_out(rule)
     pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
@@ -1262,6 +1273,7 @@ def qualified_filter(
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
     _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names, served)
     _qualify_row_names(pred, alias)
+    read_by_place(pred, in_order)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
             column.meta[RULE_NAME_AS_JUDGED] = True
@@ -1280,17 +1292,24 @@ def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ
     the engine, and nothing else is read in its place. Refused (:class:`RuleNameUnanswered`) where
     a relation of the rule around the name goes by ``alias`` itself, in any letter case: there
     ``alias`` names that relation, not the row, on an engine that matches relation names without
-    case (DuckDB, Trino), quoted or not."""
+    case (DuckDB, Trino), quoted or not (:func:`refuse_row_shadowed`)."""
     for column in pred.find_all(exp.Column):
         if not column.meta.get(RULE_ROW_NAME):
             continue
-        if any(relation_name(item).lower() == alias.lower() for item in relations_around(column)):
-            raise RuleNameUnanswered(
-                f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
-                f"goes by {alias!r}, the name the row is read under, so the row cannot be named "
-                "inside it. Read the table under another alias"
-            )
+        refuse_row_shadowed(column, alias)
         column.set("table", exp.to_identifier(alias, quoted=True))
+
+
+def refuse_row_shadowed(column: exp.Column, alias: str) -> None:  # REQ-039, REQ-263
+    """Refuse (:class:`RuleNameUnanswered`) ``column``, the row's, bare or qualified by a name the
+    rule's table goes by, where a relation of the rule around it goes by ``alias``, the name the
+    row is read under, in any letter case: qualified by ``alias`` it would name that relation."""
+    if any(relation_name(item).lower() == alias.lower() for item in relations_around(column)):
+        raise RuleNameUnanswered(
+            f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
+            f"goes by {alias!r}, the name the row is read under, so the row cannot be named "
+            "inside it. Read the table under another alias"
+        )
 
 
 def _qualify_filter(

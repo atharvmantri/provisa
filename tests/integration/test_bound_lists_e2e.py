@@ -27,7 +27,7 @@ import pytest
 
 from provisa.executor.pool import SourcePool
 from provisa.executor.trino_flight import render_param
-from provisa.transpiler import bind_style
+from provisa.transpiler import bind_style, bound_lists
 from provisa.transpiler.transpile import lowered_statement
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -40,6 +40,8 @@ _ROWS = """(
     UNION ALL SELECT 3, 'Harlem', CAST('1999-12-31' AS date),
       CAST('1999-12-31 00:00:00' AS timestamp(6)), CAST('1999-12-31 00:00:00+00:00' AS timestamptz)
 ) AS t"""
+
+_MOST = bound_lists.MOST_BOUND["tsql"]
 
 #: What is compared, the list, and the ids of the rows it keeps and, negated, keeps.
 _LISTS: list[tuple[str, list[Any] | None, list[int], list[int]]] = [
@@ -69,6 +71,10 @@ _LISTS: list[tuple[str, list[Any] | None, list[int], list[int]]] = [
     ("t.id = ANY($1)", [1, 2.5], [1], [2, 3]),
     ("t.id <> ALL($1)", [1], [2, 3], [1]),
     ("t.id > ANY($1)", [1, 2], [2, 3], [1]),
+    # As many values as SQL Server's driver binds, bound; more, written (REQ-2168).
+    ("t.id = ANY($1)", [*range(4, 3 + _MOST), 1], [1], [2, 3]),
+    ("t.id = ANY($1)", [*range(4, 4 + _MOST), 1, None], [1], []),
+    ("t.zone = ANY($1)", [*(f"z{i}" for i in range(2100)), "東京", "it's", "Midtown"], [1], [3]),
 ]
 
 

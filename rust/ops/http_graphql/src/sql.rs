@@ -1,4 +1,4 @@
-// A kept SQL or Cypher read answered: its one statement, and the document of POST /data/sql
+// A kept SQL, Cypher, SPARQL, REST, JSON:API or OData read answered: its one statement, and the document of POST /data/sql
 // (provisa/api/data/endpoint_dev.py) or POST /data/cypher (provisa/api/rest/cypher_router.py) around
 // its rows.
 
@@ -44,7 +44,7 @@ impl Inputs for Values<'_> {
 
 impl Adapter {
     /// The statement run and the document written around its rows, none of it sent: its length is
-    /// in its head. How many rows, and how long the statement took.
+    /// in its head. How many rows the source gave, and how long the statement took.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn statement<C: Client>(
         &self,
@@ -60,7 +60,7 @@ impl Adapter {
         let ready = bind(&read.template, &read.run, values).ok_or(Short::Python(Why::Value))?;
         let mut source = Source::new(batch_rows, true);
         sending.text.extend_from_slice(&read.open);
-        let (said, _) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {
+        let (said, rows) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {
             match stopped.short(0) {
                 // The source's error quotes the statement around the value that failed, and Python's
                 // statement has the session's values in its text: only Python's own says it.
@@ -85,14 +85,14 @@ impl Adapter {
                 sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
             }
         }
-        sending.text.push(b'}');
+        sending.text.extend_from_slice(&statement.close);
         // The statement's record is the request's: one, from its governance to its last row.
-        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(said.rows)) };
+        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(rows)) };
         let took = read_from.duration;
         if let Some(recorder) = read.recorder.as_deref() {
             record(recorder, read_from)?;
         }
-        Ok((said.rows, took))
+        Ok((rows, took))
     }
 }
 

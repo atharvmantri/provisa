@@ -16,6 +16,7 @@ import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
 import {
   conversationKey,
   keepConversation,
+  pageKey,
   rememberView,
   viewKey,
 } from "../pages/agents/agentPage";
@@ -24,11 +25,11 @@ import { PET_STORE_DEMO_SQL } from "./tourSteps";
 // What Ask your data keeps in this browser (pages/agents/agentPage.ts), so the tour can show a
 // canned answer: a live one needs an external LLM key, which a demo visitor lacks.
 const ASK_AGENT = "ask_your_data";
-const ASK_CONVERSATION_KEY = conversationKey(ASK_AGENT);
-// The visitor's own conversation and view while the tour's canned answer is shown; restored
+// The visitor's own conversation, page and view while the tour's canned answer is shown; restored
 // verbatim on finish so the tour never clobbers real work.
 const ASK_BACKUP_KEY = "provisa_tour_ask_backup";
-const ASK_CONVERSATION_BACKUP_KEY = `${ASK_CONVERSATION_KEY}.tour`;
+/** Where the visitor's own conversation is set aside: per viewer, so read once one is bound. */
+const conversationBackupKey = () => `${conversationKey(ASK_AGENT)}.tour`;
 
 /**
  * Canned "how many pets per species" result — the six compiled query forms its
@@ -142,25 +143,32 @@ function askDemo(): ChatMsg[] {
 export function showDemoAnswer(): void {
   // Snapshot the visitor's own once (guard against re-entry via Back).
   if (getStored(ASK_BACKUP_KEY) === null) {
-    setStored(ASK_BACKUP_KEY, JSON.stringify({ view: getStored(viewKey(ASK_AGENT)) }));
+    setStored(
+      ASK_BACKUP_KEY,
+      JSON.stringify({ view: getStored(viewKey(ASK_AGENT)), page: getStored(pageKey(ASK_AGENT)) }),
+    );
     // Queued ahead of the seed below, so it reads what the visitor had.
-    void readBulk(ASK_CONVERSATION_KEY).then((held) =>
-      held === null ? undefined : writeBulk(ASK_CONVERSATION_BACKUP_KEY, held),
+    void readBulk(conversationKey(ASK_AGENT)).then((held) =>
+      held === null ? undefined : writeBulk(conversationBackupKey(), held),
     );
   }
   rememberView(ASK_AGENT, "results");
+  removeStored(pageKey(ASK_AGENT)); // the page opens on the canned answer
   keepConversation(ASK_AGENT, askDemo());
 }
 
-/** Puts back what {@link showDemoAnswer} set aside. No-op if it was not called. */
-export function restoreOwnAnswer(): void {
-  const backup = getStoredJson<{ view: string | null }>(ASK_BACKUP_KEY);
+/** Puts back what {@link showDemoAnswer} set aside. No-op if it was not called. Ends once
+ *  the conversation is back, which a page opened before then does not show. */
+export async function restoreOwnAnswer(): Promise<void> {
+  const backup = getStoredJson<{ view: string | null; page: string | null }>(ASK_BACKUP_KEY);
   if (backup === null) return;
-  if (backup.view === null) removeStored(viewKey(ASK_AGENT));
-  else setStored(viewKey(ASK_AGENT), backup.view);
-  void readBulk(ASK_CONVERSATION_BACKUP_KEY).then((held) => {
-    void (held === null ? removeBulk(ASK_CONVERSATION_KEY) : writeBulk(ASK_CONVERSATION_KEY, held));
-    void removeBulk(ASK_CONVERSATION_BACKUP_KEY);
-  });
+  const putBack = (key: string, value: string | null) =>
+    value === null ? removeStored(key) : setStored(key, value);
+  putBack(viewKey(ASK_AGENT), backup.view);
+  putBack(pageKey(ASK_AGENT), backup.page);
   removeStored(ASK_BACKUP_KEY);
+  const [own, setAside] = [conversationKey(ASK_AGENT), conversationBackupKey()];
+  const held = await readBulk(setAside);
+  await (held === null ? removeBulk(own) : writeBulk(own, held));
+  await removeBulk(setAside);
 }

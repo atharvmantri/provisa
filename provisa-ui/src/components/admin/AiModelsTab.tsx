@@ -48,6 +48,7 @@ import { ListPager, ListTable, ListRow } from "../list/ListTable";
 import { useListPage } from "../list/useListSortGroup";
 import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { CreateButton } from "../CreateButton";
+import { useNumberSeparators } from "../../lib/numberSeparators";
 
 // REQ-464, REQ-419, REQ-500, REQ-370, REQ-1790: configure per-operation AI model assignments, the
 // embedding-model registry, custom AI endpoints (openai/anthropic style), and the NL rate limit.
@@ -130,12 +131,6 @@ function shownLimits(
   return { input: loaded.input_tokens, output: loaded.output_tokens, source: loaded.source };
 }
 
-/** The digit-group separator of the page's language, so 32000 reads as 32,000 (or 32.000). */
-function groupSeparator(language: string): string {
-  const part = new Intl.NumberFormat(language).formatToParts(10000).find((p) => p.type === "group");
-  return part?.value ?? ",";
-}
-
 const EMPTY_VECTOR_MODEL: VectorModel = {
   id: "",
   provider: "openai",
@@ -186,7 +181,7 @@ function Panel({
 }
 
 export function AiModelsTab() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [s, setS] = useState<AiModelsState | null>(null);
   const [saving, setSaving] = useState(false);
   const [restartMsg, setRestartMsg] = useState("");
@@ -280,7 +275,8 @@ export function AiModelsTab() {
     });
   };
 
-  const separator = groupSeparator(i18n.language);
+  // 32000 reads as 32,000 (or 32.000, with 0,5 for a half) in the page's language.
+  const separators = useNumberSeparators();
 
   // Vendors named by the five roles right now. Sorted+joined so the effect re-runs only when the
   // SET changes, not on every keystroke in a model field.
@@ -594,7 +590,7 @@ export function AiModelsTab() {
                           min={1}
                           allowDecimal={false}
                           allowNegative={false}
-                          thousandSeparator={separator}
+                          {...separators}
                           onChange={(val) =>
                             editLimit(key, "input_tokens", val === "" ? "" : Number(val))
                           }
@@ -609,7 +605,7 @@ export function AiModelsTab() {
                           min={1}
                           allowDecimal={false}
                           allowNegative={false}
-                          thousandSeparator={separator}
+                          {...separators}
                           onChange={(val) =>
                             editLimit(key, "output_tokens", val === "" ? "" : Number(val))
                           }
@@ -754,12 +750,13 @@ export function AiModelsTab() {
                   <Table.Td>
                     <NumberInput
                       aria-label={t("aiModelsTab.vectorBatchTexts")}
+                      data-testid={`ai-models-vector-${i}-batch-texts`}
                       placeholder={t("aiModelsTab.vectorServiceLimit")}
                       value={vm.batch_texts ?? ""}
                       min={1}
                       allowDecimal={false}
                       allowNegative={false}
-                      thousandSeparator={separator}
+                      {...separators}
                       onChange={(val) =>
                         setVector(i, { batch_texts: val === "" ? null : Number(val) })
                       }
@@ -773,7 +770,7 @@ export function AiModelsTab() {
                       min={1}
                       allowDecimal={false}
                       allowNegative={false}
-                      thousandSeparator={separator}
+                      {...separators}
                       onChange={(val) =>
                         setVector(i, { batch_tokens: val === "" ? null : Number(val) })
                       }
@@ -786,7 +783,7 @@ export function AiModelsTab() {
                       min={1}
                       allowDecimal={false}
                       allowNegative={false}
-                      thousandSeparator={separator}
+                      {...separators}
                       onChange={(val) => setVector(i, { concurrent_requests: Number(val) })}
                     />
                   </Table.Td>
@@ -794,12 +791,14 @@ export function AiModelsTab() {
                     {/* REQ-2282 (ESTIMATE): what the registration form prices a first run at. */}
                     <NumberInput
                       aria-label={t("aiModelsTab.vectorPrice")}
+                      data-testid={`ai-models-vector-${i}-price`}
                       placeholder={t("aiModelsTab.vectorPriceNone")}
                       value={vm.price_per_million_tokens ?? ""}
                       min={0}
                       decimalScale={6}
                       allowNegative={false}
                       prefix="$"
+                      {...separators}
                       onChange={(val) =>
                         setVector(i, {
                           price_per_million_tokens: val === "" ? null : Number(val),

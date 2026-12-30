@@ -290,6 +290,33 @@ def _with_relationships(value, declared):
     return (name, {**fields, "relationships": relationships, "aliases": aliases})
 
 
+# REQ-2475 (2026-12-28): the shelter's staff tables hold the SSN as a column of its own, where the
+# captured maps have it inside the contact object. By model, the labels and columns declared since.
+_COLUMNS_DECLARED_AFTER_THE_SPLIT = {
+    "bench:perf": {"S__Employee": ["ssn"], "S__Employees": ["ssn"]},
+    "e2e": {"S__Employee": ["ssn"], "S__Employees": ["ssn"]},
+}
+
+
+def _with_columns(value, columns):
+    """A CypherLabelMap _structure whose named nodes hold each column of ``columns`` too, served
+    under its own name."""
+    name, fields = value
+    nodes = dict(fields["nodes"])
+    for label, added in columns.items():
+        kind, node = nodes[label]
+        own = {c: c for c in added}
+        nodes[label] = (
+            kind,
+            {
+                **node,
+                "properties": {**node["properties"], **own},
+                "physical_properties": {**node["physical_properties"], **own},
+            },
+        )
+    return (name, {**fields, "nodes": nodes})
+
+
 @pytest.mark.parametrize("origin", sorted(_MODEL_MAPS))
 def test_each_models_label_map_is_built_as_before_the_split(origin):
     config = _MODELS.get(origin) or f"demo/named/{origin.split(':', 1)[1]}/config.yaml"
@@ -301,4 +328,5 @@ def test_each_models_label_map_is_built_as_before_the_split(origin):
     expected = _with_relationships(
         expected, _RELATIONSHIPS_DECLARED_AFTER_THE_SPLIT.get(origin, [])
     )
+    expected = _with_columns(expected, _COLUMNS_DECLARED_AFTER_THE_SPLIT.get(origin, {}))
     assert built == expected

@@ -99,6 +99,9 @@ class NodeMapping:
     # it to a literal of another kind is refused in the user's terms before an engine is asked.
     # A tuple, so a mapping pickled before the field existed reads the empty default.
     property_types: tuple[tuple[str, str], ...] = ()
+    #: The property names whose registered column is of the subtype money (``ctx.subtype_columns``,
+    #: REQ-2171), a literal of which is its number.
+    money_properties: frozenset[str] = frozenset()
     # The table's name as a statement queries it -- its _name_ (compiler.context); "" for a
     # traversal-only node built without its table's compilation.
     query_name: str = ""
@@ -367,6 +370,10 @@ SESSION_REL_ID = "__rel_id"
 
 #: The catalog a graph session's relations are named in (provisa.ephemeral.read, REQ-2176).
 SESSION_CATALOG = "__session__"
+#: The graph session's relation of the labels it gives nodes, ``(node_id, label)`` by graph
+#: identity, beside its walk's (:class:`SessionWalk`): what labels() of a node held as its JSON
+#: value, which names its type alone, reads its tags from (REQ-2176).
+SESSION_LABELS_RELATION = "node_labels"
 #: The column of a graph session's node relation holding each node's identity in an answer, the
 #: same under whichever label it is read: a model node's ``Label|key``, a node the session created
 #: ``Label|id`` after the first of its labels in name order (``|id`` with none) (REQ-2176).
@@ -594,6 +601,12 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         spec = NodesApart(nm.type_name, None, model=True, created=True, tagged=True, without=names)
         self.parts[table] = (spec, apart)
         return apart
+
+    def tagged_types(self) -> frozenset[str]:
+        """The model types a graph session gives a tag to (REQ-2176): each a part of a session
+        label reads as its own table's rows that have that label (read_as)."""
+        specs = (self.parts[nm.table_name][0] for held in self.read_as.values() for nm in held)
+        return frozenset(s.read_as for s in specs if s.model and s.label is not None)
 
     def with_sql_only(self) -> "CypherLabelMap":
         """This map with the SQL-only tables' nodes in it, for SPARQL's lowering of its
@@ -1217,6 +1230,9 @@ def _build_node_mappings(
         physical_table_name = physical_table if physical_table != logical_table else ""
 
         nf_cols = ctx_typed.native_filter_columns.get(table_meta.table_id, {})
+        subtypes = ctx_typed.subtype_columns.get(
+            (table_meta.schema_name.lower(), table_meta.table_name.lower()), {}
+        )
         nodes[table_meta.type_name] = NodeMapping(
             label=cypher_label,
             type_name=table_meta.type_name,
@@ -1242,6 +1258,11 @@ def _build_node_mappings(
                 (_published_property(ctx_typed, table_meta.table_id, c), data_type)
                 for c, data_type in col_list
                 if (table_meta.table_id, c) not in _gov_obj
+            ),
+            money_properties=frozenset(
+                _published_property(ctx_typed, table_meta.table_id, c)
+                for c in col_names
+                if subtypes.get(c.lower()) == "money"
             ),
             key_columns=tuple(ctx_typed.written(table_meta.table_id, c) for c in user_pks)
             if len(user_pks) > 1

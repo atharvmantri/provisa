@@ -337,7 +337,9 @@ async fn answer(
             _ => None,
         };
         if let Some(pages) = paged {
-            // REQ-2486, REQ-2491: each page of a Trino, Druid or gRPC read is sent as it comes.
+            // REQ-2486, REQ-2487, REQ-2489, REQ-2491: each page of a Trino, Cosmos DB, Elasticsearch,
+            // Druid, Pinot or gRPC read, and each SCAN page of a Redis read, is sent as it comes,
+            // never read whole first.
             let mut pages = pages?;
             while let Some(batch) = pages.recv().await {
                 let batch = batch?;

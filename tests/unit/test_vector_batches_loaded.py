@@ -73,9 +73,9 @@ class Broker:
         self._broker = get_broker(path)
         self.statements: list[str] = []
 
-    def execute(self, sql: str) -> Any:
+    def execute(self, sql: str, *, written: Any = None) -> Any:
         self.statements.append(sql)
-        return self._broker.execute(sql)
+        return self._broker.execute(sql, written=written)
 
     def append_arrow(self, schema: str, table: str, batch: pa.RecordBatch) -> None:
         self._broker.append_arrow(schema, table, batch)

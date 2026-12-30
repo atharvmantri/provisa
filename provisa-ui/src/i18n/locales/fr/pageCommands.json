@@ -13,7 +13,7 @@
     "addMetric": "Définissez une métrique : une mesure nommée que chaque requête calcule de la même façon.",
     "invite": "Invitez une personne par e-mail et choisissez les rôles qu’elle détient.",
     "reviewsDue": "Afficher uniquement les documents dont la date de revue est dépassée.",
-    "addDocument": "Ajoutez un document dont le texte peut être cité par le glossaire et les agents.",
+    "addDocument": "Ajoutez un document dont le texte peut être cité par le glossaire et l'IA.",
     "addDomain": "Ajoutez un domaine : un groupe de tables avec ses propres propriétaires et droits.",
     "addPackageRegistry": "Ajoutez un registre depuis lequel les sources de code installent leurs paquets.",
     "addOrg": "Créez une organisation avec ses propres utilisateurs, données et paramètres.",

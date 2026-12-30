@@ -160,8 +160,8 @@
     "savedRequested_other": "已保存。{{count}} 项角色更改已发送给各自域的数据管理员。",
     "attributesTitle": "属性",
     "attributesIntro": "来自术语：其类的表中除键和标识符以外的列，每列以其中锚定的属性命名。每个属性的值按其自身规则选取。",
-    "notASourceWithdrawn": "不是来源：已撤回",
-    "notASourceGroup": "不是来源（{{count}}）",
+    "notASourceWithdrawn": "已排除",
+    "notASourceGroup": "不匹配（{{count}}）",
     "goldenTitle": "黄金记录",
     "goldenHelp": "域将此实体的记录物化为自己拥有的视图，从而将其采用为黄金记录。星型模式、产品和报表使用该视图。",
     "goldenNone": "没有域采用这些记录。",
@@ -237,7 +237,15 @@
       "suggested": "建议：{{what}}",
       "aliasTarget": "{{entity}}（{{name}} 的别名）",
       "filterPlaceholder": "筛选名称",
-      "noMatch": "没有符合筛选条件的名称。"
+      "noMatch": "没有符合筛选条件的名称。",
+      "choiceTitle": "为{{type}}选择实体",
+      "choiceWhy": "名为“{{name}}”的术语已存在，因此这些名称正在等待选择。",
+      "choiceHelp": "这些名称将成为现有术语的实体或单独术语的实体的记录。只需选择一次，之后的扫描都会遵循。已关闭的实体不接受新记录。",
+      "choiceLabel": "术语",
+      "choiceExisting": "{{name}} ({{domains}})",
+      "choiceClosed": "{{name}} ({{domains}})，已关闭",
+      "choiceSeparate": "新术语：{{name}}",
+      "chosen": "此类型的名称现在是 {{entity}} 的记录。"
     },
     "definedTitle": "定义于",
     "newTitle": "新建实体",
@@ -249,6 +257,10 @@
     "pickNoTerm": "没有合适的术语？实体需要先有术语。",
     "pickCreate": "在术语表中创建术语",
     "pickCreateNamed": "在术语表中创建术语“{{name}}”",
-    "goldenRelationships": "随之创建的关系："
+    "goldenRelationships": "随之创建的关系：",
+    "definitionGenerated": "自动生成",
+    "textSource": "文本中发现的名称",
+    "textSourceOf": "在扫描的文本中发现的名称是此实体的记录：{{type}}。",
+    "textHandling": "文本中发现的名称如何处理"
   }
 }

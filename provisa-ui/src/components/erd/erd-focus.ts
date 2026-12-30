@@ -19,6 +19,7 @@ import type { ListedTable } from "../../types/admin";
 import type { ErdElements } from "./erd-model";
 import type { GraphFilter } from "../provisa-graph/marks";
 import type { GraphSpec } from "../provisa-graph/model";
+import { SYSTEM_DOMAIN_IDS } from "../../lib/internalDomains";
 import { matchesSearch, searchItems } from "../../lib/searchItems";
 
 export interface ErdFocus {
@@ -113,8 +114,11 @@ export function resolveErdFocus(
     const inDomains = new Set(focus.domains);
     return {
       // An entity's tables are in any domain: the narrowing, not the page's domain filter, says what
-      // is drawn.
-      shownDomains: existing,
+      // is drawn. Every table has a line to meta's list of tables, which is nothing of the entity's:
+      // a system domain is drawn only where the link names it.
+      shownDomains: new Set(
+        [...existing].filter((d) => !SYSTEM_DOMAIN_IDS.includes(d) || shown.includes(d)),
+      ),
       domains: focus.domains.filter((d) => existing.has(d)),
       tables: objects.map(catalogTableName),
       entities: names,

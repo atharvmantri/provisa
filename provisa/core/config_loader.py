@@ -578,6 +578,34 @@ def _as_written(resolved: Any, raw: Any) -> Any:
     return resolved
 
 
+def _record_config_tables(config: ProvisaConfig, source_id: str, mapping: dict) -> None:
+    """REQ-2489: the tables the config registers on the Redis source ``source_id`` recorded in
+    its ``mapping`` (in place) for its code to serve from the apply, so the first schema build
+    finds its code serving them already. A column the config gives no type is recorded by that
+    build, from the type it registers the column with (codesource.attach._records_registered)."""
+    from provisa.redis.code_source import SERVED_TABLES, served_tables
+
+    registered = [
+        {
+            "table_name": table.table_name,
+            "columns": [
+                {
+                    "column_name": column.name,
+                    "data_type": column.data_type,
+                    "native_filter_type": column.native_filter_type,
+                }
+                for column in table.columns
+                if column.data_type is not None
+            ],
+        }
+        for table in config.tables
+        if table.source_id == source_id
+    ]
+    wanted = served_tables(mapping, registered)
+    if wanted is not None:
+        mapping[SERVED_TABLES] = wanted
+
+
 async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ-2267, REQ-1914
     """The mapping of each built-in source (OpenAPI, remote GraphQL, OData) the config declares,
     by source id, with its code written and recorded as a save of it records it
@@ -594,22 +622,24 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     from provisa.codesource.bundle import BundleRefused
 
     def reached_of(source_type: str, src: Any) -> Reached | None:
-        """REQ-2486, REQ-2491: where a source of a reached or addressed type (Trino, gRPC) is
-        reached; None for another."""
+        """REQ-2486, REQ-2487, REQ-2491: where a source of a reached or addressed type (Trino,
+        Elasticsearch, gRPC) is reached; None for another."""
         if source_type in REACHED_TYPES | ADDRESSED_TYPES:
             return Reached.of_source(src)
         return None
 
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.builtin import written_at_save
     from provisa.codesource.remote_sources import BUILT, mode_of
 
     from provisa.api.app import state
     from provisa.codesource.attach import reads_natively
 
+    # REQ-2491: a Cosmos DB source's code is written by the schema build where an engine attaches
+    # it, from its registered tables, never at the apply.
     declared = [
         src
         for src in config.written.sources
-        if src.type.value in BUILTIN_TYPES
+        if written_at_save(src.type.value)
         and mode_of(src.mapping) != BUILT
         # REQ-2486 (amended 2026-12-26): a type the engine reads with its own connector has no code.
         and not reads_natively(state, src.type.value)
@@ -623,6 +653,8 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     recorded: dict[str, dict] = {}
     for src in declared:
         mapping = dict(src.mapping)
+        if src.type.value == "redis":
+            _record_config_tables(config, src.id, mapping)
         forget(src.id)  # whatever was prepared for the code an earlier apply or save wrote
         try:
             await seed_config_declared_builtin(
@@ -1134,6 +1166,9 @@ async def _handle_neo4j_table(conn: "Connection", tbl: Table, src: Source) -> No
         port=src.port,
         database=src.database,
         base_url=src.base_url or None,  # as written; resolved at each call
+        hints=src.federation_hints,  # REQ-295: whether it is reached over HTTPS
+        username=src.username,  # REQ-295: the login, as written too
+        password=src.password,
         table_name=tbl.table_name,
         query_template=tbl.query_template,
         columns=tbl.columns,
@@ -1346,9 +1381,14 @@ def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
     """Whether a table of ``source_type`` is read from its source by the name it is registered
     under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
     ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
-    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``); or
+    it is a built-in whose code serves each table as the function of its own name in the source
+    (``codesource.builtin.REACHED_TYPES``: a Pinot table, REQ-2491)."""
+    from provisa.codesource.builtin import REACHED_TYPES
     from provisa.core.source_type_descriptor import descriptor
 
+    if source_type in REACHED_TYPES:
+        return True
     d = descriptor(source_type)
     return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 
@@ -1956,7 +1996,7 @@ async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
 
 
 async def _rule_naming(
-    conn: "Connection",
+    conn: "Connection", registry: list[dict]
 ) -> "tuple[RuleNaming, dict[str, str]]":  # REQ-1676, REQ-1366
     """How the model this apply builds names its tables' fields, and each source's catalog, read
     in the apply's transaction as the schema build reads them (api.apply_dry_run): a row rule the
@@ -1966,6 +2006,7 @@ async def _rule_naming(
     from provisa.api.app_schema_build import org_domain_prefix
     from provisa.api.model_reload import registered_source_rows
     from provisa.compiler.rls_validate import RuleNaming
+    from provisa.graphql_remote.relation_columns import table_columns_outside_relation
 
     rules = [
         dict(r._mapping)
@@ -1982,6 +2023,10 @@ async def _rule_naming(
         "naming_rules": rules,
         "domain_prefix": org_domain_prefix(),
         "domains": await _load_build_domains(conn),
+        "columns_outside_relation": table_columns_outside_relation(
+            dict(state.graphql_remote_sources),
+            {(t["source_id"], t["table_name"]): t["id"] for t in registry},
+        ),
     }
     catalogs = {
         **state.source_catalogs,
@@ -2007,7 +2052,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
     if not config.rls_rules and not granted:
         return
     registry = await table_repo.list_all(conn)
-    naming, catalogs = await _rule_naming(conn)
+    naming, catalogs = await _rule_naming(conn, registry)
     for rule in config.rls_rules:
         targets = await _row_rule_targets(conn, rule, registry)
         if rule.action_name:
@@ -2121,15 +2166,6 @@ async def _load_after_tables(  # REQ-1919
         await function_repo.upsert_webhook(conn, wh)
         await cr_repo.ensure_executed(conn, "webhook", wh.name, "config")
 
-    # 9.5 Agents (REQ-2465), once the domains, roles and commands they name exist, and their tags.
-    from provisa.core.repositories import agent as agent_repo
-
-    for agent in config.agents:
-        await agent_repo.upsert(conn, agent, beside=config.agents)
-    for ta in config.tag_assignments:
-        if ta.object_type == "agent":
-            await tag_repo.assign(conn, ta)
-
     # 9a. Row rules and write grants (REQ-1676), judged once all they may name is registered.
     await _check_row_predicates(conn, config)
 
@@ -2187,6 +2223,16 @@ async def _load_after_tables(  # REQ-1919
     # term and term edge is in place, and before the settle, so a ref a grounding moves leaves its
     # derived term to it.
     await _declare_entities(conn, config)
+
+    # 10.95 Agents (REQ-2465), once the domains, roles and commands they name exist, and the views,
+    # metrics and entities their pages draw; then their tags.
+    from provisa.core.repositories import agent as agent_repo
+
+    for agent in config.agents:
+        await agent_repo.upsert(conn, agent, beside=config.agents)
+    for ta in config.tag_assignments:
+        if ta.object_type == "agent":
+            await tag_repo.assign(conn, ta)
 
     # 11. Glossary settle (REQ-1387): purged/replaced tables cascaded their term refs away
     # before the upserts above could relink them; runs LAST so a rename that re-registers the
@@ -2777,8 +2823,11 @@ def _validate_triggers(config) -> None:  # REQ-2054
     commands = {f.name: [a.name for a in f.arguments] for f in config.functions}
     tables = {f"{t.source_id}.{t.schema_name}.{t.table_name}" for t in config.tables}
     roles = {r.id for r in config.roles} | set(SYSTEM_ROLE_IDS)
+    agents = {a.name for a in config.agents}  # REQ-2471
     for trigger in config.scheduled_triggers:
-        refused = trigger_refusal(trigger, commands=commands, tables=tables, roles=roles)
+        refused = trigger_refusal(
+            trigger, commands=commands, tables=tables, roles=roles, agents=agents
+        )
         if refused is not None:
             raise ValueError(refused)
 
@@ -2886,6 +2935,7 @@ def _validate_landing_ttl(config) -> None:  # REQ-1907
     amended 2026-09-30). A table that lands only because the engine cannot reach its source is
     judged on the read path (role_ttl.require_landing_ttl)."""
     from provisa.core.source_registry import is_live_only
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.federation.role_ttl import lands_from_config, missing_landing_ttl
 
     sources_by_id = {s.id: s for s in config.sources}
@@ -2925,7 +2975,7 @@ def _validate_landing_ttl(config) -> None:  # REQ-1907
             source.change_signal,
             table.cache_ttl,
             source.cache_ttl,
-            gated=source.freshness_gate,
+            gated=resolved_freshness_gate(source, table),
         )
         if err is not None:
             raise ValueError(f"table {table.table_name!r} (source {source.id!r}): {err}")

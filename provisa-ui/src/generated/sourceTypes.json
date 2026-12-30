@@ -2654,6 +2654,15 @@
           "at": "input"
         },
         {
+          "name": "use_https",
+          "at": "federationHintsJson",
+          "note": "left out, plain http",
+          "choices": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "username",
           "at": "input"
         },
@@ -2665,7 +2674,9 @@
       ],
       "note": "",
       "mapping_json": [],
-      "federation_hints": [],
+      "federation_hints": [
+        "use_https"
+      ],
       "setup_flow": true
     },
     {

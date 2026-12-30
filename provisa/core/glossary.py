@@ -40,18 +40,24 @@ from provisa.core.inflection import singular
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Set as AbstractSet
 
-TERM_EDGE_TYPES = (
-    "KIND_OF",
-    "RELATED_TO",
-    "PART_OF",
-    "SYNONYM_OF",
-    "VALID_VALUE_OF",
-    "DERIVED_FROM",
-    "REPLACES",
-    "PREFERRED_TERM_FOR",
-    "TRANSLATION_OF",
-    "ANTONYM_OF",
-)
+#: What each term edge type says of its from term X and its to term Y. Every reader that chooses a
+#: type (the relationship assistant, Polly, the MCP server) is told these words, so none guesses a
+#: type or its direction.
+TERM_EDGE_MEANINGS: dict[str, str] = {
+    "KIND_OF": "every X is a Y",
+    "RELATED_TO": (
+        "two distinct topics that go together, neither a kind, a part nor a value of the other"
+    ),
+    "PART_OF": "a Y has an X",
+    "SYNONYM_OF": "interchangeable terms",
+    "VALID_VALUE_OF": "X is one of Y's allowed values",
+    "DERIVED_FROM": "X is computed or sourced from Y",
+    "REPLACES": "X supersedes the deprecated Y",
+    "PREFERRED_TERM_FOR": "X is the preferred term over the discouraged Y",
+    "TRANSLATION_OF": "X is a language or locale translation of Y",
+    "ANTONYM_OF": "X is the semantic opposite of Y",
+}
+TERM_EDGE_TYPES: tuple[str, ...] = tuple(TERM_EDGE_MEANINGS)
 
 #: REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): the term edge types that
 #: add meaning to the table relationships between two entities (PART_OF makes them hierarchical).

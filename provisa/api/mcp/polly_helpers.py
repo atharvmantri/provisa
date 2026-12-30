@@ -39,7 +39,7 @@ import contextlib
 import json
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable, Collection
+from collections.abc import AsyncGenerator, Callable, Collection, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -214,16 +214,92 @@ class Spent:
 _SHARED: ContextVar[Spent | None] = ContextVar("provisa_shared_llm_budget", default=None)
 
 
-def shared_budget() -> "_HelperBudget | None":
+def shared_budget() -> "_HelperBudget | _StatementCall | None":
     """What an agent called now is held to: the budget of the turn that calls it, so that the
-    limits of the start hold for the whole chain (REQ-2478). None where no turn does: the call is
-    the start."""
+    limits of the start hold for the whole chain, or else that of the statement or document that
+    calls it, which all of its calls share (REQ-2478). None where neither does: the call is the
+    start."""
     spent = _SHARED.get()
-    return None if spent is None else spent.called()
+    if spent is not None:
+        return spent.called()
+    statement = _STATEMENT.get()
+    return None if statement is None else statement.called()
+
+
+class _Statement:
+    """The one budget every agent one SQL statement or GraphQL document calls is held to
+    (REQ-2478): each call is admitted, its role's per-call cap counts what all of them have used,
+    and each is debited with its own use."""
+
+    def __init__(self, state: Any, role_id: str) -> None:
+        self._state = state
+        self._role_id = role_id
+        self._lock = threading.Lock()
+        self._guard: Any = None
+        self._used: dict[int, Usage] = {}
+        self._calls = 0
+
+    def called(self) -> "_StatementCall":
+        from provisa.security import llm_budget
+
+        with self._lock:
+            if self._guard is None:
+                self._guard = llm_budget.guard(self._state, self._role_id, self._state.model_db)
+            self._calls += 1
+            return _StatementCall(self, self._guard, self._calls)
+
+    def over_cap(self, call: int, usage: Usage, model: str) -> str | None:
+        with self._lock:
+            self._used[call] = usage
+            now = sum(self._used.values(), Usage())
+        return self._guard.over_cap(now, model)
+
+
+class _StatementCall:
+    """The budget of one agent a statement or document calls: the statement's."""
+
+    #: Whether the turn held to it debits what it used: nobody else does.
+    debits_itself = True
+
+    def __init__(self, statement: _Statement, guard: Any, call: int) -> None:
+        self._statement = statement
+        self._guard = guard
+        self._call = call
+
+    async def admit(self, model: str) -> None:
+        await self._guard.admit(model)
+
+    def over_cap(self, usage: Usage, model: str) -> str | None:
+        return self._statement.over_cap(self._call, usage, model)
+
+    async def debit(self, usage: Usage, model: str) -> None:
+        await self._guard.debit(usage, model)
+
+
+#: The statement or document being run; None outside one.
+_STATEMENT: ContextVar[_Statement | None] = ContextVar("provisa_statement_llm_budget", default=None)
+
+
+@contextlib.contextmanager
+def one_budget(state: Any, role_id: str) -> Iterator[None]:
+    """The block runs one SQL statement or GraphQL document as ``role_id``: every agent it calls
+    shares one budget (REQ-2478). Where it runs inside a turn's call or another statement, their
+    budget holds it already."""
+    if _SHARED.get() is not None or _STATEMENT.get() is not None:
+        yield
+        return
+    token = _STATEMENT.set(_Statement(state, role_id))
+    try:
+        yield
+    finally:
+        _STATEMENT.reset(token)
 
 
 class _HelperBudget:
     """The budget one helper's conversation is held to: the turn's."""
+
+    #: Whether the turn held to it debits what it used: the turn it works in counts it.
+    debits_itself = False
 
     def __init__(self, spent: Spent, helper: int) -> None:
         self._spent = spent
