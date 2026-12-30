@@ -50711,24 +50711,16 @@
   feature: environments-isolation
   priority: MUST
   type: behavioral
-  description: 'Copying into an environment that already exists is a merge, not a replacement. The carried
-    classes of REQ-1489 are merged by identity -- an object present in the source environment is created
-    or updated in the target, and the merge reports what it will add, change and leave alone before it
-    is applied -- while every excluded class in the target is left exactly as it was. A dev environment
-    that has been bound to its own database, granted to its own developers and given its own secrets does
-    not lose any of them by taking a newer model from prod, and prod does not acquire dev''s bindings
-    or grants by taking a change back. Deletion is explicit: an object the source environment no longer
-    has is removed from the target only when the merge is applied with removals, which is stated in the
-    report and is a separate confirmation, so a merge cannot silently empty an environment. A merge applies
-    whole or not at all.'
-  use_case: A team promotes a model change from dev to prod and prod keeps its own production connections,
-    its own grants and its own secrets throughout.
+  description: 'Copying into an environment that already exists is a merge, not a replacement. The carried classes of REQ-1489 are merged by identity -- an object present in the source environment is created or updated in the target, and the merge reports what it will add, change and leave alone before it is applied -- while every excluded class in the target is left exactly as it was. A dev environment that has been bound to its own database, granted to its own developers and given its own secrets does not lose any of them by taking a newer model from prod, and prod does not acquire dev''s bindings or grants by taking a change back. Deletion is explicit: an object the source environment no longer has is removed from the target only when the merge is applied with removals, which is stated in the report and is a separate confirmation, so a merge cannot silently empty an environment. A merge applies whole or not at all. (Amended 2026-12-30, defect GitHub 452, WHAT A TABLE IS IN A LOAD:) In a merge, pull, deploy, undo, redo or approval a table or view is its source, schema and table name; the path its alias and domain give it is only its address. One whose alias or domain differs is renamed in place, keeping its id, row rules, tags and relationships, and is reported as changed at its new path. The load is refused whole, by name, where another table holds the new path, a retired one included (REQ-2248), where live SQL would keep the old name, and where one tree registers a table twice.'
+  use_case: A team promotes a model change from dev to prod and prod keeps its own production connections, its own grants and its own secrets throughout.
   code:
   - provisa/core/env_copy.py
   - provisa/api/admin/environments_router.py
+  - provisa/core/env_identity.py
   tests:
   - tests/unit/test_env_conflicts.py
   - tests/integration/test_env_copy.py
+  - tests/unit/test_environment_load_changed_alias.py
   scenario: 'Given a dev environment bound to its own sources and granted to its own developers
 
     When prod''s governed model is merged into it
