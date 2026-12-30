@@ -16,6 +16,7 @@ SQL is saved as on any view, and a view of one's own takes any SQL."""
 
 from __future__ import annotations
 
+import types
 from typing import Any
 
 import pytest
@@ -149,6 +150,15 @@ async def test_the_update_view_command_is_refused_alike(editor, monkeypatch, sto
     assert await _row(editor) == before
 
 
+@pytest.fixture
+def store(monkeypatch):
+    """The engine's store, whose schema a materialized view is registered in: the views' own."""
+    from provisa.api import app as appmod
+
+    engine = types.SimpleNamespace(materialize_store_target=lambda _org: ("mat_store", "public"))
+    monkeypatch.setattr(appmod.state, "federation_engine", engine, raising=False)
+
+
 async def _registered_where_removed(editor, stored: dict[str, Any], **given: Any) -> Any:  # noqa: F811
     """The view held as ``stored`` is removed, and a materialized view registered at its name, as
     an approved request for one is (REQ-1327)."""
@@ -162,6 +172,7 @@ async def _registered_where_removed(editor, stored: dict[str, Any], **given: Any
     form = editor_input(info.context["request"], await read_table(table_id))
     form.view_metrics = None
     form.materialize = True
+    form.cache_ttl = 300
     for name, value in given.items():
         setattr(form, name, value)
     async with editor.db.acquire() as conn:
@@ -177,7 +188,7 @@ GONE = [
 
 @pytest.mark.parametrize("sql", [OTHER, SQL])
 @pytest.mark.parametrize("stored, marked", GONE)
-async def test_a_removed_view_leaves_its_name_to_a_view_of_ones_own(editor, stored, marked, sql):  # noqa: F811
+async def test_a_removed_views_name_is_free(editor, store, stored, marked, sql):  # noqa: F811
     """Removed, a view composed of metrics and an adopted golden record are generated no more, so
     what is registered at the name is its registrant's own, whatever its SQL, and is edited."""
     answer = await _registered_where_removed(editor, stored, view_sql=sql)
@@ -197,7 +208,7 @@ async def test_a_removed_view_leaves_its_name_to_a_view_of_ones_own(editor, stor
         ({"generated_kind": "library_documents"}, "library"),
     ],
 )
-async def test_a_generators_own_name_is_not_taken_by_a_removal(editor, stored, kind):  # noqa: F811
+async def test_a_generators_own_name_is_not_taken_by_a_removal(editor, store, stored, kind):  # noqa: F811
     """The entities and the library name their views themselves and write them at those names
     again, over whatever is there, so a view of one's own is refused one, removed or not."""
     answer = await _registered_where_removed(editor, stored, view_sql=OTHER)
