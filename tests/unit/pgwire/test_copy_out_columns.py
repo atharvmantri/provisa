@@ -133,6 +133,8 @@ class _PgServer:
             "server_encoding": "UTF8",
             "client_encoding": "UTF8",
             "DateStyle": "ISO, MDY",
+            # psycopg's timestamptz loader reads it, and ends the process where a server sends none.
+            "TimeZone": "UTC",
             "integer_datetimes": "on",
             "standard_conforming_strings": "on",
         }
