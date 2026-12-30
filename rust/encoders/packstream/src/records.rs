@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(written(P::Td(5_000_000)), b"\x870:00:05");
         assert_eq!(written(P::Date(-1)), b"\xB1D\xFF");
         assert_eq!(written(P::InfDate(1)), written(P::Date(2_932_896)));
-        assert_eq!(written(P::Date(2_932_897)), b"\x8A10000-01-01");
+        assert_eq!(written(P::Date(2_932_897)), b"\x8B10000-01-01");
         assert_eq!(written(P::Time(1)), b"\xB1t\xC9\x03\xE8");
         assert_eq!(written(P::Time(DAY_US)), b"\x8824:00:00");
         assert_eq!(written(P::TimeTz(1, -7200)), b"\xB2T\xC9\x03\xE8\xC9\xE3\xE0");
