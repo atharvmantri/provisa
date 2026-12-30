@@ -250,7 +250,7 @@ def configuration(
         username=row["username"],
         password=row["password_ref"],
     )
-    auth, secrets = _held(None, source_id)
+    auth, secrets = _held(_auth_dict(api_source.auth), source_id)
     endpoints, refused = _endpoints(cfg, tables)
     # The address as the API caller calls it: a reference in it resolved here, as an OpenAPI
     # source's is (the worker is given PATH only).
