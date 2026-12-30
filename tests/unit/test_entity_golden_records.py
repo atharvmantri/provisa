@@ -32,7 +32,7 @@ from sqlalchemy import select
 
 import provisa.api.app as appmod
 from provisa.api.admin import entity_golden_router as router
-from provisa.api.admin import schema_mutation_ops
+from provisa.api.admin import materialize_right, schema_mutation_ops
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
 from provisa.core.repositories import table as table_repo
@@ -130,6 +130,14 @@ _ADOPTER = {
 }
 
 
+#: Materializes views everywhere: the adopter's other role, as billing feeds the entity too.
+_RELEASER = {
+    "id": "releaser",
+    "capabilities": ["materialize_view"],
+    "own_domain_access": ["*"],
+    "domain_access": ["*"],
+}
+
 #: Authors views, and may not materialize one (REQ-2516).
 _AUTHOR = {**_ADOPTER, "id": "author", "capabilities": ["create_view"]}
 
@@ -162,7 +170,10 @@ async def adopting(plane, monkeypatch):  # noqa: F811
     term_id, _ids = plane
     await _create(term_id)
     monkeypatch.setattr(
-        appmod.state, "roles", {**ROLES, "adopter": _ADOPTER, "author": _AUTHOR}, raising=False
+        appmod.state,
+        "roles",
+        {**ROLES, "adopter": _ADOPTER, "releaser": _RELEASER, "author": _AUTHOR},
+        raising=False,
     )
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
     monkeypatch.setattr("provisa.core.request_context.active_env", lambda: "prod")
@@ -198,8 +209,16 @@ async def adopting(plane, monkeypatch):  # noqa: F811
     return registered
 
 
+def _adopter(body: dict | None = None) -> Any:
+    """The request of a person who authors views in crm and materializes them anywhere."""
+    request = _request("adopter", body)
+    request.state.identity.roles = request.state.identity.acting_roles = ["adopter", "releaser"]
+    return request
+
+
 async def _adopt(body: dict, role: str = "adopter") -> dict:
-    return await router.adopt_golden_records(_request(role, body), "party")
+    request = _adopter(body) if role == "adopter" else _request(role, body)
+    return await router.adopt_golden_records(request, "party")
 
 
 async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
@@ -251,6 +270,17 @@ async def test_without_the_right_to_materialize_an_adoption_is_a_request(adoptin
     assert (kind, requester) == ("materialized_view", "u-author")
     assert payload["_unauthored"] is False
     assert payload["_golden_record"]["made_by"] == "u-author"
+
+
+async def test_the_right_is_asked_in_the_domains_that_feed_the_entity(adopting):
+    """REQ-2516: its records hold billing's values, under rules that follow billing's."""
+    async with appmod.state.model_db.acquire() as conn:
+        behind = await materialize_right.domains_behind(conn, golden.record_sql("party", ()))
+    assert behind == {"entities", "crm", "billing"}
+    alone = await router.golden_records(_request("adopter"), "party")
+    assert (alone["domains"], alone["request_domains"]) == (["crm"], ["crm"])
+    both = await router.golden_records(_adopter(), "party")
+    assert (both["domains"], both["request_domains"]) == (["crm"], [])
 
 
 async def test_adopting_needs_the_view_right_in_the_adopting_domain(adopting):
@@ -365,7 +395,7 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
     assert db is not None
     async with db.acquire() as conn:
         table_id = await table_repo.upsert(conn, _view(golden_record=_MADE))
-    listed = await router.golden_records(_request("adopter"), "party")
+    listed = await router.golden_records(_adopter(), "party")
     assert listed == {
         "views": [
             {
@@ -400,7 +430,7 @@ async def test_the_page_is_told_whether_the_stored_records_stand(adopting, monke
     monkeypatch.setattr(
         "provisa.api._entity_tables.entity_store", lambda _state, _reason: _Built(stands)
     )
-    listed = await router.golden_records(_request("adopter"), "party")
+    listed = await router.golden_records(_adopter(), "party")
     assert listed["built"] is stands
 
 
