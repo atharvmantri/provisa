@@ -22,7 +22,9 @@ A column so given its rules holds the record of it (``table_columns.rules_from``
 column it has been given the rules of, those among them that had any to give, and what its
 registration stated of it: a configuration file that states the same again leaves it as its owner
 made it. A view with no record was made before a view had rules of its own, and is judged by
-its sources until it is made again."""
+its sources until it is made again. So is an adopted golden record with a column loaded or saved
+while its entity was not in service, until a load with it in service gives that column its rules;
+a save does too, where the record's other columns have theirs (REQ-2281)."""
 
 # Requirements: REQ-1922, REQ-2059, REQ-2163, REQ-2180, REQ-2278, REQ-2281
 
@@ -107,6 +109,15 @@ class Stored:
     def recorded(self, table_id: int) -> bool:
         """Whether view ``table_id`` was given rules of its own."""
         return any(h.record is not None for h in self.columns.get(table_id, {}).values())
+
+    def judged_alone(self, table_id: int) -> bool:
+        """Whether view ``table_id`` is judged by its own rules alone: it was given them, and, for
+        a golden record, every column of it was. One a column of which waits for its entity
+        (:meth:`_Copier.settle`) would have that column read with no rules at all."""
+        if table_id not in self.ruled_alone or not self.recorded(table_id):
+            return False
+        held = self.columns[table_id].values()
+        return table_id not in self.golden or all(h.record is not None for h in held)
 
 
 #: The columns of a hub, values, link or edge table that hold what a source column holds; the
@@ -193,9 +204,9 @@ def copied_from(record: Mapping[str, Any] | None, rules: str) -> list[str]:
 
 async def judged_by_their_own(conn: "Connection") -> set[int]:
     """The materialized views judged by their own rules alone: those made since a view was given
-    its own."""
+    its own, but a golden record that waits for its entity to be given some (REQ-2281)."""
     stored = await stored_rules(conn)
-    return {table_id for table_id in stored.ruled_alone if stored.recorded(table_id)}
+    return {table_id for table_id in stored.ruled_alone if stored.judged_alone(table_id)}
 
 
 async def copy_source_rules(
@@ -270,7 +281,7 @@ async def copy_source_rules(
         from provisa.entities.views import sync as sync_entity_views
 
         await sync_entity_views(conn)
-    own_rules = {t for t in now.ruled_alone if t in due or now.recorded(t)}
+    own_rules = {t for t in now.ruled_alone if t in due or now.judged_alone(t)}
     copier = await _Copier.of(conn, due, own_rules)
     with one_reading(conn):  # every column of an entity's asks what feeds it
         for table_id in due:
@@ -472,7 +483,9 @@ class _Copier:
 
     async def settle(self, table_id: int) -> None:
         """Store what the columns due of view ``table_id`` start with, or are given of the sources
-        they gain, once, after those of the views it reads."""
+        they gain, once, after those of the views it reads. A column that starts in a golden record
+        whose entity is not in service is given nothing, and no record that it was: what feeds it
+        is not known until the entity is (REQ-2281)."""
         from provisa.core.repositories import table as table_repo
         from provisa.security.copied_masks import hidden_roles_removed
 
@@ -480,7 +493,10 @@ class _Copier:
             return
         self.settled.add(table_id)
         origins = await self._origins(table_id)
+        waits = await self._entity_out(table_id)
         for name, due in self.due[table_id].items():
+            if waits and due.earlier is None:
+                continue
             column = self.columns[table_id][name]
             sources, carried = origins[name]
             had: dict[str, Any] = {"masks": [], "readers": [], "sources": [], "stated": due.stated}
@@ -754,23 +770,30 @@ class _Copier:
 
     # --- entities ---
 
+    async def _entity_out(self, table_id: int) -> bool:
+        """Whether view ``table_id`` adopts the golden record of an entity not in service, which
+        has no table that holds its values."""
+        from provisa.entities.store import list_entities
+
+        record = self.rows[table_id]["golden_record"]
+        if record is None:
+            return False
+        return record["entity"] not in {e["name"] for e in await list_entities(self.conn)}
+
     async def _golden_origins(self, table_id: int) -> dict[str, _Origin] | None:
         """The origins of an adopted golden record's columns (REQ-2281), each a value of its
         entity: its definition folds the values table, which holds every value of it in one
         column. None for any other view, for one whose definition is no longer the record's, and
-        for one whose entity is not in service, which has no table that holds its values."""
+        for one whose entity is not in service."""
         from provisa.compiler.view_expand import parsed_view
         from provisa.entities import golden
         from provisa.entities.groundings import entity_sources
         from provisa.entities.served import HUB, VALUES, golden_table, view_of
-        from provisa.entities.store import list_entities
 
         row = self.rows[table_id]
-        if row["golden_record"] is None:
+        if row["golden_record"] is None or await self._entity_out(table_id):
             return None
         entity = row["golden_record"]["entity"]
-        if entity not in {e["name"] for e in await list_entities(self.conn)}:
-            return None
         names = self.columns[table_id]
         record = [
             c
