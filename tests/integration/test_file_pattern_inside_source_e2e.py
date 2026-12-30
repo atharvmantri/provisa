@@ -235,8 +235,15 @@ def _ids(srv, table: str) -> tuple[list[int] | None, str]:
 def _wait_ids(srv, table: str, wanted: list[int]) -> None:
     deadline = time.monotonic() + 120
     while (got := _ids(srv, table))[0] != wanted:
-        assert time.monotonic() < deadline, f"{table}: {got}\n{srv.dump_stderr_debug()[-4000:]}"
+        assert time.monotonic() < deadline, f"{table}: {got}\n{_said(srv)}"
         time.sleep(2)
+
+
+def _said(srv) -> str:
+    """What the server logged of attaches and reads that failed."""
+    lines = srv.dump_stderr_debug().splitlines()
+    told = [n for n, line in enumerate(lines) if " attach of " in line or "SQLSTATE" in line]
+    return "\n".join("\n".join(lines[n : n + 4]) for n in told[-25:])
 
 
 def test_a_file_pattern_reads_only_inside_its_source(served):
@@ -264,9 +271,6 @@ def test_a_file_pattern_reads_only_inside_its_source(served):
         assert saved[name]["code"] == "schema.file_outside_source_glob", saved
     for name in ("live", "copied", "kept"):
         assert saved[name]["success"], saved
-        # On PostgreSQL the attach made in the background fails: postgres_fdw's ANALYZE asks the
-        # file adapter's server for pg_relation_size, which it does not answer. A SELECT attaches
-        # the table itself and reads its rows.
         _wait_ids(srv, name, [1, 2])
 
     # A pattern the model store holds from before it was checked.
@@ -384,10 +388,10 @@ def test_an_imported_file_pattern_reads_only_its_stored_sources_files(served):
         _wait_ids(srv, name, ids)
 
     # A link led to a Brotli file since: the file is checked, not the name the source has for it.
-    link = beside.parent / "link.csv"
+    link, packed = beside.parent / "link.csv", beside.parent / "b.parquet"
     link.unlink()
-    pq.write_table(pa.table({"id": [1], "amount": [2]}), beside / "b.parquet", compression="brotli")
-    link.symlink_to(beside / "b.parquet")
+    pq.write_table(pa.table({"id": [1], "amount": [2]}), packed, compression="brotli")
+    link.symlink_to(packed)
     srv.restart()
     ids, text = _ids(srv, "followed")
     assert ids is None and "Brotli" in text, text
