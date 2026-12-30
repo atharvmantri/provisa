@@ -152,8 +152,8 @@ _RULES = {
         "ON true USING (id) WHERE id = public.orders.id)",
         [2],
     ),
-    "a bare name using merges around a natural join that does not": (
-        "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 1 AS k) k NATURAL JOIN "
+    "a bare name using merges around a natural join of another": (
+        "EXISTS (SELECT 1 FROM public.cells z JOIN ((SELECT 20 AS fare) k NATURAL JOIN "
         "archive.orders a) USING (id) WHERE id = public.orders.id)",
         [2],
     ),
