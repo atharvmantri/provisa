@@ -215,7 +215,7 @@ def rows_governed(
     2026-12-29): as the statement settled it, else by the tables of the two nodes the row
     matched."""
     pairs = {
-        j: model_pairs(label_map, rel.rel_type)
+        j: model_pairs(label_map, rel.rel_type, rel.undirected)
         for j, rel in enumerate(p.rels)
         if kind.rels_governed[j] is None
     }
@@ -232,6 +232,16 @@ def rows_governed(
 
 #: A governed relationship: its type and the tables (type names) of its two ends.
 Joined = tuple[str, str | None, str | None]
+
+
+def directed(rel: pattern.RelSpec) -> str:
+    """The type of a relationship that is the model's, refused where it is written with no
+    direction, as the governed write refuses it."""
+    if rel.undirected:
+        raise CypherParseError(
+            f"a relationship MERGE of model data names its direction: (a)-[:{rel.rel_type}]->(b)"
+        )
+    return rel.rel_type
 
 
 def refuse_unwritable(joined: set[Joined], label_map: Any) -> None:
@@ -410,7 +420,7 @@ async def write_rows(
     governed_of = rows_governed(p, kind, rows, label_map, graph)
     joined: set[Joined] = {
         (
-            rel.rel_type,
+            directed(rel),
             _row_type(p, kind, rel.source, row, label_map, graph),
             _row_type(p, kind, rel.target, row, label_map, graph),
         )

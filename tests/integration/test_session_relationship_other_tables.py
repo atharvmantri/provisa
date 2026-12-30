@@ -226,3 +226,33 @@ def test_a_create_of_both_kinds_writes_each_where_it_belongs(server, held, run):
         ("makers-2", "parts-2"),
         ("makers-2", "towns-2"),
     ]
+
+
+@pytest.mark.parametrize("run", [_http, _bolt], ids=["http", "bolt"])
+def test_merges_of_the_ends_and_the_relationship_make_it_once(server, held, run):
+    for _ in range(2):
+        run(
+            server,
+            "MERGE (m:Makers {id: 1}) MERGE (t:Towns {id: 1}) MERGE (m)-[:HAS {since: 3}]->(t)",
+            _WRITER,
+        )
+    assert held() == {(1, 1)}
+    since = "MATCH (m:Makers)-[r:HAS]->(t:Towns) RETURN t.name AS t, r.since AS n"
+    assert run(server, since, _WRITER) == [("towns-1", 3)]
+
+
+@pytest.mark.parametrize("run", [_http, _bolt], ids=["http", "bolt"])
+@pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
+def test_the_row_matched_decides_an_end_with_no_label(server, held, run, verb):
+    run(
+        server,
+        "MATCH (m:Makers {id: 2}), (x) WHERE x.name IN ['parts-2', 'towns-2'] "
+        f"{verb} (m)-[:HAS]->(x)",
+        _WRITER,
+    )
+    assert held() == {(1, 1), (2, 2)}
+    assert run(server, _HOPS, _WRITER) == [
+        ("makers-1", "parts-1"),
+        ("makers-2", "parts-2"),
+        ("makers-2", "towns-2"),
+    ]

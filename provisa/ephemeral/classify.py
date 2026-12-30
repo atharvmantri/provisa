@@ -188,9 +188,10 @@ def matched_end(labels: tuple[str, ...], label_map: Any, graph: Graph) -> End:
     return End(types | others, own, next(iter(types)) if len(types) == 1 else None)
 
 
-def model_pairs(label_map: Any, rel_type: str) -> set[tuple[str, str]]:
+def model_pairs(label_map: Any, rel_type: str, either: bool = False) -> set[tuple[str, str]]:
     """The tables (type names) the model has a relationship ``rel_type`` from and to, one pair for
-    each mapping of that type, as the governed write reads them (WriteTranslator._junction)."""
+    each mapping of that type, as the governed write reads them (WriteTranslator._junction).
+    ``either``: each the other way round too, for a relationship written with no direction."""
     declared = list(label_map.aliases.get(rel_type, []))
     if rel_type in label_map.relationships:
         declared.append(label_map.relationships[rel_type])
@@ -198,18 +199,22 @@ def model_pairs(label_map: Any, rel_type: str) -> set[tuple[str, str]]:
     for nm in label_map.nodes.values():
         for name in (nm.type_name, nm.label):
             named.setdefault(name, set()).add(nm.type_name)
-    return {
+    pairs = {
         (source, target)
         for r in declared
         for source in named.get(r.source_label, ())
         for target in named.get(r.target_label, ())
     }
+    return pairs | {(target, source) for source, target in pairs} if either else pairs
 
 
-def of_model(label_map: Any, rel_type: str, source: End, target: End) -> bool | None:
+def of_model(
+    label_map: Any, rel_type: str, source: End, target: End, either: bool = False
+) -> bool | None:
     """Whether a relationship ``rel_type`` from ``source`` to ``target`` is the model's: it has
-    that type from the first's table to the second's. None where the ends leave it open."""
-    pairs = model_pairs(label_map, rel_type)
+    that type from the first's table to the second's (``either``: or from the second's to the
+    first's). None where the ends leave it open."""
+    pairs = model_pairs(label_map, rel_type, either)
     if not any(source.may_be(s) and target.may_be(t) for s, t in pairs):
         return False
     return True if source.settled and target.settled else None
@@ -263,7 +268,8 @@ def classify_create(
             made[node.variable] = c
         ends.append(_made_end(c))
     rels = tuple(
-        of_model(label_map, r.rel_type, ends[r.source], ends[r.target]) for r in pattern.rels
+        of_model(label_map, r.rel_type, ends[r.source], ends[r.target], r.undirected)
+        for r in pattern.rels
     )
     governed = all(c.governed for c in created) and all(rels)
     labelled = all(

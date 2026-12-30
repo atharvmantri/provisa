@@ -52,6 +52,7 @@ from provisa.ephemeral.write import (
     Read,
     RowIds,
     Write,
+    directed,
     refuse_unwritable,
     settled,
     write_rows,
@@ -605,7 +606,7 @@ async def governed(
 
     refuse_unwritable(
         {
-            (rel.rel_type, table(rel.source), table(rel.target))
+            (directed(rel), table(rel.source), table(rel.target))
             for rel, is_governed in zip(p.rels, kind.rels_governed, strict=True)
             if is_governed
         },
@@ -627,9 +628,8 @@ def _matchable(m: MergeOf, kind: Any, label_map: Any, graph: store.Graph) -> boo
         return matched_end(labels[node.variable], label_map, graph)
 
     def models(rel: pattern.RelSpec) -> bool:
-        source, target = end(rel.source), end(rel.target)
-        either = rel.undirected and of_model(label_map, rel.rel_type, target, source) is not False
-        return either or of_model(label_map, rel.rel_type, source, target) is not False
+        ends = end(rel.source), end(rel.target)
+        return of_model(label_map, rel.rel_type, *ends, rel.undirected) is not False
 
     for c in kind.created:
         if any(label not in graph.labels for label in c.labels.free):

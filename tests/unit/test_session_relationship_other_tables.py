@@ -158,12 +158,6 @@ def test_merges_of_its_ends_and_it_make_it_once(s):
     ]
 
 
-def test_a_merge_with_no_direction_matches_the_models_either_way(s):
-    s.run("MATCH (a:A {id: 1}), (b:B {id: 1}) MERGE (b)-[:HAS]-(a)")
-    assert s.sent == []
-    assert store.graph(s.session).empty
-
-
 def test_the_models_type_the_other_way_round_is_the_sessions(s):
     s.run("MATCH (a:A {id: 1}), (b:B {id: 2}) CREATE (b)-[:HAS]->(a)")
     assert s.sent == []
@@ -253,6 +247,34 @@ def test_a_type_of_several_mappings_is_the_models_between_each_ones_tables(monke
         ("a1", "b1"),
         ("a1", "c1"),
         ("b1", "c1"),
+    ]
+
+
+@pytest.mark.parametrize("made", ["(a)-[:HAS]-(b)", "(b)-[:HAS]-(a)"])
+@pytest.mark.parametrize(
+    "ends",
+    [
+        "(a:A {id: 1}), (b:B {id: 1})",
+        "(a:A {id: 2}), (b:B {id: 2})",
+        "(a:A {id: 2}), (b) WHERE b.name = 'b2'",
+    ],
+)
+def test_a_models_with_no_direction_is_refused_whichever_end_is_first(monkeypatch, made, ends):
+    s = _session(monkeypatch)
+    with pytest.raises((CypherWriteParseError, CypherParseError), match="names its direction"):
+        _do(s, f"MATCH {ends} MERGE {made}")
+    assert s.sent == []
+    assert store.graph(s.session).empty
+
+
+def test_the_sessions_with_no_direction_is_made_from_its_first_end(monkeypatch):
+    s = _session(monkeypatch)
+    for made in ("(a)-[:HAS]-(c)", "(c)-[:HAS]-(a)"):
+        s.run(f"{_A1_C1}MERGE {made}")
+    assert s.sent == []
+    assert _pairs(s, "MATCH (x)-[:HAS]->(y) RETURN x.name AS x, y.name AS y") == [
+        ("a1", "b1"),
+        ("a1", "c1"),
     ]
 
 
