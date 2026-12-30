@@ -1445,8 +1445,18 @@ async def _sync_refs(
             withdrawn.add(held_class)
     if adopted is not None and adopted.term_id is not None and not adopted.in_service:
         # "With no adopted view and no other table the term is a Concept again" (REQ-2281): the
-        # columns carried from the entity's hub leave its term with the view.
+        # columns carried from the entity's hub leave its term with the view. A ref a person put on
+        # another term is theirs and stays (REQ-2248).
         columns = [c for c in columns if lineage.get(c[0]) != adopted.term_id]
+        held_graph = await _load_graph(conn)
+        placed |= {
+            c
+            for c, t in existing.items()
+            if c not in excluded
+            and t != adopted.term_id
+            and t in held_graph.terms
+            and _is_curated(held_graph, held_graph.terms[t])
+        }
     current = {physical for physical, _ in columns} | placed
     departed = [c for c in existing if c not in current]
     if departed:
