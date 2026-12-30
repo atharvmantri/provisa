@@ -12,12 +12,15 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyTuple;
 
 use crate::pyval::{Error, Res, P};
 
-/// How a member's text is read.
+/// How a member's text is read. Python names it (`RowsShape::new`), so without it none is made.
+#[cfg_attr(not(feature = "python"), allow(dead_code))]
 enum Member {
     /// A number: its digits, or NaN and the infinities in quotes.
     Number,
@@ -52,9 +55,11 @@ struct Shape {
 /// `RowsShape((one, spaced, ((name, kind, held), ...)))`: `kind` `"number"`, `"digits"`, `"bool"`,
 /// `"text"`, `"stamp"`, `"json"`, `"constant"` (`held` its JSON) or `"rows"` (`held` the nested
 /// read's own tuple).
+#[cfg(feature = "python")]
 #[pyclass(frozen, module = "provisa._encoders.json")]
 pub struct RowsShape(Arc<Shape>);
 
+#[cfg(feature = "python")]
 impl Shape {
     fn of(said: &Bound<'_, PyAny>) -> PyResult<Shape> {
         let (one, spaced, said): (bool, bool, Bound<'_, PyTuple>) = said.extract()?;
@@ -85,6 +90,7 @@ impl Shape {
     }
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl RowsShape {
     #[new]
@@ -97,7 +103,7 @@ impl RowsShape {
         let shape = self.0.clone();
         let written = py.allow_threads(|| shape.json(cell.as_bytes()));
         // SAFETY: what is written is the cell's text, its bytes past ASCII as they were.
-        written.map(|b| unsafe { String::from_utf8_unchecked(b) }).map_err(crate::py_err)
+        written.map(|b| unsafe { String::from_utf8_unchecked(b) }).map_err(crate::python::py_err)
     }
 }
 
@@ -112,6 +118,7 @@ pub enum Kind {
 #[derive(Clone)]
 pub struct Rows(Arc<Shape>);
 
+#[cfg(feature = "python")]
 impl<'py> FromPyObject<'py> for Kind {
     fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
         if let Ok(shape) = ob.downcast::<RowsShape>() {

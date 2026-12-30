@@ -364,6 +364,19 @@ def test_oci_token_realm_refused_for_a_held_org(held_org, wire):
     with registry._client() as client:
         with pytest.raises(PrivateDestinationRefused):
             registry._token(
+                client, f'Bearer realm="https://{_PRIVATE}/token",service="r"', "repository:a:pull"
+            )
+    assert wire == []
+
+
+def test_oci_token_realm_not_over_https_refused_for_a_held_org(held_org, wire):
+    """Refused for its scheme, before the address is looked at: nothing is sent either way."""
+    from provisa.codesource import oci
+
+    registry = oci.Registry(_PUBLIC)
+    with registry._client() as client:
+        with pytest.raises(oci.ImageRefused, match="not over https"):
+            registry._token(
                 client, f'Bearer realm="http://{_PRIVATE}/token",service="r"', "repository:a:pull"
             )
     assert wire == []

@@ -94,7 +94,7 @@ def _full_columns():
     return _COLUMNS + [(_ROW_CACHED_AT, "timestamp"), (_ROW_EXPIRES_AT, "timestamp")]
 
 
-def _replace(con, path, where, fetched_at=datetime(2026, 10, 5, 12, 0, 0)):
+def _replace(con, path, where, fetched_at=datetime(2026, 10, 5, 12, 0, 0), asked=()):
     return replace_filtered_rows_duckdb_native(
         con,
         catalog="memory",
@@ -104,6 +104,8 @@ def _replace(con, path, where, fetched_at=datetime(2026, 10, 5, 12, 0, 0)):
         pk_columns=["id"],
         where=sqlglot.parse_one(where, read="postgres"),
         spool_path=path,
+        refetched=[],
+        asked=list(asked),
         filter_hash="h1",
         filter_sql='"amount" > 100',
         fetched_at=fetched_at,
@@ -120,15 +122,18 @@ def test_a_filter_s_rows_are_replaced_and_its_fetch_recorded_in_one_transaction(
     # 1: matched the filter last time, deleted at the source since. 2: still matches, changed.
     # 3: never matched (landed by a key read) and is left alone.
     con.execute(
-        "INSERT INTO r.orders VALUES (1, 'old', 500, NULL, NULL), (2, 'old', 200, NULL, NULL), "
-        "(3, 'key', 5, NULL, NULL)"
+        "INSERT INTO r.orders VALUES (1, 'old', 500, '2026-10-05', '2026-10-06'), "
+        "(2, 'old', 200, '2026-10-05', '2026-10-06'), (3, 'key', 5, '2026-10-05', '2026-10-06')"
     )
     path = _spool(
         tmp_path,
         [{"id": 2, "status": "new", "amount": 250.0}, {"id": 4, "status": "new", "amount": 900.0}],
     )
 
-    assert _replace(con, path, "amount > 100") == 2
+    # 1 was not returned: the source is asked for it by key before anything is changed.
+    assert _replace(con, path, "amount > 100") == [(1,)]
+    assert con.execute("SELECT count(*) FROM r.orders WHERE status = 'new'").fetchone() == (0,)
+    assert _replace(con, path, "amount > 100", asked=[(1,)]) == []
 
     rows = con.execute("SELECT id, status FROM r.orders ORDER BY id").fetchall()
     assert rows == [(2, "new"), (3, "key"), (4, "new")]
@@ -148,8 +153,9 @@ def test_a_filter_no_row_matches_any_more_clears_its_rows(tmp_path):
         "CREATE TABLE r.orders (id BIGINT, status VARCHAR, amount DOUBLE, "
         "_row_cached_at TIMESTAMP, _row_expires_at TIMESTAMP)"
     )
-    con.execute("INSERT INTO r.orders VALUES (1, 'old', 500, NULL, NULL)")
-    assert _replace(con, _spool(tmp_path, []), "amount > 100") == 0
+    con.execute("INSERT INTO r.orders VALUES (1, 'old', 500, '2026-10-05', '2026-10-06')")
+    assert _replace(con, _spool(tmp_path, []), "amount > 100") == [(1,)]
+    assert _replace(con, _spool(tmp_path, []), "amount > 100", asked=[(1,)]) == []
     assert con.execute("SELECT count(*) FROM r.orders").fetchone() == (0,)
 
 
@@ -160,7 +166,7 @@ def test_a_failed_replace_leaves_the_replica_and_the_record_as_they_were(tmp_pat
         "CREATE TABLE r.orders (id BIGINT, status VARCHAR, amount DOUBLE, "
         "_row_cached_at TIMESTAMP, _row_expires_at TIMESTAMP)"
     )
-    con.execute("INSERT INTO r.orders VALUES (1, 'old', 500, NULL, NULL)")
+    con.execute("INSERT INTO r.orders VALUES (1, 'old', 500, '2026-10-05', '2026-10-06')")
     with pytest.raises(duckdb.Error):
         _replace(con, _spool(tmp_path, []), "no_such_column > 1")
     assert con.execute("SELECT id FROM r.orders").fetchall() == [(1,)]
@@ -360,11 +366,11 @@ def test_a_fresh_filter_is_served_from_the_replica_and_a_stale_one_is_fetched_on
 
     async def _spool(*args, fetched_at, reap, **kwargs):
         fetched.append(fetched_at)
-        return "/nonexistent", 0
+        return "/nonexistent", 3
 
     async def _replace(*args, fetched_at, **kwargs):
         record["at"] = fetched_at
-        return 3
+        return []
 
     monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _sources)
     monkeypatch.setattr("provisa.federation.registry_view.registered_tables", _tables)
