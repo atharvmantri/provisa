@@ -286,6 +286,10 @@ async def test_every_pair_of_ends_has_its_shortest_path(server, func, hops):
         # Trino writes the walk out to the maximum depth, a thousand hops, when it plans it.
         await _refused(server, query, "cypher.nested_too_deep")
         return
+    if server.engine == "trino" and hops == "..10":
+        # More stages than Trino runs in one query.
+        await _refused(server, query, "cypher.too_many_stages")
+        return
     body = await _cypher(server, query)
     assert [(r["who"], r["boss"], r["hops"]) for r in body["rows"]] == [
         ("Ben", "Ana", 1),
@@ -305,9 +309,12 @@ async def test_a_recursive_walks_path_is_its_nodes_in_order_on_every_engine(serv
     body = await _cypher(
         server,
         f"{_on_the_engine(server)}MATCH p = {pattern.format(s=staff)}\n"
-        "WHERE b.id = 1 RETURN a.name AS who, p ORDER BY who",
+        "WHERE b.id = 1 RETURN a.name AS who, p, nodes(p) AS stops ORDER BY who",
     )
     named = [(r["who"], [n["properties"]["name"] for n in _path_nodes(r)]) for r in body["rows"]]
+    assert [[n["properties"]["name"] for n in r["stops"]] for r in body["rows"]] == [
+        nodes for _, nodes in named
+    ]
     assert named == [
         ("Ben", ["Ben", "Ana"]),
         ("Cy", ["Cy", "Ben", "Ana"]),

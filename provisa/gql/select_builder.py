@@ -469,13 +469,14 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         if trail is not None:
             # REQ-751: a session walk's path, every node and relationship of its trail.
             nodes, rels = trail
+            # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
             path = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
                     exp.Literal.string("nodes"),
-                    nodes.copy(),
+                    exp.Anonymous(this="to_json", expressions=[nodes.copy()]),
                     exp.Literal.string("edges"),
-                    rels.copy(),
+                    exp.Anonymous(this="to_json", expressions=[rels.copy()]),
                 ],
             )
             # An OPTIONAL MATCH's walk that found nothing is no row of it (its LEFT JOIN's

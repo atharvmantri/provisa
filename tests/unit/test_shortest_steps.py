@@ -14,6 +14,7 @@ given it (Trino): each step reads the one before it alone, and the answers are t
 
 import functools
 import itertools
+import re
 from collections import Counter
 
 import duckdb
@@ -147,3 +148,43 @@ def test_an_engine_that_computes_a_step_once_is_given_the_search_as_it_is(dialec
     )
     tree = sqlglot.parse_one(said, read="postgres")
     assert each_step_read_once(said, tree.copy(), dialect) == tree
+
+
+def _json_lists(sql: str) -> list[exp.Expression]:
+    """Each item of each list Trino is given as ARRAY(JSON)."""
+    return [
+        item
+        for cast in sqlglot.parse_one(sql, read="trino").find_all(exp.Cast)
+        if cast.to.sql(dialect="trino") == "ARRAY(JSON)" and isinstance(cast.this, exp.Array)
+        for item in cast.this.expressions
+    ]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "shortestPath((a:Person)-[:KNOWS*..4]->(b:Person))",
+        "(a:Person)-[:KNOWS*..3]->(b:Person)",
+        "(a:Person)-[*..3]->(b)",
+    ],
+    ids=["shortest", "any", "untyped"],
+)
+def test_trino_is_given_a_walks_nodes_as_objects_and_its_path_as_json(pattern):
+    """REQ-348: Trino's JSON_OBJECT is text, a JSON string where it is cast to JSON, and takes no
+    list as a value."""
+    sql = transpile_to_trino(
+        _governed(f"MATCH p = {pattern} WHERE a.id = 1 RETURN p"), generated=True
+    )
+    items = _json_lists(sql)
+    assert items and all(isinstance(item, exp.ParseJSON) for item in items), items
+    for key in ("nodes", "edges"):
+        assert re.search(
+            rf"'{key}': JSON_FORMAT\(CAST\(_t\S*\"\w+\" AS JSON\)\) FORMAT JSON", sql
+        ), sql
+
+
+def test_trino_is_given_an_item_that_is_json_already_as_it_is():
+    sql = transpile_to_trino(
+        "SELECT CAST(ARRAY[TO_JSON(t.a), t.b] AS JSON[]) AS v FROM c.s.t AS t", generated=True
+    )
+    assert "JSON_PARSE" not in sql
