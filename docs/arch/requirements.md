@@ -6952,7 +6952,7 @@ check_cache and store_result in provisa/cache/middleware.py pass tenant_id (org_
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Neo4j export endpoint accepts graph nodes and edges via POST /data/neo4j-export, including target URL, credentials, database, and node/edge lists.
+Neo4j export endpoint accepts graph nodes and edges via POST /data/neo4j-export, including target URL, credentials, database, and node/edge lists. (Amended 2026-12-30, ONE BUILDER OF THE STATEMENTS: the server writes the statements of the direct export and of the script a person downloads, POST /data/neo4j-export/script, so both write the same graph. An edge carries its id, without which the request is refused with 422, its properties and the labels of its two ends.)
 
 **Use case:** Provisa users can export subgraphs queried via Cypher to external Neo4j servers for analysis, backup, or integration with other tools.
 
@@ -6976,7 +6976,7 @@ Nodes are MERGE'd into Neo4j using _provisa_id as the deduplication key, with la
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Node properties are written to Neo4j using SET n += {...} with Cypher literal encoding to safely handle nested objects, arrays, nulls, and special types.
+Node properties are written to Neo4j using SET n += {...} with Cypher literal encoding to safely handle nested objects, arrays, nulls, and special types. (Amended 2026-12-30, NEO4J'S OWN TYPES: a date, time, datetime, duration, point or list is written as that type of Neo4j, by the type the property is registered with. What Neo4j cannot hold, a map, a mixed or nested list and an exact decimal, is written as text and named, in kept_as_text of the answer, in the script's comments and in the dialog; nothing is dropped without being named. A number the drawing computed is not a property of the node and is not exported.)
 
 **Use case:** Ensures property values (booleans, numbers, strings, nested structures) are correctly transmitted to Neo4j without injection or serialization errors.
 
@@ -6988,7 +6988,7 @@ Node properties are written to Neo4j using SET n += {...} with Cypher literal en
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-Edges are MERGE'd by matching source and target nodes on _provisa_id, with relationship type preserved from the source graph.
+Edges are MERGE'd by matching source and target nodes on _provisa_id, with relationship type preserved from the source graph. (Amended 2026-12-30, MERGED ON ITS OWN IDENTITY: a relationship is merged on its own _provisa_id between its two nodes, and its properties are set, so two of one type between the same two nodes stay two and exporting twice changes nothing.)
 
 **Use case:** Creates or updates edges in Neo4j with correct source and target identity, supporting graph structure reconstruction.
 

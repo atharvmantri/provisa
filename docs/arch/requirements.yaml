@@ -21510,10 +21510,8 @@
   feature: neo4j-compatibility-export
   priority: SHOULD
   type: behavioral
-  description: Neo4j export endpoint accepts graph nodes and edges via POST /data/neo4j-export, including
-    target URL, credentials, database, and node/edge lists.
-  use_case: Provisa users can export subgraphs queried via Cypher to external Neo4j servers for analysis,
-    backup, or integration with other tools.
+  description: 'Neo4j export endpoint accepts graph nodes and edges via POST /data/neo4j-export, including target URL, credentials, database, and node/edge lists. (Amended 2026-12-30, ONE BUILDER OF THE STATEMENTS: the server writes the statements of the direct export and of the script a person downloads, POST /data/neo4j-export/script, so both write the same graph. An edge carries its id, without which the request is refused with 422, its properties and the labels of its two ends.)'
+  use_case: Provisa users can export subgraphs queried via Cypher to external Neo4j servers for analysis, backup, or integration with other tools.
   code:
   - provisa/api/rest/cypher_router.py
   tests:
@@ -21521,10 +21519,8 @@
   - tests/unit/test_neo4j_export.py
   since: 2026-06
   e2e: true
-  e2e_reason: Full round-trip verification requires schema discovery, batch Cypher queries, export to
-    real Neo4j instance, and count verification against the target server.
-  scenario: 'Given a list of nodes with id, tableLabel, and properties, and edges with start, end, and
-    type
+  e2e_reason: Full round-trip verification requires schema discovery, batch Cypher queries, export to real Neo4j instance, and count verification against the target server.
+  scenario: 'Given a list of nodes with id, tableLabel, and properties, and edges with start, end, and type
 
     When POST /data/neo4j-export is called with url, username, password, database, nodes, and edges
 
@@ -21566,10 +21562,8 @@
   feature: neo4j-compatibility-export
   priority: SHOULD
   type: behavioral
-  description: Node properties are written to Neo4j using SET n += {...} with Cypher literal encoding
-    to safely handle nested objects, arrays, nulls, and special types.
-  use_case: Ensures property values (booleans, numbers, strings, nested structures) are correctly transmitted
-    to Neo4j without injection or serialization errors.
+  description: 'Node properties are written to Neo4j using SET n += {...} with Cypher literal encoding to safely handle nested objects, arrays, nulls, and special types. (Amended 2026-12-30, NEO4J''S OWN TYPES: a date, time, datetime, duration, point or list is written as that type of Neo4j, by the type the property is registered with. What Neo4j cannot hold, a map, a mixed or nested list and an exact decimal, is written as text and named, in kept_as_text of the answer, in the script''s comments and in the dialog; nothing is dropped without being named. A number the drawing computed is not a property of the node and is not exported.)'
+  use_case: Ensures property values (booleans, numbers, strings, nested structures) are correctly transmitted to Neo4j without injection or serialization errors.
   code:
   - provisa/api/rest/cypher_router.py
   tests:
@@ -21592,10 +21586,8 @@
   feature: neo4j-compatibility-export
   priority: SHOULD
   type: behavioral
-  description: Edges are MERGE'd by matching source and target nodes on _provisa_id, with relationship
-    type preserved from the source graph.
-  use_case: Creates or updates edges in Neo4j with correct source and target identity, supporting graph
-    structure reconstruction.
+  description: 'Edges are MERGE''d by matching source and target nodes on _provisa_id, with relationship type preserved from the source graph. (Amended 2026-12-30, MERGED ON ITS OWN IDENTITY: a relationship is merged on its own _provisa_id between its two nodes, and its properties are set, so two of one type between the same two nodes stay two and exporting twice changes nothing.)'
+  use_case: Creates or updates edges in Neo4j with correct source and target identity, supporting graph structure reconstruction.
   code:
   - provisa/api/rest/cypher_router.py
   tests:
@@ -21606,8 +21598,7 @@
 
     When the edge is exported
 
-    Then Neo4j contains a relationship matching (a:Label{_provisa_id: 101})-[r:CONNECTS_TO]->(b:Label{_provisa_id:
-    202})
+    Then Neo4j contains a relationship matching (a:Label{_provisa_id: 101})-[r:CONNECTS_TO]->(b:Label{_provisa_id: 202})
 
     '
   bdd: true
