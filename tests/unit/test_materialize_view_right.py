@@ -233,6 +233,35 @@ async def test_an_edit_that_leaves_the_query_alone_asks_nothing(org):
     assert await _requests(org) == []
 
 
+async def test_an_edit_of_a_view_applying_a_transform_asks_for_its_query_alone(org, monkeypatch):
+    """It is landed, declared materialized or not (REQ-2131): its description is edited freely, and
+    its query is a materialized view's."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.core.schema_org import tracked_functions
+
+    applying = "SELECT id, label(status) AS status FROM sales.orders"
+    await _register("org_admin", view_sql=applying)
+    assert not (await _stored(org))["materialize"]
+    async with org.acquire() as conn:
+        await conn.execute_core(
+            insert(tracked_functions).values(
+                name="label", domain_id="sales", impl_kind=COLUMN_TRANSFORM
+            )
+        )
+    monkeypatch.setattr(
+        appmod.state, "column_transforms", {"label": {"name": "label"}}, raising=False
+    )
+    other = applying + " WHERE id = 1"
+    changed = await _update(org, "developer", view_sql=other)
+    assert changed.code == QUEUED, changed.message
+    await _waiting(org, "query", ["sales"])
+
+    edited = await _update(org, "developer", view_sql=applying, description="Labelled")
+    assert edited.success and edited.code != QUEUED, edited.message
+    assert (await _stored(org))["description"] == "Labelled"
+    assert len(await _requests(org)) == 1
+
+
 async def test_making_a_materialized_view_plain_asks_nothing(org):
     await _register("org_admin", materialize=True)
     result = await _update(org, "developer", materialize=False)
@@ -273,7 +302,8 @@ async def test_a_plain_view_beneath_is_read_through(org):
     await _waiting(org, "create", ["finance", "sales"])
 
 
-async def test_a_materialized_view_beneath_stands_for_its_own_domain(org):
+async def test_a_materialized_view_beneath_is_read_through(org):
+    """It is judged by its sources, so the right is asked in their domains too."""
     beneath = await _register(
         "org_admin",
         table_name="v_ledger",
@@ -281,10 +311,109 @@ async def test_a_materialized_view_beneath_stands_for_its_own_domain(org):
         materialize=True,
     )
     assert beneath.success, beneath.message
-    result = await _register(
-        "sales_materializer", materialize=True, view_sql="SELECT id, status FROM views.v_ledger"
-    )
-    assert result.success and result.code != QUEUED, result.message
+    over = "SELECT id, status FROM views.v_ledger"
+    result = await _register("sales_materializer", materialize=True, view_sql=over)
+    assert result.code == QUEUED, result.message
+    assert await _stored(org) is None
+    await _waiting(org, "create", ["finance", "sales"])
+    async with org.acquire() as conn:
+        told = await _right().becomes_request(
+            conn,
+            _identity("sales_materializer"),
+            appmod.state,
+            domain_id="sales",
+            view_sql=None,
+            view_metrics=None,
+            reads=["views.v_ledger"],
+            table_id=None,
+        )
+    assert told is True
+
+
+async def test_a_domains_library_table_beneath_stands_for_its_own_domain(org):
+    """It is read under its own rules alone (REQ-2282): the system tables it is built from are
+    asked for of nobody."""
+    from provisa.reference_library import domain_tables as library
+
+    kind = library.DOCUMENTS
+    async with org.acquire() as conn:
+        await conn.execute_core(
+            insert(registered_tables).values(
+                source_id=DERIVED_SOURCE_ID,
+                domain_id="sales",
+                schema_name=library.VIEW_SCHEMA,
+                table_name=library.table_name(kind, "sales"),
+                view_sql=library.view_sql(kind, "sales"),
+                materialize=True,
+            )
+        )
+        named = f"{library.VIEW_SCHEMA}.{library.table_name(kind, 'sales')}"
+        assert await _right().domains_behind(conn, f"SELECT * FROM {named}") == {"sales"}
+
+
+#: A finance table named in an argument of a function, and a function called under finance.
+FINANCE_CALLS = [
+    "SELECT id FROM f('finance.ledger')",
+    'SELECT id FROM f(\'"finance"."ledger"\')',
+    "SELECT id FROM f('\"finance\".ledger')",
+    "SELECT id FROM f(' finance.ledger')",
+    "SELECT id FROM f('finance . ledger')",
+    'SELECT id FROM sales.f(\'"finance"."ledger"\')',
+    "SELECT sales.f('finance.ledger') AS id FROM sales.orders",
+    "SELECT o.id FROM sales.orders o CROSS JOIN LATERAL f('finance.ledger') l",
+    "SELECT o.id FROM sales.orders o CROSS JOIN LATERAL sales.f('finance.ledger') l",
+    "SELECT o.id FROM sales.orders o, LATERAL finance.rates(o.id) l",
+    "SELECT finance.rate(id) AS id FROM sales.orders",
+]
+
+
+@pytest.mark.parametrize("sql", FINANCE_CALLS)
+async def test_a_call_asks_in_the_same_domains_however_it_is_written(org, sql):
+    created = await _register("sales_materializer", materialize=True, view_sql=sql)
+    assert created.code == QUEUED, created.message
+    assert await _stored(org) is None
+    await _waiting(org, "create", ["finance", "sales"])
+
+
+@pytest.mark.parametrize("sql", FINANCE_CALLS)
+async def test_a_query_changed_to_a_call_asks_in_the_same_domains(org, sql):
+    held = ["sales_materializer", "developer"]  # authors views everywhere
+    await _register("org_admin", materialize=True)
+    info = _as("developer")
+    info.context["request"].state.identity.roles = held
+    info.context["request"].state.identity.acting_roles = held
+    sent = await as_read(org, _view(materialize=True, view_sql=sql))
+    changed = await Mutation().update_table(info, sent)  # pyright: ignore
+    assert changed.code == QUEUED, changed.message
+    assert (await _stored(org))["view_sql"] == SQL
+    await _waiting(org, "query", ["finance", "sales"])
+
+
+@pytest.mark.parametrize(
+    "given", ["finance.ledger", '"finance"."ledger"', " finance.ledger", "finance . ledger"]
+)
+async def test_what_a_command_is_built_from_is_what_is_asked_for(org, given):
+    """The product's reading of a command's table argument, beside where the right is asked."""
+    from provisa.mv.transform_view_rules import command_inputs
+
+    ledger = (await _stored(org, "ledger"))["id"]
+    commands = {"f": {"name": "f", "arguments": [{"name": "t", "arg_kind": "table_ref"}]}}
+    sql = f"SELECT o.id FROM sales.orders o JOIN f('{given}') t ON t.id = o.id"
+    assert ledger in command_inputs(sql, {"finance.ledger": ledger}, commands)
+    async with org.acquire() as conn:
+        assert await _right().domains_behind(conn, sql) == {"finance", "sales"}
+
+
+async def test_an_argument_that_names_no_table_asks_nowhere(org):
+    sql = "SELECT x FROM sales.orders, f('', ',', 'a\"b', '2026-01-01') AS t(x)"
+    async with org.acquire() as conn:
+        assert await _right().domains_behind(conn, sql) == {"sales"}
+
+
+async def test_a_call_under_a_domain_asks_there_though_a_table_elsewhere_has_its_name(org):
+    async with org.acquire() as conn:
+        for sql in ("SELECT x FROM finance.orders(1)", "SELECT finance.orders(1) AS x"):
+            assert await _right().domains_behind(conn, sql) == {"finance", "sales"}
 
 
 # -- the decision -----------------------------------------------------------------------------------
@@ -824,3 +953,61 @@ async def test_changing_a_metric_a_materialized_view_is_made_of_asks_the_right(
     assert (await _stored(org, "v_count"))["view_sql"] == before
     async with org.acquire() as conn:
         assert (await metric_repo.get(conn, "order_count"))["expression"] == "COUNT(orders.id)"
+
+
+#: What JSON may give a boolean setting beside true and false.
+NOT_BOOLEAN = [1, 0, "true", "yes", ""]
+
+
+@pytest.mark.parametrize("value", NOT_BOOLEAN)
+@pytest.mark.parametrize("way", ["propose_table", "register_table_now"])
+async def test_a_setting_from_chat_is_true_or_false(org, monkeypatch, way, value):
+    from provisa.api.mcp import tools
+
+    monkeypatch.setattr(appmod.state, "contexts", dict.fromkeys(ROLES, object()), raising=False)
+    role = "requester" if way == "propose_table" else "developer"
+    request = _as(role).context["request"]
+    sent = {**_proposed(), "materialize": value}
+    with pytest.raises(ValueError, match="materialize is true or false"):
+        await getattr(tools, way)(appmod.state, role, sent, "needed", request=request)
+    assert await _stored(org) is None and await _requests(org) == []
+
+
+@pytest.mark.parametrize("value", NOT_BOOLEAN)
+def test_every_boolean_of_a_payload_is_true_or_false(value):
+    """As GraphQL takes them: a table's, a column's, a source's and a relationship's."""
+    from provisa.api.admin import schema_common as sc
+
+    column = {"name": "id", "visible_to": []}
+    source = {"id": "crm", "type": "postgresql"}
+    edge = {"id": "r", "source_table_id": "a", "source_column": "b", "cardinality": "many-to-one"}
+    for rebuild, payload, named in (
+        (sc._rebuild_table_input, {**_proposed(), "mv_incremental": value}, "mv_incremental"),
+        (
+            sc._rebuild_table_input,
+            {**_proposed(), "columns": [{**column, "is_primary_key": value}]},
+            "is_primary_key",
+        ),
+        (sc._rebuild_source_input, {**source, "cache_enabled": value}, "cache_enabled"),
+        (sc._rebuild_source_input, {**source, "approval_hook": value}, "approval_hook"),
+        (sc._rebuild_relationship_input, {**edge, "materialize": value}, "materialize"),
+    ):
+        with pytest.raises(TypeError, match=f"{named} is true or false"):
+            rebuild(payload)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_boolean_of_a_payload_is_kept(value):
+    from provisa.api.admin.schema_common import _rebuild_table_input
+
+    assert _rebuild_table_input({**_proposed(), "materialize": value}).materialize is value
+
+
+def test_a_save_and_a_stored_view_are_materialized_by_one_test():
+    right = _right()
+    for value in (True, 1, "true"):
+        assert right.is_materialized(_view(materialize=value))
+        assert right.asked(None, SQL, value) == "create"
+    for value in (False, None, 0):
+        assert not right.is_materialized(_view(materialize=value))
+        assert right.asked(None, SQL, value) is None
