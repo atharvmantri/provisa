@@ -206,8 +206,15 @@ What the Cypher front checks on each request, on Bolt:
 
 The input is the engine's batches as cells (section 3), and for each column what it holds: a value, a node, a relationship, a path, or a list or map of them. `encoder_cells::shapes` reads those shapes out of a cell, and both encoders write what it read `[code]`. The binding takes a read in two ways:
 
-- **`records(rows, start, count, version)`** packs Python rows. `session.py` uses it for every RECORD.
-- **`Read(batches, columns)`** packs an engine's batches with no Python value made, infinities, types and money included. Nothing calls it until job 4. It answers nothing for a read with a cell whose Bolt form the cell does not say, such as a time with a zone, and that read is packed from its rows.
+- **`records(rows, start, count, version)`** packs Python rows. `session.py` uses it for every RECORD packed from rows.
+- **`Read(batches, columns)`** packs an engine's batches with no Python value made, infinities, types and money included. `provisa/bolt/answer.py` gives it each read Python runs `[code]`. It answers nothing for a read with a cell whose Bolt form the cell does not say, such as a time with a zone, and that read is packed from its rows.
+
+Python reads the batches in one of two ways `[code]`:
+
+- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. The encoder reads libpq's own result, and no Python row is built.
+- **From the result `_execute_plan` holds**, for every other read: another source or engine, the response cache, a list held to the row limit, a role whose own time limit is the tighter one, a replica or an engine to wait for. An Arrow result goes to the encoder as its batches.
+
+The batches are kept until the answer is packed. If the encoder leaves one to Python, the rows are built from the same batches and the statement is not run again. The answer is still held whole until it is pulled.
 
 The output is RECORD messages in chunks of at most 16,384 bytes. A whole batch goes in one buffer, with the end of each row noted. Identities are read from the whole batch first (section 5).
 
@@ -223,7 +230,7 @@ The encoder alone, before and after, on the maintainer's Mac with other work run
 | An Arrow batch, `Read` | Three values | 14.2 µs | 4.9 µs | 7.19 s | 0.06 s |
 | An Arrow batch, `Read` | A node with three properties | 19.4 µs | 3.6 µs | 20.16 s | 0.71 s |
 
-For a batch, "before" is Python's whole path from the batch: its values, the node shapes, the numbers put in and the packing. Finding the numbers is in neither. Served reads have the gain of the first two lines now, and of the last two with job 4.
+For a batch, "before" is Python's whole path from the batch: its values, the node shapes, the numbers put in and the packing. Finding the numbers is in neither. Served reads have the gain of the first two lines when packed from rows, and of the last two when packed from Arrow batches.
 
 ## 8. Warnings, audit and metering
 
@@ -261,12 +268,12 @@ Each job lands by itself on main.
 | 1 | **Encoder.** Built `[code]`. `rust/encoders/packstream` and its Python binding, on one reader of cells and graph shapes shared with JSON. It replaces `pack_message` for every RECORD. Measured alone, before and after, at 1 row and 1,000,000 | nothing | 1 job |
 | 2 | **Execute interface.** `Rows` out of `Statements`, one `Run`, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
 | 3 | **The call from a thread.** A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
-| 4 | **Python's path feeds batches.** `_execute_cypher` hands the encoder the engine's batches and the numbers, in place of `assemble_rows` and dictionaries | 1 | 1 job |
+| 4 | **Python's path feeds batches.** Built `[code]`. `_execute_cypher` hands the encoder the engine's batches and the numbers, in place of `assemble_rows` and dictionaries | 1 | 1 job |
 | 5 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
 | 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |
 | 7 | **Measure and prove.** The table of section 1 on the build, signed in, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 6 | 1 job |
 | 8 | **Rust reads the socket** (section 9). Held to the target of section 1: a repeated one-row lookup by key, signed in, under 1 ms and no slower than over pgwire, both measured side by side on one machine | 7 | 1 to 2 jobs |
 
-Job 1 is built, and job 2 needs nothing from it: job 1 owns the encoder crates, job 2 `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
+Jobs 1 and 4 are built, and job 2 needs nothing from it: job 1 owns the encoder crates, job 2 `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
 
 **Jobs 1 to 7 should take three to four days, and seven at most.** The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 8 adds one to two days, so all eight should take four to six days, and nine at most.

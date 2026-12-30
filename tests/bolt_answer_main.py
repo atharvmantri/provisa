@@ -18,13 +18,12 @@ from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Route, Router
+from starlette.routing import Route
 
 from provisa.bolt import answer
 from provisa.gql import assembler
 from provisa.pgwire import _pipeline
 from tests import kept_reads_main
-from tests.settled_main import WithRoutes
 
 _from_rows = [False]
 _counted: collections.Counter[str] = collections.Counter()
@@ -64,4 +63,6 @@ async def _bolt(request: Request) -> JSONResponse:
     return JSONResponse(counts)
 
 
-app = WithRoutes(kept_reads_main.app, Router([Route("/test/bolt", _bolt, methods=["PUT"])]))
+# Beside the routes of the app it adds to: that app answers every path of a test's own.
+kept_reads_main._OWN.routes.append(Route("/test/bolt", _bolt, methods=["PUT"]))
+app = kept_reads_main.app
