@@ -272,11 +272,12 @@ async def _alias(db, table_name: str, alias: str) -> None:
         )
 
 
-async def _orders_renamed(db) -> None:
-    """Table orders under alias bookings, and metric revenue over it by that name."""
-    await _alias(db, "orders", "bookings")
+async def _orders_as(db, alias: str) -> None:
+    """Table orders under ``alias``, and metric revenue over it by that name. The table answers to
+    its registered name whatever its alias, so only an alias is a name it can lose."""
+    await _alias(db, "orders", alias)
     async with db.acquire() as conn:
-        await metric_repo.upsert(conn, _revenue("SUM(bookings.amount)"))
+        await metric_repo.upsert(conn, _revenue(f"SUM({alias}.amount)"))
 
 
 async def test_a_fetched_rename_is_followed_by_a_view_whose_file_lost_its_marker(
@@ -286,8 +287,13 @@ async def test_a_fetched_rename_is_followed_by_a_view_whose_file_lost_its_marker
     """The view keeps its generator and the SQL held here, which names the table as it was: that
     SQL is written again, so it refuses nothing."""
     prod, dev = envs
-    await _unmarked_tree(prod, dev, OWN)
-    await _orders_renamed(prod)
+    await _stock(prod, _revenue())
+    await _orders_as(prod, "booked")
+    await _view(prod)
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    held = await _sql(dev)
+    assert held is not None and "booked" in held
+    await _orders_as(prod, "bookings")
     async with prod.acquire() as conn:
         tree = await project(conn, org_schema(ORG))
     [path] = [p for p, b in tree.items() if b.get("table_name") == "sales_figures"]
@@ -295,29 +301,31 @@ async def test_a_fetched_rename_is_followed_by_a_view_whose_file_lost_its_marker
     report = await deploy_tree(prod, ORG, DEV, tree, ref="0" * 40)
     assert len(report.kept_generated) == 1 and len(report.regenerated) == 1
     written = await _sql(dev)
-    assert written is not None and "bookings" in written and "orders" not in written
+    assert written is not None and "bookings" in written and "booked" not in written
     assert await _marked(dev)
 
 
 async def test_a_merged_rename_is_followed_by_a_view_only_the_target_holds(envs):  # noqa: F811
     prod, dev = envs
     await _stock(prod, _revenue())
+    await _orders_as(prod, "booked")
     await env_merge.merge_model(prod, ORG, None, DEV)
-    await _view(dev, "SELECT SUM(orders.amount) AS revenue FROM orders")
-    await _orders_renamed(prod)
+    await _view(dev, "SELECT SUM(booked.amount) AS revenue FROM booked")
+    await _orders_as(prod, "bookings")
     report = await env_merge.merge_model(prod, ORG, None, DEV)
     assert len(report.regenerated) == 1
     written = await _sql(dev)
-    assert written is not None and "bookings" in written and "orders" not in written
+    assert written is not None and "bookings" in written and "booked" not in written
 
 
 async def test_a_view_of_ones_own_still_refuses_the_rename(envs):  # noqa: F811
     prod, dev = envs
     await _stock(prod, _revenue())
+    await _orders_as(prod, "booked")
     await env_merge.merge_model(prod, ORG, None, DEV)
-    await _view(dev, OWN, view_metrics=None)
-    await _orders_renamed(prod)
-    with pytest.raises(DeployError, match="sales_figures.*names 'orders'"):
+    await _view(dev, "SELECT amount AS revenue FROM booked", view_metrics=None)
+    await _orders_as(prod, "bookings")
+    with pytest.raises(DeployError, match="sales_figures.*names 'booked'"):
         await env_merge.merge_model(prod, ORG, None, DEV)
 
 
