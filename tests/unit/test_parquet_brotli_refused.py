@@ -252,6 +252,21 @@ def test_a_crawl_lands_no_parquet_file():
         crawl_operand("wiki", {"crawl": {**crawl, "allowed_file_extensions": ["csv", ".Parquet"]}})
 
 
+def test_a_source_saved_with_a_parquet_crawl_is_not_queryable_and_stops_nothing_else(tmp_path):
+    """A Wikipedia source saved before the check names Parquet in its stored crawl: an engine's
+    attach skips it by name, as any source whose server cannot start."""
+    from provisa.federation.native_backend import NativeEngineBackend
+    from provisa.federation.pgwire_replica import build_model_json
+
+    saved = {
+        "start_urls": ["https://example.test/a"],
+        "allowed_file_extensions": ["csv", "parquet"],
+    }
+    source = Source(id="wiki", type=SourceType.files, path=str(tmp_path), mapping={"crawl": saved})
+    with pytest.raises(NativeEngineBackend._attach_errors, match="allowed_file_extensions"):
+        build_model_json(source)
+
+
 def test_the_adapter_this_stands_in_for_is_the_pinned_one():
     """The check goes when the adapter's DuckDB is 2.0.1 or later: a new release is looked at."""
     from provisa.runtime_deps.pgwire_bundles import RELEASE_TAG

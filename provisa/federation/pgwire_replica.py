@@ -2016,7 +2016,8 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
 def server_start_errors() -> tuple[type[BaseException], ...]:
     """What starting a source's server, or waiting for it, raises when the source cannot be
     read through it: the server is not serving, its bundle is not available for this host, its
-    configuration is incomplete, one of its files is refused (CVE-2026-111497), or (AskAmerica)
+    configuration is incomplete or its crawl settings are refused (one saved before
+    CVE-2026-111497 may name Parquet), one of its files is refused, or (AskAmerica)
     its key is missing or refused. An engine's attach treats each as "this table is not
     queryable now" — logged by name and skipped, so one source's server never fails a statement
     that does not read it."""
@@ -2026,6 +2027,7 @@ def server_start_errors() -> tuple[type[BaseException], ...]:
         AskAmericaUnavailable,
         BundleSeedMissing,
     )
+    from provisa.file_source.crawl import InvalidCrawl
     from provisa.file_source.parquet_brotli import ParquetRefused
     from provisa.govdata.subjects import BundleSchemasChanged
     from provisa.runtime_deps.pgwire_bundles import BundleUnavailable
@@ -2033,6 +2035,7 @@ def server_start_errors() -> tuple[type[BaseException], ...]:
     return (
         ServerNotServing,
         ParquetRefused,
+        InvalidCrawl,
         BundleSchemasChanged,
         BundleUnavailable,
         MissingConnectorConfig,
