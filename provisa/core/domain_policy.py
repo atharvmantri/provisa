@@ -284,6 +284,8 @@ OWN_RELATIONS = frozenset(
         "has_many",  # that count's answer, read beside the parent's rows (transpiler.nested_reads)
         "target",  # a write's target while a row rule is bound to it (write_admission)
         "rule",  # a row rule's own relation in a write, numbered (write_admission)
+        "position",  # which of a frame's keys a row is, beside the key columns (store_connection)
+        "value",  # a value a join asked for, compared with the table's column (store_connection)
     )
 )
 
