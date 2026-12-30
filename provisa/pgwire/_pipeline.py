@@ -3295,6 +3295,9 @@ async def _govern_on_view(
     # session's table, at another address, or the same session's after it made one of that name
     # with other columns. A write that leaves the tables' columns as they were keeps the plan.
     _temp_key = temp_tables.plan_key()
+    from provisa.security.selected_domains import wildcard_selection
+
+    _reached = wildcard_selection() if "graph_table" in sql.lower() else None
     _key = [
         *_temp_key,
         # A statement governed as the product's is never the one kept for a role's same words.
@@ -3305,6 +3308,8 @@ async def _govern_on_view(
         *([("provisa.relation_argument", "1")] if relation_argument else []),
         # A request-level as-of decides which bitemporal views keep their reference.
         *([("provisa.as_of", as_of)] if as_of else []),
+        # REQ-2376: the domains a GRAPH_TABLE's node or edge of no label reaches (REQ-2515).
+        *([("provisa.wildcards", ",".join(sorted(_reached)))] if _reached is not None else []),
     ]
     # REQ-2066: a stored view a user's read names, outside its read window -- judged per call on the
     # statement as written: a kept plan outlives the window, and governance expands the view.
@@ -3604,6 +3609,7 @@ async def _govern_anew(
     from provisa.core.json_refusal import JsonColumnDrift
     from provisa.core.pg_error import PostgresError
     from provisa.federation.duckdb_backend import syntax_error
+    from provisa.transpiler.graph_table import GraphTableRefused
 
     try:
         _front = front or await prepare_front_end(
@@ -3619,9 +3625,9 @@ async def _govern_anew(
         if said is None:
             raise
         raise ValueError(f"SQL parse error: {said}") from PostgresError("42601", said)
-    except (StatementNotServed, WritePartNotCarried):
-        # Nor is a statement that is neither a query nor a data write, or a write holding a part
-        # that is not carried to its source.
+    except (StatementNotServed, WritePartNotCarried, GraphTableRefused):
+        # Nor is a statement that is neither a query nor a data write, a write holding a part
+        # that is not carried to its source, or a GRAPH_TABLE holding a part not served.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
@@ -3633,6 +3639,19 @@ async def _govern_anew(
     # governs it again (_Governed.front).
     _parsed_input = _front.parsed.copy() if _front.localized else _front.parsed
     _metric_semantic_sql = _front.metric_semantic_sql
+    # REQ-2515: a GRAPH_TABLE is, from here on, the joins it stands for, over the tables and
+    # relationships of this role's graph: every later step reads it as those joins by hand.
+    from provisa.gql import pgq
+
+    if pgq.mentions(normalized_sql):  # REQ-913: walk-test, spares the walk
+        from provisa.api.rest.cypher_exec import _build_label_map
+        from provisa.api.rest.cypher_plan import GraphModel
+
+        _model = GraphModel(state, role_id, ctx, view.statement, surface)
+        if pgq.rewrite(_parsed_input, _build_label_map(ctx, role_id, state, model=_model), ctx):
+            normalized_sql = _parsed_input.sql(dialect="postgres")
+            if _metric_semantic_sql is not None:
+                _metric_semantic_sql = normalized_sql
     # REQ-1163: a relation's time-travel arguments are lifted off the statement as read (REQ-913),
     # before governance or any view stage reads it; each reference is read at its own time, the
     # rest at the request's.

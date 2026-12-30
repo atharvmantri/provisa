@@ -506,10 +506,13 @@ async def write_out_pivots(pool, input) -> "MutationResult | None":  # REQ-2474
     from sqlglot.errors import SqlglotError
 
     from provisa.api.admin.types import MutationResult
+    from provisa.api.app import state
     from provisa.compiler import pivot
     from provisa.compiler.column_forms import column_forms
     from provisa.compiler.view_expand import parsed_view
     from provisa.core.repositories import table as table_repo
+    from provisa.gql import pgq
+    from provisa.transpiler.graph_table import GraphTableRefused
 
     def not_saved(reason: str) -> MutationResult:
         return MutationResult(
@@ -527,6 +530,16 @@ async def write_out_pivots(pool, input) -> "MutationResult | None":  # REQ-2474
         forms = []  # no statement to hold one: the steps below answer a definition not read
     if forms:
         return not_saved("; ".join(forms))
+    if pgq.mentions(input.view_sql):  # REQ-2515: likewise, each GRAPH_TABLE the joins it stands for
+        model = state.view_context
+        if model is None:
+            raise RuntimeError("no view is saved before the model it reads is built")
+        try:
+            input.view_sql = pgq.plain_definition(
+                input.view_sql, model, state.schema_build_cache["tables"]
+            )
+        except (GraphTableRefused, SqlglotError) as refused:
+            return not_saved(str(refused))
     if not pivot.mentions(input.view_sql):
         return None
     async with pool.acquire() as conn:
