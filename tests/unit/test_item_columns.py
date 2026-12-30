@@ -224,12 +224,13 @@ def test_duckdb_gives_one_column_for_each_function_known(dept):
 
 
 def _functions_duckdb_reads_a_value_by() -> set[str]:
-    names = duckdb.sql(
-        "SELECT DISTINCT function_name FROM duckdb_functions() "
-        "WHERE function_type IN ('scalar', 'aggregate', 'macro') "
-        "AND regexp_matches(function_name, '^[a-z][a-z_0-9]*$') "
-        "AND NOT starts_with(function_name, 'collate_')"
-    ).fetchall()
+    with duckdb.connect() as con:  # a database of its own holds DuckDB's functions alone
+        names = con.execute(
+            "SELECT DISTINCT function_name FROM duckdb_functions() "
+            "WHERE function_type IN ('scalar', 'aggregate', 'macro') "
+            "AND regexp_matches(function_name, '^[a-z][a-z_0-9]*$') "
+            "AND NOT starts_with(function_name, 'collate_')"
+        ).fetchall()
     return {name for (name,) in names}
 
 
