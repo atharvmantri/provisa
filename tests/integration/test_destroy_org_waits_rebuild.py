@@ -145,8 +145,10 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
 
     state = built_org
     order: list[str] = []
-    at_install = asyncio.Event()
-    go_on = asyncio.Event()
+    # Set on one thread's loop and awaited on another's: an asyncio.Event set from another thread
+    # leaves its waiter's loop asleep, and the rebuild held its lock until the app shut down.
+    at_install: concurrent.futures.Future[None] = concurrent.futures.Future()
+    go_on: concurrent.futures.Future[None] = concurrent.futures.Future()
 
     install = pg_triggers.ensure_pg_notify_triggers
 
@@ -154,8 +156,9 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
         # Only this org's rebuild is held, at its notify-trigger install.
         if current_org.get() != _ORG:
             return await install(conn, tables, source_types)
-        at_install.set()
-        await go_on.wait()
+        if not at_install.done():
+            at_install.set_result(None)
+        await asyncio.wrap_future(go_on)
         installed = await install(conn, tables, source_types)
         order.append("triggers installed")
         return installed
@@ -190,12 +193,12 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
 
     spawn_background(_reload(), name="test reload of the org")
     rebuilding = asyncio.wrap_future(reloaded)
-    await asyncio.wait_for(at_install.wait(), _WAIT_S)
+    await asyncio.wait_for(asyncio.wrap_future(at_install), _WAIT_S)
     destroying = asyncio.create_task(orgs_router.destroy_org(_ORG))
     # Time enough for the destroy to reach the drop, had it not waited for the rebuild.
     await asyncio.sleep(3)
     dropped_under_rebuild = "schemas dropped" in order
-    go_on.set()
+    go_on.set_result(None)
     rebuilt, destroyed = await asyncio.wait_for(
         asyncio.gather(rebuilding, destroying, return_exceptions=True), _WAIT_S
     )
