@@ -93,6 +93,7 @@ from provisa.transpiler.polyfill.regex import said_text
 from provisa.transpiler.form_templates import decimal, fill, template
 from provisa.transpiler.pg_literals import literal_input as postgres_literal
 from provisa.transpiler.pg_literals import values_cast
+from provisa.transpiler.pg_syntax import CALLED_AS
 
 
 class FunctionRefused(ValueError):
@@ -1780,6 +1781,8 @@ def column_name(node: exp.Expr) -> str:
     if figured == "?column?":
         return figured  # an operator: sqlglot reads regexp_like(a, b) as a ~ b too
     target = node.expression if isinstance(node, exp.Dot) else node  # pg_catalog.f(...)
+    if CALLED_AS in target.meta:
+        return figured
     call = _call(target)
     return figured if call is None else _CALLED.get(call[0], call[0])
 
