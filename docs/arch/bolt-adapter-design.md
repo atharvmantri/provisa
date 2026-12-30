@@ -19,7 +19,7 @@ The evidence tags are that page's: `[code]` read in this tree, `[measured]` run 
 
 REQ-2404 allows 1 ms of processor time a request. Today's path misses it at every count of connections, and adding connections adds no reads: one processor is full. The small form leaves room for what its stand-in lacks.
 
-If job 7 finds more than 1 ms of processor time a read at 64 busy connections, job 8 follows: Rust reads the socket itself between Python's messages (section 9). Everything built before it is used unchanged.
+The target is a repeated one-row lookup by key in under 1 ms, and no slower than the same read over pgwire (maintainer, 2026-12-29). So job 8 follows the small form in any case: Rust reads the socket itself between Python's messages (section 9). Everything built before it is used unchanged.
 
 ## 2. What was measured
 
@@ -221,7 +221,9 @@ The output is RECORD messages in chunks of at most 16,384 bytes. A whole batch g
 
 **Tracing.** The span `bolt.run` stays Python's. The core gives its times.
 
-## 9. The full form, if it is wanted later
+## 9. The full form: Rust reads the socket
+
+This is job 8, a firm step (maintainer, 2026-12-29: "Make it firm"). It comes after the small form and does not wait for what job 7 finds.
 
 A connection does not have to change owner for good. Between two messages Python can lend a plain-TCP socket to Rust, with the grant. Rust reads messages, answers `BEGIN`, a kept RUN, PULL, DISCARD and `COMMIT`, and returns with the first message that is not its own. It checks the same stamps before each. TLS and WebSocket connections keep calling the core from Python, unless their TLS ends in Rust as well.
 
@@ -249,8 +251,8 @@ Each job lands by itself on main.
 | 5 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
 | 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |
 | 7 | **Measure and prove.** The table of section 1 on the build, signed in, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 6 | 1 job |
-| 8 | **Rust reads the socket** (section 9), only if job 7 misses the line | 7 | 1 to 2 jobs |
+| 8 | **Rust reads the socket** (section 9). Held to the target of section 1: a repeated one-row lookup by key, signed in, under 1 ms and no slower than over pgwire, both measured side by side on one machine | 7 | 1 to 2 jobs |
 
 Jobs 1 and 2 can start today, at once: the first owns the encoder crates, the second `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
 
-**Jobs 1 to 7 should take three to four days, and seven at most.** The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 8 would add one to two days.
+**Jobs 1 to 7 should take three to four days, and seven at most.** The basis is the pgwire page's: a front of this kind took one agent about three hours, then a review and several fixes. Job 8 adds one to two days, so all eight should take four to six days, and nine at most.
