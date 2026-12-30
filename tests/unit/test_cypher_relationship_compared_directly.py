@@ -121,6 +121,14 @@ def _reads(tree: exp.Expr) -> Counter:
     return Counter(t.name for t in tree.find_all(exp.Table))
 
 
+def _answered(pg, ran) -> list[tuple]:
+    """What ``ran`` reads of the rows: its source is one database, which names no catalog."""
+    tree = ran.governed_tree.copy()
+    for table in tree.find_all(exp.Table):
+        table.set("catalog", None)
+    return pg.answer(tree.sql(dialect="postgres"), _HELD)
+
+
 _THREE_HOPS = (
     "MATCH (p:Papers)-[:MOVES]->(v:Venues)<-[:MOVES]-(q:Papers)-[:MOVES]->(w:Venues) "
     "RETURN p.id, v.id, q.id, w.id"
@@ -148,7 +156,7 @@ async def test_each_hops_table_is_read_once(governed, pg, column, reads):
     ran = await governed(tree, (column,))
     assert not ran.governed_tree.find(exp.Exists)
     assert _reads(ran.governed_tree) == reads
-    assert Counter(pg.answer(ran.governed_sql, _HELD)) == _three_hops((column,))
+    assert Counter(_answered(pg, ran)) == _three_hops((column,))
     assert tree.find(exp.Exists)  # the surface keeps its translation
 
 
@@ -165,7 +173,7 @@ async def test_the_rows_are_those_of_two_relationships(governed, pg, columns):
         ),
     ):
         ran = await governed(_translated(columns, query), columns)
-        assert Counter(pg.answer(ran.governed_sql, _HELD)) == Counter(expected)
+        assert Counter(_answered(pg, ran)) == Counter(expected)
 
 
 async def test_a_row_rule_holds_on_each_hop(governed, pg):
@@ -174,18 +182,18 @@ async def test_a_row_rule_holds_on_each_hop(governed, pg):
     tree = _translated(("f",), query)
     ran = await governed(tree, ("f",), rules={MV: as_rule("g <> 1")})
     assert not ran.governed_tree.find(exp.Exists)
-    assert pg.answer(ran.governed_sql, _HELD) == []
+    assert _answered(pg, ran) == []
 
 
 async def test_a_statement_reading_a_view_reads_each_hop_once(governed, pg):
     """The mark is kept where a view's SQL is put in the statement."""
-    view = {"public.venues": "SELECT id, name FROM public.places"}
-    held = {**_HELD, "public.places": _HELD["public.venues"]}
+    # Each venue once: the junction names the three of them in f.
+    view = {"public.venues": "SELECT f AS id, f AS name FROM public.mv"}
     tree = _translated(("f",), _THREE_HOPS)
     ran = await governed(tree, ("f",), views=view)
     assert not ran.governed_tree.find(exp.Exists)
-    assert _reads(ran.governed_tree) == {"mv": 3, "papers": 2, "places": 2}
-    assert Counter(pg.answer(ran.governed_sql, held)) == _three_hops(("f",))
+    assert _reads(ran.governed_tree) == {"mv": 3 + 2, "papers": 2}
+    assert Counter(_answered(pg, ran)) == _three_hops(("f",))
 
 
 _JOINED = (
