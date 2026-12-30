@@ -1294,13 +1294,16 @@ class _StreamedField:
                 raise Unanswered(exc) from None  # refused as a buffered answer's encoding is
             held, size = ([entry], len(entry)) if entry else ([], 0)
             try:
-                async for batch in batches:
-                    if batch and (entry := push(batch, kinds)):
-                        held.append(entry)
-                        size += len(entry)
+                while True:
                     if size >= _LIST_ENTRY_BYTES:
                         entry, held, size = b",".join(held), [], 0
                         yield entry
+                    batch = await anext(batches, None)
+                    if batch is None:
+                        break
+                    if batch and (entry := push(batch, kinds)):
+                        held.append(entry)
+                        size += len(entry)
                 tail, count, joined, truncated = _encoded(writer.finish)
             except Exception:
                 if held:
