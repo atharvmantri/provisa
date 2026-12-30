@@ -21,7 +21,7 @@ never drift from the governed metric definition.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Sequence
 
 from sqlalchemy import select
 
@@ -122,6 +122,59 @@ async def regenerate_metric_views(
     for table_id, new_sql in rewritten.items():
         await table_repo.update_values(conn, table_id, {"view_sql": new_sql})
     return [row["table_name"] for row, _spec in dependents]
+
+
+class CompiledViews(NamedTuple):
+    """The views composed of metrics, as their metrics compile them now."""
+
+    differing: dict[int, tuple[str, str]]  # table id: the view's name and its new definition
+    broken: dict[str, str]  # by name, why a view does not compile
+
+
+async def compile_metric_views(conn: "Connection") -> CompiledViews:
+    """Compile every view in service that is composed of metrics (REQ-1318), writing nothing."""
+    from provisa.compiler.metric_expand import generate_view_metrics_sql
+    from provisa.core.repositories.glossary import table_label
+
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.domain_id,
+                registered_tables.c.table_name,
+                registered_tables.c.alias,
+                registered_tables.c.view_sql,
+                registered_tables.c.view_metrics,
+            )
+            .where(registered_tables.c.view_metrics.is_not(None))
+            .where(registered_tables.c.retired.is_(False))
+            .order_by(registered_tables.c.id)
+        )
+    ).fetchall()
+    # A JSON null passes the SQL filter, as in regenerate_metric_views.
+    composed = [r for r in rows if r.view_metrics]
+    compiled = CompiledViews({}, {})
+    if not composed:
+        return compiled
+    registries = await _load_registries(conn)
+    for r in composed:
+        name = table_label(r.domain_id, r.table_name, r.alias)
+        try:
+            sql = generate_view_metrics_sql(ViewMetricsSpec(**r.view_metrics), *registries)
+        except ValueError as refused:  # an unknown metric or dimension: reported by the caller
+            compiled.broken[name] = str(refused)
+            continue
+        if sql != r.view_sql:
+            compiled.differing[r.id] = (name, sql)
+    return compiled
+
+
+async def write_metric_views(conn: "Connection", compiled: CompiledViews) -> list[str]:
+    """Store each definition of ``compiled`` that differs; the names of the views written. For a
+    load of the whole model, which asks for the right to materialize of all it wrote together."""
+    for table_id, (_name, sql) in compiled.differing.items():
+        await table_repo.update_values(conn, table_id, {"view_sql": sql})
+    return [name for name, _sql in compiled.differing.values()]
 
 
 async def dataset_metrics(conn: "Connection", table_id: int) -> list[dict[str, Any]]:  # REQ-2243

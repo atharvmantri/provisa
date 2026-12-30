@@ -39,6 +39,7 @@ because the file is the whole statement of what they are.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -110,6 +111,10 @@ class DeployError(Exception):
     def __init__(self, problems: str | list[str]) -> None:
         self.problems = [problems] if isinstance(problems, str) else list(problems)
         super().__init__("\n".join(self.problems))
+
+
+class _TakenBack(Exception):
+    """A plan has made its writes and read what they do: they are rolled back."""
 
 
 #: The tables a deploy owns. Everything the projection writes, which is every carried and
@@ -210,6 +215,9 @@ class DeployReport:
     #: COMPARED rather than nothing collided.
     base: str | None = None
     conflicts: list["Conflict"] = field(default_factory=list)
+    #: The generated views whose definition the load writes again, because the tree's is not what
+    #: generates it here (REQ-2281, amended 2026-12-29), by name.
+    regenerated: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> bool:
@@ -224,6 +232,7 @@ class DeployReport:
             "base": self.base,
             "compared": self.compared,
             "conflicts": [c.as_dict() for c in self.conflicts],
+            "regenerated": self.regenerated,
         }
 
 
@@ -431,11 +440,8 @@ async def land(
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
         rows["tag_assignments"].extend(await _role_tags_here(conn, schema))
     await _refuse_taken_by_agent_triggers(conn, schema, rows["scheduled_triggers"])
-    if not apply:
-        if agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
-            _ask_for_agents(incoming, current, agent_right)
-        return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
-    _ask_for_agents(incoming, current, agent_right)
+    if apply or agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
+        _ask_for_agents(incoming, current, agent_right)
 
     # REQ-2190: the catalog's views apply a naming rule too, in PostgreSQL's regex engine.
     names = [row["table_name"] for row in rows.get("registered_tables", [])]
@@ -448,19 +454,27 @@ async def land(
     from provisa.api.admin._metric_compile import MetricCheck
     from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
+    from provisa.core.generated_views import GeneratedViews, ViewsNotGenerated
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
+    regenerated: list[str] = []
     try:
         # The check and the writes it judges are one transaction, a caller's own or this one, so
-        # a refusal leaves nothing written whoever calls.
-        async with conn.transaction():
+        # a refusal leaves nothing written whoever calls. A plan makes the same writes and takes
+        # them back, so what it reports and refuses is what the load does; it records no change.
+        async with (
+            contextlib.nullcontext() if apply else model_change.committed_by_caller(),
+            conn.transaction(),
+        ):
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
                 views = await views_held(conn)
+                generated = await GeneratedViews.begin(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
-            await _resync_sequences(conn, ordered, schema)
+            if apply:  # a sequence moves whether or not its transaction is taken back
+                await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
                 # REQ-2219: a removed agent leaves the lists that name it. A load that writes the
                 # roles writes their own lists as the tree states them; one that leaves the
@@ -470,7 +484,18 @@ async def land(
                     if "roles" not in scope:
                         await drop_agent_from_role_defaults(conn, _name_of(path)[0])
                 await compiled.require(conn, saved=brought)
-                await _ask_for_views(conn, views, view_right)
+                # Before the views are asked for: a definition written again is another query.
+                regenerated = await generated.settle(conn)
+                if apply:
+                    await _ask_for_views(conn, views, view_right)
+            if not apply:
+                raise _TakenBack
+    except _TakenBack:
+        pass
+    except ViewsNotGenerated as refused:
+        raise DeployError(
+            [f"view {name}: {why}" for name, why in refused.broken.items()]
+        ) from refused
     except MetricNotCompiled as refused:
         raise DeployError(
             [
@@ -478,7 +503,7 @@ async def land(
                 for name, why in refused.broken.items()
             ]
         ) from refused
-    return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
+    return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts, regenerated)
 
 
 async def _remove_parts_of_agents(

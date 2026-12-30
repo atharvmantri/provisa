@@ -93,6 +93,8 @@ class MergeReport:
     #: then means NOTHING WAS COMPARED rather than nothing collided.
     base: str | None = None
     conflicts: list[Conflict] = field(default_factory=list)
+    #: The generated views the merge writes again in the target (:class:`DeployReport`).
+    regenerated: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> bool:
@@ -125,6 +127,7 @@ class MergeReport:
             "base": self.base,
             "compared": self.compared,
             "conflicts": [c.as_dict() for c in self.conflicts],
+            "regenerated": self.regenerated,
         }
 
 
@@ -246,6 +249,7 @@ async def _merge(
         pulled_in,
         report.base,
         report.conflicts,
+        report.regenerated,
     )
 
 
@@ -552,6 +556,13 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         needs.update(ref["term"] for ref in body.get("class_term") or [])  # REQ-2130
         needs.update(g["term"] for g in body.get("groundings") or [])  # REQ-2281
         needs.update(link["target"] for link in body.get("meta_links") or [])
+        # REQ-2281 (amended 2026-12-29): what a generated view's SQL is written from.
+        needs.update(
+            kind_path(KIND_DIRS["metrics"], name)
+            for name in (body.get("view_metrics") or {}).get("metrics") or []
+        )
+        if body.get("golden_record"):
+            needs.update(_entity_terms(body["golden_record"]["entity"], source))
     elif kind == "data_products":
         if body.get("domain_id") is not None:
             needs.add(domain_path(body["domain_id"]))
@@ -573,6 +584,16 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         if body.get("term") is not None:  # REQ-2243: the term the metric names
             needs.add(body["term"])
     return needs
+
+
+def _entity_terms(entity: str, source: Tree) -> set[str]:
+    """The term file whose entity block is ``entity``: an entity's name is unique in the org."""
+    return {
+        path
+        for path, body in source.items()
+        if table_of(path) == "glossary_terms"
+        and any(block["name"] == entity for block in body.get("entity") or [])
+    }
 
 
 def _metric_tables(expression: str | None, source: Tree) -> set[str]:
