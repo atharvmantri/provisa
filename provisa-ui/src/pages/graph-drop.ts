@@ -581,7 +581,18 @@ const NUMERIC_TYPES = new Set([
   "float8",
 ]);
 
-/** The WHERE clauses binding a parameterized node's native filter columns, for those given a value. */
+const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
+
+/** ``v`` as a Cypher literal of ``type``: a number and true or false bare, anything else a string. */
+function cypherLiteral(v: string, type: string): string {
+  const base = (type ?? "").toLowerCase();
+  if (NUMERIC_TYPES.has(base)) return v;
+  if (BOOLEAN_TYPES.has(base) && /^(true|false)$/i.test(v)) return v.toLowerCase();
+  return `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+/** The WHERE clauses giving a parameterized node's parameters their values, for those given one,
+ * each by its plain name: the only one Cypher knows (REQ-2518). */
 export function nativeFilterClauses(
   varName: string,
   filterColumns: { name: string; type: string }[],
@@ -589,11 +600,5 @@ export function nativeFilterClauses(
 ): string[] {
   return filterColumns
     .filter((col) => params[col.name] !== "")
-    .map(({ name, type }) => {
-      const v = params[name];
-      const lit = NUMERIC_TYPES.has((type ?? "").toLowerCase())
-        ? v
-        : `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-      return `${varName}._nf_${name} = ${lit}`;
-    });
+    .map(({ name, type }) => `${varName}.${name} = ${cypherLiteral(params[name], type)}`);
 }
